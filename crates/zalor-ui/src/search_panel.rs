@@ -22,7 +22,7 @@ const HEADER_HEIGHT: f32 = 30.0;
 const COLLAPSED: usize = 5;
 
 /// What a click on a result opens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SearchPick {
     /// "Search in": narrow the messages to this conversation (`None` shows all again).
     Narrow(Option<ConvId>),
@@ -35,6 +35,14 @@ pub enum SearchPick {
         avatar: Option<String>,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum SearchPick {
+        Narrow,
+        Conv,
+        Person,
+    }
+);
 
 /// Which sections the user expanded.
 #[derive(Default)]

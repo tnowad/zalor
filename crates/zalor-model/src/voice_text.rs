@@ -1,7 +1,7 @@
 //! The text of a voice message, asked from Zalo AI (PC `STR_VOICE_TO_TEXT_*`).
 
 /// Where the conversion of one voice message is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum VoiceText {
     Pending,
     Done {
@@ -14,3 +14,11 @@ pub enum VoiceText {
         retry: bool,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum VoiceText {
+        Pending,
+        Done,
+        Failed,
+    }
+);

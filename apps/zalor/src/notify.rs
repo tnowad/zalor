@@ -158,13 +158,20 @@ impl Default for CoalesceLimits {
 }
 
 /// One notification to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Toast {
     /// `count` messages in one conversation; `latest` is the newest.
     Conversation { latest: MessageNotice, count: u32 },
     /// Messages in several conversations, merged because of the rate limit.
     Summary { messages: u32, conversations: u32 },
 }
+
+zalo_redact::redacted_debug!(
+    enum Toast {
+        Conversation,
+        Summary,
+    }
+);
 
 impl Toast {
     /// The conversation a click should open.

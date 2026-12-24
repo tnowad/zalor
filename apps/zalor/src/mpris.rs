@@ -264,7 +264,8 @@ impl Player {
     }
 
     fn open_uri(&self, uri: &str) {
-        log::debug!("mpris: OpenUri({uri}) ignored");
+        let _ = uri;
+        log::debug!("mpris: OpenUri ignored");
     }
 
     #[zbus(property)]

@@ -46,6 +46,8 @@ pub mod quick;
 mod reactions;
 pub mod recall;
 pub mod recent_search;
+#[cfg(test)]
+mod redaction_tests;
 pub mod retention;
 pub mod search;
 pub mod search_filter;

@@ -11,7 +11,7 @@ use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
 
 /// One picture of the viewer's list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ViewerPicture {
     /// The message's stable row id (what forwarding takes).
     pub uid: u64,
@@ -26,6 +26,8 @@ pub struct ViewerPicture {
     pub sender: UserId,
     pub ts: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct ViewerPicture { uid, msg, gif, sender, ts });
 
 impl State {
     /// The photos and GIFs of `conv`'s loaded history, oldest first (the viewer's list).

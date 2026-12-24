@@ -46,10 +46,14 @@ pub enum CodecError {
 /// `application/x-www-form-urlencoded` body for POST, in order. Fields that
 /// must stay unsigned (`nretry`, `zpw_ver`, ...) are added by the caller after
 /// these, never by the codec.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct EncodedParams {
     pub fields: Vec<(String, String)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct EncodedParams {}
+);
 
 impl EncodedParams {
     pub fn new(fields: Vec<(String, String)>) -> Self {
@@ -119,17 +123,30 @@ pub struct LoginCodecs<'a> {
 /// [`Params::with`] are plain [`serde_json::Value`]s (their object keys come
 /// out sorted); use [`Params::with_ordered`] for a nested value whose key
 /// order matters (e.g. a list of `Params`).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Params(Vec<(String, Field)>);
+
+impl std::fmt::Debug for Params {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Params(..)")
+    }
+}
 
 /// One field's value: a [`serde_json::Value`], or JSON text serialized up
 /// front so that nested objects keep their field order (with its parsed
 /// `Value`, for [`Params::get`]).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum Field {
     Value(serde_json::Value),
     Raw(Box<serde_json::value::RawValue>, serde_json::Value),
 }
+
+zalo_redact::redacted_debug!(
+    enum Field {
+        Raw,
+    },
+    nested { Value }
+);
 
 impl Field {
     fn raw(text: Box<serde_json::value::RawValue>) -> Result<Self, serde_json::Error> {

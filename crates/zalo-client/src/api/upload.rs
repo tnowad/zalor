@@ -91,11 +91,13 @@ pub const VIDEO_MAX_BYTES: u64 = FILE_MAX_BYTES;
 
 /// Where a message goes: a user (`toid`) or a group (`grid`, without the
 /// `g` prefix PC strips).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Dest {
     pub group: bool,
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(struct Dest { group });
 
 impl Dest {
     pub fn user(id: impl Into<String>) -> Self {
@@ -168,7 +170,7 @@ pub fn chunk_range(size: usize, chunk_size: usize, chunk_id: u32) -> (usize, usi
 /// imei, chunkId, toid|grid`. An E2EE upload (the chunks are ciphertext, `docs/re/e2ee.md`
 /// §5.4; PC `E2EEFile`, `PC@4068648`) adds `isE2EE: 1` before the destination and
 /// `eeType: "normal"` after it (the default config `e2ee.force_upload_normal`).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct UploadChunk {
     pub kind: UploadKind,
     pub dest: Dest,
@@ -180,6 +182,8 @@ pub struct UploadChunk {
     pub chunk_id: u32,
     pub data: Arc<[u8]>,
 }
+
+zalo_redact::redacted_debug!(struct UploadChunk { e2ee, client_id, total_size, total_chunk, chunk_id });
 
 impl UploadChunk {
     pub fn params(&self, info: &ClientInfo) -> Params {
@@ -229,7 +233,7 @@ fn with_dest(p: Params, dest: &Dest, user_key: &str) -> Params {
 
 /// The URLs of an uploaded photo (`photo_success` `data`, or the last chunk's
 /// answer in zca-js).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PhotoUrls {
     pub thumb: String,
     /// `org`: the uploaded (resized) photo.
@@ -239,6 +243,8 @@ pub struct PhotoUrls {
     pub file_size: Option<i64>,
     pub hd_size: Option<i64>,
 }
+
+zalo_redact::redacted_debug!(struct PhotoUrls { thumb_size, file_size, hd_size });
 
 impl PhotoUrls {
     /// PC fills missing URLs from each other (`photo_success` handler).
@@ -262,7 +268,7 @@ impl PhotoUrls {
 }
 
 /// The answer to one chunk.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ChunkAnswer {
     /// `finished` / `isFinish`: the last chunk was stored.
     pub finished: bool,
@@ -271,6 +277,8 @@ pub struct ChunkAnswer {
     /// URLs some answers carry (zca-js reads `normalUrl`, `hdUrl`, `thumbUrl`).
     pub urls: PhotoUrls,
 }
+
+zalo_redact::redacted_debug!(struct ChunkAnswer { finished });
 
 impl ChunkAnswer {
     pub fn parse(data: &Value) -> Self {
@@ -315,7 +323,7 @@ fn truthy(v: Option<&Value>) -> bool {
 }
 
 /// A `photo_success` or `file_done` control, routed by its `fileId`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum UploadDone {
     /// `act_type: "photo_success"`, `act: "photo"`: `content.fileId` is the
     /// `photoId`, `content.data` = `{thumb, org, hd, thumbSize, fileSize, hdSize}`.
@@ -323,6 +331,13 @@ pub enum UploadDone {
     /// `act_type: "file_done"`: `content.fileId`, `content.data.url`.
     File { file_id: String, url: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum UploadDone {
+        Photo,
+        File,
+    }
+);
 
 impl UploadDone {
     /// Reads a cmd 601 control: `act_type`, `act`, the parsed `data`, and the
@@ -447,7 +462,7 @@ impl Default for CancelToken {
 }
 
 /// What to upload.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct UploadJob {
     pub kind: UploadKind,
     pub dest: Dest,
@@ -459,12 +474,21 @@ pub struct UploadJob {
     pub chunk_size: usize,
 }
 
+zalo_redact::redacted_debug!(struct UploadJob { e2ee, client_id, chunk_size });
+
 /// A finished upload.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Uploaded {
     Photo { photo_id: String, urls: PhotoUrls },
     File { file_id: String, url: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum Uploaded {
+        Photo,
+        File,
+    }
+);
 
 /// Why an upload stopped, besides API and transport errors.
 pub fn cancelled_error() -> Error {
@@ -583,7 +607,7 @@ pub async fn upload<T: Transport>(
 
 /// Album fields of one photo (`photoBundle`, PC `_uploadImg`), sent at the
 /// top level when two or more photos go together.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AlbumInfo {
     /// A fresh client id, as a string, shared by the album.
     pub group_layout_id: String,
@@ -591,6 +615,8 @@ pub struct AlbumInfo {
     /// 0-based position in the album.
     pub id_in_group: u32,
 }
+
+zalo_redact::redacted_debug!(struct AlbumInfo { total_item_in_group, id_in_group });
 
 /// Album fields for `count` photos (none for a single photo).
 pub fn album(group_layout_id: i64, count: usize) -> Vec<Option<AlbumInfo>> {
@@ -614,7 +640,7 @@ pub fn album(group_layout_id: i64, count: usize) -> Vec<Option<AlbumInfo>> {
 /// thumbUrl, normalUrl|oriUrl, hdUrl, thumbSize, fileSize, hdSize, language,
 /// zsource, jcp, ttl, imei`. `previewThumb`, `skeletonLayout` and
 /// `extMsgProp` are not sent (their shapes are unknown).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SendPhoto {
     pub dest: Dest,
     pub photo_id: String,
@@ -627,6 +653,8 @@ pub struct SendPhoto {
     pub send_source: i64,
     pub ttl: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendPhoto { client_id, width, height, send_source, ttl });
 
 impl SendPhoto {
     pub fn params(&self, info: &ClientInfo) -> Params {
@@ -711,7 +739,7 @@ pub fn is_blocked_file(file_name: &str) -> bool {
 /// checksumSha, extension, totalSize, fileName, clientId, fType, fileCount,
 /// fdata, toid|grid, fileUrl, zsource, jcp, ttl[, imei]` (`imei` for 1-1
 /// only).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SendFile {
     pub dest: Dest,
     pub file_id: String,
@@ -727,13 +755,17 @@ pub struct SendFile {
     pub folder: Option<FolderInfo>,
 }
 
+zalo_redact::redacted_debug!(struct SendFile { total_size, client_id, send_source, ttl });
+
 /// What a folder's file message says about it (`fType` 2, `FILE_FTYPE.FOLDER`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FolderInfo {
     pub file_count: usize,
     /// JSON text: `{type, cntImg, total, ver, suffix}`.
     pub fdata: String,
 }
+
+zalo_redact::redacted_debug!(struct FolderInfo { file_count });
 
 impl SendFile {
     pub fn params(&self, info: &ClientInfo) -> Params {
@@ -778,10 +810,14 @@ impl SendFile {
 
 /// `POST {friend}/api/friend/mget-qr` (12128) `{fids:[uid, ...]}`: the
 /// profile QR image URL of each user, as `{uid: url}` (PC `getQRProfileUser`).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GetQr {
     pub uids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetQr {}
+);
 
 impl GetQr {
     pub fn request(&self, _info: &ClientInfo) -> ApiRequest {
@@ -801,7 +837,7 @@ impl GetQr {
 /// ttl, msgType, clientId, msgInfo`; group `grid, visibility, ttl, msgType,
 /// clientId, msgInfo`. `msgInfo` = JSON string of `{contactUid, qrCodeUrl[,
 /// phone]}`. No `zsource`, no `nretry`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SendContactCard {
     pub dest: Dest,
     pub contact_uid: String,
@@ -811,6 +847,8 @@ pub struct SendContactCard {
     pub client_id: i64,
     pub ttl: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendContactCard { client_id, ttl });
 
 impl SendContactCard {
     pub fn msg_info(&self) -> String {
@@ -857,7 +895,7 @@ impl SendContactCard {
 /// `{videoUrl, thumbUrl, duration (ms), width, height, fileSize, title}`. PC defaults the duration
 /// to 1 when unknown. `properties` and `videoRotation` are left out (`videoRotation` is behind
 /// `enable_forward_video_rotation`). **Unverified on the wire.**
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SendVideo {
     pub dest: Dest,
     pub video_url: String,
@@ -871,6 +909,8 @@ pub struct SendVideo {
     pub client_id: i64,
     pub ttl: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendVideo { duration_ms, width, height, file_size, client_id, ttl });
 
 impl SendVideo {
     pub fn msg_info(&self) -> String {
@@ -917,7 +957,7 @@ impl SendVideo {
 /// `numAccBank`, `nameAccBank`, `cliMsgId` (number), `tsMsg` (number),
 /// `destUid`, `destType` (0 user, 1 group). No `imei`. The server builds the
 /// card message.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SendBankCard {
     pub dest: Dest,
     pub bin: String,
@@ -926,6 +966,8 @@ pub struct SendBankCard {
     pub cli_msg_id: i64,
     pub ts: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendBankCard { cli_msg_id, ts });
 
 impl SendBankCard {
     pub fn params(&self, _info: &ClientInfo) -> Params {
@@ -958,13 +1000,17 @@ pub fn bank_list_request() -> ApiRequest {
 }
 
 /// One bank of `transfer/conf`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct BankEntry {
     pub bin: String,
     pub short_name: String,
     pub name: String,
     pub logo: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct BankEntry {}
+);
 
 /// The banks of a `transfer/conf` answer.
 pub fn parse_bank_list(data: &Value) -> Vec<BankEntry> {

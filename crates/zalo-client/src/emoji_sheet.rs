@@ -47,11 +47,15 @@ pub struct SheetIndex {
 }
 
 /// A downloaded (or cached) sheet: the index and the PNG bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Sheet {
     pub index: SheetIndex,
     pub png: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Sheet {}
+);
 
 /// Plain `GET`s for the discovery. Every [`Transport`] is one (through `get_bytes`); tests use a
 /// map of canned responses.

@@ -18,7 +18,7 @@ use crate::wiring::Waker;
 
 /// What a launch from outside asked zalor to do once the window is up and signed in: a `zalo:`
 /// or `https://zalo.me/...` link, files from "Open with", a desktop action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LaunchIntent {
     /// Start a new chat: the chat list with the search box focused ("New message" action).
     NewMessage,
@@ -32,8 +32,18 @@ pub enum LaunchIntent {
     SendFiles(Vec<std::path::PathBuf>),
 }
 
+zalo_redact::redacted_debug!(
+    enum LaunchIntent {
+        NewMessage,
+        FindPhone,
+        JoinGroup,
+        CreateGroup,
+        SendFiles,
+    }
+);
+
 /// Something the desktop side asks the window to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ShellRequest {
     /// An xdg-activation token for the request that follows (second launch, notification
     /// click): Wayland moves focus to the window only when it presents one. Sent right before
@@ -69,6 +79,24 @@ pub enum ShellRequest {
     /// shortcut, it never opens the dialog to set one, and it does not show the window.
     LockApp,
 }
+
+zalo_redact::redacted_debug!(
+    enum ShellRequest {
+        ActivationToken,
+        Raise,
+        Show,
+        Hide,
+        ToggleVisible,
+        OpenConversation,
+        Quit,
+        AnswerCall,
+        DeclineCall,
+        MarkRead,
+        Reply,
+        LockApp,
+    },
+    nested { Launch }
+);
 
 /// Whether `token` can be presented: not empty and one line, as the single-instance wire format
 /// and the protocol need.
@@ -226,12 +254,14 @@ pub struct ShellStatus {
 }
 
 /// One unread conversation in the tray's list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnreadConv {
     pub conv: ConvId,
     pub name: String,
     pub count: u32,
 }
+
+zalo_redact::redacted_debug!(struct UnreadConv { conv, count });
 
 /// The look the desktop asks for (xdg-desktop-portal on Linux). Fields the desktop does not
 /// provide stay `None`.
@@ -257,7 +287,7 @@ impl ShellStatus {
 }
 
 /// A new message from someone else, for a desktop notification.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent facts of one notice"
@@ -287,6 +317,8 @@ pub struct MessageNotice {
     pub kind: NoticeKind,
 }
 
+zalo_redact::redacted_debug!(struct MessageNotice { conv, group, ts, request, mention, everyone, reminder, private });
+
 /// What a [`MessageNotice`] is about. The `preview` of the last two is zalor's own wording, not
 /// message content, so it is shown with previews off too.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -300,7 +332,7 @@ pub enum NoticeKind {
 }
 
 /// A call event for a desktop notification.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CallNotice {
     /// Someone calls: ring, with accept and decline. For a group call (`group`), `conv` is the
     /// group and `peer_name` its name; the conversation's mute applies to it.
@@ -314,6 +346,13 @@ pub enum CallNotice {
     /// The incoming call stopped ringing (answered, declined, missed). `text` says how.
     Over { call_id: u32, text: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum CallNotice {
+        Incoming,
+        Over,
+    }
+);
 
 /// Implemented by the app crate. Every method runs on the UI thread and must not block.
 pub trait DesktopHooks {

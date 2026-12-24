@@ -16,7 +16,7 @@ pub enum PickAvatar {
 }
 
 /// One row of the list: what it picks (`key`), what it shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PickRow {
     pub key: String,
     pub name: String,
@@ -24,6 +24,10 @@ pub struct PickRow {
     /// A second line (a group's member count, "You").
     pub detail: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct PickRow {}
+);
 
 const ROW_HEIGHT: f32 = 48.0;
 

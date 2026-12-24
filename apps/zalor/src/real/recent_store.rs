@@ -23,7 +23,11 @@ pub(super) fn load(root: &Path, uid: &str) -> Vec<ConvId> {
     };
     let ids: Vec<String> = match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("the recent searches {} are not valid: {e}", path.display());
+            log::warn!(
+                "the recent searches {} are not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             Vec::new()
         }),
         Err(e) => {

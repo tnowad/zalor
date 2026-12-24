@@ -28,7 +28,7 @@ pub const MUTE_TYPE_GROUP: i64 = 2;
 /// `POST {profile}/api/social/profile/setmute` (11288): mutes or unmutes one conversation. Params
 /// `{toid, duration, action, startTime, muteType, imei}` (PC `setMuteConversation`); `toid` is the
 /// bare user or group id, `duration` seconds (or [`MUTE_FOREVER`]) and `startTime` Unix seconds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SetMute {
     pub to_id: String,
     pub group: bool,
@@ -37,6 +37,8 @@ pub struct SetMute {
     /// Unix seconds.
     pub start_time: i64,
 }
+
+zalo_redact::redacted_debug!(struct SetMute { group, duration_secs, start_time });
 
 impl ApiCall for SetMute {
     const COMMAND_ID: u32 = 11288;
@@ -92,7 +94,7 @@ pub fn mute_until_ms(entry: &Mute, now_ms: i64) -> Option<i64> {
 
 /// What a realtime `mute` control says: `act` `set` or `unset`, `data {toId, duration,
 /// systemTime, muteType, startTime, ...}` (PC `_processMuteConversations`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MuteChange {
     pub to_id: String,
     pub group: bool,
@@ -100,6 +102,8 @@ pub struct MuteChange {
     /// that already ended).
     pub until_ms: Option<i64>,
 }
+
+zalo_redact::redacted_debug!(struct MuteChange { group, until_ms });
 
 /// Reads a `mute` control; `None` for another `act` or data without a target.
 pub fn mute_change(act: &str, data: &Value, now_ms: i64) -> Option<MuteChange> {
@@ -138,10 +142,14 @@ pub fn mute_change(act: &str, data: &Value, now_ms: i64) -> Option<MuteChange> {
 /// `GET {conversation}/api/hiddenconvers/update-pin` (10050): sets or changes the PIN of the
 /// hidden chats. Params `{new_pin, imei}`; `new_pin` is the MD5 of the 4 digits as lowercase hex
 /// (PC `updatePin`: `md5(pin)`). Resetting the PIN deletes the hidden chats and is not offered.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateHiddenPin {
     pub new_pin: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateHiddenPin {}
+);
 
 impl ApiCall for UpdateHiddenPin {
     const COMMAND_ID: u32 = 10050;
@@ -161,11 +169,15 @@ impl ApiCall for UpdateHiddenPin {
 
 /// `GET {alias}/api/alias/update` (12201): gives a friend a nickname (`{friendId, alias, imei}`,
 /// PC `updateAlias`). An empty `alias` is not a removal; [`RemoveNickname`] is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateNickname {
     pub friend_id: String,
     pub alias: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateNickname {}
+);
 
 impl ApiCall for UpdateNickname {
     const COMMAND_ID: u32 = 12201;
@@ -185,10 +197,14 @@ impl ApiCall for UpdateNickname {
 }
 
 /// `GET {alias}/api/alias/remove` (12202): takes a nickname away (`{friendId}`, PC `removeAlias`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoveNickname {
     pub friend_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RemoveNickname {}
+);
 
 impl ApiCall for RemoveNickname {
     const COMMAND_ID: u32 = 12202;
@@ -221,13 +237,15 @@ pub const REPORT_TYPE_GROUP: i64 = 14;
 ///
 /// The PC's newer dialog posts a multipart form to `report/abuse-v2` with attachments and
 /// server-sent reasons; this is the plain form its older dialog still carries.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReportAbuse {
     pub to_id: String,
     pub group: bool,
     pub reason: i64,
     pub content: String,
 }
+
+zalo_redact::redacted_debug!(struct ReportAbuse { group, reason });
 
 impl ApiCall for ReportAbuse {
     const COMMAND_ID: u32 = 31582;

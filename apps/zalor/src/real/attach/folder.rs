@@ -19,12 +19,15 @@ const MAX_FILES: usize = 0xffff;
 const PHOTOS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "jxl"];
 
 /// The zipped folder and what its message says about it.
-#[derive(Debug)]
 pub(super) struct Folder {
     pub name: String,
     pub data: Vec<u8>,
     pub info: FolderInfo,
 }
+
+zalo_redact::redacted_debug!(
+    struct Folder {}
+);
 
 /// Zips the folder at `root`. Blocking.
 pub(super) fn zip(root: &Path) -> Result<Folder, String> {

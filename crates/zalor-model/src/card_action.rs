@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::UserId;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardAction {
     /// A web link.
     Open(String),
@@ -25,9 +25,25 @@ pub enum CardAction {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum CardAction {
+        Open,
+        Send,
+        Copy,
+        Profile,
+        Chat,
+        Call,
+        Sms,
+    }
+);
+
 /// A chip an Official Account offers with its last message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuickReply {
     pub title: String,
     pub action: CardAction,
 }
+
+zalo_redact::redacted_debug!(
+    struct QuickReply {}
+);

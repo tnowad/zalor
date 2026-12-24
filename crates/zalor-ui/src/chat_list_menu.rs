@@ -15,7 +15,7 @@ use crate::row_dialogs::Extra;
 use crate::{modal, theme};
 
 /// What the user asked of the chat list. [`apply`] turns it into model changes and commands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ListIntent {
     Pin(ConvId, bool),
     MarkUnread(ConvId, bool),
@@ -37,6 +37,21 @@ pub enum ListIntent {
     },
     DeleteLabel(i64),
 }
+
+zalo_redact::redacted_debug!(
+    enum ListIntent {
+        Pin,
+        MarkUnread,
+        Archive,
+        Hide,
+        Delete,
+        Assign,
+        AssignMany,
+        CreateLabel,
+        EditLabel,
+        DeleteLabel,
+    }
+);
 
 /// Applies `intent` to the model and returns the command to send.
 pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Command> {

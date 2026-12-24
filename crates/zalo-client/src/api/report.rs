@@ -11,7 +11,7 @@ use crate::hosts::DomainType;
 use crate::http::{ApiRequest, Multipart, Part};
 
 /// A report about a person with one of their messages attached.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReportMessage {
     /// The reported person's id.
     pub to_id: String,
@@ -24,6 +24,8 @@ pub struct ReportMessage {
     /// `msg`: its text, or the address of its picture, video or voice.
     pub message: String,
 }
+
+zalo_redact::redacted_debug!(struct ReportMessage { reason });
 
 impl ReportMessage {
     /// The plaintext params; `msgList` is a JSON string inside them.

@@ -19,7 +19,7 @@ pub enum CallMemberState {
 }
 
 /// One member of a group call (never us).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CallMember {
     /// The member's media UID; 0 while only the Zalo id is known.
     pub uid: u32,
@@ -33,8 +33,10 @@ pub struct CallMember {
     pub speaking: bool,
 }
 
+zalo_redact::redacted_debug!(struct CallMember { uid, user, muted, camera_on, speaking });
+
 /// The group part of a running call.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct GroupCall {
     /// The group's name.
     pub title: String,
@@ -44,6 +46,10 @@ pub struct GroupCall {
     /// Members (media UIDs) muted on this computer only.
     pub silenced: Vec<u32>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GroupCall {}
+);
 
 impl GroupCall {
     /// The members in the call.
@@ -62,7 +68,7 @@ impl GroupCall {
 }
 
 /// A group call we are not in that can still be joined.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OngoingGroupCall {
     pub call_id: u32,
     pub conv: ConvId,
@@ -72,14 +78,23 @@ pub struct OngoingGroupCall {
     pub in_call: u32,
 }
 
+zalo_redact::redacted_debug!(struct OngoingGroupCall { call_id, conv, video, in_call });
+
 /// What to share in a call.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum ScreenSource {
     /// A whole monitor (`xcap::Monitor::id`).
     Monitor { id: u32, name: String },
     /// One window (`xcap::Window::id`).
     Window { id: u32, title: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum ScreenSource {
+        Monitor,
+        Window,
+    }
+);
 
 impl ScreenSource {
     pub fn label(&self) -> &str {
@@ -151,7 +166,7 @@ pub struct Redial {
 }
 
 /// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CallUpdate {
     /// The client started the group call the user asked for (or joined one).
     GroupStarted {
@@ -192,3 +207,19 @@ pub enum CallUpdate {
     /// not made.
     Problem { problem: CallProblem, refused: bool },
 }
+
+zalo_redact::redacted_debug!(
+    enum CallUpdate {
+        GroupStarted,
+        GroupIncoming,
+        Members,
+        Speaking,
+        OngoingGone,
+        PeerHold,
+        Link,
+        WeakNetwork,
+        Sharing,
+        Problem,
+    },
+    nested { Ongoing }
+);

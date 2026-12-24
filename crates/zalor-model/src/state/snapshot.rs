@@ -18,13 +18,15 @@ pub const SNAPSHOT_VERSION: u32 = 1;
 pub const MAX_CACHED_CONVERSATIONS: usize = crate::segments::MAX_SEGMENT_CONVERSATIONS;
 
 /// The latest messages of one conversation, oldest first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedMessages {
     pub conv: ConvId,
     pub messages: Vec<IncomingMessage>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+zalo_redact::redacted_debug!(struct CachedMessages { conv });
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub version: u32,
     pub account: Account,
@@ -53,6 +55,8 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
 }
+
+zalo_redact::redacted_debug!(struct Snapshot { version });
 
 impl State {
     /// A copy of the chat list, names and the newest `per_conversation` messages of every

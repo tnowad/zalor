@@ -26,13 +26,20 @@ use crate::image_viewer::{BUTTON, button, id};
 use crate::{icons, theme};
 
 /// What the overlay asks the app to do.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum VideoAction {
     /// Send this command (the download, again).
     Command(Box<Command>),
     /// Download the video and open it with the system's app.
     OpenExternally { url: String, name: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum VideoAction {
+        OpenExternally,
+    },
+    nested { Command }
+);
 
 /// How far the arrow keys seek.
 const SKIP_MS: u64 = 5_000;

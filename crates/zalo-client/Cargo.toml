@@ -23,6 +23,7 @@ unverified-api = []
 testing = []
 
 [dependencies]
+zalo-redact.workspace = true
 zalo-proto.workspace = true
 # zalo-realtime does not depend on zalo-client; the glue lives here (src/realtime.rs).
 zalo-realtime.workspace = true

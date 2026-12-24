@@ -101,7 +101,7 @@ impl DeviceStatus {
 }
 
 /// Contents of the linking QR (`zprotoTrustGenerateLinkingQr`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LinkingQr {
     /// Token from the server.
     pub token: String,
@@ -116,6 +116,8 @@ pub struct LinkingQr {
     /// Re-link id (re-link; Zalo then omits the secret).
     pub relink_id: Option<Vec<u8>>,
 }
+
+zalo_redact::redacted_debug!(struct LinkingQr { timestamp });
 
 impl LinkingQr {
     /// `Z1@` + basE91([`LinkingQrProto`]).
@@ -246,7 +248,7 @@ pub fn device_signature_message(
 /// (`ZprotoTrustCompanionLinkingData`). The three byte fields are what the
 /// client appends to the confirm URL as `encLinkingMetaData`,
 /// `encAccountSign` and `encDeviceSign`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CompanionLinkingProof {
     /// Link id.
     pub link_id: u64,
@@ -265,6 +267,8 @@ pub struct CompanionLinkingProof {
     /// Companion's device signature over `linking_metadata`.
     pub device_signature: [u8; 64],
 }
+
+zalo_redact::redacted_debug!(struct CompanionLinkingProof { link_id, companion_id, linking_timestamp });
 
 /// `zprotoTrustCreateCompanionLinkingProof`.
 ///
@@ -333,7 +337,7 @@ pub fn device_list_signature_message(list: &DeviceListProto) -> Result<Vec<u8>> 
 }
 
 /// A companion entry of a verified device list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CompanionDevice {
     /// Companion slot id (raw protobuf value; the wasm keeps the low 8 bits).
     pub companion_id: u32,
@@ -353,8 +357,10 @@ pub struct CompanionDevice {
     pub device_signature: Vec<u8>,
 }
 
+zalo_redact::redacted_debug!(struct CompanionDevice { companion_id, link_id, expiration });
+
 /// A device list whose signatures all verified.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeviceList {
     /// Account (master) id.
     pub master_id: String,
@@ -367,6 +373,8 @@ pub struct DeviceList {
     /// Companion entries, in list order.
     pub companions: Vec<CompanionDevice>,
 }
+
+zalo_redact::redacted_debug!(struct DeviceList { timestamp });
 
 /// Verifies the signatures of a serialised [`DeviceListProto`]
 /// (`zprotoTrustVerifyDeviceListFromBytes`, signature part only).

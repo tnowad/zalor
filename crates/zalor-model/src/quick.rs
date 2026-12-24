@@ -62,7 +62,7 @@ pub enum QuickOp {
 }
 
 /// Why a save or delete did not happen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QuickError {
     /// Nothing to save (the dialog keeps its button disabled, so this is a guard).
     Empty,
@@ -73,6 +73,15 @@ pub enum QuickError {
     /// The server (or the network) refused; the text is the server's own message, if any.
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum QuickError {
+        Empty,
+        LimitReached,
+        Duplicate,
+        Failed,
+    }
+);
 
 /// The result of the last save or delete.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -90,7 +90,7 @@ pub(super) fn consider<T: Transport + 'static>(
             return;
         };
         if let Err(reason) = prefetch(&live, &url, &name).await {
-            log::debug!("auto-download of {name} failed: {reason}");
+            log::debug!("an auto-download failed: {reason}");
         }
     });
 }

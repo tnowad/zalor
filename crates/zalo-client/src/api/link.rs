@@ -66,10 +66,14 @@ pub fn is_uri_encoded(s: &str) -> bool {
 /// `GET {file}/api/message/parselink` (11285): what the server knows about `link`.
 /// Params (PC `getLinkInformation`): `{link, version: 1, imei}`; `link` is `encodeURI`d unless
 /// it already is URI-encoded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ParseLink {
     pub link: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ParseLink {}
+);
 
 impl ParseLink {
     pub fn new(link: impl Into<String>) -> Self {
@@ -78,7 +82,7 @@ impl ParseLink {
 }
 
 /// The `data` of a `parselink` answer.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct LinkData {
     pub title: String,
@@ -94,13 +98,21 @@ pub struct LinkData {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct LinkData {}
+);
+
 /// The decrypted envelope of `parselink`: `{data: {...}, error_maps: {...}}`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct LinkInfo {
     pub data: LinkData,
     pub error_maps: Value,
 }
+
+zalo_redact::redacted_debug!(
+    struct LinkInfo {}
+);
 
 impl LinkInfo {
     /// The card, or `None` when PC would drop the preview (`_H.transformResponse`): a download
@@ -151,7 +163,7 @@ impl ApiCall for ParseLink {
 }
 
 /// The card of a link message (PC `content.link` of an `MSG_LINK_CLIENT`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct LinkWire {
     pub href: String,
     /// The site; the card's third line.
@@ -165,6 +177,8 @@ pub struct LinkWire {
     /// The media object as JSON text (`JSON.stringify(media)`).
     pub media: String,
 }
+
+zalo_redact::redacted_debug!(struct LinkWire { kind });
 
 /// `sendLinkMessage`'s base keys, then `buildParams`'s `ttl`.
 fn link_params(msg: &str, link: &LinkWire, language: &str) -> Params {
@@ -188,13 +202,15 @@ fn link_params(msg: &str, link: &LinkWire, language: &str) -> Params {
 
 /// `POST {chat}/api/message/link` (11286), query `nretry`: a 1-1 link message. After the base
 /// keys PC adds `toId` (note the case), `clientId` and an empty `mentionInfo`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendUserLink {
     pub to_id: String,
     pub msg: String,
     pub client_id: i64,
     pub link: LinkWire,
 }
+
+zalo_redact::redacted_debug!(struct SendUserLink { client_id });
 
 impl ApiCall for SendUserLink {
     const COMMAND_ID: u32 = 11286;
@@ -217,7 +233,7 @@ impl ApiCall for SendUserLink {
 /// `POST {group}/api/group/sendlink` (11193), query `nretry`: a group link message. After the
 /// base keys PC adds `grid`, `clientId`, `mentionInfo` (the JSON of the text's mentions) and
 /// `imei`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupLink {
     pub grid: String,
     pub msg: String,
@@ -226,6 +242,8 @@ pub struct SendGroupLink {
     /// `mentionInfo`: the JSON of the text's mentions (`[]` for none).
     pub mention_info: String,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupLink { client_id });
 
 impl ApiCall for SendGroupLink {
     const COMMAND_ID: u32 = 11193;

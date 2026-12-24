@@ -56,7 +56,7 @@ pub struct Assignee {
 }
 
 /// A task.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Task {
     pub id: String,
     pub creator: UserId,
@@ -78,6 +78,8 @@ pub struct Task {
     #[serde(default)]
     pub schedule: Option<Schedule>,
 }
+
+zalo_redact::redacted_debug!(struct Task { creator, due, date_type, updated, conv });
 
 /// What a task is to one user (`classifyTodoItem`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,7 +181,7 @@ fn on_tab(tab: Tab, c: Class) -> bool {
 }
 
 /// The tasks and the load state.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 #[expect(clippy::struct_excessive_bools, reason = "independent load flags")]
 pub struct TodoState {
     tasks: BTreeMap<String, Task>,
@@ -198,6 +200,8 @@ pub struct TodoState {
     /// `task_setting.enable_repeat == 1`: the editor offers the reminder.
     repeat: bool,
 }
+
+zalo_redact::redacted_debug!(struct TodoState { loaded, loading, failed, creating, disabled, repeat });
 
 /// Why a board action failed, and its message in the PC client's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,7 +233,7 @@ pub enum TodoNotice {
 }
 
 /// What the real client reports back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TodoEvent {
     /// Tasks read from the service (`updated` replace or add, `deleted` go).
     Synced {
@@ -255,8 +259,21 @@ pub enum TodoEvent {
     Notice(TodoNotice),
 }
 
+zalo_redact::redacted_debug!(
+    enum TodoEvent {
+        Synced,
+        SyncFailed,
+        Enabled,
+        Removed,
+        Failed,
+        Repeat,
+        Notice,
+    },
+    nested { Created, Changed }
+);
+
 /// What the UI asks of the service.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TodoCommand {
     /// Read the board (`todo/verify`, paged).
     Load,
@@ -279,8 +296,18 @@ pub enum TodoCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum TodoCommand {
+        Load,
+        SetStatus,
+        Delete,
+        Remind,
+    },
+    nested { Create, Update }
+);
+
 /// What the editor collects for a task.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TaskDraft {
     pub text: String,
     pub description: String,
@@ -292,8 +319,10 @@ pub struct TaskDraft {
     pub schedule: Option<Schedule>,
 }
 
+zalo_redact::redacted_debug!(struct TaskDraft { due });
+
 /// A task to make. `local_id` is the pending message row that carries the task's text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NewTask {
     pub conv: ConvId,
     pub local_id: crate::ids::LocalId,
@@ -306,6 +335,8 @@ pub struct NewTask {
     /// The creator is the only assignee: the task starts accepted.
     pub self_only: bool,
 }
+
+zalo_redact::redacted_debug!(struct NewTask { conv, local_id, due, self_only });
 
 /// Why a new task cannot be made yet (the editor's checks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -585,7 +616,7 @@ impl TodoState {
 }
 
 /// A `chat.todo` line in a chat: what it says and the task it is about (`addTodoMsg`).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TaskCard {
     /// `todo.create`, `todo.update`, `todo.delete`, `todo.remind` and so on.
     pub action: String,
@@ -595,6 +626,10 @@ pub struct TaskCard {
     #[serde(default)]
     pub names: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct TaskCard {}
+);
 
 impl TaskCard {
     /// The task was deleted or the line says so.

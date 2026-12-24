@@ -17,7 +17,7 @@ use crate::window::MessageWindow;
 ///
 /// Zalo keeps the labels as one list, each with the conversations it is on; a conversation has
 /// at most one label.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Label {
     pub id: i64,
     /// The name the user gave it; empty for a built-in label that has a `text_key`.
@@ -32,6 +32,8 @@ pub struct Label {
     pub create_time: i64,
     pub conversations: Vec<ConvId>,
 }
+
+zalo_redact::redacted_debug!(struct Label { id, offset, create_time });
 
 impl Label {
     /// The name to show: the text, or the built-in label's English name.
@@ -54,7 +56,7 @@ pub const LABEL_COLORS: [&str; 8] = [
 ];
 
 /// The newest message of a conversation, which "mark as unread" and "delete" name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LastRef {
     pub sender: UserId,
     /// The sender's `cliMsgId` when known, else the server id.
@@ -63,8 +65,10 @@ pub struct LastRef {
     pub ts: Timestamp,
 }
 
+zalo_redact::redacted_debug!(struct LastRef { sender, ts });
+
 /// Something the chat list asks the client to do. `ticket` comes back in the answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ListCommand {
     LoadLabels,
     Pin {
@@ -142,6 +146,24 @@ pub enum ListCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum ListCommand {
+        LoadLabels,
+        Pin,
+        MarkUnread,
+        Archive,
+        Hide,
+        Delete,
+        SaveLabels,
+        SearchStored,
+        SetMute,
+        SetNickname,
+        SetHiddenPin,
+        Report,
+        ReportMessage,
+    }
+);
+
 /// `until_ms` of a mute that has no end.
 pub const MUTE_FOREVER: i64 = i64::MAX;
 
@@ -201,15 +223,23 @@ impl ReportReason {
 }
 
 /// How a report stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ReportState {
     Sending(u64),
     Sent,
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum ReportState {
+        Sending,
+        Sent,
+        Failed,
+    }
+);
+
 /// What the account knows about the PIN of its hidden chats.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum HiddenPin {
     /// Not asked yet (or the server could not say).
     #[default]
@@ -219,6 +249,14 @@ pub enum HiddenPin {
     /// A PIN is set; this is the server's copy, the MD5 hex of the digits.
     Set(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum HiddenPin {
+        Unknown,
+        NotSet,
+        Set,
+    }
+);
 
 /// The MD5 hex of a hidden-chat PIN, as the official client keeps and sends it.
 pub fn pin_hash(pin: &str) -> String {
@@ -245,7 +283,7 @@ pub struct PinLimits {
 }
 
 /// The client's news for the chat list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ListEvent {
     /// The account's pin limits (at sign-in).
     PinLimits(PinLimits),
@@ -287,15 +325,37 @@ pub enum ListEvent {
     Reported { ticket: u64 },
 }
 
+zalo_redact::redacted_debug!(
+    enum ListEvent {
+        PinLimits,
+        LabelsLoaded,
+        LabelsSaved,
+        Settled,
+        PinsChanged,
+        ArchivedSet,
+        UnreadMarksSet,
+        HiddenChanged,
+        HiddenSet,
+        StoredHits,
+        MutesLoaded,
+        MuteChanged,
+        NicknamesLoaded,
+        HiddenPin,
+        Reported,
+    }
+);
+
 /// A message found in the synced history on disk.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StoredHit {
     pub conv: ConvId,
     pub message: crate::domain::IncomingMessage,
 }
 
+zalo_redact::redacted_debug!(struct StoredHit { conv });
+
 /// What an optimistic change needs to be put back.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) enum Undo {
     Pin {
         conv: ConvId,
@@ -331,8 +391,22 @@ pub(crate) enum Undo {
     Report,
 }
 
+zalo_redact::redacted_debug!(
+    enum Undo {
+        Pin,
+        Unread,
+        Tab,
+        Hide,
+        Delete,
+        Labels,
+        Nickname,
+        HiddenPin,
+        Report,
+    }
+);
+
 /// The chat list's side data, kept next to (not inside) each [`Conversation`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ListMeta {
     /// Groups with an unread message that mentions the account (or everyone).
     pub mentions: HashSet<ConvId>,
@@ -355,3 +429,5 @@ pub(crate) struct ListMeta {
     /// "X reacted …" rows ([`crate::State::reaction_line`]).
     pub reaction_lines: HashMap<ConvId, crate::state::ReactionLine>,
 }
+
+zalo_redact::redacted_debug!(struct ListMeta { labels_version, next_ticket });

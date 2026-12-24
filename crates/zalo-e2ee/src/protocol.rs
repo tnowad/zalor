@@ -353,7 +353,7 @@ pub fn done_process_body(items: &[SessionItem]) -> Value {
 /// One `eesession[]` item (517/516 pulls; 543/544/548/549/580/581 pushes):
 /// `{cmd, subCmd, msgId, sessionData: {uidFrom, uidTo, reqServerTs, forwardTs,
 /// data, deviceId, msgId, type, deleteType?, threadId?, ignore?}}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SessionItem {
     /// The item's `cmd` (offline pulls carry it), else the cmd of the frame.
     pub cmd: i64,
@@ -376,6 +376,8 @@ pub struct SessionItem {
     /// 561 `tId`: the group of a sender key (raw id, no `g`).
     pub group_id: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct SessionItem { cmd, device, ts, kind, delete_type, ignore });
 
 impl SessionItem {
     pub fn parse(item: &Value) -> Option<Self> {
@@ -510,7 +512,7 @@ pub fn list_user_e2ee_body(last_id: Option<&str>) -> Value {
 
 /// A 563 answer `{data: {ts, threads: [{uid, devices: [{di, iid}]}], uids,
 /// waitUids, pendingUids, hasMore, lastId}}`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct E2eeList {
     /// Peers with their devices and registration ids.
     pub threads: Vec<(String, Vec<(u32, u32)>)>,
@@ -521,6 +523,8 @@ pub struct E2eeList {
     pub has_more: bool,
     pub last_id: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct E2eeList { has_more });
 
 pub fn parse_list_user_e2ee(answer: &Value) -> std::result::Result<E2eeList, i64> {
     let data = &answer["data"];
@@ -600,7 +604,7 @@ pub fn sender_device(raw: &Value) -> Option<u32> {
 /// One device's entry of a 1-1 send's `listParams`, keys in the order Zalo
 /// PC writes them (`buildMsgParams` → `buildParams`): `message`,
 /// `textProperties`, `e2eeExt`, `ttl`, `toId`, `platform`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct DeviceParams {
     pub message: String,
     #[serde(rename = "textProperties", skip_serializing_if = "Option::is_none")]
@@ -612,6 +616,8 @@ pub struct DeviceParams {
     pub to_id: String,
     pub platform: u32,
 }
+
+zalo_redact::redacted_debug!(struct DeviceParams { ttl, platform });
 
 impl DeviceParams {
     /// The entry for one encrypted text.

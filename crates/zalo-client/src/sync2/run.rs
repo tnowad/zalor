@@ -29,7 +29,7 @@ const MENTION_ALL: &str = "-1";
 const GID_CHUNK: usize = 50;
 
 /// A part of the history the phone could not send.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BatchFailure {
     /// The partition (`oneone/<gid>`, `group/<gid>`), or empty when the batch named none.
     pub partition: String,
@@ -38,8 +38,12 @@ pub struct BatchFailure {
     pub code: i64,
 }
 
+zalo_redact::redacted_debug!(
+    struct BatchFailure {}
+);
+
 /// One synced message, ids resolved where possible.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncedMessage {
     /// Server message id (`globalId`); `"0"` when the phone has none.
@@ -62,6 +66,8 @@ pub struct SyncedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<Value>,
 }
+
+zalo_redact::redacted_debug!(struct SyncedMessage { ts, msg_type, status });
 
 impl SyncedMessage {
     /// The disappearing-message ttl in milliseconds (`meta.ttl`), 0 for none.
@@ -91,7 +97,7 @@ impl SyncedMessage {
 }
 
 /// One synced conversation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SyncedConversation {
     /// `oneone/<gid>` or `group/<gid>`.
     pub partition: String,
@@ -108,8 +114,10 @@ pub struct SyncedConversation {
     pub messages: Vec<SyncedMessage>,
 }
 
+zalo_redact::redacted_debug!(struct SyncedConversation { group, last_ts, responded_by_me });
+
 /// What a run produced.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SyncResult {
     /// Newest activity first.
     pub conversations: Vec<SyncedConversation>,
@@ -118,6 +126,10 @@ pub struct SyncResult {
     /// Set when the run stopped after the conversation list; what arrived before is kept.
     pub incomplete: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct SyncResult {}
+);
 
 impl SyncResult {
     pub fn message_count(&self) -> usize {

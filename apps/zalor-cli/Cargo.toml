@@ -12,6 +12,7 @@ name = "zalor"
 path = "src/main.rs"
 
 [dependencies]
+zalo-redact.workspace = true
 zalo-backup.workspace = true
 # `unverified-api`: 1-1 send, typing, read receipts, reactions and recall
 # (`send --user`, `typing`, `read`, `react`, `recall`).

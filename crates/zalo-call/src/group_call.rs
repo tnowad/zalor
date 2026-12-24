@@ -92,7 +92,7 @@ pub enum MemberState {
 }
 
 /// One member of the call (never ourselves).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Member {
     /// Media UID; `None` for someone we invited whose UID is not known yet.
     pub uid: Option<u32>,
@@ -105,13 +105,19 @@ pub struct Member {
     pub camera_on: bool,
 }
 
+zalo_redact::redacted_debug!(struct Member { uid, muted, camera_on });
+
 /// Someone to invite.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Invitee {
     pub zalo_id: String,
     pub name: String,
     pub avatar: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Invitee {}
+);
 
 /// Why a group call ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +151,7 @@ pub enum GroupEndReason {
 }
 
 /// What the app shows.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum GroupEvent {
     /// A group call rings us.
@@ -178,6 +184,18 @@ pub enum GroupEvent {
         duration_s: u32,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum GroupEvent {
+        Incoming,
+        Phase,
+        Members,
+        Ongoing,
+        OngoingGone,
+        ShareFailed,
+        Ended,
+    }
+);
 
 /// What the media session needs.
 #[derive(Debug, Clone, PartialEq)]
@@ -232,7 +250,7 @@ pub enum GroupCallError {
 
 /// A running group call announced by its chat card (`recommened.groupcall`): enough to ask to
 /// join it with 12043 (`docs/re/calls.md` §10.8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupCard {
     pub call_id: u32,
     /// `hostId` of the card.
@@ -246,6 +264,8 @@ pub struct GroupCard {
     pub data: String,
 }
 
+zalo_redact::redacted_debug!(struct GroupCard { call_id, host_call });
+
 /// How long a chat card stays joinable without news of its end.
 const CARD_TTL: Duration = Duration::from_hours(2);
 /// How long 12043 may take.
@@ -255,7 +275,7 @@ const SRC_JOIN_BUBBLE: i64 = 101;
 /// The join answer of a call that is over.
 const JOIN_ENDED: i64 = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     /// 12043 sent, the answer is pending.
     Joining,
@@ -266,6 +286,16 @@ enum State {
     Incoming,
     Connected,
 }
+
+zalo_redact::redacted_debug!(
+    enum State {
+        Joining,
+        Requesting,
+        Preparing,
+        Incoming,
+        Connected,
+    }
+);
 
 /// Where our screen share is (12044).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

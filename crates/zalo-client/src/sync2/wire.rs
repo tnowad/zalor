@@ -34,7 +34,7 @@ pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub const NOT_SUPPORTED: i64 = 211;
 
 /// One `req.queries[]` entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct Query {
     /// `""` for the conversation list, else `oneone/<gid>` or `group/<gid>`.
     pub partition: String,
@@ -42,6 +42,8 @@ pub struct Query {
     pub to: u64,
     pub limit: u64,
 }
+
+zalo_redact::redacted_debug!(struct Query { from, to, limit });
 
 /// A fresh `syncId`: 32 base62 characters (the official `generateRandomString(32)`; hex is
 /// reported to be rejected).

@@ -97,7 +97,7 @@ impl ApiCode {
 }
 
 /// Everything that can go wrong talking to Zalo.
-#[derive(Debug, Error)]
+#[derive(Error)]
 pub enum Error {
     /// The request did not complete (connect error, timeout, I/O).
     #[error("transport: {0}")]
@@ -119,11 +119,11 @@ pub enum Error {
     #[error("session expired (Zalo error {}: {message})", code.code())]
     SessionExpired { code: ApiCode, message: String },
     /// The body is not the expected `{error_code, error_message, data}` JSON.
-    #[error("malformed response: {0}")]
+    #[error("malformed response: {}", zalo_redact::scrub(.0))]
     Envelope(String),
     #[error(transparent)]
     Codec(#[from] CodecError),
-    #[error("json: {0}")]
+    #[error("json: {}", zalo_redact::scrub(&.0.to_string()))]
     Json(#[from] serde_json::Error),
     /// The host map has no host for this domain type.
     #[error("no host for domain {0:?}")]
@@ -137,6 +137,27 @@ pub enum Error {
     Storage(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// The variant and the `Display` text only: never the HTTP body or the envelope's `data`.
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let variant = match self {
+            Self::Transport(_) => "Transport",
+            Self::Http { .. } => "Http",
+            Self::Api { .. } => "Api",
+            Self::SessionExpired { .. } => "SessionExpired",
+            Self::Envelope(_) => "Envelope",
+            Self::Codec(_) => "Codec",
+            Self::Json(_) => "Json",
+            Self::NoHost(_) => "NoHost",
+            Self::Url(_) => "Url",
+            Self::Login(_) => "Login",
+            Self::Storage(_) => "Storage",
+            Self::Io(_) => "Io",
+        };
+        write!(f, "{variant}({self})")
+    }
 }
 
 impl Error {
@@ -213,6 +234,23 @@ mod tests {
         // -69 asks to stop retrying for a while; neither ends the session.
         for code in [112, -69, 101, 103, 599, 601, 0x7fff] {
             assert!(!Error::api(code, "x", None).is_session_expired(), "{code}");
+        }
+    }
+
+    #[test]
+    fn bodies_data_and_quoted_values_stay_out() {
+        let json = serde_json::from_str::<u64>(r#""0900000000""#).unwrap_err();
+        for e in [
+            Error::Http {
+                status: 500,
+                body: "secret".into(),
+            },
+            Error::api(1, "no", Some(serde_json::json!({"msg": "secret"}))),
+            Error::from(json),
+            Error::Envelope(r"unknown variant `secret`".into()),
+        ] {
+            let text = format!("{e} {e:?}");
+            assert!(!text.contains("secret") && !text.contains("0900"), "{text}");
         }
     }
 

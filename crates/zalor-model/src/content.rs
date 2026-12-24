@@ -4,7 +4,7 @@
 use crate::ids::{MsgId, UserId};
 
 /// The quoted message of a reply.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReplyQuote {
     pub sender: Option<UserId>,
     /// The quoted message's server id, to jump to it.
@@ -15,8 +15,10 @@ pub struct ReplyQuote {
     pub thumb_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct ReplyQuote { sender, msg });
+
 /// A shared web link with its preview.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LinkPreview {
     pub url: String,
     pub title: String,
@@ -29,8 +31,10 @@ pub struct LinkPreview {
     pub sticker_pack: Option<u64>,
 }
 
+zalo_redact::redacted_debug!(struct LinkPreview { sticker_pack });
+
 /// A shared contact (business card).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ContactCard {
     pub user_id: Option<UserId>,
     pub name: String,
@@ -39,13 +43,19 @@ pub struct ContactCard {
     pub detail: String,
 }
 
+zalo_redact::redacted_debug!(struct ContactCard { user_id });
+
 /// A shared location. Coordinates are kept as the decimal strings Zalo sent.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Location {
     pub lat: String,
     pub lng: String,
     pub label: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Location {}
+);
 
 impl Location {
     /// The location on OpenStreetMap.
@@ -59,7 +69,7 @@ impl Location {
 
 /// A poll message: a created poll as a card (live from the group board when it is loaded),
 /// votes and changes as notices.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Poll {
     pub question: String,
     /// What happened: `None` for a new poll, else the notice line ("X voted ...").
@@ -68,11 +78,17 @@ pub struct Poll {
     pub poll_id: Option<crate::group_tools::PollId>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Poll {}
+);
+
 /// Where a picture sits in an album (several photos sent together).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Album {
     pub id: String,
     /// 0-based position.
     pub index: u32,
     pub total: u32,
 }
+
+zalo_redact::redacted_debug!(struct Album { index, total });

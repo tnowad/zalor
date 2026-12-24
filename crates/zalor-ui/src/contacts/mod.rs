@@ -87,7 +87,7 @@ impl ContactsTab {
 }
 
 /// What the contacts screen (or the profile dialog, or the chat header) asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ContactsAction {
     /// Ask for requests, blocked list and birthdays.
     Load,
@@ -148,6 +148,35 @@ pub enum ContactsAction {
     /// Ask, then delete the chat (the chat list's dialog).
     DeleteChat(ConvId),
 }
+
+zalo_redact::redacted_debug!(
+    enum ContactsAction {
+        BlockInvite,
+        Wish,
+        Load,
+        Open,
+        Message,
+        Profile,
+        Find,
+        Send,
+        Accept,
+        Decline,
+        Undo,
+        DismissSuggestion,
+        LoadMyQr,
+        HideActivities,
+        BlockOa,
+        Label,
+        Block,
+        Unblock,
+        FeedBlock,
+        MarkSeen,
+        AcceptInvite,
+        DeclineInvite,
+        Report,
+        DeleteChat,
+    }
+);
 
 #[derive(Default)]
 pub struct ContactsView {

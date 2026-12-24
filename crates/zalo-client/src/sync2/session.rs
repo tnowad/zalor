@@ -33,11 +33,15 @@ pub(crate) struct SessionSpec {
 }
 
 /// Decrypted and decompressed chunk payloads (protobuf bytes), and the parts the phone failed.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct SessionOutput {
     pub chunks: Vec<Vec<u8>>,
     pub failures: Vec<BatchFailure>,
 }
+
+zalo_redact::redacted_debug!(
+    struct SessionOutput {}
+);
 
 /// Shared state of a run that every session uses.
 pub(crate) struct Ctx<'a, I> {

@@ -35,7 +35,11 @@ pub(super) fn load(root: &Path, uid: &str) -> Map {
     };
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("the drafts {} are not valid: {e}", path.display());
+            log::warn!(
+                "the drafts {} are not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             Map::new()
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Map::new(),

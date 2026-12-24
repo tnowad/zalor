@@ -28,7 +28,7 @@ const GAP: f32 = 6.0;
 const AVATAR: f32 = 64.0;
 
 /// One drawn piece, in card coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum Part {
     Picture { rect: Rect, url: String },
     Avatar { center: Pos2, url: String },
@@ -36,6 +36,16 @@ enum Part {
     Divider { y: f32 },
     Button { rect: Rect, galley: Arc<Galley> },
 }
+
+zalo_redact::redacted_debug!(
+    enum Part {
+        Picture,
+        Avatar,
+        Text,
+        Divider,
+        Button,
+    }
+);
 
 /// What a click on a part of a card does.
 #[derive(Clone, Debug, PartialEq, Eq)]

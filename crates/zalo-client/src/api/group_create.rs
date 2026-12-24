@@ -26,7 +26,7 @@ pub const MEMBER_FROM_PHONE: i64 = 85;
 pub const INVALID_NAME_CHARS: &[char] = &['`', '~', '!', '@', '#', '%', '*', '^', '$'];
 
 /// `GET {group}/api/group/create/v2` (12443): a new group with `members` (not the account).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreateGroup {
     /// The client's id for the request (a millisecond time).
     pub client_id: i64,
@@ -38,6 +38,8 @@ pub struct CreateGroup {
     /// The user typed the name (`nameChanged` 1), rather than it being made from members.
     pub name_changed: bool,
 }
+
+zalo_redact::redacted_debug!(struct CreateGroup { client_id, name_changed });
 
 impl CreateGroup {
     /// A group of friends named `name`, or (empty `name`) named after them
@@ -91,7 +93,7 @@ impl ApiCall for CreateGroup {
 }
 
 /// `group/create/v2` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CreateGroupResp {
     /// The new group's id (without the `g` the official client prefixes locally).
@@ -107,6 +109,8 @@ pub struct CreateGroupResp {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct CreateGroupResp { exist_group });
 
 /// `name` without the characters the official client strips, trimmed.
 pub fn clean_name(name: &str) -> String {
@@ -145,7 +149,7 @@ pub fn default_name(member_names: &[&str]) -> String {
 
 /// `POST {file}/api/group/upavatar` (11195): the photo of group `group_id` as multipart
 /// `fileContent`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UploadGroupAvatar {
     pub group_id: String,
     /// The account's uid (the `clientId` is `<uid><time>`).
@@ -155,6 +159,8 @@ pub struct UploadGroupAvatar {
     /// JPEG bytes.
     pub jpeg: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct UploadGroupAvatar { width, height });
 
 impl UploadGroupAvatar {
     pub fn params(&self, info: &ClientInfo) -> Params {

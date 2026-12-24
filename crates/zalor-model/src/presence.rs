@@ -50,7 +50,7 @@ impl Activity {
 }
 
 /// Someone who is doing something in a conversation right now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Typer {
     pub user: UserId,
     pub activity: Activity,
@@ -60,6 +60,8 @@ pub struct Typer {
     /// Typing on a computer.
     pub on_pc: bool,
 }
+
+zalo_redact::redacted_debug!(struct Typer { user, expires });
 
 /// How active a user is, as the header and the avatar dot show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -219,30 +219,12 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: TodoCommand) {
     }
 }
 
-/// The precise cause of a failed call for the log: HTTP status with a body snippet, or the Zalo
-/// error code, message and data. Long opaque tokens (keys, cookies, ciphertext) are redacted.
+/// The cause of a failed call for the log: the HTTP status or the Zalo error code and message,
+/// never the body or the data (a to-do's text comes back in them).
 fn describe(e: &Error) -> String {
-    fn snippet(s: &str) -> String {
-        let cut: String = s.chars().take(300).collect();
-        cut.split(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '}' | ':'))
-            .filter(|w| !w.is_empty())
-            .map(|w| if w.len() >= 32 { "<redacted>" } else { w })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
     match e {
-        Error::Http { status, body } => format!("HTTP status {status}, body: {}", snippet(body)),
-        Error::Api {
-            code,
-            message,
-            data,
-        } => format!(
-            "Zalo error_code {}, message {message:?}, data: {}",
-            code.code(),
-            snippet(&data.as_ref().map(ToString::to_string).unwrap_or_default())
-        ),
-        Error::Envelope(m) => format!("malformed response: {}", snippet(m)),
-        other => format!("{other} ({other:?})"),
+        Error::Http { status, .. } => format!("HTTP status {status}"),
+        other => other.to_string(),
     }
 }
 

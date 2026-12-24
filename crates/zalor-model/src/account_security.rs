@@ -4,7 +4,7 @@
 use crate::{Command, Secret, State};
 
 /// [`Command::Security`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SecurityCommand {
     /// Whether there is a password, and whether two-step verification is on.
     Load,
@@ -14,8 +14,16 @@ pub enum SecurityCommand {
     SetTwoFactor { on: bool, otp: Option<Secret> },
 }
 
+zalo_redact::redacted_debug!(
+    enum SecurityCommand {
+        Load,
+        ChangePassword,
+        SetTwoFactor,
+    }
+);
+
 /// What the client answers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SecurityEvent {
     /// `None`: the server did not say.
     Loaded {
@@ -34,13 +42,31 @@ pub enum SecurityEvent {
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum SecurityEvent {
+        Loaded,
+        PasswordChanged,
+        TwoFactorChanged,
+        CodeNeeded,
+        Failed,
+    }
+);
+
 /// How the last change went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SecurityOutcome {
     PasswordChanged,
     TwoFactorChanged,
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum SecurityOutcome {
+        PasswordChanged,
+        TwoFactorChanged,
+        Failed,
+    }
+);
 
 /// The state behind the card.
 #[derive(Clone, Debug, Default)]

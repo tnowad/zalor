@@ -90,13 +90,15 @@ pub enum WsError {
 pub const MAX_INFLATED: u64 = 32 * 1024 * 1024;
 
 /// One websocket binary message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Frame {
     pub version: u8,
     pub cmd: u16,
     pub sub_cmd: u8,
     pub payload: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct Frame { version, cmd, sub_cmd });
 
 impl Frame {
     /// A version-1 frame.
@@ -200,7 +202,7 @@ pub fn is_bare(payload: &Value) -> bool {
 }
 
 /// A decoded inbound frame.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Inbound {
     /// No envelope (cmd 2 pong, cmd 4 reply): the payload JSON as sent.
     Bare(Value),
@@ -208,6 +210,8 @@ pub enum Inbound {
     /// (see [`unwrap_inner`]).
     Data(Value),
 }
+
+zalo_redact::redacted_debug!(enum Inbound {}, nested { Bare, Data });
 
 /// Decode a received frame all the way: bare payloads are returned as-is;
 /// envelopes go through [`Payload::decode_json`] and [`unwrap_inner`].
@@ -262,7 +266,7 @@ pub fn unwrap_inner(decoded: Value) -> Result<Value, WsError> {
 }
 
 /// Incoming payload envelope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct Payload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<i64>,
@@ -276,6 +280,8 @@ pub struct Payload {
     #[serde(default)]
     pub data: Value,
 }
+
+zalo_redact::redacted_debug!(struct Payload { encrypt });
 
 impl Payload {
     /// Decode `data` per `encrypt`; see [`decode_data`].

@@ -91,7 +91,7 @@ pub struct QrLogin {
     pub phase: QrPhase,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QrPhase {
     /// Waiting for the client to produce a QR code.
     Requesting,
@@ -108,6 +108,16 @@ pub enum QrPhase {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum QrPhase {
+        Requesting,
+        Waiting,
+        Scanned,
+        Expired,
+        Failed,
+    }
+);
+
 /// A picture asked for with [`State::request_media`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Media {
@@ -118,7 +128,7 @@ pub enum Media {
 }
 
 /// Where a video fetched for the in-app player ([`State::request_video`]) is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum VideoLoad {
     Downloading {
         done: u64,
@@ -129,10 +139,18 @@ pub enum VideoLoad {
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum VideoLoad {
+        Downloading,
+        Ready,
+        Failed,
+    }
+);
+
 /// The whole app model. Changed by [`State::apply`] for client events and by the intent methods
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct State {
     session: Session,
     connection: ConnectionState,
@@ -248,6 +266,8 @@ pub struct State {
     /// See [`State::changes`].
     changes: u64,
 }
+
+zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
 
 impl State {
     pub fn new() -> Self {

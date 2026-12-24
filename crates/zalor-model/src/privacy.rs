@@ -86,7 +86,7 @@ impl PrivacyKey {
 }
 
 /// What the client tells the model about the settings.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PrivacyEvent {
     /// The settings as the server has them (keys not in the answer keep their value).
     Loaded(Vec<(PrivacyKey, i64)>),
@@ -98,8 +98,17 @@ pub enum PrivacyEvent {
     UpdateFailed { key: PrivacyKey, reason: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum PrivacyEvent {
+        Loaded,
+        LoadFailed,
+        Updated,
+        UpdateFailed,
+    }
+);
+
 /// What the model asks the client to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PrivacyCommand {
     /// `setting/me`.
     Load,
@@ -107,8 +116,15 @@ pub enum PrivacyCommand {
     Set { key: PrivacyKey, value: i64 },
 }
 
+zalo_redact::redacted_debug!(
+    enum PrivacyCommand {
+        Load,
+        Set,
+    }
+);
+
 /// The settings as the page shows them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Privacy {
     /// What the page shows (the confirmed value, or the one being sent).
     shown: HashMap<PrivacyKey, i64>,
@@ -121,6 +137,8 @@ pub struct Privacy {
     /// The last failure, for the page to show.
     error: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct Privacy { loaded, requested });
 
 impl Privacy {
     /// The value to show. Like the PC (`La`: `getSetting(key) || 0`), an unknown value is 0.

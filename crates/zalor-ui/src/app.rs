@@ -60,11 +60,15 @@ const NAV_GAP: f32 = 7.0;
 const READY_FRAMES: u8 = 3;
 
 /// Title, app id and size of the window.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct WindowSpec {
     pub title: String,
     pub app_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct WindowSpec {}
+);
 
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);

@@ -259,12 +259,14 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
 // ---- search highlights -------------------------------------------------------------------------
 
 /// What the log highlights for an open in-chat search.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Highlight {
     pub query: String,
     /// The message the search is on: its matches get the stronger colour.
     pub current: Option<u64>,
 }
+
+zalo_redact::redacted_debug!(struct Highlight { current });
 
 /// Rectangles (galley coordinates) covering every match of `query` in `galley`'s text, ignoring
 /// case and accents. A match that wraps gives one rectangle per row.

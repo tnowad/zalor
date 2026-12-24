@@ -43,7 +43,7 @@ pub enum ThreadKind {
 }
 
 /// Everything the client reports, in order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum RealtimeEvent {
     /// A connection attempt to `url` is starting.
@@ -114,6 +114,33 @@ pub enum RealtimeEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum RealtimeEvent {
+        Connecting,
+        Connected,
+        Disconnected,
+        Unknown,
+        FrameError,
+    },
+    nested {
+        Terminated,
+        Batch,
+        Message,
+        Undo,
+        Delivered,
+        Seen,
+        ClearUnread,
+        E2eeSession,
+        Control,
+        Typing,
+        OnlineStatus,
+        Action,
+        Reaction,
+        InteractiveFile,
+        CloudNeedVerify
+    }
+);
+
 /// Why a connection ended (the client will retry).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -159,7 +186,7 @@ impl DisconnectReason {
 }
 
 /// Why the client stopped.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TerminalReason {
     /// cmd 3000 (`MAX_CONNECTION`): another web/PC session took over.
@@ -176,6 +203,16 @@ pub enum TerminalReason {
     /// [`crate::RealtimeHandle::shutdown`] was called.
     Shutdown,
 }
+
+zalo_redact::redacted_debug!(
+    enum TerminalReason {
+        SessionTakenOver,
+        ServerClosed,
+        RetriesExhausted,
+        SessionExpired,
+        Shutdown,
+    }
+);
 
 /// What the client reads from the AUTHEN `data`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -237,16 +274,18 @@ impl AuthInfo {
 }
 
 /// One queue cursor in `queueStatus` (key `"<cmd>_<subCmd>"`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct QueueStatus {
     pub ids: Vec<String>,
     pub last_id: Option<String>,
     pub evict: Option<i64>,
 }
 
+zalo_redact::redacted_debug!(struct QueueStatus { evict });
+
 /// The container shared by every message-queue and control-queue frame
 /// (capture web-1 §3.1, §3.4). Its items come as separate events after it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct QueueBatch {
     pub cmd: u16,
     pub sub_cmd: u8,
@@ -262,6 +301,8 @@ pub struct QueueBatch {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct QueueBatch { cmd, sub_cmd, more });
+
 /// `paramsExt` of a group message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ParamsExt {
@@ -272,7 +313,7 @@ pub struct ParamsExt {
 }
 
 /// A chat message (`groupMsgs[]` item, verified; `msgs[]` item, unverified).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ChatMessage {
     pub thread: ThreadKind,
     /// The peer's uid for 1-1 (`idTo` if sent by us, else `uidFrom`); the
@@ -310,6 +351,8 @@ pub struct ChatMessage {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct ChatMessage { ts, status, ttl, is_self });
+
 impl ChatMessage {
     /// `content` when it is plain text.
     pub fn text(&self) -> Option<&str> {
@@ -318,7 +361,7 @@ impl ChatMessage {
 }
 
 /// A recalled message (`content.deleteMsg` present). Unverified.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct UndoEvent {
     pub thread: ThreadKind,
     pub thread_id: String,
@@ -334,9 +377,11 @@ pub struct UndoEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct UndoEvent { is_self, ts });
+
 /// `delivereds[]` item: `{msgId, seen, deliveredUids, seenUids, realMsgId,
 /// groupId, mSTs}` (522, verified).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct DeliveredEvent {
     pub thread: ThreadKind,
     /// Group: `groupId`. 1-1: `deliveredUids[0]` (zca-js's guess, unverified).
@@ -351,8 +396,10 @@ pub struct DeliveredEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct DeliveredEvent { seen, m_sts });
+
 /// `seens[]` / `groupSeens[]` item. Unverified.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct SeenEvent {
     pub thread: ThreadKind,
     /// Group: `groupId`. 1-1: `idTo`.
@@ -364,9 +411,13 @@ pub struct SeenEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(
+    struct SeenEvent {}
+);
+
 /// `clearUnreads[]` item: `{idTo, lastMsgId, lastCliMsgId, isGroup, type,
 /// sct, ts}` (504, verified).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ClearUnreadEvent {
     /// From `isGroup`.
     pub thread: ThreadKind,
@@ -381,9 +432,11 @@ pub struct ClearUnreadEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct ClearUnreadEvent { kind, sct, ts });
+
 /// `eesession[]` item: `{cmd, subCmd, msgId, sessionData:{uidFrom, uidTo,
 /// reqServerTs, forwardTs, data, deviceId, msgId, type}}` (verified).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct E2eeSessionEvent {
     /// The item's `cmd`; pushes that do not carry one get the frame's cmd.
     pub cmd: Option<i64>,
@@ -400,8 +453,10 @@ pub struct E2eeSessionEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct E2eeSessionEvent { cmd, frame_cmd, sub_cmd, device_id, kind });
+
 /// A 601/603 control (`controls[i]`) or a 602 action (`actions[i]`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ControlEvent {
     /// `file_done`, `group`, `fr`, `transfer_sync2`, `transfer_msg`,
     /// `user_devices`, `typing`, ...
@@ -421,10 +476,12 @@ pub struct ControlEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct ControlEvent { ts });
+
 /// Typed controls. `act_type`/`act` strings are from the official bundle
 /// (`docs/re/sync-v2-flow.md`); the `data` shapes are verified by capture
 /// web-1 except [`ControlKind::UserDevices`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ControlKind {
     /// `act_type == "transfer_sync2"` (sync v2 progress, 601).
@@ -438,6 +495,15 @@ pub enum ControlKind {
     /// Anything else; use `act_type`/`act`/`data`.
     Other,
 }
+
+zalo_redact::redacted_debug!(
+    enum ControlKind {
+        TransferSync2,
+        UserDevices,
+        Other,
+    },
+    nested { TransferMsg }
+);
 
 /// `transfer_sync2` controls (`docs/re/sync-v2-flow.md` §2.1).
 #[derive(Debug, Clone, PartialEq)]
@@ -453,16 +519,18 @@ pub enum Sync2Control {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TransferStatus {
     pub sync_id: String,
     pub status: Option<i64>,
     pub from_device: Option<i64>,
 }
 
+zalo_redact::redacted_debug!(struct TransferStatus { status, from_device });
+
 /// `{err, reqId, ts, fromDevice, msgUrl, syncId, ik, batchType, idx,
 /// isLast, scopes:[{partition, from, to}]}` (verified).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UploadBatch {
     pub sync_id: String,
     pub idx: Option<i64>,
@@ -480,15 +548,19 @@ pub struct UploadBatch {
     pub scopes: Vec<SyncScope>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct UploadBatch { idx, is_last, err, batch_type, from_device, ts });
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct SyncScope {
     pub partition: String,
     pub from: Option<i64>,
     pub to: Option<i64>,
 }
 
+zalo_redact::redacted_debug!(struct SyncScope { from, to });
+
 /// `transfer_msg` data: `{temp_key, imei, pc}` (verified shape, 603).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TransferMsg {
     pub act: String,
     pub temp_key: String,
@@ -497,9 +569,11 @@ pub struct TransferMsg {
     pub pc: Option<i64>,
 }
 
+zalo_redact::redacted_debug!(struct TransferMsg { pc });
+
 /// What a [`TypingEvent`] says the user is doing. The strings are the
 /// official bundle's (`act_type` `typing` / `fsending`, `fdata.act`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TypingActivity {
     /// `typing` / `gtyping`: composing a message.
     Typing,
@@ -516,9 +590,18 @@ pub enum TypingActivity {
     Other,
 }
 
+zalo_redact::redacted_debug!(
+    enum TypingActivity {
+        Typing,
+        SendingFile,
+        FileCancelled,
+        Other,
+    }
+);
+
 /// 602 typing action (`typing`, `gtyping`, `sending`, `gsending`). Shape from
 /// the official bundle; not captured.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct TypingEvent {
     pub thread: ThreadKind,
     /// `uid` for 1-1, `gid` for groups.
@@ -531,17 +614,21 @@ pub struct TypingEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct TypingEvent { ts, is_pc });
+
 /// `online_status` (bundle: `{uid, lastOnline}`, `lastOnline` in ms). Not
 /// captured.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OnlineStatusEvent {
     pub uid: String,
     pub last_online: i64,
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct OnlineStatusEvent { last_online });
+
 /// Reaction (612 `reacts[]`/`reactGroups[]`). Unverified.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ReactionEvent {
     pub thread: ThreadKind,
     pub thread_id: String,
@@ -559,16 +646,20 @@ pub struct ReactionEvent {
     pub raw: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct ReactionEvent { is_self, ts, r_type });
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReactionTarget {
     pub global_msg_id: Option<String>,
     pub cli_msg_id: Option<String>,
     pub msg_type: Option<i64>,
 }
 
+zalo_redact::redacted_debug!(struct ReactionTarget { msg_type });
+
 /// 537 `actions[]` item: `{id, threadId, destType, clientmsgId, platform,
 /// deviceId, fromUid, createdActionTime}` (verified).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct InteractiveFileEvent {
     pub id: Option<String>,
     pub thread_id: Option<String>,
@@ -583,17 +674,22 @@ pub struct InteractiveFileEvent {
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(struct InteractiveFileEvent { dest_type, platform, created_action_time, has_more });
+
 /// 621: the decoded `data` is a third envelope whose `data` is a JSON
 /// string `{mycloudMedia:{..}}`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct CloudEvent {
     /// The innermost `data`, JSON-parsed (`{mycloudMedia:{..}}`).
     pub data: Value,
     pub raw: Value,
 }
 
+zalo_redact::redacted_debug!(
+    struct CloudEvent {}
+);
+
 /// A decoded frame, before classification.
-#[derive(Debug)]
 pub(crate) enum Body {
     /// No envelope (cmd 2 pong, cmd 4 reply).
     Bare(Value),
@@ -604,6 +700,13 @@ pub(crate) enum Body {
         data: Result<Value, WsError>,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum Body {
+        Bare,
+        Data,
+    }
+);
 
 /// Outer decode, then split off the inner envelope (keeping `reqId`).
 pub(crate) fn decode_body(frame: &Frame, key: Option<&CipherKey>) -> Result<Body, WsError> {

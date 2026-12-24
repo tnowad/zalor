@@ -188,7 +188,7 @@ use eframe::RootViewportMode;
 /// The error [`launch`] returns when the window cannot be created.
 pub type LaunchError = eframe::Error;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LaunchOptions {
     /// Wayland app id / X11 WM class, matching the `.desktop` file.
     pub app_id: String,
@@ -200,6 +200,8 @@ pub struct LaunchOptions {
     /// The start guard found a previous crash (or `--safe-mode`): prefer a software adapter.
     pub safe_mode: bool,
 }
+
+zalo_redact::redacted_debug!(struct LaunchOptions { safe_mode });
 
 impl Default for LaunchOptions {
     fn default() -> Self {

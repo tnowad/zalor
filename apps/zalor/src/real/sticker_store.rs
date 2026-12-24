@@ -29,7 +29,7 @@ const VERSION: u32 = 2;
 /// Stickers kept that no pack of the user holds.
 const MAX_SINGLES: usize = 500;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredPack {
     pub id: u64,
@@ -38,7 +38,9 @@ pub struct StoredPack {
     pub total: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+zalo_redact::redacted_debug!(struct StoredPack { id, total });
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredSticker {
     pub id: u64,
@@ -53,6 +55,8 @@ pub struct StoredSticker {
     /// The MD5 the server gives the sprite sheet; empty when none.
     pub checksum: String,
 }
+
+zalo_redact::redacted_debug!(struct StoredSticker { id, cate_id, kind, total_frames, interval_ms });
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

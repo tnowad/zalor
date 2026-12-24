@@ -63,7 +63,7 @@ pub fn extension_of(name: &str) -> String {
 }
 
 /// What opening a file should do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum OpenCheck {
     /// Open it.
     Open,
@@ -72,8 +72,15 @@ pub enum OpenCheck {
     Confirm { ext: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum OpenCheck {
+        Open,
+        Confirm,
+    }
+);
+
 /// The "Files" preferences of Settings, kept per installation in `settings.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilePrefs {
     /// Download files and voice messages under [`Self::auto_download_max_mb`] when they arrive
@@ -88,6 +95,8 @@ pub struct FilePrefs {
     /// Extensions the user chose to always open (`z_file_white_list`), lower case, no dot.
     pub trusted_extensions: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(struct FilePrefs { auto_download, auto_download_videos, auto_download_max_mb });
 
 impl Default for FilePrefs {
     fn default() -> Self {
@@ -299,7 +308,7 @@ impl StorageReport {
 }
 
 /// The clean-up page's list: the filter, the search box and the ticked conversations.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CleanupView {
     pub filter: ConvFilter,
     pub query: String,
@@ -311,6 +320,10 @@ pub struct CleanupView {
     /// Ticked items of the item list, by URL.
     ticked: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct CleanupView {}
+);
 
 impl CleanupView {
     /// The conversations to list: the filter and the name search applied (`name` maps a

@@ -712,7 +712,10 @@ impl<A: AudioIo> CallDriver<A> {
                     }
                     self.engine.on_control(control, wall_ms(), now);
                 }
-                Err(e) => log::warn!("call: cannot parse voip control {act}: {e}"),
+                Err(e) => log::warn!(
+                    "call: cannot parse voip control {act}: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             },
             CallInput::Dial { conv, peer, video } => {
                 if self.engine.call_id().is_some() || self.group.is_active() {
@@ -1413,10 +1416,9 @@ impl<A: AudioIo> CallDriver<A> {
                 let peer = UserId::new(inc.caller_id.as_str());
                 let video = inc.kind() == CallKind::Video;
                 log::info!(
-                    "call {}: incoming from {} ({}), relay {}",
+                    "call {}: incoming from {}, relay {}",
                     inc.call_id,
                     inc.caller_id,
-                    inc.caller_name,
                     inc.server.rtp_addr
                 );
                 self.muted = false;

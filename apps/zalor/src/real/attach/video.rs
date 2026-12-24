@@ -96,7 +96,7 @@ async fn send_one<T: Transport + 'static>(
     let prepared = match prepared {
         Ok(p) => p,
         Err(why) => {
-            log::info!("{} is sent as a file: {why}", item.source.name());
+            log::info!("a video is sent as a file: {why}");
             return send_one_file(live, conv, item, cancel).await;
         }
     };

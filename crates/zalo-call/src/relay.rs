@@ -112,14 +112,18 @@ impl Default for RelayConfig {
 }
 
 /// A datagram to send.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Transmit {
     pub to: SocketAddr,
     pub data: Vec<u8>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Transmit {}
+);
+
 /// A received audio frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AudioPacket {
     /// Extended sequence number, `roc << 16 | seq`: the jitter buffer index.
     pub index: u32,
@@ -127,6 +131,8 @@ pub struct AudioPacket {
     /// Opus.
     pub payload: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct AudioPacket { index, ssrc });
 
 /// Why the peer needs a key frame of our video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,7 +288,6 @@ fn roc_candidates(guess: u32) -> Vec<u32> {
     v
 }
 
-#[derive(Debug)]
 struct Server {
     addr: SocketAddr,
     info: RelayServer,
@@ -293,7 +298,9 @@ struct Server {
     ended: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct Server { refused, ended });
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Idle,
     Probing,
@@ -302,6 +309,16 @@ enum State {
     Started,
     Stopped,
 }
+
+zalo_redact::redacted_debug!(
+    enum State {
+        Idle,
+        Probing,
+        Ready,
+        Started,
+        Stopped,
+    }
+);
 
 /// RFC 3711 §3.3.1 rollover-counter guess, with the engine's recovery when
 /// the peer restarts its sequence.
@@ -795,7 +812,7 @@ impl RelaySession {
     /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token). Its send
     /// time is not known, so the rate controller counts it for loss only; see
     /// [`Self::send_audio_at`].
-    /// On hold the peer may send nothing: the media timeout waits [`HELD_TIMEOUT`] instead,
+    /// On hold the peer may send nothing: the media timeout waits `HELD_TIMEOUT` instead,
     /// and starts over when the call is resumed.
     pub fn set_held(&mut self, held: bool, now: Instant) {
         if self.held && !held && self.last_rx.is_some() {

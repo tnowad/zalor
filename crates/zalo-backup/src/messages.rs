@@ -43,7 +43,7 @@ const ID: &[&str] = &[
 ];
 
 /// One text message found in a backup.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BackupMessage {
     /// The conversation: the other user's id, or the group's.
     pub conversation: String,
@@ -56,13 +56,19 @@ pub struct BackupMessage {
     pub text: String,
 }
 
+zalo_redact::redacted_debug!(struct BackupMessage { ts_ms });
+
 /// What an import found.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Extracted {
     pub messages: Vec<BackupMessage>,
     /// The tables the messages came from.
     pub tables: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Extracted {}
+);
 
 fn normalize(name: &str) -> String {
     name.chars()

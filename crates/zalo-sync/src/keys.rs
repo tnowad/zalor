@@ -154,13 +154,17 @@ impl std::fmt::Debug for PrivateKey {
 }
 
 /// A private key with its public key.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct KeyPair {
     /// Public half.
     pub public: PublicKey,
     /// Private half.
     pub private: PrivateKey,
 }
+
+zalo_redact::redacted_debug!(
+    struct KeyPair {}
+);
 
 impl KeyPair {
     /// Generates a key pair (`zprotoEd25519GenerateKeyPair`).

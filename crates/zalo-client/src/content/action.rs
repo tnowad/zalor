@@ -15,7 +15,7 @@ const MAX_TEXT_CHARS: usize = 2000;
 /// Android shows at most five chips.
 const MAX_QUICK_REPLIES: usize = 5;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CardAction {
     /// A web link.
     Open(String),
@@ -33,12 +33,28 @@ pub enum CardAction {
     Sms { number: String, body: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum CardAction {
+        Open,
+        Send,
+        Copy,
+        Profile,
+        Chat,
+        Call,
+        Sms,
+    }
+);
+
 /// A chip under an Official Account's message (`quickReply[]`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QuickReply {
     pub title: String,
     pub action: CardAction,
 }
+
+zalo_redact::redacted_debug!(
+    struct QuickReply {}
+);
 
 fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")

@@ -256,7 +256,7 @@ pub fn encode_twcc(
 }
 
 /// A parsed transport-cc feedback (`parseTwcc`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TwccFeedback {
     pub sender_ssrc: u32,
     pub media_ssrc: u32,
@@ -271,6 +271,8 @@ pub struct TwccFeedback {
     /// Receive deltas in 250 µs units, one per status 1 or 2.
     pub delta_q: Vec<i16>,
 }
+
+zalo_redact::redacted_debug!(struct TwccFeedback { sender_ssrc, media_ssrc, base, count, ref_units, fb_count });
 
 /// `parseTwcc`. The JS pushed `undefined` for a missing 1-byte delta and
 /// threw on a missing 2-byte one; both are [`RtcpError::Truncated`] here.

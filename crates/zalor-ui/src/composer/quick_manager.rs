@@ -18,7 +18,7 @@ use crate::i18n::{t, tf};
 use crate::{icons, modal, theme};
 
 /// What the dialog asks the model for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QuickAction {
     Save {
         id: Option<u64>,
@@ -27,6 +27,13 @@ pub enum QuickAction {
     },
     Delete(u64),
 }
+
+zalo_redact::redacted_debug!(
+    enum QuickAction {
+        Save,
+        Delete,
+    }
+);
 
 /// The editor of one quick message.
 struct Form {

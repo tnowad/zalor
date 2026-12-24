@@ -59,11 +59,15 @@ impl ForwardKind {
 }
 
 /// What a forward carries: its type and the `msgInfo` object.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ForwardItem {
     pub kind: ForwardKind,
     pub info: Value,
 }
+
+zalo_redact::redacted_debug!(
+    struct ForwardItem {}
+);
 
 impl ForwardItem {
     /// The same forward without a photo's or video's caption (their `msgInfo.title`), as if
@@ -209,11 +213,13 @@ pub fn forward_item(m: &GroupMsg) -> Option<ForwardItem> {
 
 /// One recipient of a multi-forward: the web client's `clientId` (a millisecond time, distinct
 /// per recipient), the conversation id and `ttl` 0 (inferred: zca-js sends 0).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ForwardTarget {
     pub client_id: i64,
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(struct ForwardTarget { client_id });
 
 impl ForwardTarget {
     /// Recipients `ids`, with client ids counted up from `base` so each is unique.
@@ -300,7 +306,7 @@ impl ApiCall for ForwardGroups {
 
 /// A message to delete: `msgs[]` of the delete calls (`cliMsgId`, `globalMsgId`, `ownerId`,
 /// `destId`; inferred from zca-js, the bundle builds them elsewhere).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteTarget {
     pub cli_msg_id: String,
     pub global_msg_id: String,
@@ -309,6 +315,10 @@ pub struct DeleteTarget {
     /// The conversation's id.
     pub dest_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteTarget {}
+);
 
 impl DeleteTarget {
     fn json(&self) -> Value {
@@ -324,13 +334,15 @@ impl DeleteTarget {
 /// `POST {chat}/api/message/delete` (11779): delete 1-1 messages. `only_me` (`onlyMe` 1) removes
 /// them for the account only; 0 removes them for everyone, which Zalo refuses for old messages
 /// and which is a different action from a recall.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteUserMessage {
     pub toid: String,
     pub client_id: i64,
     pub msgs: Vec<DeleteTarget>,
     pub only_me: bool,
 }
+
+zalo_redact::redacted_debug!(struct DeleteUserMessage { client_id, only_me });
 
 impl DeleteUserMessage {
     pub fn new(toid: &str, msgs: Vec<DeleteTarget>, only_me: bool) -> Self {
@@ -367,13 +379,15 @@ impl ApiCall for DeleteUserMessage {
 
 /// `POST {group}/api/group/deletemsg` (11834): delete group messages (see
 /// [`DeleteUserMessage`]); no `imei`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteGroupMessage {
     pub grid: String,
     pub client_id: i64,
     pub msgs: Vec<DeleteTarget>,
     pub only_me: bool,
 }
+
+zalo_redact::redacted_debug!(struct DeleteGroupMessage { client_id, only_me });
 
 impl DeleteGroupMessage {
     pub fn new(grid: &str, msgs: Vec<DeleteTarget>, only_me: bool) -> Self {
@@ -413,13 +427,17 @@ pub const MEMBER_FROM_FRIENDS: i64 = -1;
 pub const MEMBER_FROM_PHONE: i64 = 85;
 
 /// `POST {group}/api/group/invite/v2` (12444): add `members` to group `grid`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct InviteMembers {
     pub grid: String,
     pub members: Vec<String>,
     /// The members found by phone number (`memberTypes` 85); the rest count as friends.
     pub by_phone: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct InviteMembers {}
+);
 
 impl ApiCall for InviteMembers {
     const COMMAND_ID: u32 = 12444;
@@ -453,16 +471,20 @@ impl ApiCall for InviteMembers {
 }
 
 /// The answer of a forward or delete: nothing the app needs beyond success.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ActionResult {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct ActionResult {}
+);
+
 /// The answer of [`InviteMembers`]: members the server refused, by error code (the shape of
 /// `group/create/v2`'s `error_data`, inferred).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InviteResult {
     #[serde(rename = "error_data")]
@@ -470,6 +492,10 @@ pub struct InviteResult {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct InviteResult {}
+);
 
 impl InviteResult {
     /// How many members the server refused.
@@ -484,12 +510,14 @@ impl InviteResult {
 
 /// One entry of `msgs[]` of a multi recall (PC `MultiRecall.recall`): a fresh client id, the
 /// target's `cliMsgId` and its server id. Read in the bundle (`PC@3320300`), not sent live.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RecallTarget {
     pub cli_msg_id: i64,
     pub cli_msg_id_undo: String,
     pub global_msg_id: String,
 }
+
+zalo_redact::redacted_debug!(struct RecallTarget { cli_msg_id });
 
 impl RecallTarget {
     fn json(&self) -> Value {
@@ -503,11 +531,15 @@ impl RecallTarget {
 
 /// `POST {chat}/api/message/multi_undo` (12115): recall several 1-1 messages at once. Params
 /// (PC `undoMultiMessage`): `{toid, msgs}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MultiUndoUser {
     pub toid: String,
     pub msgs: Vec<RecallTarget>,
 }
+
+zalo_redact::redacted_debug!(
+    struct MultiUndoUser {}
+);
 
 impl ApiCall for MultiUndoUser {
     const COMMAND_ID: u32 = 12115;
@@ -526,11 +558,15 @@ impl ApiCall for MultiUndoUser {
 
 /// `POST {group}/api/group/multi_undomsg` (12116): recall several group messages at once.
 /// Params (PC `undoMultiMessage`): `{grid, msgs}`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MultiUndoGroup {
     pub grid: String,
     pub msgs: Vec<RecallTarget>,
 }
+
+zalo_redact::redacted_debug!(
+    struct MultiUndoGroup {}
+);
 
 impl ApiCall for MultiUndoGroup {
     const COMMAND_ID: u32 = 12116;

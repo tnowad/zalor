@@ -13,7 +13,7 @@ pub enum TaskRepeat {
 }
 
 /// The reminder of a task.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Schedule {
     /// The first reminder, Unix milliseconds.
     pub start: i64,
@@ -21,6 +21,8 @@ pub struct Schedule {
     /// survives an edit that does not touch the reminder).
     pub cron: String,
 }
+
+zalo_redact::redacted_debug!(struct Schedule { start });
 
 impl Schedule {
     /// A reminder at `start`, whose local time of day is `hour`:`minute`.

@@ -20,7 +20,7 @@ const MAX_PENDING: usize = 200;
 
 /// The reactions on one message: icon (an emoji, or Zalo's icon text when it has no emoji) →
 /// user → how many times they reacted with it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reactions {
     by_icon: BTreeMap<String, BTreeMap<UserId, u32>>,
     /// Each user's latest icon (Zalo's `currentIcon` for the account).
@@ -28,6 +28,10 @@ pub struct Reactions {
     /// Order in which icons first appeared (ties in the summary keep it).
     seen: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Reactions {}
+);
 
 impl Reactions {
     pub fn new() -> Self {
@@ -167,7 +171,7 @@ impl Reactions {
 }
 
 /// An own reaction sent and not yet echoed by the server.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PendingReaction {
     conv: ConvId,
     msg: MsgId,
@@ -175,6 +179,8 @@ pub(crate) struct PendingReaction {
     icon: Option<String>,
     before: Vec<(String, u32)>,
 }
+
+zalo_redact::redacted_debug!(struct PendingReaction { conv, msg });
 
 impl State {
     /// Reacts to the message `uid` of `conv` with `icon` (one more), or with `None` takes all the

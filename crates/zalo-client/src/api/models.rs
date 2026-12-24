@@ -13,7 +13,7 @@ use super::types::{IntOrStr, NumStr};
 
 /// A user profile (`me-v2` `data.profile`, `getfriends` items,
 /// `getprofiles/v2` `changed_profiles` values), §4.1.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Profile {
     pub user_id: NumStr,
@@ -56,6 +56,8 @@ pub struct Profile {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct Profile { gender, is_fr, is_blocked, is_active, kind, is_active_pc, is_active_web, is_valid, account_status, user_mode, is_enterprise_account });
+
 impl Profile {
     /// `displayName`, else `zaloName`, else the uid.
     pub fn name(&self) -> &str {
@@ -68,7 +70,7 @@ impl Profile {
 
 /// Official-account info. The middle five fields are `{label, value, icon}`
 /// objects; kept as raw values.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OaInfo {
     pub description: Value,
@@ -84,8 +86,10 @@ pub struct OaInfo {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct OaInfo { group_msg });
+
 /// `bizPkg`: `{label: null | {bg_color, VI, title_color, EN}, pkgId}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BizPkg {
     pub label: Option<Value>,
@@ -94,8 +98,10 @@ pub struct BizPkg {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct BizPkg { pkg_id });
+
 /// `getminiprofiles` values.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MiniProfile {
     pub user_id: NumStr,
@@ -110,8 +116,10 @@ pub struct MiniProfile {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct MiniProfile { kind });
+
 /// `social/group/members` `profiles` values.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MemberProfile {
     pub display_name: String,
@@ -127,10 +135,12 @@ pub struct MemberProfile {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct MemberProfile { account_status, kind });
+
 /// `getmg-v2` `gridInfoMap` values, §4.2. Members are not inline
 /// (`memberIds` is empty); they come from `memVerList` and
 /// [`super::GetGroupMembers`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupInfo {
     pub group_id: NumStr,
@@ -165,8 +175,10 @@ pub struct GroupInfo {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct GroupInfo { kind, has_more_member, sub_type, total_member, max_member, created_time, visibility, e2ee, status });
+
 /// `GroupInfo.setting` (ints per zca-js `GroupSetting`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupSetting {
     pub block_name: i64,
@@ -186,8 +198,10 @@ pub struct GroupSetting {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct GroupSetting { block_name, sign_admin_msg, add_member_only, set_topic_only, enable_msg_history, lock_create_post, lock_create_poll, join_appr, bann_feature, dirty_media, ban_duration, lock_send_msg, lock_view_member });
+
 /// A `getmute` entry.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Mute {
     pub id: NumStr,
@@ -201,8 +215,10 @@ pub struct Mute {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct Mute { duration, start_time, system_time, current_time, mute_mode });
+
 /// An `alias/list/v2` item.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Alias {
     pub user_id: NumStr,
@@ -211,8 +227,12 @@ pub struct Alias {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Alias {}
+);
+
 /// A `clearUnreads` entry: the thread `idTo` was read up to `lastMsgId`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ClearUnread {
     pub action_id: NumStr,
@@ -225,9 +245,11 @@ pub struct ClearUnread {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct ClearUnread { is_group, kind });
+
 /// A message, in the websocket cmd 521 `groupMsgs[]` shape (§5.2), which the
 /// bundle also uses for `getrecentv2` and `get-last-msgs` items.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupMsg {
     pub action_id: NumStr,
@@ -259,6 +281,8 @@ pub struct GroupMsg {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct GroupMsg { status, ttl, cmd, st, at });
 
 /// A 1-1 message. **Shape not captured** (no cmd 501 in `web-1`); assumed to
 /// be the group shape, as in zca-js `TMessage`.
@@ -371,7 +395,7 @@ impl GroupMsg {
 }
 
 /// `GroupMsg.paramsExt`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ParamsExt {
     pub count_unread: i64,
@@ -380,3 +404,5 @@ pub struct ParamsExt {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct ParamsExt { count_unread, contain_type, platform_type });

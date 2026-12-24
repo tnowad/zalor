@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Logs keep your messages out
+- Debug logs, error texts and panic messages no longer carry message text (end-to-end chats
+  included), names, phone numbers, tokens, cookies, keys, passwords or the hidden-chat PIN's hash.
+  Libraries that log payloads or cookies stay at warnings unless `RUST_LOG` names them.
+
 ### Zalo's own icons (optional)
 - `zalor icons extract <Zalo PC install or bundle>` copies the icons of your own Zalo client into
   zalor's data directory; the app then draws them (rail, chat list, composer, message actions,

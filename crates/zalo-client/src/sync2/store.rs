@@ -18,7 +18,7 @@ pub const HISTORY_DIR: &str = "history";
 const FILE_VERSION: u32 = 1;
 
 /// One conversation as stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredConversation {
     pub version: u32,
@@ -39,6 +39,8 @@ pub struct StoredConversation {
     /// Oldest first.
     pub messages: Vec<SyncedMessage>,
 }
+
+zalo_redact::redacted_debug!(struct StoredConversation { version, group, last_ts, synced_at, responded_by_me });
 
 impl StoredConversation {
     /// As a [`SyncedConversation`] (for [`super::to_group_msg`]).
@@ -144,7 +146,10 @@ impl HistoryStore {
                     out.push(c);
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("sync2: skipping unreadable history file: {e}"),
+                Err(e) => log::warn!(
+                    "sync2: skipping unreadable history file: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.last_ts));

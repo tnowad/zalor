@@ -52,7 +52,6 @@ struct Init {
 }
 
 /// The screen share peer.
-#[derive(Debug)]
 pub struct ShareSession {
     cfg: GroupMediaConfig,
     call_id: u32,
@@ -79,6 +78,8 @@ pub struct ShareSession {
     stats: ShareStats,
     wall: (Instant, f64),
 }
+
+zalo_redact::redacted_debug!(struct ShareSession { call_id, share_id, no_seq, started, stopped, v_seq, v_roc, tw_seq, layer_seq });
 
 impl ShareSession {
     /// A peer for `share_id` on `server` (reachable at `addr`), of the group call `params`

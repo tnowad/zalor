@@ -25,11 +25,15 @@ const SNIPPET_LEAD: usize = 24;
 const SNIPPET_LEN: usize = 90;
 
 /// A folded query: lowercase, no diacritics, split on spaces.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Query {
     folded: String,
     tokens: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Query {}
+);
 
 impl Query {
     /// `None` for a query with nothing to look for.
@@ -185,7 +189,7 @@ pub fn searchable_text(body: &MessageBody) -> Option<String> {
 }
 
 /// A person or a group found by name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NameHit {
     /// The conversation to open; `None` for a contact the account has not written to (opened
     /// with [`crate::State::open_direct`] through [`NameHit::user`]).
@@ -198,8 +202,10 @@ pub struct NameHit {
     pub score: u32,
 }
 
+zalo_redact::redacted_debug!(struct NameHit { conv, user, score });
+
 /// A message found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MessageHit {
     pub conv: ConvId,
     pub conv_name: String,
@@ -217,8 +223,10 @@ pub struct MessageHit {
     pub file_name: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct MessageHit { conv, msg, sender, outgoing, ts, score });
+
 /// Everything a query found, best first within each group.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SearchResults {
     pub contacts: Vec<NameHit>,
     pub groups: Vec<NameHit>,
@@ -235,6 +243,10 @@ pub struct ConvCount {
     pub name: String,
     pub count: usize,
 }
+
+zalo_redact::redacted_debug!(
+    struct SearchResults {}
+);
 
 impl SearchResults {
     pub fn is_empty(&self) -> bool {

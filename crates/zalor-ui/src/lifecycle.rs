@@ -45,7 +45,6 @@ enum Phase {
     Quitting,
 }
 
-#[derive(Debug)]
 pub struct Lifecycle {
     surface: Surface,
     phase: Phase,
@@ -59,6 +58,8 @@ pub struct Lifecycle {
     /// The activation token that came with the request being handled, for `show` to use.
     token: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct Lifecycle { open, focused, minimized, observed_focus });
 
 impl Lifecycle {
     /// The window starts open.

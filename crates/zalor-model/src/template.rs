@@ -18,7 +18,7 @@ pub enum TemplateKind {
 }
 
 /// A header or a row of a template.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TemplateItem {
     pub title: String,
     pub description: String,
@@ -31,8 +31,12 @@ pub struct TemplateItem {
     pub action: Option<crate::CardAction>,
 }
 
+zalo_redact::redacted_debug!(
+    struct TemplateItem {}
+);
+
 /// A button under a template.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TemplateButton {
     pub label: String,
     /// Opened in the browser on click; `None` for actions only the phone can do.
@@ -42,8 +46,12 @@ pub struct TemplateButton {
     pub action: Option<crate::CardAction>,
 }
 
+zalo_redact::redacted_debug!(
+    struct TemplateButton {}
+);
+
 /// A template message.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Template {
     pub kind: TemplateKind,
     /// The top part: banner picture, title, text.
@@ -63,6 +71,10 @@ pub struct Template {
     #[serde(default)]
     pub quick_replies: Vec<crate::QuickReply>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Template {}
+);
 
 impl Template {
     /// The chat-list line: the preview, else the header's or first row's title, else a tag.

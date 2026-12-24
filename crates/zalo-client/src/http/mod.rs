@@ -58,7 +58,7 @@ pub fn native_zpw_type() -> u32 {
 }
 
 /// Identity of this client, sent with every request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClientInfo {
     pub zpw_ver: u32,
     pub zpw_type: u32,
@@ -69,6 +69,8 @@ pub struct ClientInfo {
     /// `vi` or `en`.
     pub language: String,
 }
+
+zalo_redact::redacted_debug!(struct ClientInfo { zpw_ver, zpw_type });
 
 impl ClientInfo {
     pub fn new(imei: impl Into<String>, computer_name: impl Into<String>) -> Self {
@@ -97,7 +99,7 @@ pub enum Method {
 }
 
 /// A fully built HTTP request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     pub method: Method,
     pub url: Url,
@@ -109,12 +111,25 @@ pub struct HttpRequest {
     pub timeout: Option<Duration>,
 }
 
+/// Method, host and path only: the query, headers and body carry keys, cookies and text.
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("host", &self.url.host_str())
+            .field("path", &self.url.path())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A raw HTTP response.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
 }
+
+zalo_redact::redacted_debug!(struct HttpResponse { status });
 
 /// Failure below HTTP.
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
@@ -284,7 +299,7 @@ pub enum CommonQuery {
 }
 
 /// One Zalo API call, before encoding.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct ApiRequest {
     pub method: Method,
     pub target: Target,
@@ -312,6 +327,8 @@ pub struct ApiRequest {
     /// `updateAutoDeleteConvers` builds its URL that way).
     pub post_query: bool,
 }
+
+zalo_redact::redacted_debug!(struct ApiRequest { encrypted_response, retry_on_status, post_query });
 
 impl ApiRequest {
     pub fn new(method: Method, target: Target) -> Self {

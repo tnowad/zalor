@@ -58,13 +58,15 @@ const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 // ---- imported history ------------------------------------------------------------------------
 
 /// One imported message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub id: String,
     pub sender: String,
     pub ts_ms: i64,
     pub text: String,
 }
+
+zalo_redact::redacted_debug!(struct StoredMessage { ts_ms });
 
 /// The messages imported from backups, by conversation id.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,7 +159,11 @@ pub fn history_path(data_dir: &Path) -> PathBuf {
 pub fn load_history(path: &Path) -> History {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("the imported history {} is not valid: {e}", path.display());
+            log::warn!(
+                "the imported history {} is not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             History::default()
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => History::default(),

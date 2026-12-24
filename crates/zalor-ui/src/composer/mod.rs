@@ -103,7 +103,7 @@ pub enum Request {
 }
 
 /// What the composer asks the app for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum ComposerOutput {
     /// Send the draft (formatted text and/or a reply).
     Send {
@@ -139,6 +139,25 @@ pub enum ComposerOutput {
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
 }
+
+zalo_redact::redacted_debug!(
+    enum ComposerOutput {
+        Send,
+        Sticker,
+        Action,
+        Request,
+        Draft,
+        LinkText,
+        CloseLink,
+        Urgency,
+        Voice,
+    },
+    nested {
+        Gif,
+        Dispatch,
+        Quick
+    }
+);
 
 /// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
 /// notice to show under the composer.

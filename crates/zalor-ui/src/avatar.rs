@@ -264,13 +264,17 @@ fn ring(painter: &Painter, look: &Look, center: Pos2, diameter: f32) {
 // ---- what to draw ------------------------------------------------------------------------------
 
 /// A person in a group composite: whose picture, and what to show without one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Member<'a> {
     pub name: &'a str,
     /// The user id (the palette key).
     pub key: &'a str,
     pub url: Option<&'a str>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Member<'a> {}
+);
 
 /// One tile of a group composite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,7 +329,7 @@ enum Kind<'a> {
 }
 
 /// An avatar to draw: [`Avatar::paint`] puts it on screen.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Avatar<'a> {
     name: &'a str,
     key: &'a str,
@@ -333,6 +337,10 @@ pub struct Avatar<'a> {
     kind: Kind<'a>,
     badge: Option<Badge>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Avatar<'a> {}
+);
 
 impl<'a> Avatar<'a> {
     /// A person: `key` is their user id (it picks the colour), `name` gives the initials.

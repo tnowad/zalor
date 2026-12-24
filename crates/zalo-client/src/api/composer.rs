@@ -55,7 +55,7 @@ impl<C: ApiCall> ApiCall for WithUrgency<C> {
 // ---- wire pieces -------------------------------------------------------------------------------
 
 /// One `mentionInfo[]` entry, in PC's key order (`getRealListMention`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MentionWire {
     pub pos: u32,
     pub len: u32,
@@ -65,14 +65,18 @@ pub struct MentionWire {
     pub kind: i64,
 }
 
+zalo_redact::redacted_debug!(struct MentionWire { pos, len, kind });
+
 /// One `textProperties.styles[]` entry: `st` is one code or several joined with `,`
 /// (`"b,i,c_db342e"`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StyleWire {
     pub start: u32,
     pub len: u32,
     pub st: String,
 }
+
+zalo_redact::redacted_debug!(struct StyleWire { start, len });
 
 impl StyleWire {
     /// The single codes of `st`.
@@ -151,7 +155,7 @@ pub fn parse_mentions(item: &Map<String, Value>) -> Vec<MentionWire> {
 }
 
 /// The quoted message of a reply (`qmsg*` params).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct QuoteWire {
     /// `qmsgOwner`: the quoted message's sender uid.
     pub owner: String,
@@ -171,6 +175,8 @@ pub struct QuoteWire {
     /// `qmsgPartialQuote`: `(pos, len)` in UTF-16 units of the selected part of `text`.
     pub partial: Option<(u32, u32)>,
 }
+
+zalo_redact::redacted_debug!(struct QuoteWire { msg_type, ts });
 
 /// What every formatted send can carry on top of its base params.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -201,13 +207,15 @@ pub const CLIENT_MSG_TEXT: i64 = 1;
 /// `POST {group}/api/group/mention` (11198), query `nretry`: a group text with mentions.
 /// Params (PC `sendMentionMessage` + `buildParams`): `grid, message, clientId, mentionInfo,
 /// visibility, ttl` and `textProperties` when styled. PC also sends `language`; zca-js does not.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupMention {
     pub grid: String,
     pub message: String,
     pub client_id: i64,
     pub extras: RichExtras,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupMention { client_id });
 
 impl ApiCall for SendGroupMention {
     const COMMAND_ID: u32 = 11198;
@@ -236,13 +244,15 @@ impl ApiCall for SendGroupMention {
 ///
 /// `POST {group}/api/group/sendmsg` (11163) with `textProperties`: a styled group text without
 /// mentions. The base keys are the captured `sendmsg` ones.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupStyled {
     pub grid: String,
     pub message: String,
     pub client_id: i64,
     pub styles: Vec<StyleWire>,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupStyled { client_id });
 
 impl ApiCall for SendGroupStyled {
     const COMMAND_ID: u32 = 11163;
@@ -274,13 +284,15 @@ impl ApiCall for SendGroupStyled {
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `POST {chat}/api/message/sms` (11151) with `textProperties`: a styled 1-1 text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendUserStyled {
     pub toid: String,
     pub message: String,
     pub client_id: i64,
     pub styles: Vec<StyleWire>,
 }
+
+zalo_redact::redacted_debug!(struct SendUserStyled { client_id });
 
 impl ApiCall for SendUserStyled {
     const COMMAND_ID: u32 = 11151;
@@ -335,7 +347,7 @@ fn quote_tail(p: &mut Params, quote: &QuoteWire, extras: &RichExtras, group: boo
 /// `POST {chat}/api/message/quote` (11771), query `nretry`: a 1-1 reply.
 /// Params (PC `sendQuoteMessage`): `toid, message, clientId, qmsgOwner, qmsgId, qmsgCliId,
 /// qmsgType, qmsgTs, qmsg, imei`, then `textProperties`, `qmsgAttach` (non-text quotes), `ttl`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendUserQuote {
     pub toid: String,
     pub message: String,
@@ -343,6 +355,8 @@ pub struct SendUserQuote {
     pub quote: QuoteWire,
     pub extras: RichExtras,
 }
+
+zalo_redact::redacted_debug!(struct SendUserQuote { client_id });
 
 impl ApiCall for SendUserQuote {
     const COMMAND_ID: u32 = 11771;
@@ -376,7 +390,7 @@ impl ApiCall for SendUserQuote {
 /// Params (PC `sendGroupQuoteMessage`): `grid, message, clientId, qmsgOwner, qmsgId, qmsgCliId,
 /// qmsgType, qmsg, qmsgTs, visibility`, then `textProperties`, `qmsgAttach`, `mentionInfo`,
 /// `ttl`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupQuote {
     pub grid: String,
     pub message: String,
@@ -384,6 +398,8 @@ pub struct SendGroupQuote {
     pub quote: QuoteWire,
     pub extras: RichExtras,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupQuote { client_id });
 
 impl ApiCall for SendGroupQuote {
     const COMMAND_ID: u32 = 11197;
@@ -420,7 +436,7 @@ pub fn client_id_or_now(id: Option<u64>) -> i64 {
 // ---- sticker catalogue -------------------------------------------------------------------------
 
 /// A catalogue sticker (`sticker_detail`, `category/sticker_detail` items).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StickerDetail {
     pub id: NumStr,
@@ -443,6 +459,8 @@ pub struct StickerDetail {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct StickerDetail { kind, total_frames, duration });
+
 impl StickerDetail {
     /// The still picture PC shows in the panel: `stickerWebpUrl`, else `stickerUrl`.
     pub fn still_url(&self) -> Option<&str> {
@@ -461,7 +479,7 @@ impl StickerDetail {
 pub struct GetMyStickerPacks;
 
 /// `personalized/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MyStickerPacks {
     pub sticker_cates: Vec<NumStr>,
@@ -469,6 +487,10 @@ pub struct MyStickerPacks {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct MyStickerPacks {}
+);
 
 impl ApiCall for GetMyStickerPacks {
     const COMMAND_ID: u32 = 11745;
@@ -492,7 +514,7 @@ pub struct GetStickerPackInfo {
 }
 
 /// `category/detail` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StickerPackInfo {
     pub id: NumStr,
@@ -505,6 +527,8 @@ pub struct StickerPackInfo {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct StickerPackInfo { total_image });
 
 impl ApiCall for GetStickerPackInfo {
     const COMMAND_ID: u32 = 11156;
@@ -568,7 +592,7 @@ impl ApiCall for GetStickerDetail {
 pub struct GetStickerCatalogue;
 
 /// `category/list/v2` data: `{dataUrl, cs, data, exCateIds}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct StickerCatalogue {
     pub data_url: String,
@@ -576,6 +600,10 @@ pub struct StickerCatalogue {
     /// Packs PC leaves out of the list.
     pub ex_cate_ids: Vec<NumStr>,
 }
+
+zalo_redact::redacted_debug!(
+    struct StickerCatalogue {}
+);
 
 impl StickerCatalogue {
     /// The packs in `list` (the file's or the inline array), without the excluded ones. Entries
@@ -607,11 +635,15 @@ impl ApiCall for GetStickerCatalogue {
 ///
 /// `GET {sticker}/api/message/sticker/personalized/update` (11746): replaces the account's pack
 /// list. Params `{version, sticker_cates, imei}`, `version` as `personalized/list` gave it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct UpdateMyStickerPacks {
     pub version: Value,
     pub cates: Vec<u64>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateMyStickerPacks {}
+);
 
 impl ApiCall for UpdateMyStickerPacks {
     const COMMAND_ID: u32 = 11746;
@@ -644,11 +676,13 @@ pub struct StickerHit {
 ///
 /// `GET {sticker}/api/message/sticker/search` (11747): stickers by keyword.
 /// Params `{keyword, limit, srcType:0, imei}` → `[{sticker_id, cate_id, type}]`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SearchStickers {
     pub keyword: String,
     pub limit: u32,
 }
+
+zalo_redact::redacted_debug!(struct SearchStickers { limit });
 
 impl ApiCall for SearchStickers {
     const COMMAND_ID: u32 = 11747;
@@ -678,7 +712,7 @@ impl ApiCall for SearchStickers {
 pub struct GetStickerSuggestKeywords;
 
 /// `suggest/keywords` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerSuggestKeywords {
     pub keywords: Vec<String>,
@@ -686,6 +720,8 @@ pub struct StickerSuggestKeywords {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct StickerSuggestKeywords { word_search });
 
 impl ApiCall for GetStickerSuggestKeywords {
     const COMMAND_ID: u32 = 11740;
@@ -704,13 +740,17 @@ impl ApiCall for GetStickerSuggestKeywords {
 /// `GET {sticker}/api/message/sticker/suggest/stickers` (11741): stickers for a typed keyword
 /// (`getStickerSuggestion`, PC@15508610). Params `{keyword, gif:1, guggy:0, imei}` →
 /// `{sugg_sticker:[{sticker_id, cate_id, ..}], sugg_gif, sugg_guggy, expired_time}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SuggestStickers {
     pub keyword: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct SuggestStickers {}
+);
+
 /// `suggest/stickers` data: only the stickers are used.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StickerSuggestions {
     pub sugg_sticker: Vec<StickerHit>,
@@ -718,6 +758,10 @@ pub struct StickerSuggestions {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct StickerSuggestions {}
+);
 
 impl ApiCall for SuggestStickers {
     const COMMAND_ID: u32 = 11741;
@@ -740,7 +784,7 @@ impl ApiCall for SuggestStickers {
 // ---- quick messages ----------------------------------------------------------------------------
 
 /// A quick message: `{id, keyword, type, message:{title, params}, media, ...}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QuickMessageItem {
     pub id: NumStr,
@@ -753,16 +797,22 @@ pub struct QuickMessageItem {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct QuickMessageItem { kind });
+
 /// `message` of a quick message.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickMessageText {
     pub title: String,
     pub params: Option<Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct QuickMessageText {}
+);
+
 /// `quickmessage/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickMessageList {
     pub cursor: Value,
@@ -771,6 +821,10 @@ pub struct QuickMessageList {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct QuickMessageList {}
+);
 
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///

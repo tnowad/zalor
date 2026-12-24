@@ -97,8 +97,14 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for JsonString<T> {
 /// integer type, and some ids are not numeric at all); [`NumStr::as_u64`]
 /// and [`NumStr::as_i64`] parse it. Serializes as a string; `null`
 /// deserializes as the empty string.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NumStr(pub String);
+
+impl std::fmt::Debug for NumStr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NumStr(..)")
+    }
+}
 
 impl NumStr {
     pub fn new(s: impl Into<String>) -> Self {
@@ -211,11 +217,18 @@ impl<'de> Deserialize<'de> for NumStr {
 /// (`dob`, `lastActionTime`, `lastUpdateTime`, `createdTs`: strings in
 /// `me-v2`/`getprofiles/v2`, ints in `getfriends`). Serializes back as it
 /// came. The default is the empty string.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum IntOrStr {
     Int(i64),
     Str(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum IntOrStr {
+        Int,
+        Str,
+    }
+);
 
 impl Default for IntOrStr {
     fn default() -> Self {

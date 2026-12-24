@@ -32,17 +32,25 @@ pub const ITERATIONS: u32 = 210_000;
 pub const SALT_LEN: usize = 16;
 
 /// A stored passcode: salt, iteration count and the derived key, hex. Never the passcode.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockEntry {
     pub salt: String,
     pub iterations: u32,
     pub hash: String,
 }
 
+zalo_redact::redacted_debug!(struct LockEntry { iterations });
+
 /// The credentials, by account id (the vault's entries are scoped by user id).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LockStore(pub BTreeMap<String, LockEntry>);
+
+impl std::fmt::Debug for LockStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LockStore(..)")
+    }
+}
 
 impl LockStore {
     pub fn get(&self, user: &str) -> Option<&LockEntry> {

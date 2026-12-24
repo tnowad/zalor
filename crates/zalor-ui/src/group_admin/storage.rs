@@ -85,7 +85,7 @@ impl Range {
 }
 
 /// One shared item.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Item {
     /// The message's row in the window, to delete it by.
     pub uid: u64,
@@ -101,6 +101,8 @@ pub struct Item {
     pub thumb: Option<String>,
     pub video: bool,
 }
+
+zalo_redact::redacted_debug!(struct Item { uid, ts, sender, size, video });
 
 /// The shared items of `messages`, newest first: pictures and videos, files and voice
 /// messages, links (once each, at their newest message).

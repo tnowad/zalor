@@ -19,12 +19,14 @@ pub const AVATAR_SIZE: u32 = 160;
 /// `POST {profile}/api/social/profile/update` (12075): name, gender and birthday.
 ///
 /// `gender` is 0 (male) or 1 (female); `dob` is `YYYY-MM-DD`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateProfile {
     pub name: String,
     pub gender: i64,
     pub dob: String,
 }
+
+zalo_redact::redacted_debug!(struct UpdateProfile { gender });
 
 impl ApiCall for UpdateProfile {
     const COMMAND_ID: u32 = 12075;
@@ -66,10 +68,14 @@ impl ApiCall for SetUserMode {
 
 /// `POST {profile}/api/social/profile/status` (11291): the status line. The PC client has the
 /// call but no screen that uses it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SetStatus {
     pub status: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct SetStatus {}
+);
 
 impl ApiCall for SetStatus {
     const COMMAND_ID: u32 = 11291;
@@ -85,7 +91,7 @@ impl ApiCall for SetStatus {
 
 /// `POST {file}/api/profile/upavatar` (11819): the account's picture as multipart
 /// `fileContent`, 60 s timeout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UploadAvatar {
     /// `Date.now()` in the bundle.
     pub client_id: i64,
@@ -96,6 +102,8 @@ pub struct UploadAvatar {
     /// JPEG bytes.
     pub jpeg: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct UploadAvatar { client_id });
 
 impl UploadAvatar {
     /// The `metaData` string: `{"origin":{width,height},"processed":{width,height,size}}`.

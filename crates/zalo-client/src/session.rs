@@ -87,7 +87,7 @@ impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
             .field("uid", &self.uid)
-            .field("imei", &self.imei)
+            .field("imei", &"<redacted>")
             .field("zpw_enk", &"<redacted>")
             .field("cookies", &format_args!("<{} cookies>", self.cookies.len()))
             .field(

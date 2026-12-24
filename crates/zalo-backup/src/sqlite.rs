@@ -24,7 +24,7 @@ pub enum SqliteError {
 }
 
 /// One column value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Value {
     Null,
     Int(i64),
@@ -32,6 +32,16 @@ pub enum Value {
     Text(String),
     Blob(Vec<u8>),
 }
+
+zalo_redact::redacted_debug!(
+    enum Value {
+        Null,
+        Int,
+        Real,
+        Text,
+        Blob,
+    }
+);
 
 impl Value {
     /// The text, or a blob that is valid UTF-8.

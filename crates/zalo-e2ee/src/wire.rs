@@ -88,7 +88,7 @@ pub fn check_version(byte: u8) -> Result<()> {
 }
 
 /// A parsed `WhisperMessage`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WhisperMessage {
     pub ratchet_key: Vec<u8>,
     pub counter: u32,
@@ -98,6 +98,8 @@ pub struct WhisperMessage {
     pub proto: Vec<u8>,
     pub mac: [u8; MAC_LEN],
 }
+
+zalo_redact::redacted_debug!(struct WhisperMessage { counter, previous_counter });
 
 impl WhisperMessage {
     /// Splits `0x33 || proto || mac`.
@@ -139,7 +141,7 @@ impl WhisperMessage {
 }
 
 /// A parsed `PreKeyWhisperMessage`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreKeyMessage {
     pub registration_id: u32,
     pub pre_key_id: Option<u32>,
@@ -149,6 +151,8 @@ pub struct PreKeyMessage {
     /// The inner `WhisperMessage` bytes.
     pub message: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct PreKeyMessage { registration_id });
 
 impl PreKeyMessage {
     /// Parses `0x33 || proto`.
@@ -188,11 +192,13 @@ impl PreKeyMessage {
 }
 
 /// An encrypted message as it travels: the libsignal type and its body.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Envelope {
     pub kind: u8,
     pub body: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct Envelope { kind });
 
 impl Envelope {
     /// `base64(type || body)`.

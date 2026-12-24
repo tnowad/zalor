@@ -46,13 +46,17 @@ impl ApiCall for GetMe {
 }
 
 /// `me-v2` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MeResp {
     pub profile: Profile,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct MeResp {}
+);
 
 /// `GET {profile}/api/social/friend/getfriends` (11137), query `init, nretry`.
 ///
@@ -103,13 +107,15 @@ impl ApiCall for GetFriends {
 
 /// `POST {profile}/api/social/friend/getprofiles/v2` (11140): profiles by
 /// `"<uid>_<version>"` (version 0 = always send).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetProfilesV2 {
     pub phonebook_version: i64,
     pub friend_pversion_map: Vec<String>,
     pub avatar_size: u32,
     pub show_online_status: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetProfilesV2 { avatar_size, show_online_status });
 
 impl GetProfilesV2 {
     /// The full profiles of `uids`.
@@ -144,7 +150,7 @@ impl ApiCall for GetProfilesV2 {
 }
 
 /// `getprofiles/v2` data (snake-case keys on the wire).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProfilesV2Resp {
     pub unchanged_profiles: Value,
@@ -154,6 +160,10 @@ pub struct ProfilesV2Resp {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct ProfilesV2Resp {}
+);
+
 /// `POST {profile}/api/social/friend/verify` (11138): the PC client's 24-hour friend-list
 /// verification (`VerifyFriendsManager._callApi`, `time_interval_verify_fr_list`). Sends the
 /// stored `phonebook_version` and one `"<userId>_<lastUpdateTime>"` per friend; the server
@@ -162,11 +172,15 @@ pub struct ProfilesV2Resp {
 /// UNVERIFIED against a live server: the request is the bundle's (`verifyFriendList`), the
 /// answer keys are those `_handleSucess` reads (`friends`, `nonefriends`, `phonebook_version`).
 /// Callers must treat any failure as "keep the cached list".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifyFriends {
     pub phonebook_version: i64,
     pub friend_pversion_map: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct VerifyFriends {}
+);
 
 impl ApiCall for VerifyFriends {
     const COMMAND_ID: u32 = 11138;
@@ -189,7 +203,7 @@ impl ApiCall for VerifyFriends {
 
 /// `friend/verify` data: `friends` (changed, by uid), `nonefriends` (no longer friends, by
 /// uid) and the new `phonebook_version`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VerifyFriendsResp {
     pub friends: BTreeMap<String, Profile>,
@@ -199,8 +213,12 @@ pub struct VerifyFriendsResp {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct VerifyFriendsResp {}
+);
+
 /// `POST {profile}/api/social/friend/getminiprofiles` (12134). No `imei`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetMiniProfiles {
     pub friend_ids: Vec<String>,
     pub avatar_size: u32,
@@ -208,6 +226,8 @@ pub struct GetMiniProfiles {
     /// 5 in the capture.
     pub src_req: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetMiniProfiles { avatar_size, inc_invalid, src_req });
 
 impl GetMiniProfiles {
     pub fn new(friend_ids: Vec<String>) -> Self {
@@ -256,7 +276,7 @@ impl ApiCall for GetMute {
 }
 
 /// `getmute` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MuteList {
     pub chat_entries: Vec<Mute>,
@@ -264,6 +284,10 @@ pub struct MuteList {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct MuteList {}
+);
 
 /// `GET {alias}/api/alias/list/v2` (12205), query `nretry`.
 ///
@@ -307,7 +331,7 @@ impl ApiCall for ListAliases {
 }
 
 /// `alias/list/v2` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AliasList {
     pub items: Vec<Alias>,
@@ -317,12 +341,18 @@ pub struct AliasList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct AliasList { has_more });
+
 /// `GET {profile}/api/gid/decrypt` (12054): global ids to numeric uids.
 /// No `imei`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DecryptGlobalIds {
     pub global_uids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct DecryptGlobalIds {}
+);
 
 impl ApiCall for DecryptGlobalIds {
     const COMMAND_ID: u32 = 12054;
@@ -337,10 +367,14 @@ impl ApiCall for DecryptGlobalIds {
 }
 
 /// `gid/decrypt` data: `{data: {globalId: uid}}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GlobalIdMap {
     pub data: BTreeMap<String, NumStr>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GlobalIdMap {}
+);

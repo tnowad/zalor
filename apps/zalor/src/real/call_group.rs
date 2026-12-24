@@ -393,7 +393,10 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 self.group.on_control(control, busy, now);
             }
-            Err(e) => log::warn!("call: cannot parse group control {act}: {e}"),
+            Err(e) => log::warn!(
+                "call: cannot parse group control {act}: {}",
+                zalo_redact::scrub(&e.to_string())
+            ),
         }
     }
 

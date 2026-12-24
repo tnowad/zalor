@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+zalo-redact.workspace = true
 # Reading QR codes from chat pictures and the screen (pure Rust).
 rqrr = { version = "0.11", default-features = false }
 qrcode.workspace = true

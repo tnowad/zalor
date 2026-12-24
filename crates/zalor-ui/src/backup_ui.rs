@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 /// A backup job the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BackupRequest {
     /// Import the text messages of a Zalo PC backup (`ZDB4.0`). `key` is the backup's private
     /// key (the password the official app asks for); it is used once and not kept.
@@ -33,8 +33,16 @@ impl std::fmt::Debug for Password {
     }
 }
 
+zalo_redact::redacted_debug!(
+    enum BackupRequest {
+        ImportZalo,
+        Export,
+        Restore,
+    }
+);
+
 /// What a finished job says, in words the dialog translates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BackupOutcome {
     /// `messages` messages in `conversations` conversations were imported.
     Imported {
@@ -54,6 +62,18 @@ pub enum BackupOutcome {
     /// An I/O or format problem, with the technical detail.
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum BackupOutcome {
+        WrongPassword,
+        Imported,
+        Exported,
+        Restored,
+        WrongKeyOrFile,
+        NothingFound,
+        Failed,
+    }
+);
 
 /// What the app is doing for the backup page.
 #[derive(Clone, Debug, Default, PartialEq)]

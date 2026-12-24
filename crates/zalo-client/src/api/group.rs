@@ -43,7 +43,7 @@ impl ApiCall for GetGroupList {
 }
 
 /// `getlg/v4` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupList {
     pub version: NumStr,
@@ -53,13 +53,21 @@ pub struct GroupList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct GroupList {}
+);
+
 /// `POST {group}/api/group/getmg-v2` (12028): group info for
 /// `{groupId: knownVersion}` (version 0 = fetch).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GetGroupInfo {
     /// `(group id, known version)`, sent in this order.
     pub grid_ver_map: Vec<(String, u64)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetGroupInfo {}
+);
 
 impl GetGroupInfo {
     /// Full info for every id (all versions 0, as the web does at boot).
@@ -91,7 +99,7 @@ impl ApiCall for GetGroupInfo {
 }
 
 /// `getmg-v2` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupInfoResp {
     pub removeds_group: Vec<Value>,
@@ -101,12 +109,20 @@ pub struct GroupInfoResp {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct GroupInfoResp {}
+);
+
 /// `POST {profile}/api/social/group/members` (12030): member profiles from a
 /// group's `memVerList` (`"<uid>_<version>"`). No `imei`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GetGroupMembers {
     pub friend_pversion_map: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetGroupMembers {}
+);
 
 impl ApiCall for GetGroupMembers {
     const COMMAND_ID: u32 = 12030;
@@ -121,7 +137,7 @@ impl ApiCall for GetGroupMembers {
 }
 
 /// `social/group/members` data (snake-case keys on the wire).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GroupMembersResp {
     /// Keyed by uid.
@@ -131,9 +147,13 @@ pub struct GroupMembersResp {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct GroupMembersResp {}
+);
+
 /// `GET {group_cloud_message}/api/cm/getrecentv2` (12506), query `nretry`:
 /// a page of group history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetGroupRecent {
     pub group_id: String,
     /// [`NEWEST_MSG_ID`] for the newest page.
@@ -144,6 +164,8 @@ pub struct GetGroupRecent {
     /// 1 on the web.
     pub src: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetGroupRecent { count, src });
 
 impl GetGroupRecent {
     /// The newest `count` messages (the captured first page).
@@ -191,7 +213,7 @@ impl ApiCall for GetGroupRecent {
 }
 
 /// `getrecentv2` data (inside the JSON string).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupRecent {
     pub error: i64,
@@ -213,10 +235,12 @@ pub struct GroupRecent {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct GroupRecent { error, has_more, is_old, is_filtered, is_root_del, is_filtered_by_phase, is_filtered_by_time_join });
+
 /// `POST {group}/api/group/sendmsg` (11163), query `nretry`: send a text to
 /// a group. Answers `{msgId}`; the message then comes back as a websocket
 /// cmd 521 echo with `cliMsgId == client_id`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupText {
     pub message: String,
     /// Milliseconds since the epoch.
@@ -225,6 +249,8 @@ pub struct SendGroupText {
     pub visibility: i64,
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupText { client_id, ttl, visibility });
 
 impl SendGroupText {
     /// `message` to group `grid`, with `clientId` = now.
@@ -261,7 +287,7 @@ impl ApiCall for SendGroupText {
 }
 
 /// `{msgId}`, the answer to a send.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SendResult {
     pub msg_id: NumStr,
@@ -269,12 +295,20 @@ pub struct SendResult {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct SendResult {}
+);
+
 /// `POST {group}/api/group/typing` (11196). No decodable response was
 /// captured, so the response is kept raw.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GroupTyping {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GroupTyping {}
+);
 
 impl ApiCall for GroupTyping {
     const COMMAND_ID: u32 = 11196;
@@ -301,15 +335,17 @@ pub struct GroupDelivered {
 }
 
 /// `msgInfos` of `deliveredv2` (sent as a JSON string, keys in this order).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveredInfo {
     pub seen: i64,
     pub data: Vec<DeliveredItem>,
     pub grid: String,
 }
 
+zalo_redact::redacted_debug!(struct DeliveredInfo { seen });
+
 /// One delivered message.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeliveredItem {
     /// `cliMsgId`.
     pub cmi: String,
@@ -326,6 +362,8 @@ pub struct DeliveredItem {
     pub cmd: i64,
     pub ts: String,
 }
+
+zalo_redact::redacted_debug!(struct DeliveredItem { st, at, cmd });
 
 impl DeliveredItem {
     /// The receipt for a received group message (cmd 521 item).

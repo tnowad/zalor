@@ -18,7 +18,7 @@ pub enum PickOutcome {
     Send(Vec<MsgId>),
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MyDocsPicker {
     query: String,
     filter: TypeFilter,
@@ -26,6 +26,8 @@ pub struct MyDocsPicker {
     /// How many messages were loaded when history was last asked for.
     asked_at: Option<usize>,
 }
+
+zalo_redact::redacted_debug!(struct MyDocsPicker { asked_at });
 
 pub(crate) fn filter_key(filter: TypeFilter) -> &'static str {
     match filter {

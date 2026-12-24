@@ -39,12 +39,14 @@ pub fn prefixed(is_group: bool, id: &str) -> String {
 /// PC sends `{actionType, conversations, tab}`; `tab` is `undefined` (so absent) in the pin
 /// manager's calls. `actionType` 1 pins, 2 unpins. The server rejects with `error_code` 160
 /// when the client's list is out of date (PC then re-reads `pinconvers/list`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdatePinned {
     pub action_type: i64,
     /// `g<id>` / `u<uid>`.
     pub conversations: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(struct UpdatePinned { action_type });
 
 impl UpdatePinned {
     pub fn pin(conversations: Vec<String>) -> Self {
@@ -80,7 +82,7 @@ impl ApiCall for UpdatePinned {
 
 /// One conversation marked unread: `{id, cliMsgId, fromUid, ts}` of its last message
 /// (`_transformAddParams`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnreadMarkRef {
     pub id: String,
@@ -88,6 +90,10 @@ pub struct UnreadMarkRef {
     pub from_uid: String,
     pub ts: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UnreadMarkRef {}
+);
 
 /// `POST {conversation}/api/conv/addUnreadMark` (12013): "Mark as unread".
 ///
@@ -117,11 +123,13 @@ impl ApiCall for AddUnreadMark {
 }
 
 /// `{id, ts}` of a removed mark.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemovedMark {
     pub id: String,
     pub ts: i64,
 }
+
+zalo_redact::redacted_debug!(struct RemovedMark { ts });
 
 /// `POST {conversation}/api/conv/removeUnreadMark` (12014): "Mark as read".
 ///
@@ -153,12 +161,14 @@ impl ApiCall for RemoveUnreadMark {
 }
 
 /// `{id, type}` of an archive request; `type` 1 is a group, 0 a user.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveRef {
     pub id: String,
     #[serde(rename = "type")]
     pub kind: i64,
 }
+
+zalo_redact::redacted_debug!(struct ArchiveRef { kind });
 
 impl ArchiveRef {
     pub fn new(is_group: bool, id: &str) -> Self {
@@ -198,7 +208,7 @@ impl ApiCall for UpdateArchived {
 }
 
 /// `archivedchat/update` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ArchiveUpdated {
     pub version: i64,
@@ -207,17 +217,23 @@ pub struct ArchiveUpdated {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct ArchiveUpdated { version, need_sync });
+
 /// `POST {conversation}/api/hiddenconvers/add-remove` (10049): hide or unhide conversations.
 ///
 /// `{del_threads, add_threads, imei}`, each thread list a JSON *string* of `[{thread_id,
 /// is_group}]`. Hidden chats are behind a PIN that `hiddenconvers/update-pin` sets (the md5 of
 /// the digits); `hiddenconvers/get-all` says whether one is set.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct UpdateHidden {
     /// `(is_group, id)`.
     pub add: Vec<(bool, String)>,
     pub del: Vec<(bool, String)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateHidden {}
+);
 
 fn threads(list: &[(bool, String)]) -> String {
     let items: Vec<Value> = list
@@ -245,7 +261,7 @@ impl ApiCall for UpdateHidden {
 }
 
 /// The last message of a conversation, which a delete names (`conver`): PC's `_initObjDel`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteMarker {
     pub owner_id: String,
@@ -253,15 +269,23 @@ pub struct DeleteMarker {
     pub global_msg_id: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct DeleteMarker {}
+);
+
 /// `POST {chat}/api/message/deleteconver` (11778): "Delete conversation" with a person, for
 /// this account only (`onlyMe` 1), up to and including the last message `conver`. `cli_msg_id`
 /// is a fresh request id.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteUserConversation {
     pub to_id: String,
     pub cli_msg_id: String,
     pub conver: DeleteMarker,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteUserConversation {}
+);
 
 impl ApiCall for DeleteUserConversation {
     const COMMAND_ID: u32 = 11778;
@@ -287,12 +311,16 @@ impl ApiCall for DeleteUserConversation {
 
 /// `POST {group}/api/group/deleteconver` (11835): the group form of
 /// [`DeleteUserConversation`] (`grid` instead of `toid`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteGroupConversation {
     pub grid: String,
     pub cli_msg_id: String,
     pub conver: DeleteMarker,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteGroupConversation {}
+);
 
 impl ApiCall for DeleteGroupConversation {
     const COMMAND_ID: u32 = 11835;
@@ -322,7 +350,7 @@ impl ApiCall for DeleteGroupConversation {
 /// `g<group id>`. `color` is a CSS hex string; `text_key` names a built-in label (for example
 /// `STR_LABEL_TODO`) whose text the client translates; `emoji` and `offset` (sort position) are
 /// carried through untouched.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LabelItem {
     pub id: i64,
@@ -336,6 +364,8 @@ pub struct LabelItem {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct LabelItem { id, offset });
 
 /// `GET {label}/api/convlabel/get` (12161): the labels and what they are put on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -355,7 +385,7 @@ impl ApiCall for GetLabels {
 
 /// `convlabel/get` and `convlabel/update` data: `{labelData: json<[LabelItem]>, version,
 /// lastUpdateTime}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Labels {
     pub label_data: JsonString<Vec<LabelItem>>,
@@ -364,6 +394,8 @@ pub struct Labels {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct Labels { version });
 
 /// `POST {label}/api/convlabel/update` (12160): replaces **the whole label list** (PC's
 /// "legacy" label flow, which every create, rename, recolour, delete and assignment goes
@@ -394,12 +426,14 @@ impl ApiCall for UpdateLabels {
 
 /// What a `pinned_convers` control (`act` `update`) says: `data {pinIds: ["g<id>"|"u<uid>"],
 /// action, ts}`; `action` 1 is a pin, anything else an unpin.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PinChange {
     /// `(is_group, id)`.
     pub convs: Vec<(bool, String)>,
     pub pinned: bool,
 }
+
+zalo_redact::redacted_debug!(struct PinChange { pinned });
 
 /// Reads the `data` of a `pinned_convers` / `update` control.
 pub fn pin_change(data: &Value) -> Option<PinChange> {
@@ -427,11 +461,15 @@ pub fn pin_change(data: &Value) -> Option<PinChange> {
 
 /// What a `hidden_chat` `add_remove` control says: `data {add_items, del_items}`, each a list of
 /// `{thread_id, is_group}` (inferred from `applyRemoteChanges`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct HiddenChange {
     pub hide: Vec<(bool, String)>,
     pub unhide: Vec<(bool, String)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct HiddenChange {}
+);
 
 /// Reads the `data` of a `hidden_chat` / `add_remove` control. The lists may be arrays or JSON
 /// strings of arrays.
