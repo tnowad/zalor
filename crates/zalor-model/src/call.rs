@@ -157,6 +157,8 @@ pub enum CallCommand {
     SilenceMember { uid: u32, on: bool },
     /// Hold or resume the running 1-1 call.
     Hold { on: bool },
+    /// Play the running call louder.
+    BoostVolume,
     /// Show our camera's picture for the check in Settings > Calls, or stop. No call.
     TestCamera { on: bool },
 }
@@ -239,6 +241,8 @@ pub enum CallUpdate {
     Link { call_id: u32, link: CallLink },
     /// The 1-1 call with `conv` was dropped because the media stopped arriving.
     WeakNetwork { conv: ConvId, video: bool },
+    /// The place is noisy: offer to turn the volume up.
+    Noisy { call_id: u32 },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
     /// A device problem to tell the user about. `refused`: the call they just asked for was
@@ -254,6 +258,7 @@ zalo_redact::redacted_debug!(
         Speaking,
         OngoingGone,
         PeerHold,
+        Noisy,
         Link,
         WeakNetwork,
         Sharing,

@@ -31,6 +31,7 @@ use zalor_model::{
 
 use super::{AudioIo, CallDriver, bind_udp, random_u32, start_audio, wall_ms};
 use crate::video::{Downlink, Uplink, screen_config};
+use zalo_call_media::loudness::boost;
 
 /// A signal of either family, for the one signal worker.
 #[derive(Debug, Clone)]
@@ -610,10 +611,12 @@ impl<A: AudioIo> CallDriver<A> {
         let (Some(a), Some(s)) = (g.audio.as_mut(), g.session.as_mut()) else {
             return;
         };
+        let mut noisy = false;
         for _ in 0..3 {
             let Some(mut frame) = a.audio.mic.pop_frame() else {
                 break;
             };
+            noisy |= a.audio.noise.push(&frame);
             a.audio.apm.capture(&mut frame);
             let level = if a.audio.sender.is_muted() {
                 127
@@ -631,9 +634,15 @@ impl<A: AudioIo> CallDriver<A> {
             }
         }
         if a.audio.speaker.len() < 5 * FRAME_SAMPLES {
-            let mixed = a.mix();
+            let mut mixed = a.mix();
+            if a.audio.boosted {
+                boost(&mut mixed);
+            }
             a.audio.apm.render(&mixed);
             a.audio.speaker.push(&mixed);
+        }
+        if noisy && !a.audio.boosted {
+            self.offer_volume();
         }
     }
 

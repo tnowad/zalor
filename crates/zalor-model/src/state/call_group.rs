@@ -212,6 +212,19 @@ impl State {
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
     }
 
+    /// Whether the running call asks "turn up the volume?".
+    pub fn volume_offer(&self) -> bool {
+        self.volume_offer.is_some()
+            && self.call.as_ref().and_then(|c| c.call_id) == self.volume_offer
+    }
+
+    /// The answer to it.
+    pub fn answer_volume_offer(&mut self, turn_up: bool) -> Option<Command> {
+        let offered = self.volume_offer();
+        self.volume_offer = None;
+        (offered && turn_up).then_some(Command::Call(CallCommand::BoostVolume))
+    }
+
     /// Why nobody joined the group call we just made, while no other call runs.
     pub fn member_outcomes(&self) -> Option<&MemberOutcomes> {
         self.member_outcomes
@@ -376,6 +389,7 @@ impl State {
             CallUpdate::OngoingGone { call_id } => {
                 self.ongoing_calls.retain(|o| o.call_id != call_id);
             }
+            CallUpdate::Noisy { call_id } => self.volume_offer = Some(call_id),
             CallUpdate::PeerHold { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.peer_held = on;

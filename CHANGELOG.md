@@ -14,6 +14,7 @@
   when the network changes, and shows a poor connection over the video too.
 - In a community that hides its member list, a member can now call the owner and deputies (and
   only them).
+- In a noisy place a call offers "turn up the volume".
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

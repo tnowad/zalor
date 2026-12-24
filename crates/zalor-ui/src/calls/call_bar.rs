@@ -47,6 +47,8 @@ pub enum CallAction {
     /// Ring a member of the group call who did not join once more.
     RingAgain(UserId),
     DismissOutcomes,
+    /// The answer to "turn up the volume?".
+    Volume(bool),
     /// Move the call to its own small window.
     PopOut,
     /// Mute a group member here, or stop.
@@ -166,6 +168,37 @@ pub fn show(
     // The duration (and the ringing state) change without client events.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(500));
+    action
+}
+
+/// "Turn up the volume?" under the call's bar, in a noisy place.
+pub(crate) fn volume_offer(ui: &mut Ui) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-call-volume", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let text = RichText::new(t("call.boost_ask")).color(p.on_primary);
+                ui.add(egui::Label::new(text).wrap());
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("call.boost"), status::ACCEPT))
+                    .clicked()
+                {
+                    action = Some(CallAction::Volume(true));
+                }
+                if ui
+                    .add(call_button(ui, t("common.cancel"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::Volume(false));
+                }
+            },
+        );
+    });
     action
 }
 

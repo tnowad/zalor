@@ -49,6 +49,7 @@ use zalo_call::signal::{CallKind, PeerEnd, PeerMedia, VoipControl};
 use zalo_call::video::{VideoPlan, plan_from_zrtc_config};
 use zalo_call_media::codec::EncoderConfig;
 use zalo_call_media::jitter::JitterConfig;
+use zalo_call_media::loudness::NoiseWatch;
 use zalo_call_media::video::EncodedFrame;
 use zalo_call_media::video::pipeline::SenderConfig;
 use zalo_call_media::{
@@ -94,6 +95,8 @@ pub enum CallInput {
     /// Hold or resume the 1-1 call.
     Hold(bool),
     /// Our camera on or off (video calls; before answering, it answers without the camera).
+    /// Play the running call louder.
+    BoostVolume,
     /// The settings' camera check.
     TestCamera(bool),
     Camera(bool),
@@ -127,6 +130,9 @@ struct Audio {
     /// frames are its echo reference.
     apm: AudioProcessor,
     devices: audio::Devices,
+    noise: NoiseWatch,
+    /// The user turned the volume up.
+    boosted: bool,
 }
 
 /// The relay session (its socket is [`CallDriver::socket`]).

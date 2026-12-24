@@ -2,7 +2,7 @@
 
 use super::{
     ApmConfig, Audio, AudioProcessor, AudioReceiver, AudioSender, CallProblem, Duration,
-    EncoderConfig, Instant, JitterConfig, PcmQueue, UnboundedSender,
+    EncoderConfig, Instant, JitterConfig, NoiseWatch, PcmQueue, UnboundedSender,
 };
 
 /// Keeps the sound card open while alive.
@@ -282,6 +282,8 @@ pub(super) fn start_audio(
         encode_errors: 0,
         apm: AudioProcessor::new(apm),
         devices: Devices::now_open(),
+        noise: NoiseWatch::default(),
+        boosted: false,
     })
 }
 

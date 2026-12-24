@@ -265,6 +265,12 @@ impl UiApp {
                 .or_else(|| call_bar::redial(ui, core.state()))
                 .or_else(|| call_bar::outcomes(ui, core.state())),
         };
+        let action = action.or_else(|| {
+            core.state()
+                .volume_offer()
+                .then(|| call_bar::volume_offer(ui))
+                .flatten()
+        });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -309,6 +315,7 @@ impl UiApp {
             CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
             CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
+            CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),
             CallAction::DismissOutcomes => {
                 state.dismiss_member_outcomes();
                 None

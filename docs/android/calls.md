@@ -21,7 +21,7 @@ An Android build of zalor additionally needs the permissions noted per line.
 - [x] Full-view / split-screen video layout — ✅ — 1-1 video switch between full view and side by side.
 - [ ] Live AI captions in calls (and share them with the peer) — ⛔ — Zalo AI service; consent setting — L — yes — str_call_transcript*, str_setting_consent_caption
 - [ ] Video beauty filter (skin smoothing) — ❌ — local video processing — M — adapted — str_call_filter_btn_tip, ZVideoFilterManager — left: not done: needs a video processing stage; lower priority.
-- [ ] "Turn up the volume?" prompt in noisy places — ❌ — minor — S — adapted — str_call_boost_* — left: not done: minor.
+- [x] "Turn up the volume?" prompt in noisy places — ✅ — offered once when the background stays loud for six seconds (zalor's own threshold); doubles the call's playback — S — adapted — str_call_boost_*
 - [ ] Official Account calls (in and out, DTMF keypad, "OA does not take calls") — ❌ — M — yes — str_call_calloa_*, KeyboardDTMFView, `zrtc_peer_play_dtmf`, fields `withOA`/`showDtmf` — left: no PC signalling known for OA calls.
 - [x] Minimised call over other apps (PiP / bubble) — ✅ — desktop: "Small window" in a call opens a second window kept on top (most Wayland compositors ignore that), with mute, camera, hang up; Android: picture in picture on leaving the app during a call, with the same buttons. Neither has been tried on a real desktop session or phone — M — adapted — str_setting_call_mini_mode, FloatingVideoCallView
 - [ ] Custom ringtones, waiting background, ringback from a song library — ⛔ — Zing MP3 VIP / zStyle paid — L — yes — str_call_rbt_*, str_call_ringtone_setting_zing_mp3. FLAG money
