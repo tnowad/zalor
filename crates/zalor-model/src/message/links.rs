@@ -144,6 +144,16 @@ pub fn plain_host(url: &str) -> Option<String> {
     (!host.is_empty() && host.bytes().all(plain)).then(|| host.to_ascii_lowercase())
 }
 
+/// The fragment on an address whose download must not leave Zalo's hosts, redirects
+/// included; the transport (`zalo-client`) reads it. A fragment is never sent to a server.
+pub const ZALO_ONLY: &str = "zalor-zalo-only";
+
+/// `url` marked with [`ZALO_ONLY`] in place of any fragment of its own.
+pub fn zalo_only(url: &str) -> String {
+    let bare = url.split_once('#').map_or(url, |(bare, _)| bare);
+    format!("{bare}#{ZALO_ONLY}")
+}
+
 /// Whether `url` is an https address of one of Zalo's own domains, the ones a client fetches
 /// from without asking (the official client's widget documents come from `zadn.vn`,
 /// docs/re/pc-network.md).

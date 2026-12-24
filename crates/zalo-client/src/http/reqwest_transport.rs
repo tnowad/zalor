@@ -17,6 +17,9 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 const MAX_RESPONSE_BYTES: u64 = 64 << 20;
 /// Longest download held in memory when the caller names no limit (Sync V2 batch files).
 const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+/// The URL fragment that keeps a download on Zalo's hosts, every redirect included (the same
+/// text as `zalor_model::links::ZALO_ONLY`).
+pub const ZALO_ONLY: &str = "zalor-zalo-only";
 /// Most redirects a download follows (reqwest's own default).
 const MAX_REDIRECTS: usize = 10;
 
@@ -100,7 +103,12 @@ impl ReqwestTransport {
         mut url: Url,
         timeout: Duration,
     ) -> Result<reqwest::Response, TransportError> {
+        // Asked for without the user doing anything: it stays with Zalo, or is not fetched.
+        let zalo_only = url.fragment() == Some(ZALO_ONLY);
         for _ in 0..=MAX_REDIRECTS {
+            if zalo_only && !is_zalo_host(&url) {
+                return Err(TransportError::Other("refused: not a Zalo host".into()));
+            }
             guard::check(&url, self.loopback, self.behind_proxy)
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;

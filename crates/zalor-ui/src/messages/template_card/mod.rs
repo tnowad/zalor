@@ -354,7 +354,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
     // A card from outside Zalo is loaded when the user asks for it.
     if t.kind == TemplateKind::Widget
         && let Some(url) = &t.data_url
-        && !crate::widget_card::may_load(url)
+        && crate::widget_card::waits_for_user(url)
     {
         b.load_button(url);
     }

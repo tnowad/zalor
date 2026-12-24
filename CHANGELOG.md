@@ -17,8 +17,10 @@ Limits to know before you rely on it:
 
 ### Reliability
 - A widget card can no longer close zalor: its document (from whoever sent the message) is read
-  within fixed bounds. A card from outside Zalo is no longer fetched just by showing it, which told
-  that site your IP address: it shows the host's name and loads when you press it.
+  within fixed bounds, and a very long one is shown shortened. A web card from outside Zalo is no
+  longer fetched just by showing it: it shows the host's name and loads when you press it. Only
+  web cards are gated this way; photos, thumbnails and other cards still load from any host, which
+  tells that host your IP address.
 - Downloads of pictures, files and cards carry cookies only over https to Zalo's own hosts.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

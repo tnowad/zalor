@@ -4,6 +4,7 @@
 
 use std::sync::mpsc;
 
+use crate::shell::PendingNotice;
 use serde_json::Value;
 use zalor_model::{
     Account, BankCard, CardAction, ClientEvent, ConvId, Conversation, ConversationKind,
@@ -238,17 +239,24 @@ fn draw_round(seed: u64) {
         let msg = MsgId::new(format!("n{i}"));
         let body = damaged(&bodies[r.below(bodies.len())], &mut r);
         let mut core = model.lock();
+        let message = IncomingMessage {
+            server_id: msg.clone(),
+            local_id: None,
+            sender: UserId::new("lan"),
+            ts: Timestamp([0, i64::MAX, i64::MIN, 1_800_000_000_000][r.below(4)]),
+            body,
+            reactions: Reactions::default(),
+        };
+        // What the desktop or phone notification of it would say.
+        let notice = PendingNotice::check(core.state(), &conv, &message);
         core.apply(ClientEvent::MessageReceived {
             conv: conv.clone(),
-            message: IncomingMessage {
-                server_id: msg.clone(),
-                local_id: None,
-                sender: UserId::new("lan"),
-                ts: Timestamp([0, i64::MAX, i64::MIN, 1_800_000_000_000][r.below(4)]),
-                body,
-                reactions: Reactions::default(),
-            },
+            message,
         });
+        if let Some(notice) = notice {
+            let notice = notice.finish(core.state());
+            assert!(!notice.preview.contains('\0'));
+        }
         core.apply(ClientEvent::ReactionChanged {
             conv,
             msg,

@@ -286,6 +286,46 @@ async fn an_address_a_message_names_gets_no_cookie() {
     }
 }
 
+/// What is fetched without the user asking is marked: a Zalo host cannot send it elsewhere.
+#[tokio::test]
+async fn a_marked_download_never_leaves_zalo() {
+    let (other, others) = serve(vec![ok("y")]);
+    let elsewhere = other.port().unwrap();
+    let away = format!("http://zalo.me.example.com:{elsewhere}/b");
+    let (first, asked) = serve(vec![redirect(&away)]);
+    let port = first.port().unwrap();
+    let here = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut t = ReqwestTransport::build("test", &[], CookieJar::new(), true).unwrap();
+    t.downloads = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve("chat.zalo.me", here(port))
+        .resolve("zalo.me.example.com", here(elsewhere))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let get = |u: String| t.get_bytes(Url::parse(&u).unwrap(), TIMEOUT);
+    let marked = get(format!("http://chat.zalo.me:{port}/a#{ZALO_ONLY}")).await;
+    assert!(marked.is_err(), "{marked:?}");
+    assert!(asked.recv().is_ok());
+    assert!(others.try_recv().is_err(), "the other host was asked");
+    // Not marked, as after the user pressed: the redirect is followed.
+    let (again, _) = serve(vec![redirect(&away)]);
+    t.downloads = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve("chat.zalo.me", here(again.port().unwrap()))
+        .resolve("zalo.me.example.com", here(elsewhere))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let url = format!("http://chat.zalo.me:{}/a", again.port().unwrap());
+    let (status, body) = t
+        .get_bytes(Url::parse(&url).unwrap(), TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!((status, body.as_slice()), (200, &b"y"[..]));
+    assert!(others.recv().is_ok());
+}
+
 #[test]
 fn download_cookies_go_to_zalo_over_https_only() {
     let jar = CookieJar::new();

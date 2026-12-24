@@ -8,7 +8,13 @@ use super::*;
 // classes.
 const MAX_HTML: usize = 512 * 1024;
 const MAX_DEPTH: usize = 32;
-const MAX_NODES: usize = 1000;
+/// Elements and runs of text together, and characters of text: the card is measured and drawn
+/// again on frames, so what is in it decides how long a frame takes.
+const MAX_NODES: usize = 500;
+const MAX_TEXT: usize = 4000;
+/// Declarations kept for all rules together, and bytes of declarations applied to all elements.
+const MAX_RULE_DECLS: usize = 20_000;
+const MAX_STYLE_WORK: usize = 4 << 20;
 /// Declarations kept for one class name, and class names read from one element.
 const MAX_DECLS: usize = 128;
 const MAX_CLASSES: usize = 16;
@@ -231,6 +237,7 @@ type Decls = Vec<(String, String)>;
 pub fn parse_css(css: &str) -> HashMap<String, Decls> {
     let mut out: HashMap<String, Decls> = HashMap::new();
     let css = without_comments(css);
+    let mut kept = 0;
     let mut rest = css.as_str();
     while let Some(open) = rest.find('{') {
         let Some(close) = rest[open..].find('}') else {
@@ -244,16 +251,21 @@ pub fn parse_css(css: &str) -> HashMap<String, Decls> {
                 let (p, v) = d.split_once(':')?;
                 let v = v.trim();
                 // `url(https://…)` has a colon of its own: split_once keeps it in the value.
-                Some((p.trim().to_ascii_lowercase(), v.to_owned()))
+                (v.len() <= MAX_VALUE).then(|| (p.trim().to_ascii_lowercase(), v.to_owned()))
             })
+            .take(MAX_DECLS)
             .collect();
         for sel in selectors.split(',') {
             if let Some(name) = sel.trim().strip_prefix('.')
                 && !name.contains([' ', '.', ':', '>', '['])
             {
                 let rule = out.entry(name.to_owned()).or_default();
-                let room = MAX_DECLS.saturating_sub(rule.len());
+                let room = MAX_DECLS
+                    .saturating_sub(rule.len())
+                    .min(MAX_RULE_DECLS - kept);
+                let before = rule.len();
                 rule.extend(decls.iter().take(room).cloned());
+                kept += rule.len() - before;
             }
         }
         rest = &rest[open + close + 1..];
@@ -298,6 +310,8 @@ pub enum Child {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Doc {
     pub root: Node,
+    /// Something was left out to keep the card small.
+    pub shortened: bool,
 }
 
 const VOID: &[&str] = &["img", "meta", "br", "hr", "input", "link", "source"];
@@ -308,7 +322,8 @@ fn decode_entities(s: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let Some(end) = rest.find(';').filter(|e| *e <= 8) else {
+        // Only the next few bytes: searching all that follows for every `&` is quadratic.
+        let Some(end) = rest.bytes().take(9).position(|b| b == b';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -379,7 +394,15 @@ fn element_style(
     tag: &str,
     attrs: &[(String, String)],
     rules: &HashMap<String, Decls>,
+    work: &mut usize,
 ) -> (Style, Style) {
+    // Whether the budget still allows these declarations.
+    let mut afford = |decls: &Decls| {
+        let cost: usize = decls.iter().map(|(p, v)| p.len() + v.len()).sum();
+        let ok = cost <= *work;
+        *work = if ok { *work - cost } else { 0 };
+        ok
+    };
     let mut light = Style {
         // `div` and `p` stack their children; the CSS says `flex-direction` explicitly.
         row: false,
@@ -389,13 +412,18 @@ fn element_style(
         light.bold = None;
     }
     let mut dark = Style::default();
-    let classes: Vec<&str> = attrs
+    let mut classes: Vec<&str> = attrs
         .iter()
         .find(|(n, _)| n == "class")
         .map(|(_, v)| v.split_whitespace().take(MAX_CLASSES).collect())
         .unwrap_or_default();
+    // A class named twice says nothing new.
+    let mut seen = HashSet::new();
+    classes.retain(|c| seen.insert(*c));
     for class in &classes {
-        if let Some(d) = rules.get(*class) {
+        if let Some(d) = rules.get(*class)
+            && afford(d)
+        {
             light.apply(d);
         }
     }
@@ -408,7 +436,9 @@ fn element_style(
     // The dark theme is the light style with the `--theme-dark` rules of the same classes on top.
     dark.clone_from(&light);
     for class in &classes {
-        if let Some(d) = rules.get(&format!("{class}--theme-dark")) {
+        if let Some(d) = rules.get(&format!("{class}--theme-dark"))
+            && afford(d)
+        {
             dark.apply(d);
         }
     }
@@ -454,13 +484,22 @@ pub fn parse(html: &str) -> Option<Doc> {
     }];
     let mut rest = src;
     let mut skip_until: Option<&str> = None;
-    let mut nodes = 0;
-    while !rest.is_empty() && nodes < MAX_NODES {
+    let mut budget = Budget {
+        nodes: MAX_NODES,
+        text: MAX_TEXT,
+        work: MAX_STYLE_WORK,
+        cut: false,
+    };
+    while !rest.is_empty() {
+        if budget.nodes == 0 {
+            budget.cut = true;
+            break;
+        }
         let Some(lt) = rest.find('<') else {
-            push_text(&mut stack, rest);
+            push_text(&mut stack, rest, &mut budget);
             break;
         };
-        push_text(&mut stack, &rest[..lt]);
+        push_text(&mut stack, &rest[..lt], &mut budget);
         rest = &rest[lt..];
         if rest.starts_with("<!--") {
             rest = rest.find("-->").map_or("", |e| &rest[e + 3..]);
@@ -508,8 +547,8 @@ pub fn parse(html: &str) -> Option<Doc> {
             continue;
         }
         let attrs = attributes(&tag_src[name_end..]);
-        let (light, dark) = element_style(&name, &attrs, &rules);
-        nodes += 1;
+        let (light, dark) = element_style(&name, &attrs, &rules, &mut budget.work);
+        budget.nodes = budget.nodes.saturating_sub(1);
         let node = Node {
             tag: name.clone(),
             light,
@@ -528,15 +567,37 @@ pub fn parse(html: &str) -> Option<Doc> {
         stack.last_mut()?.children.push(Child::Node(done));
     }
     let root = stack.pop()?;
-    has_content(&root).then_some(Doc { root })
+    has_content(&root).then_some(Doc {
+        root,
+        shortened: budget.cut || budget.work == 0,
+    })
 }
 
-fn push_text(stack: &mut [Node], text: &str) {
+/// What a document may still add to the card.
+struct Budget {
+    nodes: usize,
+    text: usize,
+    work: usize,
+    cut: bool,
+}
+
+fn push_text(stack: &mut [Node], text: &str, budget: &mut Budget) {
     let t = decode_entities(text);
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
-    if !t.is_empty()
-        && let Some(top) = stack.last_mut()
-    {
+    let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.is_empty() {
+        return;
+    }
+    if budget.nodes == 0 || budget.text == 0 {
+        budget.cut = true;
+        return;
+    }
+    if let Some((end, _)) = t.char_indices().nth(budget.text) {
+        t.truncate(end);
+        budget.cut = true;
+    }
+    budget.text -= t.chars().count();
+    budget.nodes -= 1;
+    if let Some(top) = stack.last_mut() {
         top.children.push(Child::Text(t));
     }
 }
