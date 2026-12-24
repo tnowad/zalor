@@ -193,7 +193,6 @@ impl UiApp {
         }
         self.tools_ui.show(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
-        self.copy_toast.show(&ctx, "e2ee-copy");
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());
     }
@@ -536,10 +535,6 @@ impl UiApp {
                             core.state_mut().react(conv, uid, emoji.as_deref())
                         }
                         ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
-                            if pin && crate::e2ee::copies_text(core.state(), conv, uid) {
-                                let now = ui.input(|i| i.time);
-                                self.copy_toast.say(crate::i18n::t("e2ee.copy_pin"), now);
-                            }
                             core.state_mut().set_pinned(conv, uid, pin)
                         }
                         // Local only: the star is kept in the chat cache, nothing is sent.
@@ -552,10 +547,6 @@ impl UiApp {
                             core.state_mut().request_voice_text(&url)
                         }
                         ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
-                            if crate::e2ee::copies_text(core.state(), conv, uid) {
-                                let now = ui.input(|i| i.time);
-                                self.copy_toast.say(crate::i18n::t("e2ee.copy_cloud"), now);
-                            }
                             zalor_model::my_docs::cloud_conv(core.state())
                                 .and_then(|cloud| core.state_mut().forward(conv, uid, &[cloud], ""))
                         }

@@ -4,11 +4,12 @@
 use crate::tokens::size;
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::e2ee::SecurityNotice;
-use zalor_model::{ConvId, E2eeStatus, State, UserId};
+use zalor_model::{AttachmentKind, ConvId, E2eeStatus, MessageBody, State, UserId};
 
 use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
+use crate::message_log::LogAction;
 use crate::i18n::{t, t_dyn, tf};
 use crate::tokens::{space, text};
 use crate::{icons, theme};
@@ -158,16 +159,102 @@ pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static
     }
 }
 
-/// Whether message `uid` of `conv` has text written in an encrypted chat.
-pub(crate) fn copies_text(state: &State, conv: &ConvId, uid: u64) -> bool {
-    state.e2ee(conv).is_some()
-        && state
-            .messages(conv)
-            .and_then(|w| w.by_uid(uid))
-            .is_some_and(|m| match &m.body {
-                zalor_model::MessageBody::Attachment(a) => a.caption().is_some(),
-                body => body.text().is_some(),
-            })
+/// An action that takes content of an encrypted chat to where Zalo keeps it unencrypted
+/// (`docs/re/e2ee.md` §13.4), held until the person says yes.
+pub(crate) struct Leaving {
+    conv: ConvId,
+    action: ConversationAction,
+    line: &'static str,
+    confirm: &'static str,
+}
+
+impl Leaving {
+    /// `Err` holds `action` of the open chat `conv` for [`Leaving::ask`]; `Ok` hands it back
+    /// when nothing leaves encryption.
+    pub(crate) fn hold(
+        state: &State,
+        conv: &ConvId,
+        action: ConversationAction,
+    ) -> Result<ConversationAction, Self> {
+        if state.e2ee(conv).is_none() {
+            return Ok(action);
+        }
+        let body = |uid: u64| {
+            state
+                .messages(conv)
+                .and_then(|w| w.by_uid(uid))
+                .map(|m| &m.body)
+        };
+        let copied = |uid| body(uid).is_some_and(copied_in_clear);
+        let asked = match &action {
+            ConversationAction::Forward(r) => {
+                let leaves = r.targets.iter().any(|t| state.e2ee(t).is_none())
+                    && r.uids.iter().any(|&u| copied(u));
+                leaves.then_some(("e2ee.copy_forward", "chat.forward"))
+            }
+            ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
+                copied(*uid).then_some(("e2ee.copy_cloud", "common.save"))
+            }
+            ConversationAction::Log(LogAction::SetPinned { uid, pin: true }) => body(*uid)
+                .is_some_and(titled_in_clear)
+                .then_some(("e2ee.copy_pin", "msg.pin")),
+            _ => None,
+        };
+        match asked {
+            Some((line, confirm)) => Err(Self {
+                conv: conv.clone(),
+                action,
+                line,
+                confirm,
+            }),
+            None => Ok(action),
+        }
+    }
+
+    /// The confirmation, while `conv` is still the open chat. Returns what is still waiting
+    /// and the action the person agreed to.
+    pub(crate) fn ask(
+        self,
+        ctx: &egui::Context,
+        conv: &ConvId,
+    ) -> (Option<Self>, Option<ConversationAction>) {
+        if self.conv != *conv {
+            return (None, None);
+        }
+        let (choice, ()) = ConfirmDialog::new("zalor-e2ee-leave", t("e2ee.leave_title"), t(self.confirm))
+            .show(ctx, |ui| {
+                ui.label(t(self.line));
+            });
+        match choice {
+            Some(Choice::Confirm) => (None, Some(self.action)),
+            Some(Choice::Cancel) => (None, None),
+            None => (Some(self), None),
+        }
+    }
+}
+
+/// What a forward can take to a chat without encryption: text and cards. An attachment with a
+/// file key is refused there; a GIF has none.
+fn copied_in_clear(body: &MessageBody) -> bool {
+    match body {
+        MessageBody::Text(_)
+        | MessageBody::RichText(_)
+        | MessageBody::Link(_)
+        | MessageBody::Contact(_)
+        | MessageBody::Location(_)
+        | MessageBody::Template(_) => true,
+        MessageBody::Attachment(a) => matches!(a.kind, AttachmentKind::Gif { .. }),
+        _ => false,
+    }
+}
+
+/// Whether a pin of the message sends words of it as the pin's title.
+fn titled_in_clear(body: &MessageBody) -> bool {
+    match body {
+        MessageBody::Attachment(a) => a.kind == AttachmentKind::File || a.caption().is_some(),
+        MessageBody::Sticker(_) => false,
+        body => copied_in_clear(body) || body.text().is_some(),
+    }
 }
 
 /// The notice strips under the header: a chat this computer cannot take part in yet, and

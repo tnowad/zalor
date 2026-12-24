@@ -498,6 +498,8 @@ pub struct ConversationView {
     /// The in-chat search bar.
     search: SearchBar,
     forward: Option<ForwardDialog>,
+    /// Waiting for the confirmation that a copy won't be encrypted.
+    leaving: Option<crate::e2ee::Leaving>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
     /// "Message detail" or the report of a message.
@@ -728,7 +730,30 @@ impl ConversationView {
                 }
             });
         actions.extend(self.dialogs(ui.ctx(), state, conv));
-        actions
+        self.confirm_leaving(ui.ctx(), state, conv, actions)
+    }
+
+    /// Holds back what would leave end-to-end encryption until the person agrees.
+    fn confirm_leaving(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        conv: &ConvId,
+        actions: Vec<ConversationAction>,
+    ) -> Vec<ConversationAction> {
+        let mut through = Vec::with_capacity(actions.len());
+        for action in actions {
+            match crate::e2ee::Leaving::hold(state, conv, action) {
+                Ok(action) => through.push(action),
+                Err(leaving) => self.leaving = Some(leaving),
+            }
+        }
+        if let Some(leaving) = self.leaving.take() {
+            let (waiting, agreed) = leaving.ask(ctx, conv);
+            self.leaving = waiting;
+            through.extend(agreed);
+        }
+        through
     }
 
     /// Scrolls to the message with server id `msg` of `conv` and highlights it, once it is
