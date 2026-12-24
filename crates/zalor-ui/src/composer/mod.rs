@@ -705,7 +705,7 @@ impl Composer {
                     &[("name", conv_name)],
                 )
             };
-            let output = egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)
                 .min_scrolled_height(INPUT_HEIGHT)
@@ -747,8 +747,9 @@ impl Composer {
                         .desired_width(ui.available_width() - buttons)
                         .layouter(&mut layouter)
                         .show(ui)
-                })
-                .inner;
+                });
+            crate::components::scroll::finger_scroll(ui, &scrolled);
+            let output = scrolled.inner;
             crate::keyboard::set(&output.response, crate::keyboard::Kind::Message);
             crate::emoji_art::paint(ui.painter(), &output.galley, output.galley_pos, p.text);
             styled::paint_markers(
@@ -762,6 +763,15 @@ impl Composer {
             input_rect = output.response.rect;
             // Centred in the first line's row; they stay at the bottom as the input grows.
             let row = ui.min_rect();
+            // The message field has no box, and is focused most of the time: in place of the
+            // fields' ring, the rule above it takes the accent colour.
+            if output.response.has_focus() {
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    row.min.y - 0.5,
+                    egui::Stroke::new(1.0, p.primary),
+                );
+            }
             let strip = egui::Rect::from_min_max(
                 egui::pos2(ui.max_rect().right() - buttons, row.min.y),
                 egui::pos2(
