@@ -26,6 +26,7 @@ pub struct Dropdown<'a> {
     name: &'a str,
     width: Width,
     enabled: bool,
+    placeholder: &'a str,
 }
 
 impl<'a> Dropdown<'a> {
@@ -37,6 +38,7 @@ impl<'a> Dropdown<'a> {
             name,
             width: Width::Fit,
             enabled: true,
+            placeholder: "",
         }
     }
 
@@ -50,6 +52,12 @@ impl<'a> Dropdown<'a> {
     /// Fills the width left.
     pub fn full_width(mut self) -> Self {
         self.width = Width::Full;
+        self
+    }
+
+    /// Shown while `current` is none of the options.
+    pub fn placeholder(mut self, placeholder: &'a str) -> Self {
+        self.placeholder = placeholder;
         self
     }
 
@@ -70,7 +78,7 @@ impl<'a> Dropdown<'a> {
         let value = options
             .iter()
             .find(|(v, _)| v == current)
-            .map_or("", |(_, label)| label.as_ref());
+            .map_or(self.placeholder, |(_, label)| label.as_ref());
         // Text inset and the room of the caret.
         let extra = space::M + space::M + size::ICON_SMALL + space::M;
         let widest = options
@@ -85,7 +93,17 @@ impl<'a> Dropdown<'a> {
                     .size()
                     .x
             })
-            .fold(0.0_f32, f32::max);
+            .fold(0.0_f32, f32::max)
+            .max(
+                ui.painter()
+                    .layout_no_wrap(
+                        self.placeholder.to_owned(),
+                        theme::regular(text::SMALL),
+                        Color32::PLACEHOLDER,
+                    )
+                    .size()
+                    .x,
+            );
         let room = ui.available_width();
         let width = match self.width {
             Width::Fit => (widest + extra).max(size::BUTTON_MIN_WIDTH).min(room),

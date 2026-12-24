@@ -150,3 +150,23 @@ impl<'a> Switch<'a> {
         painter.circle_filled(knob, 6.5, Color32::WHITE);
     }
 }
+
+/// A settings line bound to `value`: [`Switch::show_row`] that flips it itself. The response is
+/// marked changed when it did. `label` must be unique among the lines of its `ui`.
+pub fn setting(
+    ui: &mut Ui,
+    value: &mut bool,
+    label: &str,
+    hint: Option<&str>,
+    enabled: bool,
+) -> Response {
+    let id = ui.scope_id().with(("switch-setting", label));
+    let mut response = Switch::new(id, *value)
+        .enabled(enabled)
+        .show_row(ui, label, hint);
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response
+}
