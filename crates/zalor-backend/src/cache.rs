@@ -530,10 +530,7 @@ mod tests {
             assert_eq!(model.lock().state().conversations().len(), 0);
             let mut other = me();
             other.user_id = UserId::new("other");
-            model
-                .lock()
-                .state_mut()
-                .apply(ClientEvent::LoggedIn(other));
+            model.lock().state_mut().apply(ClientEvent::LoggedIn(other));
             CacheSaver::tick(&model, &d, &mut account, &mut written);
             assert_eq!(model.lock().state().conversations().len(), 0);
             model

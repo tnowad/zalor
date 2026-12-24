@@ -527,13 +527,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             return;
         }
         permissionWanted = false;
+        // The user's wish covers this one request, whether or not a question follows.
+        boolean again = permissionAgain;
+        permissionAgain = false;
         if (a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 == PackageManager.PERMISSION_GRANTED || preferences().getBoolean("asked", false)) {
             return;
         }
         preferences().edit().putBoolean("asked", true).apply();
-        boolean again = permissionAgain;
-        permissionAgain = false;
         // Through the queue: the microphone or camera question may be up.
         Permissions.request(a, Manifest.permission.POST_NOTIFICATIONS, granted -> {
             // Refused for good, Android shows no question: the switch would seem to do nothing.
