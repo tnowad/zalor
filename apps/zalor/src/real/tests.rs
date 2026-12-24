@@ -285,6 +285,10 @@ impl Harness {
         http.route(&url::<zalo_client::api::ListAliases>(), |_| {
             Ok(reply(encrypted(&json!({"items": []}))))
         });
+        http.route(
+            &url::<zalo_client::api::vanish::GetAutoDeleteConvers>(),
+            |_| Ok(reply(encrypted(&json!({"convers": []})))),
+        );
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
         let dir = TempDir::new("zalor-desktop");
