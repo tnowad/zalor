@@ -237,7 +237,9 @@ fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id) -> bool {
 /// One setting: its text, an optional "?" with a tooltip, and the switch at the right.
 fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled: bool) {
     let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(RIGHT, ROW), Sense::hover());
+    // Under a finger the rows are as tall as the switch's target, so targets do not overlap.
+    let height = crate::input_mode::target(ui.ctx(), ROW);
+    let (rect, _) = ui.allocate_exact_size(vec2(RIGHT, height), Sense::hover());
     // The switch takes 34 px at the right, and the "?" 22 px after the text.
     let room = RIGHT - 34.0 - 6.0 - if tip.is_some() { 22.0 } else { 0.0 };
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -732,4 +734,27 @@ pub(super) fn show(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timesta
         }
     }
     Outcome::Open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The switches' 44 pt targets must not reach into the next row.
+    #[test]
+    fn setting_rows_are_apart_by_a_finger_target() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+        let mut pitch = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let top = ui.cursor().min.y;
+            setting(ui, "a", None, &mut false, true);
+            pitch = ui.cursor().min.y - top;
+        })
+        .textures_delta
+        .clear();
+        assert!(pitch >= 44.0, "{pitch}");
+    }
 }
