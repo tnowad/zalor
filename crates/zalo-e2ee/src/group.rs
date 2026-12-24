@@ -241,7 +241,9 @@ impl SenderKeyState {
                 .ok_or(Error::DuplicateMessage(iteration))?;
             return Ok(self.skipped.remove(i).seed);
         }
-        if (iteration - self.iteration) as usize > MAX_SENDER_MESSAGE_KEYS {
+        // The sender picks where their chain starts: the last iteration has no successor.
+        if (iteration - self.iteration) as usize > MAX_SENDER_MESSAGE_KEYS || iteration == u32::MAX
+        {
             return Err(Error::TooFarInFuture {
                 counter: iteration,
                 max: MAX_SENDER_MESSAGE_KEYS as u32,
@@ -640,5 +642,25 @@ mod tests {
             parse_envelope(&b64::encode(&[3, 1, 2])).unwrap_err(),
             Error::UnknownType(3)
         );
+    }
+    /// A member chooses the iteration of the chain they hand out: the last one must be refused,
+    /// not overflow the counter.
+    #[test]
+    fn the_last_iteration_is_refused() {
+        let mut theirs = SenderKeyState::own(7, u32::MAX, [1; 32], &KeyPair::generate(&mut OsRng));
+        let mut ours = SenderKeyState::from_distribution(&theirs.distribution()).unwrap();
+        let mut message = vec![VERSION_BYTE];
+        message.extend(prost::Message::encode_to_vec(&SenderKeyMessageProto {
+            id: Some(7),
+            iteration: Some(u32::MAX),
+            ciphertext: Some(vec![0; 16]),
+        }));
+        let key = PrivateKey::from_bytes(&theirs.signing_private.take().unwrap()).unwrap();
+        let signature = key.sign(&mut OsRng, &[&message]);
+        message.extend_from_slice(&signature);
+        assert!(matches!(
+            ours.decrypt(&message),
+            Err(Error::TooFarInFuture { .. })
+        ));
     }
 }
