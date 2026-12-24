@@ -18,6 +18,7 @@ pub mod scroll;
 pub mod section;
 pub mod switch;
 pub mod tabs;
+pub mod text_area;
 pub mod text_field;
 pub mod toast;
 

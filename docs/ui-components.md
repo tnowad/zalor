@@ -20,6 +20,8 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | A title inside a card; a title with actions | `section::title`; `section::header` |
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
 | Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
+| Text of more than one line | `TextArea::new(id, name, &mut s)`; `.hint()`, `.rows(n)`, `.char_limit(n)`, `.counter()`, `.enabled(bool)`, `.width(w)` |
+| Switching between many views on a narrow screen | `tabs::show_scrolling(ui, id, &[(tab, icon, label, waiting)], &mut current)`: one line that scrolls sideways |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
 | Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
@@ -50,7 +52,8 @@ them. `ListRow`'s title and subtitle are cut to one line each: for a two-button 
 Every component has an accessible name and shows keyboard focus; a hand-painted control needs
 `response.widget_info` and `components::focus_ring`.
 
-Multi-line editors, the composer and message bubbles have no component.
+The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
+The composer and message bubbles have no component.
 
 ## Touch and size
 
@@ -63,7 +66,10 @@ Multi-line editors, the composer and message bubbles have no component.
 - egui's own `checkbox`, `radio_value`, `selectable_value`, `ComboBox` and menu items stay small
   under a finger: use `Switch`, `Checkbox`, `radio`, `Dropdown`, `tabs` or a `ListRow`.
 - Call `scroll::finger_scroll(ui, &output)` after every `ScrollArea` you show: without it the
-  first finger drag of a session does not scroll. `modal::show` and `menu_body` already do.
+  first finger drag of a session does not scroll. `modal::show`, `menu_body` and `Dropdown`
+  already do.
+- A widget inside a layout you painted yourself goes through `components::place(ui, rect, w)`,
+  which leaves the cursor where it is.
 - A popup or context menu puts its items in `components::menu_body` (finger-sized, scrolls in a
   short window). `components::touch_rows` alone enlarges egui's buttons in an inline row.
 - Hover must not be the only way to reach an action.

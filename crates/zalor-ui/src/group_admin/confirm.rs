@@ -6,7 +6,10 @@ use zalor_model::{AdminCommand, ConvId, State, UserId};
 
 use super::members::{MembersDialog, Tab};
 use super::{Dialog, Out};
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::dropdown::Dropdown;
 use crate::i18n::{t, tf};
 use crate::theme;
 use crate::tokens::space;
@@ -188,11 +191,17 @@ impl Confirm {
                         successor_picker(ui, state, conv, successor);
                     }
                     ui.add_space(space::M);
-                    ui.checkbox(silent, t("gadmin.leave_silent"));
+                    let id = egui::Id::unique("gadmin-leave-silent");
+                    if Checkbox::new(id, *silent, t("gadmin.leave_silent"))
+                        .show(ui)
+                        .clicked()
+                    {
+                        *silent = !*silent;
+                    }
                     ui.weak(t("gadmin.leave_silent_note"));
                     ui.add_space(space::M);
-                    mute_instead = ui
-                        .link(t("gadmin.leave_mute_instead"))
+                    mute_instead = Button::text(t("gadmin.leave_mute_instead"))
+                        .show(ui)
                         .on_hover_text(t("gadmin.leave_mute_hint"))
                         .clicked();
                 }
@@ -248,19 +257,16 @@ fn successor_picker(ui: &mut Ui, state: &State, conv: &ConvId, successor: &mut O
     let me = state.account().map(|a| &a.user_id);
     ui.add_space(8.0);
     let random = t("gadmin.leave_owner_random");
-    let chosen = successor
-        .as_ref()
-        .map_or(random, |u| state.display_name(u))
-        .to_owned();
-    ui.horizontal(|ui| {
-        ui.label(t("gadmin.leave_new_owner"));
-        egui::ComboBox::from_id_salt("leave-successor")
-            .selected_text(chosen)
-            .show_ui(ui, |ui| {
-                ui.selectable_value(successor, None, random);
-                for u in members.members.iter().filter(|u| Some(*u) != me) {
-                    ui.selectable_value(successor, Some(u.clone()), state.display_name(u));
-                }
-            });
-    });
+    let mut options = vec![(None, random.to_owned())];
+    options.extend(
+        members
+            .members
+            .iter()
+            .filter(|u| Some(*u) != me)
+            .map(|u| (Some(u.clone()), state.display_name(u).to_owned())),
+    );
+    ui.label(t("gadmin.leave_new_owner"));
+    Dropdown::new("leave-successor", t("gadmin.leave_new_owner"))
+        .full_width()
+        .show(ui, &options, successor);
 }

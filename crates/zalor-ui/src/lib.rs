@@ -125,6 +125,8 @@ mod recent_panel;
 #[cfg(test)]
 mod responsive_tests;
 mod row_dialogs;
+#[cfg(test)]
+mod screen_size_tests;
 pub mod screenshot_keys;
 mod search_bar;
 mod search_filter_ui;

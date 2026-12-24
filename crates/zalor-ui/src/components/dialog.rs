@@ -15,12 +15,19 @@ pub enum Choice {
 
 /// Cancel and the main action, at the right.
 #[must_use = "a footer does nothing until shown"]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the builder"
+)]
 pub struct Footer<'a> {
     confirm: &'a str,
     kind: ButtonKind,
     enabled: bool,
     busy: bool,
     cancel: Option<&'a str>,
+    without_cancel: bool,
+    note: Option<&'a str>,
+    flush: bool,
 }
 
 impl<'a> Footer<'a> {
@@ -31,6 +38,9 @@ impl<'a> Footer<'a> {
             enabled: true,
             busy: false,
             cancel: None,
+            without_cancel: false,
+            note: None,
+            flush: false,
         }
     }
 
@@ -52,6 +62,24 @@ impl<'a> Footer<'a> {
         self
     }
 
+    /// Only the action: closing the dialog is the way out.
+    pub fn without_cancel(mut self) -> Self {
+        self.without_cancel = true;
+        self
+    }
+
+    /// A short grey line beside the buttons ("2 selected").
+    pub fn note(mut self, note: &'a str) -> Self {
+        self.note = Some(note);
+        self
+    }
+
+    /// No side margin: the body it is in has one already.
+    pub fn flush(mut self) -> Self {
+        self.flush = true;
+        self
+    }
+
     /// Words the other button differently from "Cancel" ("No", "Stay").
     pub fn cancel_label(mut self, label: &'a str) -> Self {
         self.cancel = Some(label);
@@ -62,7 +90,7 @@ impl<'a> Footer<'a> {
         let mut choice = None;
         let height = input_mode::target(ui.ctx(), size::BUTTON);
         Frame::new()
-            .inner_margin(Margin::symmetric(16, 0))
+            .inner_margin(Margin::symmetric(if self.flush { 0 } else { 16 }, 0))
             .show(ui, |ui| {
                 if self.fits_one_row(ui) {
                     ui.allocate_ui_with_layout(
@@ -71,10 +99,13 @@ impl<'a> Footer<'a> {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = space::M;
                             self.confirm_button(ui, false, &mut choice);
-                            cancel_button(ui, self.cancel_text(), false, &mut choice);
+                            if !self.without_cancel {
+                                cancel_button(ui, self.cancel_text(), false, &mut choice);
+                            }
                             if self.busy {
                                 ui.spinner();
                             }
+                            self.note_label(ui);
                         },
                     );
                 } else {
@@ -85,7 +116,10 @@ impl<'a> Footer<'a> {
                             ui.spinner();
                         }
                         self.confirm_button(ui, true, &mut choice);
-                        cancel_button(ui, self.cancel_text(), true, &mut choice);
+                        if !self.without_cancel {
+                            cancel_button(ui, self.cancel_text(), true, &mut choice);
+                        }
+                        self.note_label(ui);
                     });
                 }
             });
@@ -106,7 +140,31 @@ impl<'a> Footer<'a> {
         } else {
             0.0
         };
-        width(self.confirm) + space::M + width(self.cancel_text()) + spinner <= ui.available_width()
+        let cancel = if self.without_cancel {
+            0.0
+        } else {
+            space::M + width(self.cancel_text())
+        };
+        let note = self.note.map_or(0.0, |note| {
+            let galley = ui.painter().layout_no_wrap(
+                note.to_owned(),
+                theme::regular(text::SMALL),
+                Color32::PLACEHOLDER,
+            );
+            space::M + galley.size().x
+        });
+        width(self.confirm) + cancel + note + spinner <= ui.available_width()
+    }
+
+    fn note_label(&self, ui: &mut Ui) {
+        if let Some(note) = self.note {
+            let color = theme::palette(ui).text_secondary;
+            ui.label(
+                egui::RichText::new(note)
+                    .font(theme::regular(text::SMALL))
+                    .color(color),
+            );
+        }
     }
 
     fn cancel_text(&self) -> &'a str {

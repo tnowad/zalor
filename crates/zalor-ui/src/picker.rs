@@ -3,13 +3,15 @@
 
 use crate::components::scroll::finger_scroll;
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Color32, FontId, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2};
+use egui::{
+    Color32, FontId, Frame, Margin, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2,
+};
 use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
+use crate::components::empty_state::EmptyState;
 use crate::components::focus_ring;
 use crate::components::text_field::{FieldStyle, TextField};
-use crate::components::{dialog, empty_state::EmptyState};
 use crate::i18n::t;
 use crate::theme;
 use crate::tokens::{radius, size, text};
@@ -37,12 +39,21 @@ zalo_redact::redacted_debug!(
 
 /// The search field above a list. `hint` also tells the fields of a screen apart.
 pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str) {
-    dialog::body(ui, |ui| {
-        TextField::search(hint, value)
-            .hint(hint)
-            .style(FieldStyle::Filled)
-            .show(ui);
-    });
+    // Inset at the sides only: the dialogs space what is above and below themselves.
+    Frame::new()
+        .inner_margin(Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            TextField::search(hint, value)
+                .hint(hint)
+                .style(FieldStyle::Filled)
+                .show(ui);
+        });
+}
+
+/// The height of a dialog's list: what the body has beyond the `below` it keeps for what
+/// follows the list, within a few rows and `most`.
+pub fn list_height(ui: &Ui, below: f32, most: f32) -> f32 {
+    (ui.available_height() - below).clamp(3.0 * size::ROW, most)
 }
 
 /// Toggles `key` in `picked`.
