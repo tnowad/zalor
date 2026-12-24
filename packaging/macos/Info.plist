@@ -21,7 +21,7 @@
     <true/>
     <key>NSRequiresAquaSystemAppearance</key>
     <false/>
-    <!-- The app keeps one instance itself (apps/zalor/src/single_instance.rs); this stops
+    <!-- The app keeps one instance itself (apps/zalor/src/startup/single_instance.rs); this stops
          LaunchServices from starting a second copy too. -->
     <key>LSMultipleInstancesProhibited</key>
     <true/>

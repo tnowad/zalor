@@ -96,7 +96,7 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 ### Files
 
 - [ ] Separate auto-download rules for Wi-Fi and mobile data — ❌ — Android keeps one rule set per network type; zalor has one global switch — S — android-only (ACCESS_NETWORK_STATE; desktop metered flag optional) — str_setting_auto_download_wifi, _mobile_data — **Left:** android-only.
-- [ ] Receive files shared from other apps and pick a chat — 🟡 — zalor desktop has "Open with" for files (launch.rs %F); no Android share target, no shared text/links — M — android-only for the share sheet (SEND/SEND_MULTIPLE intents) — TempShareViaActivity in AndroidManifest.xml — **Left:** the Android share sheet is android-only; desktop takes files already, shared text has no desktop source.
+- [ ] Receive files shared from other apps and pick a chat — 🟡 — zalor desktop has "Open with" for files (startup/launch.rs %F); no Android share target, no shared text/links — M — android-only for the share sheet (SEND/SEND_MULTIPLE intents) — TempShareViaActivity in AndroidManifest.xml — **Left:** the Android share sheet is android-only; desktop takes files already, shared text has no desktop source.
 
 ### Shared media (files of a conversation; may overlap the chat-info auditor)
 

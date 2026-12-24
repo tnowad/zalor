@@ -9,11 +9,11 @@ use zalor_ui::{
     UiPrefs, WindowState,
 };
 
-use crate::autostart;
 use crate::backup::BackupRunner;
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
-use crate::start_guard::StartGuard;
+use crate::startup::StartGuard;
+use crate::startup::autostart;
 use crate::tray::{self, Tray, TrayActions, TrayModel, TrayPresence};
 
 /// At most one window-placement write per this interval while the user drags or resizes.
@@ -41,7 +41,7 @@ pub struct DesktopIntegration {
     /// The start marker to remove once the window is up (or the app exits cleanly).
     start_guard: Option<StartGuard>,
     /// The launcher icon's unread badge (Linux), if switched on.
-    badge: Option<crate::dbus_extras::Badge>,
+    badge: Option<crate::notify::dbus::Badge>,
     /// The badge count last sent.
     badge_count: Option<u32>,
     /// The conversations with unread messages last sent to the notifier.
@@ -85,7 +85,7 @@ impl DesktopIntegration {
     /// Shows the unread count on the launcher icon (`com.canonical.Unity.LauncherEntry`).
     #[must_use]
     pub fn with_launcher_badge(mut self) -> Self {
-        self.badge = crate::dbus_extras::Badge::spawn(crate::notify::DESKTOP_ENTRY);
+        self.badge = crate::notify::dbus::Badge::spawn(crate::notify::DESKTOP_ENTRY);
         self
     }
 

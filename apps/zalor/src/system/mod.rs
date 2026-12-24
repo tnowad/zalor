@@ -11,6 +11,9 @@
 //! Everything here is read-only and off the UI thread. Without D-Bus (or off Linux) nothing is
 //! known and nothing is suppressed.
 
+pub mod network;
+pub mod session;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 

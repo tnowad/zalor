@@ -4,16 +4,20 @@
 //! (hang-up, the peer leaving, a failed relay, a panic that unwinds the call task, the account
 //! signing out) goes through `Drop`:
 //!
-//! - the screen and the system are kept awake ([`crate::inhibit`]), and
+//! - the screen and the system are kept awake ([`crate::media::inhibit`]), and
 //! - with "Pause media during calls" on (the default), other MPRIS players that are playing are
-//!   paused, and resumed afterwards if they are still paused ([`crate::mpris`]).
+//!   paused, and resumed afterwards if they are still paused ([`mpris`]).
 //!
 //! Both run on a thread of their own, so starting and ending a call never waits for D-Bus.
 
+pub mod inhibit;
+#[cfg(target_os = "linux")]
+pub mod mpris;
+#[cfg(target_os = "linux")]
+mod players;
+
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
-
-use crate::inhibit;
 
 /// Held for the length of a call.
 #[derive(Debug)]
@@ -38,7 +42,7 @@ fn pause_thread() -> Option<(Sender<()>, JoinHandle<()>)> {
     use std::sync::mpsc;
     use std::thread;
 
-    use crate::mpris::{SessionPlayers, pause_others, resume};
+    use crate::media::players::{SessionPlayers, pause_others, resume};
 
     let (stop, wait) = mpsc::channel::<()>();
     let spawned = thread::Builder::new()
@@ -47,7 +51,7 @@ fn pause_thread() -> Option<(Sender<()>, JoinHandle<()>)> {
             let Some(players) = SessionPlayers::connect() else {
                 return;
             };
-            let paused = pause_others(&players, &crate::mpris::own_name());
+            let paused = pause_others(&players, &crate::media::mpris::own_name());
             if !paused.is_empty() {
                 log::info!("call: paused other media players: {paused:?}");
             }

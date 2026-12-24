@@ -8,7 +8,8 @@ use zalor_model::Snapshot;
 use zalor_ui::AccountPrefs;
 use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
 
-use crate::backup::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, History};
+use super::history::History;
+use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -242,4 +243,46 @@ pub fn restored_settings(kept: &Settings, mut restored: Settings, uid: &str) -> 
         restored.sync_handled.insert(uid.to_owned());
     }
     restored
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::archive::place_of;
+    use crate::backup::testing::history;
+
+    /// A file named for the signed-in account is not taken on its name alone, and no name
+    /// reaches outside the folders of the archive.
+    #[test]
+    fn a_hostile_archive_cannot_pass_as_this_accounts() {
+        let other = history(&[("1", &["1", "other"])]);
+        let scoped = scope(
+            vec![
+                (
+                    "imported-history/me.json".to_owned(),
+                    serde_json::to_vec(&other).unwrap(),
+                ),
+                (
+                    "chat-cache/me.json".to_owned(),
+                    b"not a chat cache".to_vec(),
+                ),
+                ("accounts/me.json".to_owned(), b"{half".to_vec()),
+            ],
+            "me",
+        );
+        assert!(scoped.files.is_empty() && scoped.prefs.is_none());
+        assert_eq!(scoped.others.iter().collect::<Vec<_>>(), ["other"]);
+        for name in [
+            "accounts/../settings.json",
+            "accounts/unowned-data.json",
+            "drafts/..\\x.json",
+            "drafts//etc/passwd.json",
+            "/chat-cache/me.json",
+            "attachments/me.json",
+            "e2ee/me.json",
+            "accountsx/me.json",
+        ] {
+            assert_eq!(place_of(name), None, "{name}");
+        }
+    }
 }

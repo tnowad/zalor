@@ -1,0 +1,384 @@
+//! zalor's own archive: what it may hold, how it is packed and the optional password on it.
+//!
+//! A password seals the archive with AES-256-GCM and a key Argon2id derives from the password.
+//! Layout: [`MAGIC`], a 16-byte salt, a 12-byte nonce, then the sealed archive. The password is
+//! never stored, so a forgotten one cannot be recovered.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use aes_gcm::aead::{AeadInOut, KeyInit};
+use aes_gcm::{Aes256Gcm, Nonce, Tag};
+use argon2::Argon2;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+
+use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
+
+const ARCHIVE_FORMAT: &str = "zalor-backup";
+const ARCHIVE_VERSION: u32 = 1;
+/// The most a restored archive may unpack to.
+const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Which directory a file of the archive belongs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Data,
+    Config,
+}
+
+/// The fixed files an archive may hold, besides the per-account chat caches ([`place_of`]).
+const ARCHIVE_FILES: &[(&str, Place)] = &[
+    (CACHE_FILE, Place::Data),
+    (HISTORY_FILE, Place::Data),
+    ("settings.json", Place::Config),
+];
+/// The accounts' own preferences in the config directory.
+const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
+
+/// Where an archive entry goes, or `None` for a name that is not allowed. Nothing else is ever
+/// written or read, so the session and other secrets in the data directory stay out, and a
+/// hostile archive cannot name a path (a cache name is `chat-cache/<plain id>.json` only).
+pub fn place_of(name: &str) -> Option<Place> {
+    if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
+        return Some(*place);
+    }
+    let prefs = name.starts_with(PREFS_DIR);
+    let uid = name
+        .strip_prefix(CACHE_DIR)
+        .or_else(|| name.strip_prefix(PREFS_DIR))
+        .or_else(|| name.strip_prefix(DRAFTS_DIR))
+        .or_else(|| name.strip_prefix(HISTORY_DIR))?
+        .strip_prefix('/')?
+        .strip_suffix(".json")?;
+    crate::cache::path_for(Path::new(""), uid)?;
+    Some(if prefs { Place::Config } else { Place::Data })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("not a zalor backup")]
+    NotArchive,
+    #[error("this backup is from a newer version of zalor (format {0})")]
+    Newer(u32),
+    #[error("the backup is damaged: {0}")]
+    Damaged(String),
+    #[error("the backup is too large")]
+    TooLarge,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ArchiveFile {
+    format: String,
+    version: u32,
+    created_ms: i64,
+    files: BTreeMap<String, String>,
+}
+
+/// Packs `files` (name, bytes) into an archive. Names outside [`ARCHIVE_FILES`] are left out.
+pub fn write_archive(files: &[(String, Vec<u8>)], created_ms: i64) -> io::Result<Vec<u8>> {
+    let archive = ArchiveFile {
+        format: ARCHIVE_FORMAT.to_owned(),
+        version: ARCHIVE_VERSION,
+        created_ms,
+        files: files
+            .iter()
+            .filter(|(name, _)| place_of(name).is_some())
+            .map(|(name, data)| (name.clone(), STANDARD.encode(data)))
+            .collect(),
+    };
+    let json = serde_json::to_vec(&archive).map_err(io::Error::other)?;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&json)?;
+    gz.finish()
+}
+
+/// Unpacks an archive into `(name, bytes)` of the files [`place_of`] allows.
+pub fn read_archive(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(MAX_ARCHIVE_BYTES + 1)
+        .read_to_end(&mut json)
+        .map_err(|_| ArchiveError::NotArchive)?;
+    if json.len() as u64 > MAX_ARCHIVE_BYTES {
+        return Err(ArchiveError::TooLarge);
+    }
+    let archive: ArchiveFile =
+        serde_json::from_slice(&json).map_err(|_| ArchiveError::NotArchive)?;
+    if archive.format != ARCHIVE_FORMAT {
+        return Err(ArchiveError::NotArchive);
+    }
+    if archive.version > ARCHIVE_VERSION {
+        return Err(ArchiveError::Newer(archive.version));
+    }
+    let mut files = Vec::new();
+    for (name, data) in archive.files {
+        // Unknown names are ignored, not trusted.
+        if place_of(&name).is_none() {
+            continue;
+        }
+        let data = STANDARD
+            .decode(data)
+            .map_err(|e| ArchiveError::Damaged(format!("{name}: {e}")))?;
+        files.push((name, data));
+    }
+    Ok(files)
+}
+
+/// Where zalor keeps its files.
+#[derive(Clone, Debug)]
+pub struct Dirs {
+    pub data: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+}
+
+impl Dirs {
+    fn of(&self, place: Place) -> Option<&Path> {
+        match place {
+            Place::Data => self.data.as_deref(),
+            Place::Config => self.config.as_deref(),
+        }
+    }
+}
+
+/// Reads from `dirs` the files of account `uid` an archive holds. Missing files are left out.
+/// Nothing of another account is read, nor the files of earlier versions that name no account.
+pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    if crate::cache::path_for(Path::new(""), uid).is_none() {
+        return files;
+    }
+    if let Some(data) = &dirs.data {
+        files.extend(
+            super::scope::account_files(uid)
+                .into_iter()
+                .filter_map(|name| {
+                    let bytes = fs::read(data.join(&name)).ok()?;
+                    Some((name, bytes))
+                }),
+        );
+    }
+    if let Some(config) = &dirs.config
+        && let Ok(bytes) = fs::read(config.join("settings.json"))
+        && let Some(own) = super::scope::own_settings(&bytes, uid)
+    {
+        files.push(("settings.json".to_owned(), own));
+    }
+    if let Some(config) = &dirs.config {
+        let name = super::scope::prefs_file(uid);
+        if let Ok(bytes) = fs::read(config.join(&name)) {
+            files.push((name, bytes));
+        }
+    }
+    files
+}
+
+/// Writes unpacked archive files into `dirs`.
+pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
+    for (name, data) in files {
+        let Some(place) = place_of(name) else {
+            continue;
+        };
+        let Some(dir) = dirs.of(place) else {
+            continue;
+        };
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap_or(dir))?;
+        zalo_client::session::write_private_with(&path, data, false).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+// ---- the password ----------------------------------------------------------------------------
+
+const MAGIC: &[u8] = b"ZALORBK1";
+
+const SALT: usize = 16;
+
+const NONCE: usize = 12;
+
+const TAG: usize = 16;
+
+/// Whether `bytes` is a password-protected archive.
+pub fn is_sealed(bytes: &[u8]) -> bool {
+    bytes.starts_with(MAGIC)
+}
+
+fn cipher(password: &str, salt: &[u8]) -> Option<Aes256Gcm> {
+    let mut key = [0u8; 32];
+    Argon2::default()
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .ok()?;
+    Some(Aes256Gcm::new((&key).into()))
+}
+
+/// Seals `archive` with `password`; `None` if the system cannot.
+pub fn seal(archive: &[u8], password: &str) -> Option<Vec<u8>> {
+    let mut salt = [0u8; SALT];
+    let mut nonce = [0u8; NONCE];
+    OsRng.try_fill_bytes(&mut salt).ok()?;
+    OsRng.try_fill_bytes(&mut nonce).ok()?;
+    let mut body = archive.to_vec();
+    let tag = cipher(password, &salt)?
+        .encrypt_inout_detached(&Nonce::from(nonce), MAGIC, body.as_mut_slice().into())
+        .ok()?;
+    Some([MAGIC, &salt, &nonce, &body, &tag].concat())
+}
+
+/// The archive inside `sealed`; `None` for a wrong password or a damaged file.
+pub fn open(sealed: &[u8], password: &str) -> Option<Vec<u8>> {
+    let rest = sealed.strip_prefix(MAGIC)?;
+    let (salt, rest) = rest.split_at_checked(SALT)?;
+    let (nonce, rest) = rest.split_at_checked(NONCE)?;
+    let (body, tag) = rest.split_at_checked(rest.len().checked_sub(TAG)?)?;
+    let mut body = body.to_vec();
+    let nonce: [u8; NONCE] = nonce.try_into().ok()?;
+    let tag: [u8; TAG] = tag.try_into().ok()?;
+    cipher(password, salt)?
+        .decrypt_inout_detached(
+            &Nonce::from(nonce),
+            MAGIC,
+            body.as_mut_slice().into(),
+            &Tag::from(tag),
+        )
+        .ok()?;
+    Some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backup::testing::temp;
+
+    #[test]
+    fn archives_round_trip_and_keep_secrets_out() {
+        let files = vec![
+            ("chat-cache.json".to_owned(), br#"{"version":1}"#.to_vec()),
+            ("settings.json".to_owned(), b"{}".to_vec()),
+            // Not on the list: dropped on the way in...
+            ("session.json".to_owned(), b"SECRET COOKIES".to_vec()),
+            ("../../etc/passwd".to_owned(), b"x".to_vec()),
+        ];
+        let archive = write_archive(&files, 1_700_000_000_000).unwrap();
+        assert!(!archive.windows(14).any(|w| w == b"SECRET COOKIES"));
+        let back = read_archive(&archive).unwrap();
+        let names: Vec<_> = back.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["chat-cache.json", "settings.json"]);
+        assert_eq!(back[0].1, br#"{"version":1}"#);
+    }
+
+    #[test]
+    fn per_account_caches_are_archived_and_nothing_else_is_named() {
+        for ok in [
+            "chat-cache/123.json",
+            "chat-cache/a_b.json",
+            "chat-cache.json",
+            "drafts/123.json",
+        ] {
+            assert_eq!(place_of(ok), Some(Place::Data), "{ok}");
+        }
+        for bad in [
+            "chat-cache/../session.json",
+            "chat-cache/a/b.json",
+            "chat-cache/.json",
+            "chat-cache/x.txt",
+            "drafts/../session.json",
+            "drafts/x.txt",
+            "drafts.json",
+            "list-cache/123.json",
+            "download-index/123.json",
+            "/chat-cache/123.json",
+        ] {
+            assert_eq!(place_of(bad), None, "{bad}");
+        }
+        let root = temp("percache");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: None,
+        };
+        let data = dirs.data.as_ref().unwrap();
+        fs::create_dir_all(data.join("chat-cache")).unwrap();
+        fs::write(data.join("chat-cache/1.json"), b"one").unwrap();
+        fs::write(data.join("chat-cache/2.json"), b"two").unwrap();
+        fs::write(data.join("chat-cache/notes.txt"), b"skip").unwrap();
+        fs::create_dir_all(data.join("list-cache")).unwrap();
+        fs::write(data.join("list-cache/1.json"), b"derived").unwrap();
+        // Drafts cannot be rebuilt, so they are archived.
+        fs::create_dir_all(data.join("drafts")).unwrap();
+        fs::write(data.join("drafts/1.json"), b"draft").unwrap();
+        let files = collect_files(&dirs, "1");
+        let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["chat-cache/1.json", "drafts/1.json"]);
+        let back = read_archive(&write_archive(&files, 1).unwrap()).unwrap();
+        assert_eq!(back, files);
+        // Restoring into an empty data directory recreates the per-account files.
+        let fresh = Dirs {
+            data: Some(root.join("fresh")),
+            config: None,
+        };
+        write_files(&fresh, &back).unwrap();
+        let fresh_data = fresh.data.as_ref().unwrap();
+        assert!(!fresh_data.join("chat-cache/2.json").exists());
+        assert_eq!(
+            fs::read(fresh_data.join("drafts/1.json")).unwrap(),
+            b"draft"
+        );
+        assert!(!fresh_data.join("list-cache").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn foreign_and_newer_archives_are_refused() {
+        assert!(matches!(
+            read_archive(b"hello"),
+            Err(ArchiveError::NotArchive)
+        ));
+        let gz = |json: &str| {
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            enc.write_all(json.as_bytes()).unwrap();
+            enc.finish().unwrap()
+        };
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"other","version":1,"created_ms":0,"files":{}}"#
+            )),
+            Err(ArchiveError::NotArchive)
+        ));
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"zalor-backup","version":9,"created_ms":0,"files":{}}"#
+            )),
+            Err(ArchiveError::Newer(9))
+        ));
+        // A hostile archive naming a path outside the list gets nothing written for it.
+        let hostile = gz(
+            r#"{"format":"zalor-backup","version":1,"created_ms":0,"files":{"../x":"aGk=","settings.json":"e30="}}"#,
+        );
+        let files = read_archive(&hostile).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, "settings.json");
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"zalor-backup","version":1,"created_ms":0,"files":{"settings.json":"***"}}"#
+            )),
+            Err(ArchiveError::Damaged(_))
+        ));
+    }
+
+    #[test]
+    fn only_the_password_opens_an_untouched_archive() {
+        let sealed = seal(b"the chats", "mật khẩu").unwrap();
+        assert!(is_sealed(&sealed));
+        assert!(!sealed.windows(9).any(|w| w == b"the chats"));
+        assert_eq!(open(&sealed, "mật khẩu").unwrap(), b"the chats");
+        assert!(open(&sealed, "wrong").is_none());
+        let mut bent = sealed.clone();
+        *bent.last_mut().unwrap() ^= 1;
+        assert!(open(&bent, "mật khẩu").is_none());
+        assert!(open(&sealed[..20], "mật khẩu").is_none());
+    }
+}

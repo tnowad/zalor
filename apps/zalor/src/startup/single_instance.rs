@@ -16,7 +16,7 @@
 //! ```text
 //! -> zalor/1 activate <token>\n     token: XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID or "-"
 //! -> arg <percent-encoded>\n        zero or more: the second launch's command line (links, files,
-//!                                  desktop actions), see `crate::launch`
+//!                                  desktop actions), see `crate::startup::launch`
 //! -> end\n
 //! <- zalor/1 ok\n
 //! ```
