@@ -227,6 +227,13 @@ impl ModelCore {
         }
         if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event
             && self.state.account().is_some()
+            // The same request again (the queue is pulled again after a reconnect).
+            && !self
+                .state
+                .contacts()
+                .received()
+                .iter()
+                .any(|r| r.user == request.user && r.message == request.message)
         {
             let notice = Self::request_notice(request);
             let follow_ups = self.state.apply(event);
@@ -672,6 +679,43 @@ mod tests {
             body: MessageBody::Text("Ăn cơm chưa?".into()),
             reactions: zalor_model::Reactions::default(),
         }
+    }
+
+    /// A repeat (the queue is pulled again) is not announced: not a message already there, a
+    /// recalled one, or a friend request already listed.
+    #[test]
+    fn repeats_are_not_announced() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 0)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let received = |id| ClientEvent::MessageReceived {
+            conv: ConvId::new("an"),
+            message: message(id, "an"),
+        };
+        assert!(core.apply(received("1")).is_some());
+        assert!(core.apply(received("1")).is_none());
+        core.apply(ClientEvent::MessageRecalled {
+            conv: ConvId::new("an"),
+            msg: MsgId::new("2"),
+        });
+        assert!(core.apply(received("2")).is_none());
+
+        let request = || {
+            ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(
+                zalor_model::FriendRequest {
+                    user: UserId::new("u9"),
+                    name: "Chín".into(),
+                    avatar_url: None,
+                    message: "chào".into(),
+                    at: None,
+                    source: None,
+                },
+            ))
+        };
+        assert!(core.apply(request()).is_some());
+        assert!(core.apply(request()).is_none());
     }
 
     #[test]

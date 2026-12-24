@@ -23,7 +23,9 @@ mod todo;
 mod todo_tests;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
-pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
+pub use snapshot::{
+    CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -182,6 +184,8 @@ pub struct State {
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
+    /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
+    pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,

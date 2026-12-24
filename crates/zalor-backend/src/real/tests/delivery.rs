@@ -391,3 +391,87 @@ fn a_cursor_waits_for_the_session_item_of_its_frame() {
     assert!(!session[0].0.saved(), "the item is still being handled");
     assert_eq!(disk.queues.last_id(MSG), None);
 }
+
+fn push_group(conn: &ServerConn, msg: &Value, last: &str) {
+    assert!(conn.push(
+        521,
+        0,
+        &json!({"groupMsgs": [msg], "queueStatus": {"511_1": {"ids": [], "lastId": last}}}),
+    ));
+}
+
+fn group_text(id: &str, content: &str) -> Value {
+    json!({"msgId": id, "cliMsgId": id, "uidFrom": "u2", "idTo": "g1", "dName": "Bình",
+        "msgType": "webchat", "content": content, "ts": "1800000000100"})
+}
+
+/// "Delivered" may not have gone out before a kill, so it is said again (the server takes it
+/// twice, as from Zalo PC, which pulls the same way).
+#[test]
+fn a_group_message_pulled_again_is_reported_delivered_again() {
+    let mut disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_group(&conn, &group_text("81", "một"), "900");
+    h.requests_to(&url::<GroupDelivered>(), 1);
+    h.run_until("the message", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("81")).is_some())
+    });
+    disk.cache = h.state.snapshot(68);
+    drop((h, conn));
+
+    let (h, conn) = run(&disk);
+    push_group(&conn, &group_text("81", "một"), "900");
+    assert_eq!(h.requests_to(&url::<GroupDelivered>(), 1).len(), 1);
+}
+
+#[test]
+fn a_disappeared_message_pulled_again_is_not_news() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    let before = unread(&h);
+    let mut gone = text("71", "bí mật");
+    gone["ts"] = json!("1700000000100");
+    gone["ttl"] = json!(60_000);
+    push_messages(&conn, &[gone, text("72", "hai")], "900");
+    drop(received(&mut h, "72"));
+    assert_eq!(texts(&h), ["hai"]);
+    assert_eq!(unread(&h), before + 1);
+}
+
+#[test]
+fn a_recall_that_comes_before_its_message_still_applies() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    let recall = json!({"msgId": "73", "cliMsgId": "73", "uidFrom": PEER, "idTo": UID,
+        "msgType": "chat.undo", "ts": "1800000000200",
+        "content": {"deleteMsg": 1, "globalMsgId": "71", "cliMsgId": "71"}});
+    push_messages(&conn, &[recall], "899");
+    push_messages(&conn, &[text("71", "xin chào")], "900");
+    drop(received(&mut h, "71"));
+    let window = h.state.messages(&u3()).unwrap();
+    let body = &window.by_server_id(&MsgId::new("71")).unwrap().body;
+    assert_eq!(*body, zalor_model::MessageBody::Recalled);
+}
+
+#[test]
+fn a_group_event_pulled_again_is_one_line() {
+    let (mut h, conn) = restored();
+    let data = json!({"groupId": "g1", "creatorId": "u5", "sourceId": "u3",
+        "updateMembers": [{"id": "u3", "dName": "Ba"}]});
+    super::reactions::group_control(&conn, "join", &data);
+    super::reactions::group_control(&conn, "join", &data);
+    push_group(&conn, &group_text("81", "sau đó"), "900");
+    h.run_until("both", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("81")).is_some())
+    });
+    let lines = h
+        .state
+        .messages(&g1())
+        .unwrap()
+        .iter()
+        .filter(|m| matches!(m.body, zalor_model::MessageBody::Notice(_)))
+        .count();
+    assert_eq!(lines, 1);
+}

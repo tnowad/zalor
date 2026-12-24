@@ -1,6 +1,9 @@
 //! Messages of a conversation: history, sending, receiving and reconciling.
 
 use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
+
+/// Recalls remembered for messages that have not arrived.
+const MAX_RECALLED_EARLY: usize = 500;
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
@@ -46,10 +49,18 @@ impl State {
     }
 
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
-        let Some(window) = self.windows.get_mut(conv) else {
-            return;
-        };
-        let Some(uid) = window.uid_for_server(msg) else {
+        let found = self
+            .windows
+            .get_mut(conv)
+            .and_then(|w| w.uid_for_server(msg).map(|uid| (w, uid)));
+        // The recall can be pushed while the message is still in a backlog being pulled.
+        let Some((window, uid)) = found else {
+            if !self.was_recalled(conv, msg) {
+                if self.recalled_early.len() >= MAX_RECALLED_EARLY {
+                    self.recalled_early.pop_front();
+                }
+                self.recalled_early.push_back((conv.clone(), msg.clone()));
+            }
             return;
         };
         let updated = window
@@ -69,6 +80,24 @@ impl State {
             });
             c.rev += 1;
         }
+    }
+
+    fn was_recalled(&self, conv: &ConvId, msg: &MsgId) -> bool {
+        self.recalled_early
+            .iter()
+            .any(|(c, m)| c == conv && m == msg)
+    }
+
+    /// Whether a message that is not in the log is nothing new all the same: it was recalled
+    /// before it arrived, or it was saved in an earlier run and no longer fits in the cache (the
+    /// queue is pulled again after a restart).
+    pub fn is_old_news(&self, conv: &ConvId, msg: &MsgId, ts: Timestamp) -> bool {
+        self.was_recalled(conv, msg)
+            || self
+                .windows
+                .get(conv)
+                .and_then(|w| w.saved_floor)
+                .is_some_and(|floor| ts < floor)
     }
 
     /// Asks for the page before the oldest loaded message, unless one is in flight, there is none,
@@ -411,9 +440,14 @@ impl State {
     pub(super) fn ingest(
         &mut self,
         conv: &ConvId,
-        incoming: IncomingMessage,
+        mut incoming: IncomingMessage,
         live: bool,
     ) -> Ingest {
+        let old = live && self.is_old_news(conv, &incoming.server_id, incoming.ts);
+        if self.was_recalled(conv, &incoming.server_id) {
+            incoming.body = MessageBody::Recalled;
+            incoming.reactions = Reactions::default();
+        }
         let window = self.windows.entry(conv.clone()).or_default();
         if window.uid_for_server(&incoming.server_id).is_some() {
             return Ingest::Duplicate;
@@ -458,6 +492,7 @@ impl State {
             rev: 0,
         };
         self.touch_preview(conv, &message);
+        let live = live && !old;
         self.note_notice_message(conv, &message, live);
         let unread = live && !outgoing && !self.reading(conv);
         if unread {
@@ -474,7 +509,9 @@ impl State {
         if live {
             self.prune_window(conv);
         }
-        if outgoing {
+        if old {
+            Ingest::Duplicate
+        } else if outgoing {
             Ingest::NewOutgoing
         } else {
             Ingest::NewIncoming

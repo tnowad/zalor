@@ -14,6 +14,10 @@ use crate::vanish::VanishSnapshot;
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
 
+/// `new_msgcache.msgs_per_conv` of the original: the newest messages a stored snapshot keeps
+/// per conversation.
+pub const CACHED_MESSAGES: usize = 68;
+
 /// `new_msgcache.max_conv` of the original: conversations whose messages a snapshot keeps.
 pub const MAX_CACHED_CONVERSATIONS: usize = crate::segments::MAX_SEGMENT_CONVERSATIONS;
 
@@ -165,6 +169,9 @@ impl State {
             if !self.conversations.contains_key(&cached.conv) {
                 continue;
             }
+            let floor = (cached.messages.len() >= CACHED_MESSAGES)
+                .then(|| cached.messages.first().map(|m| m.ts))
+                .flatten();
             for message in cached.messages {
                 self.ingest(&cached.conv, message, false);
             }
@@ -174,6 +181,7 @@ impl State {
             // (`restored_tip`, see `State::verify_restored_windows`).
             let window = self.windows.entry(cached.conv).or_default();
             window.has_older = true;
+            window.saved_floor = floor;
             window.restored_tip = window.newest_server_ts();
         }
         self.changes += 1;

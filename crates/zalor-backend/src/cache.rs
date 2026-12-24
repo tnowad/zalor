@@ -33,7 +33,7 @@ use zalor_ui::SharedModel;
 /// [`zalor_model::MAX_CACHED_CONVERSATIONS`] (`new_msgcache.max_conv`, 1000). The original's
 /// `preload` (15 conversations read into memory at start) has no counterpart: the cache holds
 /// only conversations that were opened, all restored at once.
-pub const MESSAGES_PER_CONVERSATION: usize = 68;
+pub const MESSAGES_PER_CONVERSATION: usize = zalor_model::CACHED_MESSAGES;
 /// The file of earlier versions, one for every account.
 const LEGACY_FILE: &str = "chat-cache.json";
 const DIR_NAME: &str = "chat-cache";

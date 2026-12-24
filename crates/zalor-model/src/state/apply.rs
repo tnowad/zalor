@@ -274,6 +274,7 @@ impl State {
     pub(super) fn clear_account_data(&mut self) {
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
+        self.recalled_early.clear();
         self.pins.clear();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();

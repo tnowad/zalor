@@ -363,13 +363,18 @@ impl<T: Transport + 'static> Live<T> {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
         }
         let message = self.to_incoming(&g);
-        if !is_self(g.uid_from.as_str(), &self.uid) {
+        // A disappearing message that ran out while it waited (the queue is pulled again after
+        // a restart, or the app was off) is not news, and would be swept at once.
+        let gone = zalor_model::vanish::expired(g.ttl, message.ts, map::now().millis());
+        if !gone && !is_self(g.uid_from.as_str(), &self.uid) {
             autodl::consider(self, thread, thread_id, &message.body);
         }
-        self.emit(ClientEvent::MessageReceived {
-            conv: conv.clone(),
-            message,
-        });
+        if !gone {
+            self.emit(ClientEvent::MessageReceived {
+                conv: conv.clone(),
+                message,
+            });
+        }
         self.resolve_notices(&conv, std::slice::from_ref(&g));
         if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {
             self.remember([&g]);
