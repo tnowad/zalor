@@ -465,7 +465,8 @@ pub(super) fn row(
     } else {
         theme::regular(text::TITLE)
     };
-    crate::emoji_art::append_text(&mut job, &conv.name, 0.0, &format(name_font, p.text));
+    let name = crate::emoji_art::line_of(&conv.name);
+    crate::emoji_art::append_text(&mut job, name, 0.0, &format(name_font, p.text));
     let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
     let name_at = Pos2::new(text_left, line1 - name.size().y / 2.0);
     crate::emoji_art::paint_galley(painter, name_at, &name, p.text);
@@ -550,7 +551,7 @@ pub(super) fn row(
         let mut job = LayoutJob::default();
         crate::emoji_art::append_text(
             &mut job,
-            &text,
+            crate::emoji_art::line_of(&text),
             0.0,
             &format(theme::regular(text::BODY), color),
         );
@@ -570,7 +571,7 @@ pub(super) fn row(
         let mut job = LayoutJob::default();
         crate::emoji_art::append_text(
             &mut job,
-            &prefix,
+            crate::emoji_art::line_of(&prefix),
             0.0,
             &format(theme::regular(text::BODY), color),
         );
@@ -580,7 +581,7 @@ pub(super) fn row(
         }
         crate::emoji_art::append_text(
             &mut job,
-            &text,
+            crate::emoji_art::line_of(&text),
             0.0,
             &format(theme::regular(text::BODY), color),
         );

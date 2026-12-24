@@ -442,6 +442,17 @@ pub fn paint_galley(
     paint(painter, galley, pos, fallback_color);
 }
 
+/// The most characters of one line that are laid out: more than any window shows.
+const LINE_CHARS: usize = 512;
+
+/// The part of `text` that one line can show. Names and previews come from outside and may be
+/// of any length, and everything given to a layout is shaped, shown or not.
+pub fn line_of(text: &str) -> &str {
+    text.char_indices()
+        .nth(LINE_CHARS)
+        .map_or(text, |(at, _)| &text[..at])
+}
+
 /// A one-line job of `text` (cut where it does not fit once the caller sets the wrap width), the
 /// replacement of `LayoutJob::simple_singleline` for user text: its emoji and emoticons are drawn
 /// by [`paint_galley`].
@@ -449,7 +460,7 @@ pub fn single_line(text: &str, font: FontId, color: Color32) -> LayoutJob {
     let mut job = LayoutJob::default();
     append_text(
         &mut job,
-        text,
+        line_of(text),
         0.0,
         &TextFormat {
             font_id: font,

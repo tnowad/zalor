@@ -21,7 +21,7 @@ use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
-    MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
+    MessageBody, MsgId, PREVIEW_CHARS, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
     RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };
 
@@ -127,6 +127,14 @@ pub fn group_msg(m: &ChatMessage) -> GroupMsg {
     g
 }
 
+/// Names come from whoever chose them; no real one is longer than this.
+const NAME_CHARS: usize = 200;
+
+/// The first `chars` characters of `text`.
+fn cut(text: &str, chars: usize) -> String {
+    text.chars().take(chars).collect()
+}
+
 /// A chat-list row as a model conversation. A row without a message gets no preview, only its
 /// activity time.
 pub fn conversation(row: &ChatRow) -> Conversation {
@@ -145,7 +153,8 @@ pub fn conversation(row: &ChatRow) -> Conversation {
             ThreadKind::User,
         )
     };
-    let mut c = Conversation::new(conv_id(thread, &row.id), kind, &row.name);
+    let name = cut(&row.name, NAME_CHARS);
+    let mut c = Conversation::new(conv_id(thread, &row.id), kind, &name);
     c.avatar_url = non_empty(&row.avatar);
     c.special = if row.send_to_me {
         SpecialChat::MyCloud
@@ -163,7 +172,10 @@ pub fn conversation(row: &ChatRow) -> Conversation {
                 } else {
                     &row.from_uid
                 }),
-                text: row.preview.lines().next().unwrap_or_default().to_owned(),
+                text: cut(
+                    row.preview.lines().next().unwrap_or_default(),
+                    PREVIEW_CHARS,
+                ),
                 ts: Timestamp(ts),
             });
         }
@@ -186,7 +198,7 @@ pub fn conversation(row: &ChatRow) -> Conversation {
 pub fn profile(p: &ApiProfile) -> Profile {
     Profile {
         user_id: UserId::new(p.user_id.as_str()),
-        display_name: p.name().to_owned(),
+        display_name: cut(p.name(), NAME_CHARS),
         avatar_url: non_empty(&p.avatar),
     }
 }

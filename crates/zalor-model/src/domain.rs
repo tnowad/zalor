@@ -371,6 +371,9 @@ zalo_redact::redacted_debug!(
 
 /// The text shown for a recalled message.
 pub const RECALLED_TEXT: &str = "Message recalled";
+/// The most characters of a preview line: a message can be as long as a book, and the chat list
+/// and notifications lay out what they are given.
+pub const PREVIEW_CHARS: usize = 300;
 
 /// The text of a `chat.vanish` tombstone: a disappearing message that is gone (PC
 /// `STR_VANISH_MSG`).
@@ -400,8 +403,17 @@ impl MessageBody {
         }
     }
 
-    /// One-line text for the chat list and notifications.
+    /// One-line text for the chat list and notifications, cut at [`PREVIEW_CHARS`].
     pub fn preview_text(&self) -> String {
+        let mut line = self.first_line();
+        if let Some((at, _)) = line.char_indices().nth(PREVIEW_CHARS) {
+            line.truncate(at);
+            line.push('…');
+        }
+        line
+    }
+
+    fn first_line(&self) -> String {
         let first = |t: &str| t.lines().next().unwrap_or_default().to_owned();
         let tagged = |tag: &str, detail: &str| {
             let detail = first(detail);

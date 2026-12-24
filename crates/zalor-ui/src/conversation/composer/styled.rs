@@ -428,7 +428,7 @@ mod tests {
             .collect();
         let body = MessageBody::RichText(rich);
         let p = &crate::theme::LIGHT;
-        let (job, links) = message_job(&body, p, false, 300.0).expect("a text");
+        let (job, links) = message_job(&body, p, 300.0).expect("a text");
         assert_eq!(links.len(), text.lines().count());
         assert!(job.text.len() >= text.len() / 2, "the words are all there");
     }
