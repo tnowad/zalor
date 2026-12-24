@@ -370,6 +370,17 @@ impl ChatList {
     }
 
     /// Ctrl+N: opens the "Create group" dialog.
+    /// Opens the report dialog of `conv` (the stranger warning above the chat).
+    pub fn ask_report(&mut self, conv: &ConvId, state: &State) {
+        self.dialogs
+            .open(crate::row_dialogs::Extra::Report, conv, state);
+    }
+
+    /// Opens the delete confirmation of `conv`.
+    pub fn ask_delete(&mut self, conv: ConvId) {
+        self.delete = Some(conv);
+    }
+
     pub fn open_new_group(&mut self) {
         if self.new_group.is_none() {
             self.new_group = Some(crate::new_group::NewGroupDialog::default());

@@ -71,7 +71,8 @@ pub use compose::{
 };
 pub use contacts::{
     Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
-    FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, Resolution,
+    FriendRequest, Gender, GroupInvitation, Lookup, OfficialInfo, PersonCard, Relation,
+    RequestSource, Resolution, Suggestion,
 };
 pub mod partial_quote;
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};

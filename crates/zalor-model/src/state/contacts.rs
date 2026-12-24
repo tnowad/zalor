@@ -1,7 +1,9 @@
 //! Contacts intents on [`State`] (`crate::contacts`) and opening a chat with anyone.
 
 use super::State;
-use crate::contacts::{Contacts, ContactsCommand, ContactsEvent, Notice};
+use crate::contacts::{
+    ALREADY_FRIENDS, Contacts, ContactsCommand, ContactsEvent, NOW_FRIENDS, Notice, Resolution,
+};
 use crate::domain::{Conversation, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
@@ -22,10 +24,40 @@ impl State {
     }
 
     pub(super) fn apply_contacts(&mut self, event: ContactsEvent) {
+        // A new friend is no stranger any more: their chat leaves the "Strangers" row.
+        match &event {
+            ContactsEvent::RequestResolved {
+                user,
+                resolution: Resolution::Accepted,
+                ..
+            }
+            | ContactsEvent::FriendshipChanged {
+                user,
+                friends: true,
+            }
+            | ContactsEvent::RequestFailed {
+                user,
+                code: NOW_FRIENDS | ALREADY_FRIENDS,
+            } => self.clear_stranger(user),
+            _ => {}
+        }
         match self.contacts.apply(event) {
             Notice::None => {}
             Notice::Info(text) => self.info = Some(text),
             Notice::Error(message) => self.last_error = Some(message),
+        }
+    }
+
+    fn clear_stranger(&mut self, user: &UserId) {
+        let id = self
+            .direct_conversation(user)
+            .cloned()
+            .unwrap_or_else(|| direct_conv_id(user));
+        if let Some(c) = self.conversations.get_mut(&id)
+            && c.stranger
+        {
+            c.stranger = false;
+            c.rev += 1;
         }
     }
 
@@ -35,10 +67,20 @@ impl State {
         Some(Command::Contacts(ContactsCommand::Load))
     }
 
-    /// Looks `phone` up. `None` when the text has no usable number (the lookup then says so).
+    /// Looks `phone` up; text with letters and no spaces is a username. `None` when the text
+    /// is neither (the lookup then says so).
     pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {
         self.account()?;
         let phone = phone.trim();
+        let username =
+            phone.chars().any(char::is_alphabetic) && !phone.contains(char::is_whitespace);
+        self.contacts.set_lookup_by_username(username);
+        if username {
+            self.contacts.begin_lookup(phone);
+            return Some(Command::Contacts(ContactsCommand::FindByUsername {
+                username: phone.to_owned(),
+            }));
+        }
         if phone.chars().filter(char::is_ascii_digit).count() < 8 {
             self.contacts.set_invalid_phone(phone);
             return None;
@@ -49,6 +91,41 @@ impl State {
         }))
     }
 
+    /// Asks for the account's own QR code, unless it is known.
+    pub fn request_my_qr(&mut self) -> Option<Command> {
+        self.account()?;
+        self.contacts
+            .my_qr()
+            .is_none()
+            .then_some(Command::Contacts(ContactsCommand::LoadMyQr))
+    }
+
+    pub fn set_oa_blocked(&mut self, user: &UserId, blocked: bool) -> Option<Command> {
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::SetOaBlocked {
+                user: user.clone(),
+                blocked,
+            })
+        })
+    }
+
+    /// Dismisses the suggestion of `user`.
+    pub fn dismiss_suggestion(&mut self, user: &UserId) -> Option<Command> {
+        let (src, kind) = self
+            .contacts
+            .suggestions()
+            .iter()
+            .find(|s| &s.user == user)
+            .map(|s| (s.src, s.kind))?;
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::DismissSuggestion {
+                user: user.clone(),
+                src,
+                kind,
+            })
+        })
+    }
+
     /// Sends a friend request. `None` when one is running, or the person is the account.
     pub fn send_friend_request(&mut self, user: &UserId, message: &str) -> Option<Command> {
         if self.my_id() == Some(user) || !self.contacts.begin(user) {
@@ -57,6 +134,7 @@ impl State {
         Some(Command::Contacts(ContactsCommand::SendRequest {
             user: user.clone(),
             message: message.trim().to_owned(),
+            source: self.contacts.source_of(user),
         }))
     }
 

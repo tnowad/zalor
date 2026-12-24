@@ -135,8 +135,10 @@ friends of which 42 have a birthday (`sdob` `dd/mm/yyyy`), the key sets quoted a
 
 ## 5. Not covered
 
-Friend suggestions, friend labels, close friends (`closefr/update`), QR add (`mget-qr`) and username
-search (`search/by-user-name`, 10004).
+Close friends (`closefr/update`, `social/friend/getclosedfriends`: builders in the PC bundle with
+no caller), LAN radar (`/api/lan/*`, shapes unknown), scanning a QR code, following an Official
+Account (no request builder). The "clean up contacts" modal is a business-account limit popup with
+a server QR code, not a tool. §7 lists what was added after §1.
 
 ## 6. The "seen" state of requests, and group invitations
 
@@ -176,3 +178,26 @@ Code: `crates/zalo-client/src/api/contact_tab.rs`, `apps/zalor/src/real/contacts
 
 Live (read-only, `zalor rowstate`, 2026-12-07): 0 invitations; `hasMore` bool, `total` number;
 `last-read-contact-tab` `{ts}` number.
+
+## 7. Added calls (none sent live)
+
+Request shapes are from the PC bundle (**B**); responses are decoded leniently and unverified.
+
+| Call | Id | Method, path | Params |
+|---|---|---|---|
+| `FindByUsername` | 10004 | GET `/api/friend/search/by-user-name` | `user_name, avatar_size` |
+| `DismissRecommendation` | 11438 | POST `/api/friend/recommendsv2/remove` | `uid, src, type` |
+| `ListOnlineFriends` | 11290 | GET `/api/social/friend/onlines` (profile) | `imei`; answer `{onlines:[{userId}]}` |
+| `GetQrCodes` | 12128 | POST `/api/friend/mget-qr` | `fids`; answer `uid -> URL` |
+| `BlockOa` / `UnblockOa` | 12681 / 12682 | POST `/api/social/oa/block` / `unblock` (profile) | `oaid` |
+
+- **`reqsrc`** (`FRIEND_REQUEST_SRC_*`): phone search 85, username 86, group chat 31, name card 32,
+  chat 30, suggestion 90, QR 47. zalor sends 85, 86, 90 or 30 (`RequestSource`). The same codes
+  come back in `recommInfo.source` and `fReqInfo.src` and are shown on request rows.
+- **Refused requests**: `sendreq` / `accept` error codes 210, 215, 216, 221-225, 231-235, 251 map to
+  the PC's `STR_FRIEND_REQUEST_FAIL_*` cases; 222 and 225 mean the two are friends.
+- **Suggestions**: `recommendsv2/list` items with `recommType` 1.
+- **Stranger warning** (`STR_STRANGER_*`): above a 1-1 chat flagged `stranger`; add or accept or
+  cancel the request, block, report, delete. The PC's black-list variant ("Scam alert") needs
+  server data zalor does not read.
+- **Official Accounts**: profile `type >= 1` with `oaInfo` entries `{label, value}`.

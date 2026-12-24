@@ -92,7 +92,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Hide conversation behind a 4-digit PIN, hidden chats viewer, change PIN — ✅ — — — Modal HIDDEN_CHAT, INPUT_PIN_HIDDEN_CONVS_RES_MNT
 - [x] Delete conversation (for me) — ✅ — E2EE conversations are not covered — — STR_CONV_DEL_CONFIRM_L_2; `/api/message/deleteconver` 11778
 - [x] Row menu: nickname, add to group, unfriend, leave group, report — ✅ — docs/re/chat-list-actions.md §12-13 — — STR_RENAME_ALIAS__PROFILE; `/api/alias/update`
-- [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
+- [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — banner: add, accept or cancel the request, block, report, delete — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
 - [ ] Draft preview ("Draft: ...") in the row — ❌ — drafts exist per conversation but only in memory and are not shown in the list — S — STR_DRAFT_*
@@ -248,30 +248,30 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 7. Contacts and friends
 
 - [x] Friends list grouped by letter with search — ✅ — — — STR_CONTACT_TAB_FRIEND_LIST
-- [ ] Friends list filters and sort (labels, recently updated, A-Z / Z-A, business accounts, groups I own) — 🟡 — groups can be sorted; friends cannot be filtered — S — STR_CONTACT_TAB_FILTER_*
+- [x] Friends list filters and sort (labels, recently updated, A-Z / Z-A, business accounts, groups I own) — ✅ — friends: A-Z / Z-A, label, business; groups: activity, A-Z / Z-A, members, owned — — STR_CONTACT_TAB_FILTER_*
 - [x] Friend requests received and sent, accept, decline, undo — ✅ — — — STR_CONTACT_TAB_TITLE_RECEIVED_FRIEND; `/api/friend/*`
 - [x] Request badge and "seen" state — ✅ — — — `/api/friend/recommendsv2/read-requests`
-- [ ] Friend suggestions ("people you may know") and dismiss — ❌ — API returns them with the requests; not shown — S — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`
+- [x] Friend suggestions ("people you may know") and dismiss — ✅ — on the Friend requests page; unverified on the wire — — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`, `recommendsv2/remove`
 - [x] Find by phone number and send a request with a greeting — ✅ — — — Modal FIND_FRIEND, ADD_FRIEND
-- [ ] Find by username — ❌ — — S — `/api/friend/search/by-user-name`; STR_FRIEND_REQ_SRC_USERNAME
-- [ ] Find by my QR / scan a friend's QR — ❌ — — M — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
-- [ ] Find friends nearby / on the same network (LAN radar) — ❌ — — M — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
+- [x] Find by username — ✅ — the find field takes a phone number or a username; unverified on the wire — — `/api/friend/search/by-user-name`; STR_FRIEND_REQ_SRC_USERNAME
+- [x] Find by my QR / scan a friend's QR — ✅ — "My QR code" on the find page (PC has no scanner; scanning is the phone's job); unverified on the wire — — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
+- [ ] Find friends nearby / on the same network (LAN radar) — ⛔ — sends the network's hardware addresses; request and answer shapes unknown without a capture — — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
 - [ ] Import phonebook contacts — ⛔ — needs the phone's address book — — `/api/social/friend/phonebook`
-- [ ] Request source line ("from mutual group", "from name card", "from suggestion") — ❌ — — S — STR_PROFILE_SRC_REQ_*
+- [x] Request source line ("from mutual group", "from name card", "from suggestion") — ✅ — shown on received and sent requests; unverified on the wire — — STR_PROFILE_SRC_REQ_*
 - [x] Block messages and calls / unblock, block list page — ✅ — — — STR_BLOCK_MSG_CALL; `/api/friend/block`
 - [x] "Do not allow this user to view my feed" (diary hide) — ✅ — — — `/api/friend/feed/block`
 - [x] Nicknames (alias) — ✅ — — — `/api/alias/*`; STR_ALIAS_HIHT
 - [x] Unfriend — ✅ — — — `/api/friend/remove`
 - [x] Profile dialog (avatar, name, status, phone, birthday, gender, mutual groups) — ✅ — — — Modal FRIEND_PROFILE
 - [x] Birthdays page and "today is X's birthday" — ✅ — PC itself has no list; this is a plus — — STR_ECARD_BIRTHDAY_TODAY
-- [ ] Close friends — ❌ — — S — `/api/friend/closefr/update`
-- [ ] Friend labels — ❌ — — S — Modal LABEL_INTRO; STR_LABEL_*
-- [ ] Clean up contacts (remove inactive, duplicate) — ❌ — — S — Modal CLEANUP_CONTACT @2310437
+- [ ] Close friends — ⛔ — Zalo PC has the request builders but no screen calls them — — `/api/friend/closefr/update`, `/api/social/friend/getclosedfriends`
+- [x] Friend labels — ✅ — the conversation labels, set from the friend row menu (also before there is a chat) and filtered by — — Modal LABEL_INTRO; STR_LABEL_*
+- [ ] Clean up contacts (remove inactive, duplicate) — ⛔ — on PC this is a business-account limit popup showing a server QR for the phone app, not a cleanup tool — — Modal CLEANUP_CONTACT @2310437
 - [x] Groups and communities list with sort — ✅ — — — STR_MY_GROUP
-- [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — ❌ — templates render; no OA profile actions — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
-- [ ] Recent updates / online friends strip ("Recent Updates", friends online) — ❌ — — S — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
+- [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — 🟡 — block / unblock and the OA profile (description, website, hotline, address, hours), unverified on the wire; PC has no follow request and bot info is not shown — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
+- [x] Recent updates / online friends strip ("Recent Updates", friends online) — ✅ — above the friends list; unverified on the wire — — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
 - [x] Last active / online status in the chat header — ✅ — — — STR_LAST_SEEN @11709521
-- [ ] Friend request limits and error mapping (210, 221, 224, 232) — 🟡 — generic error — S — STR_FRIEND_REQUEST_FAIL_*
+- [x] Friend request limits and error mapping (210, 221, 224, 232) — ✅ — — — STR_FRIEND_REQUEST_FAIL_*
 
 ## 8. Search
 
@@ -364,8 +364,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] App lock / passcode (Zalo Lock, lock screen shortcut) — ❌ — — M — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
 - [ ] Change or create login password — ❌ — — S — Modal CHANGE_PW @74163; `/api/update/password`
-- [ ] Edit profile (name, avatar, birthday, gender, bio) — ❌ — the account dialog is read-only — M — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
-- [ ] Status text ("What is on your mind") — ❌ — — S — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
+- [x] Edit profile (name, avatar, birthday, gender, bio) — ✅ — name, gender, birthday, avatar with crop; unverified on the wire. PC has no bio or cover edit — — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
+- [ ] Status text ("What is on your mind") — ⛔ — Zalo PC has the request builder and the string but no screen for it — — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
 - [ ] Health center (CPU/memory, title-bar info) — ⛔ — Zalo PC's own diagnostics — — STR_HEALTH_CENTER_*
 - [x] Safe mode / crash guard — ✅ — plus for zalor — — start_guard.rs
 - [x] Keyring status and storage options — ✅ — plus for zalor — — docs/settings.md
@@ -386,7 +386,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 ## 15. Profile, status, stories and everything else
 
-- [ ] Account dialog (avatar, name, phone, id) — 🟡 — read-only; editing is in section 13 — S — Modal FRIEND_PROFILE (own)
+- [x] Account dialog (avatar, name, phone, id) — ✅ — edits through "Edit your profile" and the avatar badge — — Modal FRIEND_PROFILE (own)
 - [ ] Zalo diary / stories viewing and posting — ⛔ — the PC client has no feed screen either (only block-from-feed); stories live in the phone app — — Modal BLOCK_STORIES, STR_BLOCK_STORIES_POPUP_DES
 - [ ] Zalo AI assistant (Kiki, AI summary) — ⛔ — external service and plan-gated — — STR_TAB_KIKI_ASSISTANT, STR_KIKI_*
 - [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`

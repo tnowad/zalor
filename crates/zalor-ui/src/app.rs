@@ -18,7 +18,7 @@ use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
 use crate::call_problem;
 use crate::chat_list::ChatList;
-use crate::contacts::ContactsView;
+use crate::contacts::{ContactsAction, ContactsView};
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
@@ -1812,6 +1812,14 @@ impl UiApp {
                         ConversationAction::Log(LogAction::CancelDownload { url }) => {
                             core.state_mut().cancel_download(&url)
                         }
+                        ConversationAction::Contacts(ContactsAction::Report(chat)) => {
+                            self.chat_list.ask_report(&chat, core.state());
+                            None
+                        }
+                        ConversationAction::Contacts(ContactsAction::DeleteChat(chat)) => {
+                            self.chat_list.ask_delete(chat);
+                            None
+                        }
                         ConversationAction::Contacts(action) => {
                             if self.contacts.handle(core, [action]).is_some() {
                                 self.section = Section::Messages;
@@ -3255,6 +3263,7 @@ mod tests {
             avatar_url: None,
             message: "Chào bạn".into(),
             at: Some(Timestamp(5)),
+            source: None,
         };
         let mut core = rig.app.model().lock();
         let notice = core
