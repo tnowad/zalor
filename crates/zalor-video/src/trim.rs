@@ -44,6 +44,18 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
         .filter(|&i| (start..end_ms).contains(&clip.audio_times.pts_ms[i]))
         .collect();
 
+    // A sound track zalor cannot read would be left out without a word.
+    let has_sound = clip
+        .reader()
+        .tracks()
+        .values()
+        .any(|t| matches!(t.track_type(), Ok(TrackType::Audio)));
+    if has_sound && clip.audio.is_none() {
+        return Err(ClipError::Damaged("the sound of this video cannot be kept"));
+    }
+    if clip.video.sps.len() < 4 {
+        return Err(ClipError::Damaged("no H.264 parameter sets"));
+    }
     let video_id = clip.video.track_id;
     let audio_id = clip.audio.as_ref().map(|a| a.track_id);
     let video = AvcConfig {
@@ -98,7 +110,15 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
         video_scale,
         MediaConfig::AvcConfig(video),
     )?;
-    copy(&mut clip, &mut writer, video_id, 1, first..=last)?;
+    let nal_length = Some(clip.video.nal_length);
+    copy(
+        &mut clip,
+        &mut writer,
+        video_id,
+        1,
+        first..=last,
+        nal_length,
+    )?;
     if let (Some(id), Some(&from), Some(&to)) = (audio_id, audio.first(), audio.last()) {
         let (scale, sound, _) = track(&mut clip, id)?;
         let sound = sound.map_err(|e| failed(&e))?;
@@ -108,7 +128,7 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
             scale,
             MediaConfig::AacConfig(sound),
         )?;
-        copy(&mut clip, &mut writer, id, 2, from..=to)?;
+        copy(&mut clip, &mut writer, id, 2, from..=to, None)?;
     }
     writer.write_end().map_err(|e| failed(&e))?;
     let mut out = writer.into_writer();
@@ -128,8 +148,12 @@ fn copy<W: std::io::Write + Seek>(
     from: u32,
     to: u32,
     samples: std::ops::RangeInclusive<usize>,
+    nal_length: Option<usize>,
 ) -> Result<(), ClipError> {
     let mut base = None;
+    // The new file has no edit list, so the first picture's composition delay is taken off
+    // every picture: otherwise the picture would lag behind the sound.
+    let mut shift = None;
     for index in samples {
         let id = u32::try_from(index + 1).map_err(|e| failed(&e))?;
         let mut sample = clip
@@ -139,9 +163,32 @@ fn copy<W: std::io::Write + Seek>(
             .ok_or(ClipError::Damaged("missing sample"))?;
         let base = *base.get_or_insert(sample.start_time);
         sample.start_time = sample.start_time.saturating_sub(base);
+        let shift = *shift.get_or_insert(sample.rendering_offset);
+        sample.rendering_offset = sample.rendering_offset.saturating_sub(shift);
+        // The new header says that each NAL unit has a four byte length in front.
+        if let Some(n) = nal_length.filter(|n| *n != 4) {
+            sample.bytes = four_byte_lengths(&sample.bytes, n).into();
+        }
         writer.write_sample(to, &sample).map_err(|e| failed(&e))?;
     }
     Ok(())
+}
+
+/// The NAL units of `data`, each behind an `n` byte length, put behind four byte ones.
+fn four_byte_lengths(data: &[u8], n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 16);
+    let mut at = 0;
+    while at + n <= data.len() {
+        let len = data[at..at + n]
+            .iter()
+            .fold(0usize, |acc, b| (acc << 8) | usize::from(*b));
+        at += n;
+        let end = at.saturating_add(len).min(data.len());
+        out.extend_from_slice(&u32::try_from(end - at).unwrap_or(0).to_be_bytes());
+        out.extend_from_slice(&data[at..end]);
+        at = end;
+    }
+    out
 }
 
 /// The position after the header of the first box called `name` among those from `from` to `end`,
@@ -169,9 +216,9 @@ fn find(
             break;
         }
         if head[4..] == name {
-            return Ok(Some((body, at + size)));
+            return Ok(Some((body, at.saturating_add(size))));
         }
-        at += size;
+        at = at.saturating_add(size);
     }
     Ok(None)
 }
@@ -224,6 +271,28 @@ mod tests {
         assert_eq!(number(target.path(), 0), 5);
         assert_eq!(number(target.path(), 800), 13);
         assert!(trim(source.path(), target.path(), 1_900, 1_000).is_err());
+    }
+
+    #[test]
+    fn a_stream_with_b_frames_starts_with_its_picture_not_after_it() {
+        let source = TempClip::new(crate::testing::BFRAMES_MP4);
+        let before = Clip::open(source.path()).unwrap();
+        assert!(before.video_origin_ms > 0, "the fixture has a delay");
+        let target = TempClip::new(b"");
+        trim(source.path(), target.path(), 0, before.info.duration_ms).unwrap();
+        let after = Clip::open(target.path()).unwrap();
+        assert_eq!(after.video_origin_ms, 0);
+        assert_eq!(after.video_times.len(), before.video_times.len());
+        assert!(after.info.has_audio);
+    }
+
+    #[test]
+    fn short_nal_lengths_become_four_bytes() {
+        let two = [0, 2, 9, 8, 0, 1, 7];
+        assert_eq!(
+            four_byte_lengths(&two, 2),
+            [0, 0, 0, 2, 9, 8, 0, 0, 0, 1, 7]
+        );
     }
 
     #[test]

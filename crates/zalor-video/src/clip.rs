@@ -30,6 +30,44 @@ pub struct ClipInfo {
     pub has_audio: bool,
 }
 
+/// Most samples a track may name: more than eight hours of video at 60 pictures a second.
+const MAX_SAMPLES: u32 = 2_000_000;
+
+/// Refuses sample tables that would make reading them allocate without bound, spin, or divide
+/// by zero: every number in them is the sender's.
+fn check_tables(reader: &Mp4Reader<BufReader<File>>, size: u64) -> Result<(), ClipError> {
+    let bad = Err(ClipError::Damaged("bad sample tables"));
+    for track in reader.tracks().values() {
+        let stbl = &track.trak.mdia.minf.stbl;
+        let count = stbl.stsz.sample_count;
+        let timed: u64 = stbl
+            .stts
+            .entries
+            .iter()
+            .map(|e| u64::from(e.sample_count))
+            .sum();
+        let largest = if stbl.stsz.sample_size > 0 {
+            stbl.stsz.sample_size
+        } else {
+            stbl.stsz.sample_sizes.iter().copied().max().unwrap_or(0)
+        };
+        if track.timescale() == 0
+            || track.trak.mdia.mdhd.duration > u64::MAX / 1_000_000
+            || count > MAX_SAMPLES
+            || timed < u64::from(count)
+            || u64::from(largest) > size
+            || stbl
+                .stsc
+                .entries
+                .iter()
+                .any(|e| e.first_chunk == 0 || e.samples_per_chunk == 0)
+        {
+            return bad;
+        }
+    }
+    Ok(())
+}
+
 /// Presentation times of one track's samples.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Timeline {
@@ -63,13 +101,11 @@ impl Timeline {
         dts.truncate(count);
         let mut pts: Vec<i64> = dts.iter().map(|d| i64::try_from(*d).unwrap_or(0)).collect();
         if let Some(ctts) = &stbl.ctts {
-            let mut i = 0;
+            let mut rest = pts.iter_mut();
             for e in &ctts.entries {
-                for _ in 0..e.sample_count {
-                    if let Some(p) = pts.get_mut(i) {
-                        *p += i64::from(e.sample_offset);
-                    }
-                    i += 1;
+                // Never more steps than there are samples, whatever the entry claims.
+                for p in rest.by_ref().take(e.sample_count as usize) {
+                    *p = p.saturating_add(i64::from(e.sample_offset));
                 }
             }
         }
@@ -85,7 +121,12 @@ impl Timeline {
             }
             None => vec![true; pts.len()],
         };
-        let to_ms = |v: i64| u64::try_from(v.max(0)).unwrap_or(0) * 1000 / scale;
+        let to_ms = |v: i64| {
+            u64::try_from(v.max(0))
+                .unwrap_or(0)
+                .saturating_mul(1000)
+                / scale
+        };
         Self {
             pts_ms: pts.into_iter().map(to_ms).collect(),
             sync,
@@ -181,9 +222,14 @@ impl Clip {
             .metadata()
             .map_err(|e| ClipError::Open(e.to_string()))?
             .len();
-        let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
-            .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
-        Self::from_reader(reader)
+        // The demuxer and the tables it reads come from outside: a file it panics on is damaged.
+        std::panic::catch_unwind(move || {
+            let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
+                .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
+            check_tables(&reader, size)?;
+            Self::from_reader(reader)
+        })
+        .unwrap_or(Err(ClipError::Damaged("bad MP4 header")))
     }
 
     fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
@@ -320,5 +366,39 @@ impl Clip {
             .map_err(|_| ClipError::Damaged("cannot read an audio sample"))?
             .ok_or(ClipError::Damaged("missing audio sample"))?;
         Ok(sample.bytes.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+    use crate::testing::{TempClip, sample_clip};
+
+    /// The clip with four bytes of the first box `name` changed, `at` bytes after its name.
+    fn patched(name: &[u8; 4], at: usize, value: u32) -> TempClip {
+        let mut bytes = sample_clip(10, 10, 5, false);
+        let found = bytes.windows(4).position(|w| w == name).unwrap();
+        bytes[found + at..found + at + 4].copy_from_slice(&value.to_be_bytes());
+        TempClip::new(&bytes)
+    }
+
+    #[test]
+    fn hostile_sample_tables_are_refused_without_allocating_or_dividing_by_zero() {
+        // `stsz`: flags, one size for all, count.
+        for (name, at, value) in [
+            (b"stsz", 12, u32::MAX),
+            (b"stsz", 8, u32::MAX),
+            // `stsc`: flags, count, first chunk, samples per chunk.
+            (b"stsc", 16, 0),
+            (b"stsc", 12, 0),
+            // `mdhd`: flags, two times, timescale.
+            (b"mdhd", 16, 0),
+        ] {
+            let clip = patched(name, at, value);
+            assert!(
+                matches!(Clip::open(clip.path()), Err(ClipError::Damaged(_))),
+                "{name:?} at {at}"
+            );
+        }
     }
 }
