@@ -14,10 +14,31 @@ pub fn show<T: Copy + PartialEq>(
     tabs: &[(T, &str)],
     current: &mut T,
 ) -> bool {
+    strip(ui, id, tabs, current, false)
+}
+
+/// [`show`] for labels that must all be read: where one does not fit an equal share, the tabs
+/// take their labels' widths, on as many lines as that needs.
+pub fn show_wrapped<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    tabs: &[(T, &str)],
+    current: &mut T,
+) -> bool {
+    strip(ui, id, tabs, current, true)
+}
+
+fn strip<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    tabs: &[(T, &str)],
+    current: &mut T,
+    wrap: bool,
+) -> bool {
     let p = theme::palette(ui);
     let height = input_mode::target(ui.ctx(), size::TABS);
     let room = ui.available_width();
-    let rows = arrange(ui, tabs, room);
+    let rows = arrange(ui, tabs, room, wrap);
     let lines = rows.last().map_or(1, |r| r.0 + 1);
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
     let size = vec2(room, height * lines as f32);
@@ -74,9 +95,9 @@ pub fn show<T: Copy + PartialEq>(
     changed
 }
 
-/// The line and width of each tab. Equal widths on one line while every label fits; else the
-/// tabs take their labels' widths, on as many lines as that needs, each line filled.
-fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32) -> Vec<(usize, f32)> {
+/// The line and width of each tab: equal widths on one line, unless `wrap` and a label does
+/// not fit its share; then each line is filled with whole labels.
+fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32, wrap: bool) -> Vec<(usize, f32)> {
     let natural: Vec<f32> = tabs
         .iter()
         .map(|(_, label)| {
@@ -90,7 +111,7 @@ fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32) -> Vec<(usize, f32)> {
         .collect();
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
     let equal = room / tabs.len().max(1) as f32;
-    if natural.iter().all(|w| *w <= equal) {
+    if !wrap || natural.iter().all(|w| *w <= equal) {
         return vec![(0, equal); tabs.len()];
     }
     let mut out = Vec::with_capacity(tabs.len());

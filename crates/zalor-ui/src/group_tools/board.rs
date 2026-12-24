@@ -189,7 +189,7 @@ pub fn show(
         .conversation(conv)
         .is_some_and(zalor_model::Conversation::is_group);
     let entries = BoardTab::ALL.map(|(tab, key)| (tab, t(key)));
-    tabs::show(ui, "board-tabs", &entries, &mut view.tab);
+    tabs::show_wrapped(ui, "board-tabs", &entries, &mut view.tab);
     egui::ScrollArea::vertical()
         .max_height(460.0)
         .id_salt(("board", view.tab as u8))

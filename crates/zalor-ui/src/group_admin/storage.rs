@@ -295,7 +295,7 @@ impl StorageView {
         });
         let entries: Vec<(Tab, &str)> = labels.iter().map(|(t, l)| (*t, l.as_str())).collect();
         pad(ui, |ui| {
-            if tabs::show(ui, "group-admin-storage-tabs", &entries, &mut self.tab) {
+            if tabs::show_wrapped(ui, "group-admin-storage-tabs", &entries, &mut self.tab) {
                 // The sender may not have sent anything of this kind.
                 self.sender = None;
             }

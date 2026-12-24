@@ -133,7 +133,7 @@ impl MembersDialog {
             entries.push((Tab::Blocked, blocked.as_str()));
         }
         pad(ui, |ui| {
-            tabs::show(ui, "group-admin-members-tabs", &entries, &mut self.tab);
+            tabs::show_wrapped(ui, "group-admin-members-tabs", &entries, &mut self.tab);
         });
         error_line(ui, error);
         let tab = match self.tab {
