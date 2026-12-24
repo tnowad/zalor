@@ -273,6 +273,19 @@ pub struct MessageNotice {
     /// The picture for the notification: the group's avatar, or the sender's in a 1-1 chat
     /// (a URL; the notifier looks it up in the local picture cache).
     pub avatar_url: Option<String>,
+    pub kind: NoticeKind,
+}
+
+/// What a [`MessageNotice`] is about. The `preview` of the last two is zalor's own wording, not
+/// message content, so it is shown with previews off too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoticeKind {
+    #[default]
+    Message,
+    /// A reaction to the account's message.
+    Reaction,
+    /// A friend's birthday is today.
+    Birthday,
 }
 
 /// A call event for a desktop notification.
@@ -424,6 +437,7 @@ impl PendingNotice {
             request: false,
             mention: self.mention && group,
             avatar_url,
+            kind: NoticeKind::Message,
         }
     }
 }

@@ -39,6 +39,7 @@ mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod expired_ui;
+mod extra_notices;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
 pub mod fonts;
@@ -153,7 +154,7 @@ pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{MuteChoice, MuteList};
 pub use shell::{
-    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
+    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest, ShellSender,
     ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};

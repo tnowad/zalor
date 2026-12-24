@@ -45,11 +45,11 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 
 - [x] Separate switches and previews for 1-1 and group messages — ✅ — under the master and preview switches in Settings > Notifications, kept on this device — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
 - [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_*
-- [ ] Reaction notifications ("X reacted to your photo") — ❌ — no reaction toast in `notify.rs` — S — yes — str_noti_reaction_content*
+- [x] Reaction notifications ("X reacted to your photo") — ✅ — switch in Settings > Notifications; only for messages loaded in this run (the event names just the message id) — S — yes — str_noti_reaction_content*
 - [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView
-- [ ] Friends' birthday reminders as notifications — ❌ — zalor has a Birthdays page, no notification — S — yes — setting_noti_birthday_title, str_setting_notify_me_about_friend_birthday
+- [x] Friends' birthday reminders as notifications — ✅ — once per run and day, when the friends list loads; switch in Settings > Notifications — S — yes — setting_noti_birthday_title, str_setting_notify_me_about_friend_birthday
 - [ ] Banner "message / call notifications are off" with one-click re-enable — ❌ — S — yes — str_tab_msg_banner_notify_message_call_muted, str_banner_notify_cta_unmute
-- [ ] In-app message banner while another chat is open — ❌ — S — yes — setting_noti_in_app, InAppNotificationView
+- [ ] In-app message banner while another chat is open — ❌ — S — yes — setting_noti_in_app, InAppNotificationView — Left: on desktop the system notification already shows for chats other than the open one
 - [ ] Friends' new feed / story notifications, per friend exceptions — ❌ — depends on the timeline feature (other area) — M — yes — setting_noti_feed_*
 - [ ] Android notification stack: channels, direct reply, bubbles, full-screen call, background connection — ❌ — L — android-only (POST_NOTIFICATIONS, FOREGROUND_SERVICE_*, RECEIVE_BOOT_COMPLETED) — manifest, str_setting_message_bubble_chat
 - [ ] Zalo's push (wake a killed app) — ⛔ — FCM registration tied to Zalo's app; an unofficial client cannot use it — L — no — ZaloFirebaseMessagingService

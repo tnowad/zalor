@@ -127,6 +127,10 @@ pub struct NotifyPrefs {
     pub preview_direct: bool,
     /// With [`Self::preview`], put the text of group messages in the notification.
     pub preview_groups: bool,
+    /// "X reacted to your message".
+    pub reactions: bool,
+    /// Friends' birthdays.
+    pub birthdays: bool,
 }
 
 impl Default for NotifyPrefs {
@@ -138,6 +142,8 @@ impl Default for NotifyPrefs {
             groups: true,
             preview_direct: true,
             preview_groups: true,
+            reactions: true,
+            birthdays: true,
             preview: true,
             calls: true,
             muted_mentions: true,

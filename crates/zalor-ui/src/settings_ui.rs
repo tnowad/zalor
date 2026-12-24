@@ -506,6 +506,8 @@ pub(crate) fn notifications(
             groups,
             preview_direct,
             preview_groups,
+            reactions,
+            birthdays,
         } = &mut prefs.notify;
         switch(
             ui,
@@ -540,6 +542,8 @@ pub(crate) fn notifications(
             None,
             previews && *groups,
         );
+        switch(ui, reactions, t("settings.notify_reactions"), None, on);
+        switch(ui, birthdays, t("settings.notify_birthdays"), None, on);
         switch(
             ui,
             muted_mentions,

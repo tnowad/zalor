@@ -54,6 +54,9 @@ pub struct Settings {
     /// With `show_preview`, the message text in 1-1 and in group notifications.
     pub preview_direct: bool,
     pub preview_groups: bool,
+    /// Notify about reactions to my messages, and friends' birthdays.
+    pub notify_reactions: bool,
+    pub notify_birthdays: bool,
     /// Do not disturb until this time (ms since the epoch), set from the tray: one hour, until
     /// tomorrow morning, or `mute::FOREVER` ("Mute all"). 0 is off.
     pub dnd_until_ms: i64,
@@ -140,6 +143,8 @@ impl Settings {
                 groups: self.notify_groups,
                 preview_direct: self.preview_direct,
                 preview_groups: self.preview_groups,
+                reactions: self.notify_reactions,
+                birthdays: self.notify_birthdays,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
@@ -186,6 +191,8 @@ impl Settings {
         self.notify_groups = prefs.notify.groups;
         self.preview_direct = prefs.notify.preview_direct;
         self.preview_groups = prefs.notify.preview_groups;
+        self.notify_reactions = prefs.notify.reactions;
+        self.notify_birthdays = prefs.notify.birthdays;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
@@ -261,6 +268,8 @@ impl Default for Settings {
             notify_groups: true,
             preview_direct: true,
             preview_groups: true,
+            notify_reactions: true,
+            notify_birthdays: true,
             ui_zoom_percent: 100,
             chat_list_width: 345,
             sidebar_collapsed: false,
@@ -458,6 +467,8 @@ mod tests {
             notify_groups: true,
             preview_direct: true,
             preview_groups: false,
+            notify_reactions: false,
+            notify_birthdays: true,
             ui_zoom_percent: 120,
             chat_list_width: 360,
             sidebar_collapsed: true,
