@@ -25,13 +25,21 @@ pub(crate) enum Kind {
     Time = 7,
 }
 
-/// Says what the `TextEdit` behind `response` takes.
+/// Says what the `TextEdit` behind `response` takes. It holds for this pass only: say it each
+/// time the field is added.
 pub(crate) fn set(response: &Response, kind: Kind) {
-    response.ctx.data_mut(|d| d.insert_temp(response.id, kind));
+    let pass = response.ctx.cumulative_pass_nr();
+    response
+        .ctx
+        .data_mut(|d| d.insert_temp(response.id, (pass, kind)));
 }
 
-/// What was last said of the widget `id`.
+/// What was said of the widget `id` in this pass. An automatic id passes from one field to
+/// another (a code, then a password), so what an earlier pass said does not count.
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn of(ctx: &egui::Context, id: egui::Id) -> Kind {
-    ctx.data(|d| d.get_temp(id)).unwrap_or_default()
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(u64, Kind)>(id))
+        .filter(|(said, _)| *said == pass)
+        .map_or(Kind::Text, |(_, kind)| kind)
 }

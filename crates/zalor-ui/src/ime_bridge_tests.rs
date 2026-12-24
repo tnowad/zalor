@@ -12,6 +12,8 @@ struct Field {
     text: String,
     multiline: bool,
     password: bool,
+    /// What the field says of itself, each pass.
+    kind: Option<Kind>,
     /// Text kept out of the field to make the app change it, and whether Enter was seen.
     sent: Vec<String>,
     keyboard: Keyboard,
@@ -81,6 +83,7 @@ impl Field {
             text: text.to_owned(),
             multiline,
             password,
+            kind: None,
             sent: Vec::new(),
             keyboard: Keyboard::default(),
         };
@@ -105,6 +108,7 @@ impl Field {
             self.password,
             &mut self.sent,
         );
+        let (kind, bridge, keyboard) = (self.kind, &mut self.bridge, &mut self.keyboard);
         let mut output = self.ctx.clone().run_ui(input, |ui| {
             // Like the composer: Enter is taken before the text edit and sends.
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
@@ -119,13 +123,15 @@ impl Field {
             if !response.has_focus() {
                 response.request_focus();
             }
+            if let Some(kind) = kind {
+                keyboard::set(&response, kind);
+            }
+            // Like the Android shell: after the fields, in the same pass.
+            let ime = ui.output(|o| o.ime.clone());
+            if let Some(command) = bridge.after_frame(ui.ctx(), ime.as_ref()) {
+                keyboard.obey(&command);
+            }
         });
-        if let Some(command) = self
-            .bridge
-            .after_frame(&self.ctx, output.platform_output.ime.as_ref())
-        {
-            self.keyboard.obey(&command);
-        }
         output.textures_delta.clear();
     }
 
@@ -389,8 +395,7 @@ fn a_selection_the_keyboard_made_in_a_password_does_not_restart_it() {
 #[test]
 fn a_new_line_from_the_keyboard_stays_in_a_message_without_a_restart() {
     let mut field = Field::new("", true, false);
-    let response = field.ctx.read_response(Id::unique("field")).unwrap();
-    keyboard::set(&response, Kind::Message);
+    field.kind = Some(Kind::Message);
     field.frame();
     assert_eq!(field.keyboard.kind, Kind::Message);
     let restarts = field.keyboard.restarts;
@@ -407,9 +412,12 @@ fn a_new_line_from_the_keyboard_stays_in_a_message_without_a_restart() {
 fn the_keyboard_is_told_what_a_field_takes() {
     let mut field = Field::new("", false, false);
     assert_eq!(field.keyboard.kind, Kind::Text);
-    let response = field.ctx.read_response(Id::unique("field")).unwrap();
-    keyboard::set(&response, Kind::Phone);
+    field.kind = Some(Kind::Phone);
     field.frame();
     assert_eq!(field.keyboard.kind, Kind::Phone);
     field.type_step(0, "09");
+    // Another field may get the same id and say nothing.
+    field.kind = None;
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Text);
 }

@@ -191,7 +191,8 @@ impl BankDialog {
                         ui.horizontal(|ui| {
                             ui.label(t("attach.account_number"));
                             let field = ui.text_edit_singleline(&mut self.form.account_number);
-                            crate::keyboard::set(&field, crate::keyboard::Kind::Number);
+                            // Letters are allowed (`check_account`).
+                            crate::keyboard::set(&field, crate::keyboard::Kind::Code);
                         });
                         ui.horizontal(|ui| {
                             ui.label(t("attach.account_holder"));
