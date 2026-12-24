@@ -15,6 +15,7 @@ use super::metrics::MEDIA_TIME;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::PAD;
+use super::metrics::REACT_SIZE;
 use super::metrics::REACT_SPACE;
 use super::metrics::SEPARATOR;
 use super::metrics::STATUS_GAP;
@@ -326,12 +327,16 @@ pub(super) fn react_room(m: &Message, spec: RowSpec) -> f32 {
     }
 }
 
-/// From a bubble's bottom edge to its status pill: under the react targets in touch mode.
+/// From a bubble's bottom edge to its status pill: under the reaction chip and the react button
+/// (their targets in touch mode) that straddle that edge.
 pub(super) fn status_top(m: &Message, spec: RowSpec) -> f32 {
-    if spec.touch && !m.reactions.is_empty() {
+    if m.reactions.is_empty() {
+        STATUS_GAP
+    } else if spec.touch {
         TOUCH_REACT_SPACE
     } else {
-        STATUS_GAP
+        // Under the react button, which is taller than the chip.
+        REACT_SIZE / 2.0 + STATUS_GAP / 2.0
     }
 }
 

@@ -828,3 +828,28 @@ fn a_tap_on_a_link_card_opens_it() {
         assert!(rig.opened(url), "{platform:?}");
     }
 }
+
+#[test]
+fn the_status_pill_is_under_the_reactions() {
+    for touch in [false, true] {
+        let mut state = state_from("me", vec![text("hello there")]);
+        state.apply(ClientEvent::ReactionChanged {
+            conv: ConvId::new("a"),
+            msg: MsgId::new("m0"),
+            user: UserId::new("lan"),
+            emoji: Some("👍".into()),
+        });
+        let mut rig = Rig::new(Platform::Winit, state);
+        if touch {
+            rig.tap(Pos2::new(350.0, 100.0));
+            rig.idle(3);
+        }
+        let buttons = rig.react_buttons();
+        let pill = rig.at(crate::i18n::t("receipt.sent"));
+        let below = pill.y - super::metrics::STATUS_HEIGHT / 2.0 - buttons[0].y;
+        assert!(
+            below >= super::metrics::REACT_SIZE / 2.0,
+            "touch={touch}: {below}"
+        );
+    }
+}
