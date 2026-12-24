@@ -344,25 +344,25 @@ pub fn clear_conversations(
 /// Deletes these downloaded files of `account`; a file the user saved is left. Returns the bytes
 /// freed.
 pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u64> {
-    let mut index = download_index::load(&dirs.data, account);
-    let urls: Vec<String> = index
-        .entries()
-        .filter(|(url, e)| !e.saved && urls.iter().any(|u| u == url))
-        .map(|(url, _)| url.to_owned())
-        .collect();
-    let mut freed = 0;
-    let mut failure = None;
-    for url in urls {
-        let Some(entry) = index.forget(&url) else {
-            continue;
-        };
-        match remove_counted(Path::new(&entry.path)) {
-            Ok(n) => freed += n,
-            Err(e) => failure = Some(e),
+    download_index::update(&dirs.data, account, |index| {
+        let urls: Vec<String> = index
+            .entries()
+            .filter(|(url, e)| !e.saved && urls.iter().any(|u| u == url))
+            .map(|(url, _)| url.to_owned())
+            .collect();
+        let mut freed = 0;
+        let mut failure = None;
+        for url in urls {
+            let Some(entry) = index.forget(&url) else {
+                continue;
+            };
+            match remove_counted(Path::new(&entry.path)) {
+                Ok(n) => freed += n,
+                Err(e) => failure = Some(e),
+            }
         }
-    }
-    download_index::save(&dirs.data, account, &index);
-    failure.map_or(Ok(freed), Err)
+        failure.map_or(Ok(freed), Err)
+    })
 }
 
 /// Removes the data of every account but `account`. Their login and keys (`session.json`,

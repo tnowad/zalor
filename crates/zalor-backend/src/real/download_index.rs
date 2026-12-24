@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
@@ -133,9 +134,31 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
     }
 }
 
+/// Held from loading an index to saving it, so that no change is lost to another one made
+/// meanwhile (and the two do not write the same temporary file).
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn changing() -> MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Loads the index, lets `change` edit it and saves it if it did, as one step: every change goes
+/// through here. Blocks on the disk and on other changes, so call it from a blocking thread.
+pub fn update<R>(root: &Path, uid: &str, change: impl FnOnce(&mut DownloadIndex) -> R) -> R {
+    let _one = changing();
+    let mut index = load(root, uid);
+    let before = index.clone();
+    let out = change(&mut index);
+    if index != before {
+        save(root, uid, &index);
+    }
+    out
+}
+
 /// Sign-out: removes the index and the kept files (the user's own saved files stay).
 pub fn remove(root: &Path, uid: &str) {
     if let Some(p) = index_path(root, uid) {
+        let _one = changing();
         let _ = std::fs::remove_file(p);
     }
     if let Some(d) = downloads_dir(root, uid) {
@@ -178,6 +201,57 @@ mod tests {
         assert_eq!(i.prune(late - 1), Vec::<PathBuf>::new());
         assert_eq!(i.prune(late), vec![kept]);
         assert_eq!(i.len(), 1);
+    }
+
+    /// Two downloads finishing together both stay in the index: the second update waits for
+    /// the first instead of loading what the first is about to overwrite.
+    #[test]
+    fn concurrent_updates_do_not_lose_entries() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = zalo_client::testing::TempDir::new("zalor-download-update");
+        let (loaded_tx, loaded_rx) = mpsc::channel();
+        let (second_tx, second_rx) = mpsc::channel::<()>();
+        let root = dir.path();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                update(root, "1", |i| {
+                    loaded_tx.send(()).unwrap();
+                    // Stay between load and save while the other one tries to get in.
+                    let _ = second_rx.recv_timeout(Duration::from_millis(300));
+                    i.record("first", Path::new("/a"), 1, true, 5);
+                });
+            });
+            loaded_rx.recv().unwrap();
+            update(root, "1", |i| {
+                i.record("second", Path::new("/b"), 1, true, 5);
+            });
+            let _ = second_tx.send(());
+        });
+        let urls: Vec<String> = load(root, "1")
+            .entries()
+            .map(|(url, _)| url.to_owned())
+            .collect();
+        assert_eq!(urls, ["first", "second"]);
+    }
+
+    #[test]
+    fn many_updates_at_once_all_stay() {
+        let dir = zalo_client::testing::TempDir::new("zalor-download-many");
+        let start = std::sync::Barrier::new(16);
+        std::thread::scope(|s| {
+            for n in 0..16 {
+                let (start, root) = (&start, dir.path());
+                s.spawn(move || {
+                    start.wait();
+                    update(root, "1", |i| {
+                        i.record(&format!("u{n}"), Path::new("/x"), 1, true, 5);
+                    });
+                });
+            }
+        });
+        assert_eq!(load(dir.path(), "1").len(), 16);
     }
 
     #[test]
