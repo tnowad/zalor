@@ -124,8 +124,7 @@ async fn prefetch<T: Transport + 'static>(
 
 fn write<T>(live: &Live<T>, dir: &Path, url: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    let path = files::unique_path(dir, name);
-    std::fs::write(&path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    let path = files::write_new(dir, name, bytes)?;
     files::remember(live, url, &path, bytes.len() as u64, false);
     Ok(())
 }

@@ -18,6 +18,10 @@ pub(crate) fn finger_scroll<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
         return;
     }
     let landed = ui.input(|i| {
+        // A tap that is over within its frame has nothing left to release a drag.
+        if !i.pointer.any_down() {
+            return None;
+        }
         i.events.iter().find_map(|e| match e {
             Event::Touch {
                 phase: TouchPhase::Start,
@@ -31,6 +35,7 @@ pub(crate) fn finger_scroll<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
         || output.content_size.x > output.inner_rect.width();
     if let Some(pos) = landed
         && overflows
+        && ui.is_enabled()
         && output.inner_rect.contains(pos)
         && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
         && ui.ctx().dragged_id().is_none()

@@ -181,7 +181,8 @@ impl MyDocsPicker {
                     egui::Label::new(&text)
                         .truncate()
                         .selectable(false)
-                        .sense(egui::Sense::click()),
+                        // Not a tab stop of its own: the box is.
+                        .sense(egui::Sense::CLICK),
                 );
                 if clicked || (enabled && name.clicked()) {
                     if ticked {

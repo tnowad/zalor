@@ -7,6 +7,7 @@ use egui::{
     WidgetInfo, vec2,
 };
 
+use crate::components::scroll::finger_scroll;
 use crate::tokens::{radius, size, space, text};
 use crate::{icons, input_mode, theme};
 
@@ -190,7 +191,7 @@ fn list<T: Clone + PartialEq, L: AsRef<str>>(
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.set_width(width);
         let half = ui.ctx().content_rect().height() / 2.0;
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .max_height(LIST_HEIGHT.min(half))
             .show(ui, |ui| {
                 for (i, (option, label)) in options.iter().enumerate() {
@@ -218,6 +219,7 @@ fn list<T: Clone + PartialEq, L: AsRef<str>>(
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
     });
     changed
 }
