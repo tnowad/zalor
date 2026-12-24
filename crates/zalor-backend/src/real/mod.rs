@@ -24,6 +24,7 @@
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `Link` (`Load` / `Send`) | `message/parselink`, `message/link` / `group/sendlink` (unverified), see [`link`] |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
+//! | every send | queued on disk first and sent in order: see [`outbox`] |
 //! | `Logout` | local only: see [`files::sign_out`] |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` / `SetCallCamera` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio and video |
@@ -46,8 +47,10 @@ mod files;
 mod groups;
 mod live;
 mod map;
+mod outbox;
 mod phrases;
 mod platform;
+pub(crate) mod scrub;
 mod session;
 mod stores;
 #[cfg(test)]
@@ -61,17 +64,19 @@ use chat::history::{
     load_conversations, load_group_history, load_synced_history, look_up_users, mark_group_read,
     receipts_loop, resolve_users, send_group_text, send_user_text, text_now_for,
 };
+use chat::local_history;
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
-pub use export_data::{from_group_msg, local_data, local_file, synced_messages};
+pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
+pub use scrub::restored as scrub_restored;
 use session::phone_sync::phone_sync;
 use session::qr::{qr_flow, signed_in};
 use session::{connection, maintenance, password_login};
@@ -208,6 +213,8 @@ struct Live<T> {
     versions: Mutex<zalo_client::versions::VersionCache>,
     /// Orders the settings cache's background writes and stops them at sign-out.
     versions_writer: list_store::Writer,
+    /// The messages not yet at the server ([`outbox`]).
+    outbox: Arc<outbox::Outbox>,
     /// The composer drafts ([`draft_store`]).
     drafts: draft_store::Store,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
@@ -243,6 +250,8 @@ struct Live<T> {
     phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
     vanish: vanish::Ttls,
+    /// Numbers the searches of the stored history: only the latest one is run.
+    history_searches: std::sync::atomic::AtomicU64,
 }
 
 impl<T: Transport + 'static> Live<T> {}
@@ -268,9 +277,10 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 3])>,
+    ended: Vec<(files::Fence, [list_store::Writer; 4])>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
+    outbox_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,

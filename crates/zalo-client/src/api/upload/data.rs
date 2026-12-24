@@ -15,8 +15,14 @@ pub enum UploadData {
     File {
         file: Arc<Mutex<File>>,
         len: u64,
+        /// What changes in the bytes on their way out.
+        patch: Option<Patch>,
     },
 }
+
+/// Changes a piece of a file as it is read for an upload, given the piece's offset in the file.
+/// An error stops the upload.
+pub type Patch = Arc<dyn Fn(u64, &mut [u8]) -> std::io::Result<()> + Send + Sync>;
 
 impl UploadData {
     /// Reads from `file`, whole.
@@ -25,7 +31,17 @@ impl UploadData {
         Ok(Self::File {
             file: Arc::new(Mutex::new(file)),
             len,
+            patch: None,
         })
+    }
+
+    /// The first `len` bytes of `file`, each piece changed by `patch`.
+    pub fn patched(file: File, len: u64, patch: Patch) -> Self {
+        Self::File {
+            file: Arc::new(Mutex::new(file)),
+            len,
+            patch: Some(patch),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -43,11 +59,15 @@ impl UploadData {
     pub fn read(&self, start: usize, end: usize) -> Result<Arc<[u8]>> {
         match self {
             Self::Memory(b) => Ok(b[start..end].into()),
-            Self::File { file, .. } => {
+            Self::File { file, patch, .. } => {
                 let mut out = vec![0u8; end - start];
                 let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
                 file.seek(SeekFrom::Start(start as u64))
                     .and_then(|_| file.read_exact(&mut out))
+                    .and_then(|()| match patch {
+                        Some(patch) => patch(start as u64, &mut out),
+                        None => Ok(()),
+                    })
                     .map_err(|e| Error::Storage(format!("cannot read the upload: {e}")))?;
                 Ok(out.into())
             }

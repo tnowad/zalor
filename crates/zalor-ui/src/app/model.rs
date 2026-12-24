@@ -11,12 +11,12 @@
 
 use crate::i18n::{t, tf};
 use crate::time_fmt::{Duration, Instant};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use zalor_model::{ClientEvent, Command, State, VideoFeed};
+use zalor_model::{ClientEvent, Command, ConvId, MsgId, State, VideoFeed};
 
 use crate::shell::{CallNotice, MessageNotice, NoticeKind, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
@@ -61,6 +61,10 @@ pub struct Pump {
 pub trait NoticeSink: Send {
     /// A realtime message from someone else arrived. `status` is the window state at the time.
     fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus);
+
+    /// Messages that were recalled, deleted or disappeared: what was shown of them goes. Called
+    /// after the notices of the same batch.
+    fn withdrawn(&mut self, _gone: &[(ConvId, MsgId)]) {}
 
     /// A call rings, or stopped ringing.
     fn call(&mut self, _notice: CallNotice, _status: &ShellStatus) {}
@@ -263,7 +267,7 @@ impl ModelCore {
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
-                catch_unwind(AssertUnwindSafe(|| {
+                zalo_redact::catching(AssertUnwindSafe(|| {
                     PendingNotice::check(&self.state, conv, message)
                 }))
                 .ok()
@@ -326,8 +330,8 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        let message =
-            pending.and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok());
+        let message = pending
+            .and_then(|p| zalo_redact::catching(AssertUnwindSafe(|| p.finish(&self.state))).ok());
         if let Some(notice) = &message {
             self.arrivals = (self.arrivals.0 + 1, Some(notice.conv.clone()));
         }
@@ -395,6 +399,8 @@ impl ModelCore {
             mention: false,
             everyone: false,
             reminder: true,
+            msg: None,
+            expires_ms: None,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
             kind: NoticeKind::Message,
             private: false,
@@ -419,6 +425,8 @@ impl ModelCore {
             mention: false,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
@@ -615,7 +623,7 @@ impl ModelCore {
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
     fn apply_caught(&mut self, event: ClientEvent) -> Option<MessageNotice> {
-        catch_unwind(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
+        zalo_redact::catching(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
             log::warn!("an event could not be applied");
             self.state.repair();
             None
@@ -804,26 +812,58 @@ impl ModelThread {
                 let mut batch = Vec::new();
                 let mut tone = None;
                 loop {
-                    let Ok(first) = events.recv() else {
-                        let mut core = model.lock();
-                        core.client_gone = true;
-                        core.reminders = None;
-                        drop(core);
-                        waker.wake();
-                        log::debug!("model thread finished");
-                        return;
+                    // Woken for the next disappearing message too, so that its notification
+                    // goes with no window drawing.
+                    let due = notices
+                        .is_some()
+                        .then(|| model.lock().state().next_vanish_ms())
+                        .flatten();
+                    let first = match due {
+                        Some(at) => {
+                            let wait = at.saturating_sub(crate::time_fmt::now().millis()).max(1);
+                            events.recv_timeout(Duration::from_millis(wait.unsigned_abs()))
+                        }
+                        None => events.recv().map_err(RecvTimeoutError::from),
                     };
-                    let (pump, calls, status, now_tone) = {
+                    let first = match first {
+                        Ok(event) => Some(event),
+                        Err(RecvTimeoutError::Timeout) => None,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            let mut core = model.lock();
+                            core.client_gone = true;
+                            core.reminders = None;
+                            drop(core);
+                            waker.wake();
+                            log::debug!("model thread finished");
+                            return;
+                        }
+                    };
+                    let (pump, calls, status, now_tone, gone) = {
                         let mut core = model.lock();
-                        let pump = core.apply_batch(Some(first), &events, &mut batch);
+                        let pump = core.apply_batch(first, &events, &mut batch);
+                        if notices.is_some() {
+                            let now = crate::time_fmt::now().millis();
+                            let purge = core.state_mut().sweep_vanished(now);
+                            core.dispatch_all(purge);
+                        }
                         core.reschedule();
                         let now_tone = CallTone::of(core.state());
-                        (pump, core.take_call_notices(), core.status(), now_tone)
+                        let gone = core.state_mut().take_withdrawn();
+                        (
+                            pump,
+                            core.take_call_notices(),
+                            core.status(),
+                            now_tone,
+                            gone,
+                        )
                     };
                     if let Some(sink) = &notices {
                         let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
                         for (notice, status) in batch.drain(..) {
                             sink.message_arrived(notice, &status);
+                        }
+                        if !gone.is_empty() {
+                            sink.withdrawn(&gone);
                         }
                         for notice in calls {
                             sink.call(notice, &status);
@@ -1332,5 +1372,35 @@ mod tests {
                 group: true,
             }]
         );
+    }
+    /// With no window drawing and no further event, the model thread still takes a message
+    /// out when its time is up and says so to the notifier.
+    #[test]
+    fn a_disappearing_message_is_withdrawn_with_no_window() {
+        struct Gone(mpsc::Sender<Vec<(ConvId, MsgId)>>);
+        impl NoticeSink for Gone {
+            fn message_arrived(&mut self, _: MessageNotice, _: &ShellStatus) {}
+            fn withdrawn(&mut self, gone: &[(ConvId, MsgId)]) {
+                let _ = self.0.send(gone.to_vec());
+            }
+        }
+        let (model, _commands) = model(1024);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("u:lan", 0)]);
+        let mut message = message("m1", "u:lan");
+        message.ts = crate::time_fmt::now();
+        tx.send(ClientEvent::MessageReceived {
+            conv: ConvId::new("u:lan"),
+            message,
+        });
+        tx.send(ClientEvent::Vanish(zalor_model::VanishEvent::MessageTtls(
+            vec![(MsgId::new("m1"), 200)],
+        )));
+        let (gone_tx, gone) = mpsc::channel();
+        let thread = ModelThread::spawn(model, rx, Waker::new(), Some(Box::new(Gone(gone_tx))));
+        let told = gone.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert_eq!(told, [(ConvId::new("u:lan"), MsgId::new("m1"))]);
+        drop(tx);
+        assert!(thread.unwrap().join(Duration::from_secs(60)));
     }
 }

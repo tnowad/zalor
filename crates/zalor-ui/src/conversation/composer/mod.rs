@@ -22,6 +22,7 @@ mod format;
 mod gifs;
 pub mod icons;
 mod link_preview;
+mod outbox;
 mod panel;
 mod persist;
 pub(crate) mod quick_manager;
@@ -53,6 +54,8 @@ use zalor_model::{
 pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
+pub use outbox::OutboxAction;
+pub(crate) use outbox::{connection_said, open_alone, waiting_words};
 pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
@@ -129,6 +132,8 @@ pub enum ComposerOutput {
     Draft {
         conv: ConvId,
         draft: Option<(RichText, Option<Quote>)>,
+        /// The pictures pasted into the input.
+        images: Vec<zalor_model::DraftImage>,
     },
     /// A quick-message manager action.
     Quick(quick_manager::QuickAction),
@@ -145,6 +150,8 @@ pub enum ComposerOutput {
     Urgency(Option<zalor_model::Urgency>),
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
+    /// Something done with a message that is not sent yet.
+    Outbox(OutboxAction),
 }
 
 zalo_redact::redacted_debug!(
@@ -158,6 +165,7 @@ zalo_redact::redacted_debug!(
         CloseLink,
         Urgency,
         Voice,
+        Outbox,
     },
     nested {
         Gif,
@@ -211,7 +219,16 @@ pub fn apply(
         ComposerOutput::Quick(quick_manager::QuickAction::Delete(id)) => {
             core.state_mut().delete_quick_message(id)
         }
-        ComposerOutput::Draft { conv, draft } => core.state_mut().save_draft(&conv, draft, now),
+        ComposerOutput::Draft {
+            conv,
+            draft,
+            images,
+        } => core.state_mut().save_draft_with(&conv, draft, images, now),
+        ComposerOutput::Outbox(OutboxAction::Took) => {
+            core.state_mut().taken_back_done(conv);
+            None
+        }
+        ComposerOutput::Outbox(action) => outbox_command(core, action),
         ComposerOutput::Voice(r) => {
             let ms = u32::try_from(r.duration_ms).unwrap_or(u32::MAX);
             core.state_mut().send_voice(conv, r.mp3, ms, now)
@@ -225,7 +242,7 @@ pub fn apply(
                 Request::SearchStickers(k) => s.search_stickers(&k),
                 Request::StickerPackInfo(id) => s.request_sticker_pack_info(id),
                 Request::SuggestStickers(text) => {
-                    let commands = s.suggest_stickers_for(&text);
+                    let commands = s.suggest_stickers_for(conv, &text);
                     core.dispatch_all(commands);
                     return None;
                 }
@@ -366,6 +383,8 @@ pub struct Composer {
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
+    /// The line about unsent messages and their sheet ([`outbox`]).
+    outbox: outbox::Panel,
     /// The `@gif` / `@sticker` results ([`command`]).
     command: command::CommandStrip,
     /// Escape left the command in the draft.
@@ -384,6 +403,31 @@ pub fn request_prefill(ctx: &egui::Context, conv: ConvId, text: String) {
     ctx.memory_mut(|m| m.request_focus(input_id()));
 }
 
+/// What the user asked of the queue, from a composer or from the sheet without a chat.
+fn outbox_command(core: &mut ModelCore, action: OutboxAction) -> Option<Command> {
+    match action {
+        OutboxAction::Retry(id) => {
+            let conv = core.state().outbox_entry(id)?.conv.clone();
+            core.state_mut().retry_send(&conv, id)
+        }
+        OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
+        OutboxAction::Edit(id) => core.state().edit_queued(id),
+        OutboxAction::SendHeld => core.state().send_held(),
+        OutboxAction::Hold => core.state().hold_queued(),
+        OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
+        // Only a composer takes text in.
+        OutboxAction::Took => None,
+    }
+}
+
+/// The unsent messages while no chat is open ([`open_alone`]).
+pub(crate) fn outbox_without_chat(ui: &mut Ui, core: &mut ModelCore) {
+    for action in outbox::show_alone(ui, core.state()) {
+        let command = outbox_command(core, action);
+        core.dispatch_all(command);
+    }
+}
+
 fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
     let pending: Option<(ConvId, String)> = ctx.data(|d| d.get_temp(prefill_id()));
     if let Some((_, text)) = pending.filter(|(c, _)| c == conv) {
@@ -400,9 +444,13 @@ impl Composer {
         let mut out = Vec::new();
         self.persist.flush_now(&self.drafts, conv, &mut out);
         match out.pop()? {
-            ComposerOutput::Draft { conv, draft } => {
+            ComposerOutput::Draft {
+                conv,
+                draft,
+                images,
+            } => {
                 let now = crate::time_fmt::now();
-                state.save_draft(&conv, draft, now)
+                state.save_draft_with(&conv, draft, images, now)
             }
             _ => None,
         }
@@ -421,6 +469,8 @@ impl Composer {
     /// Moves `conv`'s unsent input (text, reply, pictures) into `to`, the composer of the
     /// window that shows the conversation from now on.
     pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
+        // Pictures keep their ids, so the other composer numbers its own after them.
+        to.next_image = to.next_image.max(self.next_image);
         if let Some(draft) = self.drafts.remove(conv) {
             to.drafts.insert(conv.clone(), draft);
         }
@@ -580,6 +630,54 @@ fn close_button(ui: &mut Ui, hint: &str) -> bool {
         .clicked()
 }
 
+/// The side of a pasted picture's preview.
+const THUMBNAIL: f32 = 40.0;
+/// The most pixels along a side of the preview's texture: enough for a dense screen, and far
+/// within what any GPU takes (a pasted screenshot need not be).
+const THUMBNAIL_PIXELS: usize = 160;
+
+type Thumbnails = Arc<Vec<((u64, usize), egui::TextureHandle)>>;
+
+/// `image` sampled down to at most [`THUMBNAIL_PIXELS`] a side.
+fn shrunk(image: &egui::ColorImage) -> egui::ColorImage {
+    let [w, h] = image.size;
+    let step = w.max(h).div_ceil(THUMBNAIL_PIXELS).max(1);
+    let size = [w.div_ceil(step), h.div_ceil(step)];
+    let pixels = (0..h)
+        .step_by(step)
+        .flat_map(|y| (0..w).step_by(step).map(move |x| image.pixels[y * w + x]))
+        .collect();
+    egui::ColorImage::new(size, pixels)
+}
+
+/// The previews of the pasted pictures `attachments`, made once for each; those of pictures
+/// that are gone are freed.
+fn thumbnails(ctx: &egui::Context, conv: &ConvId, attachments: &[PastedImage]) -> Thumbnails {
+    let id = egui::Id::unique(("zalor-pasted-thumbnails", conv.as_str()));
+    let old: Thumbnails = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let keys: Vec<(u64, usize)> = attachments
+        .iter()
+        .map(|a| (a.id, Arc::as_ptr(&a.image) as usize))
+        .collect();
+    if keys.iter().eq(old.iter().map(|(k, _)| k)) {
+        return old;
+    }
+    let new: Thumbnails = Arc::new(
+        keys.into_iter()
+            .zip(attachments)
+            .map(|(key, a)| {
+                let texture = old.iter().find(|(k, _)| *k == key).map_or_else(
+                    || ctx.load_texture("pasted", shrunk(&a.image), egui::TextureOptions::LINEAR),
+                    |(_, t)| t.clone(),
+                );
+                (key, texture)
+            })
+            .collect(),
+    );
+    ctx.data_mut(|d| d.insert_temp(id, new.clone()));
+    new
+}
+
 /// A line under the input, laid out from the right.
 fn chip_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let height = input_mode::target(ui.ctx(), CHIP_BUTTON);
@@ -643,8 +741,9 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 }
 
 /// Pasted images waiting to be sent, each with a remove button.
-fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
+fn attachment_chips(ui: &mut Ui, conv: &ConvId, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
+        thumbnails(ui.ctx(), conv, &[]);
         return None;
     }
     // What the editor finished since the last pass.
@@ -653,6 +752,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
             a.image = image;
         }
     }
+    let pictures = thumbnails(ui.ctx(), conv, &draft.attachments);
     let mut remove = None;
     let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {
@@ -668,6 +768,10 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
                     )
                 );
                 ui.group(|ui| {
+                    if let Some((_, picture)) = pictures.iter().find(|((id, _), _)| *id == a.id) {
+                        let side = egui::vec2(THUMBNAIL, THUMBNAIL);
+                        ui.add(egui::Image::new(picture).fit_to_exact_size(side));
+                    }
                     if ui
                         .add(egui::Label::new(label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)

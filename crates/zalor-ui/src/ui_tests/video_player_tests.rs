@@ -53,6 +53,11 @@ fn painted_containing(output: &egui::FullOutput, part: &str) -> bool {
     texts(output).iter().any(|(t, _)| t.contains(part))
 }
 
+/// The player is there (the header is read on a thread of its own) and its picture is drawn.
+fn first_picture(output: &egui::FullOutput) -> bool {
+    video_viewer::with_player(|_| ()).is_some() && textured(output)
+}
+
 fn textured(output: &egui::FullOutput) -> bool {
     fn walk(shape: &egui::Shape) -> bool {
         match shape {
@@ -228,7 +233,7 @@ fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
             path: path.clone(),
         },
     );
-    let shown = until(&mut bench, "the first picture", textured);
+    let shown = until(&mut bench, "the first picture", first_picture);
     assert!(
         last_at(&shown, icons::PAUSE).is_some(),
         "controls: pause shown while playing"
@@ -389,4 +394,103 @@ fn a_video_that_cannot_be_opened_says_so() {
     assert!(video_viewer::with_player(|_| ()).is_none());
     key(&mut bench, Key::Escape);
     assert!(!video_viewer::is_open());
+}
+
+#[test]
+fn the_player_changes_speed_and_goes_to_a_corner_and_back() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    let shown = until(&mut bench, "the first picture", first_picture);
+    let speed = last_at(&shown, "1×").expect("the speed button");
+    let shown = click_at(&mut bench, speed);
+    assert_eq!(video_viewer::with_player(|p| p.speed()), Some(1.5));
+    assert!(last_at(&shown, "1.5×").is_some());
+
+    key(&mut bench, Key::P);
+    let shown = frames(&mut bench, 2);
+    assert!(video_viewer::is_mini() && !video_viewer::is_open());
+    assert!(video_viewer::with_player(|_| ()).is_some(), "still playing");
+    // The app behind has its keys back: Escape does not close the corner window.
+    key(&mut bench, Key::Escape);
+    assert!(video_viewer::is_mini());
+    let restore = last_at(&shown, icons::ARROWS_OUT_SIMPLE).expect("restore");
+    click_at(&mut bench, restore);
+    assert!(video_viewer::is_open());
+}
+
+#[test]
+fn a_chat_hidden_meanwhile_takes_its_corner_video_with_it() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(&mut bench, "the first picture", first_picture);
+    key(&mut bench, Key::P);
+    frames(&mut bench, 2);
+    assert!(video_viewer::is_mini());
+    let hide = bench
+        .app
+        .model()
+        .lock()
+        .state_mut()
+        .hide_conversation(&ConvId::new("u:lan"), true);
+    assert!(hide.is_some());
+    frames(&mut bench, 2);
+    assert!(!video_viewer::is_mini() && video_viewer::with_player(|_| ()).is_none());
+}
+
+fn connect_call(bench: &Bench) {
+    apply(
+        bench,
+        ClientEvent::CallStarted {
+            call_id: 5,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            video: false,
+        },
+    );
+    apply(
+        bench,
+        ClientEvent::CallPhase {
+            call_id: 5,
+            phase: zalor_model::CallPhase::Connected,
+            at: Timestamp(1_700_000_000_000),
+        },
+    );
+}
+
+/// The call pauses what plays when it connects. A video still downloading then must not start
+/// playing, with sound, in the middle of the call.
+#[test]
+fn a_video_that_arrives_during_a_call_does_not_start_playing() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    connect_call(&bench);
+    frames(&mut bench, 3);
+    let clip = TempClip::new(&sample_clip(10, 100, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(&mut bench, "the player", |_| {
+        video_viewer::with_player(|_| ()).is_some()
+    });
+    assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
 }

@@ -83,6 +83,15 @@ pub enum ClientEvent {
         reason: Option<String>,
     },
     Connection(ConnectionState),
+    /// The whole queue of messages not yet at the server, in sending order
+    /// ([`crate::outbox`]).
+    Outbox(Vec<crate::outbox::OutboxEntry>),
+    /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
+    /// message left the queue. Told before the queue without it.
+    OutboxTaken {
+        local_id: LocalId,
+        taken: bool,
+    },
     ProfilesLoaded(Vec<Profile>),
     /// The conversation list (or a page of it). Existing conversations are updated in place.
     ConversationsLoaded(Vec<Conversation>),
@@ -275,6 +284,33 @@ pub enum ClientEvent {
         reason: String,
     },
     /// The sender recalled `msg`: its content is replaced by the recall notice.
+    /// A page read from the history on this device ([`Command::LoadHistory`]): shown like
+    /// [`Self::HistoryLoaded`], not stored again.
+    LocalHistoryLoaded {
+        conv: ConvId,
+        messages: Vec<IncomingMessage>,
+        has_older: bool,
+    },
+    /// The server has no message of the group `conv` before `before`.
+    HistoryEmptyBefore {
+        conv: ConvId,
+        before: MsgId,
+    },
+    /// The stored messages of `conv` that match a search ([`Command::SearchHistory`]), oldest
+    /// first.
+    HistorySearched {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+        hits: Vec<(MsgId, Timestamp)>,
+    },
+    /// The answer to [`Command::LoadHistoryUntil`], after the messages themselves. `found` is
+    /// `None` when this device does not have it.
+    HistoryLocated {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        found: Option<MsgId>,
+    },
     MessageRecalled {
         conv: ConvId,
         msg: MsgId,
@@ -464,6 +500,12 @@ pub enum ClientEvent {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// Which chats without an [`Self::E2eeStatus`] are now known not to be encrypted: 1-1
+    /// chats (`peers`), groups (`groups`).
+    E2eeListed {
+        peers: bool,
+        groups: bool,
+    },
     /// A device of the contact in `conv` could not take an encrypted message: the user may
     /// turn encryption off for this chat ([`Command::DisableE2ee`]).
     E2eeDowngradeOffer {
@@ -509,13 +551,10 @@ pub enum ClientEvent {
         sent: Vec<ConvId>,
         failed: Vec<(ConvId, String)>,
     },
-    /// A forwarded photo or video arrived in `conv` but its caption `text` did not: the chat
-    /// shows it as a failed message of its own, so that a retry sends the caption alone.
+    /// A forwarded photo or video arrived but its caption did not and will not go by itself:
+    /// it is in the queue, so that a retry, also after a restart, sends the caption alone.
     CaptionFailed {
-        conv: ConvId,
-        text: String,
         reason: String,
-        at: Timestamp,
     },
     /// A [`Command::Recall`] failed; `code` is Zalo's `error_code` when it sent one (211: the
     /// recipient's Zalo cannot recall).
@@ -560,6 +599,8 @@ zalo_redact::redacted_debug!(
         LoggedOut,
         SessionUnavailable,
         Connection,
+        Outbox,
+        OutboxTaken,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,
@@ -593,6 +634,10 @@ zalo_redact::redacted_debug!(
         CallPeerCamera,
         MediaLoaded,
         MediaFailed,
+        LocalHistoryLoaded,
+        HistorySearched,
+        HistoryEmptyBefore,
+        HistoryLocated,
         MessageRecalled,
         NoticeUpdated,
         MessageRevealed,
@@ -628,6 +673,7 @@ zalo_redact::redacted_debug!(
         VoiceText,
         MyProfile,
         E2eeStatus,
+        E2eeListed,
         E2eeDowngradeOffer,
         Unencrypted,
         E2eeNotice,

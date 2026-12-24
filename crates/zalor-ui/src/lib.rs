@@ -18,6 +18,7 @@ mod chats;
 mod components;
 mod contacts;
 mod conversation;
+pub mod diagnostics;
 pub mod export_ui;
 mod groups;
 pub mod i18n;
@@ -40,8 +41,12 @@ pub use account::account_prefs;
 pub use account::app_lock_ui;
 pub use app::keymap;
 pub use app::shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
+pub use emoji_picker::KeptEmoji;
+pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
@@ -51,6 +56,7 @@ pub use platform::files::calendar_dir;
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
 pub use settings::screenshot_keys;
+pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
 pub use shell::mobile_notify;
@@ -98,15 +104,15 @@ pub use platform::stored;
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use search::{palette, recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, e2ee_setup_ui, maintenance_ui,
     muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{
-    emoji_art, emoji_data, emoji_picker, gif_anim, sticker_pack_dialog, sticker_store_dialog,
-    sticker_view,
+    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, sticker_pack_dialog,
+    sticker_store_dialog, sticker_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
@@ -122,13 +128,15 @@ pub use app_prefs::{
     AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, call_controls, set_call_controls, set_picture_in_picture};
+pub use calls::{CallControls, Capture, call_controls, set_call_controls, set_picture_in_picture};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use settings::auto_backup;
+pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

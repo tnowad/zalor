@@ -24,6 +24,18 @@ pub struct CallControls {
     pub set_speaker: fn(bool),
     /// The other camera (front or back).
     pub flip_camera: fn(),
+    /// Whether the app may use the microphone or the camera. With `true` the user is asked
+    /// first if need be; with `false` it only says how that stands.
+    pub access: fn(Capture, bool) -> zalor_audio::MicAccess,
+    /// The system's page about this app, where permissions are changed.
+    pub app_settings: fn(),
+}
+
+/// What the system asks the user about before it is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Capture {
+    Microphone,
+    Camera,
 }
 
 static PICTURE_IN_PICTURE: AtomicBool = AtomicBool::new(false);

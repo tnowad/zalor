@@ -88,6 +88,16 @@ pub fn command<T: Transport + 'static>(
             local_id,
             reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
         }),
+        // The model asks only where the chat is not encrypted; this does not rest on it.
+        (Some(live), LinkCommand::Load { conv, url })
+            if crate::real::e2ee::is_e2ee_chat(&live, &conv) =>
+        {
+            live.emit(ClientEvent::Link(LinkEvent::Loaded {
+                conv,
+                url,
+                link: None,
+            }));
+        }
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
                 let answer = live
@@ -119,7 +129,7 @@ pub fn command<T: Transport + 'static>(
     }
 }
 
-async fn send<T: Transport + 'static>(
+pub(in crate::real) async fn send<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,

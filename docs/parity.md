@@ -95,6 +95,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — banner: add, accept or cancel the request, block, report, delete — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
+- [x] Outbox for messages written offline — ✅ — kept per account, sent in order, never repeated after a lost answer without asking; the official client keeps failed bubbles only. The match of a lost answer relies on the echo's `cliMsgId` and, for group text, the recent history; unverified live — — `zalor-backend/src/real/outbox`
 - [x] Draft preview ("Draft: ...") in the row — ✅ — the draft text replaces the preview, "Draft" replaces the time — — STR_DRAFT_*
 - [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`conversation/composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
@@ -117,7 +118,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
 - [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md
 - [x] Video messages, in-app playback (H.264 + AAC, controls bar, full screen, seek, volume) — ✅ — `zalor-video` — — `chat.video.msg`; STR_VIDEO_INLINE_FULLSCREEN @2075410
-- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player; autoplay means downloading every visible video unasked and keeping a decoder per visible row, which `zalor-video` (one player, in its own window) is not built for — M — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
+- [x] Inline video autoplay (muted) in the chat and its sound toggle — 🟡 — Settings, General, off by default: visible videos only, already downloaded, or fetched when at most 5 MiB and the download settings allow videos (off by default), at most two decoders, none on a metered network or battery saver on Linux and Android (not detected elsewhere), none under a dialog or during a call; no sound in the log, a click opens the player — — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
 - [x] Voice-to-text on a voice message — ✅ — "Aa" button on the voice card, the text under it; `POST /api/aifeatures/voice2text` and the `voice2text`/`convert_finish` control, unverified live; an end-to-end encrypted recording cannot be converted, and there is no onboarding tip or re-upload of an expired recording — — STR_VOICE_TO_TEXT_* @19776153
@@ -232,7 +233,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Photos/videos, files, links galleries with "View all" and date ranges — ✅ — from loaded messages — — `/api/mediastore/list`
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
-- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
+- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; grouped by month, jump to a day, Auto/3/4 columns, select several to save, forward or delete for me, and the chat's largest files; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
 - [x] Media Box folder of official accounts, pin to top, turn off — 🟡 — Official Account chats fold into one "Media Box" line with mark all read, delete all and pin; Settings > General turns it off; the settings are kept on this device only (the official app's server setting is not read) — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
@@ -279,7 +280,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 8. Search
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
-- [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
+- [x] Search inside a conversation with next/previous and match count — ✅ — covers everything kept on this computer (docs/history.md) — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
 - [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search/search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
@@ -315,6 +316,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Download progress and cancel (media in chat) — ✅ — files, photos, voice and video show real bytes and a percent (a ring over the tile, "Downloading 45% · 1.20 MB / 2.66 MB" on a file card); a downloading file's button cancels it, as does closing or cancelling the video player; "Cancelled" shows until it is started again. No pause: the PC has none for chat files (pause and resume exist only for the zCloud group download) — — STR_DOWNLOADING, STR_MEDIA_DOWNLOADING, STR_CANCELLED, STR_FILE_CANCEL; docs/re/media-viewer-downloads.md
 - [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — rotate left/right, forward, download, the thumbnail strip with hide/show, original size, sender and time, copy photo, view in folder, jump to message; no OCR ("Extract text"): a pure-Rust route needs a bundled text model, not worth it — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*, STR_OCR; docs/re/media-viewer-downloads.md
 - [x] Photo cache, avatar cache, history cache — ✅ — 64 MiB bounded — — docs/re/cache-system.md
+- [x] Message history kept on this computer, with size and age limits — ✅ — docs/history.md — — Zalo PC keeps its message database without a limit
 
 ## 11. To-do, reminders and notes
 

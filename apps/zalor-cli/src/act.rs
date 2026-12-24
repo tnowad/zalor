@@ -16,6 +16,7 @@ use zalo_client::api::unverified::{
     ClientMsgType, GroupReact, GroupUndo, React, ReactTarget, Reaction, SeenV2, SendText,
     UNDO_REFUSED, Undo, UserTyping,
 };
+use zalo_client::api::vanish::GetAutoDeleteConvers;
 use zalo_client::api::{ApiCall, GetGroupRecent, GroupMsg, GroupRecent, GroupTyping, JsonString};
 use zalo_client::api::{SendGroupText, SendResult};
 use zalo_client::compose::{is_self, unwrap_json_string};
@@ -121,11 +122,24 @@ pub async fn send(ctx: &Ctx, args: &SendArgs) -> anyhow::Result<()> {
         bail!("the message is empty");
     }
     let (group, id) = args.to.thread();
+    // A message never goes without the disappearing time its chat may have.
+    let ttl = ctx
+        .client
+        .call_api(&GetAutoDeleteConvers, &ctx.codec)
+        .await
+        .map_err(|e| call_error(GetAutoDeleteConvers::PATH, &e))
+        .context("cannot read the chat's disappearing-message time; nothing was sent")?
+        .convers
+        .iter()
+        .find(|c| c.is_group == group && c.dest_id.as_str() == id)
+        .map_or(0, |c| c.ttl.max(0));
     let (raw, client_id) = if group {
-        let c = SendGroupText::new(id, text);
+        let mut c = SendGroupText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     } else {
-        let c = SendText::new(id, text);
+        let mut c = SendText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     };
     if args.out.json {

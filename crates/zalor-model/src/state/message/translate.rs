@@ -27,7 +27,7 @@ impl State {
         target: Option<TransLang>,
     ) -> Option<Command> {
         self.account()?;
-        if self.e2ee(conv).is_some() {
+        if !self.may_look_up(conv) {
             return None;
         }
         self.translator

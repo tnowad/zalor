@@ -24,8 +24,8 @@ use egui::{
 };
 use zalor_audio::Output;
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
-use zalor_model::{Command, State, VideoLoad, format_duration};
-use zalor_video::VideoPlayer;
+use zalor_model::{Command, ConvId, State, VideoLoad, format_duration};
+use zalor_video::{Opening, VideoPlayer};
 
 use crate::i18n::{t, tf};
 use crate::image_viewer::{BUTTON, button, id};
@@ -50,16 +50,26 @@ zalo_redact::redacted_debug!(
 
 /// How far the arrow keys seek.
 const SKIP_MS: u64 = 5_000;
+mod mini;
+
 /// How much each volume key press changes the volume.
 const VOLUME_STEP: f32 = 0.1;
 const BAR_HEIGHT: f32 = 64.0;
 /// Below this width the seek bar gets a row of its own.
 const TWO_ROWS: f32 = 560.0;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent states of one player"
+)]
 struct Session {
     url: String,
     name: String,
     player: Option<VideoPlayer>,
+    /// The file's header being read, before the player.
+    opening: Option<Opening>,
+    /// A call connected since it was opened: it waits for a press of play.
+    held: bool,
     /// Why the video cannot play (the player would not open it).
     error: Option<String>,
     texture: Option<TextureHandle>,
@@ -67,6 +77,12 @@ struct Session {
     fullscreen: bool,
     volume: f32,
     muted: bool,
+    speed: f32,
+    /// Playing in a corner of the window, over the app, and where it was dragged to.
+    mini: bool,
+    mini_at: Option<Pos2>,
+    /// The conversation it was opened from.
+    conv: Option<ConvId>,
     /// Who sent it (the conversation's name), for the desktop's media controls.
     artist: String,
     /// Touch: what the finger's gesture is doing.
@@ -103,9 +119,15 @@ pub(crate) fn use_output(make: impl Fn() -> Box<dyn Output> + 'static) {
     VIEWER.with(|v| v.borrow_mut().make_output = Rc::new(make));
 }
 
-/// Whether the video overlay is open.
+/// Whether the video overlay is open over the app (not playing in its corner).
 pub(crate) fn is_open() -> bool {
-    VIEWER.with(|v| v.borrow().session.is_some())
+    VIEWER.with(|v| v.borrow().session.as_ref().is_some_and(|s| !s.mini))
+}
+
+/// Whether the video plays in the corner of the window.
+#[cfg(test)]
+pub(crate) fn is_mini() -> bool {
+    VIEWER.with(|v| v.borrow().session.as_ref().is_some_and(|s| s.mini))
 }
 
 /// Runs `f` on the open overlay's player.
@@ -133,12 +155,18 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             url: url.to_owned(),
             name: name.to_owned(),
             player: None,
+            held: false,
+            opening: None,
             error: None,
             texture: None,
             shown_generation: 0,
             fullscreen: false,
             volume: 1.0,
             muted: false,
+            speed: 1.0,
+            mini: false,
+            mini_at: None,
+            conv: state.active().cloned(),
             artist: String::new(),
             touch: Gesture::default(),
         });
@@ -177,13 +205,11 @@ pub fn now_playing() -> Option<NowPlaying> {
 /// Pauses the open video (a call started).
 pub fn pause() {
     VIEWER.with(|v| {
-        if let Some(p) = v
-            .borrow_mut()
-            .session
-            .as_mut()
-            .and_then(|s| s.player.as_mut())
-        {
-            p.pause();
+        if let Some(s) = v.borrow_mut().session.as_mut() {
+            s.held = true;
+            if let Some(p) = &mut s.player {
+                p.pause();
+            }
         }
     });
 }
@@ -252,6 +278,7 @@ struct Keys {
     up: bool,
     down: bool,
     toggle: bool,
+    mini: bool,
     forward: bool,
     back: bool,
 }
@@ -267,6 +294,7 @@ pub(crate) struct Layout {
     pub seek: Rect,
     pub mute: Rect,
     pub volume: Rect,
+    pub speed: Rect,
     pub fullscreen: Rect,
 }
 
@@ -296,17 +324,19 @@ pub(crate) fn layout_for(screen: Rect, size: f32, touch: bool) -> Layout {
     let track = if size > BUTTON { size } else { 24.0 };
     let play = square(bar.min.x + 16.0 + size / 2.0);
     let fullscreen = square(bar.max.x - 16.0 - size / 2.0);
-    let (time, mute, volume, seek_end) = if two_rows {
+    let (time, mute, volume, speed, seek_end) = if two_rows {
         let mute = square(play.max.x + 8.0 + size / 2.0);
         let volume = Rect::from_center_size(pos2(mute.max.x + 8.0 + 40.0, mid), vec2(80.0, track));
         let time = pos2(bar.min.x + 16.0, seek_y);
-        (time, mute, volume, bar.max.x - 16.0)
+        let speed = square(volume.max.x + 8.0 + size / 2.0);
+        (time, mute, volume, speed, bar.max.x - 16.0)
     } else {
         let volume =
             Rect::from_center_size(pos2(fullscreen.min.x - 12.0 - 40.0, mid), vec2(80.0, track));
         let mute = square(volume.min.x - 8.0 - size / 2.0);
+        let speed = square(mute.min.x - 8.0 - size / 2.0);
         let time = pos2(play.max.x + 12.0, mid);
-        (time, mute, volume, mute.min.x - 16.0)
+        (time, mute, volume, speed, speed.min.x - 16.0)
     };
     // The time text is about 90 points wide.
     let seek = Rect::from_min_max(
@@ -334,7 +364,25 @@ pub(crate) fn layout_for(screen: Rect, size: f32, touch: bool) -> Layout {
         seek,
         mute,
         volume,
+        speed,
         fullscreen,
+    }
+}
+
+/// The speeds the speed button goes through.
+const SPEEDS: [f32; 4] = [1.0, 1.5, 2.0, 0.5];
+
+fn next_speed(now: f32) -> f32 {
+    let at = SPEEDS.iter().position(|s| (s - now).abs() < 0.01);
+    SPEEDS[at.map_or(0, |i| (i + 1) % SPEEDS.len())]
+}
+
+/// Puts the video in the corner and gives the window back to the app.
+fn minimise(ctx: &Context, s: &mut Session) {
+    s.mini = true;
+    if s.fullscreen {
+        s.fullscreen = false;
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
     }
 }
 
@@ -452,7 +500,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     let mut action = None;
     let mut closed = false;
 
-    // The download finished: open the player.
+    // The download finished: read the file's header, then open the player.
     if s.player.is_none()
         && s.error.is_none()
         && let Some(VideoLoad::Ready(path)) = state.video(&s.url)
@@ -461,46 +509,55 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint())
         };
-        match VideoPlayer::open(std::path::Path::new(path), make_output(), wake) {
-            Ok(mut p) => {
-                p.play();
-                s.player = Some(p);
+        let opening = s
+            .opening
+            .get_or_insert_with(|| Opening::start(std::path::Path::new(path), wake.clone()));
+        if let Some(clip) = opening.take() {
+            s.opening = None;
+            match clip.and_then(|c| VideoPlayer::from_clip(c, make_output(), wake)) {
+                Ok(mut p) => {
+                    p.set_speed(s.speed);
+                    if !s.held {
+                        p.play();
+                    }
+                    s.player = Some(p);
+                }
+                Err(e) => s.error = Some(e.to_string()),
             }
-            Err(e) => s.error = Some(e.to_string()),
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
     if let Some(p) = &mut s.player {
         p.poll();
     }
 
+    // A chat that was hidden meanwhile must not go on showing in the corner.
+    if s.mini
+        && s.conv
+            .as_ref()
+            .is_some_and(|c| state.is_hidden(c) && state.active() != Some(c))
+    {
+        return finish(ctx, state, s).map(|c| VideoAction::Command(Box::new(c)));
+    }
+    if s.mini {
+        upload(ctx, &mut s);
+        closed = mini::show(ctx, &mut s);
+        if closed {
+            if let Some(cancel) = finish(ctx, state, s) {
+                action = Some(VideoAction::Command(Box::new(cancel)));
+            }
+        } else {
+            VIEWER.with(|v| v.borrow_mut().session = Some(s));
+        }
+        return action;
+    }
+
     let screen = ctx.content_rect();
     let touch = input_mode::is_touch(ctx);
     let size = input_mode::target(ctx, BUTTON);
     let lay = layout_for(screen, size, touch);
-    // Upload the newest picture.
-    if let Some(p) = &s.player
-        && p.generation() != s.shown_generation
-        && let Some(frame) = p.frame()
-    {
-        s.shown_generation = frame.generation;
-        let image = ColorImage::from_rgba_unmultiplied(
-            [frame.width as usize, frame.height as usize],
-            &frame.rgba,
-        );
-        match &mut s.texture {
-            Some(h) if h.size() == image.size => h.set(image, TextureOptions::LINEAR),
-            _ => {
-                let loaded =
-                    crate::texture::load(ctx, "video-frame", image, TextureOptions::LINEAR);
-                s.texture = loaded;
-            }
-        }
-    }
-    if let Some(p) = &s.player
-        && p.is_playing()
-    {
-        ctx.request_repaint_after(Duration::from_millis(33));
-    }
+    upload(ctx, &mut s);
 
     egui::Area::new(id().with("video-area"))
         .order(Order::Foreground)
@@ -525,6 +582,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 up: i.key_pressed(Key::ArrowUp),
                 down: i.key_pressed(Key::ArrowDown),
                 toggle: i.key_pressed(Key::Space) || i.key_pressed(Key::K),
+                mini: i.key_pressed(Key::P),
                 forward: i.key_pressed(Key::ArrowRight),
                 back: i.key_pressed(Key::ArrowLeft),
             });
@@ -542,6 +600,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             }
             if keys.mute {
                 s.muted = !s.muted;
+            }
+            if keys.mini && s.player.is_some() {
+                minimise(ctx, &mut s);
             }
             if keys.up {
                 s.volume = (s.volume + VOLUME_STEP).min(1.0);
@@ -687,7 +748,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         overlay::SHADE,
                     );
                 }
-                let buttons = 2.0 * (size + 8.0) + 16.0;
+                let buttons = 3.0 * (size + 8.0) + 16.0;
                 ui.painter()
                     .with_clip_rect(Rect::from_min_max(
                         screen.min,
@@ -709,6 +770,11 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 };
                 if next_button(icons::X, t("viewer.close"), "video-close") {
                     closed = true;
+                }
+                if s.player.is_some()
+                    && next_button(icons::CARET_DOWN, t("video.mini"), "video-mini")
+                {
+                    minimise(ctx, &mut s);
                 }
                 // Block sharing: no hand-over to another program, which could save it.
                 if !state.active().is_some_and(|c| state.sharing_blocked(c))
@@ -785,6 +851,11 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     },
                     overlay::FG,
                 );
+                let label = format!("{}×", p.speed());
+                if button(ui, lay.speed, &label, t("video.speed"), "video-speed") {
+                    s.speed = next_speed(p.speed());
+                    p.set_speed(s.speed);
+                }
                 // Volume.
                 let (icon, hint) = if s.muted || s.volume <= 0.0 {
                     (icons::SPEAKER_X, t("video.unmute"))
@@ -858,6 +929,33 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     action
 }
 
+/// Uploads the newest picture, and asks for the next frame while the video plays.
+fn upload(ctx: &Context, s: &mut Session) {
+    if let Some(p) = &s.player
+        && p.generation() != s.shown_generation
+        && let Some(frame) = p.frame()
+    {
+        s.shown_generation = frame.generation;
+        let image = ColorImage::from_rgba_unmultiplied(
+            [frame.width as usize, frame.height as usize],
+            &frame.rgba,
+        );
+        match &mut s.texture {
+            Some(h) if h.size() == image.size => h.set(image, TextureOptions::LINEAR),
+            _ => {
+                let loaded =
+                    crate::texture::load(ctx, "video-frame", image, TextureOptions::LINEAR);
+                s.texture = loaded;
+            }
+        }
+    }
+    if let Some(p) = &s.player
+        && p.is_playing()
+    {
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+}
+
 /// A text button on the dark backdrop. `true` when clicked.
 fn text_button(ui: &egui::Ui, rect: Rect, label: &str, salt: &str) -> bool {
     let response = ui
@@ -894,7 +992,8 @@ mod tests {
             // Left to right: play, time, seek, mute, volume, full screen; none overlap.
             assert!(l.play.max.x < l.time.x);
             assert!(l.time.x + 90.0 <= l.seek.min.x);
-            assert!(l.seek.max.x < l.mute.min.x);
+            assert!(l.seek.max.x < l.speed.min.x);
+            assert!(l.speed.max.x < l.mute.min.x);
             assert!(l.mute.max.x <= l.volume.min.x);
             assert!(l.volume.max.x < l.fullscreen.min.x);
             assert!(l.seek.width() > 100.0, "{}", l.seek.width());

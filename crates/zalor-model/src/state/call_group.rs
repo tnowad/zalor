@@ -18,6 +18,13 @@ impl State {
         self.ongoing_calls.iter().find(|o| &o.conv == conv)
     }
 
+    /// Whether the running call may not use the microphone: the others hear nothing.
+    pub fn microphone_off(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|c| c.call_id.is_some() && c.call_id == self.microphone_off)
+    }
+
     /// The call device problem to show, until [`Self::dismiss_call_problem`].
     pub fn call_problem(&self) -> Option<CallProblem> {
         self.call_problem
@@ -459,6 +466,15 @@ impl State {
                 if refused {
                     self.call = None;
                 }
+                if problem == CallProblem::MicrophoneDenied {
+                    self.microphone_off = self.call.as_ref().and_then(|c| c.call_id);
+                }
+            }
+            CallUpdate::MicrophoneAllowed => {
+                self.microphone_off = None;
+                if self.call_problem == Some(CallProblem::MicrophoneDenied) {
+                    self.call_problem = None;
+                }
             }
         }
     }
@@ -747,6 +763,44 @@ mod tests {
             members: Vec::new(),
         }));
         assert_eq!(s.call().unwrap().call_id, Some(5));
+    }
+
+    #[test]
+    fn a_refused_microphone_shows_for_its_call_until_allowed() {
+        let call = |id| {
+            let mut call = group_call(
+                Some(id),
+                ConvId::new("g:7"),
+                "Team".into(),
+                true,
+                false,
+                CallPhase::Connected,
+                GroupCall::default(),
+            );
+            call.group = None;
+            call
+        };
+        let mut s = signed_in();
+        assert!(!s.microphone_off());
+        let refused = || {
+            ClientEvent::CallUpdate(CallUpdate::Problem {
+                problem: CallProblem::MicrophoneDenied,
+                refused: false,
+            })
+        };
+        // Nothing is said without a call.
+        s.apply(refused());
+        assert!(!s.microphone_off());
+        s.call = Some(call(1));
+        s.apply(refused());
+        assert!(s.microphone_off());
+        s.dismiss_call_problem();
+        assert!(s.microphone_off(), "closing the dialog changes nothing");
+        s.apply(ClientEvent::CallUpdate(CallUpdate::MicrophoneAllowed));
+        assert!(!s.microphone_off());
+        s.apply(refused());
+        s.call = Some(call(2));
+        assert!(!s.microphone_off(), "the next call starts clean");
     }
 }
 

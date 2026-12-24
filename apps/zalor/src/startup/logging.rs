@@ -13,9 +13,12 @@
 
 use std::io::Write;
 
+use zalor_ui::diagnostics::ring::RingLogger;
+
 /// Starts logging. Call first thing in `main`.
 pub fn init() {
     zalo_redact::install_panic_hook();
+    zalor_ui::diagnostics::crash::install_hook();
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     if stderr_is_journal() {
@@ -30,7 +33,9 @@ pub fn init() {
         });
     }
     quiet_libraries(&mut builder);
-    builder.init();
+    let logger = builder.build();
+    let max = logger.filter();
+    RingLogger::init(Box::new(logger), max);
 }
 
 /// Caps the libraries that log payloads ([`zalo_redact::QUIET_TARGETS`]), unless `RUST_LOG`

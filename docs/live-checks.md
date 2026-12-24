@@ -4,6 +4,11 @@ Nothing on this page has been tried against Zalo's servers. The tests run on a m
 so only you can do these. Use an account you can afford to have trouble with, and send harmless
 text.
 
+The same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
+checks". Each step is marked Pass, Fail or Skip with a note, and the results go into the
+diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
+(`crates/zalor-ui/src/diagnostics/live.rs`).
+
 ## Before you start
 
 Encrypted chats work only on a device that has registered its own keys. That changes the
@@ -135,6 +140,16 @@ On a real phone, with a build that already holds a signed-in account from before
 - [ ] Change the phone's font size, dark mode and language while zalor is open: it follows
       (dark mode and language only while zalor's setting is "System"), and a running call is
       not cut.
+
+## Separate windows, calls and Media Box
+
+- [ ] Desktop: right-click a chat, "Open in a new window", and have a message sent to it. It
+      arrives there and is marked read (on the phone too) only while that window has the focus.
+      Locking zalor closes the window.
+- [ ] During a call, press "Small window" (on Android, leave the app) and go to another
+      program. The call stays in a small window, and mute, camera and hang up work there.
+- [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
+      Settings, General, and on again: the chats go back into the list and are folded again.
 
 ## Nothing is lost when zalor dies
 

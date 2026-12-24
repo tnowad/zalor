@@ -1,0 +1,501 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Instant;
+
+use zalor_ui::auto_backup::{AutoBackup as _, Every};
+
+use zalo_client::session::SecretBackend;
+use zalo_client::testing::MemorySecrets;
+
+use super::files::{finished, name_prefix};
+use super::*;
+
+#[derive(Default)]
+struct TestHost {
+    fs: FsHost,
+    metered: AtomicBool,
+    failures: AtomicUsize,
+    corrupt: AtomicBool,
+    secrets: MemorySecrets,
+    /// The system has no secret store.
+    no_secrets: AtomicBool,
+    /// The folder cannot rename.
+    no_rename: AtomicBool,
+    /// Run when the job asks for the secret store.
+    on_secrets: Mutex<Option<Box<dyn FnMut() + Send>>>,
+}
+
+impl Host for Arc<TestHost> {
+    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
+        self.fs.list(folder)
+    }
+    fn read(&self, folder: &str, name: &str) -> io::Result<Vec<u8>> {
+        let mut bytes = self.fs.read(folder, name)?;
+        if self.corrupt.load(Ordering::SeqCst)
+            && let Some(last) = bytes.last_mut()
+        {
+            *last ^= 1;
+        }
+        Ok(bytes)
+    }
+    fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.fs.write(folder, name, bytes)
+    }
+    fn remove(&self, folder: &str, name: &str) -> io::Result<()> {
+        self.fs.remove(folder, name)
+    }
+    fn rename(&self, folder: &str, from: &str, to: &str) -> io::Result<()> {
+        if self.no_rename.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        self.fs.rename(folder, from, to)
+    }
+    fn secrets(&self) -> Option<Arc<dyn SecretBackend>> {
+        if let Some(run) = self.on_secrets.lock().unwrap().as_mut() {
+            run();
+        }
+        (!self.no_secrets.load(Ordering::SeqCst)).then(|| Arc::new(self.secrets.clone()) as _)
+    }
+    fn unmetered_wifi(&self) -> Option<bool> {
+        Some(!self.metered.load(Ordering::SeqCst))
+    }
+    fn failed(&self) {
+        self.failures.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct Rig {
+    root: PathBuf,
+    folder: PathBuf,
+    host: Arc<TestHost>,
+    account: Arc<Mutex<Option<String>>>,
+    backups: AutoBackup,
+    /// What restores gave the app.
+    restored: Arc<Mutex<Drafts>>,
+}
+
+/// The drafts file of one chat.
+fn drafts_file() -> Vec<u8> {
+    let draft = StoredDraft {
+        text: zalor_model::RichText::plain("my draft"),
+        quote: None,
+        time: zalor_model::Timestamp(7),
+        images: Vec::new(),
+    };
+    serde_json::to_vec(&Drafts::from([("u:1".to_owned(), draft)])).unwrap()
+}
+
+impl Rig {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("zalor-auto-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let data = root.join("data");
+        let folder = root.join("out");
+        fs::create_dir_all(data.join("drafts")).unwrap();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(data.join("drafts/42.json"), drafts_file()).unwrap();
+        let host = Arc::new(TestHost::default());
+        let account = Arc::new(Mutex::new(Some("42".to_owned())));
+        let signed_in = Arc::clone(&account);
+        let restored = Arc::new(Mutex::new(Drafts::new()));
+        let given = Arc::clone(&restored);
+        let app = App {
+            account: Box::new(move || signed_in.lock().unwrap().clone()),
+            restore: Box::new(move |_, _, drafts| given.lock().unwrap().extend(drafts)),
+            wake: Box::new(|| {}),
+        };
+        let dirs = Dirs {
+            data: Some(data),
+            config: None,
+        };
+        let backups = AutoBackup::new(dirs, Arc::new(Arc::clone(&host)), app);
+        backups.follow_account();
+        Self {
+            root,
+            folder,
+            host,
+            account,
+            backups,
+            restored,
+        }
+    }
+
+    /// Waits for the job and the saves that run on their own threads.
+    fn settle(&self, ready: impl Fn(&View) -> bool) -> View {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let view = self.backups.view().unwrap();
+            if !view.busy && ready(&view) {
+                return view;
+            }
+            assert!(Instant::now() < end, "the job did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn set_up(&self, keep: u8) {
+        self.backups.request(Request::Folder {
+            path: self.folder.to_str().unwrap().to_owned(),
+            name: "out".into(),
+        });
+        self.backups
+            .request(Request::Passphrase(Password("correct horse".into())));
+        self.settle(|v| v.has_passphrase);
+        self.backups.request(Request::Schedule(Schedule {
+            enabled: true,
+            keep,
+            ..Schedule::default()
+        }));
+    }
+
+    fn files(&self) -> Vec<String> {
+        let mut names = self.host.fs.list(self.folder.to_str().unwrap()).unwrap();
+        names.sort();
+        names
+    }
+
+    fn run(&self, request: Request) -> Outcome {
+        let before = self.backups.view().unwrap().last;
+        // Two jobs in one millisecond would have the same name.
+        std::thread::sleep(Duration::from_millis(2));
+        self.backups.request(request);
+        self.settle(|v| v.last != before).last.unwrap().0
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn setup(enabled: bool, saved_ms: Option<i64>) -> Setup {
+    Setup {
+        schedule: Schedule {
+            enabled,
+            every: Every::Week,
+            ..Schedule::default()
+        },
+        folder: Some("f".into()),
+        salt: STANDARD.encode([1; 16]),
+        kept: true,
+        saved_ms,
+        ..Setup::default()
+    }
+}
+
+#[test]
+fn a_backup_is_due_by_its_interval_and_retried_after_a_failure() {
+    let week = Every::Week.millis();
+    let now = 100 * week;
+    assert!(!setup(false, None).due(now));
+    assert!(setup(true, None).due(now));
+    assert!(!setup(true, Some(now - week + 1)).due(now));
+    assert!(setup(true, Some(now - week)).due(now));
+    // A clock set back.
+    assert!(setup(true, Some(now + 1)).due(now));
+    let mut failed = setup(true, None);
+    failed.last = Some((Outcome::Folder, now - 1));
+    assert!(!failed.due(now));
+    failed.last = Some((Outcome::Folder, now - RETRY_MS));
+    assert!(failed.due(now));
+    let mut never_set = setup(true, None);
+    never_set.salt.clear();
+    assert!(!never_set.due(now));
+}
+
+#[test]
+fn only_this_accounts_whole_backups_are_counted() {
+    let mine = name_prefix("42");
+    let theirs = name_prefix("43");
+    assert_ne!(mine, theirs);
+    assert!(!mine.contains("42-"));
+    let names = vec![
+        format!("{mine}20250101-000000000.zalorbak"),
+        format!("{theirs}20260101-000000000.zalorbak"),
+        "zalor-20260101.zalorbak".into(),
+        format!("{mine}20260101-000000000.zalorbak"),
+        format!("{mine}notes.txt"),
+        // Copies a sync tool or the user made.
+        format!("{mine}20260101-000000000 (1).zalorbak"),
+        format!("{mine}keep-this.zalorbak"),
+        // Interrupted, and one marked as finished where the folder cannot rename.
+        format!("{mine}20270101-000000000.zalorbak.part"),
+        format!("{mine}20240101-000000000.zalorbak.part"),
+        format!("{mine}20240101-000000000.zalorbak.part.ok"),
+    ];
+    let found: Vec<String> = finished(&names, "42").into_iter().map(|f| f.file).collect();
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains("2026") && found[2].ends_with(".zalorbak.part"));
+}
+
+#[test]
+fn backups_are_checked_pruned_tested_and_sealed() {
+    let rig = Rig::new("round");
+    fs::write(rig.folder.join("holiday.jpg"), b"mine").unwrap();
+    rig.set_up(3);
+    for _ in 0..5 {
+        assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    }
+    let files = rig.files();
+    assert_eq!(
+        files.len(),
+        4,
+        "three backups and the user's file: {files:?}"
+    );
+    assert!(files.contains(&"holiday.jpg".to_owned()));
+    let newest = fs::read(rig.folder.join(&files[2])).unwrap();
+    assert!(archive::is_sealed(&newest));
+    assert!(!newest.windows(8).any(|w| w == b"my draft"));
+    let wrong = Request::Test(Password("wrong horse".into()));
+    assert_eq!(rig.run(wrong), Outcome::WrongPassphrase);
+    let right = || Password("correct horse".into());
+    assert_eq!(rig.run(Request::Test(right())), Outcome::Tested);
+    let drafts = rig.root.join("data/drafts/42.json");
+    fs::write(&drafts, b"newer").unwrap();
+    assert_eq!(rig.run(Request::Restore(right())), Outcome::Restored);
+    // Given to the running app, which keeps what it has; the file is its own to write.
+    assert_eq!(fs::read(&drafts).unwrap(), b"newer");
+    assert_eq!(
+        rig.restored.lock().unwrap()["u:1"].text.text,
+        "my draft".to_owned()
+    );
+    // The passphrase is not kept.
+    let kept = fs::read_to_string(rig.root.join("data/auto-backup/42.json")).unwrap();
+    assert!(!kept.contains("correct horse"));
+}
+
+#[test]
+fn a_backup_that_does_not_read_back_is_removed() {
+    let rig = Rig::new("corrupt");
+    rig.set_up(3);
+    rig.host.corrupt.store(true, Ordering::SeqCst);
+    assert_eq!(rig.run(Request::Now), Outcome::Verify);
+    assert!(rig.files().is_empty());
+}
+
+#[test]
+fn a_due_backup_waits_for_its_conditions_and_reports_a_failure_once() {
+    let rig = Rig::new("conditions");
+    rig.set_up(3);
+    rig.host.metered.store(true, Ordering::SeqCst);
+    let now = chrono::Utc::now().timestamp_millis();
+    rig.backups.check(now);
+    assert_eq!(rig.backups.view().unwrap().waiting, Some(Waiting::Wifi));
+    assert!(rig.files().is_empty());
+    rig.host.metered.store(false, Ordering::SeqCst);
+    fs::remove_dir_all(&rig.folder).unwrap();
+    rig.backups.check(now);
+    rig.settle(|v| v.last.is_some());
+    rig.backups.check(now + 2 * RETRY_MS);
+    rig.settle(|_| true);
+    assert_eq!(rig.host.failures.load(Ordering::SeqCst), 1);
+    assert!(!rig.folder.exists());
+}
+
+#[test]
+fn nothing_is_shown_or_written_after_a_sign_out() {
+    let rig = Rig::new("signout");
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let setup = rig.root.join("data/auto-backup/42.json");
+    fs::remove_file(&setup).unwrap();
+    *rig.account.lock().unwrap() = None;
+    // Before the thread has seen it.
+    rig.backups.request(Request::Schedule(Schedule::default()));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!setup.exists());
+    rig.backups.follow_account();
+    assert!(rig.backups.view().is_none());
+}
+
+#[test]
+fn the_new_backup_stays_when_older_names_sort_after_it() {
+    let rig = Rig::new("clock");
+    rig.set_up(3);
+    let future: Vec<String> = (1..=3)
+        .map(|day| format!("{}2999010{day}-000000000.zalorbak", name_prefix("42")))
+        .collect();
+    for name in &future {
+        fs::write(rig.folder.join(name), b"from a clock that was wrong").unwrap();
+    }
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let files = rig.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(files.iter().any(|f| !future.contains(f)), "{files:?}");
+}
+
+const PASSPHRASE: &str = "correct horse";
+
+fn setup_file(rig: &Rig) -> String {
+    fs::read_to_string(rig.root.join("data/auto-backup/42.json")).unwrap()
+}
+
+fn test_request() -> Request {
+    Request::Test(Password(PASSPHRASE.into()))
+}
+
+#[test]
+fn the_key_is_in_the_secret_store_and_not_in_the_file() {
+    let rig = Rig::new("sealed-key");
+    rig.set_up(3);
+    assert!(!rig.host.secrets.is_empty());
+    let file = setup_file(&rig);
+    assert!(
+        !file.contains("\"key\"") && file.contains("\"kept\":true"),
+        "{file}"
+    );
+    assert!(rig.backups.view().unwrap().kept);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+}
+
+#[test]
+fn an_earlier_builds_plain_key_is_moved_out_of_every_setup() {
+    for no_secrets in [false, true] {
+        let rig = Rig::new(if no_secrets {
+            "upgrade-none"
+        } else {
+            "upgrade"
+        });
+        rig.host.no_secrets.store(no_secrets, Ordering::SeqCst);
+        let dir = rig.root.join("data/auto-backup");
+        fs::create_dir_all(&dir).unwrap();
+        let key = STANDARD.encode([9; 32]);
+        let old = format!(
+            "{{\"salt\":\"{}\",\"key\":\"{key}\",\"folder\":\"f\"}}",
+            STANDARD.encode([1; 16])
+        );
+        // Another account's too, and what an interrupted save left.
+        fs::write(dir.join("77.json"), &old).unwrap();
+        fs::write(dir.join("77.tmp"), &old).unwrap();
+        rig.backups.upgrade();
+        let now = fs::read_to_string(dir.join("77.json")).unwrap();
+        assert!(!now.contains(&key) && !dir.join("77.tmp").exists(), "{now}");
+        assert_eq!(rig.host.secrets.is_empty(), no_secrets);
+    }
+}
+
+#[test]
+fn without_a_secret_store_the_passphrase_is_asked_again_after_a_restart() {
+    let rig = Rig::new("no-store");
+    rig.host.no_secrets.store(true, Ordering::SeqCst);
+    rig.set_up(3);
+    assert!(!rig.backups.view().unwrap().kept);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    assert!(!setup_file(&rig).contains("\"kept\":true"));
+    // A new run of the app: the key that was in memory is gone.
+    *rig.account.lock().unwrap() = None;
+    rig.backups.follow_account();
+    *rig.account.lock().unwrap() = Some("42".into());
+    rig.backups.follow_account();
+    let view = rig.backups.view().unwrap();
+    assert!(!view.has_passphrase);
+    let now = chrono::Utc::now().timestamp_millis() + 2 * Every::Month.millis();
+    rig.backups.check(now);
+    rig.backups.check(now + 2 * RETRY_MS);
+    let view = rig.settle(|_| true);
+    assert_eq!(view.last.unwrap().0, Outcome::NeedPassphrase);
+    assert_eq!(rig.host.failures.load(Ordering::SeqCst), 1, "told once");
+}
+
+#[test]
+fn a_stored_key_that_is_gone_asks_for_the_passphrase() {
+    let rig = Rig::new("lost-key");
+    rig.set_up(3);
+    key::forget(&rig.host.secrets, "42").unwrap();
+    assert_eq!(rig.run(Request::Now), Outcome::NeedPassphrase);
+    assert!(!rig.backups.view().unwrap().has_passphrase);
+    assert!(rig.files().is_empty());
+}
+
+#[test]
+fn an_interrupted_backup_does_not_count() {
+    let rig = Rig::new("interrupted");
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let whole = rig.files();
+    let partial = format!("{}29990101-000000000.zalorbak.part", name_prefix("42"));
+    let stale = format!("{}20000101-000000000.zalorbak.part", name_prefix("42"));
+    for name in [&partial, &stale] {
+        fs::write(rig.folder.join(name), b"half").unwrap();
+    }
+    assert_eq!(rig.run(test_request()), Outcome::Tested);
+    assert_eq!(rig.backups.view().unwrap().used.unwrap().skipped, 0);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let files = rig.files();
+    assert!(
+        files.contains(&whole[0]) && !files.contains(&stale),
+        "{files:?}"
+    );
+    assert!(files.contains(&partial), "a young one may still be writing");
+}
+
+#[test]
+fn a_folder_that_cannot_rename_gets_a_marker() {
+    let rig = Rig::new("marker");
+    rig.host.no_rename.store(true, Ordering::SeqCst);
+    rig.set_up(3);
+    for _ in 0..5 {
+        assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    }
+    let files = rig.files();
+    assert_eq!(files.len(), 6, "three backups and their markers: {files:?}");
+    assert_eq!(rig.run(test_request()), Outcome::Tested);
+}
+
+#[test]
+fn test_and_restore_fall_back_to_the_next_older_good_backup() {
+    let rig = Rig::new("fallback");
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let good = rig.files()[0].clone();
+    let good_at = finished(&[good], "42")[0].at;
+    fs::write(
+        rig.folder
+            .join(format!("{}29990101-000000000.zalorbak", name_prefix("42"))),
+        b"cut off",
+    )
+    .unwrap();
+    for request in [
+        test_request(),
+        Request::Restore(Password(PASSPHRASE.into())),
+    ] {
+        assert!(!rig.run(request).failed());
+        let used = rig.backups.view().unwrap().used.unwrap();
+        assert_eq!((used.at, used.skipped), (good_at, 1));
+    }
+    let wrong = Request::Test(Password("wrong horse".into()));
+    assert!(rig.run(wrong).failed());
+    assert_eq!(rig.backups.view().unwrap().used, None);
+}
+
+/// The account changes while the job that sets the passphrase runs: nothing of the one that
+/// left is written or stored, and the new one's setup is untouched.
+#[test]
+fn a_passphrase_set_during_an_account_change_leaves_nothing() {
+    let rig = Rig::new("switch");
+    rig.backups.request(Request::Folder {
+        path: rig.folder.to_str().unwrap().to_owned(),
+        name: "out".into(),
+    });
+    rig.settle(|v| v.folder.is_some());
+    // The folder is written on a thread of its own.
+    let end = Instant::now() + Duration::from_secs(60);
+    while !rig.root.join("data/auto-backup/42.json").exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = setup_file(&rig);
+    let account = Arc::clone(&rig.account);
+    *rig.host.on_secrets.lock().unwrap() = Some(Box::new(move || {
+        *account.lock().unwrap() = Some("43".into());
+    }));
+    rig.backups
+        .request(Request::Passphrase(Password(PASSPHRASE.into())));
+    rig.settle(|_| true);
+    rig.backups.follow_account();
+    assert_eq!(setup_file(&rig), before);
+    assert!(rig.host.secrets.is_empty());
+    let view = rig.backups.view().unwrap();
+    assert!(!view.has_passphrase && view.folder.is_none());
+    assert!(!rig.root.join("data/auto-backup/43.json").exists());
+}

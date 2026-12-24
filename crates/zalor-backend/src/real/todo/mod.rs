@@ -487,7 +487,11 @@ async fn send_text<T: Transport + 'static>(
     client_id: i64,
     text: &str,
 ) -> Result<MsgId, String> {
-    if let Some(why) = super::e2ee::trust::held(live, &map::conv_id(kind, id)) {
+    let conv = map::conv_id(kind, id);
+    if !super::vanish::ensure(live, &conv).await {
+        return Err(zalor_ui::i18n::t("err.ttl_unknown").to_owned());
+    }
+    if let Some(why) = super::e2ee::trust::held(live, &conv) {
         return Err(why.to_owned());
     }
     let sent = if kind == ThreadKind::User && super::e2ee::attach::is_peer(live, id) {
@@ -497,12 +501,14 @@ async fn send_text<T: Transport + 'static>(
     } else if kind == ThreadKind::Group {
         let call = SendGroupText {
             client_id,
+            ttl: live.ttl_of(kind, id),
             ..SendGroupText::new(id, text)
         };
         live.api.call_api(&call, &live.codec).await
     } else {
         let call = SendText {
             client_id,
+            ttl: live.ttl_of(kind, id),
             ..SendText::new(id, text)
         };
         live.api.call_api(&call, &live.codec).await

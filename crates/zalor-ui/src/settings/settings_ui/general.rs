@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
 fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
@@ -81,6 +82,41 @@ fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
     }
 }
 
+/// Autostart and what closing the window does.
+fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.startup"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.autostart,
+            t("settings.autostart"),
+            Some(t("settings.autostart_hint")),
+            true,
+        );
+        let autostart = prefs.autostart;
+        switch::setting(
+            ui,
+            &mut prefs.start_minimized,
+            t("settings.start_minimized"),
+            None,
+            autostart,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.close_to_tray,
+            t("settings.close_to_tray"),
+            Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.status_on_taskbar,
+            t("settings.status_on_taskbar"),
+            None,
+            true,
+        );
+    });
+}
+
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -119,37 +155,10 @@ pub(crate) fn general(
         );
     });
     sticker_card(ui, prefs);
-    card(ui, t("settings.startup"), |ui| {
-        switch::setting(
-            ui,
-            &mut prefs.autostart,
-            t("settings.autostart"),
-            Some(t("settings.autostart_hint")),
-            true,
-        );
-        let autostart = prefs.autostart;
-        switch::setting(
-            ui,
-            &mut prefs.start_minimized,
-            t("settings.start_minimized"),
-            None,
-            autostart,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.close_to_tray,
-            t("settings.close_to_tray"),
-            Some(t("settings.close_to_tray_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.status_on_taskbar,
-            t("settings.status_on_taskbar"),
-            None,
-            true,
-        );
-    });
+    // Autostart and the tray are a desktop's.
+    if !cfg!(any(target_os = "android", target_arch = "wasm32")) {
+        startup_card(ui, prefs);
+    }
     card(ui, t("settings.security"), |ui| {
         // A phone always seals the login: there is no keyring to choose or to name.
         let phone = cfg!(target_os = "android");
@@ -258,6 +267,14 @@ fn messages_card(
             None,
             true,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch::setting(
+            ui,
+            &mut prefs.chat.autoplay_videos,
+            t("settings.autoplay_videos"),
+            Some(t("settings.autoplay_videos_hint")),
+            true,
+        );
         switch::setting(
             ui,
             &mut prefs.chat.undo_delete,
@@ -345,6 +362,41 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
             &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
         ),
     );
+    if on {
+        phone_lock_rows(ui, account.user_id.as_str());
+    }
+}
+
+/// What a phone adds to the app lock: the finger or face, and the screen kept private.
+fn phone_lock_rows(ui: &mut Ui, user: &str) {
+    let Some(device) = crate::platform::device::device() else {
+        return;
+    };
+    let state = device.biometric(user);
+    if state != Biometric::Unavailable {
+        let mut unlock = state == Biometric::On;
+        let hint = if state == Biometric::Changed {
+            "applock.biometric_changed"
+        } else {
+            "applock.biometric_hint"
+        };
+        switch::setting(ui, &mut unlock, t("applock.biometric"), Some(t(hint)), true);
+        if unlock != (state == Biometric::On) {
+            device.set_biometric(user, unlock);
+        }
+    }
+    let mut hidden = device.hides_screen();
+    let was = hidden;
+    switch::setting(
+        ui,
+        &mut hidden,
+        t("applock.hide_screen"),
+        Some(t("applock.hide_screen_hint")),
+        true,
+    );
+    if hidden != was {
+        device.set_hides_screen(hidden);
+    }
 }
 
 // ---- notifications ---------------------------------------------------------------------------

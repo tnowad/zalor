@@ -261,6 +261,24 @@ impl Backend for FakeBackend {
                         shared.emit(event);
                     });
                 }
+                // The fake account keeps no history on disk.
+                Command::LoadHistoryUntil { conv, target, .. } => {
+                    shared.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+                Command::SearchHistory {
+                    conv,
+                    query,
+                    filter,
+                } => shared.emit(ClientEvent::HistorySearched {
+                    conv,
+                    query,
+                    filter,
+                    hits: Vec::new(),
+                }),
                 Command::SendText {
                     conv,
                     local_id,
@@ -537,6 +555,8 @@ impl Backend for FakeBackend {
                 }),
                 Command::Invite(c) => crate::group_admin::invite(&shared, c),
                 Command::Shutdown => break,
+                // The demo sends at once: nothing is ever queued.
+                Command::Outbox(_) => {}
             }
         }
         #[cfg(feature = "calls")]
@@ -624,6 +644,11 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         phone: None,
         avatar_url: None,
     }));
+    // No demo chat is encrypted until one says so.
+    shared.emit(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     // The demo account has important and urgent marks turned on.
     shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
         enabled: true,

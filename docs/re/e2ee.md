@@ -641,12 +641,15 @@ has arrived.
   and as plain otherwise. A 582 takes it out again.
 - A group left (or removed from) is forgotten; added again, it counts as encrypted only once
   the list, a 561 or a 552 says so.
-- Creating a task, reminders, polls, notes, pins, reports and the link preview lookup send
+- Creating a task, reminders, polls, notes, pins and reports send
   their text in the clear from encrypted chats, as PC does (its task creation posts the
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
   says so where it copies an encrypted message, and in the poll and note forms of an encrypted
   chat. A message added to a collection stays on this computer and keeps the mark of an
-  encrypted chat. Translation is not offered in encrypted chats
+  encrypted chat. Nothing typed leaves an encrypted chat before it is sent, nor while it is not
+  known whether the chat is encrypted: unlike PC, no link preview is looked up, sticker
+  suggestions come only from what is already on the computer, and the sticker and GIF
+  searches the user starts say that they go to Zalo. Translation is not offered in encrypted chats
   (PC hides it), nor voice-to-text for encrypted audio.
 - Forwarding a decrypted text, link, GIF, contact card or place to a chat that is not
   encrypted sends it in the clear, and so do "Save to My Documents" and the title of a pin.

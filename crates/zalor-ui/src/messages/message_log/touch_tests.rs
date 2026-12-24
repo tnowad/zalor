@@ -89,6 +89,10 @@ fn state_from(sender: &str, bodies: Vec<MessageBody>) -> State {
         phone: None,
         avatar_url: None,
     }));
+    state.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     let conv = ConvId::new("a");
     state.apply(ClientEvent::ConversationsLoaded(vec![
         zalor_model::Conversation::new(

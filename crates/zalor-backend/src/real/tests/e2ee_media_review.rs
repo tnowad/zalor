@@ -6,9 +6,10 @@ use zalo_e2ee::media;
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity};
 use zalor_model::{AttachCommand, LocalId, MediaSource, MessageBody, OutgoingItem};
 
-use super::e2ee::{PEER, answer, devices, ready, session_push};
+use super::e2ee::{PEER, answer, devices, ready, ready_over, session_push};
 use super::e2ee_media::{Others, group_of_three, in_clear, serve_until, uploaded, uploads};
 use super::*;
+use crate::real::stores::outbox_store::{self as store, Item, Payload, Saved};
 
 /// A 1-1 chat with the phone of `u3`, encrypted.
 fn chat() -> (Harness, ServerConn, Others) {
@@ -414,10 +415,20 @@ fn encrypted_sends_carry_the_disappearing_time() {
 }
 
 /// A forwarded video's caption that is refused after the video arrived: the forward counts as
-/// sent, and the retry sends the caption alone.
+/// sent, and the retry sends the caption alone, encrypted, also after a restart.
 #[test]
 fn a_refused_caption_is_retried_without_its_media() {
-    let (mut h, mut conn, mut others) = chat();
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = ready(&mine, &phone);
+    uploads(&h);
+    let mut others = Others {
+        stores: vec![(PEER, phone)],
+        named: 0,
+        frames: Vec::new(),
+    };
     let clip =
         zalor_video::testing::TempClip::new(&zalor_video::testing::sample_clip(10, 10, 5, false));
     h.http.serve_bytes(
@@ -463,19 +474,84 @@ fn a_refused_caption_is_retried_without_its_media() {
                     if sent == &[u3()] && failed.is_empty())
             })
     });
-    let retry = h
-        .state
-        .retry_send(&u3(), failed_caption(&h.state).unwrap())
-        .expect("a retry");
+    assert_eq!(h.http.requests_to(&api("forward")).len(), 1, "one video");
+    let local_id = failed_caption(&h.state).unwrap();
+
+    // The queue on disk has the caption and nothing of the video.
+    let mut kept = Vec::new();
+    let deadline = Instant::now() + WAIT;
+    while !matches!(
+        kept.first(),
+        Some(Item {
+            state: Saved::Failed(_),
+            ..
+        })
+    ) {
+        assert!(Instant::now() < deadline, "the caption is not on disk");
+        kept = store::load(h.dir.path(), UID);
+    }
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].encrypted);
+    assert!(matches!(&kept[0].payload, Payload::Text(t) if t == "xem này"));
+    drop((h, conn));
+
+    let seed = |dir: &std::path::Path| {
+        let written = store::save(dir, UID, &kept);
+        assert!(written);
+    };
+    let (mut h, mut conn) = ready_over(&mine, &others.stores[0].1, seed);
+    h.run_until("the caption, back", |s, _| failed_caption(s).is_some());
+    let retry = h.state.retry_send(&u3(), local_id).expect("a retry");
     h.http
         .push_ok(&api("sms"), 200, &ok(&json!({"msgId": "961"})));
     h.send(retry);
-    let p = serve_until(&h, &mut conn, &mut others, &api("sms"), 1);
+    let p = serve_until(&h, &mut conn, &mut others, &api("sms"), 0);
     h.run_until("sent", |s, _| {
         s.messages(&u3())
             .is_some_and(|w| w.by_server_id(&MsgId::new("961")).is_some())
     });
     let list: Value = serde_json::from_str(p["listParams"].as_str().unwrap()).unwrap();
     assert!(list[0]["message"].is_string());
-    assert_eq!(h.http.requests_to(&api("forward")).len(), 1, "one video");
+    assert!(!p.to_string().contains("xem này"), "not in clear");
+    assert!(h.http.requests_to(&api("forward")).is_empty());
+}
+
+/// What is encrypted is the cleaned video: the recipient gets no place with it, whether it
+/// goes as a video message or (a container no video message takes) as a file.
+#[test]
+fn a_video_is_cleaned_before_it_is_encrypted() {
+    use super::e2ee_trust::{PLACE, tagged_clip};
+    let tagged = tagged_clip();
+    let video = std::fs::read(tagged.path()).unwrap();
+    assert!(video.windows(PLACE.len()).any(|w| w == PLACE));
+    let dir = tempfile::tempdir().unwrap();
+    for (name, endpoint) in [("clip.mp4", "forward"), ("clip.3gp", "file")] {
+        let (mut h, mut conn, mut others) = chat();
+        let path = dir.path().join(name);
+        std::fs::write(&path, &video).unwrap();
+        let send = Command::Attach(AttachCommand::SendVideos {
+            conv: u3(),
+            items: vec![OutgoingItem {
+                local_id: LocalId(1_800_000_000_900),
+                source: MediaSource::Path(path),
+                size: video.len() as u64,
+            }],
+            cover_ms: 0,
+        });
+        let e = exchange(&mut h, &mut conn, &mut others, endpoint, "980", send);
+        let url = if endpoint == "forward" {
+            let info: Value = serde_json::from_str(e["msgInfo"].as_str().unwrap()).unwrap();
+            info["videoUrl"].clone()
+        } else {
+            e["fileUrl"].clone()
+        };
+        // A video message's URL carries its key the way `body` reads it.
+        let bytes = body(&h, &mut others, &url);
+        assert_eq!(bytes.len(), video.len(), "{name}");
+        assert!(!bytes.windows(PLACE.len()).any(|w| w == PLACE), "{name}");
+        // As it is read gives what cleaning it whole gives.
+        let mut whole = video.clone();
+        zalor_video::scrub::scrub(&mut whole).unwrap();
+        assert!(bytes == whole, "{name}");
+    }
 }

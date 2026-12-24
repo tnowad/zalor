@@ -30,11 +30,15 @@ use zalor_model::{
     OutgoingItem,
 };
 
+use super::outbox::NO_MESSAGE_ID;
 use super::{Live, map};
 
 mod folder;
 pub(super) mod photo;
-mod video;
+mod stream;
+pub(super) mod video;
+
+pub(super) use stream::Stream;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
@@ -89,8 +93,12 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
         AttachCommand::SendFiles { conv, items } => {
             tokio::spawn(send_files(live.clone(), conv, items));
         }
-        AttachCommand::SendVideos { conv, items } => {
-            tokio::spawn(video::send_videos(live.clone(), conv, items));
+        AttachCommand::SendVideos {
+            conv,
+            items,
+            cover_ms,
+        } => {
+            tokio::spawn(video::send_videos(live.clone(), conv, items, cover_ms));
         }
         AttachCommand::SendVoice { conv, item, .. } => {
             tokio::spawn(send_voice(live.clone(), conv, item));
@@ -134,7 +142,7 @@ pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reaso
     };
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
-        | AttachCommand::SendVideos { conv, items }
+        | AttachCommand::SendVideos { conv, items, .. }
         | AttachCommand::SendFiles { conv, items } => {
             for i in items {
                 fail(conv.clone(), i.local_id);
@@ -176,6 +184,41 @@ async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
     }
 }
 
+/// What goes out of `source` in place of it, without its location and device details
+/// ([`zalor_video::scrub`]): a file is cleaned as it is read, one that is rewritten and bytes
+/// already in memory are cleaned there. Fails when they cannot be removed: nothing is then sent.
+async fn cleaned_source(source: &MediaSource) -> Result<Plain, String> {
+    if let MediaSource::Path(path) = source {
+        let path = path.clone();
+        let stream = tokio::task::spawn_blocking(move || Stream::open(&path))
+            .await
+            .map_err(|e| e.to_string())??;
+        if let Some(stream) = stream {
+            return Ok(Plain::Clean(stream));
+        }
+    }
+    Ok(Plain::Bytes(cleaned(read_source(source).await?).await?))
+}
+
+fn unclean(e: &zalor_video::scrub::Unclean) -> String {
+    log::info!("a file is not sent: {e}");
+    zalor_ui::i18n::t("err.video_unclean").to_owned()
+}
+
+/// Bytes without their location and device details.
+async fn cleaned(data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut bytes = data.to_vec();
+        drop(data);
+        match zalor_video::scrub::scrub(&mut bytes) {
+            Ok(()) => Ok(bytes.into()),
+            Err(e) => Err(unclean(&e)),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// `jcp.sendSource` for a source: pasted / captured bytes or a picked file.
 fn source_code(source: &MediaSource) -> i64 {
     match source {
@@ -185,6 +228,16 @@ fn source_code(source: &MediaSource) -> i64 {
         MediaSource::Bytes { .. } => send_source::COPY_PASTE_TEXT_BOX,
         MediaSource::Path(_) => send_source::CLICK_ICON_SEND_PHOTO,
     }
+}
+
+/// [`error_text`] of a request of the send of `local_id`, whose kind the queue is told.
+fn failed<T: Transport + 'static>(
+    live: &Live<T>,
+    local_id: LocalId,
+    e: &zalo_client::Error,
+) -> String {
+    live.outbox.note(local_id.0, e);
+    error_text(e)
 }
 
 struct Outcome {
@@ -219,11 +272,14 @@ fn report<T: Transport + 'static>(
             log::info!("send of {local_id} accepted without a message id");
             return;
         }
-        Err(reason) => ClientEvent::SendFailed {
-            conv: conv.clone(),
-            local_id,
-            reason,
-        },
+        Err(reason) => {
+            live.outbox.gave_up(local_id.0, &reason);
+            ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id,
+                reason,
+            }
+        }
     };
     live.emit(event);
 }
@@ -256,7 +312,7 @@ fn error_text(e: &zalo_client::Error) -> String {
     }
 }
 
-async fn send_photos<T: Transport + 'static>(
+pub(in crate::real) async fn send_photos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
@@ -369,7 +425,7 @@ async fn send_one_photo<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| failed(live, item.local_id, &e))?;
     let Uploaded::Photo { photo_id, urls } = uploaded else {
         return Err(zalor_ui::i18n::t("err.file_back").to_owned());
     };
@@ -443,24 +499,24 @@ async fn send_one_photo<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failed(live, item.local_id, &e))?;
     log::debug!(
         "photo sent: answer keys {:?}",
         data.as_object().map(|o| o.keys().collect::<Vec<_>>())
     );
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(NO_MESSAGE_ID)?),
     })
 }
 
-async fn send_files<T: Transport + 'static>(
+pub(in crate::real) async fn send_files<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one_file(&live, &conv, &item, &token).await;
+        let result = send_one_file(&live, &conv, &item, &token, false).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
@@ -469,7 +525,11 @@ async fn send_files<T: Transport + 'static>(
 /// A recorded voice message: one multipart POST (`voicemp3` / `sendmp3`, unverified, see
 /// [`zalo_client::api::voice`]). The answer's message id acks the row; without one it stays
 /// pending until the realtime echo (matched by `clientId`) settles it.
-async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
+pub(in crate::real) async fn send_voice<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    item: OutgoingItem,
+) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         if super::e2ee::attach::encrypted(&live, &dest) {
@@ -488,7 +548,7 @@ async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, it
         let token = live.attachments.start(item.local_id);
         let request = send.request();
         let answer = tokio::select! {
-            r = live.api.call(&request, &live.codec) => r.map_err(|e| error_text(&e)),
+            r = live.api.call(&request, &live.codec) => r.map_err(|e| failed(&live, item.local_id, &e)),
             () = token.cancelled() => Err("cancelled".to_owned()),
         };
         live.attachments.finish(item.local_id);
@@ -585,8 +645,8 @@ pub(in crate::real) async fn resend<T: Transport + 'static>(
             }
             Err(e) => Err(e),
         },
-        Resend::File => send_one_file(live, conv, &item, &token).await,
-        Resend::Video => video::send_one(live, conv, &item, &token).await,
+        Resend::File => send_one_file(live, conv, &item, &token, false).await,
+        Resend::Video => video::send_one(live, conv, &item, 0, &token).await,
         Resend::Voice => send_voice_encrypted(live, conv, &dest, &item, &token).await,
     };
     live.attachments.finish(item.local_id);
@@ -621,6 +681,7 @@ async fn send_one_file<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     cancel: &CancelToken,
+    clean: bool,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
     // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
@@ -631,7 +692,7 @@ async fn send_one_file<T: Transport + 'static>(
     let plain = match &item.source {
         MediaSource::Path(p) if p.is_dir() => {
             let p = p.clone();
-            let zipped = tokio::task::spawn_blocking(move || folder::zip(&p))
+            let zipped = tokio::task::spawn_blocking(move || folder::zip(&p, clean))
                 .await
                 .map_err(|e| e.to_string())??;
             name = zipped.name;
@@ -642,18 +703,24 @@ async fn send_one_file<T: Transport + 'static>(
             if let Some(why) = file_refusal(&name, file_len(p)) {
                 return Err(why);
             }
-            if encrypted {
+            if clean {
+                // Cleaned all the same, before anything is made of it (a checksum, the
+                // ciphertext, the upload).
+                cleaned_source(&item.source).await?
+            } else if encrypted {
                 // Encrypted a piece at a time, never whole in memory.
                 Plain::Path(p.clone())
             } else {
                 Plain::Bytes(read_source(&item.source).await?)
             }
         }
+        MediaSource::Bytes { .. } if clean => cleaned_source(&item.source).await?,
         MediaSource::Bytes { data, .. } => Plain::Bytes(data.clone()),
     };
     let size = match &plain {
         Plain::Bytes(b) => b.len() as u64,
         Plain::Path(p) => file_len(p),
+        Plain::Clean(s) => s.len,
     };
     if let Some(why) = file_refusal(&name, size) {
         return Err(why);
@@ -662,16 +729,23 @@ async fn send_one_file<T: Transport + 'static>(
         let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
         (e.data, Some(e.key), e.md5, e.size)
     } else {
-        let Plain::Bytes(data) = plain else {
-            return Err("the file was not read".into());
-        };
-        let checksum = {
-            let data = data.clone();
-            tokio::task::spawn_blocking(move || upload::md5_hex(&data))
-                .await
-                .map_err(|e| e.to_string())?
-        };
-        (data.into(), None, checksum, size)
+        let (data, checksum) = match plain {
+            Plain::Bytes(data) => tokio::task::spawn_blocking(move || {
+                let checksum = upload::md5_hex(&data);
+                (data.into(), checksum)
+            })
+            .await
+            .map_err(|e| e.to_string()),
+            Plain::Clean(stream) => tokio::task::spawn_blocking(move || {
+                let checksum = stream.md5()?;
+                Ok((stream.upload_data()?, checksum))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e: std::io::Error| e.to_string()),
+            Plain::Path(_) => Err("the file was not read".to_owned()),
+        }?;
+        (data, None, checksum, size)
     };
     // PC normalizes the name to NFC; names from the file system are left as they are here.
     let job = UploadJob {
@@ -696,7 +770,7 @@ async fn send_one_file<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| failed(live, item.local_id, &e))?;
     let Uploaded::File { file_id, url } = uploaded else {
         return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
@@ -732,9 +806,9 @@ async fn send_one_file<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failed(live, item.local_id, &e))?;
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(NO_MESSAGE_ID)?),
     })
 }
 
@@ -742,7 +816,7 @@ fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
-async fn send_contact<T: Transport + 'static>(
+pub(in crate::real) async fn send_contact<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -757,7 +831,10 @@ async fn send_contact<T: Transport + 'static>(
             .api
             .call(&qr.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
+            .map_err(|e| {
+                live.outbox.note(local_id.0, &e);
+                format!("could not get the contact's QR code: {e}")
+            })?;
         let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
         if super::e2ee::attach::encrypted(&live, &dest) {
             let client_id = client_id(local_id);
@@ -781,7 +858,7 @@ async fn send_contact<T: Transport + 'static>(
             .api
             .call(&send.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(&live, local_id, &e))?;
         Ok::<_, String>(Outcome {
             msg_id: msg_id_of(&data),
         })
@@ -790,7 +867,7 @@ async fn send_contact<T: Transport + 'static>(
     report(&live, &conv, local_id, result);
 }
 
-async fn send_bank<T: Transport + 'static>(
+pub(in crate::real) async fn send_bank<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -815,7 +892,7 @@ async fn send_bank<T: Transport + 'static>(
             .api
             .call(&send.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(&live, local_id, &e))?;
         Ok::<_, String>(Outcome {
             msg_id: msg_id_of(&data),
         })

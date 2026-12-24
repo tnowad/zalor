@@ -25,6 +25,11 @@ impl State {
         has_quote: bool,
     ) -> Option<Command> {
         self.account()?;
+        if !self.may_look_up(conv) {
+            // A card looked up before the chat turned out to be encrypted goes too.
+            self.link_previews.take_for_send(conv);
+            return None;
+        }
         self.link_previews
             .text_changed(conv, text, pasted, has_quote)
             .map(Command::Link)

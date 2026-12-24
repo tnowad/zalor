@@ -2,6 +2,13 @@ package io.github.tnowad.zalor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
+
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What the Rust side asks of the platform for audio and the camera
@@ -14,6 +21,8 @@ public final class MediaBridge {
     private static final int DENIED = 2;
 
     private final Activity activity;
+    /** Permissions asked for here whose answer is not in yet. */
+    private final Set<String> asking = ConcurrentHashMap.newKeySet();
 
     /** The running call's audio; guarded by {@code this}. */
     private CallAudio call;
@@ -37,12 +46,50 @@ public final class MediaBridge {
         return ASKING;
     }
 
-    /** Opens the call's audio. {@code session} names it in what comes back to Rust. */
-    public synchronized void startCall(long session) {
+    /**
+     * Whether the microphone ({@code device} 0) or the camera (1) may be used: 0 granted, 1 the
+     * question is up, 2 refused. With {@code ask} the user is asked first when Android still
+     * allows that; without it nothing is asked.
+     */
+    public int permissionAccess(int device, boolean ask) {
+        String permission =
+                device == 0 ? Manifest.permission.RECORD_AUDIO : Manifest.permission.CAMERA;
+        if (Permissions.granted(activity, permission)) {
+            return GRANTED;
+        }
+        if (!ask) {
+            return asking.contains(permission) ? ASKING : DENIED;
+        }
+        if (Permissions.blocked(activity, permission)) {
+            return DENIED;
+        }
+        asking.add(permission);
+        Permissions.request(activity, permission, granted -> asking.remove(permission));
+        return ASKING;
+    }
+
+    /** The system's page about this app, where permissions are changed. */
+    public void openAppSettings() {
+        Intent page = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", activity.getPackageName(), null));
+        activity.runOnUiThread(() -> {
+            try {
+                activity.startActivity(page);
+            } catch (ActivityNotFoundException e) {
+                // No such page on this phone.
+            }
+        });
+    }
+
+    /**
+     * Opens the call's audio. {@code session} names it in what comes back to Rust. Without
+     * {@code ask} the microphone is not asked for: it was refused in this call.
+     */
+    public synchronized void startCall(long session, boolean ask) {
         if (call != null) {
             call.stop();
         }
-        call = new CallAudio(activity, session);
+        call = new CallAudio(activity, session, ask);
         call.start();
         if (video) {
             call.setVideo();

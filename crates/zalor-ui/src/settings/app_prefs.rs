@@ -236,6 +236,8 @@ pub struct AppPrefs {
     pub files: zalor_model::storage::FilePrefs,
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
+    /// The recently used and favourite emoji.
+    pub emoji: Arc<crate::emoji_picker::KeptEmoji>,
     /// The react button on a message bubble.
     pub react_button: bool,
     /// Whose `mutes`, `mute_exceptions`, `muted_callers`, `favorites`, `translate_allowed` and
@@ -309,6 +311,7 @@ impl Default for AppPrefs {
             sync_handled: Arc::default(),
             keyring: false,
             quick_reaction: String::new(),
+            emoji: Arc::default(),
             react_button: true,
             account: None,
             unowned_declined: String::new(),

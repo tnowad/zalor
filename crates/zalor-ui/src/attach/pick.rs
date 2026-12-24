@@ -39,7 +39,14 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match kind {
-                PickKind::Photos | PickKind::EditPhotos | PickKind::Media => dialog
+                PickKind::EditPhotos => dialog
+                    .set_title(t("attach.send_photos"))
+                    .add_filter(
+                        t("attach.pick_media"),
+                        &[PHOTO_EXTENSIONS, VIDEO_EXTENSIONS].concat(),
+                    )
+                    .pick_files(),
+                PickKind::Photos | PickKind::Media => dialog
                     .set_title(t("attach.send_photos"))
                     .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),

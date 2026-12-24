@@ -65,6 +65,9 @@ impl UiApp {
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
+                if let Some(device) = crate::platform::device::device() {
+                    device.set_biometric(user, false);
+                }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
             core.dispatch(Command::Logout);
@@ -223,6 +226,8 @@ impl UiApp {
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
             BannerAction::DismissInfo => core.state_mut().dismiss_info(),
             BannerAction::DismissUnshown => core.state_mut().dismiss_unshown(),
+            // `banners::show` opens the sheet itself.
+            BannerAction::ViewOutbox => {}
             BannerAction::CancelSync => {
                 if let Some(c) = core.state_mut().cancel_sync() {
                     core.dispatch(c);
@@ -291,12 +296,15 @@ impl UiApp {
                 .or_else(|| call_bar::redial(ui, core.state()))
                 .or_else(|| call_bar::outcomes(ui, core.state())),
         };
-        let action = action.or_else(|| {
-            core.state()
-                .volume_offer()
-                .then(|| call_bar::volume_offer(ui))
-                .flatten()
-        });
+        let mic_off = core.state().microphone_off();
+        let action = action
+            .or(mic_off.then(|| call_bar::microphone_off(ui)).flatten())
+            .or_else(|| {
+                core.state()
+                    .volume_offer()
+                    .then(|| call_bar::volume_offer(ui))
+                    .flatten()
+            });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -322,6 +330,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::AppSettings {
+            if let Some(controls) = crate::calls::call_controls() {
+                (controls.app_settings)();
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -338,7 +352,10 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
+            CallAction::OpenAddMembers
+            | CallAction::Snapshot
+            | CallAction::PopOut
+            | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
             CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
             CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),
@@ -375,25 +392,23 @@ impl UiApp {
     }
 
     /// In picture in picture a running call is all there is to draw.
-    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
-        if !crate::calls::picture_in_picture() {
-            return false;
-        }
+    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
                 .show(ui, |_| {});
-            return true;
+            return;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());
+        // It floats over other apps and the recent ones: a locked app and a hidden chat show
+        // neither who nor their picture there.
         let private = self.picture_private(core.state(), &call.conv);
         let call = call_bar::shown(core.state(), call);
         self.video
             .show_picture_in_picture(ui, &call, time_fmt::now(), private);
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));
-        true
     }
 
     /// Whether picture in picture, which opens by itself, keeps the call's picture to itself.
@@ -505,8 +520,10 @@ impl UiApp {
     }
 
     /// Scrolls to the message a search result named, when it has loaded (and gives up when the
-    /// user went elsewhere or it takes more than 15 s).
-    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, state: &State) {
+    /// user went elsewhere or it takes more than 15 s). One older than what is loaded is read
+    /// from the history on this device.
+    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let state = core.state();
         let Some(((conv, msg), asked)) = &self.pending_jump else {
             return;
         };
@@ -519,8 +536,21 @@ impl UiApp {
             self.pending_jump = None;
             ctx.request_repaint();
         } else {
+            let wanted = (conv.clone(), msg.clone());
+            // Once the newest page is there: what is asked for goes before its oldest message.
+            let loaded = state
+                .messages(&wanted.0)
+                .is_some_and(|w| !w.is_empty() && !w.is_loading_older());
+            if loaded && self.jump_asked.as_ref() != Some(&wanted) {
+                let target = zalor_model::HistoryTarget::Message(wanted.1.clone());
+                let command = core.state_mut().request_history_at(&wanted.0, target);
+                core.dispatch_all(command);
+                self.jump_asked = Some(wanted);
+            }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
         }
+        self.jump_asked = None;
     }
 
     /// Mutes or unmutes conversations, from the chat list's row menu or the info panel's Mute.

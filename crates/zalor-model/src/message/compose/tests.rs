@@ -13,6 +13,10 @@ fn state() -> (State, ConvId) {
         phone: None,
         avatar_url: None,
     }));
+    s.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     let g = ConvId::new("g:1");
     s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
         g.clone(),
@@ -258,25 +262,30 @@ fn received_sticker_detail_is_asked_once_and_kept() {
 fn typing_a_keyword_asks_for_suggestions_once() {
     let (mut s, _) = state();
     assert_eq!(
-        s.suggest_stickers_for("hello"),
+        s.suggest_stickers_for(&ConvId::new("u:1"), "hello"),
         [Command::LoadSuggestKeywords]
     );
     assert!(
-        s.suggest_stickers_for("hello").is_empty(),
+        s.suggest_stickers_for(&ConvId::new("u:1"), "hello")
+            .is_empty(),
         "keywords asked once"
     );
     s.apply(ClientEvent::SuggestKeywordsLoaded {
         keywords: vec!["hello".into()],
         max_words: 2,
     });
-    assert!(s.suggest_stickers_for("hi").is_empty());
+    assert!(s.suggest_stickers_for(&ConvId::new("u:1"), "hi").is_empty());
     assert_eq!(
-        s.suggest_stickers_for("Hello"),
+        s.suggest_stickers_for(&ConvId::new("u:1"), "Hello"),
         [Command::SuggestStickers {
             keyword: "hello".into()
         }]
     );
-    assert!(s.suggest_stickers_for("hello").is_empty(), "asked once");
+    assert!(
+        s.suggest_stickers_for(&ConvId::new("u:1"), "hello")
+            .is_empty(),
+        "asked once"
+    );
     assert!(s.composer().suggested_stickers("hello").is_empty());
     let stickers: Vec<StickerInfo> = (1..=6)
         .map(|id| StickerInfo {

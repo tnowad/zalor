@@ -30,6 +30,8 @@ pub enum StorageJob {
     DeleteItems(Vec<String>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
+    /// The user chose these limits for the message history.
+    HistoryLimits(zalor_model::storage::HistoryKeep),
 }
 
 /// How a finished clean-up ended.

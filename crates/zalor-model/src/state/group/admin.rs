@@ -362,7 +362,12 @@ impl State {
     /// `conv` leaves the list with its messages (the account left, or the owner disbanded it
     /// here). No command is sent: the server already knows.
     fn forget_group(&mut self, conv: &ConvId) {
-        self.conversations.remove(conv);
+        if let Some(c) = self.conversations.remove(conv) {
+            self.log_history(crate::state::HistoryOp::DropChat {
+                conv: conv.clone(),
+                up_to: c.last_activity,
+            });
+        }
         self.drop_stars_of(conv);
         self.windows.remove(conv);
         self.order.retain(|id| id != conv);

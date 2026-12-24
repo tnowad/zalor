@@ -7,7 +7,7 @@
 
 use egui::{Align, Layout, RichText, Ui};
 use zalor_model::search_filter::Filter;
-use zalor_model::{ConvId, State};
+use zalor_model::{ConvId, HistoryTarget, MsgId, State};
 
 use crate::search_filter_ui::{Chips, FilterRow};
 
@@ -30,12 +30,18 @@ const NARROW_BAR: f32 = 480.0;
 pub const AUTO_PAGES: u32 = 20;
 
 /// What the navigation asks the screen to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Move {
     /// Scroll to this message.
     Jump(u64),
     /// Load an older page of history, then look again.
     LoadOlder,
+    /// Load the stored history back to this match, then look again.
+    LoadUntil(MsgId),
+    /// Look through all of the stored history.
+    SearchStored(String, Filter),
+    /// Ask for a day to scroll to.
+    PickDate,
 }
 
 /// The matches (oldest first) and which one the search is on.
@@ -47,6 +53,9 @@ pub struct SearchNav {
     waiting: bool,
     /// Pages loaded on its own so far.
     pages: u32,
+    /// Matches in the stored history that are older than what is loaded, and the newest of them.
+    stored: usize,
+    next_stored: Option<MsgId>,
 }
 
 impl SearchNav {
@@ -57,11 +66,19 @@ impl SearchNav {
 
     /// "3 / 12": the position of the current match among all.
     pub fn position(&self) -> Option<(usize, usize)> {
-        self.current.map(|i| (i + 1, self.hits.len()))
+        self.current
+            .map(|i| (self.stored + i + 1, self.stored + self.hits.len()))
     }
 
     pub fn is_empty(&self) -> bool {
         self.hits.is_empty()
+    }
+
+    /// What the stored history holds before the loaded messages: how many matches, and the
+    /// newest of them.
+    pub fn set_stored(&mut self, matches: usize, newest: Option<MsgId>) {
+        self.stored = matches;
+        self.next_stored = newest;
     }
 
     /// Whether older history was asked for and has not arrived.
@@ -118,7 +135,10 @@ impl SearchNav {
     /// Asks for another page of older history, up to [`AUTO_PAGES`] in a row; ends a wait when
     /// there is none to ask for.
     fn page_more(&mut self, has_older: bool) -> Option<Move> {
-        if has_older && self.pages < AUTO_PAGES {
+        // A stored match is loaded in one step, however far back it is.
+        if let Some(id) = &self.next_stored {
+            Some(Move::LoadUntil(id.clone()))
+        } else if has_older && self.pages < AUTO_PAGES {
             self.pages += 1;
             Some(Move::LoadOlder)
         } else {
@@ -134,10 +154,10 @@ impl SearchNav {
                 self.current = Some(i - 1);
                 self.current_uid().map(Move::Jump)
             }
-            Some(_) if has_older => {
+            Some(_) if has_older || self.next_stored.is_some() => {
                 self.waiting = true;
                 self.pages = 0;
-                Some(Move::LoadOlder)
+                self.page_more(has_older)
             }
             Some(_) => None,
             None => {
@@ -169,9 +189,13 @@ pub struct SearchBar {
     open: bool,
     conv: Option<ConvId>,
     query: String,
-    /// What the matches were computed for: the query and the window's revision.
-    computed: Option<(String, u64, Filter)>,
+    /// What the matches were computed for: the query, the window's revision, the filter and the
+    /// answers about the stored history.
+    computed: Option<(String, u64, Filter, u64)>,
     nav: SearchNav,
+    /// The stored match being loaded, and those that turned out not to be there.
+    wanted: Option<MsgId>,
+    missing: Vec<MsgId>,
     focus: bool,
     /// The sender and date filters, and the row that edits them.
     filter: Filter,
@@ -209,44 +233,75 @@ impl SearchBar {
     }
 
     /// Searches again when the query or the messages changed. Returns what to do about it.
-    fn refresh(&mut self, state: &State, conv: &ConvId) -> Option<Move> {
+    fn refresh(&mut self, state: &State, conv: &ConvId) -> Vec<Move> {
         if self.conv.as_ref() != Some(conv) {
             // Another conversation: the search ends.
             self.close();
             self.conv = Some(conv.clone());
-            return None;
+            return Vec::new();
         }
-        let window = state.messages(conv)?;
+        let Some(window) = state.messages(conv) else {
+            return Vec::new();
+        };
         let has_older = window.has_older() && !window.is_loading_older();
         let key = (
             self.query.trim().to_owned(),
             window.rev(),
             self.filter.clone(),
+            state.history_answers(),
         );
         if self.computed.as_ref() == Some(&key) {
             // Idle: nothing changed, but an unfinished wait for older history goes on once the
             // page in flight has arrived.
-            return None;
+            return Vec::new();
         }
         let same_query = self
             .computed
             .as_ref()
-            .is_some_and(|(q, _, f)| *q == key.0 && *f == key.2);
+            .is_some_and(|(q, _, f, _)| *q == key.0 && *f == key.2);
         self.computed = Some(key);
         if self.query.trim().is_empty() {
             self.nav = SearchNav::default();
-            return None;
+            return Vec::new();
         }
+        let query = self.query.trim().to_owned();
+        if !same_query {
+            self.missing.clear();
+            self.wanted = None;
+        }
+        // Asking again for one that is gone would never end.
+        if let Some(id) = self.wanted.take_if(|id| {
+            state.history_located(conv, &HistoryTarget::Message(id.clone())) == Some(None)
+        }) {
+            self.missing.push(id);
+        }
+        let oldest = window.iter().next().map(|m| m.ts);
+        let older: Vec<&MsgId> = state
+            .history_hits(conv, &query, &self.filter)
+            .iter()
+            .filter(|(id, ts)| {
+                oldest.is_some_and(|oldest| *ts <= oldest)
+                    && window.by_server_id(id).is_none()
+                    && !self.missing.contains(id)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        self.nav
+            .set_stored(older.len(), older.last().map(|id| (*id).clone()));
         let hits: Vec<u64> = state
             .search_filtered(conv, &self.query, &self.filter)
             .into_iter()
             .map(|h| h.uid)
             .collect();
-        if same_query {
+        let mut moves = Vec::new();
+        let step = if same_query {
             self.nav.update(hits, has_older)
         } else {
+            moves.push(Move::SearchStored(query, self.filter.clone()));
             self.nav.restart(hits, has_older)
-        }
+        };
+        moves.extend(step);
+        moves
     }
 
     /// The "Filter:" row under the field: sender (not in a chat with yourself) and date.
@@ -272,6 +327,7 @@ impl SearchBar {
             senders.insert(0, (me.clone(), t("search.you").to_owned()));
         }
         let chips = if own_chat { Chips::None } else { Chips::Sender };
+        self.filter_row.date_jump = true;
         self.filter_row.show(ui, &mut self.filter, chips, &senders);
     }
 
@@ -354,6 +410,12 @@ impl SearchBar {
                 }
             });
         });
+        if let Some(id) = moves.iter().rev().find_map(|m| match m {
+            Move::LoadUntil(id) => Some(id),
+            _ => None,
+        }) {
+            self.wanted = Some(id.clone());
+        }
         if let Some(status) = below.filter(|_| !self.query.trim().is_empty()) {
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);
@@ -361,6 +423,9 @@ impl SearchBar {
             });
         }
         self.show_filters(ui, state, conv);
+        if std::mem::take(&mut self.filter_row.date_jump_asked) {
+            moves.push(Move::PickDate);
+        }
         if escape {
             self.close();
         }

@@ -7948,14 +7948,13 @@ dependencies = [
 name = "zalor"
 version = "0.1.1-nightly.20261224.1"
 dependencies = [
- "aes-gcm",
- "argon2",
  "ashpd",
  "base64 0.22.1",
  "chrono",
  "directories",
  "env_logger",
  "flate2",
+ "image",
  "interprocess",
  "ksni",
  "log",
@@ -8014,12 +8013,15 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror 2.0.21",
+ "zalo-redact",
 ]
 
 [[package]]
 name = "zalor-backend"
 version = "0.1.1-nightly.20261224.1"
 dependencies = [
+ "aes-gcm",
+ "argon2",
  "base64 0.22.1",
  "chrono",
  "directories",
@@ -8035,6 +8037,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "url",
  "xcap",
@@ -8171,6 +8174,7 @@ dependencies = [
  "mp4",
  "thiserror 2.0.21",
  "zalo-call-media",
+ "zalo-redact",
  "zalor-audio",
  "zalor-video",
 ]

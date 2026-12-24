@@ -19,7 +19,7 @@ default = ["call-audio", "call-camera", "screen-share"]
 call-audio = ["zalor-backend/call-audio", "zalo-call-media/cpal", "voice-audio"]
 # In-app voice message playback through cpal (zalor-audio).
 voice-audio = ["zalor-backend/voice-audio", "zalor-audio/cpal"]
-call-camera = ["zalor-backend/call-camera", "zalo-call-media/camera"]
+call-camera = ["zalor-backend/call-camera", "zalo-call-media/camera", "dep:image"]
 # Screen sharing in calls through xcap (the same crate zalor-ui uses for screenshots: X11, and
 # the xdg-desktop-portal screencast over PipeWire on Wayland).
 screen-share = ["zalor-backend/screen-share"]
@@ -37,6 +37,8 @@ zalor-fake = { workspace = true, features = ["calls"] }
 # Device lists and features of calls; the calls themselves are in zalor-backend.
 zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalor-audio.workspace = true
+# The scanner's camera frames (src/scan_camera.rs).
+image = { workspace = true, optional = true }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 base64.workspace = true
 # In-app backup: reading Zalo PC backups (src/backup/), and zalor's own archive.
@@ -53,9 +55,6 @@ serde_json.workspace = true
 # tray. All pure Rust on Linux (zbus, no libdbus or GTK).
 interprocess = "2.2"
 directories.workspace = true
-# The optional password on zalor's own backup archive (src/backup/archive.rs).
-aes-gcm.workspace = true
-argon2 = "0.5"
 # 4.18 is the last release on zbus 5, which accesskit_unix and ksni already use; 4.19 moved to
 # zbus 6 and would build a second D-Bus stack.
 notify-rust = "~4.18"

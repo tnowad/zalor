@@ -9,6 +9,8 @@
 //! - [`install_panic_hook`]: panic messages go through [`scrub`].
 //! - [`QUIET_TARGETS`]: libraries whose debug logs carry payloads or cookies.
 
+pub mod report;
+
 /// Implements `Debug` without printing contents.
 ///
 /// An enum prints the variant's name; a variant behind a `#[cfg]` repeats it here. A variant listed in `nested` (a one-field tuple variant
@@ -93,6 +95,24 @@ pub fn scrub(text: &str) -> String {
     out
 }
 
+thread_local! {
+    static CATCHING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// [`std::panic::catch_unwind`] that says so: a panic hook can tell from [`is_catching`] that
+/// the panic it sees does not end anything.
+pub fn catching<R>(f: impl FnOnce() -> R + std::panic::UnwindSafe) -> std::thread::Result<R> {
+    CATCHING.set(CATCHING.get() + 1);
+    let result = std::panic::catch_unwind(f);
+    CATCHING.set(CATCHING.get() - 1);
+    result
+}
+
+/// Whether this thread is inside [`catching`].
+pub fn is_catching() -> bool {
+    CATCHING.get() > 0
+}
+
 /// The line a panic prints: where it happened and its scrubbed message.
 pub fn panic_line(location: Option<(&str, u32)>, payload: &(dyn std::any::Any + Send)) -> String {
     let message = payload
@@ -133,6 +153,14 @@ pub fn install_panic_hook_to(report: fn(&str)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hook_can_tell_a_caught_panic() {
+        assert!(!is_catching());
+        assert!(catching(is_catching).unwrap());
+        assert!(catching(|| panic!("gone")).is_err());
+        assert!(!is_catching());
+    }
 
     #[test]
     fn quoted_text_is_scrubbed() {

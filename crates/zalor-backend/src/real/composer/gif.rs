@@ -120,7 +120,7 @@ pub fn command<T: Transport + 'static>(
     }
 }
 
-async fn send<T: Transport + 'static>(
+pub(in crate::real) async fn send<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -142,6 +142,9 @@ async fn send<T: Transport + 'static>(
             source: SOURCE_CHATBAR,
         };
         let sent = super::e2ee::attach::send_gif(&live, &dest, client_id(local_id), fields).await;
+        if let Err(reason) = &sent {
+            live.outbox.gave_up(local_id.0, reason);
+        }
         return live.emit(match sent {
             Ok(server_id) => ClientEvent::SendAcked {
                 conv,

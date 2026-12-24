@@ -259,6 +259,10 @@ mod tests {
             },
             quick_reaction: "\u{2764}".into(),
             react_button: false,
+            emoji: zalor_ui::KeptEmoji {
+                recent: vec!["\u{1f600}".into()],
+                favorites: vec!["\u{2764}".into()],
+            },
             account: Some("7".into()),
             unowned_declined: "1.0.0.0".into(),
             accounts: [(
@@ -275,6 +279,8 @@ mod tests {
                 auto_download: false,
                 auto_download_videos: true,
                 auto_download_max_mb: 100,
+                history_max_mb: 256,
+                history_max_days: 365,
                 save_dir: Some("/srv/zalo files".into()),
                 trusted_extensions: vec!["appimage".into()],
             },

@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write as _};
-use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -381,9 +380,9 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
 /// Makes what was renamed into or removed from `dir` survive a power cut. Windows has no such
 /// call for a folder; NTFS journals its names.
 pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
     #[cfg(test)]
     synced(dir);
+    #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;
@@ -504,7 +503,7 @@ pub(super) fn read_part<T: DeserializeOwned>(
         }
     };
     // A file that makes the parser panic would do so at every start: it is damaged too.
-    let part = catch_unwind(|| serde_json::from_slice(&bytes).ok())
+    let part = zalo_redact::catching(|| serde_json::from_slice(&bytes).ok())
         .ok()
         .flatten();
     if part.is_none() {
@@ -703,7 +702,7 @@ pub(super) fn on_sync(below: &Path, run: OnSync) {
 }
 
 #[cfg(test)]
-fn synced(path: &Path) {
+pub(super) fn synced(path: &Path) {
     let run: Vec<OnSync> = ON_SYNC
         .lock()
         .unwrap()
