@@ -680,7 +680,11 @@ impl VideoView {
         ui.spacing_mut().item_spacing.x = gap;
         let grey = Color32::from_white_alpha(40);
         let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
-        let share = call.video && call.phase == CallPhase::Connected && !narrow;
+        // Android cannot share its screen yet: that needs MediaProjection.
+        let share = !cfg!(target_os = "android")
+            && call.video
+            && call.phase == CallPhase::Connected
+            && !narrow;
         let add = call.group.is_some() && call.phase == CallPhase::Connected && !narrow;
         let hold = call.group.is_none() && call.phase == CallPhase::Connected && !narrow;
         let count = 3.0
