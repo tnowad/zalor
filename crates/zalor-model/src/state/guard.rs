@@ -26,11 +26,18 @@ pub enum Rejected {
         conv: ConvId,
         message: Box<IncomingMessage>,
     },
+    /// A message that could not even be read, as it came.
+    Unparsed {
+        conv: ConvId,
+        msg: MsgId,
+        raw: String,
+    },
 }
 
 zalo_redact::redacted_debug!(
     enum Rejected {
         Live,
+        Unparsed,
     }
 );
 
@@ -39,6 +46,7 @@ impl Rejected {
     fn size(&self) -> usize {
         match self {
             Self::Live { message, .. } => 512 + message.body.preview_text().len(),
+            Self::Unparsed { raw, .. } => 512 + raw.len(),
         }
     }
 }
@@ -99,6 +107,7 @@ impl State {
         log::warn!("a message could not be applied and was set aside");
         match &rejected {
             Rejected::Live { conv, message } => self.note_unshown(conv, &message.server_id),
+            Rejected::Unparsed { conv, msg, .. } => self.note_unshown(conv, msg),
         }
         self.rejected.push(rejected);
         let mut size: usize = self.rejected.iter().map(Rejected::size).sum();

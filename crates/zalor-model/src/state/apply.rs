@@ -193,6 +193,9 @@ impl State {
                 self.message_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
+            ClientEvent::MessageUnreadable { conv, msg, raw } => {
+                self.reject(super::Rejected::Unparsed { conv, msg, raw });
+            }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
             }
