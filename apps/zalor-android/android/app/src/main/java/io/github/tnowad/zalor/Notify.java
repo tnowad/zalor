@@ -25,6 +25,8 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.service.notification.StatusBarNotification;
 
+import java.util.UUID;
+
 /**
  * Notifications, the background service and what the system says about the app and the network.
  * One instance per process. Rust (src/notify.rs) decides what to show and calls in from its own
@@ -38,6 +40,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String ACTION_DISMISS = "dismiss";
     static final String ACTION_DECLINE = "decline";
     static final String EXTRA_CALL = "io.github.tnowad.zalor.call";
+    private static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
 
     private static final String CHANNEL_MESSAGES = "messages";
     private static final String CHANNEL_QUIET = "messages_silent";
@@ -106,13 +109,31 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         open(activity.getIntent());
     }
 
-    /** A tap on a notification. */
+    /**
+     * A tap on a notification. The activity is exported (it is the launcher's), so any app can
+     * send it a conversation id: only one carrying our own token opens a chat, which would
+     * otherwise let it send a read receipt.
+     */
     static void open(Intent intent) {
+        Notify notify = get();
         String conv = intent == null ? null : intent.getStringExtra(EXTRA_CONV);
-        if (conv != null) {
+        if (notify != null && conv != null) {
+            String token = intent.getStringExtra(EXTRA_TOKEN);
             intent.removeExtra(EXTRA_CONV);
-            nativeOpen(conv);
+            if (notify.token().equals(token)) {
+                nativeOpen(conv);
+            }
         }
+    }
+
+    /** Random, kept in the app's private preferences so that a tap still works after a restart. */
+    private synchronized String token() {
+        String token = preferences().getString("token", null);
+        if (token == null) {
+            token = UUID.randomUUID().toString();
+            preferences().edit().putString("token", token).apply();
+        }
+        return token;
     }
 
     private void watchSystem() {
@@ -347,7 +368,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (conv != null) {
             // The data makes one PendingIntent per conversation.
-            intent.setData(Uri.fromParts("zalor-conv", conv, null)).putExtra(EXTRA_CONV, conv);
+            intent.setData(Uri.fromParts("zalor-conv", conv, null))
+                    .putExtra(EXTRA_CONV, conv)
+                    .putExtra(EXTRA_TOKEN, token());
         }
         return PendingIntent.getActivity(context, 0, intent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
