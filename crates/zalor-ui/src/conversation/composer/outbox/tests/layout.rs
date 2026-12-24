@@ -115,10 +115,12 @@ fn look_at_the_queue() {
     let busy = busy();
     let none = |_: usize, _: (f32, f32)| Vec::new();
     let mut composer = Composer::default();
-    look_at("line", &none, &mut |ui| at_bottom(ui, &mut composer, &busy));
+    look_at("line", &none, &mut |ui| {
+        at_bottom(ui, &mut composer, &busy);
+    });
     let mut composer = open_sheet();
     look_at("sheet", &none, &mut |ui| {
-        at_bottom(ui, &mut composer, &busy)
+        at_bottom(ui, &mut composer, &busy);
     });
     let asking = asking();
     let mut composer = Composer::default();

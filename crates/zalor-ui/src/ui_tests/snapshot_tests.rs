@@ -402,8 +402,8 @@ pub(crate) fn look_at(
                 let fill = crate::theme::palette_of(theme == egui::Theme::Dark).surface;
                 let mut canvas = Canvas::new([w as usize, h as usize], fill);
                 canvas.draw(&primitives, &textures);
-                let file = format!("{name}-{}x{}-{shade}-{code}.png", w as u32, h as u32);
-                canvas.save(&std::path::Path::new(&dir).join(file));
+                let png = format!("{name}-{}x{}-{shade}-{code}.png", w as u32, h as u32);
+                canvas.save(&std::path::Path::new(&dir).join(png));
             }
         }
     }

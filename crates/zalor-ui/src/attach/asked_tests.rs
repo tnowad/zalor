@@ -21,15 +21,18 @@ fn asked(account: &str, dropped: bool) -> (AttachUi, crate::SharedModel) {
             },
             "Trần Thị Bích Ngọc, phòng kế toán tổng hợp",
         )]));
-    let mut ui = AttachUi::default();
-    ui.asked = Some(Asked {
+    let asked = Asked {
         account: Some(UserId::new(account)),
         conv,
         files: (0..8)
             .map(|n| PathBuf::from(format!("/nowhere/báo cáo tài chính quý {n}.xlsx")))
             .collect(),
         dropped,
-    });
+    };
+    let ui = AttachUi {
+        asked: Some(asked),
+        ..AttachUi::default()
+    };
     (ui, model)
 }
 

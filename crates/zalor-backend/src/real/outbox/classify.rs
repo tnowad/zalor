@@ -60,8 +60,7 @@ pub(in crate::real) fn of_error(e: &zalo_client::Error) -> Noted {
         }
         // The server answered, and said no. Which codes are its limits is not known
         // (docs/re), so any of them may be one.
-        Error::Api { .. } => noted(Kind::Refused, true),
-        Error::Http { status: 429, .. } => noted(Kind::Refused, true),
+        Error::Api { .. } | Error::Http { status: 429, .. } => noted(Kind::Refused, true),
         Error::Http { status, .. } if (400..500).contains(status) && *status != 408 => {
             noted(Kind::Refused, false)
         }
