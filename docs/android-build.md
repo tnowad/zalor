@@ -204,6 +204,29 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
 until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
+`versionCode` is the commit time of `HEAD` in minutes since 1970, so a build of a newer commit
+(a nightly, or the release after it) always installs over an older one. Building an older commit
+gives a lower code, which Android refuses to install over a newer one.
+
+### Release APKs
+
+The release workflow (`.github/workflows/release.yml`, job `android`) builds one APK per ABI,
+`zalor-<ver>-android-arm64-v8a.apk` and `...-x86_64.apk`, with `RELEASE=1`, signs them with
+`apksigner` and attaches them to the draft release. Without the signing secrets it builds
+debug-signed APKs, keeps them on the run as `debug-signed-android`, and publishes no APK. A failed
+Android job does not hold back the desktop release.
+
+The key is the app's identity: an update must be signed with the same one, or users have to
+uninstall (and log in again). The maintainer makes it once and keeps a backup outside GitHub:
+
+```sh
+keytool -genkeypair -v -keystore zalor-release.keystore -storetype PKCS12 \
+    -alias zalor -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 zalor-release.keystore | gh secret set ANDROID_KEYSTORE_BASE64
+gh secret set ANDROID_KEYSTORE_PASSWORD        # prompts for the value
+gh secret set ANDROID_KEY_PASSWORD             # PKCS12: the same as the keystore password
+gh secret set ANDROID_KEY_ALIAS --body zalor
+```
 
 Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
 (read from the content rect, polled because winit does not report changes), the Back key, and a
