@@ -3,7 +3,7 @@
 //! selects instead of scrolling.
 
 use egui::accesskit::Role;
-use egui::{Context, Event, Pos2, Rect, Vec2, vec2};
+use egui::{Context, Event, Pos2, Rect, Vec2};
 use image::{Rgba, RgbaImage};
 
 use super::dialogs::{CropDialog, CropOutcome};
@@ -11,14 +11,6 @@ use super::editor::{EditOutcome, EditorDialog};
 use crate::i18n::t;
 use crate::input_mode::{self, InputMode};
 
-const SIZES: [Vec2; 6] = [
-    vec2(568.0, 320.0),
-    vec2(320.0, 568.0),
-    vec2(360.0, 800.0),
-    vec2(800.0, 360.0),
-    vec2(768.0, 1024.0),
-    vec2(1280.0, 800.0),
-];
 /// A wide capture, a tall phone photo and a tiny picture.
 const PICTURES: [(u32, u32); 3] = [(1920, 1080), (1080, 2400), (40, 20)];
 
@@ -149,112 +141,137 @@ fn shown(out: &egui::FullOutput) -> f32 {
     seen.height().max(0.0) / whole.height()
 }
 
-#[test]
-fn the_editor_keeps_its_buttons_off_the_picture_and_draws_under_both_pointers() {
+/// The editor keeps its buttons off the picture and draws under both pointers.
+fn editor_at(size: Vec2) {
     let mut report = Vec::new();
     for mode in [InputMode::Mouse, InputMode::Touch] {
-        for size in SIZES {
-            for (w, h) in PICTURES {
-                let what = format!("editor {mode:?} {size:?} {w}x{h}");
-                let ctx = context(mode);
-                let original = RgbaImage::from_pixel(w, h, Rgba([20, 20, 20, 255]));
-                let mut editor = EditorDialog::new(original);
-                let mut draw = |ctx: &Context| {
-                    assert!(matches!(editor.show(ctx, "Send"), EditOutcome::Open));
-                };
-                let mut out = run(&ctx, size, Vec::new(), &mut draw);
-                for _ in 0..5 {
-                    out = run(&ctx, size, Vec::new(), &mut draw);
-                }
-                assert_clear(&out, size, &["Send", t("common.cancel")], &what);
-                let (whole, seen) = picture(&out);
-                report.push(format!(
-                    "{what}: picture {:?} shown {:.2}",
-                    whole.size(),
-                    shown(&out)
-                ));
-                let before = editor.image().clone();
-                let from = seen.min + seen.size() * 0.3;
-                let to = seen.min + seen.size() * 0.7;
-                let mut draw = |ctx: &Context| {
-                    let _ = editor.show(ctx, "Send");
-                };
-                let mut after = out;
-                // A tap before it, as the one that opened the dialog.
-                for events in click(mode, Pos2::new(2.0, 2.0)) {
-                    after = run(&ctx, size, events, &mut draw);
-                }
-                for events in drag(mode, from, to) {
-                    after = run(&ctx, size, events, &mut draw);
-                }
-                assert_eq!(
-                    picture(&after).0.min,
-                    whole.min,
-                    "{what}: the drag scrolled"
-                );
-                assert_ne!(editor.image(), &before, "{what}: nothing was drawn");
+        for (w, h) in PICTURES {
+            let what = format!("editor {mode:?} {size:?} {w}x{h}");
+            let ctx = context(mode);
+            let original = RgbaImage::from_pixel(w, h, Rgba([20, 20, 20, 255]));
+            let mut editor = EditorDialog::new(original);
+            let mut draw = |ctx: &Context| {
+                assert!(matches!(editor.show(ctx, "Send"), EditOutcome::Open));
+            };
+            let mut out = run(&ctx, size, Vec::new(), &mut draw);
+            for _ in 0..5 {
+                out = run(&ctx, size, Vec::new(), &mut draw);
             }
+            assert_clear(&out, size, &["Send", t("common.cancel")], &what);
+            let (whole, seen) = picture(&out);
+            report.push(format!(
+                "{what}: picture {:?} shown {:.2}",
+                whole.size(),
+                shown(&out)
+            ));
+            let before = editor.image().clone();
+            let from = seen.min + seen.size() * 0.3;
+            let to = seen.min + seen.size() * 0.7;
+            let mut draw = |ctx: &Context| {
+                let _ = editor.show(ctx, "Send");
+            };
+            let mut after = out;
+            // A tap before it, as the one that opened the dialog.
+            for events in click(mode, Pos2::new(2.0, 2.0)) {
+                after = run(&ctx, size, events, &mut draw);
+            }
+            for events in drag(mode, from, to) {
+                after = run(&ctx, size, events, &mut draw);
+            }
+            assert_eq!(
+                picture(&after).0.min,
+                whole.min,
+                "{what}: the drag scrolled"
+            );
+            assert_ne!(editor.image(), &before, "{what}: nothing was drawn");
         }
     }
     println!("{}", report.join("\n"));
 }
 
-#[test]
-fn the_crop_tool_keeps_its_buttons_off_the_picture_and_selects_under_both_pointers() {
+/// The crop tool keeps its buttons off the picture and selects under both pointers.
+fn crop_tool_at(size: Vec2) {
     let mut report = Vec::new();
     for mode in [InputMode::Mouse, InputMode::Touch] {
-        for size in SIZES {
-            for (w, h) in PICTURES {
-                let what = format!("crop {mode:?} {size:?} {w}x{h}");
-                let ctx = context(mode);
-                let image = RgbaImage::from_pixel(w, h, Rgba([20, 20, 20, 255]));
-                let mut dialog = CropDialog::new(image);
-                let mut hide = false;
-                let mut outcome = None;
-                let mut draw = |ctx: &Context| {
-                    if let CropOutcome::Send(_, got) = dialog.show(ctx, &mut hide) {
-                        outcome = Some(got);
-                    }
-                };
-                let mut out = run(&ctx, size, Vec::new(), &mut draw);
-                for _ in 0..5 {
-                    out = run(&ctx, size, Vec::new(), &mut draw);
+        for (w, h) in PICTURES {
+            let what = format!("crop {mode:?} {size:?} {w}x{h}");
+            let ctx = context(mode);
+            let image = RgbaImage::from_pixel(w, h, Rgba([20, 20, 20, 255]));
+            let mut dialog = CropDialog::new(image);
+            let mut hide = false;
+            let mut outcome = None;
+            let mut draw = |ctx: &Context| {
+                if let CropOutcome::Send(_, got) = dialog.show(ctx, &mut hide) {
+                    outcome = Some(got);
                 }
-                let labels = [
-                    t("attach.send_selection"),
-                    t("attach.send_whole"),
-                    t("attach.retake"),
-                ];
-                assert_clear(&out, size, &labels, &what);
-                let (whole, seen) = picture(&out);
-                report.push(format!(
-                    "{what}: picture {:?} shown {:.2}",
-                    whole.size(),
-                    shown(&out)
-                ));
-                let from = seen.min + seen.size() * 0.2;
-                let to = seen.min + seen.size() * 0.8;
-                let mut after = out;
-                // A tap before it, as the one that opened the dialog.
-                for events in click(mode, Pos2::new(2.0, 2.0)) {
-                    after = run(&ctx, size, events, &mut draw);
-                }
-                for events in drag(mode, from, to) {
-                    after = run(&ctx, size, events, &mut draw);
-                }
-                assert_eq!(
-                    picture(&after).0.min,
-                    whole.min,
-                    "{what}: the drag scrolled"
-                );
-                let send = button(&after, t("attach.send_selection")).center();
-                for events in click(mode, send) {
-                    run(&ctx, size, events, &mut draw);
-                }
-                let got = outcome.unwrap_or_else(|| panic!("{what}: no selection was sent"));
-                assert!(got.0 < w && got.1 <= h, "{what}: sent {got:?}");
+            };
+            let mut out = run(&ctx, size, Vec::new(), &mut draw);
+            for _ in 0..5 {
+                out = run(&ctx, size, Vec::new(), &mut draw);
             }
+            let labels = [
+                t("attach.send_selection"),
+                t("attach.send_whole"),
+                t("attach.retake"),
+            ];
+            assert_clear(&out, size, &labels, &what);
+            let (whole, seen) = picture(&out);
+            report.push(format!(
+                "{what}: picture {:?} shown {:.2}",
+                whole.size(),
+                shown(&out)
+            ));
+            let from = seen.min + seen.size() * 0.2;
+            let to = seen.min + seen.size() * 0.8;
+            let mut after = out;
+            // A tap before it, as the one that opened the dialog.
+            for events in click(mode, Pos2::new(2.0, 2.0)) {
+                after = run(&ctx, size, events, &mut draw);
+            }
+            for events in drag(mode, from, to) {
+                after = run(&ctx, size, events, &mut draw);
+            }
+            assert_eq!(
+                picture(&after).0.min,
+                whole.min,
+                "{what}: the drag scrolled"
+            );
+            let send = button(&after, t("attach.send_selection")).center();
+            for events in click(mode, send) {
+                run(&ctx, size, events, &mut draw);
+            }
+            let got = outcome.unwrap_or_else(|| panic!("{what}: no selection was sent"));
+            assert!(got.0 < w && got.1 <= h, "{what}: sent {got:?}");
         }
     }
     println!("{}", report.join("\n"));
+}
+
+/// A test of each tool at each size, so that they run side by side: drawing on the large
+/// pictures takes a debug build a while.
+macro_rules! at_sizes {
+    ($($name:ident: $width:literal x $height:literal,)*) => {$(
+        mod $name {
+            use egui::vec2;
+
+            #[test]
+            fn editor() {
+                super::editor_at(vec2($width, $height));
+            }
+
+            #[test]
+            fn crop_tool() {
+                super::crop_tool_at(vec2($width, $height));
+            }
+        }
+    )*};
+}
+
+at_sizes! {
+    wide_568_320: 568.0 x 320.0,
+    tall_320_568: 320.0 x 568.0,
+    tall_360_800: 360.0 x 800.0,
+    wide_800_360: 800.0 x 360.0,
+    tall_768_1024: 768.0 x 1024.0,
+    wide_1280_800: 1280.0 x 800.0,
 }
