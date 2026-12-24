@@ -13,12 +13,10 @@
 //! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
 
 use std::collections::HashMap;
-#[cfg(any(not(target_arch = "wasm32"), test))]
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::{ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
-#[cfg(any(not(target_arch = "wasm32"), test))]
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use image::{AnimationDecoder, DynamicImage};
 
