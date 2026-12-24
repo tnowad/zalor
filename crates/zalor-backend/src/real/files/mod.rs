@@ -12,6 +12,7 @@ pub mod download_index;
 pub mod file_prefs;
 pub(super) mod media;
 pub(super) mod media_cache;
+mod partial;
 pub(super) mod resp_cache;
 pub(super) mod sign_out;
 mod tasks;
@@ -19,6 +20,7 @@ pub(super) mod temp;
 mod write;
 use super::files;
 pub(super) use decrypted::fetch_into;
+pub(super) use partial::sweep_staging;
 use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
@@ -139,17 +141,24 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             .filter(|p| (open || p.parent() == Some(dir.as_path())) && same_type(p, &name));
         // A file of an encrypted chat not here yet is decrypted on disk, not in memory.
         let keyed = super::e2ee::media_target(&url)?.1.is_some();
-        let decrypted = if reuse.is_none() && known.is_none() && keyed {
+        // In the user's own folder, what is decrypted is written where a crash does not leave
+        // it behind.
+        let staging = (!open && keyed && reuse.is_none())
+            .then(|| partial::Staging::new(&dir, live.sync_root.as_deref()))
+            .transpose()
+            .map_err(|e| format!("cannot write in {}: {e}", dir.display()))?;
+        let work = staging.as_ref().map_or(dir.as_path(), partial::Staging::path);
+        let mut decrypted = if reuse.is_none() && known.is_none() && keyed {
             let progress = reporter(&live, 0, |done, total| ClientEvent::FileProgress {
                 url: url.clone(),
                 done,
                 total,
             });
-            Some(fetch_into(&live, &url, &dir, &progress).await?)
+            Some(fetch_into(&live, &url, work, &progress).await?)
         } else {
             None
         };
-        let bytes = match (&reuse, known) {
+        let mut bytes = match (&reuse, known) {
             (Some(_), _) => None,
             (None, Some(from)) => {
                 let read = tokio::task::spawn_blocking(move || std::fs::read(from))
@@ -160,6 +169,15 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             (None, None) if decrypted.is_some() => None,
             (None, None) => Some(fetch(&live, &url).await?),
         };
+        // A copy of a decrypted file is as private as the download of one.
+        if staging.is_some()
+            && let Some(copy) = bytes.take()
+        {
+            let cannot = |e: io::Error| format!("cannot write in {}: {e}", dir.display());
+            let mut temp = temp_in(work).map_err(cannot)?;
+            temp.write_all(&copy).map_err(cannot)?;
+            decrypted = Some(temp);
+        }
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
         let fence = live.fence.clone();
         let store = move || {
@@ -188,6 +206,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     None => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
                 },
             };
+            drop(staging);
             // Indexed: the waiters can have it.
             drop(claim);
             if open {

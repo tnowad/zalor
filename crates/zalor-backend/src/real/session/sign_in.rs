@@ -299,6 +299,7 @@ impl<P: Platform> Runner<P> {
         if let Some(root) = self.live.as_ref().and_then(|l| l.sync_root.clone()) {
             drop(tokio::task::spawn_blocking(move || {
                 files::sweep_partial(&root);
+                files::sweep_staging(&root);
             }));
         }
         if let Some(live) = &self.live {
