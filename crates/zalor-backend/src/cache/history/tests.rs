@@ -1,0 +1,350 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zalor_model::{Reactions, Timestamp, UserId};
+
+use super::*;
+
+fn conv() -> ConvId {
+    ConvId::new("u:1")
+}
+
+fn msg(id: u32, ts: i64, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(id.to_string()),
+        local_id: None,
+        sender: UserId::new("1"),
+        ts: Timestamp(ts),
+        body: MessageBody::Text(text.to_owned()),
+        reactions: Reactions::default(),
+    }
+}
+
+fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
+    HistoryOp::Put {
+        conv: conv.clone(),
+        message: m,
+        ttl: 0,
+    }
+}
+
+fn put(id: u32, text: &str) -> HistoryOp {
+    put_in(&conv(), msg(id, i64::from(id) * 10, text))
+}
+
+fn id(n: u32) -> MsgId {
+    MsgId::new(n.to_string())
+}
+
+fn open(dir: &Path) -> History {
+    History::open(dir, "me").unwrap()
+}
+
+fn texts(page: &Page) -> Vec<String> {
+    page.messages
+        .iter()
+        .map(|m| m.body.preview_text())
+        .collect()
+}
+
+fn all(history: &History) -> Vec<String> {
+    texts(&history.page(&conv(), None, 100_000, 0).unwrap())
+}
+
+/// Every file of the history.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            out.extend(files(&entry.path()));
+        } else {
+            out.push(entry.path());
+        }
+    }
+    out
+}
+
+fn on_disk(dir: &Path, needle: &str) -> bool {
+    files(dir)
+        .iter()
+        .any(|f| String::from_utf8_lossy(&fs::read(f).unwrap()).contains(needle))
+}
+
+fn segments(dir: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<_> = files(dir)
+        .into_iter()
+        .filter(|f| f.extension().is_some_and(|x| x == "seg"))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn pages_back_through_many_segments_and_applying_twice_changes_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    let ops: Vec<_> = (1000..2600).map(|n| put(n, &format!("t{n}"))).collect();
+    history.apply(&ops).unwrap();
+    assert!(segments(d.path()).len() > 2);
+    let sizes = |d: &Path| files(d).iter().map(|f| f.metadata().unwrap().len()).sum::<u64>();
+    let before = sizes(d.path());
+    history.apply(&ops).unwrap();
+    assert_eq!(sizes(d.path()), before);
+
+    let mut cursor = None;
+    let mut seen = Vec::new();
+    loop {
+        let page = history.page(&conv(), cursor.as_ref(), 70, 0).unwrap();
+        cursor = page.messages.first().map(|m| m.server_id.clone());
+        let mut got = texts(&page);
+        got.append(&mut seen);
+        seen = got;
+        if !page.has_older {
+            break;
+        }
+    }
+    let want: Vec<String> = (1000..2600).map(|n| format!("t{n}")).collect();
+    assert_eq!(seen, want);
+}
+
+#[test]
+fn older_messages_appended_later_still_page_in_time_order() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    let newest: Vec<_> = (600..1200).map(|n| put(n, &format!("t{n}"))).collect();
+    let older: Vec<_> = (100..600).rev().map(|n| put(n, &format!("t{n}"))).collect();
+    history.apply(&newest).unwrap();
+    history.apply(&older).unwrap();
+    let page = history.page(&conv(), Some(&id(602)), 4, 0).unwrap();
+    assert_eq!(texts(&page), ["t598", "t599", "t600", "t601"]);
+    assert!(page.has_older);
+
+    let until = history.until(&conv(), &id(598), Some(&id(602)), 2, 0);
+    let until = until.unwrap().unwrap();
+    assert_eq!(texts(&until), ["t596", "t597", "t598", "t599", "t600", "t601", "t602"]);
+    assert!(until.has_older);
+    assert!(history.until(&conv(), &id(9), None, 2, 0).unwrap().is_none());
+}
+
+#[test]
+fn edits_reach_old_segments_and_the_text_leaves_the_disk() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    let ops: Vec<_> = (1000..2000).map(|n| put(n, &format!("text-{n}."))).collect();
+    history.apply(&ops).unwrap();
+    let react = HistoryOp::React {
+        conv: conv(),
+        msg: id(1002),
+        user: UserId::new("9"),
+        icon: Some("/-heart".into()),
+        action: Some("a1".into()),
+    };
+    history
+        .apply(&[
+            HistoryOp::Recall {
+                conv: conv(),
+                msg: id(1000),
+            },
+            HistoryOp::Delete {
+                conv: conv(),
+                msg: id(1001),
+            },
+            react.clone(),
+            react,
+        ])
+        .unwrap();
+    assert!(!on_disk(d.path(), "text-1000."));
+    assert!(!on_disk(d.path(), "text-1001."));
+    let first = history.page(&conv(), Some(&id(1003)), 10, 0).unwrap();
+    assert_eq!(first.messages.len(), 2);
+    assert_eq!(first.messages[0].body, MessageBody::Recalled);
+    let mut wanted = Reactions::default();
+    wanted.add("/-heart", &UserId::new("9"), 1);
+    wanted.note_applied("a1");
+    assert_eq!(first.messages[1].reactions, wanted, "counted once");
+
+    // A copy from elsewhere neither brings back what was removed nor takes the reaction.
+    history
+        .apply(&[put(1000, "text-1000."), put(1001, "text-1001."), put(1002, "text-1002.")])
+        .unwrap();
+    assert!(!on_disk(d.path(), "text-1000."));
+    assert!(!on_disk(d.path(), "text-1001."));
+    let again = history.page(&conv(), Some(&id(1003)), 10, 0).unwrap();
+    assert_eq!(again.messages[1].reactions, wanted);
+    assert_eq!(
+        history.gone(&conv()).unwrap(),
+        [id(1001)].into_iter().collect()
+    );
+}
+
+#[test]
+fn a_recall_or_delete_of_a_message_not_stored_yet_holds() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history
+        .apply(&[
+            HistoryOp::Delete {
+                conv: conv(),
+                msg: id(5),
+            },
+            HistoryOp::Recall {
+                conv: conv(),
+                msg: id(6),
+            },
+            put(5, "deleted"),
+            put(6, "recalled"),
+        ])
+        .unwrap();
+    assert!(all(&history).is_empty());
+    let mut recalled = msg(6, 60, "");
+    recalled.body = MessageBody::Recalled;
+    history.apply(&[put_in(&conv(), recalled)]).unwrap();
+    assert_eq!(history.page(&conv(), None, 10, 0).unwrap().messages.len(), 1);
+}
+
+#[test]
+fn a_deleted_chat_goes_and_does_not_come_back_from_a_copy() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one-"), put(2, "two-")]).unwrap();
+    history
+        .apply(&[HistoryOp::DropChat {
+            conv: conv(),
+            up_to: Timestamp(20),
+        }])
+        .unwrap();
+    assert!(!on_disk(d.path(), "one-") && !on_disk(d.path(), "two-"));
+    history.apply(&[put(2, "two-"), put(3, "three")]).unwrap();
+    assert_eq!(all(&history), ["three"]);
+}
+
+#[test]
+fn an_interrupted_append_is_cut_off_and_a_damaged_line_keeps_the_rest() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one"), put(2, "two")]).unwrap();
+    let seg = segments(d.path()).remove(0);
+    let mut bytes = fs::read(&seg).unwrap();
+    bytes.extend_from_slice(b"{\"M\":{\"m\":{\"server_id");
+    fs::write(&seg, &bytes).unwrap();
+    assert_eq!(all(&history), ["one", "two"]);
+    history.apply(&[put(3, "three")]).unwrap();
+    assert_eq!(all(&history), ["one", "two", "three"]);
+
+    let text = fs::read_to_string(&seg).unwrap().replace("\"two\"", "\"two");
+    fs::write(&seg, text).unwrap();
+    assert_eq!(all(&history), ["one", "three"]);
+    let aside = |d: &Path| {
+        files(d)
+            .iter()
+            .any(|f| f.to_string_lossy().ends_with(".unreadable"))
+    };
+    history.apply(&[put(4, "four")]).unwrap();
+    assert!(aside(d.path()), "kept aside");
+    assert_eq!(all(&history), ["one", "three", "four"]);
+    // It may hold what is removed now.
+    history
+        .apply(&[HistoryOp::Delete {
+            conv: conv(),
+            msg: id(1),
+        }])
+        .unwrap();
+    assert!(!aside(d.path()));
+}
+
+#[test]
+fn a_lost_meta_is_rebuilt() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one")]).unwrap();
+    for file in files(d.path()) {
+        if file.file_name().is_some_and(|n| n == "meta") {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    assert_eq!(all(&history), ["one"]);
+    let mut found = Vec::new();
+    history
+        .scan(0, |c, m| found.push((c.clone(), m.server_id.clone())))
+        .unwrap();
+    assert_eq!(found, [(conv(), id(1))]);
+}
+
+#[test]
+fn disappearing_messages_are_not_read_and_are_removed() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history
+        .apply(&[
+            put(1, "stays"),
+            HistoryOp::Put {
+                conv: conv(),
+                message: msg(2, 1_000, "vanishes"),
+                ttl: 500,
+            },
+        ])
+        .unwrap();
+    assert_eq!(history.page(&conv(), None, 10, 1_499).unwrap().messages.len(), 2);
+    assert_eq!(history.page(&conv(), None, 10, 1_500).unwrap().messages.len(), 1);
+    history.enforce(Limits::default(), 1_500).unwrap();
+    assert!(!on_disk(d.path(), "vanishes"));
+    assert!(on_disk(d.path(), "stays"));
+}
+
+#[test]
+fn limits_remove_the_oldest_first() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    let other = ConvId::new("u:2");
+    let ops: Vec<_> = (1000..2000)
+        .map(|n| put(n, &format!("t{n}")))
+        .chain((3000..3400).map(|n| put_in(&other, msg(n, i64::from(n) * 10, "newer"))))
+        .collect();
+    history.apply(&ops).unwrap();
+    let whole = history.size();
+    history.enforce(Limits::default(), 1_000_000).unwrap();
+    assert_eq!(history.size(), whole, "keep everything");
+
+    history
+        .enforce(
+            Limits {
+                max_bytes: whole / 2,
+                max_age_ms: 0,
+            },
+            1_000_000,
+        )
+        .unwrap();
+    assert!(history.size() <= whole / 2 + 4096, "{}", history.size());
+    assert_eq!(history.page(&other, None, 1000, 0).unwrap().messages.len(), 400);
+    let left = all(&history);
+    assert_eq!(left.last().map(String::as_str), Some("t1999"));
+    // What the limit removed is not stored again.
+    history.apply(&[put(1000, "t1000")]).unwrap();
+    assert_eq!(all(&history), left);
+
+    history
+        .enforce(
+            Limits {
+                max_bytes: 0,
+                max_age_ms: 1_000,
+            },
+            30_000,
+        )
+        .unwrap();
+    assert!(all(&history).is_empty());
+    assert_eq!(history.page(&other, None, 1000, 0).unwrap().messages.len(), 400);
+}
+
+#[cfg(unix)]
+#[test]
+fn files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    open(d.path()).apply(&[put(1, "one")]).unwrap();
+    for file in files(d.path()) {
+        let mode = file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", file.display());
+        let mode = file.parent().unwrap().metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+}

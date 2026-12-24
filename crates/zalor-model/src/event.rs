@@ -274,6 +274,13 @@ pub enum ClientEvent {
         reason: String,
     },
     /// The sender recalled `msg`: its content is replaced by the recall notice.
+    /// A page read from the history on this device ([`Command::LoadHistory`]): shown like
+    /// [`Self::HistoryLoaded`], not stored again.
+    LocalHistoryLoaded {
+        conv: ConvId,
+        messages: Vec<IncomingMessage>,
+        has_older: bool,
+    },
     MessageRecalled {
         conv: ConvId,
         msg: MsgId,
@@ -563,6 +570,7 @@ zalo_redact::redacted_debug!(
         CallPeerCamera,
         MediaLoaded,
         MediaFailed,
+        LocalHistoryLoaded,
         MessageRecalled,
         NoticeUpdated,
         FileDownloaded,

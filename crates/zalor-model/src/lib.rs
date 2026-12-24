@@ -163,7 +163,7 @@ pub use state::presence::{
 };
 pub use state::{
     CACHED_MESSAGES, CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS,
-    MAX_WINDOW_MESSAGES, Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster,
+    MAX_WINDOW_MESSAGES, HistoryOp, Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster,
     SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad, forwardable,
 };
 pub use sticker::StickerSource;

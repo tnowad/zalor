@@ -111,7 +111,13 @@ fn remove_counted(path: &Path) -> io::Result<u64> {
 
 /// The per-account folders of `<data>` besides the ones above, whose files are also named for
 /// their account.
-const OTHER_PER_ACCOUNT: [&str; 4] = ["imported-history", "attachments", "queues", "history"];
+const OTHER_PER_ACCOUNT: [&str; 5] = [
+    "imported-history",
+    "attachments",
+    "queues",
+    "history",
+    crate::cache::history::DIR_NAME,
+];
 
 /// The ids the files and folders of `dir` are named for.
 fn named_in(dir: &Path) -> Vec<String> {
@@ -265,7 +271,10 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
+    let history = crate::cache::history::path_for(data, account);
+    report.history = history.map_or(0, |dir| size_of(&dir));
     report.system = size_of(data)
+        .saturating_sub(report.history)
         .saturating_sub(report.chat_data)
         .saturating_sub(others_in_data)
         .saturating_sub(cache_in_data);

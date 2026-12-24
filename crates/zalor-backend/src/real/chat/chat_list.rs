@@ -30,6 +30,7 @@ use zalo_client::api::{GetLastMsgs, ListArchived, ListHidden};
 use zalo_client::compose::{fetch_group_history, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
+    MsgId,
     ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, StoredHit, Timestamp,
     search::{Query, searchable_text},
 };
@@ -39,7 +40,9 @@ use std::path::Path;
 
 use zalo_client::sync2::StoredConversation;
 
+use super::local_history;
 use super::search_index::{self, Doc, SearchIndex};
+use crate::cache::history::History;
 use super::{Live, map, row_sync};
 
 /// The control `act_type`s of changes made on another device.
@@ -572,11 +575,55 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     let (uid, root) = (live.uid.clone(), live.sync_root.clone());
     // The search saves its index (and keeps it in memory): neither after sign-out.
     let fence = live.fence.clone();
-    let search = move || fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q));
+    let search = move || {
+        fence.write(|| {
+            let hits = stored_hits(root.as_deref(), &uid, &stored, &q);
+            with_local_hits(root.as_deref(), &uid, hits, &q)
+        })
+    };
     let hits = super::blocking(move || Ok(search().unwrap_or_default()))
         .await
         .unwrap_or_default();
     live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));
+}
+
+/// Adds what the history on this device matches to the synced copy's `hits`, and drops those
+/// of them that were removed here since.
+fn with_local_hits(
+    root: Option<&Path>,
+    uid: &str,
+    mut hits: Vec<StoredHit>,
+    q: &Query,
+) -> Vec<StoredHit> {
+    let Some(history) = root.and_then(|root| History::open(root, uid)) else {
+        return hits;
+    };
+    let now = map::now().millis();
+    let found = local_history::matching(&history, now, STORED_LIMIT, |m| {
+        searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
+    })
+    .unwrap_or_else(|e| {
+        log::warn!("cannot search the message history: {}", e.kind());
+        Vec::new()
+    });
+    let mut gone: HashMap<ConvId, HashSet<MsgId>> = HashMap::new();
+    hits.retain(|hit| {
+        !gone
+            .entry(hit.conv.clone())
+            .or_insert_with(|| history.gone(&hit.conv).unwrap_or_default())
+            .contains(&hit.message.server_id)
+    });
+    // The copy here is the newer one: it has the edits.
+    let here: HashSet<(&ConvId, &MsgId)> = found.iter().map(|(c, m)| (c, &m.server_id)).collect();
+    hits.retain(|hit| !here.contains(&(&hit.conv, &hit.message.server_id)));
+    hits.extend(
+        found
+            .into_iter()
+            .map(|(conv, message)| StoredHit { conv, message }),
+    );
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.message.ts));
+    hits.truncate(STORED_LIMIT);
+    hits
 }
 
 fn stored_hits(

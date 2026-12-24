@@ -4,7 +4,8 @@ use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
     fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, map, mark_group_read,
+    link, load_conversations, load_group_history, load_synced_history, local_history, map,
+    mark_group_read,
     my_profile, presence, privacy, recent_store, social, t, todo, translate, vanish, voice_text,
 };
 
@@ -57,7 +58,7 @@ impl<P: Platform> Runner<P> {
                 }
                 (Some(live), Some((ThreadKind::User, uid))) => {
                     let uid = uid.to_owned();
-                    tokio::spawn(load_synced_history(live, conv, uid, before));
+                    tokio::spawn(load_synced_history(live, conv, uid, before, limit));
                 }
                 (None, _) => self.emit(ClientEvent::HistoryUnavailable {
                     conv,
@@ -68,6 +69,11 @@ impl<P: Platform> Runner<P> {
                     reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
+            Command::LoadHistoryUntil { conv, msg, before } => {
+                if let Some(live) = live {
+                    tokio::spawn(local_history::load_until(live, conv, msg, before));
+                }
+            }
             Command::SendText {
                 conv,
                 local_id,

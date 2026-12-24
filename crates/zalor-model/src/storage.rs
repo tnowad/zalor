@@ -152,7 +152,15 @@ pub struct FilePrefs {
     pub save_dir: Option<String>,
     /// Extensions the user chose to always open (`z_file_white_list`), lower case, no dot.
     pub trusted_extensions: Vec<String>,
+    /// The most the message history on this device takes, in MiB; 0 keeps everything.
+    pub history_max_mb: u32,
+    /// How long it keeps a message, in days; 0 keeps everything.
+    pub history_max_days: u32,
 }
+
+/// The choices of "Message history" (0 = no limit).
+pub const HISTORY_SIZES_MB: [u32; 4] = [256, 1024, 4096, 0];
+pub const HISTORY_DAYS: [u32; 4] = [30, 365, 1095, 0];
 
 zalo_redact::redacted_debug!(struct FilePrefs { auto_download, auto_download_videos, auto_download_max_mb });
 
@@ -164,6 +172,8 @@ impl Default for FilePrefs {
             auto_download_max_mb: 30,
             save_dir: None,
             trusted_extensions: Vec::new(),
+            history_max_mb: 1024,
+            history_max_days: 0,
         }
     }
 }
@@ -344,8 +354,10 @@ pub struct StorageReport {
     pub saved_files: u64,
     /// Temporary data that makes the app faster and can be cleared.
     pub cache: u64,
-    /// Chat history and what the app needs to run. Never cleared from here.
+    /// The chat cache and what the app needs to run. Never cleared from here.
     pub system: u64,
+    /// The message history on this device (docs/history.md), bounded by its limits.
+    pub history: u64,
     /// Data of other accounts that signed in on this computer.
     pub other_accounts: u64,
     /// How many other accounts.
@@ -361,7 +373,12 @@ pub struct StorageReport {
 impl StorageReport {
     /// All of zalor's data ("Zalo Data").
     pub fn total(&self) -> u64 {
-        self.chat_data + self.saved_files + self.cache + self.system + self.other_accounts
+        self.chat_data
+            + self.saved_files
+            + self.cache
+            + self.system
+            + self.history
+            + self.other_accounts
     }
 }
 

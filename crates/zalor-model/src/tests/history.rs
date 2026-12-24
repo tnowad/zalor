@@ -618,3 +618,78 @@ fn preview_text_per_body() {
         ("a", Some("a\nb"))
     );
 }
+
+/// The open conversation keeps what was paged back to, past the cap, until it is left.
+#[test]
+fn paging_back_past_the_cap_keeps_the_older_page() {
+    let mut s = signed_in();
+    let _ = s.open_conversation(&conv("b"));
+    let page = |prefix: &str, from: i64, n: i64| ClientEvent::LocalHistoryLoaded {
+        conv: conv("b"),
+        messages: (0..n)
+            .map(|i| incoming(&format!("{prefix}{i}"), "bob", from + i, "x"))
+            .collect(),
+        has_older: true,
+    };
+    let cap = i64::try_from(MAX_WINDOW_MESSAGES).unwrap();
+    s.apply(page("m", 40_000, cap));
+    for step in 1..=3 {
+        s.apply(page(&format!("h{step}-"), 40_000 - step * 100, 50));
+    }
+    assert_eq!(
+        s.messages(&conv("b")).unwrap().len(),
+        MAX_WINDOW_MESSAGES + 150
+    );
+    let _ = s.open_conversation(&conv("a"));
+    assert_eq!(
+        s.messages(&conv("b")).unwrap().len(),
+        MAX_WINDOW_MESSAGES,
+        "back to the usual size"
+    );
+    assert!(s.messages(&conv("b")).unwrap().has_older());
+}
+
+#[test]
+fn the_history_log_has_what_arrives_and_every_later_change() {
+    let mut s = signed_in();
+    let quiet = incoming("q1", "bob", 1_000, "not logged");
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: quiet,
+    });
+    assert!(s.take_history_ops().is_empty(), "nobody writes a history");
+    s.keep_history();
+    assert_eq!(s.history_seed().len(), 1);
+    let m = incoming("n1", "bob", 2_000, "hi");
+    let arrived = ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: m.clone(),
+    };
+    s.apply(arrived.clone());
+    s.apply(arrived);
+    s.apply(ClientEvent::LocalHistoryLoaded {
+        conv: conv("b"),
+        messages: vec![incoming("old", "bob", 500, "from disk")],
+        has_older: false,
+    });
+    s.apply(ClientEvent::MessageRecalled {
+        conv: conv("b"),
+        msg: MsgId::new("not-loaded"),
+    });
+    s.apply(ClientEvent::MessageDeleted {
+        conv: conv("b"),
+        msg: MsgId::new("n1"),
+    });
+    let ops = s.take_history_ops();
+    assert!(
+        matches!(
+            ops.as_slice(),
+            [
+                HistoryOp::Put { message, .. },
+                HistoryOp::Recall { .. },
+                HistoryOp::Delete { .. },
+            ] if message.server_id == m.server_id
+        ),
+        "{ops:?}"
+    );
+}

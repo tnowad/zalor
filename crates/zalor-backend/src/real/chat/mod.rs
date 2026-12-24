@@ -5,6 +5,7 @@ pub(super) mod chat_list;
 pub(super) mod cloud_segments;
 pub(super) mod conv_notices;
 pub(super) mod history;
+pub(super) mod local_history;
 pub(super) mod remote_delete;
 pub(super) mod row_sync;
 pub(super) mod social;

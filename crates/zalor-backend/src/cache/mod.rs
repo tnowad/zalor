@@ -21,6 +21,7 @@
 //! recently written one) is restored at start-up. The files of earlier versions,
 //! `chat-cache/<uid>.json` and `chat-cache.json`, are moved into the folder.
 
+pub mod history;
 mod marks;
 mod store;
 #[cfg(test)]
@@ -89,6 +90,7 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
+    paths.extend(history::path_for(data_dir, uid));
     // The folder before the stub: a folder without its stub is removed at the next start.
     paths.push(folder);
     paths.push(single);
@@ -210,9 +212,7 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         return;
     };
     let older = older.snapshot;
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let now = now_ms();
     let ttls: HashMap<&MsgId, i64> = [&older.vanish, &newer.vanish]
         .into_iter()
         .flat_map(|v| v.messages.iter().map(|(id, ttl)| (id, *ttl)))
@@ -284,6 +284,12 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
             None => newer.messages.push(CachedMessages { conv, messages }),
         }
     }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Replaces the account's cache with `snapshot`.
@@ -511,6 +517,7 @@ impl CacheSaver {
         let counted = Arc::clone(&ticks);
         // Before any event is applied: nothing is acknowledged that was not handed here.
         model.lock().state_mut().keep_save_marks();
+        model.lock().state_mut().keep_history();
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {

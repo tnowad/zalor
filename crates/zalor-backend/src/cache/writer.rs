@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Snapshot, State, UserId,
+    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, Profile, Snapshot,
+    State, UserId,
 };
 use zalor_ui::SharedModel;
 
+use super::history::{History, Limits};
 use super::marks::Unacknowledged;
 use super::store::{
     self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
@@ -514,6 +516,55 @@ fn remove_naming(path: &Path, ids: &[Vec<u8>]) {
     }
 }
 
+/// The history is checked against its limits after this much was added to it.
+const ENFORCE_EVERY: u64 = 4 << 20;
+
+/// What is still to go into the message history.
+#[derive(Default)]
+struct Unstored {
+    ops: Vec<HistoryOp>,
+    /// Whose they are.
+    owner: Option<(String, u64)>,
+    added: u64,
+    /// What was last enforced, and on whose history.
+    enforced: Option<((String, u64), Limits)>,
+}
+
+impl Unstored {
+    fn take(&mut self, account: &(String, u64), history: &History, state: &mut State) {
+        if self.owner.as_ref() != Some(account) {
+            self.ops.clear();
+            self.owner = Some(account.clone());
+        }
+        if !state.keeps_history() {
+            return;
+        }
+        // A new history starts with what is loaded.
+        if self.ops.is_empty() && !history.exists() {
+            self.ops = state.history_seed();
+        }
+        self.ops.append(&mut state.take_history_ops());
+    }
+
+    /// Writes what was taken, then applies the limits when they are new or enough was added.
+    fn write(&mut self, history: &History) -> io::Result<()> {
+        self.added += history.apply(&self.ops)?;
+        self.ops.clear();
+        let prefs = crate::real::file_prefs::current();
+        let limits = Limits {
+            max_bytes: u64::from(prefs.history_max_mb) << 20,
+            max_age_ms: i64::from(prefs.history_max_days) * 24 * 60 * 60 * 1000,
+        };
+        let now = self.owner.clone().map(|owner| (owner, limits));
+        if self.enforced != now || self.added >= ENFORCE_EVERY {
+            history.enforce(limits, super::now_ms())?;
+            self.enforced = now;
+            self.added = 0;
+        }
+        Ok(())
+    }
+}
+
 /// The state of the background writer.
 pub(super) struct Writer {
     /// Whose cache is in the model, and since which [`State::data_epoch`].
@@ -524,6 +575,7 @@ pub(super) struct Writer {
     durable: Option<u64>,
     disk: Option<Disk>,
     marks: Unacknowledged,
+    history: Unstored,
 }
 
 impl Writer {
@@ -534,6 +586,7 @@ impl Writer {
             durable: None,
             disk: None,
             marks: Unacknowledged::default(),
+            history: Unstored::default(),
         }
     }
 
@@ -647,6 +700,7 @@ impl Writer {
             self.marks.report(model, true);
             return false;
         };
+        let history = History::open(data_dir, &account.0);
         let (changes, look) = {
             let mut core = model.lock();
             let state = core.state_mut();
@@ -659,9 +713,17 @@ impl Writer {
             // With the look, under one lock: what a mark covers is in it.
             self.marks
                 .take(self.account.as_ref(), state.take_save_marks());
+            if let Some(history) = &history {
+                self.history.take(&account, history, state);
+            }
             (state.changes(), disk.look(state, head))
         };
-        let written = disk.write(look);
+        // The history before anything counts as written: the cursors pass what it holds too.
+        let written = disk.write(look).and_then(|()| {
+            history
+                .as_ref()
+                .map_or(Ok(()), |history| self.history.write(history))
+        });
         drop(files);
         match written {
             Ok(()) => {
@@ -682,7 +744,12 @@ impl Writer {
     /// What the model holds is not to be written: its marks are never called, and nothing is
     /// left to do until it changes.
     fn skip(&mut self, model: &SharedModel, changes: u64) -> bool {
-        drop(model.lock().state_mut().take_save_marks());
+        {
+            let mut core = model.lock();
+            drop(core.state_mut().take_save_marks());
+            drop(core.state_mut().take_history_ops());
+        }
+        self.history.ops.clear();
         self.marks.clear();
         self.written = Some(changes);
         self.durable = None;

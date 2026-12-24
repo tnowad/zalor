@@ -49,7 +49,9 @@ impl State {
                     self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
-            ClientEvent::Restored(snapshot) => self.restore(*snapshot),
+            ClientEvent::Restored(snapshot) => {
+                self.without_history(|state| state.restore(*snapshot));
+            }
             ClientEvent::LoggedIn(account) => {
                 self.password_form = None;
                 if self
@@ -120,6 +122,11 @@ impl State {
                 messages,
                 has_older,
             } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::LocalHistoryLoaded {
+                conv,
+                messages,
+                has_older,
+            } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
             ClientEvent::CloudPageLoaded {
                 conv,
                 before,
@@ -300,6 +307,7 @@ impl State {
         self.expired_in.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
+        self.clear_history_log();
         self.recalled_early.clear();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.

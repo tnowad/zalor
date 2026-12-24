@@ -4,7 +4,7 @@ use super::{
     Arc, ClientEvent, ConvId, GroupMsg, HistoryStore, Live, MsgId, MutexGuard, Names, PoisonError,
     Profile, RECENT_MESSAGES, StoredConversation, SyncPhase, SyncStatus, ThreadKind, Timestamp,
     Transport, UserId, WeakUnboundedSender, autodl, blocking, call, emit_to, group_cards, is_self,
-    look_up_users, map, resolve_users, social, text_now_for, to_group_msg,
+    look_up_users, map, resolve_users, social, text_now_for,
 };
 
 impl<T: Transport + 'static> Live<T> {
@@ -48,41 +48,6 @@ impl<T: Transport + 'static> Live<T> {
             log::warn!("cannot read the synced history: {e}");
             Vec::new()
         })
-    }
-
-    /// The synced copy of one conversation, as history messages, oldest first.
-    pub(in crate::real) async fn stored_history(
-        &self,
-        group: bool,
-        id: &str,
-    ) -> Vec<zalor_model::IncomingMessage> {
-        let Some(store) = self.history_store() else {
-            return Vec::new();
-        };
-        let id_owned = id.to_owned();
-        match blocking(move || store.load(group, &id_owned)).await {
-            Ok(Some(stored)) => {
-                let conv = stored.to_synced();
-                let thread = if group {
-                    ThreadKind::Group
-                } else {
-                    ThreadKind::User
-                };
-                let conv_id = map::conv_id(thread, id);
-                let msgs: Vec<GroupMsg> = stored
-                    .messages
-                    .iter()
-                    .map(|m| to_group_msg(&conv, m, &self.uid))
-                    .collect();
-                self.know(&conv_id, &msgs);
-                msgs.iter().map(|g| map::incoming(g, &self.uid)).collect()
-            }
-            Ok(None) => Vec::new(),
-            Err(e) => {
-                log::warn!("cannot read the synced history of a conversation: {e}");
-                Vec::new()
-            }
-        }
     }
 
     pub(in crate::real) fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {

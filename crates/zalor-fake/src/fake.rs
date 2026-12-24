@@ -260,6 +260,8 @@ impl Backend for FakeBackend {
                         shared.emit(event);
                     });
                 }
+                // The fake account keeps no history on disk.
+                Command::LoadHistoryUntil { .. } => {}
                 Command::SendText {
                     conv,
                     local_id,

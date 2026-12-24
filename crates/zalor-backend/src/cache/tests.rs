@@ -132,6 +132,7 @@ fn dir(name: &str) -> tempfile::TempDir {
 
 /// A writer for a model that holds `me`'s cache.
 fn writer_for(model: &SharedModel) -> Writer {
+    model.lock().state_mut().keep_history();
     let epoch = model.lock().state().data_epoch();
     Writer::new(Some(("me".into(), epoch)))
 }
@@ -254,7 +255,10 @@ fn only_what_changed_is_written() {
         .filter(|(path, bytes)| before.get(*path) != Some(bytes))
         .map(|(path, _)| path)
         .collect();
-    assert_eq!(changed, [&chat_file(d.path(), "g:2")]);
+    // And one segment of the history grows.
+    assert_eq!(changed.len(), 2, "{changed:?}");
+    assert_eq!(changed[0], &chat_file(d.path(), "g:2"));
+    assert!(changed[1].extension().is_some_and(|x| x == "seg"));
     assert_eq!(before.len(), after.len());
 
     // A second run finds the files right. "Not touched" shows as the old modification time.
@@ -342,7 +346,9 @@ fn files_are_private_and_names_tell_nothing() {
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&d.path().join(DIR_NAME)), 0o700);
     assert_eq!(mode(&folder(d.path())), 0o700);
-    let all = files(d.path());
+    let all = files(&d.path().join(DIR_NAME));
+    let single = single_path(&folder(d.path()));
+    assert_eq!(mode(&single), 0o600);
     assert_eq!(all.len(), 6, "stub, index, rows, people, two chats");
     for path in all.keys() {
         assert_eq!(mode(path), 0o600, "{}", path.display());
@@ -1440,4 +1446,49 @@ fn one_to_one_messages_outlive_a_run_of_an_earlier_version() {
         .collect();
     assert_eq!(ids, ["961"]);
     assert!(now.conversations.iter().any(|c| c.id == conv));
+}
+
+/// Messages that fall out of the cache are in the history, written before anything counts as
+/// saved; one that cannot be written acknowledges nothing.
+#[test]
+fn what_leaves_the_cache_is_in_the_history() {
+    let d = dir("history");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    for n in 0..200 {
+        receive(&model, "g:2", &(5_000 + n).to_string());
+    }
+    assert!(writer.tick(&model, d.path()));
+    let history = history::History::open(d.path(), "me").unwrap();
+    let conv = ConvId::new("g:2");
+    let stored = || history.page(&conv, None, 1_000, 0).unwrap().messages;
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 68);
+    assert_eq!(stored().len(), 201, "also what was there before");
+
+    // A recall of a message the cache no longer has.
+    apply(
+        &model,
+        ClientEvent::MessageRecalled {
+            conv: conv.clone(),
+            msg: MsgId::new("5000"),
+        },
+    );
+    writer.tick(&model, d.path());
+    let recalled = stored()
+        .into_iter()
+        .find(|m| m.server_id == MsgId::new("5000"))
+        .unwrap();
+    assert_eq!(recalled.body, MessageBody::Recalled);
+
+    // The history cannot be written: the writer says so and does it later.
+    let real = d.path().join(history::DIR_NAME);
+    let moved = d.path().join("moved");
+    fs::rename(&real, &moved).unwrap();
+    fs::write(&real, "in the way").unwrap();
+    receive(&model, "g:2", "9000");
+    assert!(!writer.tick(&model, d.path()));
+    fs::remove_file(&real).unwrap();
+    fs::rename(&moved, &real).unwrap();
+    assert!(writer.tick(&model, d.path()));
+    assert!(stored().iter().any(|m| m.server_id == MsgId::new("9000")));
 }

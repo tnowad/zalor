@@ -1,6 +1,6 @@
 //! Messages of a conversation: history, sending, receiving and reconciling.
 
-use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
+use super::{HISTORY_PAGE, HistoryOp, MAX_WINDOW_MESSAGES, State};
 
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
@@ -35,6 +35,7 @@ impl State {
                 }
             })
             .cloned();
+        self.log_message(conv, uid);
         if let Some(m) = updated
             && let Some(c) = self.conversations.get_mut(conv)
             && c.last_message.as_ref().is_some_and(|p| p.ts == m.ts)
@@ -49,6 +50,10 @@ impl State {
     }
 
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
+        self.log_history(HistoryOp::Recall {
+            conv: conv.clone(),
+            msg: msg.clone(),
+        });
         let found = self
             .windows
             .get_mut(conv)
@@ -106,6 +111,28 @@ impl State {
     pub fn request_older(&mut self, conv: &ConvId) -> Option<Command> {
         let now = self.clock;
         self.request_older_at(conv, now)
+    }
+
+    /// Asks for everything from `msg` up to the oldest loaded message, from the history on this
+    /// device (a jump to a message that is not loaded). `None` while a request is in flight.
+    pub fn request_history_until(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Command> {
+        let window = self.windows.get(conv)?;
+        if window.loading_older || window.uid_for_server(msg).is_some() {
+            return None;
+        }
+        Some(Command::LoadHistoryUntil {
+            conv: conv.clone(),
+            msg: msg.clone(),
+            before: window.oldest_server_id().cloned(),
+        })
+    }
+
+    /// The user left `conv`: its window goes back to the usual size.
+    pub(super) fn shrink_window(&mut self, conv: &ConvId) {
+        if let Some(window) = self.windows.get_mut(conv) {
+            window.extra = 0;
+        }
+        self.prune_window(conv);
     }
 
     /// [`Self::request_older`] with the current time, which the cloud segment log's five-minute
@@ -327,6 +354,8 @@ impl State {
         let window = self.windows.entry(conv.clone()).or_default();
         window.requested = true;
         window.loading_older = false;
+        let oldest = window.iter().next().map(|m| m.ts);
+        let held = window.len();
         // An empty page cannot be paged back from.
         window.has_older = has_older && !messages.is_empty();
         // Messages arrived (for example synced from the phone): an earlier "unavailable" notice no
@@ -334,8 +363,19 @@ impl State {
         if !messages.is_empty() && window.notice.take().is_some() {
             window.rev += 1;
         }
+        let older = messages
+            .iter()
+            .filter(|m| oldest.is_some_and(|oldest| m.ts <= oldest))
+            .count();
         for message in messages {
             self.ingest(conv, message, false);
+        }
+        // What was paged back to stays while the conversation is open: dropping the oldest
+        // rows would drop exactly this.
+        if self.active.as_ref() == Some(conv)
+            && let Some(window) = self.windows.get_mut(conv)
+        {
+            window.extra += older.min(window.len().saturating_sub(held));
         }
         self.prune_window(conv);
         self.resolve_unread_mark(conv);
@@ -432,7 +472,7 @@ impl State {
     /// server.
     pub(super) fn prune_window(&mut self, conv: &ConvId) {
         if let Some(window) = self.windows.get_mut(conv) {
-            window.trim_oldest(MAX_WINDOW_MESSAGES);
+            window.trim_oldest(MAX_WINDOW_MESSAGES + window.extra);
         }
     }
 
@@ -465,6 +505,7 @@ impl State {
                 let m = m.clone();
                 self.touch_preview(conv, &m);
             }
+            self.log_message(conv, uid);
             return Ingest::Reconciled;
         }
         let outgoing = self.my_id() == Some(&incoming.sender);
@@ -476,6 +517,7 @@ impl State {
         {
             let server_id = incoming.server_id;
             window.update(uid, |m| m.server_id = Some(server_id));
+            self.log_message(conv, uid);
             return Ingest::Reconciled;
         }
         let uid = self.next_uid();
@@ -506,6 +548,8 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        // Before the window can drop it again.
+        self.log_message(conv, uid);
         if live {
             self.prune_window(conv);
         }
@@ -549,5 +593,6 @@ impl State {
         if let Some(m) = updated {
             self.touch_preview(conv, &m);
         }
+        self.log_message(conv, uid);
     }
 }
