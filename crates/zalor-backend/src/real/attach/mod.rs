@@ -30,9 +30,10 @@ use zalor_model::{
     OutgoingItem,
 };
 
-use super::{Live, map, photo};
+use super::{Live, map};
 
 mod folder;
+pub(super) mod photo;
 mod video;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.

@@ -29,7 +29,7 @@ fn builtin_index() -> SheetIndex {
 }
 
 /// Starts loading the sheet if the platform has a cache for it.
-pub(super) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
+pub(in crate::real) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
     let Some(cache) = platform.emoji_cache() else {
         return;
     };
@@ -62,7 +62,7 @@ pub(super) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
 }
 
 /// Decodes the PNG into the model's [`EmojiSheet`].
-pub(super) fn decode(sheet: &Sheet) -> Result<EmojiSheet, String> {
+pub(in crate::real) fn decode(sheet: &Sheet) -> Result<EmojiSheet, String> {
     // `into_rgba8` consumes the decoded image: for the sheet (already RGBA8) it hands back the
     // buffer instead of cloning it as `to_rgba8` would. `into_raw` then moves that Vec on.
     let image = image::load_from_memory_with_format(&sheet.png, image::ImageFormat::Png)

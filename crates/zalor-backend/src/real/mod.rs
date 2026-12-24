@@ -40,25 +40,20 @@ mod chat;
 mod composer;
 mod contacts;
 mod e2ee;
-mod emoji;
 mod files;
-mod gif;
 mod groups;
-mod link;
 mod live;
 mod map;
-mod photo;
 mod phrases;
 mod platform;
-mod quick_manage;
 mod session;
-mod sticker_store;
 mod stores;
 #[cfg(test)]
 mod tests;
 mod todo;
 
 use account::{account_security, auto_reply, catalog, privacy};
+use attach::photo;
 use call::group_cards;
 use chat::history::{
     load_conversations, load_group_history, load_synced_history, look_up_users, mark_group_read,
@@ -67,6 +62,7 @@ use chat::history::{
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
+use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};

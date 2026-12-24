@@ -28,7 +28,7 @@ fn done<T: Transport + 'static>(live: &Live<T>, op: QuickOp, error: Option<Quick
 }
 
 /// Creates (`id` is `None`) or updates a quick message.
-pub(super) async fn save<T: Transport + 'static>(
+pub(in crate::real) async fn save<T: Transport + 'static>(
     live: Arc<Live<T>>,
     id: Option<u64>,
     keyword: String,
@@ -76,7 +76,7 @@ pub(super) async fn save<T: Transport + 'static>(
 }
 
 /// Deletes quick message `id`.
-pub(super) async fn delete<T: Transport + 'static>(live: Arc<Live<T>>, id: u64) {
+pub(in crate::real) async fn delete<T: Transport + 'static>(live: Arc<Live<T>>, id: u64) {
     let call = DeleteQuickMessages {
         ids: vec![id.to_string()],
     };
