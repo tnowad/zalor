@@ -692,6 +692,8 @@ impl UiApp {
     fn tidy_sent(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         #[cfg(not(target_arch = "wasm32"))]
         self.attach.poll_videos(ctx, core);
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
         // A copy whose video is still being looked into is not uploading yet, and is needed.
         if !self.attach.holding_files() {
             discard_copies(&self.attach.sent.take_done(core.state()));

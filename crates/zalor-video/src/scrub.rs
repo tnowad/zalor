@@ -6,7 +6,7 @@
 //!
 //! What is inside the encoded pictures and sound themselves is not looked at.
 //!
-//! The pictures that go out as they are (HEIF, AVIF, JPEG XL, GIF) are cleaned by [`picture`];
+//! The pictures that go out as they are (HEIF, AVIF, JPEG XL, GIF) are cleaned in `scrub/picture.rs`;
 //! which a file is, its first bytes say.
 
 use std::fs::File;
