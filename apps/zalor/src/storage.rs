@@ -341,8 +341,9 @@ pub fn clear_conversations(
     delete_items(dirs, account, &urls)
 }
 
-/// Deletes these downloaded files of `account`; a file the user saved is left. Returns the bytes
-/// freed.
+/// Deletes these downloaded files of `account`; a file the user saved is left, as is one that is
+/// no longer what was downloaded ([`download_index::DownloadIndex::may_delete`]). Returns the
+/// bytes freed.
 pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u64> {
     download_index::update(&dirs.data, account, |index| {
         let urls: Vec<String> = index
@@ -356,6 +357,9 @@ pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u
             let Some(entry) = index.forget(&url) else {
                 continue;
             };
+            if !index.may_delete(&entry) {
+                continue;
+            }
             match remove_counted(Path::new(&entry.path)) {
                 Ok(n) => freed += n,
                 Err(e) => failure = Some(e),
@@ -564,7 +568,7 @@ mod tests {
             ("https://x/big.pdf", "big.pdf", 5000),
         ] {
             put(&kept.join(name), len);
-            index.record(url, &kept.join(name), len as u64, false, 1);
+            index.record(url, &kept.join(name), len as u64, false, now_ms());
         }
         let saved = d.data.join("..").join("Downloads").join("mine.zip");
         put(&saved, 700);
@@ -745,4 +749,31 @@ mod tests {
         );
         assert_eq!(status.report.unwrap().other_account_count, 0);
     }
+
+    /// An index from before names were unique per entry: two URLs on one file. Deleting the
+    /// stale one leaves the file of the other.
+    #[test]
+    fn deleting_a_stale_entry_spares_the_file_of_the_one_that_replaced_it() {
+        let root = TempDir::new("zalor-storage-stale");
+        let d = dirs(&root);
+        let path = d.data.join("media/me/ZaloDownloads/a.pdf");
+        put(&path, 4);
+        let now = now_ms();
+        let entry = |at_ms: u64| {
+            serde_json::json!({"path": path.display().to_string(), "size": 4, "at_ms": at_ms})
+        };
+        let index = serde_json::json!({
+            "version": 1,
+            "files": {"old": entry(now - 60_000), "new": entry(now)},
+        });
+        let file = d.data.join("download-index/me.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, serde_json::to_vec(&index).unwrap()).unwrap();
+
+        assert_eq!(delete_items(&d, "me", &["old".to_owned()]).unwrap(), 0);
+        assert!(path.exists());
+        assert_eq!(delete_items(&d, "me", &["new".to_owned()]).unwrap(), 4);
+        assert!(!path.exists());
+    }
+
 }
