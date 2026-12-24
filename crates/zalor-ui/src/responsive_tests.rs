@@ -474,3 +474,70 @@ fn new_messages_follow_when_at_the_bottom() {
         assert!(painted(&output, &format!("tin nhắn số {}", 500 + i)));
     }
 }
+
+/// A finger resting at `pos` for `held` frames of 1/60 s, then lifted: the events `egui-winit`
+/// makes of an Android touch.
+fn press_and_hold(bench: &mut Bench, pos: Pos2, held: usize) -> egui::FullOutput {
+    let touch = |phase| Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![
+        touch(egui::TouchPhase::Start),
+        Event::PointerMoved(pos),
+        button(true),
+    ]);
+    frames(bench, held);
+    bench.run(vec![
+        touch(egui::TouchPhase::End),
+        button(false),
+        Event::PointerGone,
+    ]);
+    frames(bench, 3)
+}
+
+/// Android has no right button: resting a finger opens the same menus (egui's long touch, at
+/// the delay `android.rs` sets).
+#[test]
+fn long_press_opens_the_context_menus() {
+    for (open_conv, target, entry) in [
+        (false, group_row(), "list.mark_unread"),
+        (true, "tin nhắn số 9".to_owned(), "common.reply"),
+    ] {
+        let (model, _commands) = model(0, 10);
+        let mut bench = Bench::new(model, vec2(400.0, 800.0));
+        bench
+            .ctx
+            .options_mut(|o| o.input_options.max_click_duration = 0.5);
+        if open_conv {
+            open(&bench, "g:1");
+        }
+        let output = frames(&mut bench, 5);
+        let pos = text_at(&output, &target)
+            .unwrap_or_else(|| panic!("{target:?} not painted: {:?}", texts(&output)));
+        let is_entry = |output: &egui::FullOutput| {
+            texts(output)
+                .iter()
+                .any(|t| t.ends_with(crate::i18n::t(entry)))
+        };
+        assert!(!is_entry(&output), "{entry} before any press");
+        // A short tap is not a right-click.
+        let mut tap = Bench::new(self::model(0, 10).0, vec2(400.0, 800.0));
+        if open_conv {
+            open(&tap, "g:1");
+        }
+        frames(&mut tap, 5);
+        assert!(!is_entry(&press_and_hold(&mut tap, pos, 6)), "tap: {entry}");
+        let output = press_and_hold(&mut bench, pos, 45);
+        assert!(is_entry(&output), "{entry}: {:?}", texts(&output));
+    }
+}

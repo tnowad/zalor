@@ -7,7 +7,7 @@ android {
     namespace = "io.github.tnowad.zalor"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
-    // No Java or Kotlin sources: without this the Kotlin standard library is packed anyway.
+    // No Kotlin sources (the two classes are Java): without this the Kotlin standard library is packed anyway.
     enableKotlin = false
 
     defaultConfig {

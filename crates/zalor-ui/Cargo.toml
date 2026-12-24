@@ -64,6 +64,8 @@ xcap = { version = "0.9", default-features = false, optional = true }
 eframe = { workspace = true, features = ["wgpu", "default_fonts"] }
 # For `AndroidApp` (src/android.rs); the backend comes from the activity features below.
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+# The soft keyboard bridge (src/android_ime.rs); the version android-activity already uses.
+jni = "0.22.4"
 
 # Wayland screen capture comes from the xdg-desktop-portal (src/attach/capture.rs); these are the
 # same versions xcap already pulls in, so the dependency graph does not grow.

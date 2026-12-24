@@ -9,14 +9,13 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
-        android:hasCode="false"
         android:icon="@mipmap/ic_launcher"
         android:label="zalor"
         android:theme="@style/Theme.Zalor">
 
         <!-- configChanges: the activity is not recreated (the event loop could not be). -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".ZalorActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"

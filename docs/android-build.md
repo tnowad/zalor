@@ -205,6 +205,24 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 The APK is signed with the local debug key, so an install over one built on another machine fails
 until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
 
+Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
+(read from the content rect, polled because winit does not report changes), the Back key, and a
+0.5 s long-press as right-click (egui's long touch).
+
+### Text input
+
+winit still reports no IME events (§4 item 4), so the activity is now `ZalorActivity`, a
+`NativeActivity` subclass with one invisible view (`ImeView`) that the keyboard types into. No
+winit or egui change, no GameActivity, no androidx.
+
+- `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
+  autocorrect and swipe typing have what they need. After each change it sends the whole text and
+  selection over JNI.
+- `crates/zalor-ui/src/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
+  app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
+  tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
+- The composing underline is not drawn in the field; the text itself appears as it is typed.
+
 What the app does for the phone:
 
 - **Files.** `android_main` points `HOME`, the XDG directories and `TMPDIR` into the app's
@@ -218,7 +236,6 @@ What the app does for the phone:
 - **TLS.** reqwest and the websocket use the bundled `webpki-roots`, not the system store.
 - **Logs.** `adb logcat -s zalor`: info and above, the payload-logging libraries capped, panic
   messages scrubbed by `zalo-redact`.
-- **Window.** Insets and the Back key are handled in `crates/zalor-ui/src/android.rs`.
 
 Not tried on a device or emulator: none of the above has run. Also open:
 
@@ -230,4 +247,4 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
 - Settings (theme, language, app lock) are not saved between runs.
-- Vietnamese typing (item 3), long-press for right-click menus (item 8), the CI check (item 14).
+- The CI check (item 14).
