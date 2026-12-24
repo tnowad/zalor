@@ -2450,6 +2450,9 @@ impl UiApp {
     /// over the screen counts as one, the info drawer (itself a modal) included.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
+        if self.lock.is_locked() {
+            return u32::from(self.lock.asking_logout());
+        }
         let chat = self.model.lock().state().active().is_some();
         u32::from(Self::overlay_open(ctx) || self.info_drawer)
             + u32::from(self.noti_open)
@@ -2461,6 +2464,14 @@ impl UiApp {
 
     /// One step back.
     pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        // Behind the lock nothing moves: Back answers the lock screen's question, or leaves.
+        if self.lock.is_locked() {
+            return if self.lock.asking_logout() {
+                Back::Escape
+            } else {
+                Back::Leave
+            };
+        }
         if Self::overlay_open(ctx) {
             return Back::Escape;
         }
@@ -2794,6 +2805,30 @@ mod tests {
         assert!(rig.app.model().lock().state().active().is_none());
         assert_eq!(rig.app.back_depth(&ctx), 0);
         assert_eq!(rig.app.back(&ctx), Back::Leave);
+    }
+
+    /// Back on the lock screen leaves the app; what is behind the lock stays as it was.
+    #[test]
+    fn back_reaches_nothing_behind_the_lock() {
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
+        rig.pump();
+        let a = ConvId::new("a");
+        rig.app.model().lock().state_mut().open_conversation(&a);
+        rig.app.section = Section::Contacts;
+        rig.app.info_drawer = true;
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        assert!(rig.app.lock.lock_now("me", &store));
+        let ctx = egui::Context::default();
+        assert_eq!(rig.app.back_depth(&ctx), 0);
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
+        assert_eq!(rig.app.section, Section::Contacts);
+        assert!(rig.app.info_drawer);
+        assert_eq!(rig.app.model().lock().state().active(), Some(&a));
     }
 
     /// Back over a media viewer is Escape, which closes it: the chat under it stays.

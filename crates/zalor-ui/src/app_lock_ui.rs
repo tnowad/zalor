@@ -222,6 +222,12 @@ impl AppLock {
         self.locked
     }
 
+    /// Whether the lock screen's "Log out?" question is open.
+    #[cfg(any(target_os = "android", target_arch = "wasm32", test))]
+    pub(crate) fn asking_logout(&self) -> bool {
+        self.logout_confirm
+    }
+
     fn set_locked(&mut self, locked: bool) {
         self.locked = locked;
         publish(locked);
