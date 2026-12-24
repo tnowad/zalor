@@ -11,6 +11,7 @@ pub const CHAT_CIRCLE_TEXT: &str = "\u{E16E}";
 pub const TAG_SIMPLE: &str = "\u{E47A}";
 pub const ALARM: &str = "\u{E006}";
 pub const CARET_DOUBLE_DOWN: &str = "\u{E126}";
+pub const CARET_DOUBLE_UP: &str = "\u{E12C}";
 pub const ADDRESS_BOOK: &str = "\u{E6F8}";
 pub const GEAR_SIX: &str = "\u{E272}";
 pub const CLOUD: &str = "\u{E1AA}";
@@ -97,6 +98,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("TAG_SIMPLE", TAG_SIMPLE),
     ("ALARM", ALARM),
     ("CARET_DOUBLE_DOWN", CARET_DOUBLE_DOWN),
+    ("CARET_DOUBLE_UP", CARET_DOUBLE_UP),
     ("ADDRESS_BOOK", ADDRESS_BOOK),
     ("GEAR_SIX", GEAR_SIX),
     ("CLOUD", CLOUD),

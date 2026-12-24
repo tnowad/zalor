@@ -3,7 +3,10 @@
 use chrono::Datelike;
 use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
-use zalor_model::{Conversation, ConversationKind, Date, Lookup, PersonCard, Relation, State};
+use zalor_model::{
+    Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
+    RequestSource, State,
+};
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
 use crate::i18n::{t, tf};
@@ -17,17 +20,20 @@ pub enum GroupSort {
     Activity,
     /// A to Z, accents folded.
     Name,
+    /// Z to A.
+    NameDesc,
     /// Most members first.
     Members,
 }
 
 impl GroupSort {
-    const ALL: [Self; 3] = [Self::Activity, Self::Name, Self::Members];
+    const ALL: [Self; 4] = [Self::Activity, Self::Name, Self::NameDesc, Self::Members];
 
     fn label(self) -> &'static str {
         match self {
             Self::Activity => t("contacts.sort_activity"),
             Self::Name => t("contacts.sort_name"),
+            Self::NameDesc => t("contacts.sort_name_za"),
             Self::Members => t("contacts.sort_members"),
         }
     }
@@ -46,12 +52,17 @@ pub fn group_list<'a>(state: &'a State, search: &str, sort: GroupSort) -> Vec<&'
     };
     match sort {
         GroupSort::Activity => list.sort_by_key(|c| std::cmp::Reverse(c.last_activity)),
-        GroupSort::Name => list.sort_by(|a, b| {
-            fold_vietnamese(&a.name)
-                .to_lowercase()
-                .cmp(&fold_vietnamese(&b.name).to_lowercase())
-                .then_with(|| a.name.cmp(&b.name))
-        }),
+        GroupSort::Name | GroupSort::NameDesc => {
+            list.sort_by(|a, b| {
+                fold_vietnamese(&a.name)
+                    .to_lowercase()
+                    .cmp(&fold_vietnamese(&b.name).to_lowercase())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            if sort == GroupSort::NameDesc {
+                list.reverse();
+            }
+        }
         GroupSort::Members => {
             list.sort_by(|a, b| {
                 members(b)
@@ -76,11 +87,15 @@ pub(super) fn groups(
     state: &State,
     search: &mut String,
     sort: &mut GroupSort,
+    owned_only: &mut bool,
     actions: &mut Vec<ContactsAction>,
 ) {
     let title = t("contacts.groups_list");
     page(ui, icons::USERS_THREE, title, |ui, p| {
-        let list = group_list(state, search, *sort);
+        let mut list = group_list(state, search, *sort);
+        if *owned_only {
+            list.retain(|c| state.contacts().owns_group(&c.id));
+        }
         ui.label(
             RichText::new(tf(
                 "contacts.groups_n",
@@ -102,11 +117,12 @@ pub(super) fn groups(
                     }
                 });
             });
+            ui.checkbox(owned_only, t("contacts.owned_groups"));
             ui.add_space(8.0);
             if list.is_empty() {
                 empty(
                     ui,
-                    if search.is_empty() {
+                    if search.is_empty() && !*owned_only {
                         t("contacts.no_groups")
                     } else {
                         t("common.no_matches")
@@ -140,12 +156,60 @@ pub(super) fn groups(
     });
 }
 
+/// "From phone number" and the like.
+pub(super) fn source_text(source: RequestSource) -> &'static str {
+    match source {
+        RequestSource::Phone => t("contacts.src_phone"),
+        RequestSource::Username => t("contacts.src_username"),
+        RequestSource::Group => t("contacts.src_group"),
+        RequestSource::NameCard => t("contacts.src_namecard"),
+        RequestSource::Chat => t("contacts.src_chat"),
+        RequestSource::Suggestion => t("contacts.src_suggestion"),
+        RequestSource::Qr => t("contacts.src_qr"),
+    }
+}
+
+/// A request row's second line: where it came from, then the greeting (or `empty`).
+fn request_line(r: &FriendRequest, empty: &'static str) -> String {
+    let message = if r.message.is_empty() {
+        t(empty)
+    } else {
+        r.message.as_str()
+    };
+    match r.source {
+        Some(source) => format!("{} \u{b7} {message}", source_text(source)),
+        None => message.to_owned(),
+    }
+}
+
+/// What a refused friend request's `error_code` means.
+pub(super) fn request_error_text(code: i64) -> String {
+    let key = match code {
+        210 => "contacts.fr_fail_210",
+        215 => "contacts.fr_fail_215",
+        216 => "contacts.fr_fail_216",
+        221 => "contacts.fr_fail_221",
+        222 => "contacts.fr_fail_222",
+        223 => "contacts.fr_fail_223",
+        224 => "contacts.fr_fail_224",
+        225 => "contacts.fr_fail_225",
+        231..=235 => "contacts.fr_fail_privacy",
+        251 => "contacts.fr_fail_251",
+        _ => return tf("contacts.fr_fail_other", &[("code", &code.to_string())]),
+    };
+    t(key).to_owned()
+}
+
 pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.requests");
     page(ui, icons::USER_PLUS, title, |ui, _| {
         let contacts = state.contacts();
         card(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                if let Some(code) = contacts.last_request_error() {
+                    let color = theme::palette(ui).badge;
+                    ui.label(RichText::new(request_error_text(code)).color(color));
+                }
                 section_title(
                     ui,
                     &tf(
@@ -162,11 +226,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         id: r.user.as_str(),
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(if r.message.is_empty() {
-                            t("contacts.wants_friend").to_owned()
-                        } else {
-                            r.message.clone()
-                        }),
+                        subtitle: Some(request_line(r, "contacts.wants_friend")),
                         menu: &[],
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
@@ -202,11 +262,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         id: r.user.as_str(),
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(if r.message.is_empty() {
-                            t("contacts.invitation_sent").to_owned()
-                        } else {
-                            r.message.clone()
-                        }),
+                        subtitle: Some(request_line(r, "contacts.invitation_sent")),
                         menu: &[],
                         buttons: &[Button::new(t("contacts.cancel_request"), false).enabled(!busy)],
                     }
@@ -217,9 +273,46 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         RowEvent::Menu(_) | RowEvent::None => {}
                     }
                 }
+                suggestions(ui, state, actions);
             });
         });
     });
+}
+
+/// "Recommended friends": people you may know, with "Not interested" and "Add friend".
+fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let contacts = state.contacts();
+    if contacts.suggestions().is_empty() {
+        return;
+    }
+    ui.add_space(16.0);
+    let count = contacts.suggestions().len().to_string();
+    section_title(ui, &tf("contacts.suggested_n", &[("count", &count)]));
+    for s in contacts.suggestions() {
+        let busy = contacts.is_busy(&s.user);
+        let event = Row {
+            id: s.user.as_str(),
+            name: &s.name,
+            avatar_url: s.avatar_url.as_deref(),
+            subtitle: Some(t("contacts.src_suggestion").to_owned()),
+            menu: &[],
+            buttons: &[
+                Button::new(t("contacts.not_interested"), false).enabled(!busy),
+                Button::new(t("contacts.add_friend"), true).enabled(!busy),
+            ],
+        }
+        .show(ui, state);
+        match event {
+            RowEvent::Button(0) => {
+                actions.push(ContactsAction::DismissSuggestion(s.user.clone()));
+            }
+            // The profile dialog has the greeting to edit before anything is sent.
+            RowEvent::Button(_) | RowEvent::Row => {
+                actions.push(ContactsAction::Profile(s.user.clone()));
+            }
+            RowEvent::Menu(_) | RowEvent::None => {}
+        }
+    }
 }
 
 /// The group invitations page: who invited the account where, with Decline and Join.
@@ -424,6 +517,7 @@ pub(super) fn find(
     state: &State,
     phone: &mut String,
     greeting: &mut Option<String>,
+    show_qr: &mut bool,
     actions: &mut Vec<ContactsAction>,
 ) {
     let title = t("contacts.find_title");
@@ -452,6 +546,15 @@ pub(super) fn find(
                     actions.push(ContactsAction::Find(phone.trim().to_owned()));
                 }
             });
+            if button(ui, t("contacts.my_qr"), false, true).clicked() {
+                *show_qr = !*show_qr;
+                if *show_qr {
+                    actions.push(ContactsAction::LoadMyQr);
+                }
+            }
+            if *show_qr {
+                my_qr(ui, state);
+            }
             ui.add_space(12.0);
             match state.contacts().lookup() {
                 Lookup::Idle => {
@@ -479,6 +582,71 @@ pub(super) fn find(
             }
         });
     });
+}
+
+/// The account's own QR code, for a friend to scan with the phone app.
+fn my_qr(ui: &mut Ui, state: &State) {
+    const SIDE: f32 = 200.0;
+    match state.contacts().my_qr() {
+        None => {
+            ui.spinner();
+        }
+        Some(url) => match crate::media::texture(ui, state, url) {
+            Some(texture) => {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(SIDE, SIDE)));
+                ui.weak(t("contacts.my_qr_hint"));
+            }
+            None => {
+                ui.weak(t("contacts.my_qr_unavailable"));
+            }
+        },
+    }
+}
+
+/// "Recent Updates": the friends online now; a click opens the chat.
+pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let online: Vec<_> = state
+        .contacts()
+        .online()
+        .iter()
+        .filter_map(|u| state.profile(u))
+        .collect();
+    if online.is_empty() {
+        return;
+    }
+    let p = theme::palette(ui);
+    let count = online.len().to_string();
+    ui.label(
+        RichText::new(tf("contacts.online_n", &[("count", &count)]))
+            .font(theme::semibold(14.0))
+            .color(p.text),
+    );
+    ScrollArea::horizontal()
+        .id_salt("zalor-online-friends")
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for person in online {
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                    avatar::show(
+                        ui,
+                        state,
+                        rect.center(),
+                        44.0,
+                        (&person.display_name, person.user_id.as_str()),
+                        person.avatar_url.as_deref(),
+                    );
+                    if response.on_hover_text(&person.display_name).clicked() {
+                        actions.push(ContactsAction::Message {
+                            user: person.user_id.clone(),
+                            name: person.display_name.clone(),
+                            avatar: person.avatar_url.clone(),
+                        });
+                    }
+                }
+            });
+        });
+    ui.add_space(8.0);
 }
 
 pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {
@@ -570,6 +738,9 @@ fn result_card(
             }
         }
     });
+    if let Some(code) = state.contacts().request_error(&user) {
+        ui.label(RichText::new(request_error_text(code)).color(p.badge));
+    }
     if relation == Relation::Stranger
         && let Some(text) = greeting
     {

@@ -57,6 +57,10 @@ pub enum DialogAction {
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
+    /// Put someone on the block list.
+    PrivacyBlock(zalor_model::UserId),
+    /// Look a phone number up, to block whoever has it.
+    PrivacyFind(String),
     /// Online or busy (the account dialog's status row).
     SetUserMode(zalor_model::UserMode),
     /// Closes the account dialog for the profile editor, which was asked for already.
@@ -496,14 +500,18 @@ fn settings(
         .id_salt("zalor-settings-page")
         .auto_shrink([false, false])
         .show(&mut body, |body| match page {
-            Page::General => crate::settings_ui::general(body, extra.prefs, state),
+            Page::General => {
+                crate::settings_ui::general(body, extra.prefs, state, actions);
+            }
             Page::Notifications => {
                 crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
             }
             Page::Privacy => {
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
             }
-            Page::Shortcuts => crate::settings_ui::shortcuts_page(body),
+            Page::Shortcuts => {
+                crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
+            }
             Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
             Page::Storage => crate::storage_ui::storage_page(
                 body,
@@ -514,7 +522,7 @@ fn settings(
                 actions,
             ),
             Page::Sync => {
-                sync(body, state, actions);
+                sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);
             }
             Page::About => about(body),
@@ -570,10 +578,23 @@ pub(crate) fn zoom_row(ui: &mut Ui) {
     });
 }
 
-fn sync(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
+fn sync(
+    ui: &mut Ui,
+    state: &State,
+    prefs: &mut crate::app_prefs::AppPrefs,
+    actions: &mut Vec<DialogAction>,
+) {
     let p = theme::palette(ui);
     card(ui, t("conv.sync_phone"), |ui| {
         ui.label(RichText::new(t("sync.desc")).color(p.text_secondary));
+        ui.add_space(6.0);
+        crate::settings_ui::switch(
+            ui,
+            &mut prefs.sync_suggest,
+            t("settings.sync_suggest"),
+            Some(t("settings.sync_suggest_hint")),
+            true,
+        );
         ui.add_space(6.0);
         match state.sync_status() {
             Some(s) if s.is_active() => {

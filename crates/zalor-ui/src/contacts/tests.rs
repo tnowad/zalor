@@ -190,6 +190,7 @@ fn request(id: &str, name: &str, message: &str) -> FriendRequest {
         avatar_url: None,
         message: message.into(),
         at: None,
+        source: None,
     }
 }
 
@@ -298,6 +299,7 @@ fn the_dialog_shows_phone_birthday_and_mutual_groups() {
                 mutual_groups: vec![ConvId::new("g:2"), ConvId::new("g:missing")],
                 relation: Relation::Friend,
                 loaded: true,
+                official: None,
             },
         },
     );
@@ -554,10 +556,10 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     let output = click(&mut bench, "Add friend");
     assert!(painted(
         &output,
-        "Type a phone number to find someone on Zalo."
+        "Type a phone number or a username to find someone on Zalo."
     ));
     // Type a number and search.
-    let field = text_at(&output, "Phone number").expect("the hint of the field");
+    let field = text_at(&output, "Phone number or username").expect("the hint of the field");
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0912345678".into())]);
     drain(&commands);
@@ -600,7 +602,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     click(&mut bench, "Send request");
     let sent = drain(&commands);
     assert!(
-        matches!(&sent[..], [ContactsCommand::SendRequest { user, message }]
+        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, .. }]
             if user.as_str() == "77" && message.starts_with("Hi, my name is Tôi")),
         "{sent:?}"
     );
@@ -622,7 +624,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
 fn find_by_phone_message_opens_a_chat_with_a_stranger() {
     let (mut bench, _commands) = bench();
     click(&mut bench, "Add friend");
-    let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
+    let field = text_at(&frames(&mut bench, 1), "Phone number or username").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0987654321".into())]);
     click_last(&mut bench, "Search");
@@ -660,7 +662,7 @@ fn find_by_phone_message_opens_a_chat_with_a_stranger() {
 fn lookup_failures_are_shown() {
     let (mut bench, _commands) = bench();
     click(&mut bench, "Add friend");
-    let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
+    let field = text_at(&frames(&mut bench, 1), "Phone number or username").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0900000000".into())]);
     click_last(&mut bench, "Search");
@@ -715,5 +717,77 @@ fn group_invitations_page_lists_and_answers() {
         painted(&output, "No group invitations yet"),
         "{:?}",
         texts(&output)
+    );
+}
+
+#[test]
+fn a_stranger_chat_warns_and_offers_the_actions() {
+    let (mut bench, commands) = bench();
+    click(&mut bench, "Minh");
+    {
+        let mut core = bench.app.model().lock();
+        let conv = ConvId::new("u:minh");
+        let mut chat = core.state().conversation(&conv).unwrap().clone();
+        chat.stranger = true;
+        core.state_mut()
+            .apply(ClientEvent::ConversationsLoaded(vec![chat]));
+    }
+    let output = frames(&mut bench, 3);
+    for text in [
+        "User is not in contact list",
+        "Add friend",
+        "Block",
+        "Report",
+    ] {
+        assert!(painted(&output, text), "{text}: {:?}", texts(&output));
+    }
+    drain(&commands);
+    click(&mut bench, "Block");
+    let sent = drain(&commands);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ContactsCommand::Block { user } if user.as_str() == "minh")),
+        "{sent:?}"
+    );
+    // A new friend is no stranger: the warning goes.
+    apply(
+        &bench,
+        ContactsEvent::FriendshipChanged {
+            user: UserId::new("minh"),
+            friends: true,
+        },
+    );
+    let output = frames(&mut bench, 3);
+    assert!(!painted(&output, "User is not in contact list"));
+}
+
+#[test]
+fn an_official_account_profile_offers_block_not_friendship() {
+    let (mut bench, commands) = bench();
+    open_first_profile(&mut bench);
+    apply(
+        &bench,
+        ContactsEvent::DetailsLoaded {
+            user: UserId::new("lan"),
+            details: zalor_model::Details {
+                loaded: true,
+                official: Some(zalor_model::OfficialInfo {
+                    description: "News of the day".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        },
+    );
+    let output = frames(&mut bench, 3);
+    assert!(painted(&output, "News of the day"), "{:?}", texts(&output));
+    assert!(!painted(&output, "Block messages and calls"));
+    drain(&commands);
+    click(&mut bench, "Block Official Account");
+    let sent = drain(&commands);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ContactsCommand::SetOaBlocked { blocked: true, .. })),
+        "{sent:?}"
     );
 }

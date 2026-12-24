@@ -51,7 +51,7 @@ use crate::log_extras::{self as extras, DayPill, Highlight};
 use crate::log_geometry::{Anchor, Geometry};
 use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
 use crate::msg_select;
-use crate::reactions::{self, Pick};
+use crate::reactions;
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media, time_fmt};
 
@@ -68,6 +68,8 @@ pub enum LogAction {
     },
     /// Show who reacted to the message with this row id.
     ShowReactions(u64),
+    /// Translate the message with this row id ([`crate::translate_ui`]).
+    Translate(u64),
     /// Pin (`true`) or unpin the message with this row id.
     SetPinned {
         uid: u64,
@@ -107,6 +109,13 @@ pub enum LogAction {
     },
     /// Reply to the message with this row id (the composer shows a quote chip).
     Reply(u64),
+    /// Reply to the selected part of a message (the composer quotes just that part).
+    ReplyToSelection {
+        uid: u64,
+        selected: String,
+        /// Where the selection starts, in UTF-16 units.
+        at: u32,
+    },
     /// A vote, unvote or "details" on a poll bubble (`group_tools::cards::poll_widget`).
     Poll {
         poll: PollId,
@@ -116,6 +125,17 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// The "Message detail" dialog of this message.
+    Details(u64),
+    /// Report this message.
+    Report(u64),
+    /// Open the reminder dialog filled in from this message.
+    Remind(u64),
+    /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
+    AssignTask {
+        uid: u64,
+        selected: Option<String>,
+    },
     /// Recall these own messages for everyone, without asking (the context menu's Recall).
     Recall(Vec<u64>),
     /// Selection mode: ask, then recall these rows for everyone.
@@ -128,6 +148,8 @@ pub enum LogAction {
     ShowSeen(u64),
     /// Open the sticker pack with this id (a click on a sticker, "View sticker set").
     ShowStickerPack(u64),
+    /// Convert the voice message at this URL to text.
+    VoiceToText(String),
 }
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
@@ -205,7 +227,7 @@ const CAPTION_TOP: f32 = 7.0;
 const CAPTION_BOTTOM: f32 = 10.0;
 const CAPTION_MIN_WIDTH: f32 = 160.0;
 const STICKER: f32 = crate::sticker_view::MESSAGE_SIDE;
-const FILE_CARD_WIDTH: f32 = 374.0;
+pub(crate) const FILE_CARD_WIDTH: f32 = 374.0;
 const FILE_CARD_HEIGHT: f32 = 48.0;
 /// The narrowest text bubble: a 40 px text box in its padding.
 const MIN_TEXT_BUBBLE: f32 = 40.0 + 2.0 * PAD.x;
@@ -662,6 +684,8 @@ struct View {
     /// The scroll offset of the last frame, and when it last changed (the sticky day pill shows
     /// only while the user scrolls, like the official client's floating date).
     last_offset: f32,
+    /// The last frame was more than two screens above the newest message.
+    far_up: bool,
     scrolled_at: Option<f64>,
 }
 
@@ -688,6 +712,10 @@ pub struct MessageLog {
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
+    /// The places left far up, offered again when their conversation is reopened, and the
+    /// conversation shown last.
+    last_pos: crate::last_pos::LastPos,
+    shown: Option<ConvId>,
     /// What the last frame painted, for tests.
     #[cfg(test)]
     pub(crate) frame: FrameInfo,
@@ -697,6 +725,8 @@ pub struct MessageLog {
     jump: Option<u64>,
     /// The row jumped to and when (seconds, egui time), highlighted for [`FLASH_SECS`].
     flash: Option<(u64, f64)>,
+    /// "Pick up where you left off" was clicked: go there on the next frame.
+    to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
     /// The open search's matches, painted over the message text.
@@ -763,7 +793,8 @@ impl MessageLog {
             .group_tools()
             .rev()
             .wrapping_add(crate::widget_card::revision() << 40)
-            .wrapping_add(self.expanded_rev << 52);
+            .wrapping_add(self.expanded_rev << 52)
+            .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
         if !self
             .rows
@@ -798,6 +829,23 @@ impl MessageLog {
             return actions;
         };
         let viewport_height = ui.available_height();
+        if self.shown.as_ref() != Some(conv) {
+            // The conversation being left opens at its newest message next time, and offers
+            // the place it was at.
+            if let Some(old) = self.shown.replace(conv.clone())
+                && let Some(v) = self.views.get_mut(&old)
+                && std::mem::take(&mut v.far_up)
+                && let Some(anchor) = v.anchor.take()
+            {
+                v.at_bottom = true;
+                v.placed = false;
+                let now = ui.input(|i| i.time);
+                self.last_pos.leave(old, anchor, now);
+            }
+        }
+        let restore = std::mem::take(&mut self.to_last_pos)
+            .then(|| self.last_pos.take_offset(conv, &rows.geometry, &rows.uids))
+            .flatten();
         let view = self.views.entry(conv.clone()).or_default();
         // The rows at the bottom are what a view at the bottom shows: measure them whatever the
         // budget, so their heights are exact before the first paint and nothing visible moves
@@ -852,6 +900,10 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if let Some(offset) = restore {
+            area = area
+                .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
         } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
         } else if let Some(anchor) = &view.anchor
@@ -894,6 +946,7 @@ impl MessageLog {
                 window,
                 Rect::from_min_size(origin, vec2(width, rows.header)),
             );
+            let mut buttons = Vec::new();
             for row in geometry.visible(viewport.min.y, viewport.max.y) {
                 let rect = Rect::from_min_size(
                     origin + vec2(0.0, geometry.top(row)),
@@ -927,8 +980,10 @@ impl MessageLog {
                     rows.specs[row],
                     &layout,
                     rect,
+                    &mut buttons,
                 ));
             }
+            paint_react_buttons(ui, &buttons, &mut actions);
             let shown = if sticky_visible {
                 paint_sticky_day(ui, rows, origin, width, viewport.min.y)
             } else {
@@ -968,10 +1023,24 @@ impl MessageLog {
             view.scrolled_at = Some(now);
         }
         view.last_offset = offset;
+        view.far_up = crate::last_pos::is_far(max_offset - offset, viewport_height);
         view.anchor = Anchor::take(geometry, &rows.uids, offset);
         view.placed |= !geometry.is_empty();
         if view.at_bottom {
             view.seen_newest = messages.last().map(|m| m.uid);
+        }
+        if sent {
+            self.last_pos.forget(conv);
+        } else if self.last_pos.offer(conv, now) {
+            if crate::last_pos::button(ui, output.inner_rect) {
+                self.to_last_pos = true;
+            }
+            // Draws the jump, or the button's removal once its time is up.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+            if self.to_last_pos {
+                ui.ctx().request_repaint();
+            }
         }
         #[cfg(test)]
         let mut button = None;
@@ -1419,6 +1488,9 @@ fn body_text(body: &MessageBody) -> (String, bool) {
             false,
         ),
         MessageBody::Recalled => (t("recall.placeholder").to_owned(), true),
+        MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
+            (t("vanish.deleted").to_owned(), true)
+        }
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
         other => (other.preview_text(), false),
     }
@@ -1755,7 +1827,15 @@ fn layout_group(
     } else {
         None
     };
+    let voice_text = crate::voice_text_ui::layout(painter, p, state, &m.body, inner_max);
+    if let (Visual::File { size }, Some(g)) = (&mut visual, &voice_text) {
+        size.y += crate::voice_text_ui::GAP + g.size().y;
+    }
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
+    let urgency = m
+        .body
+        .urgency()
+        .filter(|_| visual == Visual::Text || caption);
     let poll_pill = visual == Visual::Notice && is_poll_event(&m.body);
     let poll_link = (visual == Visual::Notice)
         .then(|| poll_event_id(&m.body))
@@ -1916,6 +1996,10 @@ fn layout_group(
             inner.x = inner.x.max(meta.size().x + 2.0 * CAPTION_PAD_X);
             inner.y += TIME_GAP + meta.size().y;
         }
+    }
+    if let Some(u) = urgency {
+        inner.x = inner.x.max(crate::urgency_ui::width(painter, u));
+        inner.y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
     }
     if quote {
         inner.x = inner
@@ -2348,6 +2432,7 @@ fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32, corner: u8) {
 /// Paints the row of `group[0]`; `group` is the row's message and, for an album, the rows its
 /// grid shows.
 #[expect(clippy::too_many_lines, reason = "every kind of row")]
+#[expect(clippy::too_many_arguments, reason = "one row's paint inputs")]
 fn paint_row(
     ui: &Ui,
     state: &State,
@@ -2356,6 +2441,7 @@ fn paint_row(
     spec: RowSpec,
     layout: &RowLayout,
     rect: Rect,
+    buttons: &mut Vec<ReactButton>,
 ) -> Vec<LogAction> {
     let m = group[0];
     let p = theme::palette(ui);
@@ -2584,6 +2670,8 @@ fn paint_row(
     } else {
         Sense::click()
     };
+    // Under the bubble, so only the row's free space beside it is left to this.
+    let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
     let response = ui.interact(bubble, ui.scope_id().with(("bubble", m.uid)), sense);
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
@@ -2592,8 +2680,41 @@ fn paint_row(
         msg_select::row_overlay(ui, m.uid, rect, bubble);
         return actions;
     }
-    actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
+    actions.extend(hover_actions(
+        ui, state, conv, m, bubble, &response, buttons,
+    ));
+    // "Double click near a message to reply": beside the bubble, or in a text bubble off its
+    // text (a double click on the text selects a word).
+    let off_text = matches!(layout.visual, Visual::Text)
+        && response.double_clicked()
+        && response
+            .interact_pointer_pos()
+            .is_some_and(|p| !text_area(layout, bubble).contains(p));
+    if (beside.double_clicked() || off_text)
+        && m.server_id.is_some()
+        && !matches!(m.body, MessageBody::Recalled)
+        && crate::msg_menu::double_click_reply(ui.ctx())
+    {
+        actions.push(LogAction::Reply(m.uid));
+    }
     actions
+}
+
+/// Where a text bubble's words are painted: under the sender name and the quote.
+fn text_area(layout: &RowLayout, bubble: Rect) -> Rect {
+    let mut y = bubble.min.y + layout.pad.y;
+    if !layout.sender_above
+        && let Some(sender) = &layout.sender
+    {
+        y += sender.size().y + NAME_GAP;
+    }
+    if layout.quote {
+        y += QUOTE_HEIGHT + QUOTE_GAP;
+    }
+    Rect::from_min_size(
+        Pos2::new(bubble.min.x + layout.pad.x, y),
+        layout.body.size(),
+    )
 }
 
 /// The role of `m`'s sender when `conv` highlights the owner's and admins' messages
@@ -2682,6 +2803,12 @@ fn paint_bubble_text(
         );
         y += sender.size().y + NAME_GAP;
     }
+    if let Some(u) = m.body.urgency()
+        && (layout.visual == Visual::Text || layout.caption)
+    {
+        crate::urgency_ui::paint(ui, Pos2::new(bubble.min.x + pad.x.max(CAPTION_PAD_X), y), u);
+        y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
+    }
     if layout.quote
         && let Some(quote) = parts::quote_of(&m.body)
     {
@@ -2727,11 +2854,13 @@ fn paint_bubble_text(
             y += size.y;
         }
         Visual::File { size } => {
+            let card = Rect::from_min_size(body_pos, vec2(size.x, FILE_CARD_HEIGHT));
+            actions.extend(crate::voice_text_ui::paint(ui, state, m, card, size.y));
             actions.extend(paint_file_card(
                 ui,
                 state,
                 m,
-                Rect::from_min_size(body_pos, size),
+                card,
                 response,
                 state
                     .conversation(conv)
@@ -2747,6 +2876,15 @@ fn paint_bubble_text(
                 actions.extend(paint_live_poll(ui, m, poll, rect, false));
             } else if let Some(card) = &layout.card {
                 parts::paint_card(ui, state, card, rect, response);
+                if let MessageBody::Link(l) = &m.body
+                    && let Some(pack) = l.sticker_pack
+                    && response.hovered()
+                {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        actions.push(LogAction::ShowStickerPack(pack));
+                    }
+                }
             }
             y += size.y;
         }
@@ -2853,6 +2991,12 @@ fn paint_picture(
     }
     let p = theme::palette(ui);
     let url = media_url(&m.body);
+    if let Some(url) = url
+        && state.is_expired(url)
+    {
+        crate::expired_ui::picture(ui, rect, radius, response);
+        return None;
+    }
     // A GIF plays at once and for good, with no click action (`gif_anim`); the still (the
     // thumbnail) shows until the file is loaded and decoded.
     let animated = match &m.body {
@@ -3021,10 +3165,17 @@ fn paint_file_card(
         .name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| e.len() <= 4)
+        .filter(|e| e.len() <= 4 && !a.folder)
         .unwrap_or_default();
     // A 38×48 file-type tile, as tall as the card.
     let tile = Rect::from_min_size(rect.min, vec2(38.0, rect.height()));
+    if let Some(url) = &a.url
+        && state.is_expired(url)
+        && state.downloaded_path(url).is_none()
+    {
+        crate::expired_ui::file_card(ui, a, rect, tile, response);
+        return actions;
+    }
     let voice_look = a
         .url
         .as_deref()
@@ -3048,6 +3199,8 @@ fn paint_file_card(
                 icons::PLAY
             };
             (icon.to_owned(), FontId::proportional(18.0))
+        } else if a.folder {
+            (icons::FOLDER.to_owned(), FontId::proportional(20.0))
         } else if ext.is_empty() {
             (icons::FILE.to_owned(), FontId::proportional(18.0))
         } else {
@@ -3077,7 +3230,7 @@ fn paint_file_card(
             a,
         ));
     } else {
-        let mut name = crate::emoji_art::single_line(&a.name, theme::semibold(14.0), p.text);
+        let mut name = crate::emoji_art::single_line(a.title(), theme::semibold(14.0), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
         let name = painter.layout_job(name);
         crate::emoji_art::paint_galley(
@@ -3091,7 +3244,16 @@ fn paint_file_card(
             .url
             .as_deref()
             .and_then(|u| crate::transfer_ui::status_line(state, u))
-            .unwrap_or_else(|| parts::file_detail(a));
+            .unwrap_or_else(|| {
+                let detail = parts::file_detail(a);
+                // PC `STR_FILE_DOWNLOAD_SUCCESS_STATUS`, for what was saved or opened.
+                match &a.url {
+                    Some(u) if state.downloaded_path(u).is_some() => {
+                        format!("{detail} · {}", t("parts.on_device"))
+                    }
+                    _ => detail,
+                }
+            });
         let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),
             Align2::LEFT_BOTTOM,
@@ -3320,6 +3482,28 @@ fn last_incoming(state: &State, conv: &ConvId) -> Option<u64> {
         .map(|m| m.uid)
 }
 
+/// A react button still to be painted. It hangs below its bubble, into the next row, so it is
+/// painted after all the rows: on top of that row and taking its clicks.
+struct ReactButton {
+    uid: u64,
+    rect: Rect,
+    current: Option<String>,
+    has_mine: bool,
+}
+
+fn paint_react_buttons(ui: &Ui, buttons: &[ReactButton], actions: &mut Vec<LogAction>) {
+    for b in buttons {
+        if let Some(pick) =
+            reactions::react_button(ui, b.uid, b.rect, b.current.as_deref(), b.has_mine)
+        {
+            actions.push(LogAction::React {
+                uid: b.uid,
+                emoji: pick.icon().map(str::to_owned),
+            });
+        }
+    }
+}
+
 /// The react button on the bubble's bottom edge (shown on hover, and always on the newest
 /// message from someone else; a click reacts, hovering opens the palette), the round reply and
 /// "more" buttons beside a hovered bubble, and the context menu.
@@ -3330,6 +3514,7 @@ fn hover_actions(
     m: &Message,
     bubble: Rect,
     response: &egui::Response,
+    react_buttons: &mut Vec<ReactButton>,
 ) -> Vec<LogAction> {
     let mut actions = Vec::new();
     // Reacting, replying and pinning need the server id: pending and failed sends have none.
@@ -3346,19 +3531,19 @@ fn hover_actions(
         area = area.union(*b);
     }
     let hovered = ui.rect_contains_pointer(area);
-    let react = |pick: Pick| LogAction::React {
-        uid: m.uid,
-        emoji: pick.icon().map(str::to_owned),
-    };
     if reactable
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
             || !m.reactions.is_empty()
             || last_incoming(state, conv) == Some(m.uid))
-        && let Some(pick) = reactions::react_button(ui, m.uid, like, current, has_mine)
     {
-        actions.push(react(pick));
+        react_buttons.push(ReactButton {
+            uid: m.uid,
+            rect: like,
+            current: current.map(str::to_owned),
+            has_mine,
+        });
     }
     if (hovered || more_open) && !reactions::palette_open(ui, m.uid) {
         if reactable
@@ -3460,7 +3645,20 @@ fn menu_items(
         }
         star_item(ui, state, conv, m, actions);
     }
-    if reactable && ui.button(t("common.reply")).clicked() {
+    // With part of the text selected, "Quote" takes the place of "Reply".
+    let part = found.selected.as_deref().filter(|selected| {
+        crate::msg_menu::partial_quote_of(state, conv, m, selected, found.selected_at).is_some()
+    });
+    if let Some(selected) = part.filter(|_| reactable) {
+        if ui.button(t("msg.quote_selected")).clicked() {
+            actions.push(LogAction::ReplyToSelection {
+                uid: m.uid,
+                selected: selected.to_owned(),
+                at: found.selected_at,
+            });
+            ui.close();
+        }
+    } else if reactable && ui.button(t("common.reply")).clicked() {
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
@@ -3499,12 +3697,23 @@ fn menu_items(
         ui.ctx().copy_text(text.to_owned());
         ui.close();
     }
+    if reactable
+        && state.e2ee(conv).is_none()
+        && m.body
+            .text()
+            .is_some_and(|text| zalor_model::translate::detect(text).is_some())
+        && ui.button(t("translate.menu")).clicked()
+    {
+        actions.push(LogAction::Translate(m.uid));
+        ui.close();
+    }
     sticker_items(ui, m, actions);
     if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
     attachment_items(ui, m, actions);
+    crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
         // `RecallMessage` (danger) comes before "Delete for me" in the original's menu order
@@ -3988,6 +4197,7 @@ mod tests {
                     text: "[Photo]".into(),
                     thumb_url: Some("https://cdn.test/q.jpg".into()),
                 }),
+                urgency: None,
             }),
             MessageBody::Link(LinkPreview {
                 url: "https://example.vn/a".into(),
@@ -3995,6 +4205,7 @@ mod tests {
                 description: "Mô tả".into(),
                 thumb_url: Some("https://cdn.test/t.jpg".into()),
                 site: "example.vn".into(),
+                sticker_pack: None,
             }),
             MessageBody::Contact(ContactCard {
                 user_id: Some(UserId::new("77")),
@@ -4095,7 +4306,19 @@ mod tests {
                     "the static card without a board"
                 );
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, layout.height()));
-                assert!(paint_row(ui, &state, &conv, &[&m], spec, &layout, rect).is_empty());
+                assert!(
+                    paint_row(
+                        ui,
+                        &state,
+                        &conv,
+                        &[&m],
+                        spec,
+                        &layout,
+                        rect,
+                        &mut Vec::new()
+                    )
+                    .is_empty()
+                );
                 heights.push((key, layout.height()));
             });
             out.textures_delta.clear();
@@ -4188,7 +4411,7 @@ mod tests {
                         .iter()
                         .collect();
                     assert_eq!(group[0].uid, m.uid);
-                    assert!(paint_row(ui, &state, &conv, &group, *spec, layout, rect).is_empty());
+                    assert!(paint_row(ui, &state, &conv, &group, *spec, layout, rect, &mut Vec::new()).is_empty());
                     y += layout.height();
                 }
             });
@@ -4264,7 +4487,19 @@ mod tests {
                     let height = layout.height();
                     assert!(height >= layout.above() + layout.bubble.y + layout.gap);
                     let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
-                    assert!(paint_row(ui, &state, &conv, &[m], *spec, &layout, rect).is_empty());
+                    assert!(
+                        paint_row(
+                            ui,
+                            &state,
+                            &conv,
+                            &[m],
+                            *spec,
+                            &layout,
+                            rect,
+                            &mut Vec::new()
+                        )
+                        .is_empty()
+                    );
                     y += height;
                 }
                 // The reaction chip and the status pill add room under their bubbles.
@@ -4312,7 +4547,16 @@ mod tests {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let layout = layout_row(ui, &state, &messages[0], specs[0], width);
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, layout.height()));
-            paint_row(ui, &state, &conv, &[&messages[0]], specs[0], &layout, rect);
+            paint_row(
+                ui,
+                &state,
+                &conv,
+                &[&messages[0]],
+                specs[0],
+                &layout,
+                rect,
+                &mut Vec::new(),
+            );
             rects = Some((layout.height(), layout.bubble, rect));
         });
         out.textures_delta.clear();
@@ -4747,6 +4991,50 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_beside_a_message_replies_unless_turned_off() {
+        let state = text_state("hello there");
+        let replies = |on: bool| {
+            let ctx = harness();
+            crate::msg_menu::set_double_click_reply(&ctx, on);
+            let mut log = MessageLog::default();
+            for _ in 0..4 {
+                frame_with(&ctx, &mut log, &state, vec![]);
+            }
+            let mut replied = false;
+            for y in (270_u16..350).step_by(6) {
+                // Far to the right of the incoming bubble.
+                let at = Pos2::new(600.0, f32::from(y));
+                for events in [
+                    vec![egui::Event::PointerMoved(at)],
+                    vec![pointer(at, true)],
+                    vec![pointer(at, false)],
+                    vec![pointer(at, true)],
+                    vec![pointer(at, false)],
+                ] {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        replied |= log
+                            .show(ui, &state, &ConvId::new("a"))
+                            .iter()
+                            .any(|a| matches!(a, LogAction::Reply(_)));
+                    });
+                    out.textures_delta.clear();
+                }
+                if replied {
+                    break;
+                }
+            }
+            replied
+        };
+        assert!(replies(true));
+        assert!(!replies(false));
+    }
+
+    #[test]
     fn selection_mode_copies_the_ticked_messages_as_lines() {
         let state = text_state("hello there");
         let ctx = harness();
@@ -4785,6 +5073,50 @@ mod tests {
             }],
         );
         assert!(!msg_select::multi_active(&ctx));
+    }
+
+    /// The react button hangs below its bubble: the next row must not cover it.
+    #[test]
+    fn the_react_button_is_painted_over_the_next_bubble() {
+        let ctx = harness();
+        let state = chat_state(1..3);
+        let mut log = MessageLog::default();
+        let fill = theme::palette_of(ctx.theme() == egui::Theme::Dark).bubble_other;
+        let mut shapes = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                log.show(ui, &state, &ConvId::new("a"));
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let bubbles = |shapes: &[egui::epaint::ClippedShape]| -> Vec<(usize, Rect)> {
+            shapes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == fill => Some((i, r.rect)),
+                    _ => None,
+                })
+                .collect()
+        };
+        shapes(Vec::new());
+        let first = bubbles(&shapes(Vec::new()))[0].1;
+        let over = egui::Event::PointerMoved(first.center());
+        shapes(vec![over.clone()]);
+        let painted = shapes(vec![over]);
+        let next = bubbles(&painted)[1];
+        let like = react_rect(first);
+        assert!(like.intersects(next.1), "{like:?} {next:?}");
+        let button = painted
+            .iter()
+            .position(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center == like.center()))
+            .expect("the hovered bubble shows its react button");
+        assert!(button > next.0);
     }
 
     #[test]
@@ -4967,6 +5299,29 @@ mod tests {
             "not at the bottom"
         );
         assert_eq!(log.frame.painted[0], a_top, "the same row is on top");
+    }
+
+    #[test]
+    fn a_place_far_up_opens_at_the_bottom_and_is_offered_again() {
+        let ctx = harness();
+        let state = chat_state(0..120);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        scroll_up(&ctx, &mut log, &state);
+        let a_top = log.frame.painted[0];
+        assert!(log.frame.max_offset - log.frame.offset > 1200.0);
+
+        frame(&ctx, &mut log, &state, "b");
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        // What the button does.
+        log.to_last_pos = true;
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert_eq!(log.frame.painted[0], a_top);
     }
 
     // ---- divider, scroll button, sticky day, album caption ---------------------------------

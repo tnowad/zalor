@@ -35,6 +35,8 @@ pub enum RailAction {
     Cloud,
     /// Collapse or expand the chat-list sidebar.
     ToggleSidebar,
+    /// An entry of the Tools menu.
+    Tool(crate::tools_menu::Tool),
 }
 
 fn is_cloud(c: &zalor_model::Conversation) -> bool {
@@ -146,7 +148,7 @@ pub fn show(
     }
 
     // The bottom stack, bottom up: settings, tools, storage, My Cloud (the official rail's
-    // order). Tools and storage have no screen in zalor yet.
+    // order). Tools opens a menu ([`crate::tools_menu`]).
     let step = vec2(0.0, -(TILE.y + 8.0));
     let settings = Rect::from_min_size(
         Pos2::new(x - TILE.x / 2.0, rect.max.y - 15.0 - TILE.y),
@@ -163,7 +165,7 @@ pub fn show(
         action = Some(RailAction::Settings);
     }
     let tools = settings.translate(step);
-    tile(
+    let response = tile_response(
         ui,
         tools,
         Icon::Glyph(icons::BRIEFCASE),
@@ -171,6 +173,9 @@ pub fn show(
         false,
         None,
     );
+    if let Some(tool) = crate::tools_menu::popup(&response) {
+        action = Some(RailAction::Tool(tool));
+    }
     let storage = tools.translate(step);
     if tile(
         ui,
@@ -360,6 +365,17 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
 }
 
 fn tile(ui: &Ui, rect: Rect, icon: Icon, hint: &str, selected: bool, badge: Option<&str>) -> bool {
+    tile_response(ui, rect, icon, hint, selected, badge).clicked()
+}
+
+fn tile_response(
+    ui: &Ui,
+    rect: Rect,
+    icon: Icon,
+    hint: &str,
+    selected: bool,
+    badge: Option<&str>,
+) -> egui::Response {
     let p = theme::palette(ui);
     let response = ui
         .interact(rect, ui.scope_id().with(("rail", hint)), Sense::click())
@@ -391,7 +407,7 @@ fn tile(ui: &Ui, rect: Rect, icon: Icon, hint: &str, selected: bool, badge: Opti
             egui::Color32::PLACEHOLDER,
         );
     }
-    response.clicked()
+    response
 }
 
 #[cfg(test)]

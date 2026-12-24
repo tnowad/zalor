@@ -7,13 +7,17 @@
 //! the difference (spawn, sleep and the wall clock all behave differently on `wasm32`).
 
 mod attach;
+mod auto_reply;
 pub mod backend;
 mod contacts;
 mod fake;
 mod group_admin;
+mod group_invite;
+mod password;
 mod privacy;
 pub mod rt;
 mod todo;
+mod translate;
 mod vanish;
 
 pub use backend::Backend;

@@ -14,6 +14,7 @@
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
 #[cfg(feature = "unverified-api")]
+pub mod autoreply;
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]
 pub mod composer;
@@ -32,6 +33,9 @@ mod group;
 pub mod group_admin;
 #[cfg(feature = "unverified-api")]
 pub mod group_create;
+// Adding a person to several groups; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod group_invite;
 // Polls, reminders and board notes (`docs/re/group-tools.md`); unverified except the two list
 // calls marked so. (The module's own docs say more; an outer doc here would make rustdoc resolve
 // their links from this module.)
@@ -39,6 +43,9 @@ pub mod group_tools;
 // Link previews (`parselink`) and link messages; unverified (docs/re/link-preview.md).
 #[cfg(feature = "unverified-api")]
 pub mod link;
+// The maintenance check; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod maintenance;
 #[cfg(feature = "unverified-api")]
 pub mod message_actions;
 mod models;
@@ -56,11 +63,16 @@ pub mod quick_messages;
 #[cfg(feature = "unverified-api")]
 pub mod reaction_icons;
 #[cfg(feature = "unverified-api")]
+pub mod report;
+#[cfg(feature = "unverified-api")]
 pub mod row_actions;
 // The personal To-do board (`docs/re/todo.md`); unverified.
 #[cfg(feature = "unverified-api")]
 pub mod todo;
 mod types;
+// Zalo AI translation of one message; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod translate;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
 pub mod upload;
@@ -68,6 +80,8 @@ pub mod upload;
 #[cfg(feature = "unverified-api")]
 pub mod vanish;
 pub mod voice;
+#[cfg(feature = "unverified-api")]
+pub mod voice_text;
 
 #[cfg(test)]
 mod tests;

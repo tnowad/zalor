@@ -278,6 +278,12 @@ pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
 
 /// The keys of `action`, formatted for this platform.
 pub fn keys_text(ctx: &Context, action: Action) -> String {
+    let shots = crate::screenshot_keys::current(ctx);
+    match action {
+        Action::Screenshot => return format(ctx, &shots.capture.shortcut()),
+        Action::ScreenshotHidden => return format(ctx, &shots.hidden.shortcut()),
+        _ => {}
+    }
     BINDINGS
         .iter()
         .filter(|b| b.action == action)

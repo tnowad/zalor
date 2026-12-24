@@ -1,5 +1,6 @@
 //! Forward, delete for me, add members, the "new messages" mark and search.
 
+use crate::group_invite::{InviteProblem, Refusal, ReportLine};
 use crate::*;
 
 fn me() -> UserId {
@@ -267,9 +268,18 @@ fn add_members_flow() {
     s.apply(ClientEvent::MembersAdded {
         conv: g.clone(),
         added: vec![user("u2")],
-        refused: 1,
+        refused: vec![Refusal {
+            problem: InviteProblem::AlreadyMember,
+            users: vec![user("u3")],
+        }],
     });
-    assert_eq!(s.info(), Some("Added 1 member (1 could not be added)"));
+    let report = s.invites().report.clone().unwrap();
+    assert_eq!(report.added, 1);
+    assert_eq!(
+        report.lines,
+        [ReportLine::Person(user("u3"), InviteProblem::AlreadyMember)]
+    );
+    s.dismiss_invite_report();
     assert!(matches!(
         s.conversation(&g).unwrap().kind,
         ConversationKind::Group { member_count: 4 }
@@ -281,13 +291,17 @@ fn add_members_flow() {
             .members
             .contains(&user("u2"))
     );
-    // Nobody added and some refused is an error.
+    // Nobody added: the report says so.
     s.apply(ClientEvent::MembersAdded {
         conv: g,
         added: vec![],
-        refused: 2,
+        refused: vec![Refusal {
+            problem: InviteProblem::Stranger,
+            users: vec![user("u3"), user("u4")],
+        }],
     });
-    assert!(s.last_error().unwrap().contains("2 could not be added"));
+    let report = s.invites().report.clone().unwrap();
+    assert_eq!((report.added, report.lines.len()), (0, 2));
 }
 
 #[test]

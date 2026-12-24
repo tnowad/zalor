@@ -7586,6 +7586,7 @@ dependencies = [
  "md-5",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
@@ -7740,6 +7741,7 @@ dependencies = [
 name = "zalor-ui"
 version = "0.1.1-nightly.20261207"
 dependencies = [
+ "arboard",
  "ashpd",
  "brotli-decompressor",
  "chrono",

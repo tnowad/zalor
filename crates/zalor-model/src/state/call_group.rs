@@ -1,7 +1,10 @@
 //! Group calls, joinable calls and screen sharing in the [`State`] (`crate::call`).
 
 use super::State;
-use crate::call::{CallCommand, CallMember, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource};
+use crate::call::{
+    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
+};
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
@@ -10,6 +13,16 @@ impl State {
     /// A group call that can be joined from conversation `conv`.
     pub fn ongoing_group_call(&self, conv: &ConvId) -> Option<&OngoingGroupCall> {
         self.ongoing_calls.iter().find(|o| &o.conv == conv)
+    }
+
+    /// The call device problem to show, until [`Self::dismiss_call_problem`].
+    pub fn call_problem(&self) -> Option<CallProblem> {
+        self.call_problem
+    }
+
+    /// The user closed the device problem dialog.
+    pub fn dismiss_call_problem(&mut self) {
+        self.call_problem = None;
     }
 
     /// All joinable group calls.
@@ -47,7 +60,7 @@ impl State {
                 user: Some(u.clone()),
                 name: self.display_name(u).to_owned(),
                 avatar_url: self.profiles.get(u).and_then(|p| p.avatar_url.clone()),
-                state: crate::call::CallMemberState::Calling,
+                state: CallMemberState::Calling,
                 muted: false,
                 camera_on: false,
                 speaking: false,
@@ -97,6 +110,68 @@ impl State {
             c.camera_on = o.video && video;
         }
         Some(Command::Call(CallCommand::JoinGroupCall { call_id, video }))
+    }
+
+    /// The members of the running group call's group who can be rung into it: not us and not
+    /// already there. Empty until the group's members are loaded
+    /// ([`State::request_group_members`]).
+    pub fn group_call_candidates(&self) -> Vec<UserId> {
+        let Some(c) = &self.call else {
+            return Vec::new();
+        };
+        let Some(g) = &c.group else {
+            return Vec::new();
+        };
+        let me = self.my_id();
+        self.composer.members(&c.conv).map_or_else(Vec::new, |m| {
+            m.members
+                .iter()
+                .filter(|u| Some(*u) != me && !g.tiles().any(|t| t.user.as_ref() == Some(*u)))
+                .cloned()
+                .collect()
+        })
+    }
+
+    /// Rings more members of the group into the connected group call. `None` when there is no
+    /// such call, nobody new is named, or the call would hold more than
+    /// [`MAX_GROUP_CALL_USERS`].
+    pub fn invite_to_group_call(&mut self, users: &[UserId]) -> Option<Command> {
+        let candidates = self.group_call_candidates();
+        let invitees: Vec<UserId> = users
+            .iter()
+            .filter(|u| candidates.contains(u))
+            .cloned()
+            .collect();
+        let call = self.call.as_ref()?;
+        let tiles = call.group.as_ref()?.tiles().count();
+        if call.phase != CallPhase::Connected
+            || invitees.is_empty()
+            || tiles + 1 + invitees.len() > MAX_GROUP_CALL_USERS
+        {
+            return None;
+        }
+        // Shown as calling at once; the client's next member list replaces these.
+        let new = self.named(
+            invitees
+                .iter()
+                .map(|u| CallMember {
+                    uid: 0,
+                    user: Some(u.clone()),
+                    name: String::new(),
+                    avatar_url: None,
+                    state: CallMemberState::Calling,
+                    muted: false,
+                    camera_on: false,
+                    speaking: false,
+                })
+                .collect(),
+        );
+        let group = self.call.as_mut()?.group.as_mut()?;
+        group
+            .members
+            .retain(|m| m.user.as_ref().is_none_or(|u| !invitees.contains(u)));
+        group.members.extend(new);
+        Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
     }
 
     /// Shares `source` in place of the camera, or stops sharing.
@@ -212,6 +287,12 @@ impl State {
                     c.sharing = on;
                 }
             }
+            CallUpdate::Problem { problem, refused } => {
+                self.call_problem = Some(problem);
+                if refused {
+                    self.call = None;
+                }
+            }
         }
     }
 
@@ -262,7 +343,6 @@ fn group_call(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::call::CallMemberState;
     use crate::domain::{Account, Conversation};
     use crate::event::ClientEvent;
     use crate::ids::Timestamp;
@@ -385,6 +465,73 @@ mod tests {
             ts: Timestamp(2),
         });
         assert!(s.call().is_none());
+    }
+
+    #[test]
+    fn a_refused_call_is_dropped_and_its_problem_shown_until_dismissed() {
+        let mut s = signed_in();
+        assert!(s.start_call(&ConvId::new("u:1")).is_some());
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Problem {
+            problem: CallProblem::NoMicrophone,
+            refused: true,
+        }));
+        assert!(s.call().is_none());
+        assert_eq!(s.call_problem(), Some(CallProblem::NoMicrophone));
+        s.dismiss_call_problem();
+        assert_eq!(s.call_problem(), None);
+        // A problem during a call leaves the call running.
+        assert!(s.start_call(&ConvId::new("u:1")).is_some());
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Problem {
+            problem: CallProblem::DeviceFailed,
+            refused: false,
+        }));
+        assert!(s.call().is_some());
+    }
+
+    #[test]
+    fn members_can_be_rung_into_a_connected_group_call() {
+        let mut s = signed_in();
+        let conv = ConvId::new("g:7");
+        let ids = |v: &[&str]| v.iter().map(|u| UserId::new(*u)).collect::<Vec<_>>();
+        s.apply(ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 9,
+            conv: conv.clone(),
+            title: "Team".into(),
+            video: false,
+        }));
+        s.apply(ClientEvent::GroupMembersLoaded {
+            conv: conv.clone(),
+            members: crate::compose::GroupMembers {
+                members: ids(&["me", "1", "2", "3"]),
+                ..crate::compose::GroupMembers::default()
+            },
+            profiles: Vec::new(),
+        });
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 9,
+            members: vec![
+                member(1, CallMemberState::InCall),
+                member(2, CallMemberState::Left),
+            ],
+        }));
+        // Not before the call is connected.
+        assert!(s.invite_to_group_call(&ids(&["3"])).is_none());
+        s.apply(ClientEvent::CallPhase {
+            call_id: 9,
+            phase: CallPhase::Connected,
+            at: Timestamp(1),
+        });
+        // Not us and not who is in it; whoever left can be rung again.
+        assert_eq!(s.group_call_candidates(), ids(&["2", "3"]));
+        assert_eq!(
+            s.invite_to_group_call(&ids(&["1", "2", "3"])),
+            Some(Command::Call(CallCommand::InviteToGroupCall {
+                invitees: ids(&["2", "3"])
+            }))
+        );
+        let group = s.call().unwrap().group.clone().unwrap();
+        assert_eq!(group.members.len(), 3);
+        assert!(s.group_call_candidates().is_empty());
     }
 
     #[test]

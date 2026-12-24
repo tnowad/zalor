@@ -11,10 +11,13 @@ use zalor_model::{QrLogin, QrPhase, Session, State, Timestamp};
 
 use crate::{brand, qr, theme};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginAction {
     /// Request a (new) QR code.
     StartQr,
+    /// "Sign in with phone number" and what its form asks.
+    OpenPassword,
+    Password(crate::password_ui::PasswordAction),
     /// A language link was clicked; the app stores the choice like the Settings switch does.
     SetLanguage(Lang),
 }
@@ -91,6 +94,7 @@ pub(crate) fn primary_button(text: &str) -> egui::Button<'static> {
 pub struct LoginScreen {
     /// The texture of QR generation `.0`, or the error decoding it.
     texture: Option<(u64, Result<TextureHandle, String>)>,
+    password: crate::password_ui::PasswordInput,
     /// How tall the stack was on the last pass, to centre it in a window that is only a little
     /// taller than it.
     content_height: f32,
@@ -146,7 +150,11 @@ impl LoginScreen {
                         ui.painter().text(
                             header.center(),
                             egui::Align2::CENTER_CENTER,
-                            t("login.qr_button"),
+                            if state.password_form().is_some() {
+                                t("password.title")
+                            } else {
+                                t("login.qr_button")
+                            },
                             theme::semibold(16.0),
                             p.text,
                         );
@@ -154,23 +162,11 @@ impl LoginScreen {
                             .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.add_space(41.0);
-                        match state.session() {
-                            Session::SignedOut => {
-                                ui.label(t("login.scan_hint"));
-                                ui.add_space(12.0);
-                                if ui.add(primary_button(t("login.show_qr"))).clicked() {
-                                    action = Some(LoginAction::StartQr);
-                                }
-                            }
-                            Session::QrLogin(login) => action = self.qr(ui, login, now),
-                            Session::SignedIn(account) => {
-                                ui.label(tf(
-                                    "login.signed_in_as",
-                                    &[("name", &account.display_name)],
-                                ));
-                            }
-                        }
-                        ui.add_space(40.0);
+                        action = self.card_body(ui, state, now);
+                        // The "Sign in with phone number" link takes most of the bottom margin.
+                        let linked = matches!(state.session(), Session::QrLogin(_))
+                            && state.password_form().is_none();
+                        ui.add_space(if linked { 8.0 } else { 40.0 });
                     });
                     ui.add_space(16.0);
                     ui.label(
@@ -186,6 +182,38 @@ impl LoginScreen {
                     self.content_height = ui.cursor().min.y - start - top;
                 });
             });
+        action
+    }
+
+    /// Under the card's header: the password form, or the QR code and its state.
+    fn card_body(&mut self, ui: &mut Ui, state: &State, now: Timestamp) -> Option<LoginAction> {
+        let mut action = None;
+        match state.session() {
+            Session::SignedOut | Session::QrLogin(_) if state.password_form().is_some() => {
+                if let Some(form) = state.password_form() {
+                    action = self.password.show(ui, form).map(LoginAction::Password);
+                }
+            }
+            Session::SignedOut => {
+                ui.label(t("login.scan_hint"));
+                ui.add_space(12.0);
+                if ui.add(primary_button(t("login.show_qr"))).clicked() {
+                    action = Some(LoginAction::StartQr);
+                }
+            }
+            Session::QrLogin(login) => {
+                action = self.qr(ui, login, now);
+                ui.add_space(8.0);
+                if ui.link(t("password.title")).clicked() {
+                    // A forgotten password is not kept from last time.
+                    self.password = crate::password_ui::PasswordInput::default();
+                    action = Some(LoginAction::OpenPassword);
+                }
+            }
+            Session::SignedIn(account) => {
+                ui.label(tf("login.signed_in_as", &[("name", &account.display_name)]));
+            }
+        }
         action
     }
 

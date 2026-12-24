@@ -129,6 +129,28 @@ impl State {
         }))
     }
 
+    /// When pinning `conv` would pass its tab's limit: that limit and the conversations pinned
+    /// there now, in list order. `None` when it fits, or the limit is not known.
+    pub fn pin_blocked(&self, conv: &ConvId) -> Option<(u32, Vec<ConvId>)> {
+        let limits = self.list.pin_limits?;
+        let c = self.conversations.get(conv)?;
+        if c.is_pinned() {
+            return None;
+        }
+        let limit = match c.tab {
+            ChatTab::Focused => limits.focused,
+            ChatTab::Other => limits.other,
+        };
+        let mut pinned: Vec<_> = self
+            .conversations
+            .values()
+            .filter(|p| p.tab == c.tab && p.is_pinned())
+            .collect();
+        pinned.sort_by_key(|p| std::cmp::Reverse(p.pin_ts));
+        (pinned.len() >= limit as usize)
+            .then(|| (limit, pinned.into_iter().map(|p| p.id.clone()).collect()))
+    }
+
     /// A pin time above every pin so far.
     fn pin_top(&self, now: Timestamp) -> i64 {
         let top = self
@@ -287,7 +309,8 @@ impl State {
 
     /// Puts `conv` under label `label`, taking it off its current one; `None` takes it off.
     pub fn assign_label(&mut self, conv: &ConvId, label: Option<i64>) -> Option<Command> {
-        if !self.conversations.contains_key(conv) {
+        // A friend can be labelled before there is a chat with them.
+        if !self.conversations.contains_key(conv) && !conv.as_str().starts_with("u:") {
             return None;
         }
         let conv = conv.clone();
@@ -429,6 +452,7 @@ impl State {
                     self.last_error = Some(error);
                 }
             }
+            ListEvent::PinLimits(limits) => self.list.pin_limits = Some(limits),
             ListEvent::PinsChanged { convs, pinned, at } => {
                 for (i, conv) in convs.iter().enumerate() {
                     let top = self.pin_top(at);

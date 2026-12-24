@@ -10,6 +10,7 @@
 //! [`AttachUi::request`] and draws the upload [`chips`]; with [`AttachUi::show_toolbar`] set
 //! (tests, or without the composer) a small toolbar and the chip strip are drawn here instead.
 
+pub mod annotate;
 pub mod capture;
 mod dialogs;
 pub mod pick;
@@ -43,7 +44,11 @@ pub enum AttachRequest {
     Screenshot,
     /// Capture the screen with the zalor window minimised this time (Zalo PC's second hotkey).
     ScreenshotHidden,
+    /// Capture after this many seconds, to open a menu or a window first.
+    ScreenshotDelayed(u8),
     BankAccount,
+    /// Pick a folder and send it zipped.
+    SendFolder,
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
@@ -63,6 +68,8 @@ pub struct AttachUi {
     store: PrefsStore,
     prefs: Prefs,
     capture: Arc<dyn ScreenCapture>,
+    /// The wait before the next capture.
+    delay: Duration,
     dialogs: Vec<(ConvId, PickKind, Receiver<Vec<PathBuf>>)>,
     shot: (Option<ConvId>, Shot),
     contacts: Option<(ConvId, ContactPicker)>,
@@ -85,6 +92,7 @@ impl AttachUi {
             store,
             prefs,
             capture: Arc::from(capture),
+            delay: Duration::ZERO,
             dialogs: Vec::new(),
             shot: (None, Shot::Idle),
             contacts: None,
@@ -105,6 +113,7 @@ impl AttachUi {
         match request {
             AttachRequest::PickPhotos => self.open_dialog(conv, PickKind::Photos),
             AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
+            AttachRequest::SendFolder => self.open_dialog(conv, PickKind::Folder),
             AttachRequest::ShareContact => {
                 self.contacts = Some((conv.clone(), ContactPicker::default()));
             }
@@ -113,6 +122,11 @@ impl AttachUi {
                 self.start_capture(ctx, conv, hide);
             }
             AttachRequest::ScreenshotHidden => self.start_capture(ctx, conv, true),
+            AttachRequest::ScreenshotDelayed(secs) => {
+                let hide = self.prefs.hide_window_on_capture;
+                self.delay = Duration::from_secs(u64::from(secs));
+                self.start_capture(ctx, conv, hide);
+            }
             AttachRequest::BankAccount => {
                 self.bank = Some((conv.clone(), BankDialog::default()));
                 return state.load_banks();
@@ -135,6 +149,7 @@ impl AttachUi {
         }
         let (tx, rx) = mpsc::channel();
         let capture = self.capture.clone();
+        let delay = std::mem::take(&mut self.delay);
         let ctx = ctx.clone();
         let viewport = ctx.viewport_id();
         let spawned = std::thread::Builder::new()
@@ -149,6 +164,8 @@ impl AttachUi {
                     wake(&ctx);
                     std::thread::sleep(HIDE_DELAY);
                 }
+                // After hiding, so the whole wait is free for arranging the screen.
+                std::thread::sleep(delay);
                 let result = capture.capture();
                 if hide {
                     ctx.send_viewport_cmd_to(viewport, ViewportCommand::Minimized(false));
@@ -188,7 +205,7 @@ impl AttachUi {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
-        let (dropped, pasted, shot, shot_hidden) = ctx.input_mut(|i| {
+        let (dropped, pasted) = ctx.input_mut(|i| {
             #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
             let mut dropped: Vec<PathBuf> = i
                 .raw
@@ -215,12 +232,10 @@ impl AttachUi {
                     _ => None,
                 })
                 .collect();
-            let chord = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
-            // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without.
-            let shot = i.consume_key(chord, egui::Key::S);
-            let shot_hidden = i.consume_key(chord, egui::Key::A);
-            (dropped, pasted, shot, shot_hidden)
+            (dropped, pasted)
         });
+        // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
+        let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
         if modal_open {
             return;
         }
@@ -256,6 +271,9 @@ impl AttachUi {
 
     /// Photos go as albums of at most nine, other files one message each.
     pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+        // Folders first, whatever their name looks like: each goes zipped, as one file.
+        let (folders, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
+        Self::send_folders(core, conv, folders);
         let (photos, files) = pick::split_paths(paths);
         let (videos, files) = pick::split_videos(files);
         let now = time_fmt::now();
@@ -275,6 +293,19 @@ impl AttachUi {
         }
     }
 
+    /// One file message per folder; the client zips it. The size is unknown until then.
+    fn send_folders(core: &mut ModelCore, conv: &ConvId, folders: Vec<PathBuf>) {
+        if folders.is_empty() {
+            return;
+        }
+        let items = folders
+            .into_iter()
+            .map(|p| (zalor_model::MediaSource::Path(p), 0))
+            .collect();
+        let cmd = core.state_mut().send_files(conv, items, time_fmt::now());
+        core.dispatch_all(cmd);
+    }
+
     /// Answers from the file dialogs and the screen capture.
     fn poll(&mut self, ctx: &Context, core: &mut ModelCore) {
         let mut done = Vec::new();
@@ -291,7 +322,7 @@ impl AttachUi {
                 continue;
             };
             match kind {
-                PickKind::Photos => Self::send_paths(core, &conv, paths),
+                PickKind::Photos | PickKind::Folder => Self::send_paths(core, &conv, paths),
                 PickKind::Files => {
                     let now = time_fmt::now();
                     let (videos, paths) = pick::split_videos(paths);
@@ -438,14 +469,20 @@ impl AttachUi {
                     core.dispatch_all(cmd);
                 }
                 BankOutcome::Save(account) => {
-                    self.prefs.bank_accounts.push(account);
+                    self.prefs.add_account(account);
                     self.save_prefs();
                 }
                 BankOutcome::Delete(i) => {
-                    if i < self.prefs.bank_accounts.len() {
-                        self.prefs.bank_accounts.remove(i);
-                        self.save_prefs();
-                    }
+                    self.prefs.delete_account(i);
+                    self.save_prefs();
+                }
+                BankOutcome::Update(i, account) => {
+                    self.prefs.update_account(i, account);
+                    self.save_prefs();
+                }
+                BankOutcome::MakeDefault(i) => {
+                    self.prefs.make_default(i);
+                    self.save_prefs();
                 }
             }
         }

@@ -7,6 +7,7 @@ use zalor_model::{ConvId, State};
 use super::glyphs;
 use super::storage::Tab;
 use super::{Request, request};
+use crate::group_invite as invite;
 use crate::i18n::{t, tf};
 use crate::{icons, theme};
 
@@ -86,6 +87,12 @@ pub fn rows(ui: &mut Ui, state: &State, conv: &ConvId) {
     if row(ui, icons::GEAR_SIX, t("gadmin.row_settings"), None, None) {
         request(&ctx, Request::Settings(conv.clone()));
     }
+    if role.is_admin()
+        && state.is_community(conv)
+        && row(ui, icons::USERS, t("gadmin.analyzer"), None, None)
+    {
+        request(&ctx, Request::Analyzer(conv.clone()));
+    }
     if row(ui, icons::LINK, t("gadmin.row_link"), None, None) {
         request(&ctx, Request::Link(conv.clone()));
     }
@@ -97,6 +104,9 @@ pub fn rows(ui: &mut Ui, state: &State, conv: &ConvId) {
         None,
     ) {
         request(&ctx, Request::JoinLink(None));
+    }
+    if row(ui, icons::USERS, t("ginvite.copy_group"), None, None) {
+        invite::request(&ctx, invite::Request::CopyGroup(conv.clone()));
     }
     let red = theme::palette(ui).error;
     if row(ui, icons::SIGN_OUT, t("gadmin.row_leave"), None, Some(red)) {

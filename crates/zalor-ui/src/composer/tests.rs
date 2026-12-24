@@ -203,6 +203,15 @@ fn at_mention_popup_inserts_an_atomic_token() {
 }
 
 #[test]
+fn suggest_mentions_off_shows_no_popup() {
+    let mut rig = Rig::new();
+    set_suggest_mentions(&rig.ctx, false);
+    rig.type_text("g:1", "chào @ng");
+    rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(!rig.text("g:1").contains("@Nguyễn"), "{}", rig.text("g:1"));
+}
+
+#[test]
 fn mention_all_and_escape() {
     let mut rig = Rig::new();
     rig.type_text("g:1", "@a");
@@ -264,6 +273,7 @@ fn quote_goes_with_the_next_send() {
         msg_type: 1,
         text: "gốc".into(),
         preview: "gốc".into(),
+        partial: None,
     };
     let ctx = rig.ctx.clone();
     rig.composer
@@ -538,6 +548,7 @@ fn a_reply_is_reported_with_the_text() {
         msg_type: 1,
         text: "x".into(),
         preview: "x".into(),
+        partial: None,
     };
     rig.composer.set_quote(&rig.ctx, &ConvId::new("u:2"), quote);
     let out = rig.frame_with_links("u:2", vec![Event::Text("a".into())]);
@@ -548,4 +559,75 @@ fn a_reply_is_reported_with_the_text() {
             ..
         }
     )));
+}
+
+#[test]
+fn the_gif_command_is_picked_from_the_at_list_and_enter_sends_the_first_result() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "@gi");
+    rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(rig.text("u:2"), "@gif ");
+    // No result yet: Enter sends neither the command nor anything else.
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none());
+    let gif = zalor_model::GifItem {
+        id: "g".into(),
+        preview_url: String::new(),
+        normal_url: "https://gif/n".into(),
+        original_url: "https://gif/o".into(),
+        width: 10,
+        height: 10,
+    };
+    rig.state
+        .apply(ClientEvent::Gif(zalor_model::GifEvent::Feed {
+            keyword: None,
+            offset: 0,
+            items: Some(vec![gif.clone()]),
+        }));
+    // The list is asked for before an answer counts.
+    let _ = rig.state.request_gif_trending();
+    rig.state
+        .apply(ClientEvent::Gif(zalor_model::GifEvent::Feed {
+            keyword: None,
+            offset: 0,
+            items: Some(vec![gif.clone()]),
+        }));
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(out.contains(&ComposerOutput::Gif(gif)), "{out:?}");
+    assert!(sent(&out).is_none());
+    assert_eq!(rig.text("u:2"), "");
+}
+
+#[test]
+fn pasted_cells_with_a_picture_ask_which_to_paste() {
+    let mut rig = Rig::new();
+    rig.composer.sheet.source = Some(|| {
+        Some(Arc::new(egui::ColorImage::filled(
+            [4, 3],
+            egui::Color32::RED,
+        )))
+    });
+    let paste = || Event::Paste("a\tb\n1\t2".into());
+    let conv = ConvId::new("u:2");
+    let draft = |rig: &Rig| {
+        let d = &rig.composer.drafts[&ConvId::new("u:2")];
+        (d.text.clone(), d.attachments.len())
+    };
+    rig.frame("u:2", vec![]);
+    rig.frame("u:2", vec![]);
+    // Ask: nothing is inserted until the choice.
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(draft(&rig), (String::new(), 0));
+    // The preference pastes the picture or the text without asking.
+    let source = rig.composer.sheet.source;
+    let mut rig = Rig::new();
+    rig.composer.sheet.source = source;
+    rig.frame("u:2", vec![]);
+    rig.frame("u:2", vec![]);
+    set_sheet_paste(&rig.ctx, crate::app_prefs::SheetPaste::Photo);
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(draft(&rig), (String::new(), 1));
+    set_sheet_paste(&rig.ctx, crate::app_prefs::SheetPaste::Text);
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(rig.composer.drafts[&conv].text, "a\tb\n1\t2");
 }

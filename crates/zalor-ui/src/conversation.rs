@@ -8,6 +8,7 @@ use crate::composer::{Composer, ComposerOutput};
 use crate::forward_dialog::{ForwardDialog, ForwardRequest};
 use crate::member_dialog::AddMemberDialog;
 use crate::message_log::{LogAction, MessageLog};
+use crate::msg_dialogs::{MsgDialog, MsgRequest};
 use crate::pin_banner::{PinAction, PinBanner};
 use crate::reactions::WhoReacted;
 use crate::search_bar::{Move, SearchBar};
@@ -41,14 +42,22 @@ pub enum ConversationAction {
     DeleteForMe(u64),
     /// Recall these rows (own messages) for everyone.
     Recall(Vec<u64>),
+    /// A message dialog's request (report).
+    Message(MsgRequest),
     /// Add people to the group (the add-members dialog's Add).
     AddMembers(Vec<UserId>),
+    /// Look these phone numbers up (the "Add members" dialog).
+    FindPhones(Vec<String>),
     /// Load the open group's members (the "seen by" dialog lists them).
     LoadMembers,
     /// The header's search button.
     ToggleSearch,
     /// The header's add-member button (groups).
     AddMember,
+    /// The answer to "turn end-to-end encryption off?".
+    E2eeOffer(bool),
+    /// Start a new group (the full encrypted group's dialog).
+    NewGroup,
 }
 
 /// How the conversation fits the window's layout.
@@ -213,7 +222,7 @@ fn avatar_click(
     let ConversationKind::Direct { peer } = &c.kind else {
         return None;
     };
-    if c.special != zalor_model::SpecialChat::None {
+    if c.special == zalor_model::SpecialChat::MyCloud {
         return None;
     }
     let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
@@ -321,6 +330,8 @@ pub struct ConversationView {
     forward: Option<ForwardDialog>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
+    /// "Message detail" or the report of a message.
+    msg_dialog: Option<MsgDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
     /// The selection mode's Recall / Delete confirmation.
@@ -471,6 +482,7 @@ impl ConversationView {
         egui::CentralPanel::default()
             .frame(log_frame)
             .show(ui, |ui| {
+                crate::chat_bg::paint(ui, state, conv);
                 for action in self.log.show(ui, state, conv) {
                     match action {
                         LogAction::ShowReactions(uid) => {
@@ -497,6 +509,13 @@ impl ConversationView {
                         LogAction::ForwardSelected(uids) => {
                             self.forward = ForwardDialog::many(conv.clone(), uids);
                         }
+                        LogAction::Details(uid) => {
+                            self.msg_dialog = Some(MsgDialog::details(conv.clone(), uid));
+                            actions.push(ConversationAction::LoadMembers);
+                        }
+                        LogAction::Report(uid) => {
+                            self.msg_dialog = Some(MsgDialog::report(conv.clone(), uid));
+                        }
                         LogAction::ShowSeen(uid) => {
                             self.seen = Some(SeenDialog::new(conv.clone(), uid));
                             actions.push(ConversationAction::LoadMembers);
@@ -508,6 +527,24 @@ impl ConversationView {
                                 .and_then(crate::composer::quote_of)
                             {
                                 self.composer.set_quote(ui.ctx(), conv, q);
+                            }
+                        }
+                        LogAction::ReplyToSelection { uid, selected, at } => {
+                            let quote =
+                                state
+                                    .messages(conv)
+                                    .and_then(|w| w.by_uid(uid))
+                                    .and_then(|m| {
+                                        crate::msg_menu::partial_quote_of(
+                                            state, conv, m, &selected, at,
+                                        )
+                                    });
+                            match quote {
+                                Some(Ok(q)) => self.composer.set_quote(ui.ctx(), conv, q),
+                                Some(Err(_)) => self
+                                    .composer
+                                    .set_notice(t("msg.quote_too_large").to_owned()),
+                                None => {}
                             }
                         }
                         other => actions.push(ConversationAction::Log(other)),
@@ -566,6 +603,7 @@ impl ConversationView {
         conv: &ConvId,
     ) -> Vec<ConversationAction> {
         let mut actions = Vec::new();
+        crate::e2ee::dialogs(ctx, state, conv, &mut self.add_members, &mut actions);
         if let Some(dialog) = &mut self.forward {
             if dialog.is_for(conv) {
                 let (request, closed) = dialog.show(ctx, state);
@@ -584,6 +622,9 @@ impl ConversationView {
         if let Some(dialog) = &mut self.add_members {
             if dialog.is_for(conv) {
                 let (users, closed) = dialog.show(ctx, state);
+                if let Some(phones) = dialog.take_lookup() {
+                    actions.push(ConversationAction::FindPhones(phones));
+                }
                 if let Some(users) = users {
                     actions.push(ConversationAction::AddMembers(users));
                 }
@@ -598,6 +639,13 @@ impl ConversationView {
             && (!dialog.is_for(conv) || dialog.show(ctx, state))
         {
             self.seen = None;
+        }
+        if let Some(dialog) = &mut self.msg_dialog {
+            let (request, done) = dialog.show(ctx, state, conv);
+            actions.extend(request.map(ConversationAction::Message));
+            if done {
+                self.msg_dialog = None;
+            }
         }
         if let Some(dialog) = &self.sticker_pack {
             let shown = dialog.show(ctx, state);

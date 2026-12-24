@@ -79,6 +79,8 @@ pub(super) struct Presence {
     online: HashMap<UserId, Timestamp>,
     last_typing_sent: HashMap<ConvId, Timestamp>,
     last_lookup: HashMap<UserId, Timestamp>,
+    /// "Typing indicator from your friends" is off: nobody is shown typing.
+    hide_typing: bool,
 }
 
 /// Where `id` sits in `window`, if it is loaded.
@@ -126,6 +128,9 @@ impl State {
 
     /// Who is doing something in `conv` at `now`, in the order they started.
     pub fn typers(&self, conv: &ConvId, now: Timestamp) -> Vec<&Typer> {
+        if self.presence.hide_typing {
+            return Vec::new();
+        }
         self.presence
             .typing
             .get(conv)
@@ -133,6 +138,12 @@ impl State {
             .flatten()
             .filter(|t| t.expires > now)
             .collect()
+    }
+
+    /// The "Typing indicator from your friends" setting (PC's `z_tptm`, on by default). Off
+    /// only hides what others do; the own typing call is still sent, as in the official client.
+    pub fn set_typing_shown(&mut self, shown: bool) {
+        self.presence.hide_typing = !shown;
     }
 
     /// Drops indicators that ran out. Returns whether any did.
@@ -542,6 +553,16 @@ mod tests {
             client_id: Some("c1".into()),
         });
         assert!(s.typers(&conv("u:alice"), t(1)).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_typing_indicator_shows_nobody() {
+        let mut s = state();
+        typing(&mut s, "u:alice", "alice", Activity::Typing, 0);
+        s.set_typing_shown(false);
+        assert!(s.typers(&conv("u:alice"), t(1)).is_empty());
+        s.set_typing_shown(true);
+        assert_eq!(s.typers(&conv("u:alice"), t(1)).len(), 1);
     }
 
     #[test]

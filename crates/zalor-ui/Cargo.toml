@@ -36,6 +36,8 @@ serde_json.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Random salt for the app-lock passcode.
 getrandom = "0.2"
+# The picture of pasted spreadsheet cells (the same clipboard egui-winit uses).
+arboard = "3.7"
 zalor-video.workspace = true
 eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard", "links"] }
 # Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the

@@ -16,6 +16,7 @@
 //! [`ComposerAction`]s ([`action`]).
 
 pub mod action;
+mod command;
 mod draft;
 mod format;
 mod gifs;
@@ -23,12 +24,14 @@ pub mod icons;
 mod link_preview;
 mod panel;
 mod persist;
-mod quick_manager;
+pub(crate) mod quick_manager;
+mod sheet_paste;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
 pub mod styled;
 mod suggest;
+mod urgency;
 
 use crate::i18n::{t, tf};
 use std::collections::HashMap;
@@ -46,6 +49,7 @@ use zalor_model::{
 pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
+pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
 use crate::model::ModelCore;
@@ -53,6 +57,20 @@ use crate::model::ModelCore;
 /// Turns the sticker suggestions above the input on or off (a preference in Settings).
 pub fn set_sticker_suggest(ctx: &egui::Context, on: bool) {
     sticker_suggest::set_enabled(ctx, on);
+}
+
+fn suggest_mentions_id() -> egui::Id {
+    egui::Id::unique("zalor-suggest-mentions")
+}
+
+/// The "Suggest mentions" setting, handed in by the app each frame (on by default).
+pub fn set_suggest_mentions(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(suggest_mentions_id(), on));
+}
+
+fn suggest_mentions(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(suggest_mentions_id()))
+        .unwrap_or(true)
 }
 
 /// Something the composer needs loaded.
@@ -109,6 +127,8 @@ pub enum ComposerOutput {
     },
     /// The link card's X.
     CloseLink,
+    /// Mark the next message important or urgent (`None`: take the mark off).
+    Urgency(Option<zalor_model::Urgency>),
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
 }
@@ -124,10 +144,18 @@ pub fn apply(
 ) -> Option<String> {
     let command = match out {
         ComposerOutput::Send { text, quote } => {
-            // A ready link card turns the send into a link message.
-            let commands = core.state_mut().send_with_link(conv, text, quote, now);
-            core.dispatch_all(commands);
-            return None;
+            // A marked message goes as text, without a link card.
+            let (marked, notice) = urgency::send(core, conv, &text, quote.as_ref(), now);
+            if !marked {
+                // A ready link card turns the send into a link message.
+                let commands = core.state_mut().send_with_link(conv, text, quote, now);
+                core.dispatch_all(commands);
+            }
+            return notice;
+        }
+        ComposerOutput::Urgency(mark) => {
+            core.state_mut().toggle_urgency(conv, mark);
+            None
         }
         ComposerOutput::LinkText {
             text,
@@ -215,6 +243,7 @@ pub fn quote_of(m: &Message) -> Option<Quote> {
         msg_type: quote_type(&m.body),
         preview: crate::call_text::localize(&m.body.preview_text()),
         text,
+        partial: None,
     })
 }
 
@@ -257,10 +286,16 @@ pub struct Composer {
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
     next_image: u64,
+    /// The choice between the text and the picture of pasted cells ([`sheet_paste`]).
+    sheet: sheet_paste::State,
     /// Keeps the drafts and the model's saved ones in step ([`persist`]).
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
+    /// The `@gif` / `@sticker` results ([`command`]).
+    command: command::CommandStrip,
+    /// Escape left the command in the draft.
+    command_dismissed: bool,
     /// The text each conversation's link preview last saw.
     link_seen: HashMap<ConvId, String>,
 }
@@ -330,14 +365,31 @@ impl Composer {
         // Suggestions for what the caret is typing.
         let raw = (focused && !composing && sel.is_empty())
             .then(|| suggest::trigger(&draft.text, sel.end, draft.mentions(), group))
-            .flatten();
+            .flatten()
+            .filter(|t| t.kind != TriggerKind::Mention || suggest_mentions(ui.ctx()));
         if raw.is_none() {
             self.dismissed = None;
         }
-        let trig = raw.filter(|t| self.dismissed != Some(t.range.start));
+        let mut cmd = command::parse(&draft.text).map(|(k, q)| (k, q.to_owned()));
+        if cmd.is_none() {
+            self.command_dismissed = false;
+        } else if self.command_dismissed {
+            cmd = None;
+        }
+        let trig = raw
+            .filter(|t| self.dismissed != Some(t.range.start))
+            .filter(|_| cmd.is_none());
         let candidates: Vec<Candidate> = match &trig {
             Some(t) if t.kind == TriggerKind::Mention => {
-                suggest::mention_candidates(state, conv, &t.query)
+                let mut list = if t.range.start == 0 {
+                    command::candidates(&t.query)
+                } else {
+                    Vec::new()
+                };
+                if group {
+                    list.extend(suggest::mention_candidates(state, conv, &t.query));
+                }
+                list
             }
             Some(t) => {
                 out.push(ComposerOutput::Request(Request::QuickMessages));
@@ -348,7 +400,7 @@ impl Composer {
         self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
 
         // Stickers for the typed text (sticker_suggest.rs): Tab, Enter and Escape are its too.
-        let shown = if trig.is_none() {
+        let shown = if trig.is_none() && cmd.is_none() {
             self.sticker_suggest
                 .update(&ctx, state, &draft.text, &mut out)
         } else {
@@ -363,10 +415,19 @@ impl Composer {
 
         // Keys the text edit must not see.
         let mut send = false;
+        let mut command_enter = false;
         let mut accept = None;
-        let mut new_caret = None;
+        let sheet_mode = sheet_paste::mode(&ctx);
+        let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
         if focused && !composing {
             ui.input_mut(|i| {
+                if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
+                    self.next_image += 1;
+                    draft.attachments.push(PastedImage {
+                        id: self.next_image,
+                        image,
+                    });
+                }
                 if trig.is_some() && !candidates.is_empty() {
                     if take_key(i, Modifiers::NONE, Key::ArrowDown) {
                         self.suggestion = (self.suggestion + 1) % candidates.len();
@@ -386,8 +447,16 @@ impl Composer {
                 {
                     self.dismissed = Some(t.range.start);
                 }
+                if cmd.is_some() && take_key(i, Modifiers::NONE, Key::Escape) {
+                    self.command_dismissed = true;
+                }
                 if accept.is_none() && take_key(i, Modifiers::NONE, Key::Enter) {
-                    send = true;
+                    // In a command Enter picks a result; the command itself is not sent.
+                    if cmd.is_some() {
+                        command_enter = true;
+                    } else {
+                        send = true;
+                    }
                 }
                 let undo_redo = if take_key(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
                     || take_key(i, Modifiers::COMMAND, Key::Y)
@@ -438,6 +507,9 @@ impl Composer {
             && let Some(c) = candidates.get(k)
         {
             new_caret = Some(match t.kind {
+                TriggerKind::Mention if c.id.starts_with("cmd_") => {
+                    draft.replace(t.range.clone(), &format!("@{} ", c.name))
+                }
                 TriggerKind::Mention => {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
@@ -447,6 +519,7 @@ impl Composer {
 
         let p = crate::theme::palette(ui);
         quote_chip(ui, state, draft);
+        urgency::chip(ui, state, conv, &mut out);
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
@@ -498,7 +571,7 @@ impl Composer {
         }
 
         // The input row.
-        let suggesting = trig.is_some();
+        let suggesting = trig.is_some() || cmd.is_some();
         let old = draft.text.clone();
         let mut like = false;
         let mut input_rect = ui.available_rect_before_wrap();
@@ -614,6 +687,8 @@ impl Composer {
             if liked.clicked() {
                 if empty {
                     like = true;
+                } else if cmd.is_some() {
+                    command_enter = true;
                 } else {
                     send = true;
                 }
@@ -695,6 +770,9 @@ impl Composer {
             ) && let Some(c) = candidates.get(k)
             {
                 let caret = match trigger.kind {
+                    TriggerKind::Mention if c.id.starts_with("cmd_") => {
+                        draft.replace(trigger.range.clone(), &format!("@{} ", c.name))
+                    }
                     TriggerKind::Mention => {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
@@ -705,6 +783,28 @@ impl Composer {
                     .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
                 s.store(&ctx, id);
                 ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
+
+        if let Some((kind, query)) = &cmd {
+            let mut requests = Vec::new();
+            let pick = self.command.show(
+                ui,
+                state,
+                conv,
+                input_rect,
+                (*kind, query),
+                command_enter,
+                &mut requests,
+            );
+            out.extend(requests.into_iter().map(ComposerOutput::Request));
+            if let Some(pick) = pick {
+                match pick {
+                    command::Pick::Gif(g) => out.push(ComposerOutput::Gif(g)),
+                    command::Pick::Sticker(s) => sticker = Some(s),
+                }
+                let n = draft.text.chars().count();
+                draft.replace(0..n, "");
             }
         }
 
@@ -941,6 +1041,11 @@ fn toolbar(
             if button.clicked() {
                 picker.tab = crate::emoji_picker::Tab::Sticker;
             }
+            // A birthday card's "Send a greeting" asks for the sticker panel.
+            if crate::template_card::take_greet(ui.ctx()) {
+                picker.tab = crate::emoji_picker::Tab::Sticker;
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+            }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::TOP_START)
@@ -990,6 +1095,13 @@ fn toolbar(
                 if ui.button(t("composer.screenshot_hidden")).clicked() {
                     actions.push(ComposerAction::Screenshot { hide_window: true });
                     ui.close();
+                }
+                for secs in [3u8, 5] {
+                    let label = tf("composer.screenshot_delay", &[("s", &secs.to_string())]);
+                    if ui.button(label).clicked() {
+                        actions.push(ComposerAction::ScreenshotDelayed { secs });
+                        ui.close();
+                    }
                 }
             });
             if thin(ui, crate::icons::MICROPHONE, t("voice_rec.tip"), false).clicked() {
@@ -1088,6 +1200,17 @@ fn toolbar(
                     if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
                         actions.push(ComposerAction::CreateNote);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::FOLDER,
+                            t("attach.send_folder")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::SendFolder);
+                    }
+                    urgency::menu(ui, state, conv, out);
                 });
         },
     );

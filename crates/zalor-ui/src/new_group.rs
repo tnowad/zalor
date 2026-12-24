@@ -16,9 +16,10 @@ use std::sync::mpsc::Receiver;
 use egui::{Align, Context, Layout, RichText, ScrollArea, Ui, vec2};
 use zalor_model::group_create::MAX_NAME_CHARS;
 use zalor_model::text::matches_search;
-use zalor_model::{ConversationKind, NewGroup, State, UserId};
+use zalor_model::{ConvId, ConversationKind, NewGroup, State, UserId};
 
 use crate::attach::pick::{self, PickKind};
+use crate::group_invite::PhoneFind;
 use crate::{avatar, icons, modal, theme, widgets};
 
 /// The dialog's state while it is open.
@@ -30,6 +31,9 @@ pub struct NewGroupDialog {
     photo: Option<PathBuf>,
     pick: Option<Receiver<Vec<PathBuf>>>,
     error: Option<String>,
+    phones: PhoneFind,
+    /// "Copy group": whose members to pick, until the list has loaded.
+    copy_of: Option<ConvId>,
 }
 
 /// People to offer: recent 1-1 chats first (newest first), then the other known profiles.
@@ -66,6 +70,43 @@ pub(crate) fn candidates(state: &State, search: &str) -> Vec<(UserId, String)> {
 }
 
 impl NewGroupDialog {
+    /// The dialog for a copy of group `conv`.
+    pub fn copy_of(conv: ConvId) -> Self {
+        Self {
+            copy_of: Some(conv),
+            ..Self::default()
+        }
+    }
+
+    /// Phone numbers to look up.
+    pub fn take_lookup(&mut self) -> Option<Vec<String>> {
+        self.phones.take()
+    }
+
+    /// Picks the copied group's members once they are known.
+    fn seed(&mut self, state: &State) {
+        let Some(members) = self
+            .copy_of
+            .as_ref()
+            .and_then(|c| state.composer().members(c))
+        else {
+            return;
+        };
+        let me = state.account().map(|a| &a.user_id);
+        let names = candidates(state, "");
+        for id in &members.members {
+            if Some(id) == me || self.picked.iter().any(|(p, _)| p == id) {
+                continue;
+            }
+            let name = names
+                .iter()
+                .find(|(n, _)| n == id)
+                .map_or_else(|| id.to_string(), |(_, n)| n.clone());
+            self.picked.push((id.clone(), name));
+        }
+        self.copy_of = None;
+    }
+
     /// The request the dialog makes now.
     fn request(&self) -> NewGroup {
         NewGroup {
@@ -95,6 +136,7 @@ impl NewGroupDialog {
                 self.photo = Some(path);
             }
         }
+        self.seed(state);
         let (create, closed) = modal::show(
             ctx,
             "zalor-new-group",
@@ -159,6 +201,15 @@ impl NewGroupDialog {
                     .desired_width(ui.available_width() - 16.0),
             );
         });
+        if let Some(found) = self.phones.answer(state) {
+            for (id, name) in found {
+                if !self.picked.iter().any(|(p, _)| *p == id) {
+                    self.picked.push((id, name));
+                }
+            }
+            self.search.clear();
+        }
+        self.phones.ui(ui, &self.search);
         // Picked people, as chips.
         if !self.picked.is_empty() {
             ui.add_space(6.0);

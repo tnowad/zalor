@@ -8,6 +8,51 @@
 pub const SHEET_URL: &str =
     "https://chat.zalo.me/assets/emoji.1e7786c93c8a0c1773f165e2de2fd129.png?v=20180604";
 
+/// Zalo reaction icons (`rIcon`) and the emoji zalor shows for them. Single code points without
+/// variation selectors, so egui's emoji fonts draw them; a test checks the glyphs. The first six
+/// are the official palette (`zalo_client`'s
+/// `reaction_icons::PALETTE`); icons not listed are
+/// shown as their text.
+pub const REACTION_EMOJI: &[(&str, &str)] = &[
+    (":>", "😆"),
+    (":-h", "😡"),
+    (":-((", "😢"),
+    ("/-strong", "👍"),
+    (":o", "😮"),
+    ("/-heart", "❤"),
+    ("/-weak", "👎"),
+    ("--b", "😓"),
+    (":d", "😄"),
+    (":')", "😂"),
+    (":-*", "😘"),
+    (":3", "😊"),
+    (":b", "😛"),
+    (";d", "😁"),
+    (":~", "😍"),
+    (";p", "😜"),
+    (":*", "😗"),
+    (";o", "😲"),
+    (":((", "😭"),
+    (":p", "😋"),
+    (":$", "😳"),
+    ("x-)", "😵"),
+    ("8-)", "😎"),
+    (":(", "😞"),
+    (":|", "😐"),
+    (":z", "😴"),
+    (":-o", "😱"),
+    (":-bye", "👋"),
+    (":handclap", "👏"),
+    ("/-break", "💔"),
+    ("/-ok", "👌"),
+    ("/-v", "✌"),
+    ("/-thanks", "🙏"),
+    ("/-punch", "💪"),
+    ("/-rose", "🌹"),
+    ("/-bd", "🎂"),
+    ("\u{1F381}", "🎁"),
+];
+
 /// Cells across the sheet: the web client draws a cell with `background-size: 5100% auto`.
 pub const SHEET_COLUMNS: u32 = 51;
 

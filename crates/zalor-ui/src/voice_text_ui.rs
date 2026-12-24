@@ -1,0 +1,103 @@
+//! "Voice to text" on a voice message: the button at the card's top right, and the text (or
+//! its progress) under the card.
+
+use std::sync::Arc;
+
+use egui::{Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Sense, Ui, vec2};
+use zalor_model::{AttachmentKind, Message, MessageBody, State, VoiceText};
+
+use crate::i18n::t;
+use crate::message_log::LogAction;
+use crate::theme::{self, Palette};
+
+pub(crate) const GAP: f32 = 6.0;
+const BUTTON: f32 = 22.0;
+
+fn voice_url(body: &MessageBody) -> Option<&str> {
+    match body {
+        MessageBody::Attachment(a) if a.kind == AttachmentKind::Voice => a.url.as_deref(),
+        _ => None,
+    }
+}
+
+/// The lines under the card of `body`, `width` wide; `None` before anything was asked.
+pub(crate) fn layout(
+    painter: &Painter,
+    p: &Palette,
+    state: &State,
+    body: &MessageBody,
+    width: f32,
+) -> Option<Arc<Galley>> {
+    let (text, color) = match state.voice_text(voice_url(body)?)? {
+        VoiceText::Pending => (t("voice_text.loading").to_owned(), p.text_secondary),
+        VoiceText::Done { text, truncated } => (
+            format!("{text}{}", if *truncated { "…" } else { "" }),
+            p.text,
+        ),
+        VoiceText::Failed { retry: true } => (t("voice_text.retry").to_owned(), p.text_secondary),
+        VoiceText::Failed { retry: false } => (t("voice_text.failed").to_owned(), p.text_secondary),
+    };
+    let width = width.min(crate::message_log::FILE_CARD_WIDTH);
+    Some(painter.layout(text, theme::regular(14.0), color, width))
+}
+
+/// Draws the button and the text of `m`'s voice card at `card`; `height` is the card's with
+/// the text under it. Nothing for other messages.
+pub(crate) fn paint(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    card: Rect,
+    height: f32,
+) -> Vec<LogAction> {
+    let Some(url) = voice_url(&m.body) else {
+        return Vec::new();
+    };
+    if state.is_expired(url) {
+        return Vec::new();
+    }
+    let p = theme::palette(ui);
+    if height > card.height()
+        && let Some(g) = layout(ui.painter(), p, state, &m.body, card.width())
+    {
+        ui.painter().galley(
+            Pos2::new(card.min.x, card.max.y + GAP),
+            g,
+            Color32::PLACEHOLDER,
+        );
+    }
+    if matches!(
+        state.voice_text(url),
+        Some(VoiceText::Pending | VoiceText::Done { .. } | VoiceText::Failed { retry: false })
+    ) {
+        return Vec::new();
+    }
+    let button = Rect::from_min_size(
+        Pos2::new(card.max.x - BUTTON, card.min.y),
+        vec2(BUTTON, BUTTON),
+    );
+    let response = ui
+        .interact(
+            button,
+            ui.scope_id().with(("voice-text", m.uid)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("voice_text.convert"));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(button, CornerRadius::same(6), p.row_hover);
+    }
+    ui.painter().text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        crate::icons::TEXT_AA,
+        FontId::proportional(16.0),
+        p.text_secondary,
+    );
+    if response.clicked() {
+        vec![LogAction::VoiceToText(url.to_owned())]
+    } else {
+        Vec::new()
+    }
+}

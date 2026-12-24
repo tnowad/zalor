@@ -32,7 +32,11 @@ fn sample(id: &str, creator: &str, assignees: &[(&str, TodoStatus)], text: &str)
 }
 
 pub(super) fn command(shared: &Arc<Shared>, command: TodoCommand) {
+    if command == TodoCommand::Load {
+        shared.emit(ClientEvent::Todo(TodoEvent::Repeat(true)));
+    }
     let event = match command {
+        TodoCommand::Update(task) => TodoEvent::Changed(*task),
         TodoCommand::Load => TodoEvent::Synced {
             tasks: vec![
                 sample(
@@ -68,6 +72,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: TodoCommand) {
             t.watchers = new.watchers;
             t.description = new.description;
             t.due = new.due;
+            t.schedule = new.schedule;
             t.conv = Some::<ConvId>(new.conv.clone());
             t.updated = i64::MAX / 2;
             let ts = std::time::SystemTime::now()

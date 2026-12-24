@@ -25,7 +25,7 @@ use crate::i18n::t;
 const SEARCH_ROW: f32 = 45.0;
 const LIST_HEIGHT: f32 = 322.0;
 /// `.gif__thumb`: 147x65 with a 2 px margin.
-const TILE: egui::Vec2 = vec2(147.0, 65.0);
+pub(super) const TILE: egui::Vec2 = vec2(147.0, 65.0);
 const MARGIN: f32 = 2.0;
 /// `.gif__content` padding: 4 px left.
 const LEFT: f32 = 4.0;
@@ -250,7 +250,7 @@ fn empty(ui: &mut Ui, failed: bool) {
 }
 
 /// One tile: the still picture, covering the tile; the animated one while the pointer is on it.
-fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egui::Response {
+pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egui::Response {
     let response = ui.interact(
         rect,
         ui.scope_id().with(("gif-tile", &gif.id)),

@@ -247,3 +247,31 @@ fn the_block_list_opens_lists_and_unblocks() {
         assert!(!b.view.blocked);
     });
 }
+
+#[test]
+fn the_block_list_adds_a_friend_by_name_and_a_number_by_lookup() {
+    let mut b = Bench::new();
+    b.load(&[]);
+    b.state.apply(ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            zalor_model::ConvId::new("u:5"),
+            zalor_model::ConversationKind::Direct {
+                peer: UserId::new("5"),
+            },
+            "Minh",
+        ),
+    ]));
+    with_lang(Lang::En, || {
+        b.click("Block messages");
+        b.click("Add to block list");
+        b.click("Name of a friend, or a phone number");
+        b.frame(vec![egui::Event::Text("min".into())]);
+        b.click("Block");
+        assert!(
+            b.actions
+                .contains(&DialogAction::PrivacyBlock(UserId::new("5"))),
+            "{:?}",
+            b.actions
+        );
+    });
+}

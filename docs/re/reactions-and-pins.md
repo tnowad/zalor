@@ -43,7 +43,8 @@ Zalo identifies a reaction by its `rType` (a number) and its `rIcon` (a short te
 - **Full icon table** [seen]: PC seeds a local table (`LiveEmoji`) with about 85 `rIcon`/`rType`
   pairs. It also learns pairs it has not seen yet from incoming reactions.
   - The full list is in `crates/zalo-client/src/api/reaction_icons.rs`.
-  - The emoji zalor shows for each icon are in `apps/zalor/src/real/map.rs` (`REACTION_EMOJI`).
+  - The emoji zalor shows for each icon are in `crates/zalor-model/src/emoji_set.rs` (`REACTION_EMOJI`).
+    The UI draws each one from the emoticon's own cell of the sheet, as PC does.
   - An icon without an emoji is shown as its text.
 - **Length limit** [seen]: an `rIcon` 30 or more characters long is rejected (`R_ICON_MAX_LENGTH`).
 

@@ -200,3 +200,41 @@ fn a_live_task_line_updates_the_board_but_history_does_not() {
     });
     assert!(s.todo().task("9").is_none());
 }
+
+#[test]
+fn only_the_creator_edits_and_only_a_real_change_goes_out() {
+    let mut s = state();
+    let mut mine = task("1", "me", TodoStatus::InProcess);
+    mine.due = Some(10);
+    s.apply(ClientEvent::Todo(TodoEvent::Synced {
+        tasks: vec![mine, task("2", "bob", TodoStatus::Waiting)],
+        deleted: vec![],
+    }));
+    let now = Timestamp(1000);
+    let mut same = draft("task 1", &["me"]);
+    same.due = Some(10);
+    // A due time that was not touched may be past; nothing else changed.
+    assert_eq!(
+        s.edit_task("1", same.clone(), now),
+        Err(NewTaskProblem::Same)
+    );
+    assert!(s.edit_task("2", draft("x", &["me"]), now).is_err());
+
+    same.text = "new text".into();
+    let command = s.edit_task("1", same, now).unwrap();
+    assert!(matches!(command, Command::Todo(TodoCommand::Update(t)) if t.content == "new text"));
+    assert_eq!(s.todo().task("1").unwrap().content, "new text");
+    s.apply(ClientEvent::Todo(TodoEvent::Failed {
+        id: Some("1".into()),
+        notice: TodoNotice::UpdateFailed,
+    }));
+    assert_eq!(s.todo().task("1").unwrap().content, "task 1");
+
+    let mut late = draft("task 1", &["me"]);
+    late.due = Some(5000);
+    late.schedule = Some(Schedule::new(6000, 0, 0, TaskRepeat::Daily));
+    assert_eq!(
+        s.edit_task("1", late, now),
+        Err(NewTaskProblem::ReminderAfterDue)
+    );
+}

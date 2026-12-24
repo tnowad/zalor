@@ -148,6 +148,7 @@ mod tests {
             msg_type: 1,
             text: "hi".into(),
             preview: "hi".into(),
+            partial: None,
         }
     }
 
@@ -282,6 +283,7 @@ mod tests {
                     kind: crate::MentionKind::User,
                 }],
                 quote: None,
+                urgency: None,
             },
             quote: Some(quote()),
             time: Timestamp(77),

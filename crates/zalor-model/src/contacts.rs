@@ -133,6 +133,47 @@ impl Birthday {
     }
 }
 
+/// Where a friend request came from (the PC's `FRIEND_REQUEST_SRC_*`, sent as `reqsrc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RequestSource {
+    Phone,
+    Username,
+    Group,
+    NameCard,
+    Chat,
+    Suggestion,
+    Qr,
+}
+
+impl RequestSource {
+    /// The `reqsrc` zalor sends.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Phone => 85,
+            Self::Username => 86,
+            Self::Group => 31,
+            Self::NameCard => 32,
+            Self::Chat => 30,
+            Self::Suggestion => 90,
+            Self::Qr => 47,
+        }
+    }
+
+    /// The source behind any of the PC's codes; `None` for those the list shows no line for.
+    pub fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            40 | 41 | 85 | 91 | 93 | 94 => Self::Phone,
+            86 | 92 => Self::Username,
+            21 | 31 => Self::Group,
+            32 => Self::NameCard,
+            30 => Self::Chat,
+            90 | 96 => Self::Suggestion,
+            47 => Self::Qr,
+            _ => return None,
+        })
+    }
+}
+
 /// A friend request, received or sent.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FriendRequest {
@@ -143,6 +184,19 @@ pub struct FriendRequest {
     pub message: String,
     /// When it was made, if the server said.
     pub at: Option<Timestamp>,
+    #[serde(default)]
+    pub source: Option<RequestSource>,
+}
+
+/// A "people you may know" suggestion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestion {
+    pub user: UserId,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// The server's `recommSrc` and `recommType`, sent back when it is dismissed.
+    pub src: i64,
+    pub kind: i64,
 }
 
 /// A person on the block list.
@@ -215,6 +269,17 @@ pub enum Lookup {
     },
 }
 
+/// What an Official Account says about itself (the profile's `oaInfo`); empty when unsaid.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfficialInfo {
+    pub description: String,
+    pub category: String,
+    pub website: String,
+    pub hotline: String,
+    pub address: String,
+    pub open_time: String,
+}
+
 /// What is known about a person beyond the profile: for the profile dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
@@ -224,6 +289,8 @@ pub struct Details {
     /// `Stranger` until the server says otherwise.
     pub relation: Relation,
     pub loaded: bool,
+    /// `Some` for an Official Account.
+    pub official: Option<OfficialInfo>,
 }
 
 /// What came of a request action ([`ContactsEvent::RequestResolved`]).
@@ -261,6 +328,31 @@ pub enum ContactsEvent {
     FriendshipChanged {
         user: UserId,
         friends: bool,
+    },
+    /// The server refused a friend request (sending or accepting) with `error_code` `code`
+    /// (the PC's `STR_FRIEND_REQUEST_FAIL_*`). 222 and 225 mean the two are friends already.
+    RequestFailed {
+        user: UserId,
+        code: i64,
+    },
+    /// The friends that are business accounts (the whole set, with every friend list).
+    BusinessFriends(Vec<UserId>),
+    /// The friends online now (the whole set).
+    OnlineFriends(Vec<UserId>),
+    /// The picture of the account's own QR code.
+    MyQr(String),
+    /// Whether the Official Account `user` is blocked.
+    OaBlockChanged {
+        user: UserId,
+        blocked: bool,
+    },
+    /// The groups the account owns (the whole set, with the chat list).
+    OwnedGroups(Vec<ConvId>),
+    /// The "people you may know" suggestions (the whole list).
+    SuggestionsLoaded(Vec<Suggestion>),
+    /// A suggestion was dismissed; it leaves the list.
+    SuggestionDismissed {
+        user: UserId,
     },
     /// An action on `user` failed: its busy mark goes away and `reason` is shown.
     ActionFailed {
@@ -325,9 +417,27 @@ pub enum ContactsCommand {
     FindByPhone {
         phone: String,
     },
+    /// Ask for the picture of the account's own QR code.
+    LoadMyQr,
+    /// Block or unblock an Official Account's messages and notifications.
+    SetOaBlocked {
+        user: UserId,
+        blocked: bool,
+    },
+    /// Look a person up by their Zalo username.
+    FindByUsername {
+        username: String,
+    },
+    /// "Not interested" in a suggestion.
+    DismissSuggestion {
+        user: UserId,
+        src: i64,
+        kind: i64,
+    },
     SendRequest {
         user: UserId,
         message: String,
+        source: RequestSource,
     },
     Accept {
         user: UserId,
@@ -377,6 +487,7 @@ pub enum ContactsCommand {
 
 /// The contacts part of the state.
 #[derive(Clone, Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent loaded marks
 pub struct Contacts {
     received: Vec<FriendRequest>,
     sent: Vec<FriendRequest>,
@@ -387,6 +498,16 @@ pub struct Contacts {
     birthdays: HashMap<UserId, Birthday>,
     lookup: Lookup,
     lookup_relation: Relation,
+    /// The lookup was by username, not by phone number.
+    lookup_by_username: bool,
+    business: HashSet<UserId>,
+    owned_groups: HashSet<ConvId>,
+    online: Vec<UserId>,
+    my_qr: Option<String>,
+    oa_blocked: HashSet<UserId>,
+    suggestions: Vec<Suggestion>,
+    /// The last friend request the server refused, and its error code.
+    request_error: Option<(UserId, i64)>,
     busy: HashSet<UserId>,
     details: HashMap<UserId, Details>,
     /// Empty 1-1 conversations opened from Contacts: kept out of the chat list until they have
@@ -535,6 +656,31 @@ impl Contacts {
         self.upcoming_birthdays(today, 0)
     }
 
+    /// The error code of the last refused friend request, if it was with `user`.
+    pub fn request_error(&self, user: &UserId) -> Option<i64> {
+        self.request_error
+            .as_ref()
+            .filter(|(u, _)| u == user)
+            .map(|(_, code)| *code)
+    }
+
+    /// The code of the last refused friend request, whoever it was with.
+    pub fn last_request_error(&self) -> Option<i64> {
+        self.request_error.as_ref().map(|(_, code)| *code)
+    }
+
+    /// Where a request to `user` would come from: the search that found them, else the chat.
+    pub(crate) fn source_of(&self, user: &UserId) -> RequestSource {
+        match &self.lookup {
+            Lookup::Found(c) if &c.user == user && self.lookup_by_username => {
+                RequestSource::Username
+            }
+            Lookup::Found(c) if &c.user == user => RequestSource::Phone,
+            _ if self.suggestions.iter().any(|s| &s.user == user) => RequestSource::Suggestion,
+            _ => RequestSource::Chat,
+        }
+    }
+
     // ---- intents -----------------------------------------------------------------------------
 
     pub fn is_received(&self, user: &UserId) -> bool {
@@ -547,7 +693,37 @@ impl Contacts {
 
     /// Marks `user` busy; `false` if an action on them is already running.
     pub(crate) fn begin(&mut self, user: &UserId) -> bool {
+        self.request_error = None;
         self.busy.insert(user.clone())
+    }
+
+    pub(crate) fn set_lookup_by_username(&mut self, by_username: bool) {
+        self.lookup_by_username = by_username;
+    }
+
+    pub fn is_business(&self, user: &UserId) -> bool {
+        self.business.contains(user)
+    }
+
+    pub fn owns_group(&self, conv: &ConvId) -> bool {
+        self.owned_groups.contains(conv)
+    }
+
+    /// The friends online at the last load.
+    pub fn online(&self) -> &[UserId] {
+        &self.online
+    }
+
+    pub fn my_qr(&self) -> Option<&str> {
+        self.my_qr.as_deref()
+    }
+
+    pub fn is_oa_blocked(&self, user: &UserId) -> bool {
+        self.oa_blocked.contains(user)
+    }
+
+    pub fn suggestions(&self) -> &[Suggestion] {
+        &self.suggestions
     }
 
     pub(crate) fn begin_lookup(&mut self, phone: &str) {
@@ -607,6 +783,7 @@ impl Contacts {
                     }
                     Resolution::Undone => self.sent.retain(|r| r.user != user),
                     Resolution::Sent => {
+                        self.suggestions.retain(|s| s.user != user);
                         if let Some(request) = request {
                             self.sent.retain(|r| r.user != user);
                             self.sent.insert(0, request);
@@ -636,6 +813,51 @@ impl Contacts {
                         Relation::Stranger
                     };
                 }
+                Notice::None
+            }
+            ContactsEvent::OnlineFriends(list) => {
+                self.online = list;
+                Notice::None
+            }
+            ContactsEvent::MyQr(url) => {
+                self.my_qr = Some(url);
+                Notice::None
+            }
+            ContactsEvent::OaBlockChanged { user, blocked } => {
+                self.busy.remove(&user);
+                if blocked {
+                    self.oa_blocked.insert(user);
+                } else {
+                    self.oa_blocked.remove(&user);
+                }
+                Notice::None
+            }
+            ContactsEvent::BusinessFriends(list) => {
+                self.business = list.into_iter().collect();
+                Notice::None
+            }
+            ContactsEvent::OwnedGroups(list) => {
+                self.owned_groups = list.into_iter().collect();
+                Notice::None
+            }
+            ContactsEvent::SuggestionsLoaded(list) => {
+                self.suggestions = list;
+                Notice::None
+            }
+            ContactsEvent::SuggestionDismissed { user } => {
+                self.busy.remove(&user);
+                self.suggestions.retain(|s| s.user != user);
+                Notice::None
+            }
+            ContactsEvent::RequestFailed { user, code } => {
+                if code == ALREADY_FRIENDS || code == NOW_FRIENDS {
+                    self.apply(ContactsEvent::FriendshipChanged {
+                        user: user.clone(),
+                        friends: true,
+                    });
+                }
+                self.busy.remove(&user);
+                self.request_error = Some((user, code));
                 Notice::None
             }
             ContactsEvent::ActionFailed { user, reason } => {
@@ -721,6 +943,11 @@ impl Contacts {
         }
     }
 }
+
+/// "Make friend successful since this user sent you a friend invitation."
+pub const NOW_FRIENDS: i64 = 222;
+/// "This user is currently your friend in Contact list."
+pub const ALREADY_FRIENDS: i64 = 225;
 
 /// What `Contacts::apply` wants the user told.
 #[derive(Clone, Debug, PartialEq, Eq)]

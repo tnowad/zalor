@@ -4,6 +4,7 @@
 //! ids, which come from different number spaces, never collide in the model.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+use zalor_ui::i18n::{t as translate, tf};
 
 use base64::Engine as _;
 use zalo_client::api::pins::{Topic, TopicParams};
@@ -14,11 +15,12 @@ use zalo_client::compose::{ChatRow, is_self};
 use zalo_client::content::{self, Content};
 use zalo_client::login::qr::QrCode;
 use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
+use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
     MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
-    RichText, SpecialChat, Sticker, Timestamp, UserId,
+    RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -115,11 +117,13 @@ fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
         thumb_url: opt(m.thumb),
         full_url: opt(m.hd),
         duration_ms: m.duration_ms,
+        folder: false,
         album: m.album.map(|a| Album {
             id: a.id,
             index: a.index,
             total: a.total,
         }),
+        urgency: None,
     }
 }
 
@@ -166,7 +170,27 @@ fn task_body(
     }))
 }
 
+/// The sender's "Important" / "Urgent" mark (`specialMsgType`).
+fn urgency_of(m: &GroupMsg) -> Option<Urgency> {
+    m.extra
+        .get("specialMsgType")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+        .and_then(Urgency::from_wire)
+}
+
+/// Puts the mark on the bodies that show one: text and photos.
+fn mark(body: &mut MessageBody, urgency: Option<Urgency>) {
+    match body {
+        MessageBody::RichText(r) => r.urgency = urgency,
+        MessageBody::Attachment(a) if matches!(a.kind, AttachmentKind::Image { .. }) => {
+            a.urgency = urgency;
+        }
+        _ => {}
+    }
+}
+
 /// `body`, with `names` for the users a system line mentions without naming them.
+#[expect(clippy::too_many_lines, reason = "one arm per kind of content")]
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
     let own = own_name(m, mine, names);
     let parsed = content::parse_named(m, &own);
@@ -176,13 +200,14 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         text: q.text,
         thumb_url: opt(q.thumb),
     });
-    match parsed.content {
+    let urgency = urgency_of(m);
+    let mut body = match parsed.content {
         // Styles and mentions come from the composer's parser (it keeps list and indent lines
         // and UTF-16 offsets, as message_job draws them); the quote from content::parse.
         Content::Text { text, .. } => {
             let mut rich = super::composer::rich_text(m).unwrap_or_else(|| RichText::plain(text));
             rich.quote = quote;
-            if rich.is_plain() && rich.quote.is_none() {
+            if rich.is_plain() && rich.quote.is_none() && urgency.is_none() {
                 MessageBody::Text(rich.text)
             } else {
                 MessageBody::RichText(rich)
@@ -215,6 +240,7 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             size: f.size,
             url: opt(f.url),
             thumb_url: opt(f.thumb),
+            folder: f.folder,
             ..Attachment::default()
         }),
         Content::Sticker(s) => MessageBody::Sticker(Sticker {
@@ -228,6 +254,7 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             description: l.description,
             thumb_url: opt(l.thumb),
             site: l.site,
+            sticker_pack: (l.sticker_pack != 0).then_some(l.sticker_pack),
         }),
         Content::Contact(c) => MessageBody::Contact(ContactCard {
             user_id: opt(c.uid).map(UserId::new),
@@ -261,11 +288,43 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         }),
         Content::Todo(t) => MessageBody::Todo(t),
         Content::Task { action, item } => task_body(action, &item, &own),
-        Content::Template(t) => MessageBody::Template(Box::new(template(t))),
+        Content::Template(t) => {
+            MessageBody::Template(Box::new(template(birthday(m, mine, t, &own))))
+        }
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
+    };
+    mark(&mut body, urgency);
+    body
+}
+
+/// A birthday e-card says whose birthday it is and offers to greet them (PC
+/// `STR_ECARD_BIRTHDAY_TODAY`). In a 1-1 chat the card is about the other side.
+fn birthday(
+    m: &GroupMsg,
+    mine: bool,
+    mut t: zalo_client::content::Template,
+    names: content::Names<'_>,
+) -> zalo_client::content::Template {
+    let Some(uid) = t.birthday.clone() else {
+        return t;
+    };
+    let uid = if !uid.is_empty() {
+        uid
+    } else if mine {
+        m.id_to.to_string()
+    } else {
+        m.uid_from.to_string()
+    };
+    if let (Some(name), Some(header)) = (names(&uid), t.header.as_mut()) {
+        header.title = tf("birthday.today", &[("name", &name)]);
     }
+    t.buttons = vec![zalo_client::content::TemplateButton {
+        label: translate("birthday.send").to_owned(),
+        url: zalor_ui::GREET_URL.to_owned(),
+    }];
+    t
 }
 
 /// A parsed template as the model's.
@@ -444,50 +503,6 @@ fn disconnect_text(reason: &DisconnectReason) -> String {
         other => format!("{other:?}"),
     }
 }
-
-/// Zalo reaction icons (`rIcon`) and the emoji zalor shows for them. Single code points without
-/// variation selectors, so egui's emoji fonts draw them; a test checks the glyphs. The first six
-/// are the official palette (`zalo_client::api::reaction_icons::PALETTE`); icons not listed are
-/// shown as their text.
-pub const REACTION_EMOJI: &[(&str, &str)] = &[
-    (":>", "😆"),
-    (":-h", "😡"),
-    (":-((", "😢"),
-    ("/-strong", "👍"),
-    (":o", "😮"),
-    ("/-heart", "❤"),
-    ("/-weak", "👎"),
-    ("--b", "😓"),
-    (":d", "😄"),
-    (":')", "😂"),
-    (":-*", "😘"),
-    (":3", "😊"),
-    (":b", "😛"),
-    (";d", "😁"),
-    (":~", "😍"),
-    (";p", "😜"),
-    (":*", "😗"),
-    (";o", "😲"),
-    (":((", "😭"),
-    (":p", "😋"),
-    (":$", "😳"),
-    ("x-)", "😵"),
-    ("8-)", "😎"),
-    (":(", "😞"),
-    (":|", "😐"),
-    (":z", "😴"),
-    (":-o", "😱"),
-    (":-bye", "👋"),
-    (":handclap", "👏"),
-    ("/-break", "💔"),
-    ("/-ok", "👌"),
-    ("/-v", "✌"),
-    ("/-thanks", "🙏"),
-    ("/-punch", "💪"),
-    ("/-rose", "🌹"),
-    ("/-bd", "🎂"),
-    ("\u{1F381}", "🎁"),
-];
 
 /// A reaction (`rIcon`, with its `rType` for icons sent as a number only) as the model's emoji.
 /// `None` means the reactions were taken back (`rType` -1 or an empty icon).
@@ -884,5 +899,26 @@ mod tests {
         assert_eq!(terminal_text(&TerminalReason::Shutdown), None);
         assert_eq!(reaction_emoji("/-heart", Some(5)).as_deref(), Some("❤"));
         assert_eq!(reaction_emoji("", Some(-1)), None);
+    }
+}
+
+#[cfg(test)]
+mod birthday_tests {
+    use super::*;
+
+    #[test]
+    fn a_birthday_card_names_who_and_offers_a_greeting() {
+        let m: GroupMsg = from_value_lenient(serde_json::json!({
+            "msgType": "chat.ecard", "uidFrom": "0", "idTo": "g",
+            "content": {"type": 1, "title": "x", "params": {"descInfo": [{"uid": "7"}]}}
+        }))
+        .unwrap_or_default();
+        let MessageBody::Template(t) =
+            body_named(&m, false, &|u| (u == "7").then(|| "Lan".to_owned()))
+        else {
+            panic!("a card");
+        };
+        assert!(t.header.is_some_and(|h| h.title.contains("Lan")));
+        assert_eq!(t.buttons[0].url.as_deref(), Some(zalor_ui::GREET_URL));
     }
 }

@@ -2,10 +2,10 @@
 //! groups in common and the actions (message, friend request, block, diary).
 
 use egui::{RichText, Sense, Ui, vec2};
-use zalor_model::{ConvId, Gender, Relation, State, UserId};
+use zalor_model::{ConvId, Gender, OfficialInfo, Relation, SpecialChat, State, UserId};
 
 use super::ContactsAction;
-use super::pages::{button, default_greeting};
+use super::pages::{button, default_greeting, request_error_text};
 use crate::i18n::{t, tf};
 use crate::{avatar, modal, theme};
 
@@ -57,6 +57,13 @@ impl ProfileDialog {
                     .direct_conversation(&user)
                     .and_then(|c| state.conversation(c))
                     .map(|c| c.name.as_str())
+            })
+            .or_else(|| {
+                contacts
+                    .suggestions()
+                    .iter()
+                    .find(|s| s.user == user)
+                    .map(|s| s.name.as_str())
             })
             .unwrap_or_else(|| user.as_str())
             .to_owned();
@@ -153,6 +160,17 @@ impl ProfileDialog {
         if is_me {
             return false;
         }
+        let special = state
+            .direct_conversation(&user)
+            .and_then(|c| state.conversation(c))
+            .map(|c| c.special);
+        let official = details.and_then(|d| d.official.as_ref());
+        if official.is_some() || matches!(special, Some(SpecialChat::Official { .. })) {
+            let verified = matches!(special, Some(SpecialChat::Official { verified: true }));
+            return official_body(
+                ui, state, &user, &name, avatar_url, official, verified, actions,
+            );
+        }
         ui.add_space(16.0);
         let busy = contacts.is_busy(&user);
         let relation = if contacts.is_sent(&user) {
@@ -163,6 +181,7 @@ impl ProfileDialog {
             details.map_or(Relation::Stranger, |d| d.relation)
         };
         let mut close = false;
+        let blocked_now = contacts.is_blocked(&user);
         ui.horizontal_wrapped(|ui| {
             if button(ui, t("contacts.message"), true, true).clicked() {
                 actions.push(ContactsAction::Message {
@@ -170,6 +189,13 @@ impl ProfileDialog {
                     name: name.clone(),
                     avatar: avatar_url.clone(),
                 });
+                close = true;
+            }
+            if button(ui, t("ginvite.add_to_group"), false, !blocked_now).clicked() {
+                crate::group_invite::request(
+                    ui.ctx(),
+                    crate::group_invite::Request::AddToGroups(user.clone()),
+                );
                 close = true;
             }
             match relation {
@@ -194,6 +220,9 @@ impl ProfileDialog {
                 }
             }
         });
+        if let Some(code) = contacts.request_error(&user) {
+            ui.label(RichText::new(request_error_text(code)).color(p.badge));
+        }
         if relation == Relation::Stranger
             && let Some(text) = &mut self.greeting
         {
@@ -254,4 +283,70 @@ impl ProfileDialog {
         ui.add_space(12.0);
         close
     }
+}
+
+/// The Official Account half of the dialog: what it says about itself, Message and Block.
+#[allow(clippy::too_many_arguments)] // one caller
+fn official_body(
+    ui: &mut Ui,
+    state: &State,
+    user: &UserId,
+    name: &str,
+    avatar: Option<String>,
+    info: Option<&OfficialInfo>,
+    verified: bool,
+    actions: &mut Vec<ContactsAction>,
+) -> bool {
+    let p = theme::palette(ui);
+    if verified {
+        ui.label(RichText::new(t("profile.oa_verified")).color(p.text_secondary));
+    }
+    if let Some(info) = info {
+        for (label, value) in [
+            ("profile.oa_description", &info.description),
+            ("profile.oa_category", &info.category),
+            ("profile.oa_website", &info.website),
+            ("profile.oa_hotline", &info.hotline),
+            ("profile.oa_address", &info.address),
+            ("profile.oa_open_time", &info.open_time),
+        ] {
+            if value.is_empty() {
+                continue;
+            }
+            ui.label(RichText::new(t(label)).color(p.text_secondary));
+            ui.label(RichText::new(value).color(p.text));
+            ui.add_space(4.0);
+        }
+    }
+    ui.add_space(12.0);
+    let contacts = state.contacts();
+    let blocked = contacts.is_oa_blocked(user);
+    let mut close = false;
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, t("contacts.message"), true, true).clicked() {
+            actions.push(ContactsAction::Message {
+                user: user.clone(),
+                name: name.to_owned(),
+                avatar,
+            });
+            close = true;
+        }
+        let label = if blocked {
+            t("contacts.unblock")
+        } else {
+            t("profile.oa_block")
+        };
+        if button(ui, label, false, !contacts.is_busy(user)).clicked() {
+            actions.push(ContactsAction::BlockOa {
+                user: user.clone(),
+                blocked: !blocked,
+            });
+        }
+    });
+    if blocked {
+        ui.add_space(4.0);
+        ui.weak(t("profile.oa_blocked_note"));
+    }
+    ui.add_space(12.0);
+    close
 }

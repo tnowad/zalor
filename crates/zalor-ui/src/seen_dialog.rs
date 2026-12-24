@@ -1,6 +1,7 @@
 //! The "Seen by" dialog of a group message: tabs All, Seen and Received with the members.
 
 use egui::{Context, Pos2, RichText, ScrollArea, Sense, Ui, vec2};
+use zalor_model::group_admin::Action;
 use zalor_model::{ConvId, ReceiptRoster, State, UserId};
 
 use crate::avatar::Avatar;
@@ -98,6 +99,15 @@ impl SeenDialog {
             }
         });
         ui.separator();
+        // With the member list hidden, who saw the message is hidden too.
+        if !state.may(&self.conv, Action::ViewMembers) {
+            ui.vertical_centered(|ui| {
+                ui.add_space(12.0);
+                ui.weak(t("chat.receipts_private"));
+                ui.add_space(12.0);
+            });
+            return;
+        }
         if !roster.members_known && self.tab != Tab::Seen {
             ui.add_space(6.0);
             ui.horizontal(|ui| {

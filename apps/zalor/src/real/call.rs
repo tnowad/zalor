@@ -51,8 +51,8 @@ use zalo_call_media::{
     ApmConfig, AudioProcessor, AudioReceiver, AudioSender, FRAME_SAMPLES, PcmQueue,
 };
 use zalor_model::{
-    CallOutcome, CallPhase, CallUpdate, ClientEvent, ConvId, ScreenSource, UserId, VideoFeed,
-    VideoSource,
+    CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, ScreenSource, UserId,
+    VideoFeed, VideoSource,
 };
 use zalor_ui::EventSink;
 
@@ -118,6 +118,11 @@ pub trait AudioIo: Send + 'static {
     fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
         None
     }
+
+    /// A missing microphone or speaker, checked before we place a call.
+    fn missing(&self) -> Option<CallProblem> {
+        None
+    }
 }
 
 /// The default input and output through cpal, on a thread of their own.
@@ -139,6 +144,13 @@ impl AudioIo for CpalIo {
 
 #[cfg(feature = "call-audio")]
 impl AudioIo for CpalIo {
+    fn missing(&self) -> Option<CallProblem> {
+        missing_devices(
+            !zalor_audio::input_devices().is_empty(),
+            !zalor_audio::devices::output_devices().is_empty(),
+        )
+    }
+
     fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
         Some(crate::call_media::CallMedia::start(
             zalor_model::media_hub::hub().pause_in_calls(),
@@ -175,7 +187,7 @@ impl AudioIo for CpalIo {
                         log::info!("call audio: devices closed");
                     }
                     Err(e) => {
-                        let _ = errors.send(format!("cannot open the audio devices: {e}"));
+                        let _ = errors.send(format!("{AUDIO_OPEN_FAILED}: {e}"));
                     }
                 }
             });
@@ -183,6 +195,33 @@ impl AudioIo for CpalIo {
             log::warn!("call audio: cannot start the audio thread: {e}");
         }
         Box::new(stop_tx)
+    }
+}
+
+/// How the errors of a sound card or camera that does not open begin; those get a dialog, the
+/// others (stream errors during the call) a toast.
+const AUDIO_OPEN_FAILED: &str = "cannot open the audio devices";
+const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
+
+/// The dialog for an audio error, if it gets one.
+fn audio_problem(error: &str) -> Option<CallProblem> {
+    let why = error.strip_prefix(AUDIO_OPEN_FAILED)?;
+    Some(if why.contains("no input device") {
+        CallProblem::NoMicrophone
+    } else if why.contains("no output device") {
+        CallProblem::NoSpeaker
+    } else {
+        CallProblem::DeviceFailed
+    })
+}
+
+#[cfg_attr(not(feature = "call-audio"), allow(dead_code))]
+fn missing_devices(mic: bool, speaker: bool) -> Option<CallProblem> {
+    match (mic, speaker) {
+        (true, true) => None,
+        (false, true) => Some(CallProblem::NoMicrophone),
+        (true, false) => Some(CallProblem::NoSpeaker),
+        (false, false) => Some(CallProblem::NoMicrophoneNorSpeaker),
     }
 }
 
@@ -550,15 +589,28 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
-                    self.emit(ClientEvent::Error {
-                        message: format!("Call audio: {e}"),
-                    });
+                    match audio_problem(&e) {
+                        Some(problem) => self.problem(problem, false),
+                        None => self.emit(ClientEvent::Error {
+                            message: format!("Call audio: {e}"),
+                        }),
+                    }
                 }
                 Step::VideoError(Some(e)) => {
                     log::warn!("call video: {e}");
-                    self.emit(ClientEvent::Error {
-                        message: format!("Call video: {e}"),
-                    });
+                    if e.starts_with(CAMERA_OPEN_FAILED) {
+                        // Listing the cameras tells "none" from "busy".
+                        let problem = if zalor_audio::devices::cameras().is_empty() {
+                            CallProblem::NoCamera
+                        } else {
+                            CallProblem::DeviceFailed
+                        };
+                        self.problem(problem, false);
+                    } else {
+                        self.emit(ClientEvent::Error {
+                            message: format!("Call video: {e}"),
+                        });
+                    }
                 }
                 Step::Encoded(frame) => self.send_video(&frame, now),
                 Step::Screen(frame) => self.group_send_screen(&frame, now),
@@ -594,6 +646,23 @@ impl<A: AudioIo> CallDriver<A> {
         if !self.events.send(event) {
             log::debug!("the model is gone; dropping a call event");
         }
+    }
+
+    fn problem(&self, problem: CallProblem, refused: bool) {
+        self.emit(ClientEvent::CallUpdate(CallUpdate::Problem {
+            problem,
+            refused,
+        }));
+    }
+
+    /// Refuses a call we are about to place when the microphone or speaker is missing.
+    pub(super) fn refuse_for_missing_device(&self) -> bool {
+        let Some(problem) = self.audio_io.missing() else {
+            return false;
+        };
+        log::info!("call: not placed, {problem:?}");
+        self.problem(problem, true);
+        true
     }
 
     fn deadline(&self) -> Option<Instant> {
@@ -648,6 +717,9 @@ impl<A: AudioIo> CallDriver<A> {
                         duration_s: 0,
                         ts: super::map::now(),
                     });
+                    return;
+                }
+                if self.refuse_for_missing_device() {
                     return;
                 }
                 let call_id = call_id_from_random(random_u32());

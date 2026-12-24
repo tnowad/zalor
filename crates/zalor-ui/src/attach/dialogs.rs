@@ -1,12 +1,14 @@
-//! The attachment dialogs: contact picker, bank accounts and the screenshot region selection.
+//! The attachment dialogs: contact picker, bank accounts and the screenshot region selection
+//! with drawing tools.
 
 use crate::i18n::{t, tf};
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
 
+use super::annotate::{self, Mark, Tool};
 use super::capture::{self, PixelRect};
 use super::pick::MAX_PER_SEND;
-use super::store::SavedAccount;
+use super::store::{Prefs, SavedAccount};
 use crate::{modal, theme};
 
 // ---- contact picker ---------------------------------------------------------------------------
@@ -123,6 +125,10 @@ pub struct BankDialog {
     form: SavedAccount,
     bank_query: String,
     error: Option<String>,
+    /// The form holds this saved account, to be changed.
+    editing: Option<usize>,
+    /// This saved account's deletion waits for the confirmation.
+    deleting: Option<usize>,
 }
 
 pub enum BankOutcome {
@@ -131,6 +137,8 @@ pub enum BankOutcome {
     Send(BankCard),
     Save(SavedAccount),
     Delete(usize),
+    Update(usize, SavedAccount),
+    MakeDefault(usize),
 }
 
 /// The official form's rules: number `[A-Za-z0-9]{1,19}`, holder 5-50 of `[A-Z0-9 ]`.
@@ -152,6 +160,9 @@ pub fn check_account(a: &SavedAccount) -> Result<(), &'static str> {
 impl BankDialog {
     pub fn show(&mut self, ctx: &Context, state: &State, saved: &[SavedAccount]) -> BankOutcome {
         let mut outcome = None;
+        if self.chosen.is_none() {
+            self.chosen = saved.iter().position(|a| a.is_default);
+        }
         let ((), closed) = modal::show(
             ctx,
             "zalor-bank-card",
@@ -167,23 +178,14 @@ impl BankDialog {
                         if saved.is_empty() {
                             ui.label(t("attach.no_accounts"));
                         }
-                        for (i, a) in saved.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                let text = format!(
-                                    "{} · {} · {}",
-                                    a.bank_name, a.account_number, a.holder
-                                );
-                                if ui.radio(self.chosen == Some(i), text).clicked() {
-                                    self.chosen = Some(i);
-                                }
-                                if ui.small_button(t("common.delete")).clicked() {
-                                    outcome = Some(BankOutcome::Delete(i));
-                                    self.chosen = None;
-                                }
-                            });
-                        }
+                        outcome = self.accounts(ui, saved);
                         ui.separator();
-                        ui.label(egui::RichText::new(t("attach.add_account")).strong());
+                        let title = if self.editing.is_some() {
+                            t("attach.edit_account")
+                        } else {
+                            t("attach.add_account")
+                        };
+                        ui.label(egui::RichText::new(title).strong());
                         self.bank_picker(ui, state);
                         ui.horizontal(|ui| {
                             ui.label(t("attach.account_number"));
@@ -199,18 +201,21 @@ impl BankDialog {
                         if let Some(e) = &self.error {
                             ui.colored_label(p.error, e);
                         }
-                        if ui.button(t("attach.save_account")).clicked() {
-                            match check_account(&self.form) {
-                                Ok(()) => {
-                                    let mut a = std::mem::take(&mut self.form);
-                                    let holder = a.holder.trim().to_owned();
-                                    a.holder = holder;
-                                    outcome = Some(BankOutcome::Save(a));
-                                    self.error = None;
-                                }
-                                Err(e) => self.error = Some(e.into()),
+                        ui.horizontal(|ui| {
+                            let save = if self.editing.is_some() {
+                                t("attach.save_change")
+                            } else {
+                                t("attach.save_account")
+                            };
+                            if ui.button(save).clicked() {
+                                outcome = self.submit();
                             }
-                        }
+                            if self.editing.is_some() && ui.button(t("common.cancel")).clicked() {
+                                self.editing = None;
+                                self.form = SavedAccount::default();
+                                self.error = None;
+                            }
+                        });
                     });
                 let send = footer(ui, |ui| {
                     ui.add_enabled(
@@ -229,6 +234,73 @@ impl BankDialog {
             None if closed => BankOutcome::Cancel,
             None => BankOutcome::Open,
         }
+    }
+
+    /// The saved accounts with their edit, default and delete actions.
+    fn accounts(&mut self, ui: &mut Ui, saved: &[SavedAccount]) -> Option<BankOutcome> {
+        let mut outcome = None;
+        for (i, a) in saved.iter().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                let text = format!("{} · {} · {}", a.bank_name, a.account_number, a.holder);
+                if ui.radio(self.chosen == Some(i), text).clicked() {
+                    self.chosen = Some(i);
+                }
+                if a.is_default {
+                    ui.weak(t("attach.default_account"));
+                } else if ui.small_button(t("attach.make_default")).clicked() {
+                    outcome = Some(BankOutcome::MakeDefault(i));
+                }
+                if ui.small_button(t("attach.edit")).clicked() {
+                    self.editing = Some(i);
+                    self.form = a.clone();
+                    self.error = None;
+                }
+                if ui.small_button(t("common.delete")).clicked() {
+                    self.deleting = Some(i);
+                }
+            });
+            if self.deleting != Some(i) {
+                continue;
+            }
+            if !Prefs::may_delete(saved, i) {
+                ui.label(t("attach.cannot_delete_default"));
+                continue;
+            }
+            ui.label(tf(
+                "attach.delete_account_confirm",
+                &[("number", &a.account_number)],
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(t("common.delete")).clicked() {
+                    outcome = Some(BankOutcome::Delete(i));
+                    self.chosen = None;
+                    self.deleting = None;
+                    // The list shifts: an edit in progress would land on another account.
+                    self.editing = None;
+                    self.form = SavedAccount::default();
+                }
+                if ui.button(t("common.cancel")).clicked() {
+                    self.deleting = None;
+                }
+            });
+        }
+        outcome
+    }
+
+    /// Checks the form; a new account, or the change of the one being edited.
+    fn submit(&mut self) -> Option<BankOutcome> {
+        if let Err(e) = check_account(&self.form) {
+            self.error = Some(e.into());
+            return None;
+        }
+        let mut a = std::mem::take(&mut self.form);
+        let holder = a.holder.trim().to_owned();
+        a.holder = holder;
+        self.error = None;
+        Some(match self.editing.take() {
+            Some(i) => BankOutcome::Update(i, a),
+            None => BankOutcome::Save(a),
+        })
     }
 
     fn bank_picker(&mut self, ui: &mut Ui, state: &State) {
@@ -289,6 +361,8 @@ pub struct CropDialog {
     texture: Option<TextureHandle>,
     /// Drag start and end as fractions of the image.
     drag: Option<((f32, f32), (f32, f32))>,
+    tool: Tool,
+    marks: Vec<Mark>,
 }
 
 pub enum CropOutcome {
@@ -309,6 +383,8 @@ impl CropDialog {
             image,
             texture: None,
             drag: None,
+            tool: Tool::default(),
+            marks: Vec::new(),
         }
     }
 
@@ -358,6 +434,25 @@ impl CropDialog {
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(64.0));
                         ui.label(t("attach.drag_region"));
+                        ui.horizontal(|ui| {
+                            for (tool, key) in [
+                                (Tool::Select, "attach.tool_select"),
+                                (Tool::Pen, "attach.tool_pen"),
+                                (Tool::Box, "attach.tool_box"),
+                                (Tool::Arrow, "attach.tool_arrow"),
+                            ] {
+                                ui.selectable_value(&mut self.tool, tool, t(key));
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.marks.is_empty(),
+                                    egui::Button::new(t("attach.undo_mark")),
+                                )
+                                .clicked()
+                            {
+                                self.marks.pop();
+                            }
+                        });
                     });
                 // Pixel sizes are far below f32's exact-integer range.
                 #[expect(clippy::cast_precision_loss)]
@@ -366,7 +461,7 @@ impl CropDialog {
                 // and footer, so the buttons never end up below the fold.
                 let max = vec2(
                     (width - 32.0).max(64.0),
-                    (screen.y * 0.7).min(screen.y - 170.0).max(120.0),
+                    (screen.y * 0.7).min(screen.y - 200.0).max(120.0),
                 );
                 let mut size = vec2(max.x, max.x * aspect);
                 if size.y > max.y {
@@ -393,12 +488,31 @@ impl CropDialog {
                 if response.drag_started()
                     && let Some(p) = response.interact_pointer_pos()
                 {
-                    self.drag = Some((frac(p), frac(p)));
+                    match Mark::start(self.tool, frac(p)) {
+                        Some(mark) => self.marks.push(mark),
+                        None => self.drag = Some((frac(p), frac(p))),
+                    }
                 }
                 if response.dragged()
-                    && let (Some(p), Some((a, _))) = (response.interact_pointer_pos(), self.drag)
+                    && let Some(p) = response.interact_pointer_pos()
                 {
-                    self.drag = Some((a, frac(p)));
+                    if self.tool == Tool::Select {
+                        if let Some((a, _)) = self.drag {
+                            self.drag = Some((a, frac(p)));
+                        }
+                    } else if let Some(mark) = self.marks.last_mut() {
+                        mark.drag_to(frac(p));
+                    }
+                }
+                let [red, green, blue, _] = annotate::COLOR.0;
+                let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
+                for mark in &self.marks {
+                    for (a, b) in mark.segments(rect.width(), rect.height()) {
+                        ui.painter().line_segment(
+                            [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
+                            stroke,
+                        );
+                    }
                 }
                 if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
                     let at = |f: (f32, f32)| {
@@ -438,10 +552,10 @@ impl CropDialog {
                         .add_enabled(sel.is_some(), egui::Button::new(t("attach.send_selection")))
                         .clicked()
                     {
-                        outcome = encode(&self.image, sel);
+                        outcome = encode(&annotate::apply(&self.image, &self.marks), sel);
                     }
                     if ui.button(t("attach.send_whole")).clicked() {
-                        outcome = encode(&self.image, None);
+                        outcome = encode(&annotate::apply(&self.image, &self.marks), None);
                     }
                     if ui.button(t("attach.retake")).clicked() {
                         outcome = CropOutcome::Retake;
@@ -480,6 +594,7 @@ mod tests {
             bank_name: "VCB".into(),
             account_number: "0011001234567".into(),
             holder: "NGUYEN VAN A".into(),
+            is_default: false,
         };
         assert!(check_account(&a).is_ok());
         a.account_number = "12-34".into();

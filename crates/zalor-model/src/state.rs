@@ -1,10 +1,14 @@
 //! The app state and its reducer.
 
 mod attach;
+#[cfg(test)]
+mod busy_tests;
 mod call_group;
 pub(crate) mod contacts;
+mod expired;
 mod gif;
 mod group_admin;
+mod group_invite;
 mod link;
 mod list_actions;
 mod msg_actions;
@@ -14,6 +18,7 @@ mod notices;
 mod notices_tests;
 mod privacy;
 mod recall;
+mod report;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -24,9 +29,12 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 mod transfer;
+mod translate;
+mod urgency;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
+mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -141,11 +149,17 @@ pub struct State {
     call: Option<Call>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
+    /// The call device problem being shown ([`State::call_problem`]).
+    pub(crate) call_problem: Option<crate::call::CallProblem>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
     /// Where each finished [`Command::OpenFile`] / [`Command::SaveFile`] download landed.
     downloaded: HashMap<String, String>,
+    /// URLs the server no longer has ([`State::is_expired`]).
+    expired: HashSet<String>,
+    voice_texts: HashMap<String, crate::voice_text::VoiceText>,
+    voice_text_rev: u64,
     /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
     transfers: HashMap<String, crate::transfer::Transfer>,
     /// URLs whose download the user cancelled, until they start it again.
@@ -164,6 +178,8 @@ pub struct State {
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// [`crate::recent_search`].
+    pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     /// Quick-message manager bookkeeping ([`crate::quick`]).
     pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
@@ -180,12 +196,21 @@ pub struct State {
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
     group_admin: crate::group_admin::GroupAdmin,
+    invites: crate::group_invite::Invites,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    translator: crate::translate::Translator,
+    maintenance: crate::maintenance::Maintenance,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
     vanish: crate::vanish::Vanish,
+    /// Important / urgent marks ([`crate::urgency`]).
+    urgency: crate::urgency::Urgencies,
+    /// Auto-reply rules ([`crate::auto_reply`]).
+    auto_replies: crate::auto_reply::AutoReplies,
+    /// What arrived while busy ([`crate::busy`]).
+    busy: crate::busy::BusyStats,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -197,6 +222,10 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// The chat whose "turn encryption off?" question is open.
+    pub(crate) e2ee_offer: Option<ConvId>,
+    /// The phone-and-password login form, when open ([`crate::password_login`]).
+    pub(crate) password_form: Option<crate::PasswordForm>,
     /// Which stretches of each group's history the cloud verified ([`crate::segments`]).
     pub(crate) segments: crate::segments::SegmentLog,
     /// The newest time any event carried; the clock of [`State::request_older`] (the model
@@ -250,7 +279,7 @@ impl State {
         let mut folded: Option<usize> = None;
         for c in self
             .conversations()
-            .filter(|c| c.tab == tab && !self.is_hidden(&c.id))
+            .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id))
         {
             if !c.stranger || c.is_pinned() {
                 out.push(ListEntry::Conversation(c));
@@ -279,15 +308,26 @@ impl State {
     /// The unpinned stranger conversations of `tab` (behind its [`ListEntry::Strangers`]
     /// line), newest first.
     pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
-        self.conversations()
-            .filter(move |c| c.tab == tab && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id))
+        self.conversations().filter(move |c| {
+            self.in_tab(c, tab) && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id)
+        })
+    }
+
+    /// Whether `c` is listed under `tab`. With the tabs switched off, "Focused" is the whole
+    /// list and "Other" is empty.
+    fn in_tab(&self, c: &Conversation, tab: ChatTab) -> bool {
+        if self.privacy.separate_tabs() {
+            c.tab == tab
+        } else {
+            tab == ChatTab::Focused
+        }
     }
 
     /// Conversations of `tab` with something unread (for the tab's dot).
     pub fn unread_in(&self, tab: ChatTab) -> usize {
         self.conversations
             .values()
-            .filter(|c| c.tab == tab && c.has_unread())
+            .filter(|c| self.in_tab(c, tab) && c.has_unread())
             .count()
     }
 
@@ -410,6 +450,7 @@ impl State {
         c.marked_unread = false;
         c.rev += 1;
         self.list.mentions.remove(conv);
+        self.busy.remove(conv);
         self.windows
             .get(conv)
             .and_then(MessageWindow::newest_server_id)
@@ -588,6 +629,7 @@ impl State {
                 }
             }
             ClientEvent::VideoFailed { url, reason } => {
+                self.note_gone(&url, &reason);
                 if let Some(slot) = self.videos.get_mut(&url) {
                     *slot = VideoLoad::Failed(reason);
                 }
@@ -617,6 +659,7 @@ impl State {
                 }
             }
             ClientEvent::FileFailed { url, reason } => {
+                self.note_gone(&url, &reason);
                 self.downloads.remove(&url);
                 self.transfers.remove(&url);
                 self.last_error = Some(format!("Download failed: {reason}"));
@@ -1039,6 +1082,7 @@ impl State {
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
+            ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
             ClientEvent::ComposerLoadFailed { what, reason: _ } => {
                 self.composer.load_failed(&what);
             }
@@ -1104,7 +1148,7 @@ impl State {
             _ => return None,
         };
         window.update(uid, |m| m.status = DeliveryStatus::Pending);
-        Some(command)
+        Some(self.retry_marked(conv, command))
     }
 
     /// Calls the peer of the 1-1 conversation `conv`. `None` when signed out, `conv` is not a
@@ -1245,6 +1289,7 @@ impl State {
             }
             ClientEvent::Restored(snapshot) => self.restore(*snapshot),
             ClientEvent::LoggedIn(account) => {
+                self.password_form = None;
                 if self
                     .account()
                     .or(self.kept_account.as_ref())
@@ -1262,7 +1307,9 @@ impl State {
                 self.clear_account_data();
                 self.sync = None;
                 self.call = None;
+                self.call_problem = None;
                 self.session = Session::SignedOut;
+                self.password_form = None;
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;
                 self.session_expired = false;
@@ -1304,7 +1351,8 @@ impl State {
                 conv,
                 added,
                 refused,
-            } => self.members_added(&conv, &added, refused),
+            } => self.members_added(&conv, &added, &refused),
+            ClientEvent::Invite(event) => self.apply_invite(event),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
             ClientEvent::SyncProgress(status) => self.sync = Some(status),
             ClientEvent::HistoryLoaded {
@@ -1372,6 +1420,7 @@ impl State {
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
+            ClientEvent::VoiceText { url, state } => self.set_voice_text(url, state),
             event @ (ClientEvent::VideoProgress { .. }
             | ClientEvent::VideoReady { .. }
             | ClientEvent::VideoFailed { .. }) => self.apply_video(event),
@@ -1401,6 +1450,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
@@ -1409,9 +1459,15 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::Translate(event) => self.translator.apply(event),
+            ClientEvent::Maintenance(m) => self.maintenance = m,
             ClientEvent::Todo(event) => self.apply_todo(event),
+            ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
+            ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
+            ClientEvent::Password(event) => self.apply_password(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
                     self.e2ee.insert(conv, status);
@@ -1444,7 +1500,10 @@ impl State {
     fn apply_media(&mut self, event: ClientEvent) {
         let (url, media) = match event {
             ClientEvent::MediaLoaded { url, bytes } => (url, Media::Loaded(bytes.into())),
-            ClientEvent::MediaFailed { url, reason: _ } => (url, Media::Failed),
+            ClientEvent::MediaFailed { url, reason } => {
+                self.note_gone(&url, &reason);
+                (url, Media::Failed)
+            }
             event => return self.apply_download(event),
         };
         self.transfers.remove(&url);
@@ -1699,7 +1758,15 @@ impl State {
         }
         let server_id = message.server_id.clone();
         let (sender, ts) = (message.sender.clone(), message.ts);
+        let busy = self.user_mode().is_busy().then(|| message.body.clone());
         let ingested = self.ingest(&conv, message, true);
+        if ingested == Ingest::NewIncoming
+            && let Some(body) = busy
+            && let Some(me) = self.my_id().cloned()
+            && me != sender
+        {
+            self.busy.add(&conv, &sender, &me, ts, &body);
+        }
         if ingested != Ingest::Duplicate && self.my_id() != Some(&sender) {
             self.message_from(&conv, &sender, ts);
         }
@@ -1713,6 +1780,7 @@ impl State {
     }
 
     fn unread_cleared(&mut self, conv: &ConvId) {
+        self.busy.remove(conv);
         self.list.mentions.remove(conv);
         if let Some(c) = self.conversations.get_mut(conv)
             && c.has_unread()
@@ -1827,10 +1895,14 @@ impl State {
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();
+        self.invites = crate::group_invite::Invites::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.translator.clear();
+        self.maintenance = crate::maintenance::Maintenance::default();
         self.todo.clear();
         self.vanish.clear();
+        self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
         self.unread_marks.clear();
@@ -1863,15 +1935,21 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Translate(_)
+                | ClientEvent::Maintenance(_)
                 | ClientEvent::Todo(_)
+                | ClientEvent::AutoReply(_)
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)
+                | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::E2eeDowngradeOffer { .. }
+                | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)
         )
     }

@@ -348,6 +348,8 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// The stored recent searches ([`crate::recent_search`]).
+    RecentSearchesLoaded(Vec<ConvId>),
     /// A composer load failed; it is asked for again on the next request.
     ComposerLoadFailed {
         what: ComposerLoad,
@@ -365,19 +367,39 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The server's settings for important and urgent messages.
+    UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// A message was translated ([`crate::translate`]).
+    Translate(crate::translate::TranslateEvent),
+    /// What the server says about maintenance ([`crate::maintenance`]).
+    Maintenance(crate::maintenance::Maintenance),
     /// The To-do board ([`crate::todo`]).
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
+    VoiceText {
+        url: String,
+        state: crate::voice_text::VoiceText,
+    },
     /// The account's own profile and online mode ([`crate::my_profile`]).
     MyProfile(MyProfileEvent),
+    /// Auto-reply rules.
+    AutoReply(crate::auto_reply::AutoReplyEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
     E2eeStatus {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// A device of the contact in `conv` could not take an encrypted message: the user may
+    /// turn encryption off for this chat ([`Command::DisableE2ee`]).
+    E2eeDowngradeOffer {
+        conv: ConvId,
+    },
+    /// The phone-and-password login ([`crate::password_login`]).
+    Password(crate::password_login::PasswordEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
     EmojiSheetLoaded(EmojiSheet),
@@ -423,8 +445,10 @@ pub enum ClientEvent {
     MembersAdded {
         conv: ConvId,
         added: Vec<UserId>,
-        refused: usize,
+        refused: Vec<crate::group_invite::Refusal>,
     },
+    /// Phone lookups and invitations ([`crate::group_invite`]).
+    Invite(crate::group_invite::InviteEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -456,6 +480,14 @@ pub enum Command {
         local_id: LocalId,
         text: RichText,
         quote: Option<Quote>,
+    },
+    /// Send a text marked important or urgent ([`crate::urgency`]).
+    SendUrgent {
+        conv: ConvId,
+        local_id: LocalId,
+        text: RichText,
+        quote: Option<Quote>,
+        urgency: crate::urgency::Urgency,
     },
     /// Send a catalogue sticker.
     SendSticker {
@@ -505,6 +537,8 @@ pub enum Command {
     DeleteQuickMessage {
         id: u64,
     },
+    /// Persist the recent searches, newest first; no answer.
+    SaveRecentSearches(Vec<ConvId>),
     /// Persist (or with `None` delete) the unsent text of `conv`; no answer.
     SaveDraft {
         conv: ConvId,
@@ -624,15 +658,28 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
+    Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
     /// (`request_todos`, `create_task`, `set_task_status`, ...).
     Todo(crate::todo::TodoCommand),
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
+    /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`]).
+    DisableE2ee(ConvId),
+    /// Sign in with a phone number and password ([`crate::password_login`]).
+    Password(crate::password_login::PasswordCommand),
+    /// Convert the voice message at `url` to text; send it through
+    /// [`crate::State::request_voice_text`].
+    VoiceToText {
+        url: String,
+    },
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),
+    /// Auto-reply rules.
+    AutoReply(crate::auto_reply::AutoReplyCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),
@@ -678,6 +725,7 @@ pub enum Command {
         conv: ConvId,
         users: Vec<UserId>,
     },
+    Invite(crate::group_invite::InviteCommand),
     /// The app is closing.
     Shutdown,
 }

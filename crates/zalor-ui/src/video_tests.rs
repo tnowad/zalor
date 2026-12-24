@@ -138,6 +138,7 @@ fn sent(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
             !matches!(
                 c,
                 Command::GroupTools(_)
+                    | Command::Privacy(_)
                     | Command::LoadLastOnline { .. }
                     | Command::LoadGroupMembers { .. }
             )

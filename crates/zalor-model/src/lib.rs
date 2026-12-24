@@ -11,6 +11,8 @@
 
 pub mod app_lock;
 pub mod attach;
+pub mod auto_reply;
+pub mod busy;
 pub mod call;
 pub mod compose;
 pub mod contacts;
@@ -25,19 +27,24 @@ mod file_types;
 pub mod gif;
 pub mod group_admin;
 pub mod group_create;
+pub mod group_invite;
+pub mod group_stats;
 pub mod group_tools;
 mod ids;
 pub mod link_preview;
 pub mod list_actions;
+pub mod maintenance;
 pub mod media_hub;
 pub mod my_docs;
 pub mod my_profile;
 pub mod notices;
+pub mod password_login;
 mod pins;
 pub mod privacy;
 pub mod quick;
 mod reactions;
 pub mod recall;
+pub mod recent_search;
 pub mod search;
 pub mod search_filter;
 pub mod segments;
@@ -49,14 +56,21 @@ pub mod template;
 pub mod text;
 pub mod todo;
 pub mod transfer;
+pub mod translate;
+pub mod urgency;
 pub mod vanish;
 pub mod video;
 pub mod viewer;
+pub mod voice_text;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
+pub use auto_reply::{
+    AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
+};
 pub use call::{
-    CallCommand, CallMember, CallMemberState, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource,
+    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
 };
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
@@ -64,8 +78,10 @@ pub use compose::{
 };
 pub use contacts::{
     Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
-    FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, Resolution,
+    FriendRequest, Gender, GroupInvitation, Lookup, OfficialInfo, PersonCard, Relation,
+    RequestSource, Resolution, Suggestion,
 };
+pub mod partial_quote;
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
@@ -73,7 +89,7 @@ pub use domain::{
     Message, MessageBody, Preview, Profile, QrImage, SpecialChat, Sticker, SyncPhase, SyncStatus,
     TopMember,
 };
-pub use domain::{CALL_MARKER, RECALLED_TEXT, format_duration, unsupported_text};
+pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, unsupported_text};
 pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
@@ -91,6 +107,9 @@ pub use list_actions::{
 pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,
+};
+pub use password_login::{
+    PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
@@ -110,10 +129,11 @@ pub use state::{
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{
-    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
-    TodoNotice, TodoState, TodoStatus,
+    Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
+    TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,
 };
 pub use transfer::{Transfer, human_size};
+pub use urgency::{Urgency, UrgencyConfig, UrgencyRefused};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use viewer::ViewerPicture;
@@ -138,3 +158,4 @@ mod top_members_tests;
 
 #[cfg(test)]
 mod contacts_tests;
+pub use voice_text::VoiceText;
