@@ -6,7 +6,8 @@
 //!   account is signed in.
 //! - signed in: commands turn into the verified calls of `docs/re/web-api-catalog.md`, realtime
 //!   events into model events. The mapping is listed in [`map`] and in the table below.
-//! - `Logout` forgets the session locally; the server session is not revoked.
+//! - `Logout` forgets the session and the account's files on this computer
+//!   ([`files::sign_out`]), also after the session expired; the server session is not revoked.
 //!
 //! | Command | Zalo call |
 //! |---|---|
@@ -23,7 +24,7 @@
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `Link` (`Load` / `Send`) | `message/parselink`, `message/link` / `group/sendlink` (unverified), see [`link`] |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
-//! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
+//! | `Logout` | local only: see [`files::sign_out`] |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` / `SetCallCamera` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio and video |
 //! | `GroupTools` | polls, reminders and notes ([`group_tools`]) |
@@ -77,8 +78,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{draft_store, list_store, recent_store, search_index, versions_live, versions_store};
-use todo::todo_store;
+use stores::{draft_store, list_store, recent_store, search_index, versions_live};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
@@ -113,6 +113,11 @@ use crate::backend::Backend;
 #[cfg(target_os = "android")]
 pub use platform::set_file_opener;
 pub use platform::{Platform, SystemPlatform};
+
+/// This process's folder for passing copies (videos, files being opened), for Data & storage.
+pub fn temp_dir() -> std::path::PathBuf {
+    files::temp::private_dir()
+}
 
 /// Most messages `getrecentv2` is asked for (the web uses 50).
 const MAX_HISTORY: u32 = 50;
@@ -255,6 +260,11 @@ struct Runner<P: Platform> {
     expired_tx: UnboundedSender<u64>,
     expired_rx: UnboundedReceiver<u64>,
     session_gen: u64,
+    /// The account of the latest sign-in, kept when its session expires so that a sign-out
+    /// still knows whose files to remove.
+    account: Option<String>,
+    /// The fences and background writers of the sign-ins that ended, for the next sign-out.
+    ended: Vec<(files::Fence, [list_store::Writer; 3])>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,

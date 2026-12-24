@@ -265,7 +265,7 @@ done by `FileActions.java`). No storage permission is used.
 - "Save to Downloads" and "Save to gallery" add to MediaStore (`Download/zalor`,
   `Pictures/zalor`, `Movies/zalor`; Android 10, a save dialog before); "Save as" asks where.
 - Open and share go through an `androidx.core` `FileProvider` that exposes only
-  `cacheDir/shared/out` (copies, deleted after a day).
+  `cacheDir/shared/out` (copies, deleted after a day). Signing out empties `cacheDir/shared`.
 - Other apps can share text and files to zalor, which asks which chats get them. Only `content:`
   URIs of other apps are read. What is shared while nobody is signed in waits five minutes, and
   signing out drops it.

@@ -6,6 +6,78 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::real::files::media::{keep_missing, keep_picture};
+    use crate::real::files::{media_cache::MediaCache, resp_cache::RespCache};
+
+    /// What a download brings after the sign-in ended is not written: the picture cache, the
+    /// "not found" list and a decrypted video.
+    #[test]
+    fn nothing_is_written_once_the_fence_is_closed() {
+        let dir = zalo_client::testing::TempDir::new("zalor-fence");
+        let cache = MediaCache::new(dir.path().join("media"));
+        let missing = RespCache::open(Some(dir.path().join("404.json")));
+        let video = dir.path().join("video.mp4");
+        std::fs::write(&video, b"encrypted").unwrap();
+        let open = Fence::default();
+        let closed = Fence::default();
+        closed.close();
+
+        keep_picture(&closed, &cache, "late", b"picture");
+        keep_missing(&closed, &missing, "https://f.test/late", 100);
+        assert_eq!(
+            write_decrypted(&closed, &video, b"plain"),
+            Err("signed out".to_owned())
+        );
+        assert_eq!(cache.get("late"), None);
+        assert!(!missing.has("https://f.test/late", 100));
+        assert!(!dir.path().join("404.json").exists());
+        assert_eq!(std::fs::read(&video).unwrap(), b"encrypted");
+
+        keep_picture(&open, &cache, "late", b"picture");
+        keep_missing(&open, &missing, "https://f.test/late", 100);
+        write_decrypted(&open, &video, b"plain").unwrap();
+        assert_eq!(cache.get("late"), Some(b"picture".to_vec()));
+        assert!(missing.has("https://f.test/late", 100));
+        assert_eq!(std::fs::read(&video).unwrap(), b"plain");
+    }
+
+    /// Closing does not wait for a write under way (it runs on the backend's loop); waiting
+    /// does, so that sign-out removes files only after it has finished.
+    #[test]
+    fn waiting_lasts_until_the_write_under_way_has_finished() {
+        let fence = Fence::default();
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let writing = {
+            let fence = fence.clone();
+            std::thread::spawn(move || {
+                fence.write(|| {
+                    started_tx.send(()).unwrap();
+                    released.recv().unwrap();
+                })
+            })
+        };
+        started.recv().unwrap();
+        let (closed_tx, closed) = std::sync::mpsc::channel();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let signing_out = {
+            let fence = fence.clone();
+            std::thread::spawn(move || {
+                fence.close();
+                closed_tx.send(()).unwrap();
+                fence.wait();
+                done_tx.send(()).unwrap();
+            })
+        };
+        closed
+            .recv_timeout(Duration::from_secs(10))
+            .expect("closing does not wait for the write");
+        assert!(done.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        writing.join().unwrap();
+        signing_out.join().unwrap();
+    }
 
     /// A cancelled download stops at its next await and its partial file goes with it.
     #[tokio::test]
@@ -152,7 +224,9 @@ impl Fence {
             .writing
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        (!*self.0.closed.borrow()).then(write)
+        // Not held over `write`: [`Self::close`] would wait for it, and it must not block.
+        let closed = *self.0.closed.borrow();
+        (!closed).then(write)
     }
 
     /// Runs `send` (an event of this sign-in, which must not block), unless signed out: the

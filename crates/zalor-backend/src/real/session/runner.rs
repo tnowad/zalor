@@ -1,10 +1,9 @@
 //! The runner's loop, and ending a sign-in.
 
+use crate::real::files::sign_out;
 use crate::real::{
-    Arc, ClientEvent, Command, ConnectionState, EventSink, HistoryStore, IDENTITY_FILE, LOGGED_OUT,
-    Platform, RealtimeEvent, Runner, SyncIdentity, SyncPhase, SyncStatus, UnboundedReceiver,
-    blocking, connection, download_index, draft_store, emit_to, list_store, mpsc, recent_store,
-    search_index, sticker_store, t, todo_store, versions_store,
+    Arc, ClientEvent, Command, ConnectionState, EventSink, LOGGED_OUT, Platform, RealtimeEvent,
+    Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to, mpsc, t,
 };
 
 impl<P: Platform> Runner<P> {
@@ -19,6 +18,8 @@ impl<P: Platform> Runner<P> {
             expired_tx,
             expired_rx,
             session_gen: 0,
+            account: None,
+            ended: Vec::new(),
             live: None,
             receipts_task: None,
             login_task: None,
@@ -101,6 +102,13 @@ impl<P: Platform> Runner<P> {
         self.temp_key = None;
         if let Some(live) = self.live.take() {
             live.fence.close();
+            // Sign-out waits for what this sign-in is still writing, also after it has ended.
+            let writers = [
+                live.list_writer.clone(),
+                live.versions_writer.clone(),
+                live.drafts.writer(),
+            ];
+            self.ended.push((live.fence.clone(), writers));
         }
     }
 
@@ -158,62 +166,57 @@ impl<P: Platform> Runner<P> {
         self.start_qr();
     }
 
+    /// [`Command::Logout`], also when the session has expired: removes what the account left on
+    /// this computer ([`sign_out`] has the list).
     pub(in crate::real) async fn logout(&mut self) {
-        let uid = self.live.as_ref().map(|l| l.uid.clone());
-        let writers = self.live.as_ref().map(|l| {
-            [
-                l.list_writer.clone(),
-                l.versions_writer.clone(),
-                l.drafts.writer(),
-            ]
-        });
-        let fence = self.live.as_ref().map(|l| l.fence.clone());
-        if let Some(fence) = &fence {
+        let uid = self
+            .account
+            .take()
+            .or_else(|| self.live.as_ref().map(|l| l.uid.clone()));
+        let live = self.live.as_ref().map(|l| &l.fence);
+        for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
             fence.mute();
         }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
+        let ended = std::mem::take(&mut self.ended);
         let p = self.platform.clone();
-        let cleared = blocking(move || {
-            // What is being written finishes first, then goes with the rest.
-            if let Some(fence) = fence {
+        let account = uid.clone();
+        let forgotten = blocking(move || {
+            // What is being written finishes first, then goes with the rest; a background save
+            // still to run must not bring a file back.
+            for (fence, writers) in &ended {
                 fence.wait();
-            }
-            p.clear_queue_store();
-            if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {
-                if let Err(e) = HistoryStore::open(HistoryStore::dir_in(&root, &uid)).clear() {
-                    log::warn!("cannot remove the synced history: {e}");
-                }
-                // A background save still running must not bring the file back.
-                for writer in writers.iter().flatten() {
+                for writer in writers {
                     writer.close();
                 }
-                list_store::remove(&root, &uid);
-                search_index::remove(&root, &uid);
-                sticker_store::remove(&root, &uid);
-                download_index::remove(&root, &uid);
-                versions_store::remove(&root, &uid);
-                draft_store::remove(&root, &uid);
-                recent_store::remove(&root, &uid);
-                todo_store::remove(&root, &uid);
-                if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
-                    log::warn!("cannot remove the sync key: {e}");
-                }
+            }
+            // Noted first: should the app end while the files are being removed, the next
+            // start finishes.
+            if let Some(uid) = &account {
+                sign_out::owe(&*p, uid);
             }
             p.clear_session()
         })
         .await;
-        if let Err(e) = cleared {
+        if let Err(e) = forgotten {
             self.emit(ClientEvent::Error {
                 message: format!("Could not remove the stored session: {e}"),
             });
         }
         self.connection = ConnectionState::Offline;
+        // Before the files: the window shows signed out while large folders are removed.
+        // Whatever is asked for meanwhile waits in the queue until they are gone.
         self.emit(ClientEvent::LoggedOut {
             reason: Some(LOGGED_OUT.into()),
         });
+        let p = self.platform.clone();
+        let removed = tokio::task::spawn_blocking(move || sign_out::run(&*p, uid.as_deref()));
+        if let Err(e) = removed.await {
+            log::warn!("removing the account's files failed: {e}");
+        }
     }
 }
 

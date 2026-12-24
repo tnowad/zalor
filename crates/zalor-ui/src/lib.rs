@@ -53,6 +53,8 @@ mod favorites;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
+pub use files::calendar_dir;
+#[cfg(not(target_arch = "wasm32"))]
 pub use files::uri::path_from_uri;
 pub mod fonts;
 mod forward_dialog;

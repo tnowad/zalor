@@ -17,6 +17,8 @@ pub enum BackupRequest {
     Export { path: PathBuf, password: Password },
     /// Read an archive written by [`Self::Export`] back into zalor's data.
     Restore { path: PathBuf, password: Password },
+    /// The imported history that names no account is the signed-in one's.
+    ClaimHistory,
 }
 
 /// The password of an archive; empty for none. Never printed.
@@ -38,6 +40,7 @@ zalo_redact::redacted_debug!(
         ImportZalo,
         Export,
         Restore,
+        ClaimHistory,
     }
 );
 
@@ -86,4 +89,6 @@ pub struct BackupStatus {
     pub step: Option<&'static str>,
     /// How the last job ended, until the user starts another.
     pub outcome: Option<BackupOutcome>,
+    /// Imported history on this computer says no account's name, so it is not shown.
+    pub unowned_history: bool,
 }
