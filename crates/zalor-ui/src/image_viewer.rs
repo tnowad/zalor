@@ -15,6 +15,7 @@
 //! The viewer keeps its state in the egui context, so any widget can [`open`] it; the app calls
 //! [`show`] once per frame and turns [`ViewerAction`]s into commands.
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui,
@@ -581,7 +582,7 @@ fn menu_panel(
     child.shrink_clip_rect(inner);
     child.spacing_mut().item_spacing = Vec2::ZERO;
     let mut clicked = None;
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("viewer-menu")
         .max_height(inner.height())
         .auto_shrink([false, false])
@@ -610,6 +611,7 @@ fn menu_panel(
                 }
             }
         });
+    finger_scroll(&child, &scrolled);
     clicked
 }
 

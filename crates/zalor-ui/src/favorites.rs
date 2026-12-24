@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use egui::{Align2, Pos2, ScrollArea, Sense, Ui, vec2};
 use zalor_model::{ConvId, Conversation, State};
 
+use crate::components::scroll::finger_scroll;
 use crate::{special_chat, theme};
 
 const CELL: f32 = 60.0;
@@ -32,7 +33,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
     }
     let p = theme::palette(ui);
     let mut picked = None;
-    ScrollArea::horizontal()
+    let scrolled = ScrollArea::horizontal()
         .id_salt("zalor-favorites")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -66,6 +67,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
                 }
             });
         });
+    finger_scroll(ui, &scrolled);
     ui.add_space(6.0);
     picked
 }

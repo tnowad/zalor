@@ -18,6 +18,7 @@ use egui::{Context, RichText, ScrollArea, Ui, vec2};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerInfo};
 
+use crate::components::scroll::finger_scroll;
 use crate::composer::Request;
 use crate::i18n::{t, tf};
 use crate::sticker_view::{COLUMNS, ROW, cell_rect, draw_cell};
@@ -119,7 +120,7 @@ impl StickerPackDialog {
             ui.add_space(24.0);
             return;
         };
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .id_salt("zalor-sticker-pack-list")
             .max_height(340.0)
             .auto_shrink([false, true])
@@ -139,6 +140,7 @@ impl StickerPackDialog {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
         ui.add_space(8.0);
     }
 }
