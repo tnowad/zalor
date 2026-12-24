@@ -24,14 +24,14 @@ pub(crate) struct SecurityView {
     confirm: Option<Confirm>,
 }
 
-fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) {
+fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) -> egui::Response {
     ui.label(label);
     ui.add(
         TextEdit::singleline(text)
             .password(password)
             .char_limit(100)
             .desired_width(240.0),
-    );
+    )
 }
 
 pub(crate) fn show(
@@ -53,7 +53,8 @@ pub(crate) fn show(
         }
         let free = !security.busy;
         if let Some(on) = security.code_for {
-            field(ui, t("security.code"), &mut view.code, false);
+            let code = field(ui, t("security.code"), &mut view.code, false);
+            crate::keyboard::set(&code, crate::keyboard::Kind::Number);
             ui.horizontal(|ui| {
                 let ready = free && !view.code.trim().is_empty();
                 if ui

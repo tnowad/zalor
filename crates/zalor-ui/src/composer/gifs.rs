@@ -182,6 +182,7 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
             .desired_width(inner.width() - clear_width - 8.0)
             .margin(egui::Margin::symmetric(10, 4)),
     );
+    crate::keyboard::set(&edit, crate::keyboard::Kind::Search);
     if busy {
         egui::Spinner::new().paint_at(
             ui,
