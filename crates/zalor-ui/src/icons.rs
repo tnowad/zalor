@@ -19,6 +19,7 @@ pub const FOLDER: &str = "\u{E24A}";
 pub const BRIEFCASE: &str = "\u{E0EE}";
 pub const MAGNIFYING_GLASS: &str = "\u{E30C}";
 pub const USER_PLUS: &str = "\u{E4D0}";
+pub const PLUS: &str = "\u{E3D4}";
 pub const USERS: &str = "\u{E4D6}";
 pub const USERS_THREE: &str = "\u{E68E}";
 pub const USER: &str = "\u{E4C2}";
@@ -106,6 +107,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("BRIEFCASE", BRIEFCASE),
     ("MAGNIFYING_GLASS", MAGNIFYING_GLASS),
     ("USER_PLUS", USER_PLUS),
+    ("PLUS", PLUS),
     ("USERS", USERS),
     ("USERS_THREE", USERS_THREE),
     ("USER", USER),

@@ -26,7 +26,7 @@ Android equivalents before the items below can be built there.
 - [ ] "Say hi" / wave sticker suggestions in an empty or new chat — ❌ — tap-to-send greeting stickers — S — yes — key:wave_to_hello, suggest_context_hint_text; layout:say_hi_box_sticker_item
 
 ## 2. Message actions and conversation view
-- [ ] Extended reaction picker (any icon, search) and custom default reaction — 🟡 — zalor offers 6 icons; `reaction_icons.rs` already knows the full rType table — S — yes — layout:content_expand_reaction_picker_view, custom_default_reaction_list_view; zalor `reactions.rs` PALETTE
+- [x] Extended reaction picker (any icon) and custom default reaction — ✅ — the hover palette's "+" opens every Zalo icon with art; right-click one to make it the react button's default (stored on this computer). No search box: the icons have no names
 - [ ] Jump buttons for unread mentions, reactions to my messages, first unread — 🟡 — zalor has scroll-to-bottom, the new-messages divider and "last position" only — M — yes — layout:chat_btn_jump_mention*, chat_btn_jump_reacted_msg, chat_btn_jump_first_unread
 - [ ] Setting: open a chat at last-seen or newest message — ❌ — — S — yes — key:setting_display_msg, setting_display_msg_first_unread, setting_display_msg_newest
 - [ ] Per-conversation chat theme / background, shared with the other side — ❌ — zalor has one local avatar background; incoming theme changes are Unsupported — M — yes — msgType `chat.sync.theme` (type 29, `ih4`: id, backgroundUrl, actionBarColor); key:chat_theme_changed_by_friend, optionM_bg; layout:sticky_chat_themes_content

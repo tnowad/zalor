@@ -844,6 +844,10 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        if let Some(emoji) = crate::reactions::take_quick_choice(ui.ctx()) {
+            self.app_prefs.quick_reaction = emoji;
+        }
+        crate::reactions::set_quick(ui.ctx(), &self.app_prefs.quick_reaction);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);

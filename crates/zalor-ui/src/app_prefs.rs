@@ -200,6 +200,8 @@ pub struct AppPrefs {
     pub app_lock: Arc<zalor_model::app_lock::LockStore>,
     /// Where files are saved, auto-download and the extensions that open without asking.
     pub files: zalor_model::storage::FilePrefs,
+    /// The react button's default icon (empty: a like).
+    pub quick_reaction: String,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -242,6 +244,7 @@ impl Default for AppPrefs {
             sync_suggest: true,
             sync_handled: Arc::default(),
             keyring: false,
+            quick_reaction: String::new(),
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),

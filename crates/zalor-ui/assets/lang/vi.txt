@@ -1793,3 +1793,7 @@ editor.filter_warm = Ấm
 editor.filter_cool = Lạnh
 editor.done = Xong
 editor.err_open = Không mở được ảnh: {e}
+
+# Bảng cảm xúc mở rộng
+react.more = Thêm cảm xúc
+react.pick_hint = Thả cảm xúc (bấm chuột phải: đặt làm mặc định)

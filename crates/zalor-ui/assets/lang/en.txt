@@ -1793,3 +1793,7 @@ editor.filter_warm = Warm
 editor.filter_cool = Cool
 editor.done = Done
 editor.err_open = Could not open the photo: {e}
+
+# Extended reaction picker
+react.more = More reactions
+react.pick_hint = React (right-click: make it the default)

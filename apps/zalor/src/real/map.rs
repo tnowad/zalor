@@ -851,6 +851,10 @@ mod tests {
             // Each emoji sends back the icon it came from.
             assert_eq!(reaction_for(emoji).unwrap().icon, *icon, "{emoji}");
         }
+        // The extended picker's other icons are all ones Zalo takes.
+        for icon in zalor_model::emoji_set::EXTRA_REACTIONS {
+            assert_eq!(reaction_for(icon).unwrap().icon, *icon);
+        }
         assert_eq!(reaction_for("👍").unwrap().r_type, 3);
         // An icon with no emoji is shown, and sent back, as its text.
         assert_eq!(reaction_emoji(":-dig", Some(42)).as_deref(), Some(":-dig"));
