@@ -723,6 +723,16 @@ pub struct SendFile {
     pub file_url: String,
     pub send_source: i64,
     pub ttl: i64,
+    /// Set when the file is a zipped folder.
+    pub folder: Option<FolderInfo>,
+}
+
+/// What a folder's file message says about it (`fType` 2, `FILE_FTYPE.FOLDER`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderInfo {
+    pub file_count: usize,
+    /// JSON text: `{type, cntImg, total, ver, suffix}`.
+    pub fdata: String,
 }
 
 impl SendFile {
@@ -735,9 +745,15 @@ impl SendFile {
             .with("totalSize", self.total_size)
             .with("fileName", self.file_name.as_str())
             .with("clientId", self.client_id)
-            .with("fType", 1)
-            .with("fileCount", 0)
-            .with("fdata", "{}");
+            .with("fType", if self.folder.is_some() { 2 } else { 1 })
+            .with(
+                "fileCount",
+                self.folder.as_ref().map_or(0, |f| f.file_count),
+            )
+            .with(
+                "fdata",
+                self.folder.as_ref().map_or("{}", |f| f.fdata.as_str()),
+            );
         let p = with_dest(p, &self.dest, "toid")
             .with("fileUrl", self.file_url.as_str())
             .with("zsource", -1)

@@ -32,6 +32,7 @@ use zalor_model::{
 
 use super::{Live, map, photo};
 
+mod folder;
 mod video;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
@@ -476,13 +477,27 @@ async fn send_one_file<T: Transport + 'static>(
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
-    let name = item.source.name();
-    if let MediaSource::Path(p) = &item.source
-        && let Some(why) = file_refusal(&name, file_len(p))
-    {
-        return Err(why);
-    }
-    let data = read_source(&item.source).await?;
+    let mut name = item.source.name();
+    // A folder goes zipped, with what its message says about it.
+    let mut folder_info = None;
+    let data = match &item.source {
+        MediaSource::Path(p) if p.is_dir() => {
+            let p = p.clone();
+            let zipped = tokio::task::spawn_blocking(move || folder::zip(&p))
+                .await
+                .map_err(|e| e.to_string())??;
+            name = zipped.name;
+            folder_info = Some(zipped.info);
+            zipped.data.into()
+        }
+        MediaSource::Path(p) => {
+            if let Some(why) = file_refusal(&name, file_len(p)) {
+                return Err(why);
+            }
+            read_source(&item.source).await?
+        }
+        MediaSource::Bytes { .. } => read_source(&item.source).await?,
+    };
     if let Some(why) = file_refusal(&name, data.len() as u64) {
         return Err(why);
     }
@@ -549,6 +564,7 @@ async fn send_one_file<T: Transport + 'static>(
         file_url: url,
         send_source: send_source::DEFAULT,
         ttl,
+        folder: folder_info,
     };
     let data = live
         .api

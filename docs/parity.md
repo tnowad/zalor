@@ -157,7 +157,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Send photos (multi-pick, albums, caption, retake, HD) — ✅ — unverified on the wire — — Modal PHOTO_CONFIGURATION
 - [x] Send files (multi, size limit, progress, cancel) — ✅ — unverified on the wire — — Modal EXCEED_SIZE_LIMIT_MODAL_V2
 - [x] Send a video as a video message (thumbnail, duration, inline player) — ✅ — a file when it cannot be read; unverified on the wire — — `/api/message/video/file/upload`; `chat.video.msg`
-- [ ] Send a folder — ❌ — — M — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
+- [x] Send a folder — ✅ — drop it or More > Send folder; zipped, up to 800 MB; end-to-end encrypted chats get the zip as a plain file; unverified on the wire — — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
 - [x] Paste images and file URIs; drag and drop with a drop zone — ✅ — — — STR_DRAG_FILE_TEXT, STR_DROP_FILE_HERE
 - [ ] Drop text or links to send — 🟡 — files only: winit (the zalor fork too) delivers dropped local files only, no dragged text or web URL, so this needs a change in the windowing library first — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
 - [ ] Paste a copied Excel range as a table image or text (Copy Excel setting) — ❌ — — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL

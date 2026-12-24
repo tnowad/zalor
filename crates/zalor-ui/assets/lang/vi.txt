@@ -64,6 +64,7 @@ attach.send_bank = Gửi tài khoản ngân hàng
 attach.drop_to_send = Thả để gửi
 attach.pick_images = Hình ảnh
 attach.pick_files = Gửi tệp
+attach.send_folder = Gửi thư mục
 attach.edit_account = Chỉnh sửa số tài khoản
 attach.save_change = Lưu chỉnh sửa
 attach.edit = Sửa

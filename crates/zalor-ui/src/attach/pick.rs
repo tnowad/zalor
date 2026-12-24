@@ -20,6 +20,7 @@ pub const MAX_PER_SEND: usize = 9;
 pub enum PickKind {
     Photos,
     Files,
+    Folder,
 }
 
 /// Opens the native dialog on a thread; the answer (empty when cancelled) arrives on the
@@ -40,6 +41,10 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                     .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),
                 PickKind::Files => dialog.set_title(t("attach.pick_files")).pick_files(),
+                PickKind::Folder => dialog
+                    .set_title(t("attach.send_folder"))
+                    .pick_folder()
+                    .map(|p| vec![p]),
             };
             if let Some(first) = picked.as_ref().and_then(|p| p.first()) {
                 crate::files::last_dir::remember(first);

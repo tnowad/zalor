@@ -64,6 +64,7 @@ attach.send_bank = Send a bank account
 attach.drop_to_send = Drop to send
 attach.pick_images = Images
 attach.pick_files = Send files
+attach.send_folder = Send folder
 attach.edit_account = Edit bank account
 attach.save_change = Save change
 attach.edit = Edit

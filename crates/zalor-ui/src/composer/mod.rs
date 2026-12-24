@@ -1100,6 +1100,16 @@ fn toolbar(
                     if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
                         actions.push(ComposerAction::CreateNote);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::FOLDER,
+                            t("attach.send_folder")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::SendFolder);
+                    }
                     urgency::menu(ui, state, conv, out);
                 });
         },
