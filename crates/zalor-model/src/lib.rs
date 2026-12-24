@@ -56,7 +56,8 @@ mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
 pub use call::{
-    CallCommand, CallMember, CallMemberState, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource,
+    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
 };
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,

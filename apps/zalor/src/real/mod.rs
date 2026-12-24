@@ -2214,6 +2214,11 @@ impl<P: Platform> Runner<P> {
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));
             }
+            CallCommand::InviteToGroupCall { invitees } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Invite {
+                    invitees,
+                }));
+            }
         }
     }
 

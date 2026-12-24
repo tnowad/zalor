@@ -16,12 +16,14 @@ use crate::attach::AttachUi;
 use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
+use crate::call_problem;
 use crate::chat_list::ChatList;
 use crate::contacts::ContactsView;
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
 use crate::group_admin::GroupAdminUi;
+use crate::group_call_add::AddPicker;
 use crate::group_tools::GroupToolsUi;
 use crate::i18n::Lang;
 use crate::info_panel::{self, InfoPanel};
@@ -186,6 +188,8 @@ pub struct UiApp {
     pending: Vec<Effect>,
     /// The pictures of a video call.
     video: VideoView,
+    /// The "add members" picker of a running group call.
+    add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
     /// The "Send to..." picker for files from "Open with".
@@ -276,6 +280,7 @@ impl UiApp {
             last_status: None,
             pending: Vec::new(),
             video: VideoView::default(),
+            add_members: AddPicker::default(),
         }
     }
 
@@ -1047,7 +1052,7 @@ impl UiApp {
 
     /// The incoming-call prompt or the in-call bar, while there is a call; without one, the
     /// "group call in progress" banner of the open group.
-    fn call_bar(&self, ui: &mut Ui, core: &mut ModelCore) {
+    fn call_bar(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let action = match core.state().call().cloned() {
             Some(call) => call_bar::show(
                 ui,
@@ -1059,12 +1064,19 @@ impl UiApp {
             None => call_bar::ongoing(ui, core.state()),
         };
         if let Some(action) = action {
-            Self::call_action(core, action);
+            self.call_action(core, action);
         }
     }
 
-    fn call_action(core: &mut ModelCore, action: CallAction) {
+    fn call_action(&mut self, core: &mut ModelCore, action: CallAction) {
         log::info!("call: {action:?}");
+        if action == CallAction::OpenAddMembers {
+            if let Some(call) = core.state().call().cloned() {
+                self.add_members.open(call.call_id);
+                core.call_intent(|state| state.request_group_members(&call.conv));
+            }
+            return;
+        }
         if action == CallAction::AnswerVoiceOnly {
             core.call_intent(|state| state.set_call_camera(false));
         }
@@ -1076,6 +1088,7 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
+            CallAction::OpenAddMembers => None,
         });
     }
 
@@ -1093,7 +1106,7 @@ impl UiApp {
             })
             .inner;
         if let Some(action) = action {
-            Self::call_action(core, action);
+            self.call_action(core, action);
         }
         true
     }
@@ -1295,6 +1308,14 @@ impl UiApp {
             None => {}
         }
         self.call_bar(ui, core);
+        if let Some(problem) = core.state().call_problem()
+            && call_problem::show(ui.ctx(), problem)
+        {
+            core.state_mut().dismiss_call_problem();
+        }
+        if let Some(users) = self.add_members.show(ui.ctx(), core.state()) {
+            core.call_intent(|state| state.invite_to_group_call(&users));
+        }
         if !self.video_stage(ui, core) {
             match self.section {
                 Section::Messages | Section::Starred | Section::Todo => {

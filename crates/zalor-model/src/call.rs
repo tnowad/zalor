@@ -102,6 +102,24 @@ pub enum CallCommand {
     JoinGroupCall { call_id: u32, video: bool },
     /// Share `source` in place of the camera, or stop sharing (`None`).
     ShareScreen { source: Option<ScreenSource> },
+    /// Ring more members of the group into the running group call.
+    InviteToGroupCall { invitees: Vec<UserId> },
+}
+
+/// The most people in a group call, us included.
+pub const MAX_GROUP_CALL_USERS: usize = 8;
+
+/// Why a call cannot be made, or has no sound or picture: what Zalo PC shows in a dialog
+/// (`STR_CALL_NO_MIC`, `STR_CALL_NO_SPEAKER`, `STR_CALL_NO_MIC_SPEAKER`, `STR_CALL_NO_CAMERA`,
+/// `STR_CALL_CRASH`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallProblem {
+    NoMicrophone,
+    NoSpeaker,
+    NoMicrophoneNorSpeaker,
+    NoCamera,
+    /// A device is there but cannot be opened (another program may hold it).
+    DeviceFailed,
 }
 
 /// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
@@ -136,4 +154,7 @@ pub enum CallUpdate {
     OngoingGone { call_id: u32 },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
+    /// A device problem to tell the user about. `refused`: the call they just asked for was
+    /// not made.
+    Problem { problem: CallProblem, refused: bool },
 }

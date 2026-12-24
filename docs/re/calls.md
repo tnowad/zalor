@@ -810,3 +810,20 @@ plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/ca
   SFU it goes to, the `ZaviPing` period, whether `EndCall` (or just silence) ends it, the SRTP
   context of the share SSRC, how members' share streams are announced (to show them as a tile),
   and whether the camera may run next to the screen.
+
+## 11. Parts not implemented
+
+- **Hold (411-414).** The bundle's wrappers send `{toId}` to `holdreq`, `holdresp`, `unholdreq`
+  and `unholdresp`, and only when the native helper asks for signal 411-414. The window has no
+  hold button or string. When the helper asks, the control the peer receives and what happens to
+  the media are unknown; zcall does not use them. **[V-bundle]**
+- **Call history.** The bundle has no call history page. Calls are chat messages.
+  **[V-bundle]**
+- **A third person in a 1-1 call.** The helper sends the window an `addFriend` request; the
+  `GROUP_CALL` picker offers friends and hands their (noised) ids back. The helper then talks to
+  the group-call endpoints (12435 `group/adduser`) with no group. How the running relay call moves
+  to the SFU, and what the first peer receives, is not known. **[V-bundle]** / **[I]**
+- **Adding to a group call.** zalor has it: `GroupCallEngine::invite` sends 12435; the picker is
+  the group's members who are not in the call. The `data` value and the answer's shape are
+  **[I]**.
+

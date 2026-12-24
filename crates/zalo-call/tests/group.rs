@@ -735,6 +735,14 @@ fn invite_more_members() {
         last_members(&out).unwrap().last().unwrap(),
         &(None, "New".into(), MemberState::Calling)
     );
+    // Someone already being rung is not rung twice.
+    e.invite(vec![Invitee {
+        zalo_id: "900".into(),
+        name: "New".into(),
+        avatar: String::new(),
+    }])
+    .unwrap();
+    assert!(drain(&mut e).is_empty());
 }
 
 // ---- media session --------------------------------------------------------------------------
