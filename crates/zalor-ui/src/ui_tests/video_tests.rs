@@ -820,3 +820,91 @@ fn a_320_wide_voice_call_bar_has_the_loudspeaker() {
     click(&mut bench, "Speaker off");
     assert!(!SPEAKER.get());
 }
+
+/// The group call's name, its view button and the sharing line keep off the tiles, whatever
+/// the grid's shape.
+#[test]
+fn the_group_call_tiles_stay_under_the_name_and_the_top_buttons() {
+    fn tiles(out: &egui::FullOutput) -> Vec<egui::Rect> {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == crate::tokens::overlay::TILE => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    }
+    let title = "A group with a rather long name, for a narrow window";
+    for size in [
+        vec2(320.0, 568.0),
+        vec2(800.0, 360.0),
+        vec2(768.0, 1024.0),
+        vec2(1280.0, 800.0),
+    ] {
+        for sharing in [false, true] {
+            let (mut bench, _commands, _feed) = setup_group(size);
+            apply(
+                &bench,
+                ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+                    call_id: 70,
+                    conv: ConvId::new("g:team"),
+                    title: title.into(),
+                    video: true,
+                }),
+            );
+            let members = (0..7)
+                .map(|i| member(101 + i, "An", CallMemberState::InCall))
+                .collect();
+            apply(
+                &bench,
+                ClientEvent::CallUpdate(CallUpdate::Members {
+                    call_id: 70,
+                    members,
+                }),
+            );
+            apply(
+                &bench,
+                ClientEvent::CallPhase {
+                    call_id: 70,
+                    phase: CallPhase::Connected,
+                    at: Timestamp(time_fmt::now().millis() - 5_000),
+                },
+            );
+            if sharing {
+                let mut core = bench.app.model().lock();
+                let command = core.state_mut().share_screen(Some(two_sources().remove(0)));
+                core.dispatch_all(command);
+            }
+            let out = frames(&mut bench, 3);
+            let tiles = tiles(&out);
+            assert_eq!(tiles.len(), 8, "{size:?}");
+            let t = texts(&out);
+            assert_eq!(
+                t.iter().any(|x| x.starts_with("You are sharing")),
+                sharing,
+                "{size:?}: {t:?}"
+            );
+            for shape in &out.shapes {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    continue;
+                };
+                let words = text.galley.text();
+                let top = words.starts_with("A group")
+                    || words.starts_with("You are sharing")
+                    || ["Speaker view", "Stop sharing"].contains(&words);
+                if !top {
+                    continue;
+                }
+                let at = text.galley.rect.translate(text.pos.to_vec2());
+                assert!(
+                    tiles.iter().all(|tile| !tile.intersects(at)),
+                    "{size:?} sharing {sharing}: {words:?} at {at:?} is on a tile"
+                );
+                assert!(
+                    at.min.x >= 0.0 && at.max.x <= size.x,
+                    "{size:?}: {words:?} at {at:?}"
+                );
+            }
+        }
+    }
+}

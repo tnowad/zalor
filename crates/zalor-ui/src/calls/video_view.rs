@@ -46,6 +46,16 @@ const GAP: f32 = 8.0;
 /// below this width of the row its buttons shrink.
 const NARROW: f32 = 560.0;
 
+/// How tall the "you are sharing" line is.
+fn sharing_height(ctx: &egui::Context) -> f32 {
+    (input_mode::target(ctx, 26.0) + 4.0).max(36.0)
+}
+
+/// The font of the group call's name and time.
+fn title_font() -> egui::FontId {
+    egui::FontId::proportional(text::SMALL)
+}
+
 /// The video call's view state: textures, minimized, full screen, the share picker.
 pub struct VideoView {
     remote: Tex,
@@ -208,11 +218,34 @@ impl VideoView {
             ),
             stage.max,
         );
-        let mut action = None;
+        // What is at the top, one under the other: the sharing line, then the view buttons with
+        // the group's name beside them.
+        let top = if call.sharing {
+            stage.min.y + 8.0 + sharing_height(ui.ctx()) + space::M
+        } else {
+            stage.min.y + MARGIN
+        };
+        let (mut action, views) = self.view_buttons(ui, stage, top, call);
         if let Some(g) = &call.group {
-            let area =
-                Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y)).shrink(MARGIN);
-            action = self.grid(ui, model, call, g, area, now);
+            let title_height = ui.fonts_mut(|f| f.row_height(&title_font()));
+            // Without buttons beside it, the name sits closer to the edge.
+            let line_top = match views {
+                Some(_) => top,
+                None if call.sharing => top,
+                None => stage.min.y + space::M,
+            };
+            let line = Rect::from_min_max(
+                pos2(stage.min.x + MARGIN, line_top),
+                pos2(
+                    views.map_or(stage.max.x - MARGIN, |v| v.min.x - space::M),
+                    views.map_or(line_top + title_height, |v| v.max.y),
+                ),
+            );
+            let area = Rect::from_min_max(
+                pos2(stage.min.x + MARGIN, line.max.y + space::M),
+                pos2(stage.max.x - MARGIN, controls.min.y - MARGIN),
+            );
+            action = action.or(self.grid(ui, model, call, g, line, area, now));
         } else if self.alt_view && self.remote.handle.is_some() && self.local.handle.is_some() {
             let area = Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y));
             let half = (area.width() - GAP) / 2.0;
@@ -257,7 +290,6 @@ impl VideoView {
         if call.sharing {
             action = action.or(self.sharing_line(ui, stage));
         }
-        action = action.or(self.view_buttons(ui, stage, call));
         action = action.or(self.controls(ui, controls, call));
         action.or(self.picker(ui.ctx()))
     }
@@ -271,6 +303,7 @@ impl VideoView {
         model: &State,
         call: &Call,
         g: &GroupCall,
+        line: Rect,
         area: Rect,
         now: Timestamp,
     ) -> Option<CallAction> {
@@ -398,14 +431,16 @@ impl VideoView {
                 );
             }
         }
-        // The state line on top: the group and how long.
-        painter.text(
-            area.center_top() + vec2(0.0, -MARGIN / 2.0),
-            egui::Align2::CENTER_TOP,
+        // The state line on top: the group and how long, in the room beside the buttons.
+        let mut job = egui::text::LayoutJob::simple_singleline(
             format!("{} · {}", g.title, call_bar::status_text(call, now)),
-            egui::FontId::proportional(text::SMALL),
+            title_font(),
             overlay::FG_DIM,
         );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(line.width().max(0.0));
+        let title = painter.layout_job(job);
+        let at = line.center() - title.size() / 2.0;
+        painter.galley(at, title, overlay::FG_DIM);
         action
     }
 
@@ -425,17 +460,23 @@ impl VideoView {
         Some((label, !group))
     }
 
-    /// The view switch and the snapshot button, at the top right of a connected call. A narrow
-    /// stage has them in the control row instead.
-    fn view_buttons(&mut self, ui: &mut Ui, stage: Rect, call: &Call) -> Option<CallAction> {
-        if stage.width() < NARROW {
-            return None;
-        }
-        let (label, snapshot) = self.views(call)?;
+    /// The view switch and the snapshot button, at the top right of a connected call, from
+    /// `top` down. A narrow stage has them in the control row instead. Returns also where they
+    /// are.
+    fn view_buttons(
+        &mut self,
+        ui: &mut Ui,
+        stage: Rect,
+        top: f32,
+        call: &Call,
+    ) -> (Option<CallAction>, Option<Rect>) {
+        let Some((label, snapshot)) = self.views(call).filter(|_| stage.width() >= NARROW) else {
+            return (None, None);
+        };
         let height = input_mode::target(ui.ctx(), 26.0);
         let rect = Rect::from_min_max(
-            pos2(stage.max.x - 300.0, stage.min.y + MARGIN),
-            pos2(stage.max.x - MARGIN, stage.min.y + MARGIN + height + 2.0),
+            pos2(stage.max.x - 300.0, top),
+            pos2(stage.max.x - MARGIN, top + height + 2.0),
         );
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -447,8 +488,8 @@ impl VideoView {
         if child.add(button(label)).clicked() {
             self.alt_view = !self.alt_view;
         }
-        (snapshot && child.add(button(t("call.snapshot"))).clicked())
-            .then_some(CallAction::Snapshot)
+        let shot = snapshot && child.add(button(t("call.snapshot"))).clicked();
+        (shot.then_some(CallAction::Snapshot), Some(child.min_rect()))
     }
 
     /// "You are sharing …" at the top of the stage, with a stop button.
@@ -458,7 +499,7 @@ impl VideoView {
             |s| s.label().to_owned(),
         );
         let height = input_mode::target(ui.ctx(), 26.0);
-        let pill = (height + 4.0).max(36.0);
+        let pill = sharing_height(ui.ctx());
         let rect = Rect::from_center_size(
             pos2(stage.center().x, stage.min.y + 8.0 + pill / 2.0),
             vec2(stage.width().min(520.0), pill),

@@ -57,6 +57,8 @@
   in view while the form above them scrolls, also on a phone held sideways. A contact's profile has
   Message (or Accept, or Send request) at its foot.
 - Forwarding a long message no longer pushes the dialog's buttons off the window.
+- A group call's name, view button and sharing line no longer lie over the members' tiles, and
+  a long name is cut short.
 
 ## 0.1.1-nightly.20261224.1
 
