@@ -25,6 +25,9 @@ use rand_core::{CryptoRng, RngCore};
 
 use crate::{Error, Result, b64};
 
+mod stream;
+pub use stream::{decrypt_stream, encrypt_stream};
+
 /// The URL parameter that carries the key (`E2EE_SESSION`).
 pub const KEY_PARAM: &str = "e2esession";
 /// Block size of the `BLOCK_BY_BLOCK` mode.

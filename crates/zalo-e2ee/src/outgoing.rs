@@ -13,6 +13,9 @@ use crate::content::number_bytes;
 use crate::media;
 use crate::protocol::E2eeExt;
 
+mod rich;
+pub use rich::{Forward, GifFields, LinkFields, forward, gif, link};
+
 /// One JSON object, keys in insertion order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry(Vec<(String, Value)>);
@@ -57,6 +60,35 @@ impl Entry {
             serde_json::to_string(&E2eeExt::default()).expect("plain struct"),
         )
         .push("ttl", 0)
+    }
+}
+
+/// Where an entry goes, which decides how it ends.
+#[derive(Clone, Copy)]
+pub enum Tail<'a> {
+    /// One device of a 1-1 chat.
+    Device {
+        ext: &'a E2eeExt,
+        to: &'a str,
+        device: u32,
+    },
+    /// An encrypted group.
+    Group { grid: &'a str, client_id: i64 },
+}
+
+impl Entry {
+    /// Ends the entry for where it goes: [`Entry::device_tail`], or `visibility, grid,
+    /// clientId` and [`Entry::group_tail`].
+    pub fn finish(&mut self, tail: Tail<'_>) -> &mut Self {
+        match tail {
+            Tail::Device { ext, to, device } => self.device_tail(ext, to, device),
+            Tail::Group { grid, client_id } => {
+                self.push("visibility", 0)
+                    .push("grid", grid)
+                    .push("clientId", client_id);
+                self.group_tail()
+            }
+        }
     }
 }
 
@@ -197,15 +229,15 @@ impl PhotoFields {
     }
 }
 
-/// A 1-1 photo (`/api/e2ee/pc/message/photo`), for one device. Fields encrypted in PC's order
+/// A photo (`/api/e2ee/pc/{message,group}/photo`). Fields encrypted in PC's order
 /// `[desc, prmE2EE, key(thumbUrl), key(normalUrl), key(hdUrl), key(rawUrl), key(oriUrl)]`.
+/// A group's entry has `oriUrl` where a 1-1 one has `normalUrl` (as the plain send).
 pub fn photo(
     enc: &mut dyn FnMut(&[u8]) -> Result<String>,
     p: &PhotoFields,
-    ext: &E2eeExt,
-    to_uid: &str,
-    device: u32,
+    tail: Tail<'_>,
 ) -> Result<Entry> {
+    let group = matches!(tail, Tail::Group { .. });
     let desc = enc_str(enc, &p.desc)?;
     let params = enc(p.params_json().as_bytes())?;
     let thumb = enc_url(enc, &p.thumb_url)?;
@@ -219,12 +251,16 @@ pub fn photo(
         .push("width", p.width)
         .push("height", p.height)
         .push("rawUrl", raw)
-        .push("thumbUrl", thumb)
-        .push("normalUrl", normal)
-        .push("hdUrl", hd)
-        .push("oriUrl", "")
-        .push("prmE2EE", params);
-    e.device_tail(ext, to_uid, device);
+        .push("thumbUrl", thumb);
+    if group {
+        e.push("oriUrl", normal).push("hdUrl", hd);
+    } else {
+        e.push("normalUrl", normal)
+            .push("hdUrl", hd)
+            .push("oriUrl", "");
+    }
+    e.push("prmE2EE", params);
+    e.finish(tail);
     Ok(e)
 }
 
@@ -259,14 +295,12 @@ impl FileFields {
     }
 }
 
-/// A 1-1 file (`/api/e2ee/pc/message/file`), for one device. Fields encrypted in PC's order
+/// A file (`/api/e2ee/pc/{message,group}/file`). Fields encrypted in PC's order
 /// `[key(fileUrl), key(thumbUrl), prmE2EE, fileName, thumb]`; no thumbnail.
 pub fn file(
     enc: &mut dyn FnMut(&[u8]) -> Result<String>,
     f: &FileFields,
-    ext: &E2eeExt,
-    to_uid: &str,
-    device: u32,
+    tail: Tail<'_>,
 ) -> Result<Entry> {
     let url = enc_url(enc, &f.file_url)?;
     let params = enc(f.params_json().as_bytes())?;
@@ -278,7 +312,7 @@ pub fn file(
         .push("fileUrl", url)
         .push("prmE2EE", params)
         .push("thumb", "");
-    e.device_tail(ext, to_uid, device);
+    e.finish(tail);
     Ok(e)
 }
 
@@ -453,7 +487,24 @@ mod tests {
             sender_iid: Some(4),
             ..E2eeExt::default()
         };
-        let e = photo(&mut fake, &p, &ext, "42", 0).unwrap();
+        let tail = Tail::Device {
+            ext: &ext,
+            to: "42",
+            device: 0,
+        };
+        let e = photo(&mut fake, &p, tail).unwrap();
+        let grouped = photo(
+            &mut fake,
+            &p,
+            Tail::Group {
+                grid: "9",
+                client_id: 5,
+            },
+        )
+        .unwrap();
+        assert_eq!(grouped.get("oriUrl"), e.get("normalUrl"));
+        assert!(grouped.get("normalUrl").is_none() && grouped.get("toId").is_none());
+        assert_eq!(grouped.get("grid"), Some(&Value::from("9")));
         let json = e.to_json();
         let keys: Vec<&str> = e.0.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
