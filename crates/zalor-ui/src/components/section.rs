@@ -20,13 +20,22 @@ pub fn title(ui: &mut Ui, title: &str) {
 pub fn header<T>(ui: &mut Ui, title: &str, actions: impl FnOnce(&mut Ui) -> T) -> T {
     let p = theme::palette(ui);
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(title)
-                .font(theme::semibold(text::SUBTITLE))
-                .color(p.text),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions)
-            .inner
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // The actions first: a long title is cut short of them.
+            let inner = actions(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .font(theme::semibold(text::SUBTITLE))
+                            .color(p.text),
+                    )
+                    .truncate(),
+                );
+            });
+            inner
+        })
+        .inner
     })
     .inner
 }

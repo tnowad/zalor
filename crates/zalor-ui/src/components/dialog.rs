@@ -1,11 +1,11 @@
 //! The button row at the foot of a modal, and the confirmation dialog built on it.
 
-use egui::{Align, Context, Frame, Layout, Margin, Ui, vec2};
+use egui::{Align, Color32, Context, Frame, Layout, Margin, Ui, vec2};
 
 use crate::components::button::{Button, ButtonKind};
 use crate::i18n::t;
-use crate::tokens::{size, space};
-use crate::{input_mode, modal};
+use crate::tokens::{size, space, text};
+use crate::{input_mode, modal, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -56,26 +56,69 @@ impl<'a> Footer<'a> {
         Frame::new()
             .inner_margin(Margin::symmetric(16, 0))
             .show(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), height),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = space::M;
-                        let confirm = Button::new(self.kind, self.confirm)
-                            .enabled(self.enabled && !self.busy);
-                        if ui.add(confirm).clicked() {
-                            choice = Some(Choice::Confirm);
-                        }
-                        if ui.add(Button::secondary(t("common.cancel"))).clicked() {
-                            choice = Some(Choice::Cancel);
-                        }
+                if self.fits_one_row(ui) {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), height),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = space::M;
+                            self.confirm_button(ui, false, &mut choice);
+                            cancel_button(ui, false, &mut choice);
+                            if self.busy {
+                                ui.spinner();
+                            }
+                        },
+                    );
+                } else {
+                    // Labels too long for the width: one button a line, each wrapping.
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = space::M;
                         if self.busy {
                             ui.spinner();
                         }
-                    },
-                );
+                        self.confirm_button(ui, true, &mut choice);
+                        cancel_button(ui, true, &mut choice);
+                    });
+                }
             });
         choice
+    }
+
+    fn fits_one_row(&self, ui: &Ui) -> bool {
+        let padding = 2.0 * ui.spacing().button_padding.x;
+        let width = |label: &str| {
+            let font = theme::semibold(text::SMALL);
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+            (galley.size().x + padding).max(size::BUTTON_MIN_WIDTH)
+        };
+        let spinner = if self.busy {
+            ui.spacing().interact_size.y + space::M
+        } else {
+            0.0
+        };
+        width(self.confirm) + space::M + width(t("common.cancel")) + spinner <= ui.available_width()
+    }
+
+    fn confirm_button(&self, ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
+        let mut button = Button::new(self.kind, self.confirm).enabled(self.enabled && !self.busy);
+        if full {
+            button = button.full_width();
+        }
+        if ui.add(button).clicked() {
+            *choice = Some(Choice::Confirm);
+        }
+    }
+}
+
+fn cancel_button(ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
+    let mut button = Button::secondary(t("common.cancel"));
+    if full {
+        button = button.full_width();
+    }
+    if ui.add(button).clicked() {
+        *choice = Some(Choice::Cancel);
     }
 }
 

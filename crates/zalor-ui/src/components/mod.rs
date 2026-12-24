@@ -17,5 +17,23 @@ pub mod tabs;
 pub mod text_field;
 pub mod toast;
 
+/// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
+pub(crate) fn focus_ring(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    rect: egui::Rect,
+    corner: impl Into<egui::CornerRadius>,
+    color: egui::Color32,
+) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            corner,
+            egui::Stroke::new(2.0, color),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests;

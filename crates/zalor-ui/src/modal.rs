@@ -133,9 +133,11 @@ fn close(ui: &mut Ui, centre: egui::Pos2) -> bool {
         .interact(rect, ui.scope_id().with("modal-close"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(t("common.close"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("common.close")));
     if response.hovered() {
         ui.painter().rect_filled(rect, 6.0, p.row_hover);
     }
+    crate::components::focus_ring(ui, &response, rect, 6.0, p.primary);
     ui.painter().text(
         centre,
         Align2::CENTER_CENTER,

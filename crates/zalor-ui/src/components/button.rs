@@ -80,6 +80,9 @@ impl Widget for Button<'_> {
         };
         let width = if self.full_width {
             ui.available_width()
+        } else if self.kind == ButtonKind::Text {
+            // No box to size: as wide as the words (44 under a finger).
+            input_mode::target(ui.ctx(), 0.0)
         } else {
             size::BUTTON_MIN_WIDTH
         };

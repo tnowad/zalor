@@ -1,6 +1,9 @@
 //! One-line text inputs, with an optional leading icon and clear button.
 
-use egui::{Align2, Color32, CornerRadius, FontId, Frame, Pos2, Rect, Response, Sense, Ui, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Frame, Pos2, Rect, Response, Role, Sense, Ui,
+    WidgetInfo, vec2,
+};
 
 use crate::i18n::t;
 use crate::tokens::{radius, size, text};
@@ -26,6 +29,8 @@ pub struct TextField<'a> {
     icon: Option<&'a str>,
     clearable: bool,
     password: bool,
+    enabled: bool,
+    char_limit: usize,
 }
 
 impl<'a> TextField<'a> {
@@ -39,6 +44,8 @@ impl<'a> TextField<'a> {
             icon: None,
             clearable: false,
             password: false,
+            enabled: true,
+            char_limit: usize::MAX,
         }
     }
 
@@ -71,6 +78,18 @@ impl<'a> TextField<'a> {
 
     pub fn password(mut self) -> Self {
         self.password = true;
+        self
+    }
+
+    /// False shows the value without letting it change.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// The most characters the field takes.
+    pub fn char_limit(mut self, limit: usize) -> Self {
+        self.char_limit = limit;
         self
     }
 
@@ -111,7 +130,7 @@ impl<'a> TextField<'a> {
             );
             left = rect.min.x + edit_left;
         }
-        let clear = self.clearable && !self.value.is_empty();
+        let clear = self.enabled && self.clearable && !self.value.is_empty();
         let clear_side = input_mode::target(ui.ctx(), 20.0);
         let right_room = if clear {
             (clear_side + 8.0).max(if filled { 28.0 } else { 30.0 })
@@ -130,6 +149,9 @@ impl<'a> TextField<'a> {
                 .id_salt(self.id)
                 .hint_text(self.hint)
                 .password(self.password)
+                .interactive(self.enabled)
+                .char_limit(self.char_limit)
+                .text_color_opt((!self.enabled).then_some(p.text_secondary))
                 .frame(Frame::NONE)
                 .margin(egui::Margin::ZERO)
                 .min_size(edit_rect.size())
@@ -156,6 +178,8 @@ impl<'a> TextField<'a> {
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(t("chats.clear"));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("chats.clear")));
+            crate::components::focus_ring(ui, &response, x_rect, radius::SMALL, p.primary);
             ui.painter().text(
                 x_rect.center(),
                 Align2::CENTER_CENTER,

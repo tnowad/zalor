@@ -3,7 +3,8 @@
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Sense, Ui, UiBuilder, vec2,
+    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Response, Role, Sense, Ui, UiBuilder,
+    WidgetInfo, vec2,
 };
 
 use crate::components::badge::Badge;
@@ -136,6 +137,15 @@ impl<'a> ListRow<'a> {
         let response = ui
             .interact(rect, self.id, Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| {
+            let name = match self.subtitle {
+                Some(subtitle) => format!("{}, {subtitle}", self.title),
+                None => self.title.to_owned(),
+            };
+            let mut info = WidgetInfo::labeled(Role::Button, true, name);
+            info.selected = self.selected.then_some(true);
+            info
+        });
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -150,6 +160,8 @@ impl<'a> ListRow<'a> {
             ui.painter()
                 .rect_filled(g.fill, CornerRadius::same(radius::CARD), fill);
         }
+        let corner = CornerRadius::same(radius::CARD);
+        crate::components::focus_ring(ui, &response, g.fill, corner, p.primary);
         let color = self.tint.unwrap_or(p.text);
         let mid = rect.center().y;
         let left = match self.leading {

@@ -1,6 +1,6 @@
 //! Square or round buttons showing one icon glyph.
 
-use egui::{Color32, CornerRadius, Response, Sense, Ui, Vec2, Widget};
+use egui::{Color32, CornerRadius, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo};
 
 use crate::tokens::{overlay, radius, size};
 use crate::widgets::{icon_glyph_size, paint_icon};
@@ -108,6 +108,11 @@ impl Widget for IconButton<'_> {
         } else {
             response.on_hover_text(self.hint)
         };
+        response.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::Button, self.enabled, self.hint);
+            info.selected = self.active.then_some(true);
+            info
+        });
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
             let corner = if self.round {
@@ -143,6 +148,8 @@ impl Widget for IconButton<'_> {
                 icon_glyph_size(self.size),
                 fg,
             );
+            let ring = if self.overlay { overlay::FG } else { p.primary };
+            crate::components::focus_ring(ui, &response, rect, corner, ring);
         }
         response
     }

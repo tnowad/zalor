@@ -1,8 +1,9 @@
 //! A strip of equal-width tabs with an underline under the current one.
 
-use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Ui, vec2};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{CornerRadius, Pos2, Rect, Role, Sense, Ui, WidgetInfo, vec2};
 
-use crate::tokens::{size, space, text};
+use crate::tokens::{radius, size, space, text};
 use crate::{input_mode, theme};
 
 /// Shows `tabs` across the width that is left, with a divider under them. Sets `current` and
@@ -27,17 +28,20 @@ pub fn show<T: Copy + PartialEq>(
             .interact(rect, ui.scope_id().with((id, i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let active = current == tab;
-        ui.painter().text(
-            rect.center() - vec2(0.0, 1.0),
-            Align2::CENTER_CENTER,
-            label,
-            if active {
-                theme::semibold(text::BODY)
-            } else {
-                theme::regular(text::BODY)
-            },
-            if active { p.primary } else { p.text_secondary },
-        );
+        response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, *label));
+        let font = if active {
+            theme::semibold(text::BODY)
+        } else {
+            theme::regular(text::BODY)
+        };
+        let color = if active { p.primary } else { p.text_secondary };
+        // A long label is cut short of its neighbours.
+        let mut job = LayoutJob::simple_singleline((*label).to_owned(), font, color);
+        job.wrap = TextWrapping::truncate_at_width(width - 2.0 * space::XS);
+        let galley = ui.painter().layout_job(job);
+        let at = rect.center() - vec2(0.0, 1.0) - galley.size() / 2.0;
+        ui.painter().galley(at, galley, color);
+        crate::components::focus_ring(ui, &response, rect, radius::SMALL, p.primary);
         if active {
             ui.painter().rect_filled(
                 Rect::from_min_max(

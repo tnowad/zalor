@@ -8,6 +8,7 @@ use super::button::Button;
 use super::dialog::{Choice, ConfirmDialog};
 use super::icon_button::IconButton;
 use super::list_row::ListRow;
+use super::section;
 use super::switch::Switch;
 use super::tabs;
 use super::text_field::TextField;
@@ -19,6 +20,8 @@ struct Bench {
     ctx: Context,
     size: Vec2,
     time: f64,
+    /// Height a soft keyboard covers.
+    insets_bottom: f32,
 }
 
 impl Bench {
@@ -30,6 +33,7 @@ impl Bench {
             ctx,
             size: vec2(width, 700.0),
             time: 0.0,
+            insets_bottom: 0.0,
         }
     }
 
@@ -39,6 +43,12 @@ impl Bench {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
+            safe_area_insets: Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
+                left: 0.0,
+                right: 0.0,
+                top: 0.0,
+                bottom: self.insets_bottom,
+            })),
             ..Default::default()
         };
         let mut output = self.ctx.run_ui(input, |ui| body(ui));
@@ -305,4 +315,180 @@ fn dialogs_fit_phones_and_desktops() {
         bench.click(confirm_at, |ui| confirm(ui, &mut choice));
         assert_eq!(choice, Some(Choice::Confirm), "{width}");
     }
+}
+
+const LONG_CONFIRM: &str = "Xóa toàn bộ lịch sử trò chuyện và rời khỏi nhóm này ngay";
+
+#[test]
+fn a_footer_with_long_labels_stacks_instead_of_overflowing() {
+    for touch_mode in [false, true] {
+        let mut bench = Bench::new(320.0);
+        if touch_mode {
+            input_mode::set(&bench.ctx, InputMode::Touch);
+        }
+        let mut choice = None;
+        let mut body = |ui: &mut Ui| {
+            let (got, ()) = ConfirmDialog::new("d", "Title", LONG_CONFIRM).show(ui.ctx(), |_| {});
+            choice = got.or(choice);
+        };
+        bench.run(Vec::new(), &mut body);
+        bench.run(Vec::new(), &mut body);
+        let texts = texts(&bench.run(Vec::new(), &mut body));
+        let find = |want: &str| texts.iter().find(|(t, _)| t == want).unwrap().1;
+        let (confirm, cancel) = (find(LONG_CONFIRM), find("Cancel"));
+        for rect in [confirm, cancel] {
+            assert!(rect.min.x >= 0.0 && rect.max.x <= 320.0, "{rect:?}");
+        }
+        assert!(cancel.min.y > confirm.max.y, "{confirm:?} {cancel:?}");
+        bench.click(cancel.center(), &mut body);
+        assert_eq!(choice, Some(Choice::Cancel));
+    }
+}
+
+/// A window on its side, and a phone with the keyboard up: the footer is scrolled to.
+#[test]
+fn a_tall_dialog_scrolls_to_its_footer_in_little_height() {
+    for (size, keyboard) in [(vec2(800.0, 360.0), 0.0), (vec2(360.0, 700.0), 320.0)] {
+        let mut bench = Bench::new(size.x);
+        bench.size = size;
+        input_mode::set(&bench.ctx, InputMode::Touch);
+        let room = size.y - keyboard;
+        let mut choice = None;
+        let mut body = |ui: &mut Ui| {
+            let (got, ()) = ConfirmDialog::new("d", "Title", "Do it").show(ui.ctx(), |ui| {
+                for i in 0..40 {
+                    ui.label(format!("line {i}"));
+                }
+            });
+            choice = got.or(choice);
+        };
+        let mut output = None;
+        for i in 0..40 {
+            let mut events = vec![Event::PointerMoved(pos2(size.x / 2.0, room / 2.0))];
+            if i > 2 {
+                events.push(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -200.0),
+                    source: egui::MouseWheelSource::Unknown,
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            bench.insets_bottom = keyboard;
+            output = Some(bench.run(events, &mut body));
+        }
+        // The wheel counts as the mouse; the finger is what taps.
+        input_mode::set(&bench.ctx, InputMode::Touch);
+        let at = texts(&output.unwrap())
+            .into_iter()
+            .find(|(t, _)| t == "Do it")
+            .unwrap()
+            .1;
+        assert!(at.max.y <= room, "{size:?} {keyboard}: {at:?}");
+        bench.click(at.center(), &mut body);
+        assert_eq!(choice, Some(Choice::Confirm), "{size:?}");
+    }
+}
+
+#[test]
+fn long_tab_labels_and_header_titles_stay_in_their_room() {
+    let mut bench = Bench::new(320.0);
+    let labels = [
+        (0, "Lời mời kết bạn đã nhận"),
+        (1, "Lời mời kết bạn đã gửi"),
+        (2, "Gợi ý kết bạn"),
+    ];
+    let title = "Danh sách nhóm và cộng đồng đã tham gia trên tài khoản này";
+    let mut current = 0;
+    let mut action = Rect::NOTHING;
+    let output = bench.run(Vec::new(), |ui| {
+        tabs::show(ui, "t", &labels, &mut current);
+        section::header(ui, title, |ui| {
+            action = ui.add(Button::secondary("Add")).rect;
+        });
+    });
+    let texts = texts(&output);
+    let find = |want: &str| texts.iter().find(|(t, _)| t == want).unwrap().1;
+    let width = bench.size.x / 3.0;
+    for (i, label) in labels.iter().enumerate() {
+        let rect = find(label.1);
+        assert!(rect.width() <= width, "{i}: {rect:?}");
+    }
+    assert!(find(title).max.x <= action.min.x, "{action:?}");
+    assert!(action.max.x <= 320.0);
+}
+
+#[test]
+fn hand_painted_controls_have_names_and_take_the_keyboard() {
+    let mut bench = Bench::new(400.0);
+    bench.ctx.enable_accesskit();
+    let mut value = "a".to_owned();
+    let mut on = false;
+    let mut pressed = 0;
+    let mut body = |ui: &mut Ui| {
+        pressed += i32::from(
+            ui.add(IconButton::new(crate::icons::X, "Dismiss"))
+                .clicked(),
+        );
+        ListRow::new(Id::NULL.with("r"), "Name")
+            .subtitle("line")
+            .show(ui);
+        let id = Id::NULL.with("s");
+        if Switch::new(id, on).show_row(ui, "Sounds", None).clicked() {
+            on = !on;
+        }
+        tabs::show(ui, "t", &[(0, "One")], &mut 0);
+        TextField::search("q", &mut value).show(ui);
+    };
+    let update = bench
+        .run(Vec::new(), &mut body)
+        .platform_output
+        .accesskit_update;
+    let names: Vec<String> = update
+        .unwrap()
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect();
+    for name in ["Dismiss", "Name, line", "Sounds", "One", "Clear"] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+    // Tab to the icon button and press it, then to the switch.
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![key(egui::Key::Tab)], &mut body);
+    bench.run(vec![key(egui::Key::Enter)], &mut body);
+    bench.run(vec![key(egui::Key::Tab)], &mut body);
+    bench.run(vec![key(egui::Key::Tab)], &mut body);
+    bench.run(vec![key(egui::Key::Space)], &mut body);
+    assert_eq!((pressed, on), (1, true));
+}
+
+#[test]
+fn a_switch_row_wraps_and_toggles_from_its_text() {
+    let mut bench = Bench::new(320.0);
+    let label = "Tự động chuyển tin nhắn thoại thành văn bản khi nhận được";
+    let mut clicks = 0;
+    let mut height = 0.0;
+    let mut body = |ui: &mut Ui| {
+        let r =
+            Switch::new(Id::NULL.with("s"), false).show_row(ui, label, Some("Một lời giải thích"));
+        height = r.rect.height();
+        clicks += i32::from(r.clicked());
+    };
+    let output = bench.run(Vec::new(), &mut body);
+    let text = texts(&output)
+        .into_iter()
+        .find(|(t, _)| t == label)
+        .unwrap()
+        .1;
+    assert!(text.max.x <= 320.0 - 34.0, "{text:?}");
+    bench.click(text.center(), &mut body);
+    assert_eq!(clicks, 1);
+    assert!(height > 44.0, "{height}");
 }

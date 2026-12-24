@@ -19,13 +19,24 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | The card a page's list fills | `section::page_card` |
 | A title inside a card; a title with actions | `section::title`; `section::header` |
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
-| Other one-line input | `TextField::new(id, &mut s)` |
+| Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
 | Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
 | An unread count | `Badge::new(n)`; `.cap(badge::CAP_CHAT_LIST)` in the chat list only |
-| On / off | `Switch::new(id, on)` |
+| A settings line that is on / off, with an explanation | `Switch::new(id, on).show_row(ui, label, hint)`: both wrap, the whole line is the target |
+| A switch beside text you draw yourself | `Switch::new(id, on).label(name).show(ui)` |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
+
+Item widgets (`ListRow`, `Switch`) take an `egui::Id`, so lists can build one from the item's key;
+screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static `&str`.
+
+`Button::text` is only as wide as its words. A `Footer` whose labels do not fit on one line stacks
+them. `ListRow`'s title and subtitle are cut to one line each: for a two-button row, check it at
+320 wide, where the text gets little room.
+
+Every component has an accessible name and shows keyboard focus; a hand-painted control needs
+`response.widget_info` and `components::focus_ring`.
 
 Multi-line editors, the composer and message bubbles have no component.
 
@@ -37,6 +48,8 @@ Multi-line editors, the composer and message bubbles have no component.
   `input_mode::target(ctx, compact)`, which gives at least 44 pt under a finger.
 - Do not put a 44 pt control in a fixed 32 or 40 pt strip: take the strip's height from
   `input_mode::target` too.
+- egui's own `checkbox`, `radio_value`, `selectable_value`, `ComboBox` and menu items stay small
+  under a finger: use `Switch::show_row`, `tabs` or a `ListRow` where there is one.
 - Hover must not be the only way to reach an action.
 - Modals go through `modal::show`; below 600 pt wide they are full-screen sheets.
 
