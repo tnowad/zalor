@@ -23,6 +23,8 @@ pub enum BannerAction {
     CancelSync,
     DismissSync,
     DismissInfo,
+    /// [`State::dismiss_unshown`].
+    DismissUnshown,
     /// The sync suggestion's "Sync now" and close ([`crate::sync_suggest`]).
     SyncNow,
     DismissSyncSuggestion,
@@ -125,6 +127,29 @@ fn sync_banner(sync: &SyncStatus) -> Banner {
     }
 }
 
+/// Messages that could not be shown, and set-aside ones that could not be kept.
+fn unshown_banner(count: u32, lost: u32) -> Banner {
+    let mut parts = Vec::new();
+    match count {
+        0 => {}
+        1 => parts.push(t("banners.unshown_one").to_owned()),
+        n => parts.push(tf("banners.unshown", &[("n", &n.to_string())])),
+    }
+    if lost > 0 {
+        parts.push(tf("banners.unshown_lost", &[("n", &lost.to_string())]));
+    }
+    let text = parts.join(" ");
+    Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: text.clone(),
+        hover: Some(text),
+        tone: Tone::Warn,
+        button: None,
+        close: Some((BannerAction::DismissUnshown, t("common.dismiss"))),
+        whole: true,
+    }
+}
+
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     let mut out = Vec::new();
     if client_gone {
@@ -210,6 +235,9 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
             whole: false,
         });
+    }
+    if let Some((count, lost)) = state.unshown() {
+        out.push(unshown_banner(count, lost));
     }
     out.extend(state.sync_status().map(sync_banner));
     out
@@ -447,6 +475,34 @@ mod tests {
 
     fn button(s: &State) -> Option<BannerAction> {
         banners(s, false, NOW).first()?.button.map(|b| b.0)
+    }
+
+    #[test]
+    fn a_message_that_cannot_be_shown_is_said() {
+        let mut s = signed_in();
+        s.apply(ClientEvent::Connection(ConnectionState::Online));
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: zalor_model::ConvId::new("u:1"),
+            messages: vec![zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("1"),
+                local_id: None,
+                sender: UserId::new("u1"),
+                ts: NOW,
+                body: zalor_model::MessageBody::Text(zalor_model::PANIC_SEAM.into()),
+                reactions: zalor_model::Reactions::default(),
+            }],
+            has_older: false,
+        });
+        assert_eq!(texts(&s, false), [t("banners.unshown_one")]);
+        s.note_unkept(3);
+        let both = format!(
+            "{} {}",
+            t("banners.unshown_one"),
+            tf("banners.unshown_lost", &[("n", "3")])
+        );
+        assert_eq!(texts(&s, false), [both]);
+        s.dismiss_unshown();
+        assert!(texts(&s, false).is_empty());
     }
 
     #[test]
