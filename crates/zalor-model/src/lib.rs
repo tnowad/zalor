@@ -72,8 +72,8 @@ pub use auto_reply::{
     AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
 };
 pub use call::{
-    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
+    CallCommand, CallLink, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
 };
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,

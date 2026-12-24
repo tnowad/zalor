@@ -217,9 +217,18 @@ fn http_params_parse_errors() {
             call_id: 9
         })
     );
+    // Hold requests name only the peer; the answers are never sent by us.
     assert_eq!(
-        OutgoingSignal::parse_http_params(SignalCommand::HoldRequest, "{}"),
-        Err(SignalError::UnknownCommand(411))
+        OutgoingSignal::parse_http_params(SignalCommand::HoldRequest, r#"{"toId":"1"}"#),
+        Ok(OutgoingSignal::Hold {
+            to_id: "1".into(),
+            call_id: 0,
+            on: true
+        })
+    );
+    assert_eq!(
+        OutgoingSignal::parse_http_params(SignalCommand::HoldResponse, "{}"),
+        Err(SignalError::UnknownCommand(412))
     );
 }
 

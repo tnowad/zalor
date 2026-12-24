@@ -18,7 +18,11 @@ use std::time::{Duration, Instant};
 
 use zalor_model::ConvId;
 use zalor_ui::i18n::{t, tf};
-use zalor_ui::{CallNotice, MessageNotice, NoticeKind, NoticeSink, ShellSender, ShellStatus};
+use zalor_ui::{
+    CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellSender, ShellStatus,
+};
+
+use crate::ringer::{Ringer, Tone};
 
 use crate::dbus_extras::Caps;
 use crate::settings::{Settings, SharedSettings};
@@ -110,6 +114,19 @@ pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> b
             conv, group: true, ..
         } => !settings.mutes.is_muted(conv.as_str(), clock.now_ms),
         CallNotice::Incoming { .. } | CallNotice::Over { .. } => true,
+    }
+}
+
+/// The sound to loop for a call. The ringtone follows the call notifications and the sound
+/// switch (and a muted group stays silent); the ringback of our own call always plays.
+pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Option<Tone> {
+    match tone {
+        CallTone::Ringback => Some(Tone::Ringback),
+        CallTone::Ringtone { conv, group } => {
+            let muted = *group && settings.mutes.is_muted(conv.as_str(), clock.now_ms);
+            (settings.notifications && settings.notify_calls && settings.notify_sound && !muted)
+                .then_some(Tone::Ringtone)
+        }
     }
 }
 
@@ -412,6 +429,9 @@ pub trait Toaster: Send + 'static {
 
     /// A call rings (with accept and decline) or stopped ringing.
     fn call(&mut self, notice: &CallNotice);
+
+    /// Starts looping `tone`, or silences it (`None`).
+    fn ring(&mut self, _tone: Option<Tone>) {}
 }
 
 /// `(summary, body)` of a call notification.
@@ -439,6 +459,7 @@ pub fn call_content(notice: &CallNotice) -> (String, String) {
 enum Msg {
     Notice(MessageNotice, ShellStatus),
     Call(CallNotice),
+    Tone(Option<CallTone>),
     /// The window is attended; drop pending notifications.
     Attended,
     /// The conversations with unread messages, sorted. A conversation that left the list was
@@ -489,6 +510,10 @@ impl NoticeSink for Notifier {
     /// too), as long as notifications are on.
     fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
         let _ = self.tx.send(Msg::Call(notice));
+    }
+
+    fn call_tone(&mut self, tone: Option<CallTone>) {
+        let _ = self.tx.send(Msg::Tone(tone));
     }
 }
 
@@ -549,6 +574,10 @@ fn run(
                 if call_allowed(&settings, &notice, Clock::now()) {
                     toaster.call(&notice);
                 }
+                coalescer.poll(now)
+            }
+            Some(Msg::Tone(tone)) => {
+                toaster.ring(tone.and_then(|t| tone_allowed(&settings, &t, Clock::now())));
                 coalescer.poll(now)
             }
             Some(Msg::Notice(..)) | None => coalescer.poll(now),
@@ -661,6 +690,8 @@ pub struct SystemToaster {
     warned: bool,
     /// The notification sound, if its file could be written.
     chime: Option<crate::sound::Chime>,
+    /// The call tones.
+    ringer: Option<Ringer>,
 }
 
 impl SystemToaster {
@@ -682,6 +713,7 @@ impl SystemToaster {
             tokens: Arc::default(),
             warned: false,
             chime: None,
+            ringer: None,
         }
     }
 
@@ -690,6 +722,13 @@ impl SystemToaster {
     #[must_use]
     pub fn with_chime(mut self, chime: Option<crate::sound::Chime>) -> Self {
         self.chime = chime;
+        self
+    }
+
+    /// Plays ringtone and ringback for calls.
+    #[must_use]
+    pub fn with_ringer(mut self, ringer: Option<Ringer>) -> Self {
+        self.ringer = ringer;
         self
     }
 }
@@ -730,6 +769,12 @@ impl SystemToaster {
 }
 
 impl Toaster for SystemToaster {
+    fn ring(&mut self, tone: Option<Tone>) {
+        if let Some(ringer) = &mut self.ringer {
+            ringer.set(tone);
+        }
+    }
+
     fn sound(&mut self) {
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.caps().sound {
@@ -1547,6 +1592,24 @@ mod tests {
         thread::sleep(Duration::from_secs(3));
         toaster.close_read(&[ConvId::new("g1")]);
         thread::sleep(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn call_tones_follow_the_settings() {
+        let clock = Clock::now();
+        let ring = CallTone::Ringtone {
+            conv: ConvId::new("g1"),
+            group: true,
+        };
+        let mut settings = Settings::default();
+        assert_eq!(tone_allowed(&settings, &ring, clock), Some(Tone::Ringtone));
+        settings.notify_sound = false;
+        assert_eq!(tone_allowed(&settings, &ring, clock), None);
+        // Our own call's ringback is call audio, not a notification.
+        assert_eq!(
+            tone_allowed(&settings, &CallTone::Ringback, clock),
+            Some(Tone::Ringback)
+        );
     }
 
     #[test]

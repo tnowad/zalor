@@ -1170,9 +1170,16 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => call_bar::ongoing(ui, core.state()),
+            None => {
+                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
+            }
         };
         if let Some(action) = action {
+            if action == CallAction::LeaveVoiceMessage
+                && let Some(conv) = core.state().active().cloned()
+            {
+                crate::composer::request_voice(ui.ctx(), conv);
+            }
             self.call_action(core, action);
         }
     }
@@ -1186,6 +1193,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::Snapshot {
+            send_snapshot(core);
+            return;
+        }
         if action == CallAction::AnswerVoiceOnly {
             core.call_intent(|state| state.set_call_camera(false));
         }
@@ -1194,10 +1205,17 @@ impl UiApp {
             CallAction::Decline => state.decline_call(),
             CallAction::HangUp => state.hang_up(),
             CallAction::Mute(muted) => state.set_call_muted(muted),
+            CallAction::Hold(on) => state.set_call_held(on),
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers => None,
+            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::CallAgain => state.call_again(),
+            CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
+                state.dismiss_redial();
+                None
+            }
         });
     }
 
@@ -2264,6 +2282,30 @@ fn counted_unread_with(
 
 /// How many unread conversations the tray menu lists.
 const TRAY_UNREAD_LIST: usize = 5;
+
+/// Sends the peer's current video picture to the call's chat as a photo.
+fn send_snapshot(core: &mut ModelCore) {
+    let Some(conv) = core.state().call().map(|c| c.conv.clone()) else {
+        return;
+    };
+    let Some(picture) = core.video().latest(zalor_model::VideoSource::Remote).1 else {
+        return;
+    };
+    let size = [picture.width as usize, picture.height as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+    let (png, dims) = match crate::attach::pick::color_image_png(&image) {
+        Ok(x) => x,
+        Err(e) => {
+            log::warn!("call: cannot encode the snapshot: {e}");
+            return;
+        }
+    };
+    let photo = crate::attach::pick::photo_from_png("call-snapshot.png", png, dims);
+    let command = core
+        .state_mut()
+        .send_photos(&conv, vec![photo], false, crate::time_fmt::now());
+    core.dispatch_all(command);
+}
 
 #[cfg(test)]
 mod tests {

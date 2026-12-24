@@ -47,6 +47,7 @@ pub mod group;
 pub mod group_call;
 pub mod group_media;
 pub mod group_share;
+pub mod quality;
 pub mod relay;
 pub mod rtcp;
 pub mod rtp;

@@ -701,8 +701,8 @@ incoming: group_request -> 12439 -> ring
 - **Alone.** Everyone else gone (left, or never answered while we were the only one), the
   helper ends the call (`_countIncallPartner`). **[V-engine]**
 - **Join later.** The PC bundle has no "group call in progress" banner and no join button: the
-  12043 wrapper exists, but nothing in the bundle or zcall sends it, and its `status` /
-  `srcJoinCall` values are unknown. Phones show such a banner. zalor remembers a group call that
+  12043 wrapper exists, but nothing in the bundle or zcall sends it. Phones show such a banner
+  and join from it: §10.8. zalor remembers a group call that
   rang here and was not taken (declined, missed, or rung while in a 1-1 call) for up to 10
   minutes after the last control about it, unless its host cancelled it, and offers to join it.
   Joining runs the accept path (group `InitZRTP`, 12436 status 0) with the stored
@@ -803,7 +803,7 @@ plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/ca
 
 - A capture of a zalor group call: which `InitZRTP` layout the SFU takes, whether a late 12436
   is accepted, the `ZaviPing` period.
-- 12043 `group/join` values and when the official clients send it; 12445 `group/state`'s answer
+- Whether 12043 with the Android values (§10.8) is accepted on the PC session; 12445 `group/state`'s answer
   (a better way to know whether a missed call is still going on).
 - The member tile size → layer request (`VidQual` ids).
 - Screen share on a capture: 12044's answer, the share peer's `InitZRTP` header UID and which
@@ -811,12 +811,77 @@ plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/ca
   context of the share SSRC, how members' share streams are announced (to show them as a tile),
   and whether the camera may run next to the screen.
 
+### 10.8 Joining from the chat line (12043)
+
+Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `cbt.groupJoin`,
+`b630.A`). Marked **[V-android]**: read from the client, never exercised from zalor.
+
+- **The line.** A group call posts a `chat.recommended` message with `action`
+  `recommened.groupcall`; `params` (JSON text) has `calltype` (1 video), `type` (0: going on,
+  otherwise over), `callId`, `hostId`, `data` (an object, called `extraData`) and `members[]`
+  (`{userId}`). **[V-android]** That the web session gets the same `params` as the phone is **[I]**.
+- **Join.** Android sends socket command 457: `i32 callId, i32 hostCall, i32 userId, u8 0,
+  i32 srcJoinCall, i32 0 (audiostate), i32 videostate, u16 len + data`. These are 12043's keys,
+  in order. `userId` is our own id, `hostCall` the line's `hostId`, `data` the line's `data`,
+  `srcJoinCall` 100 from the line and 101 from the banner button. **[V-android]**
+- **Answer.** `data`: `status`, `msg`, `hostCall`, `id`, `userId`, `interval` (ms),
+  `pingTimeout`, `gridMaxUser`, `callSetting` (`session`, and the object handed to the media
+  engine), `partnerInfo[]` (`userId, name, avatar, callState, audioState, videoState, ownerId`).
+  `status` 3: the call is over, drop the banner. **[V-android]**
+- **zalor.** Lines up to 2 hours old (live ones and the newest history page) make the banner
+  (`real/group_cards.rs`, `zalo_client::group_call_card`); a line with another `type` removes it.
+  Join sends 12043 (`GroupCallEngine::join`), takes `userId` (else `receiverId`) as our media UID
+  and `callSetting` as for 12433, then runs the SFU path of §10.5 without a 12436. A call that
+  rang here keeps the 12436 path. **[I]** (that the answer's `userId` is the media UID)
+
+### 10.9 Hold and resume (411 / 413)
+
+- **Android** [V-android] (`q8t`, `o8t`, `m8t`, `yat`): sends socket commands 411 (hold) and 413
+  (resume) with `i32 peerId, i32 callId, i32 0`; on `error_code` 0 it holds its own audio. The
+  peer gets the same cmd as `{error_code, data:{id (callId), status, needACK}}`. An incoming hold
+  mutes the receiver. Server setting `settings.supportResumeCall`.
+- **PC** [V-bundle]: `holdreq` / `unholdreq` (and `holdresp` / `unholdresp`) with `{toId}`. The
+  window has no hold button; the wrappers run when the native helper asks.
+- **zalor** (1-1 only, connected): sends 411 / 413 with `{toId}`, plus 12006 (muted, camera off),
+  which the phone is known to understand; sends silence and no video, plays nothing, and waits
+  10 minutes instead of 20 s before hanging up for lack of media. An incoming hold is taken from
+  a `voip` control `act` `holdreq` / `unholdreq`: **the names are assumed [I]**, not seen.
+- **Open:** whether the server relays `holdreq` to a phone, under which `act`, and whether it
+  also wants `callId`.
+
+### 10.10 Connection notices and unanswered calls (zalor's own rules)
+
+Android has the notices (`incall_quality_*`, `str_call_unstable_*`); its thresholds are in
+native code and were not read, so these are zalor's (`zalo_call::quality`, sampled once a
+second in 1-1 calls): no peer audio for 4 s is "Reconnecting"; more than 10 % of the audio
+indices missing over 6 s is "their connection is unstable"; a peer report block about our SSRC
+above 10 % is "your connection is unstable"; each clears below half its limit. A media timeout
+ends in "Call ended: weak network" with "Call again"; an unanswered or busy outgoing call
+offers "Call again" and "Voice message" (the chat's voice recorder).
+
+### 10.11 Voice to video, and other Android in-call signals
+
+Recovered from Android (static reading) but **not implemented**: they are socket commands of the
+Android transport, and nothing shows what the PC session sends or receives for them.
+
+- **Voice to video.** Request 412: `i32 peerId, i32 callId, i32 0`. Reply and peer push, same
+  cmd: `data:{id, config, status, needACK, msg}` (`status` != 0: refused; `config` is opaque,
+  handed to the media engine). `needACK` 1: the peer sends 423 `i32 0, i32 callId, i32 412`,
+  then asks the user. Accept, decline and camera state are 421: `i32 peerId, i32 callId,
+  i32 type (1 on, 0 off), u16 len + string, i32 reason` (10 accepted, 11 rejected, 13 camera
+  toggle, 15 blocked). Gate `enableA2V` (401 reply and incoming request). The PC's table has
+  12056 `requestaudio2video` with no wrapper, so its params are unknown.
+- **New relay mid-call:** 440 / 441 `{id, extraData}`; group ZRTP change 418 / 419
+  `{sessId, servers[]}`; 447 updates `zrtcConfig`.
+- **Partner device trouble:** 448 `{id, err_type, err_code}`.
+- **Sticker in a call:** 444 `{id, type, data:{Sticker_id, Cate_id, sticker_type}}`.
+- **Group add member** 456: `i32, u16 len + session, i32, i32 hostCall, u8 callType 1,
+  u16 len + data, u16 len + partners`; `data` = `{rtpAddress, rtcpAddress, rtpAddressIPv6,
+  rtcpAddressIPv6, data:"{hostCall, maxUsers, groupName, groupAvatar, groupId}"}` (the shape
+  zalor's 12435 already sends).
+
 ## 11. Parts not implemented
 
-- **Hold (411-414).** The bundle's wrappers send `{toId}` to `holdreq`, `holdresp`, `unholdreq`
-  and `unholdresp`, and only when the native helper asks for signal 411-414. The window has no
-  hold button or string. When the helper asks, the control the peer receives and what happens to
-  the media are unknown; zcall does not use them. **[V-bundle]**
 - **Call history.** The bundle has no call history page. Calls are chat messages.
   **[V-bundle]**
 - **A third person in a 1-1 call.** The helper sends the window an `addFriend` request; the

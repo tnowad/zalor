@@ -33,12 +33,16 @@ use std::time::{Duration, Instant};
 
 use crate::bwe::{BweStats, RateController};
 use crate::call::{MediaEvent, MediaParams, PreparedRelay};
+use crate::quality::Sample;
 use crate::rtcp::{self, Feedback, MediaKind, NackTracker, RtcpCounters, RtcpFeedback};
 use crate::rtp::{AUDIO_PT, AudioRtpHeader, FRAME_SAMPLES};
 use crate::signal::{CallKind, RelayServer, parse_host_port};
 use crate::srtp::{self, SessionKeys};
 use crate::video::{self, DELTA_PT, FEC_PT, KEY_PT, Rung, VideoPacket};
 use crate::zrtp::{self, ControlBody, Packet, Role, command, msg_type};
+
+/// The media timeout of a held call.
+const HELD_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Timings of the real engine (captures 2026-09-29).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -358,6 +362,7 @@ impl SeenWindow {
 }
 
 /// The relay media session of one call.
+#[allow(clippy::struct_excessive_bools)] // independent flags of one session
 pub struct RelaySession {
     cfg: RelayConfig,
     role: Role,
@@ -385,7 +390,12 @@ pub struct RelaySession {
     status_at: Option<Instant>,
     forward_at: Option<Instant>,
     last_rx: Option<Instant>,
+    /// Highest audio index received, and what the peer last reported lost of ours.
+    rx_highest: u64,
+    reported_loss: Option<(u8, Instant)>,
     timeout_sent: bool,
+    /// The call is on hold: silence from the peer is expected.
+    held: bool,
     server_ended_sent: bool,
     // send
     seq: u16,
@@ -520,6 +530,7 @@ fn log_key_setup(params: &MediaParams, candidates: &[KeyCandidate]) {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one field per line
 impl RelaySession {
     /// Set up from the call's [`MediaParams`]. `seq0` / `ts0` are the random
     /// initial RTP sequence number and timestamp.
@@ -593,7 +604,10 @@ impl RelaySession {
             status_at: None,
             forward_at: None,
             last_rx: None,
+            rx_highest: 0,
+            reported_loss: None,
             timeout_sent: false,
+            held: false,
             server_ended_sent: false,
             seq: seq0,
             roc: 0,
@@ -645,6 +659,20 @@ impl RelaySession {
     }
 
     /// The relay in use (after [`RelayEvent::Prepared`]).
+    /// A sample for [`crate::quality::Monitor`].
+    pub fn link_sample(&self, now: Instant) -> Sample {
+        Sample {
+            rx: self.stats.rx,
+            highest: self.rx_highest,
+            silence: self.last_rx.map(|t| now.saturating_duration_since(t)),
+            // A report older than a few intervals says nothing.
+            reported_loss: self
+                .reported_loss
+                .filter(|(_, t)| now.saturating_duration_since(*t) < Duration::from_secs(5))
+                .map(|(l, _)| l),
+        }
+    }
+
     pub fn active_server(&self) -> Option<&RelayServer> {
         self.active.map(|i| &self.servers[i].info)
     }
@@ -767,6 +795,23 @@ impl RelaySession {
     /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token). Its send
     /// time is not known, so the rate controller counts it for loss only; see
     /// [`Self::send_audio_at`].
+    /// On hold the peer may send nothing: the media timeout waits [`HELD_TIMEOUT`] instead,
+    /// and starts over when the call is resumed.
+    pub fn set_held(&mut self, held: bool, now: Instant) {
+        if self.held && !held && self.last_rx.is_some() {
+            self.last_rx = Some(now);
+        }
+        self.held = held;
+    }
+
+    fn media_timeout(&self) -> Duration {
+        if self.held {
+            self.cfg.media_timeout.max(HELD_TIMEOUT)
+        } else {
+            self.cfg.media_timeout
+        }
+    }
+
     pub fn send_audio(&mut self, opus: &[u8]) -> Result<(), RelayError> {
         self.send_audio_inner(opus, None)
     }
@@ -978,7 +1023,7 @@ impl RelaySession {
     /// When [`Self::handle_timeout`] wants to run.
     pub fn poll_timeout(&self) -> Option<Instant> {
         let media = match (self.state, self.last_rx, self.timeout_sent) {
-            (State::Started, Some(t), false) => Some(t + self.cfg.media_timeout),
+            (State::Started, Some(t), false) => Some(t + self.media_timeout()),
             _ => None,
         };
         [
@@ -1075,7 +1120,7 @@ impl RelaySession {
             && !self.timeout_sent
             && self
                 .last_rx
-                .is_some_and(|t| now.saturating_duration_since(t) >= self.cfg.media_timeout)
+                .is_some_and(|t| now.saturating_duration_since(t) >= self.media_timeout())
         {
             self.timeout_sent = true;
             self.events
@@ -1239,6 +1284,9 @@ impl RelaySession {
         };
         self.rtcp.on_rtcp(kind, buf, ms);
         self.bwe_rtcp(buf, now);
+        if let Some(lost) = rtcp::reported_loss(buf, self.local_uid) {
+            self.reported_loss = Some((lost, now));
+        }
         if !video {
             return;
         }
@@ -1508,6 +1556,7 @@ impl RelaySession {
         self.rx_roc.update(seq, roc);
         self.last_rx = Some(now);
         let index = (roc << 16) | u32::from(seq);
+        self.rx_highest = self.rx_highest.max(u64::from(index));
         if !self.seen.insert(u64::from(index)) {
             self.note_dup(msg_type::AUDIO_RTP_DOWN, rtp);
             return;

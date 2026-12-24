@@ -1273,3 +1273,52 @@ fn camera_signals_for_video_calls() {
         }
     ));
 }
+
+#[test]
+fn hold_and_resume() {
+    let t0 = Instant::now();
+    let mut e = ringing(t0);
+    // Only a connected call can be held.
+    assert!(!e.set_held(true));
+    e.on_control(
+        ctl(CallControl::Answer {
+            call_id: Some(CALL_ID),
+            status: AnswerStatus::Accept,
+            rtp_ser_ip: None,
+        }),
+        NOW_MS,
+        t0,
+    );
+    drain(&mut e);
+    assert!(e.set_held(true));
+    let out = drain(&mut e);
+    let sent = signals(&out);
+    assert_eq!(sent[0].command(), SignalCommand::HoldRequest);
+    assert!(sent[0].http_params("imei").starts_with(r#"{"toId":"#));
+    assert!(matches!(
+        sent[1],
+        OutgoingSignal::Conf {
+            mic_muted: Toggle::Set(true),
+            ..
+        }
+    ));
+    assert_eq!(media(&out), [&MediaCommand::Hold(true)]);
+    // Muting while held changes nothing for the peer.
+    e.set_muted(false);
+    assert!(signals(&drain(&mut e)).is_empty());
+    // The peer holds too; we stay silent until both resumed.
+    let hold = |on| {
+        ctl(CallControl::PeerMedia {
+            call_id: Some(CALL_ID),
+            change: PeerMedia::Hold { on },
+        })
+    };
+    e.on_control(hold(true), NOW_MS, t0);
+    drain(&mut e);
+    assert!(e.set_held(false));
+    let out = drain(&mut e);
+    assert_eq!(signals(&out)[0].command(), SignalCommand::UnholdRequest);
+    assert_eq!(media(&out), [&MediaCommand::Hold(true)]);
+    e.on_control(hold(false), NOW_MS, t0);
+    assert_eq!(media(&drain(&mut e)), [&MediaCommand::Hold(false)]);
+}

@@ -57,6 +57,7 @@ mod gif;
 mod group_admin;
 mod group_avatars;
 mod group_cache;
+mod group_cards;
 mod group_create;
 mod group_invite;
 mod group_tools;
@@ -98,7 +99,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use zalor_ui::i18n::{t, tf};
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use zalo_client::api::pins::pin_event;
@@ -239,6 +240,8 @@ struct Live<T> {
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
     e2ee: e2ee::E2ee,
+    /// The call task, for the group call lines ([`group_cards`]).
+    call_task: group_cards::CallTask,
     /// People found by phone number ([`group_invite`]): invitations say so.
     phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
@@ -559,6 +562,16 @@ impl<T: Transport + 'static> Live<T> {
         });
     }
 
+    /// Tells the call task about the group calls the lines of group `group_id` announce.
+    fn group_call_cards(&self, group_id: &str, msgs: &[GroupMsg]) {
+        let Some(tx) = self.call_task.get().and_then(WeakUnboundedSender::upgrade) else {
+            return;
+        };
+        for input in group_cards::inputs(&self.uid, group_id, msgs, map::now().millis()) {
+            let _ = tx.send(call::CallInput::Group(input));
+        }
+    }
+
     /// A realtime message: model event, sender name, delivery receipt.
     fn message(self: &Arc<Self>, thread: ThreadKind, thread_id: &str, g: GroupMsg) {
         let conv = map::conv_id(thread, thread_id);
@@ -570,6 +583,9 @@ impl<T: Transport + 'static> Live<T> {
         );
         self.learn_senders([&g]);
         self.know(&conv, [&g]);
+        if thread == ThreadKind::Group {
+            self.group_call_cards(thread_id, std::slice::from_ref(&g));
+        }
         let uid = g.uid_from.to_string();
         if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
@@ -871,6 +887,9 @@ async fn load_group_history<T: Transport + 'static>(
             live.learn_senders(&page.group_msgs);
             live.remember(&page.group_msgs);
             live.know(&conv, &page.group_msgs);
+            if before.is_none() {
+                live.group_call_cards(&group, &page.group_msgs);
+            }
             live.emit(cloud_segments::page_event(
                 &conv,
                 before.as_ref(),
@@ -1741,6 +1760,7 @@ impl<P: Platform> Runner<P> {
             tools: group_tools::Tools::default(),
             e2ee,
             vanish: vanish::Ttls::default(),
+            call_task: group_cards::CallTask::default(),
         });
         group_tools::spawn_timer(&live);
         live.names()
@@ -1817,6 +1837,7 @@ impl<P: Platform> Runner<P> {
         .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
         tokio::spawn(driver.run(signals, rx));
+        let _ = live.call_task.set(tx.downgrade());
         self.calls = Some(tx);
     }
 
@@ -2357,6 +2378,15 @@ impl<P: Platform> Runner<P> {
                     call_id,
                     video,
                 }));
+            }
+            CallCommand::SilenceMember { uid, on } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Silence {
+                    uid,
+                    on,
+                }));
+            }
+            CallCommand::Hold { on } => {
+                self.call_input(call::CallInput::Hold(on));
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));

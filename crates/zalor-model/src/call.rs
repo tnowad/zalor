@@ -41,6 +41,8 @@ pub struct GroupCall {
     /// Who invited us (incoming calls).
     pub inviter: String,
     pub members: Vec<CallMember>,
+    /// Members (media UIDs) muted on this computer only.
+    pub silenced: Vec<u32>,
 }
 
 impl GroupCall {
@@ -104,6 +106,10 @@ pub enum CallCommand {
     ShareScreen { source: Option<ScreenSource> },
     /// Ring more members of the group into the running group call.
     InviteToGroupCall { invitees: Vec<UserId> },
+    /// Stop (or resume) playing one member of the group call here.
+    SilenceMember { uid: u32, on: bool },
+    /// Hold or resume the running 1-1 call.
+    Hold { on: bool },
 }
 
 /// The most people in a group call, us included.
@@ -120,6 +126,28 @@ pub enum CallProblem {
     NoCamera,
     /// A device is there but cannot be opened (another program may hold it).
     DeviceFailed,
+}
+
+/// How the connection of a running 1-1 call is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CallLink {
+    #[default]
+    Good,
+    /// The other side's connection is unstable.
+    PeerUnstable,
+    /// Ours is.
+    OwnUnstable,
+    /// Nothing arrives.
+    Reconnecting,
+}
+
+/// A 1-1 call that did not get through, offered again in its conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Redial {
+    pub conv: ConvId,
+    pub video: bool,
+    /// It dropped for lack of media (else: not answered, or busy).
+    pub weak_network: bool,
 }
 
 /// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
@@ -152,6 +180,12 @@ pub enum CallUpdate {
     Ongoing(OngoingGroupCall),
     /// It can no longer be joined.
     OngoingGone { call_id: u32 },
+    /// The peer of the 1-1 call put it on hold, or resumed it.
+    PeerHold { call_id: u32, on: bool },
+    /// The connection of the 1-1 call got worse or recovered.
+    Link { call_id: u32, link: CallLink },
+    /// The 1-1 call with `conv` was dropped because the media stopped arriving.
+    WeakNetwork { conv: ConvId, video: bool },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
     /// A device problem to tell the user about. `refused`: the call they just asked for was

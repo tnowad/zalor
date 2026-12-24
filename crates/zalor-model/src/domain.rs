@@ -529,6 +529,11 @@ pub struct Call {
     pub camera_on: bool,
     /// Video call: the peer's camera is on (`onoff_camera`).
     pub peer_camera_on: bool,
+    /// We hold the call, or the peer does (1-1 calls).
+    pub held: bool,
+    pub peer_held: bool,
+    /// Connection notices (1-1 calls).
+    pub link: crate::call::CallLink,
     /// We share our screen in place of the camera.
     pub sharing: bool,
     /// A group call: the group and its members.

@@ -697,3 +697,17 @@ fn grid_layout_fits_tiles() {
     let four = grid_layout(area, 4);
     assert!((four[0].center().x - four[2].center().x).abs() < 0.5);
 }
+
+#[test]
+fn speaker_layout_gives_the_speaker_the_big_tile() {
+    use crate::video_view::speaker_layout;
+    let area = egui::Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0));
+    let rects = speaker_layout(area, 4);
+    assert_eq!(rects.len(), 4);
+    // The second tile (the speaker) is the big one, above the strip of the others.
+    assert!(rects[1].width() > 2.0 * rects[0].width());
+    for i in [0, 2, 3] {
+        assert!(rects[i].min.y >= rects[1].max.y, "{:?}", rects[i]);
+        assert!(area.expand(0.5).contains_rect(rects[i]));
+    }
+}

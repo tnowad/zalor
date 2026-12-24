@@ -148,6 +148,8 @@ pub struct State {
     kept_account: Option<Account>,
     sync: Option<SyncStatus>,
     call: Option<Call>,
+    /// The last call that did not get through ([`State::redial`]).
+    pub(crate) redial: Option<crate::call::Redial>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
@@ -1193,6 +1195,9 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });
@@ -1314,6 +1319,7 @@ impl State {
                 self.sync = None;
                 self.call = None;
                 self.call_problem = None;
+                self.redial = None;
                 self.session = Session::SignedOut;
                 self.password_form = None;
                 self.connection = ConnectionState::Offline;
@@ -1608,6 +1614,9 @@ impl State {
                     peer_muted: false,
                     camera_on: video,
                     peer_camera_on: video,
+                    held: false,
+                    peer_held: false,
+                    link: crate::call::CallLink::default(),
                     sharing: false,
                     group: None,
                 });
@@ -1649,6 +1658,9 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });
@@ -1668,6 +1680,15 @@ impl State {
         });
         if ours {
             self.call = None;
+            // Not for group calls (no single peer).
+            self.redial = (record.outgoing
+                && !peer.as_str().is_empty()
+                && matches!(record.outcome, CallOutcome::NoAnswer | CallOutcome::Busy))
+            .then(|| crate::call::Redial {
+                conv: conv.clone(),
+                video: record.video,
+                weak_network: false,
+            });
         }
         if self.account().is_none() {
             return;

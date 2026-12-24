@@ -40,6 +40,7 @@ use zalo_call::call::{
     call_id_from_random,
 };
 use zalo_call::group_call::{GroupCallConfig, GroupCallEngine};
+use zalo_call::quality::Link;
 use zalo_call::relay::{KeyRequest, RelayConfig, RelayEvent, RelaySession};
 use zalo_call::signal::{CallKind, PeerEnd, PeerMedia, VoipControl};
 use zalo_call::video::{VideoPlan, plan_from_zrtc_config};
@@ -51,8 +52,8 @@ use zalo_call_media::{
     ApmConfig, AudioProcessor, AudioReceiver, AudioSender, FRAME_SAMPLES, PcmQueue,
 };
 use zalor_model::{
-    CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, ScreenSource, UserId,
-    VideoFeed, VideoSource,
+    CallLink, CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, ScreenSource,
+    UserId, VideoFeed, VideoSource,
 };
 use zalor_ui::EventSink;
 
@@ -81,6 +82,8 @@ pub enum CallInput {
     Decline,
     HangUp,
     Mute(bool),
+    /// Hold or resume the 1-1 call.
+    Hold(bool),
     /// Our camera on or off (video calls; before answering, it answers without the camera).
     Camera(bool),
     /// Group calls: dial or join.
@@ -246,6 +249,9 @@ struct Media {
     /// `zrtc_config.minAudioDelayMs`, for the jitter buffer.
     min_delay: Option<Duration>,
     audio: Option<Audio>,
+    /// The connection notices, sampled once a second.
+    quality: zalo_call::quality::Monitor,
+    sampled_at: Instant,
 }
 
 /// The video of a running video call.
@@ -295,6 +301,8 @@ pub struct CallDriver<A> {
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
+    /// Either side holds the call.
+    held: bool,
     current: Option<Current>,
     signals: Option<UnboundedSender<Sig>>,
     audio_errors_tx: UnboundedSender<String>,
@@ -459,6 +467,7 @@ impl<A: AudioIo> CallDriver<A> {
             socket: None,
             ticker: None,
             muted: false,
+            held: false,
             current: None,
             signals: None,
             audio_errors_tx,
@@ -801,6 +810,9 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.set_muted(muted);
             }
             CallInput::Camera(on) => self.set_camera(on),
+            CallInput::Hold(on) => {
+                self.engine.set_held(on);
+            }
         }
     }
 
@@ -1163,6 +1175,7 @@ impl<A: AudioIo> CallDriver<A> {
         self.socket = None;
         self.ticker = None;
         self.muted = params.muted;
+        self.held = false;
         let seq = random_u32() as u16;
         let ts = random_u32();
         self.video = None;
@@ -1211,6 +1224,8 @@ impl<A: AudioIo> CallDriver<A> {
             relay,
             min_delay,
             audio: None,
+            quality: zalo_call::quality::Monitor::default(),
+            sampled_at: now,
         });
     }
 
@@ -1252,10 +1267,21 @@ impl<A: AudioIo> CallDriver<A> {
             MediaCommand::Mute(muted) => {
                 self.muted = muted;
                 if let Some(a) = self.media.as_mut().and_then(|m| m.audio.as_mut()) {
-                    a.sender.set_muted(muted);
+                    a.sender.set_muted(muted || self.held);
+                }
+            }
+            MediaCommand::Hold(held) => {
+                self.held = held;
+                let muted = self.muted;
+                if let Some(m) = &mut self.media {
+                    m.relay.set_held(held, now);
+                    if let Some(a) = &mut m.audio {
+                        a.sender.set_muted(muted || held);
+                    }
                 }
             }
             MediaCommand::Stop => {
+                self.held = false;
                 self.ticker = None;
                 if self.video.take().is_some() {
                     log::info!("call video: stopped");
@@ -1300,7 +1326,35 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     /// One 20 ms step: microphone frames out, one frame to the speaker.
+    fn link_tick(&mut self, now: Instant) {
+        let held = self.held;
+        let Some(m) = &mut self.media else { return };
+        if now.saturating_duration_since(m.sampled_at) < Duration::from_secs(1) {
+            return;
+        }
+        m.sampled_at = now;
+        let mut sample = m.relay.link_sample(now);
+        // On hold nothing is expected.
+        if held {
+            sample.silence = None;
+        }
+        let Some(link) = m.quality.sample(now, sample) else {
+            return;
+        };
+        let link = match link {
+            Link::Good => CallLink::Good,
+            Link::PeerUnstable => CallLink::PeerUnstable,
+            Link::OwnUnstable => CallLink::OwnUnstable,
+            Link::Reconnecting => CallLink::Reconnecting,
+        };
+        if let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id) {
+            log::info!("call {call_id}: link {link:?}");
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Link { call_id, link }));
+        }
+    }
+
     fn audio_tick(&mut self, now: Instant) {
+        self.link_tick(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
         // At most a few frames per tick, so a stalled loop does not burst.
@@ -1326,11 +1380,13 @@ impl<A: AudioIo> CallDriver<A> {
         // Keep at most ~100 ms queued for the speaker; the device pulls at its own clock
         // (some ALSA setups use long periods, so a little slack avoids gaps).
         if a.speaker.len() < 5 * FRAME_SAMPLES {
-            let far = a.receiver.pull();
+            let mut far = a.receiver.pull();
+            if self.held {
+                far = [0; FRAME_SAMPLES];
+            }
             a.apm.render(&far);
             a.speaker.push(&far);
         }
-        let _ = now;
     }
 
     /// Declines the ringing call when Settings > Calls says not to take it without a
@@ -1346,6 +1402,7 @@ impl<A: AudioIo> CallDriver<A> {
         true
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per case
     fn call_event(&mut self, event: CallEvent) {
         match event {
             CallEvent::Incoming(inc) => {
@@ -1412,6 +1469,12 @@ impl<A: AudioIo> CallDriver<A> {
                         self.emit(ClientEvent::CallPeerCamera { call_id, on });
                     }
                     PeerMedia::Screen { .. } => {}
+                    PeerMedia::Hold { on } => {
+                        self.emit(ClientEvent::CallUpdate(CallUpdate::PeerHold {
+                            call_id,
+                            on,
+                        }));
+                    }
                 }
             }
             CallEvent::Ended {
@@ -1436,7 +1499,7 @@ impl<A: AudioIo> CallDriver<A> {
                 };
                 self.emit(ClientEvent::CallEnded {
                     call_id: Some(call_id),
-                    conv,
+                    conv: conv.clone(),
                     peer,
                     outgoing: caller,
                     video,
@@ -1444,6 +1507,12 @@ impl<A: AudioIo> CallDriver<A> {
                     duration_s,
                     ts: super::map::now(),
                 });
+                if reason == EndReason::MediaTimeout {
+                    self.emit(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+                        conv,
+                        video,
+                    }));
+                }
             }
             other => log::debug!("call: event not mapped: {other:?}"),
         }

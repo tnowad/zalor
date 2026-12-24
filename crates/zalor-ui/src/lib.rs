@@ -159,7 +159,7 @@ pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
-pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
+pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,

@@ -167,6 +167,43 @@ pub fn grid_layout(area: Rect, n: usize) -> Vec<Rect> {
         .collect()
 }
 
+/// One big tile (the second of the `n`, the speaker) above a strip of the others, us first.
+#[allow(clippy::cast_precision_loss)] // a handful of tiles
+pub fn speaker_layout(area: Rect, n: usize) -> Vec<Rect> {
+    if n < 3 {
+        return grid_layout(area, n);
+    }
+    let strip_h = (area.height() * 0.25).min(140.0);
+    let main = Rect::from_min_max(area.min, pos2(area.max.x, area.max.y - strip_h - GAP));
+    let strip = Rect::from_min_max(pos2(area.min.x, area.max.y - strip_h), area.max);
+    let small = grid_row(strip, n - 1);
+    let big = grid_layout(main, 1);
+    let mut out = Vec::with_capacity(n);
+    out.extend(small.first());
+    out.extend(big);
+    out.extend(small.iter().skip(1));
+    out
+}
+
+/// `n` 16:9 tiles in one row, centred in `area`.
+#[allow(clippy::cast_precision_loss)] // a handful of tiles
+fn grid_row(area: Rect, n: usize) -> Vec<Rect> {
+    let count = n.max(1) as f32;
+    let w = ((area.width() - GAP * (count - 1.0)) / count).min(area.height() * 16.0 / 9.0);
+    let total = w * count + GAP * (count - 1.0);
+    (0..n)
+        .map(|i| {
+            Rect::from_min_size(
+                pos2(
+                    area.center().x - total / 2.0 + i as f32 * (w + GAP),
+                    area.center().y - w * 9.0 / 32.0,
+                ),
+                vec2(w, w * 9.0 / 16.0),
+            )
+        })
+        .collect()
+}
+
 /// The monitors and windows the screen share picker offers.
 #[cfg(all(feature = "screenshot", not(target_arch = "wasm32")))]
 pub fn screen_sources() -> Vec<ScreenSource> {
@@ -211,6 +248,10 @@ pub struct VideoView {
     members: HashMap<u32, Tex>,
     minimized: bool,
     fullscreen: bool,
+    /// Group calls: one big speaker instead of the grid. 1-1 video: the two side by side.
+    alt_view: bool,
+    /// The member who spoke last (the speaker view's big tile).
+    focus: Option<u32>,
     /// The call the state belongs to (a new call opens un-minimized).
     call_id: Option<u32>,
     /// The screen share picker, open, with what it offers.
@@ -229,6 +270,8 @@ impl Default for VideoView {
             members: HashMap::new(),
             minimized: false,
             fullscreen: false,
+            alt_view: false,
+            focus: None,
             call_id: None,
             picker: None,
             shared: None,
@@ -280,6 +323,8 @@ impl VideoView {
         if id != self.call_id {
             self.call_id = id;
             self.minimized = false;
+            self.alt_view = false;
+            self.focus = None;
             self.picker = None;
         }
         let Some(call) = staged else {
@@ -302,6 +347,9 @@ impl VideoView {
             self.local.handle = None;
         }
         if let Some(g) = &call.group {
+            if let Some(m) = g.tiles().find(|m| m.speaking && m.uid != 0) {
+                self.focus = Some(m.uid);
+            }
             self.remote = Tex::default();
             self.members
                 .retain(|uid, _| g.tiles().any(|m| m.uid == *uid));
@@ -348,7 +396,20 @@ impl VideoView {
         if let Some(g) = &call.group {
             let area =
                 Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y)).shrink(MARGIN);
-            self.grid(ui, model, call, g, area, now);
+            action = self.grid(ui, model, call, g, area, now);
+        } else if self.alt_view && self.remote.handle.is_some() && self.local.handle.is_some() {
+            let area = Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y));
+            let half = (area.width() - GAP) / 2.0;
+            for (i, tex) in [&self.remote, &self.local].iter().enumerate() {
+                let Some(tex) = &tex.handle else { continue };
+                #[expect(clippy::cast_precision_loss, reason = "two halves")]
+                let left = area.min.x + i as f32 * (half + GAP);
+                let into = Rect::from_min_size(pos2(left, area.min.y), vec2(half, area.height()));
+                let size = tex.size_vec2();
+                let k = (into.width() / size.x.max(1.0)).min(into.height() / size.y.max(1.0));
+                egui::Image::from_texture(tex)
+                    .paint_at(ui, Rect::from_center_size(into.center(), size * k));
+            }
         } else {
             let l = layout(stage, self.remote.size(), self.local.size());
             match (&self.remote.handle, l.remote) {
@@ -372,16 +433,60 @@ impl VideoView {
         if call.sharing {
             action = action.or(self.sharing_line(ui, stage));
         }
+        action = action.or(self.view_buttons(ui, stage, call));
         action = action.or(self.controls(ui, controls, call));
         action.or(self.picker(ui.ctx()))
     }
 
     /// The group call grid: us and every member still there, with their picture or avatar,
     /// name, microphone state and a ring while they speak.
-    #[allow(clippy::single_match_else)] // picture or avatar
-    fn grid(&self, ui: &Ui, model: &State, call: &Call, g: &GroupCall, area: Rect, now: Timestamp) {
-        let members: Vec<&CallMember> = g.tiles().collect();
-        let rects = grid_layout(area, members.len() + 1);
+    #[allow(clippy::single_match_else, clippy::too_many_lines)] // picture or avatar
+    fn grid(
+        &self,
+        ui: &mut Ui,
+        model: &State,
+        call: &Call,
+        g: &GroupCall,
+        area: Rect,
+        now: Timestamp,
+    ) -> Option<CallAction> {
+        let mut action = None;
+        let mut members: Vec<&CallMember> = g.tiles().collect();
+        let rects = if self.alt_view && !members.is_empty() {
+            // The speaker goes first after us, and takes the big tile.
+            if let Some(i) = members.iter().position(|m| Some(m.uid) == self.focus) {
+                members.swap(0, i);
+            }
+            speaker_layout(area, members.len() + 1)
+        } else {
+            grid_layout(area, members.len() + 1)
+        };
+        // Right-click a member to mute them here only.
+        for (m, rect) in members.iter().zip(rects.iter().skip(1)) {
+            if m.uid == 0 {
+                continue;
+            }
+            let silenced = g.silenced.contains(&m.uid);
+            ui.interact(
+                *rect,
+                ui.scope_id().with(("member", m.uid)),
+                egui::Sense::click(),
+            )
+            .context_menu(|ui| {
+                let label = if silenced {
+                    t("group_call.unsilence")
+                } else {
+                    t("group_call.silence")
+                };
+                if ui.button(label).clicked() {
+                    action = Some(CallAction::Silence {
+                        uid: m.uid,
+                        on: !silenced,
+                    });
+                    ui.close();
+                }
+            });
+        }
         let painter = ui.painter();
         let me = model.account();
         for (i, rect) in rects.iter().enumerate() {
@@ -439,6 +544,9 @@ impl VideoView {
             if muted {
                 label = format!("{} {label}", icons::MICROPHONE_SLASH);
             }
+            if i > 0 && g.silenced.contains(&members[i - 1].uid) {
+                label = format!("{} {label}", icons::SPEAKER_X);
+            }
             match state {
                 CallMemberState::Calling => {
                     label = tf("group_call.member_calling", &[("name", &label)]);
@@ -472,6 +580,40 @@ impl VideoView {
             egui::FontId::proportional(13.0),
             Color32::from_gray(200),
         );
+        action
+    }
+
+    /// The view switch and the snapshot button, at the top right of a connected call.
+    fn view_buttons(&mut self, ui: &mut Ui, stage: Rect, call: &Call) -> Option<CallAction> {
+        if call.phase != CallPhase::Connected || stage.width() < 560.0 {
+            return None;
+        }
+        let group = call.group.is_some();
+        let pictures = self.remote.handle.is_some();
+        if !group && !pictures {
+            return None;
+        }
+        let rect = Rect::from_min_max(
+            pos2(stage.max.x - 300.0, stage.min.y + MARGIN),
+            pos2(stage.max.x - MARGIN, stage.min.y + MARGIN + 28.0),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let grey = Color32::from_white_alpha(40);
+        let button = |label: &str| filled(label, grey).min_size(vec2(96.0, 26.0));
+        let label = match (group, self.alt_view) {
+            (true, false) => t("call.view_speaker"),
+            (true, true) => t("call.view_grid"),
+            (false, false) => t("call.view_split"),
+            (false, true) => t("call.view_full"),
+        };
+        if child.add(button(label)).clicked() {
+            self.alt_view = !self.alt_view;
+        }
+        (!group && child.add(button(t("call.snapshot"))).clicked()).then_some(CallAction::Snapshot)
     }
 
     /// "You are sharing …" at the top of the stage, with a stop button.
@@ -508,10 +650,11 @@ impl VideoView {
         action
     }
 
+    #[allow(clippy::too_many_lines)] // one row of buttons
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let mut action = None;
         let inner = rect.shrink2(vec2(MARGIN, 12.0));
-        // A narrow window keeps four smaller buttons (no full screen, no sharing).
+        // A narrow window keeps four smaller buttons (no full screen, no sharing, no hold).
         let narrow = inner.width() < 560.0;
         let (min_width, gap) = if narrow { (72.0, 8.0) } else { (96.0, 12.0) };
         let mut child = ui.new_child(
@@ -525,11 +668,13 @@ impl VideoView {
         let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
         let share = call.video && call.phase == CallPhase::Connected && !narrow;
         let add = call.group.is_some() && call.phase == CallPhase::Connected && !narrow;
+        let hold = call.group.is_none() && call.phase == CallPhase::Connected && !narrow;
         let count = 3.0
             + f32::from(u8::from(add))
             + f32::from(u8::from(call.video))
             + f32::from(u8::from(!narrow))
-            + f32::from(u8::from(share));
+            + f32::from(u8::from(share))
+            + f32::from(u8::from(hold));
         let total = count * (min_width + 8.0) + (count - 1.0) * gap;
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
         if call.video {
@@ -557,6 +702,16 @@ impl VideoView {
             .clicked()
         {
             action = Some(CallAction::Mute(!call.muted));
+        }
+        if hold {
+            let label = if call.held {
+                t("call.resume")
+            } else {
+                t("call.hold")
+            };
+            if ui.add(button(label, grey)).clicked() {
+                action = Some(CallAction::Hold(!call.held));
+            }
         }
         if share {
             if call.sharing {
