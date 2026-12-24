@@ -2,7 +2,8 @@
 //! their own: whether a video can go as a video message, and whether the location and device
 //! details can be removed ([`zalor_video::scrub`]; the client removes them). Where they cannot,
 //! the user is asked before anything is sent. What is attached with "Attach a file" goes byte for
-//! byte.
+//! byte. A folder goes zipped: one with pictures or videos in it is asked about too, and by
+//! default they are cleaned as they are zipped.
 
 use std::path::Path;
 
@@ -81,7 +82,7 @@ pub(super) use native::{Asking, Probe};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc::{self, Receiver, TryRecvError};
     use std::time::Duration;
 
@@ -92,6 +93,7 @@ mod native {
     use crate::attach::AttachUi;
     use crate::attach::pick::{self, MAX_PER_SEND};
     use crate::attach::video_edit::VideoEdit;
+    use crate::components::checkbox::Checkbox;
     use crate::components::dialog::{Choice, Footer};
     use crate::i18n::{t, tf};
     use crate::model::ModelCore;
@@ -113,18 +115,37 @@ mod native {
         ask: Vec<PathBuf>,
         /// Names to tell the user about: sent with their details, as they were asked for.
         unchanged: Vec<String>,
+        /// Folders with no picture or video in them.
+        folders: Vec<PathBuf>,
+        /// Folders that have some: asked about first.
+        ask_folders: Vec<(PathBuf, Folder)>,
     }
 
     /// Files that may say where they were taken, until the user says whether they go.
     pub(crate) struct Asking {
         conv: ConvId,
         files: Vec<PathBuf>,
+        /// Set when what is asked about is one folder.
+        folder: Option<Folder>,
+    }
+
+    /// What is asked about a folder with pictures or videos.
+    #[derive(Debug)]
+    pub(crate) struct Folder {
+        /// Whether their location and device details are to be removed.
+        pub(crate) remove: bool,
+        /// One of them that cannot be cleaned, if there is one.
+        pub(crate) cannot: Option<String>,
     }
 
     #[cfg(test)]
     impl Asking {
         pub(crate) fn files(&self) -> &[PathBuf] {
             &self.files
+        }
+
+        pub(crate) fn folder(&mut self) -> Option<&mut Folder> {
+            self.folder.as_mut()
         }
     }
 
@@ -133,9 +154,69 @@ mod native {
         rx: Receiver<Found>,
     }
 
+    /// The most entries of a folder looked at: more than the client zips.
+    const MAX_ENTRIES: usize = 0x1_0000;
+
+    /// What to ask about the folder at `root`: `None` when it holds no picture or video.
+    /// Symbolic links are not followed, as they are not zipped.
+    fn look_into_folder(root: &Path) -> Option<Folder> {
+        let mut ask = Folder {
+            remove: true,
+            cannot: None,
+        };
+        let mut media = false;
+        let mut dirs = vec![root.to_path_buf()];
+        let mut seen = 0;
+        while let Some(dir) = dirs.pop() {
+            // What cannot be read here cannot be zipped either: the client says so.
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                seen += 1;
+                if seen > MAX_ENTRIES {
+                    return Some(ask);
+                }
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => dirs.push(path),
+                    Ok(kind) if kind.is_file() => {
+                        if super::extension_in(&path, super::CANNOT) {
+                            media = true;
+                            ask.cannot
+                                .get_or_insert_with(|| MediaSource::Path(path).name());
+                        } else if super::extension_in(
+                            &path,
+                            zalor_video::scrub::CLEANABLE_EXTENSIONS,
+                        ) {
+                            media = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        media.then_some(ask)
+    }
+
+    /// One file message per folder; the client zips it. The size is unknown until then.
+    fn folder_items(folders: Vec<PathBuf>) -> Vec<(MediaSource, u64)> {
+        folders
+            .into_iter()
+            .map(|p| (MediaSource::Path(p), 0))
+            .collect()
+    }
+
     fn look_into(paths: Vec<PathBuf>, picked: Picked) -> Found {
         let mut found = Found::default();
         for path in paths {
+            if path.is_dir() {
+                match look_into_folder(&path) {
+                    Some(ask) => found.ask_folders.push((path, ask)),
+                    None => found.folders.push(path),
+                }
+                continue;
+            }
             let name = MediaSource::Path(path.clone()).name();
             let video = pick::video_from_path(&path);
             let clean =
@@ -189,9 +270,10 @@ mod native {
             !self.probing.is_empty() || !self.asking.is_empty()
         }
 
-        /// Asks about the first files whose details cannot be removed.
+        /// Asks about the first files whose details cannot be removed, or the first folder
+        /// with pictures or videos.
         fn ask(&mut self, ctx: &Context, core: &mut ModelCore) {
-            let Some(asking) = self.asking.first() else {
+            let Some(asking) = self.asking.first_mut() else {
                 return;
             };
             let mut names = MediaSource::Path(asking.files[0].clone()).name();
@@ -203,13 +285,19 @@ mod native {
                 .state()
                 .conversation(&asking.conv)
                 .map_or_else(String::new, |c| c.name.clone());
+            let (title, body) = if asking.folder.is_some() {
+                ("attach.folder_title", "attach.folder_body")
+            } else {
+                ("attach.ask_title", "attach.ask_body")
+            };
+            let folder = &mut asking.folder;
             let screen = ctx.content_rect().size();
             let width = modal::fit_width(420.0, screen.x);
             let mut choice = None;
             let ((), closed) = modal::show_pinned(
                 ctx,
                 "zalor-send-with-details",
-                t("attach.ask_title"),
+                t(title),
                 width,
                 true,
                 |ui, _| {
@@ -218,7 +306,22 @@ mod native {
                         .show(ui, |ui| {
                             ui.set_width((width - 32.0).max(64.0));
                             ui.add_space(space::M);
-                            ui.label(tf("attach.ask_body", &[("name", &names), ("chat", &chat)]));
+                            ui.label(tf(body, &[("name", &names), ("chat", &chat)]));
+                            if let Some(folder) = folder {
+                                ui.add_space(space::S);
+                                let id = egui::Id::unique("zalor-folder-remove");
+                                let label = t("attach.folder_remove");
+                                if Checkbox::new(id, folder.remove, label)
+                                    .show_row(ui, None)
+                                    .clicked()
+                                {
+                                    folder.remove = !folder.remove;
+                                }
+                                if let Some(name) = folder.cannot.as_ref().filter(|_| folder.remove)
+                                {
+                                    ui.label(tf("attach.folder_cannot", &[("name", name)]));
+                                }
+                            }
                             ui.add_space(space::M);
                         });
                 },
@@ -226,20 +329,39 @@ mod native {
             );
             match choice {
                 Some(Choice::Confirm) => {
-                    let asking = self.asking.remove(0);
-                    for batch in asking.files.chunks(MAX_PER_SEND) {
-                        let items = batch.iter().cloned().map(pick::file_from_path).collect();
-                        let cmd = core
-                            .state_mut()
-                            .send_files(&asking.conv, items, time_fmt::now());
-                        core.dispatch_all(cmd);
-                    }
+                    self.send_asked(core);
                     ctx.request_repaint();
                 }
                 Some(Choice::Cancel) => drop(self.asking.remove(0)),
                 None if closed => drop(self.asking.remove(0)),
                 None => {}
             }
+        }
+
+        /// Sends what the first question is about, as it was answered.
+        pub(in crate::attach) fn send_asked(&mut self, core: &mut ModelCore) {
+            if self.asking.is_empty() {
+                return;
+            }
+            let asking = self.asking.remove(0);
+            let now = time_fmt::now();
+            let Some(folder) = &asking.folder else {
+                for batch in asking.files.chunks(MAX_PER_SEND) {
+                    let items = batch.iter().cloned().map(pick::file_from_path).collect();
+                    let cmd = core.state_mut().send_files(&asking.conv, items, now);
+                    core.dispatch_all(cmd);
+                }
+                return;
+            };
+            let items = folder_items(asking.files);
+            let state = core.state_mut();
+            // The videos' command is the one the client cleans for.
+            let cmd = if folder.remove {
+                state.send_video_files(&asking.conv, items, now)
+            } else {
+                state.send_files(&asking.conv, items, now)
+            };
+            core.dispatch_all(cmd);
         }
 
         /// Sends what has been looked into, in the order it was picked, and asks what has to
@@ -263,6 +385,11 @@ mod native {
 
         fn send_found(&mut self, core: &mut ModelCore, conv: &ConvId, found: Found) {
             let now = time_fmt::now();
+            if !found.folders.is_empty() {
+                let items = folder_items(found.folders);
+                let cmd = core.state_mut().send_files(conv, items, now);
+                core.dispatch_all(cmd);
+            }
             if !found.videos.is_empty() {
                 let cmd = core.state_mut().send_videos(conv, found.videos, now);
                 core.dispatch_all(cmd);
@@ -288,8 +415,15 @@ mod native {
                 self.asking.push(Asking {
                     conv: conv.clone(),
                     files: found.ask,
+                    folder: None,
                 });
             }
+            self.asking
+                .extend(found.ask_folders.into_iter().map(|(path, ask)| Asking {
+                    conv: conv.clone(),
+                    files: vec![path],
+                    folder: Some(ask),
+                }));
             if let Some(name) = found.unchanged.first() {
                 self.notice = Some(tf("attach.video_unchanged", &[("name", name)]));
             }
@@ -299,6 +433,7 @@ mod native {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -323,9 +458,35 @@ mod tests {
         TempClip::new(&clip)
     }
 
-    /// Picks `files` and returns what was sent: the paths of the videos' command, and of the
-    /// files'.
-    fn send(files: &[&TempClip], picked: Picked) -> (AttachUi, [Vec<std::path::PathBuf>; 2]) {
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        ctx
+    }
+
+    /// The paths of the videos' command, and of the files', among what was sent.
+    fn commands(rx: &mpsc::Receiver<Command>) -> [Vec<PathBuf>; 2] {
+        let mut sent = [Vec::new(), Vec::new()];
+        for command in rx.try_iter() {
+            let (into, items) = match command {
+                Command::Attach(AttachCommand::SendVideos { items, .. }) => (0, items),
+                Command::Attach(AttachCommand::SendFiles { items, .. }) => (1, items),
+                _ => continue,
+            };
+            sent[into].extend(items.into_iter().filter_map(|i| match i.source {
+                zalor_model::MediaSource::Path(p) => Some(p),
+                zalor_model::MediaSource::Bytes { .. } => None,
+            }));
+        }
+        sent
+    }
+
+    /// Picks `paths` and waits for them to be looked into.
+    fn picked(
+        paths: Vec<PathBuf>,
+        how: Picked,
+    ) -> (AttachUi, SharedModel, mpsc::Receiver<Command>) {
         let (tx, rx) = mpsc::channel();
         let model = SharedModel::new(
             Box::new(tx),
@@ -350,11 +511,8 @@ mod tests {
             "Lan",
         )]));
         let mut ui = AttachUi::default();
-        let paths = files.iter().map(|f| f.path().to_path_buf()).collect();
-        ui.send_videos_at(&mut core, &conv, paths, picked);
-        let ctx = egui::Context::default();
-        crate::fonts::install(&ctx);
-        crate::theme::apply(&ctx);
+        ui.send_videos_at(&mut core, &conv, paths, how);
+        let ctx = context();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !ui.probing.is_empty() && Instant::now() < deadline {
             let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
@@ -363,19 +521,18 @@ mod tests {
             out.textures_delta.clear();
             std::thread::sleep(Duration::from_millis(2));
         }
-        let mut sent = [Vec::new(), Vec::new()];
-        for command in rx.try_iter() {
-            let (into, items) = match command {
-                Command::Attach(AttachCommand::SendVideos { items, .. }) => (0, items),
-                Command::Attach(AttachCommand::SendFiles { items, .. }) => (1, items),
-                _ => continue,
-            };
-            sent[into].extend(items.into_iter().filter_map(|i| match i.source {
-                zalor_model::MediaSource::Path(p) => Some(p),
-                zalor_model::MediaSource::Bytes { .. } => None,
-            }));
-        }
-        (ui, sent)
+        drop(core);
+        (ui, model, rx)
+    }
+
+    /// Picks `paths` and returns what was sent.
+    fn send_paths(paths: Vec<PathBuf>, how: Picked) -> (AttachUi, [Vec<PathBuf>; 2]) {
+        let (ui, _, rx) = picked(paths, how);
+        (ui, commands(&rx))
+    }
+
+    fn send(files: &[&TempClip], how: Picked) -> (AttachUi, [Vec<PathBuf>; 2]) {
+        send_paths(files.iter().map(|f| f.path().to_path_buf()).collect(), how)
     }
 
     #[test]
@@ -399,6 +556,48 @@ mod tests {
         let (ui, sent) = send(&[&good, &bad], Picked::Edit);
         assert!(sent.iter().all(Vec::is_empty));
         assert!(ui.video_edit.is_some() && ui.holding_files());
+    }
+
+    #[test]
+    fn a_folder_with_pictures_is_asked_about_and_one_without_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = |name: &str, files: &[&str]| {
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(root.join("sub")).unwrap();
+            for file in files {
+                std::fs::write(root.join("sub").join(file), "x").unwrap();
+            }
+            root
+        };
+        let papers = folder("papers", &["a.pdf"]);
+        let trip = folder("trip", &["a.jpg", "b.mkv"]);
+        let (ui, sent) = send_paths(vec![papers.clone(), trip.clone()], Picked::Media);
+        assert_eq!(sent, [vec![], vec![papers]]);
+        assert_eq!(ui.asking[0].files(), [trip]);
+        let ask = ui.asking.into_iter().next().unwrap().folder().map(|f| {
+            assert!(f.remove, "on unless unticked");
+            f.cannot.clone()
+        });
+        assert_eq!(ask, Some(Some("b.mkv".to_owned())));
+    }
+
+    /// The answer decides which command goes: the videos' one is cleaned by the client.
+    #[test]
+    fn the_answer_about_a_folder_decides_whether_it_is_cleaned() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("trip");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.jpg"), "x").unwrap();
+        for (remove, into) in [(true, 0), (false, 1)] {
+            let (mut ui, model, rx) = picked(vec![root.clone()], Picked::Media);
+            let mut core = model.lock();
+            ui.asking[0].folder().unwrap().remove = remove;
+            ui.send_asked(&mut core);
+            assert!(!ui.holding_files());
+            let sent = commands(&rx);
+            assert_eq!(sent[into], vec![root.clone()], "{remove}");
+            assert!(sent[1 - into].is_empty(), "{remove}");
+        }
     }
 
     #[test]

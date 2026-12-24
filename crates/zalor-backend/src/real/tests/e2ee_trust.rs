@@ -866,6 +866,12 @@ fn a_video_is_uploaded_without_its_place_and_an_attached_file_as_it_is() {
             .flat_map(|p| p.data.to_vec())
             .collect();
         assert!(posted.windows(4).any(|w| w == b"moov"), "{path}");
+        let mut expected = std::fs::read(file.path()).unwrap();
+        if video {
+            // As it is read gives what cleaning it whole gives.
+            zalor_video::scrub::scrub(&mut expected).unwrap();
+        }
+        assert!(posted == expected, "{path}");
         assert_eq!(
             posted.windows(PLACE.len()).any(|w| w == PLACE),
             !video,

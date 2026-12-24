@@ -7,12 +7,18 @@
 //! What is inside the encoded pictures and sound themselves is not looked at.
 //!
 //! The pictures that go out as they are (HEIF, AVIF, JPEG XL, GIF) are cleaned in `scrub/picture.rs`;
-//! which a file is, its first bytes say.
+//! which a file is, its first bytes say. A large file need not be held in memory: [`plan_file`]
+//! works out from its headers what changes, and [`Plan::apply_at`] or [`CleanRead`] makes the
+//! changes to the bytes as they are read.
+//!
+//! JPEG, PNG, WebP and GIF are rewritten without their metadata (`scrub/stills.rs`,
+//! `scrub/picture.rs`), so only [`scrub`], with the whole file, cleans those.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 /// The largest header (`moov`, `moof`) read into memory.
 const MAX_HEADER: u64 = 64 * 1024 * 1024;
@@ -22,6 +28,13 @@ const MAX_ENTRIES: usize = 2_000_000;
 const MAX_BOXES: usize = 200_000;
 
 mod picture;
+mod stills;
+
+/// The extensions of the pictures and videos [`scrub`] can clean.
+pub const CLEANABLE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "hif", "avif", "jxl", "mp4", "mov", "m4v",
+    "3gp", "3g2", "3gpp",
+];
 
 /// The file's details cannot be removed for certain, so it must not go out as if they had been.
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
@@ -41,10 +54,112 @@ enum Edit {
     },
 }
 
+impl Edit {
+    fn range(&self) -> Range<u64> {
+        match self {
+            Self::Free(pos) => *pos..pos.saturating_add(4),
+            Self::Zero(range) | Self::Put { range, .. } => range.clone(),
+        }
+    }
+}
+
+/// Ranges sorted for asking which of them meet another.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Spans {
+    /// Start, end and the number the range was given in.
+    by_start: Vec<(u64, u64, usize)>,
+    /// The furthest end up to each of those.
+    reach: Vec<u64>,
+}
+
+impl Spans {
+    fn new(ranges: impl Iterator<Item = Range<u64>>) -> Self {
+        let mut by_start: Vec<_> = ranges
+            .enumerate()
+            .map(|(i, r)| (r.start, r.end, i))
+            .collect();
+        by_start.sort_unstable();
+        let mut furthest = 0;
+        let reach = by_start
+            .iter()
+            .map(|r| {
+                furthest = furthest.max(r.1);
+                furthest
+            })
+            .collect();
+        Self { by_start, reach }
+    }
+
+    /// The numbers of the ranges that start before `range` ends and end after it starts.
+    fn meeting(&self, range: Range<u64>) -> impl Iterator<Item = usize> + '_ {
+        let before = self.by_start.partition_point(|r| r.0 < range.end);
+        (0..before)
+            .rev()
+            .take_while(move |&i| self.reach[i] > range.start)
+            .filter(move |&i| self.by_start[i].1 > range.start)
+            .map(|i| self.by_start[i].2)
+    }
+}
+
 /// The changes that clean one file.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     edits: Vec<Edit>,
+    /// Where the edits are, once all are known.
+    spans: Spans,
+}
+
+/// A file read with a [`Plan`]'s changes made to it, up to the length it had then. Reading
+/// fails if the file has become shorter.
+pub struct CleanRead<R> {
+    inner: R,
+    plan: Arc<Plan>,
+    at: u64,
+    len: u64,
+}
+
+impl<R: Read> CleanRead<R> {
+    /// `inner` must be at the file's first byte.
+    pub fn new(inner: R, plan: Arc<Plan>, len: u64) -> Self {
+        Self {
+            inner,
+            plan,
+            at: 0,
+            len,
+        }
+    }
+}
+
+impl<R: Read> Read for CleanRead<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = usize::try_from(self.len - self.at).unwrap_or(usize::MAX);
+        let room = buf.len().min(left);
+        let n = self.inner.read(&mut buf[..room])?;
+        if n == 0 && room > 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        self.plan.apply_at(self.at, &mut buf[..n]);
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+/// The changes that clean the file of `len` bytes behind `r`, found from its headers alone.
+/// `None` for a picture that only [`scrub`] can clean, being rewritten.
+pub fn plan_file<R: Read + Seek>(r: &mut R, len: u64) -> Result<Option<Plan>, Unclean> {
+    let read = |_| Unclean("it cannot be read");
+    r.seek(SeekFrom::Start(0)).map_err(read)?;
+    let mut head = Vec::new();
+    r.by_ref().take(64).read_to_end(&mut head).map_err(read)?;
+    if rewritten(&head) {
+        return Ok(None);
+    }
+    plan(r, len, &head).map(Some)
+}
+
+/// Whether a file starting with `head` is cleaned by writing it anew.
+fn rewritten(head: &[u8]) -> bool {
+    head.starts_with(b"GIF8") || stills::is_still(head)
 }
 
 /// Whether [`scrub`] can clean the file at `path`. Reads only its headers.
@@ -60,7 +175,7 @@ pub fn can_clean(path: &Path) -> bool {
     if (&mut r).take(64).read_to_end(&mut head).is_err() {
         return false;
     }
-    head.starts_with(b"GIF8") || plan(&mut r, len, &head).is_ok()
+    rewritten(&head) || plan(&mut r, len, &head).is_ok()
 }
 
 /// Cleans the whole file held in `data`.
@@ -69,16 +184,20 @@ pub fn scrub(data: &mut Vec<u8>) -> Result<(), Unclean> {
         *data = picture::gif(data);
         return Ok(());
     }
+    if stills::is_still(data) {
+        *data = stills::clean(data)?;
+        return Ok(());
+    }
     let len = data.len() as u64;
     let head = data[..data.len().min(64)].to_vec();
     let plan = plan(&mut std::io::Cursor::new(&data[..]), len, &head)?;
-    plan.apply(data);
+    plan.apply_at(0, data);
     Ok(())
 }
 
 /// The changes for the file of `len` bytes behind `r`, which starts with `head`.
 fn plan<R: Read + Seek>(r: &mut R, len: u64, head: &[u8]) -> Result<Plan, Unclean> {
-    if head.starts_with(&picture::JXL_BARE) {
+    let mut plan = if head.starts_with(&picture::JXL_BARE) {
         Ok(Plan::default())
     } else if head.get(4..8) == Some(b"JXL ") {
         picture::jxl(r, len)
@@ -86,32 +205,38 @@ fn plan<R: Read + Seek>(r: &mut R, len: u64, head: &[u8]) -> Result<Plan, Unclea
         picture::heif(r, len)
     } else {
         video(r, len)
-    }
+    }?;
+    plan.spans = Spans::new(plan.edits.iter().map(Edit::range));
+    Ok(plan)
 }
 
 impl Plan {
-    fn apply(&self, data: &mut [u8]) {
-        let len = data.len();
-        let at = |v: u64| usize::try_from(v).map_or(len, |v| v.min(len));
-        for edit in &self.edits {
+    /// Makes the changes that fall in `data`, the file's bytes from `offset` on.
+    pub fn apply_at(&self, offset: u64, data: &mut [u8]) {
+        let end = offset.saturating_add(data.len() as u64);
+        let mut here: Vec<usize> = self.spans.meeting(offset..end).collect();
+        // In the order they were made: a later one has the last word.
+        here.sort_unstable();
+        for i in here {
+            let edit = &self.edits[i];
+            let range = edit.range();
+            let at = |v: u64| usize::try_from(v.clamp(offset, end) - offset).unwrap_or_default();
+            let (from, to) = (at(range.start), at(range.end));
+            if from >= to {
+                continue;
+            }
+            // How far into the edit's own range `data[from]` is.
+            let skip = usize::try_from(offset + from as u64 - range.start).unwrap_or_default();
+            let part = &mut data[from..to];
             match edit {
-                Edit::Free(pos) => {
-                    if let Some(kind) = data.get_mut(at(*pos)..at(pos.saturating_add(4))) {
-                        kind.copy_from_slice(&b"free"[..kind.len()]);
-                    }
-                }
-                Edit::Zero(range) => {
-                    let (from, to) = (at(range.start), at(range.end));
-                    if from < to {
-                        data[from..to].fill(0);
-                    }
-                }
-                Edit::Put { range, stub, fill } => {
-                    let (from, to) = (at(range.start), at(range.end));
-                    if from < to {
-                        data[from..to].fill(*fill);
-                        if let Some(head) = data[from..to].get_mut(..stub.len()) {
-                            head.copy_from_slice(stub);
+                Edit::Free(_) => part.copy_from_slice(&b"free"[skip..skip + part.len()]),
+                Edit::Zero(_) => part.fill(0),
+                Edit::Put { stub, fill, .. } => {
+                    part.fill(*fill);
+                    // A stub that does not fit the whole range is left out.
+                    if stub.len() as u64 <= range.end - range.start {
+                        for (byte, stub) in part.iter_mut().zip(stub.iter().skip(skip)) {
+                            *byte = *stub;
                         }
                     }
                 }
@@ -346,12 +471,9 @@ fn movie<R: Read + Seek>(
             chunks(&header, stbl, into)?;
         }
         wipe.push(rest);
+        let keep = Spans::new(keep.into_iter());
         for range in &wipe {
-            if range.start < range.end
-                && keep
-                    .iter()
-                    .any(|k| k.start < range.end && range.start < k.end)
-            {
+            if range.start < range.end && keep.meeting(range.clone()).next().is_some() {
                 return Err(Unclean("its data is shared between tracks"));
             }
         }

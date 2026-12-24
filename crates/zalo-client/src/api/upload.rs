@@ -36,7 +36,7 @@ use crate::hosts::DomainType;
 use crate::http::{ApiClient, ApiRequest, ClientInfo, Method, Multipart, Part, Transport};
 
 mod data;
-pub use data::UploadData;
+pub use data::{Patch, UploadData};
 
 /// `getDefaultChunkSize()`: bytes per upload chunk when the server sets no
 /// `sharefile.chunk_size_file` (PC).
