@@ -4,7 +4,7 @@
 
 use std::io::{Read, Seek};
 
-use super::{Atom, Edit, Header, Plan, Unclean, be32, load, movie, top_level};
+use super::{Atom, Edit, Header, Plan, Spans, Unclean, be32, load, movie, top_level};
 
 /// Exif that says nothing: the TIFF header starts at once and lists no entry. Readers refuse a
 /// picture whose Exif item is only zeros.
@@ -102,11 +102,9 @@ pub(super) fn heif<R: Read + Seek>(r: &mut R, len: u64) -> Result<Plan, Unclean>
             None => keep.push(range),
         }
     }
+    let keep = Spans::new(keep.into_iter());
     let shared = |range: &std::ops::Range<u64>| {
-        range.start < range.end
-            && keep
-                .iter()
-                .any(|k| k.start < range.end && range.start < k.end)
+        range.start < range.end && keep.meeting(range.clone()).next().is_some()
     };
     if wipe.iter().any(|w| shared(&w.1)) || shared(&rest) {
         return Err(Unclean("its details share data with the picture"));

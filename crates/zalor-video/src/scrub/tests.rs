@@ -1,3 +1,6 @@
+use std::io::{Cursor, Read};
+use std::sync::Arc;
+
 use super::*;
 use crate::clip::Clip;
 use crate::testing::{TempClip, sample_clip};
@@ -272,4 +275,119 @@ fn a_gif_loses_its_comments_and_xmp_but_keeps_its_frames_and_loop() {
     for at in 0..clean.len() {
         let _ = scrub(&mut clean[..at].to_vec());
     }
+}
+
+/// Reading a file in pieces of any size gives what cleaning it whole gives.
+#[test]
+fn cleaning_a_file_as_it_is_read_gives_the_same_bytes() {
+    for file in [tagged(), heic(), sample_clip(10, 10, 5, true)] {
+        let mut whole = file.clone();
+        scrub(&mut whole).unwrap();
+        let len = file.len() as u64;
+        let plan = Arc::new(plan_file(&mut Cursor::new(&file), len).unwrap().unwrap());
+        for piece in [1, 3, 7, 4096, file.len()] {
+            let mut read = CleanRead::new(Cursor::new(&file), plan.clone(), len);
+            let mut out = Vec::new();
+            let mut buf = vec![0; piece];
+            loop {
+                match read.read(&mut buf).unwrap() {
+                    0 => break,
+                    n => out.extend_from_slice(&buf[..n]),
+                }
+            }
+            assert!(out == whole, "pieces of {piece}");
+        }
+    }
+    let short = tagged();
+    let len = short.len() as u64;
+    let plan = Arc::new(plan_file(&mut Cursor::new(&short), len).unwrap().unwrap());
+    let mut read = CleanRead::new(Cursor::new(&short[..100]), plan, len);
+    assert!(read.read_to_end(&mut Vec::new()).is_err(), "a shorter file");
+}
+
+fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xff, marker];
+    out.extend(u16::try_from(body.len() + 2).unwrap().to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+#[test]
+fn a_jpeg_keeps_its_picture_and_turn_and_loses_the_rest() {
+    let exif = [
+        &b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0"[..],
+        b"GPS-SECRET",
+    ]
+    .concat();
+    let scan = [segment(0xda, &[1, 2]), vec![7, 0xff, 0, 8, 0xff, 0xd0, 9]].concat();
+    let file = [
+        vec![0xff, 0xd8],
+        segment(0xe1, &exif),
+        segment(0xe1, b"http://ns.adobe.com/xap/1.0/\0SECRET"),
+        segment(0xe2, b"MPF\0SECRET"),
+        segment(0xfe, b"SECRET"),
+        segment(0xdb, b"tables"),
+        scan.clone(),
+        vec![0xff, 0xd9],
+        b"a second picture, SECRET".to_vec(),
+    ]
+    .concat();
+    let mut out = file;
+    scrub(&mut out).unwrap();
+    assert!(find(&out, b"SECRET").is_none());
+    assert!(find(&out, &scan).is_some() && out.ends_with(&[0xff, 0xd9]));
+    let at = find(&out, b"Exif\0\0").unwrap();
+    assert_eq!(out[at + 25], 6, "the orientation stays");
+    assert!(scrub(&mut vec![0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff]).is_err());
+}
+
+#[test]
+fn a_png_and_a_webp_lose_their_text_and_exif() {
+    let chunk = |kind: &[u8], body: &[u8]| {
+        let mut out = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"crc!");
+        out
+    };
+    let kept = [chunk(b"IHDR", b"head"), chunk(b"IDAT", b"pixels")].concat();
+    let end = chunk(b"IEND", b"");
+    let mut png = [
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+        kept.clone(),
+        chunk(b"eXIf", b"SECRET"),
+        chunk(b"iTXt", b"SECRET"),
+        end.clone(),
+        b"SECRET".to_vec(),
+    ]
+    .concat();
+    scrub(&mut png).unwrap();
+    assert_eq!(png, [b"\x89PNG\r\n\x1a\n".to_vec(), kept, end].concat());
+
+    let part = |kind: &[u8], body: &[u8]| {
+        let mut out = kind.to_vec();
+        out.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(body);
+        out.resize(out.len() + (body.len() & 1), 0);
+        out
+    };
+    let riff = |parts: &[Vec<u8>]| {
+        let body = [b"WEBP".to_vec(), parts.concat()].concat();
+        let mut out = b"RIFF".to_vec();
+        out.extend(u32::try_from(body.len()).unwrap().to_le_bytes());
+        out.extend(body);
+        out
+    };
+    let pixels = part(b"VP8 ", b"pixels!");
+    let mut webp = riff(&[
+        part(b"VP8X", &[0x0c, 0, 0, 0, 1, 0, 0, 1, 0, 0]),
+        pixels.clone(),
+        part(b"EXIF", b"SECRET"),
+        part(b"XMP ", b"SECRET"),
+    ]);
+    scrub(&mut webp).unwrap();
+    assert_eq!(
+        webp,
+        riff(&[part(b"VP8X", &[0, 0, 0, 0, 1, 0, 0, 1, 0, 0]), pixels])
+    );
 }

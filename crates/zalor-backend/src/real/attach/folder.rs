@@ -3,7 +3,7 @@
 //! Symbolic links are left out.
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use flate2::write::DeflateEncoder;
@@ -29,14 +29,21 @@ zalo_redact::redacted_debug!(
     struct Folder {}
 );
 
-/// Zips the folder at `root`. Blocking.
-pub(super) fn zip(root: &Path) -> Result<Folder, String> {
+/// Zips the folder at `root`, with `clean` without the location and device details of the
+/// pictures and videos in it that can be cleaned
+/// ([`zalor_video::scrub::CLEANABLE_EXTENSIONS`]); one of those that cannot be fails the whole
+/// folder. Blocking.
+pub(super) fn zip(root: &Path, clean: bool) -> Result<Folder, String> {
     let title = root
         .file_name()
         .map_or_else(|| "folder".to_owned(), |n| n.to_string_lossy().into_owned());
     let mut files = Vec::new();
     let mut size = 0;
     walk(root, "", &mut files, &mut size)?;
+    if clean {
+        // The resource forks macOS leaves beside files say where those came from.
+        files.retain(|(_, path)| !is_apple_double(path));
+    }
     if files.is_empty() {
         return Err(zalor_ui::i18n::t("err.folder_empty").to_owned());
     }
@@ -52,11 +59,27 @@ pub(super) fn zip(root: &Path) -> Result<Folder, String> {
     });
     Ok(Folder {
         name: format!("{title}.zip"),
-        data: archive(&files)?,
+        data: archive(&files, clean)?,
         info: FolderInfo {
             file_count: files.len(),
             fdata: fdata.to_string(),
         },
+    })
+}
+
+fn is_apple_double(path: &Path) -> bool {
+    let mut head = [0; 4];
+    path.file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("._"))
+        && fs::File::open(path).is_ok_and(|mut f| f.read_exact(&mut head).is_ok())
+        && head == [0, 5, 0x16, 7]
+}
+
+fn cleanable(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        zalor_video::scrub::CLEANABLE_EXTENSIONS
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
     })
 }
 
@@ -102,7 +125,7 @@ fn walk(
 }
 
 /// A deflated zip (PKWARE APPNOTE; UTF-8 names, no zip64: the size cap keeps it far below 4 GB).
-fn archive(files: &[(String, PathBuf)]) -> Result<Vec<u8>, String> {
+fn archive(files: &[(String, PathBuf)], clean: bool) -> Result<Vec<u8>, String> {
     /// Version 2.0, names in UTF-8, deflate, 1980-01-01 00:00.
     const COMMON: [u16; 5] = [20, 0x0800, 8, 0, 0x0021];
     let small = |n: usize| u32::try_from(n).map_err(|_| "the folder is too large".to_owned());
@@ -110,7 +133,14 @@ fn archive(files: &[(String, PathBuf)]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut directory = Vec::new();
     for (name, path) in files {
-        let data = fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let mut data =
+            fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if clean && !data.is_empty() && cleanable(path) {
+            zalor_video::scrub::scrub(&mut data).map_err(|e| {
+                log::info!("a folder is not sent: {e}");
+                format!("{name}: {}", zalor_ui::i18n::t("err.video_unclean"))
+            })?;
+        }
         let mut crc = Crc::new();
         crc.update(&data);
         let mut deflate = DeflateEncoder::new(Vec::new(), Compression::default());
@@ -153,8 +183,6 @@ fn archive(files: &[(String, PathBuf)]) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read as _;
-
     use flate2::read::DeflateDecoder;
 
     use super::*;
@@ -190,10 +218,10 @@ mod tests {
         let dir = root.join("Ảnh");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(dir.join("sub")).unwrap();
-        assert_eq!(zip(&dir).unwrap_err(), "the folder is empty");
+        assert_eq!(zip(&dir, false).unwrap_err(), "the folder is empty");
         fs::write(dir.join("a.jpg"), b"picture").unwrap();
         fs::write(dir.join("sub").join("b.txt"), "text ".repeat(100)).unwrap();
-        let folder = zip(&dir).unwrap();
+        let folder = zip(&dir, false).unwrap();
         assert_eq!(folder.name, "Ảnh.zip");
         assert_eq!(folder.info.file_count, 2);
         let fdata: serde_json::Value = serde_json::from_str(&folder.info.fdata).unwrap();
@@ -207,5 +235,30 @@ mod tests {
             ]
         );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cleaning_a_folder_takes_the_details_out_of_its_pictures_and_leaves_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("trip");
+        fs::create_dir_all(&root).unwrap();
+        // A JPEG whose comment says where it was taken.
+        let jpeg = b"\xff\xd8\xff\xfe\0\x08SECRET\xff\xd9";
+        fs::write(root.join("a.JPG"), jpeg).unwrap();
+        fs::write(root.join("notes.txt"), "SECRET plan").unwrap();
+        fs::write(root.join("._a.JPG"), [0, 5, 0x16, 7, 1]).unwrap();
+        let cleaned = entries(&zip(&root, true).unwrap().data);
+        assert_eq!(
+            cleaned,
+            [
+                ("a.JPG".to_owned(), b"\xff\xd8\xff\xd9".to_vec()),
+                ("notes.txt".to_owned(), b"SECRET plan".to_vec()),
+            ]
+        );
+        let as_it_is = entries(&zip(&root, false).unwrap().data);
+        assert_eq!(as_it_is.len(), 3);
+        assert_eq!(as_it_is[1].1, jpeg);
+        fs::write(root.join("broken.mp4"), "not a video").unwrap();
+        assert!(zip(&root, true).unwrap_err().starts_with("broken.mp4"));
     }
 }

@@ -35,7 +35,10 @@ use super::{Live, map};
 
 mod folder;
 pub(super) mod photo;
+mod stream;
 pub(super) mod video;
+
+pub(super) use stream::Stream;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
@@ -181,18 +184,35 @@ async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
     }
 }
 
-/// A video's bytes without its location and device details ([`zalor_video::scrub`]). Fails when
-/// they cannot be removed: the video is then not sent.
+/// What goes out of `source` in place of it, without its location and device details
+/// ([`zalor_video::scrub`]): a file is cleaned as it is read, one that is rewritten and bytes
+/// already in memory are cleaned there. Fails when they cannot be removed: nothing is then sent.
+async fn cleaned_source(source: &MediaSource) -> Result<Plain, String> {
+    if let MediaSource::Path(path) = source {
+        let path = path.clone();
+        let stream = tokio::task::spawn_blocking(move || Stream::open(&path))
+            .await
+            .map_err(|e| e.to_string())??;
+        if let Some(stream) = stream {
+            return Ok(Plain::Clean(stream));
+        }
+    }
+    Ok(Plain::Bytes(cleaned(read_source(source).await?).await?))
+}
+
+fn unclean(e: &zalor_video::scrub::Unclean) -> String {
+    log::info!("a file is not sent: {e}");
+    zalor_ui::i18n::t("err.video_unclean").to_owned()
+}
+
+/// Bytes without their location and device details.
 async fn cleaned(data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
     tokio::task::spawn_blocking(move || {
         let mut bytes = data.to_vec();
         drop(data);
         match zalor_video::scrub::scrub(&mut bytes) {
             Ok(()) => Ok(bytes.into()),
-            Err(e) => {
-                log::info!("a video is not sent: {e}");
-                Err(zalor_ui::i18n::t("err.video_unclean").to_owned())
-            }
+            Err(e) => Err(unclean(&e)),
         }
     })
     .await
@@ -661,7 +681,7 @@ async fn send_one_file<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     cancel: &CancelToken,
-    video: bool,
+    clean: bool,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
     // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
@@ -672,7 +692,7 @@ async fn send_one_file<T: Transport + 'static>(
     let plain = match &item.source {
         MediaSource::Path(p) if p.is_dir() => {
             let p = p.clone();
-            let zipped = tokio::task::spawn_blocking(move || folder::zip(&p))
+            let zipped = tokio::task::spawn_blocking(move || folder::zip(&p, clean))
                 .await
                 .map_err(|e| e.to_string())??;
             name = zipped.name;
@@ -683,49 +703,49 @@ async fn send_one_file<T: Transport + 'static>(
             if let Some(why) = file_refusal(&name, file_len(p)) {
                 return Err(why);
             }
-            if encrypted {
+            if clean {
+                // Cleaned all the same, before anything is made of it (a checksum, the
+                // ciphertext, the upload).
+                cleaned_source(&item.source).await?
+            } else if encrypted {
                 // Encrypted a piece at a time, never whole in memory.
                 Plain::Path(p.clone())
             } else {
                 Plain::Bytes(read_source(&item.source).await?)
             }
         }
+        MediaSource::Bytes { .. } if clean => cleaned_source(&item.source).await?,
         MediaSource::Bytes { data, .. } => Plain::Bytes(data.clone()),
     };
     let size = match &plain {
         Plain::Bytes(b) => b.len() as u64,
         Plain::Path(p) => file_len(p),
+        Plain::Clean(s) => s.len,
     };
     if let Some(why) = file_refusal(&name, size) {
         return Err(why);
     }
-    // Picked as a video and going as a file: cleaned all the same, before anything is made of
-    // it (a checksum, the ciphertext, the upload).
-    let (plain, size) = if video {
-        let data = match plain {
-            Plain::Bytes(data) => data,
-            Plain::Path(_) => read_source(&item.source).await?,
-        };
-        let data = cleaned(data).await?;
-        let size = data.len() as u64;
-        (Plain::Bytes(data), size)
-    } else {
-        (plain, size)
-    };
     let (data, key, checksum, plain_size) = if encrypted {
         let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
         (e.data, Some(e.key), e.md5, e.size)
     } else {
-        let Plain::Bytes(data) = plain else {
-            return Err("the file was not read".into());
-        };
-        let checksum = {
-            let data = data.clone();
-            tokio::task::spawn_blocking(move || upload::md5_hex(&data))
-                .await
-                .map_err(|e| e.to_string())?
-        };
-        (data.into(), None, checksum, size)
+        let (data, checksum) = match plain {
+            Plain::Bytes(data) => tokio::task::spawn_blocking(move || {
+                let checksum = upload::md5_hex(&data);
+                (data.into(), checksum)
+            })
+            .await
+            .map_err(|e| e.to_string()),
+            Plain::Clean(stream) => tokio::task::spawn_blocking(move || {
+                let checksum = stream.md5()?;
+                Ok((stream.upload_data()?, checksum))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e: std::io::Error| e.to_string()),
+            Plain::Path(_) => Err("the file was not read".to_owned()),
+        }?;
+        (data, None, checksum, size)
     };
     // PC normalizes the name to NFC; names from the file system are left as they are here.
     let job = UploadJob {

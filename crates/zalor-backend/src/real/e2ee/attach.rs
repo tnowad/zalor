@@ -7,6 +7,7 @@
 //! encrypted into an unnamed temporary file, so a large one is never held in memory.
 //! **Unverified against Zalo.**
 
+use crate::real::attach::Stream;
 use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::path::PathBuf;
@@ -122,6 +123,8 @@ pub(in crate::real) fn upload_name(stem: &str, name: &str) -> String {
 pub(in crate::real) enum Plain {
     Bytes(Arc<[u8]>),
     Path(PathBuf),
+    /// A file cleaned as it is read.
+    Clean(Stream),
 }
 
 /// A file encrypted and waiting in a temporary file.
@@ -146,6 +149,7 @@ pub(in crate::real) async fn encrypt_to_disk<T: Transport + 'static>(
         let mut from: Box<dyn Read> = match plain {
             Plain::Bytes(b) => Box::new(std::io::Cursor::new(b)),
             Plain::Path(p) => Box::new(std::fs::File::open(p).map_err(|e| e.to_string())?),
+            Plain::Clean(s) => Box::new(s.reader().map_err(|e| e.to_string())?),
         };
         let cannot = |e: std::io::Error| {
             if stopped() {

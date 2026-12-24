@@ -549,5 +549,9 @@ fn a_video_is_cleaned_before_it_is_encrypted() {
         let bytes = body(&h, &mut others, &url);
         assert_eq!(bytes.len(), video.len(), "{name}");
         assert!(!bytes.windows(PLACE.len()).any(|w| w == PLACE), "{name}");
+        // As it is read gives what cleaning it whole gives.
+        let mut whole = video.clone();
+        zalor_video::scrub::scrub(&mut whole).unwrap();
+        assert!(bytes == whole, "{name}");
     }
 }
