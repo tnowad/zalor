@@ -87,6 +87,8 @@ pub struct ChatList {
     senders: Option<SenderCache>,
     /// Only the conversations with this label ("Phân loại" filter).
     filter: Option<i64>,
+    /// Only the unread conversations (the dropdown's "Unread"), on top of the label.
+    unread_only: bool,
     /// The delete confirmation, while open.
     delete: Option<ConvId>,
     labels: LabelManager,
@@ -236,8 +238,9 @@ impl ChatList {
             self.tab = tab;
             self.strangers = false;
         }
-        match label_filter(ui, state, self.filter, tab_rect) {
-            Some(FilterPick::All) => self.filter = None,
+        match label_filter(ui, state, self.filter, self.unread_only, tab_rect) {
+            Some(FilterPick::All) => (self.filter, self.unread_only) = (None, false),
+            Some(FilterPick::Unread) => self.unread_only = !self.unread_only,
             Some(FilterPick::Label(id)) => self.filter = Some(id),
             Some(FilterPick::Manage) => self.labels.open(),
             Some(FilterPick::MarkAllRead) => {
@@ -253,10 +256,8 @@ impl ChatList {
             self.strangers = false;
         }
 
-        let filter = self.filter;
-        let wanted = |c: &Conversation| {
-            filter.is_none_or(|id| state.label_of(&c.id).is_some_and(|l| l.id == id))
-        };
+        let (filter, unread_only) = (self.filter, self.unread_only);
+        let wanted = |c: &Conversation| passes(state, filter, unread_only, c);
         let rows: Vec<Line<'_>> = if self.strangers {
             state
                 .strangers(self.tab)
@@ -270,6 +271,7 @@ impl ChatList {
                 .filter_map(|e| match e {
                     ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
                     ListEntry::Strangers { .. } if filter.is_some() => None,
+                    ListEntry::Strangers { unread: 0, .. } if unread_only => None,
                     ListEntry::Strangers {
                         count,
                         unread,
@@ -285,7 +287,9 @@ impl ChatList {
         if rows.is_empty() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if filter.is_some() {
+                ui.weak(if unread_only {
+                    t("list.no_unread_conversations")
+                } else if filter.is_some() {
                     t("list.no_label_conversations")
                 } else {
                     t("chats.no_conversations")
@@ -396,13 +400,19 @@ impl ChatList {
                 .collect();
         }
         if self.strangers {
-            return state.strangers(self.tab).map(|c| c.id.clone()).collect();
+            return state
+                .strangers(self.tab)
+                .filter(|c| passes(state, self.filter, self.unread_only, c))
+                .map(|c| c.id.clone())
+                .collect();
         }
         state
             .chat_list(self.tab)
             .into_iter()
             .filter_map(|e| match e {
-                ListEntry::Conversation(c) => Some(c.id.clone()),
+                ListEntry::Conversation(c) => {
+                    passes(state, self.filter, self.unread_only, c).then(|| c.id.clone())
+                }
                 ListEntry::Strangers { .. } => None,
             })
             .collect()
@@ -569,9 +579,17 @@ impl ChatList {
     }
 }
 
+/// Whether the label filter and the unread filter let `conv` through. The open conversation
+/// stays under "Unread", so reading it does not take its row away from under the pointer.
+fn passes(state: &State, label: Option<i64>, unread_only: bool, conv: &Conversation) -> bool {
+    label.is_none_or(|id| state.label_of(&conv.id).is_some_and(|l| l.id == id))
+        && (!unread_only || conv.has_unread() || state.active() == Some(&conv.id))
+}
+
 /// What the label filter dropdown or the "…" menu picked.
 enum FilterPick {
     All,
+    Unread,
     Label(i64),
     Manage,
     MarkAllRead,
@@ -583,15 +601,17 @@ fn label_filter(
     ui: &mut Ui,
     state: &State,
     current: Option<i64>,
+    unread_only: bool,
     tab_row: Rect,
 ) -> Option<FilterPick> {
     let p = theme::palette(ui);
     let mut picked = None;
     let selected = current.and_then(|id| state.labels().iter().find(|l| l.id == id));
-    let title = selected.map_or_else(
-        || t("list.filter_title").to_owned(),
-        zalor_model::Label::display_name,
-    );
+    let title = match selected {
+        Some(l) => l.display_name(),
+        None if unread_only => t("list.filter_unread").to_owned(),
+        None => t("list.filter_title").to_owned(),
+    };
     let centre_y = tab_row.center().y - 1.0;
 
     // "…": 24 points wide, its right edge at the header's inset.
@@ -650,12 +670,20 @@ fn label_filter(
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(170.0);
         if ui
-            .selectable_label(current.is_none(), t("list.filter_all"))
+            .selectable_label(current.is_none() && !unread_only, t("list.filter_all"))
             .clicked()
         {
             picked = Some(FilterPick::All);
             ui.close();
         }
+        if ui
+            .selectable_label(unread_only, t("list.filter_unread"))
+            .clicked()
+        {
+            picked = Some(FilterPick::Unread);
+            ui.close();
+        }
+        ui.separator();
         for l in state.labels() {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());

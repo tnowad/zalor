@@ -252,6 +252,29 @@ fn the_label_filter_limits_the_rows() {
 }
 
 #[test]
+fn the_unread_filter_keeps_unread_and_open_conversations() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let names = |rig: &mut Rig| texts(&rig.frame(vec![]).0);
+    rig.list.unread_only = true;
+    assert!(
+        names(&mut rig)
+            .iter()
+            .any(|t| t == "No unread conversations")
+    );
+
+    rig.model.lock().state_mut().mark_unread(&conv("a"), true);
+    let shown = names(&mut rig);
+    assert!(shown.iter().any(|t| t == "Trần Văn An"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Bình"), "{shown:?}");
+
+    // Opening it reads it; the row stays while it is open.
+    rig.model.lock().state_mut().open_conversation(&conv("a"));
+    assert!(names(&mut rig).iter().any(|t| t == "Trần Văn An"));
+    assert_eq!(rig.list.nth(rig.model.lock().state(), 2), None);
+}
+
+#[test]
 fn search_groups_results_and_a_click_jumps_to_the_message() {
     let mut rig = Rig::new();
     load(&rig);

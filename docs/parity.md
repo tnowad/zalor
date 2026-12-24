@@ -83,8 +83,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Chat list: avatar, name, last message, time, unread badge — ✅ — row layout follows the official one — — `chat_list.rs`
 - [x] Focused and Other tabs (archive), move to Other / Focused — ✅ — unread dot on the inactive tab — — STR_TAB_CONV_FOCUS @13484617; `/api/archivedchat/update` 12077
 - [x] Labels: filter dropdown, assign from the row menu, manage (create, rename, delete) — ✅ — `list.labels_title`; colours and emoji come from the server and are shown — — STR_LABEL_MANA_TITLE; `/api/convlabel/update`
-- [ ] Label colour and emoji editing — 🟡 — shown, but the manage dialog only edits the name — S — Modal MANAGE_LABEL @790951
-- [ ] Pin a label as a quick tab above the list — ❌ — — S — STR_PIN_LABEL, STR_UNPIN_LABEL_CONFIRM
+- [x] Label colour and emoji editing — ✅ — the manage dialog renames and cycles the colour presets; the emoji from the server is kept, not edited — — Modal MANAGE_LABEL @790951
+- [ ] Pin a label as a quick tab above the list — ⛔ — 26.12.10 has only the strings (lang files); no code uses them, so there is no behaviour or storage to follow — — STR_PIN_LABEL, STR_UNPIN_LABEL_CONFIRM
 - [x] Pin / unpin conversations (server synced) — ✅ — docs/re/chat-list-actions.md §2 — — STR_PIN_CONVERSATION; `/api/pinconvers/updatev2` 12122
 - [ ] Pin limit popup ("you can pin at most N") and the pinned-conversation tip — 🟡 — server refusal is shown as a generic failure — S — Modal PIN_LIMIT_POPUP, POP_PINNED_CONVERSATION
 - [x] Mute 1 h / 4 h / until 8:00 / until turned on, mirrored on the server, muted badge — ✅ — also in the info panel and tray — — STR_MUTE_*; `/api/social/profile/setmute`
@@ -95,13 +95,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
-- [ ] Draft preview ("Draft: ...") in the row — ❌ — drafts exist per conversation but only in memory and are not shown in the list — S — STR_DRAFT_*
-- [ ] Persist drafts across restarts and sync with the server — 🟡 — in-memory per conversation only — S — Modal TFE_EDITOR @18216186 (STR_TFE_NEW_DRAFT_TIP)
-- [ ] Unread-only filter / "unread messages" quick view — ❌ — only per-tab unread dots — S — STR_UNREAD_MESSAGE @366569
+- [x] Draft preview ("Draft: ...") in the row — ✅ — the draft text replaces the preview, "Draft" replaces the time — — STR_DRAFT_*
+- [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
+- [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
 - [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
 - [ ] Suggested / recent conversations (suggestconvers, recent search list) — ❌ — — S — `/api/suggestconvers/list`, `/api/recentsearch/list`; STR_RECENT_SEARCH @13650869
 - [ ] Broadcast a message to many people or a label — ❌ — limits and per-recipient failure handling — M — STR_BROADCAST_*, Modal BROADCAST_COMPSE @4561614, BROADCAST_RESEND
-- [ ] Notification center tab (mentions, reactions, important messages) — ❌ — see section 12 — M — STR_EMOTE_NOTIFICATION_TAB @13452179
+- [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
 - [ ] Hide the "muted conversations" banner and other banner toggles — ❌ — — S — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
@@ -335,7 +335,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy status on taskbar no — S — STR_SETTING_STATUS_TASKBAR_TITLE
 - [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — launch.rs
-- [ ] Notification center (all, mentions @You / @All, reactions, important) — ❌ — — M — STR_ALL_NOTFICATION_TAB, STR_FILTER_NOTIFICATION_TAB, STR_EMOTE_NOTIFICATION_TAB @13452179, STR_MENTION_ME_FILTER
+- [x] Notification center (mentions @You / @All, reactions) — ✅ — `noti_center.rs`; important / urgent messages are not listed; the All / @You filter strings are unused by the PC, so there is no filter row — — STR_EMOTE_NOTIFICATION_TAB @13452179
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them — S — Modal NOTI_GUIDE
 - [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — older menu there — S — STR_NOTI_*
 
