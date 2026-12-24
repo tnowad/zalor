@@ -13,6 +13,7 @@ zalo-redact.workspace = true
 rqrr = { version = "0.11", default-features = false }
 qrcode.workspace = true
 zalor-model.workspace = true
+zalor-export.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and
 # so cannot build to wasm; it is gated out below and its call sites compiled away on the web.

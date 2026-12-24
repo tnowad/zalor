@@ -100,7 +100,7 @@ Recipes, dependencies and release details: [docs/packaging.md](docs/packaging.md
 cargo run -p zalor                  # desktop app: QR login, chats, realtime
 cargo run -p zalor -- --fake        # scripted fake backend, no account (or ZALOR_FAKE=1)
 cargo run -p zalor-cli -- login     # CLI: QR login, saves the session
-cargo run -p zalor-cli -- chats
+cargo run -p zalor-cli -- chats --online
 ```
 
 - **Web.** Try the UI in the browser — a WebAssembly build of the egui app on its scripted fake
@@ -140,9 +140,11 @@ cargo build --release
 ```sh
 cargo run -p zalor-cli -- login            # QR login, saves the session
 cargo run -p zalor-cli -- whoami           # stored session, no network
-cargo run -p zalor-cli -- chats            # also: me, friends, groups, history
+cargo run -p zalor-cli -- chats --unread   # from this device; --online asks Zalo
+cargo run -p zalor-cli -- history --user ID --since 2026-01-01 --contains invoice
+cargo run -p zalor-cli -- search invoice   # every chat on this device
+cargo run -p zalor-cli -- export --group ID -o export.zip   # ZALOR_EXPORT_PASSWORD encrypts
 cargo run -p zalor-cli -- sync             # copy history (1-1 too) from the phone; confirm there
-cargo run -p zalor-cli -- history --user ID   # 1-1 history from the synced copy (--group ID: server)
 cargo run -p zalor-cli -- tail             # follow realtime events (takes over Web/PC)
 cargo run -p zalor-cli -- logout           # delete the local session
 ZALOR_BACKUP_KEY=... ./target/release/zalor backup decrypt backup.zbak out/
@@ -150,6 +152,19 @@ ZALOR_BACKUP_KEY=... ./target/release/zalor backup decrypt backup.zbak out/
 
 `zalor --help` and `zalor <command> --help` list every option (`login --dry-run` prints the
 first request without touching the network).
+
+**Reading is offline.** `chats`, `history`, `search` and `export` read the app's chat cache,
+the synced history and the downloaded files, and connect only with `--online`. `me`, `friends`,
+`groups`, `labels` and the commands below always connect. Hidden chats are left out unless
+their PIN is given (`--hidden-pin` or `ZALOR_HIDDEN_PIN`, with `--online`); while it is not
+known which chats are hidden, none is shown.
+
+**Scripts.** `--json` documents are versioned ([docs/export.md](docs/export.md)). Exit codes:
+0 done, 1 failed, 2 wrong arguments, 3 session expired, 4 not logged in, 5 nothing matched,
+6 nothing on this device (`--online` would ask Zalo), 7 hidden chat, 130 cancelled.
+
+A build writes man pages and bash, zsh, fish and PowerShell completions to
+`target/<profile>/share`; `packaging/linux/install-files.sh` installs them.
 
 Commands that change state (each takes `--user ID` for a 1-1 chat or `--group ID`). The 1-1,
 receipt, reaction and recall calls follow the official PC client but have not been confirmed on

@@ -42,6 +42,12 @@ pub struct InfoPanel {
     mutes: Vec<crate::mute::MuteRequest>,
     /// The quick action "Add members" was clicked ([`InfoPanel::take_add_members`]).
     add_members: bool,
+    /// "Export chat" was clicked for this chat ([`InfoPanel::take_export`]).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    export: Option<ConvId>,
     /// The group board rows that are open, by key.
     boards: HashSet<&'static str>,
 }
@@ -157,6 +163,15 @@ impl InfoPanel {
     /// Whether "Add members" was clicked since the last call.
     pub(crate) fn take_add_members(&mut self) -> bool {
         std::mem::take(&mut self.add_members)
+    }
+
+    /// The chat whose "Export chat" was clicked since the last call.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    pub(crate) fn take_export(&mut self) -> Option<ConvId> {
+        self.export.take()
     }
 
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
@@ -278,6 +293,10 @@ impl InfoPanel {
                 self.section(ui, t("info.privacy"), |ui| {
                     crate::group_admin::rows(ui, state, conv);
                 });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if row(ui, crate::icons::DOWNLOAD_SIMPLE, t("export.title")) {
+                self.export = Some(conv.clone());
             }
             ui.add_space(space::XL);
             self.shared = Some((conv.clone(), rev, shared));

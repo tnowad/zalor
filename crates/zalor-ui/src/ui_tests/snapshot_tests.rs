@@ -446,7 +446,7 @@ fn snapshot_new_screens() {
 }
 
 /// Where a click or a dialog copies text of an encrypted chat into something Zalo keeps
-/// unencrypted, one line says so.
+/// unencrypted, it is said: in a line of the dialog, or asked first.
 #[test]
 fn copying_out_of_an_encrypted_chat_is_said() {
     let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
@@ -476,12 +476,136 @@ fn copying_out_of_an_encrypted_chat_is_said() {
             let row = shell.rightmost_text("Dang Quan").expect("a row");
             shell.click_at(row);
             shell.frames(10);
+            shell.click_text(crate::i18n::t("chat.forward"));
+            shell.frames(10);
         }
         if let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") {
             let file = std::path::Path::new(&dir).join(format!("e2ee-copy-{name}.png"));
             shell.canvas().save(&file);
         }
         assert!(shell.text_at(crate::i18n::t(line)).is_some(), "{name}");
+    }
+}
+
+/// Nothing leaves an encrypted chat before the person agrees, and Cancel sends nothing.
+#[test]
+fn leaving_encryption_waits_for_a_yes() {
+    let forward = format!(
+        "{} {}",
+        crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
+        crate::i18n::t("chat.forward")
+    );
+    let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
+    let cloud = crate::i18n::t("msg.save_to_my_docs").to_owned();
+    for (item, confirm) in [
+        (forward.as_str(), "chat.forward"),
+        (pin.as_str(), "msg.pin"),
+        (cloud.as_str(), "common.save"),
+    ] {
+        for agree in [false, true] {
+            let surface = if item == cloud { "cloud" } else { "" };
+            let mut shell = shell::encrypted_hint(false, false, [1200, 900]);
+            shell.frames(4);
+            shell.commands();
+            let message = shell.text_at("The tickets are booked").expect(surface);
+            shell.right_click_at(message);
+            shell.click_text(item);
+            shell.frames(10);
+            if confirm == "chat.forward" {
+                let row = shell.rightmost_text("Dang Quan").expect("a row");
+                shell.click_at(row);
+                shell.frames(10);
+                shell.click_text(crate::i18n::t("chat.forward"));
+                shell.frames(10);
+            }
+            let sent = |c: &zalor_model::Command| {
+                matches!(
+                    c,
+                    zalor_model::Command::Forward { .. } | zalor_model::Command::Pin { .. }
+                )
+            };
+            assert!(!shell.commands().iter().any(sent), "{item}: asked first");
+            assert!(shell.text_at(crate::i18n::t("e2ee.leave_title")).is_some());
+            let button = if agree { confirm } else { "common.cancel" };
+            shell.click_text(crate::i18n::t(button));
+            shell.frames(10);
+            let count = shell.commands().iter().filter(|c| sent(c)).count();
+            assert_eq!(count, usize::from(agree), "{item} {agree}");
+            assert!(shell.text_at(crate::i18n::t("e2ee.leave_title")).is_none());
+        }
+    }
+}
+
+/// Several picked messages are asked about once, and Cancel sends none of them.
+#[test]
+fn several_messages_leaving_encryption_are_asked_about_once() {
+    for agree in [false, true] {
+        let mut shell = shell::encrypted_hint(false, false, [1200, 900]);
+        shell.frames(4);
+        let conv = zalor_model::ConvId::new("g:0");
+        let first = {
+            let core = shell.model.lock();
+            let window = core.state().messages(&conv).expect("the chat");
+            window.iter().next().expect("a message").ts
+        };
+        shell
+            .model
+            .lock()
+            .apply(zalor_model::ClientEvent::MessageReceived {
+                conv,
+                message: zalor_model::IncomingMessage {
+                    server_id: zalor_model::MsgId::new("second"),
+                    local_id: None,
+                    sender: zalor_model::UserId::new("f0"),
+                    ts: zalor_model::Timestamp(first.0 + 60_000),
+                    body: zalor_model::MessageBody::Text("Bring a raincoat".into()),
+                    reactions: zalor_model::Reactions::default(),
+                },
+            });
+        shell.frames(4);
+        shell.commands();
+        let message = shell.text_at("The tickets are booked").expect("the first");
+        shell.right_click_at(message);
+        shell.click_text(crate::i18n::t("msg.select"));
+        shell.frames(6);
+        let second = shell
+            .rightmost_text("Bring a raincoat")
+            .expect("the second");
+        shell.click_at(second);
+        shell.frames(6);
+        shell.click_text(crate::i18n::t("recall.share"));
+        shell.frames(10);
+        let row = shell.rightmost_text("Dang Quan").expect("a row");
+        shell.click_at(row);
+        shell.frames(10);
+        shell.click_text(crate::i18n::t("chat.forward"));
+        shell.frames(10);
+        let sent = |c: &zalor_model::Command| {
+            matches!(
+                c,
+                zalor_model::Command::Forward { .. } | zalor_model::Command::ForwardMany { .. }
+            )
+        };
+        assert!(!shell.commands().iter().any(sent), "asked first");
+        let title = crate::i18n::t("e2ee.leave_title");
+        assert!(shell.text_at(title).is_some());
+        assert_eq!(shell.text_at(title), shell.rightmost_text(title), "once");
+        shell.click_text(crate::i18n::t(if agree {
+            "chat.forward"
+        } else {
+            "common.cancel"
+        }));
+        shell.frames(10);
+        let sent: Vec<_> = shell.commands().into_iter().filter(sent).collect();
+        assert_eq!(shell.text_at(title), None, "not asked again");
+        match sent.as_slice() {
+            [] => assert!(!agree),
+            [zalor_model::Command::ForwardMany { msgs, .. }] => {
+                assert!(agree);
+                assert_eq!(msgs.len(), 2);
+            }
+            other => panic!("{} commands", other.len()),
+        }
     }
 }
 
@@ -626,6 +750,8 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
     if surface == "forward" {
         let row = shell.rightmost_text("Dang Quan").expect("a row");
         shell.click_at(row);
+        shell.frames(10);
+        shell.click_text(t("chat.forward"));
         shell.frames(10);
     }
     shell

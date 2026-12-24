@@ -60,7 +60,7 @@ fn recall_target(m: &SyncedMessage) -> Option<(Option<String>, Option<String>)> 
 }
 
 /// Marks `m` recalled: type 36, and its text and attachments dropped.
-fn mark_recalled(m: &mut SyncedMessage) {
+pub(super) fn mark_recalled(m: &mut SyncedMessage) {
     m.msg_type = RECALLED_MSG_TYPE;
     m.content.clear();
     m.meta = None;

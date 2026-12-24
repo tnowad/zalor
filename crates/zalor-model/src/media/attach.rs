@@ -170,6 +170,24 @@ pub struct Upload {
 zalo_redact::redacted_debug!(struct Upload { conv, local_id, sent, total });
 
 impl Upload {
+    /// The chip of a one-item command that uploads something.
+    pub(crate) fn of(conv: &ConvId, command: &AttachCommand) -> Option<Self> {
+        let item = match command {
+            AttachCommand::SendPhotos { items, .. }
+            | AttachCommand::SendFiles { items, .. }
+            | AttachCommand::SendVideos { items, .. } => items.first()?,
+            AttachCommand::SendVoice { item, .. } => item,
+            _ => return None,
+        };
+        Some(Self {
+            conv: conv.clone(),
+            local_id: item.local_id,
+            name: item.source.name(),
+            sent: 0,
+            total: item.size,
+        })
+    }
+
     /// 0.0 ..= 1.0.
     pub fn fraction(&self) -> f32 {
         // Per mille in integers, so no float cast loses precision.

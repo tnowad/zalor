@@ -72,5 +72,9 @@ line, ttl by message, sweep), `zalo_client::api::vanish` (the two calls, `WithTt
 parser), `crates/zalor-backend/src/real/chat/vanish.rs` (calls, control, `ttl` of sends, synced-history prune),
 `zalor-ui/src/vanish_ui.rs` (row, picker, intro, line, countdown). Skipped: zBusiness (`Renew`,
 locked durations), community detection (the model has no community kind), the intro image, the
-"introduced" flag across restarts, `ttl` on E2EE sends (`zalo-e2ee` writes `ttl` 0), the
+"introduced" flag across restarts, `qmsgTTL` of an encrypted reply (0), the
 `ttlmsg` table (expired ids are forgotten once removed).
+
+E2EE sends carry the same `ttl` in every entry: PC's `buildMsgParams` passes the send's options
+to `buildParams`, which writes `ttl = opts.ttl ?? 0` (`compact-app-pc.6e40982504e66f1664fe.js`,
+`iiq4.f`). **Unverified live**, including whether the server deletes such a message.

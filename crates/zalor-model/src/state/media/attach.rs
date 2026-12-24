@@ -79,6 +79,13 @@ impl State {
             );
             items.push(item);
         }
+        for item in &items {
+            self.keep_for_retry(AttachCommand::SendPhotos {
+                conv: conv.clone(),
+                items: vec![item.clone()],
+                hd,
+            });
+        }
         Some(Command::Attach(AttachCommand::SendPhotos {
             conv: conv.clone(),
             items,
@@ -102,7 +109,13 @@ impl State {
             .map(|(source, size)| {
                 self.start_upload(conv, source, size, AttachmentKind::File, 0, now)
             })
-            .collect();
+            .collect::<Vec<_>>();
+        for item in &items {
+            self.keep_for_retry(AttachCommand::SendFiles {
+                conv: conv.clone(),
+                items: vec![item.clone()],
+            });
+        }
         Some(Command::Attach(AttachCommand::SendFiles {
             conv: conv.clone(),
             items,
@@ -131,7 +144,13 @@ impl State {
                 };
                 self.start_upload(conv, v.source, v.size, kind, v.duration_ms, now)
             })
-            .collect();
+            .collect::<Vec<_>>();
+        for item in &items {
+            self.keep_for_retry(AttachCommand::SendVideos {
+                conv: conv.clone(),
+                items: vec![item.clone()],
+            });
+        }
         Some(Command::Attach(AttachCommand::SendVideos {
             conv: conv.clone(),
             items,
@@ -170,11 +189,13 @@ impl State {
                 }
             });
         }
-        Some(Command::Attach(AttachCommand::SendVoice {
+        let command = AttachCommand::SendVoice {
             conv: conv.clone(),
             item,
             duration_ms,
-        }))
+        };
+        self.keep_for_retry(command.clone());
+        Some(Command::Attach(command))
     }
 
     /// Sends the name card of `contact` to `conv`.
@@ -191,11 +212,13 @@ impl State {
             detail: String::new(),
         };
         let local_id = self.insert_pending(conv, MessageBody::Contact(card), now)?;
-        Some(Command::Attach(AttachCommand::SendContactCard {
+        let command = AttachCommand::SendContactCard {
             conv: conv.clone(),
             local_id,
             contact: contact.clone(),
-        }))
+        };
+        self.keep_for_retry(command.clone());
+        Some(Command::Attach(command))
     }
 
     /// Sends `card` to `conv` as the official bank card.
@@ -281,6 +304,24 @@ impl State {
             event
         {
             self.uploads.remove(local_id);
+        }
+        if let ClientEvent::SendAcked { local_id, .. } = event {
+            self.pending_sends.remove(local_id);
+        }
+    }
+
+    /// Keeps the command of one item until it is acknowledged.
+    fn keep_for_retry(&mut self, command: AttachCommand) {
+        let id = match &command {
+            AttachCommand::SendPhotos { items, .. }
+            | AttachCommand::SendFiles { items, .. }
+            | AttachCommand::SendVideos { items, .. } => items.first().map(|i| i.local_id),
+            AttachCommand::SendVoice { item, .. } => Some(item.local_id),
+            AttachCommand::SendContactCard { local_id, .. } => Some(*local_id),
+            _ => None,
+        };
+        if let Some(id) = id {
+            self.pending_sends.insert(id, command);
         }
     }
 
@@ -480,6 +521,33 @@ mod tests {
         });
         assert_eq!(s.uploads(&conv).count(), 0);
         assert_eq!(attachment(&s, &conv).duration_ms, 4200);
+    }
+
+    #[test]
+    fn a_failed_attachment_is_sent_again_with_the_same_id() {
+        let (mut s, conv) = signed_in();
+        let Some(Command::Attach(AttachCommand::SendPhotos { items, .. })) = s.send_photos(
+            &conv,
+            vec![pasted("a.png"), pasted("b.png")],
+            true,
+            Timestamp(10),
+        ) else {
+            panic!("no command");
+        };
+        let local_id = items[1].local_id;
+        assert!(s.retry_send(&conv, local_id).is_none(), "still being sent");
+        s.apply(ClientEvent::SendFailed {
+            conv: conv.clone(),
+            local_id,
+            reason: "offline".into(),
+        });
+        let Some(Command::Attach(AttachCommand::SendPhotos { items, hd, .. })) =
+            s.retry_send(&conv, local_id)
+        else {
+            panic!("no retry");
+        };
+        assert_eq!((items.len(), items[0].local_id, hd), (1, local_id, true));
+        assert_eq!(s.uploads(&conv).count(), 2, "the chip is back");
     }
 
     #[test]

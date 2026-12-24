@@ -55,6 +55,12 @@ pub enum DialogAction {
     CancelSync,
     DismissSync,
     Backup(BackupRequest),
+    /// Close the settings and open "Export chat".
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    Export,
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).

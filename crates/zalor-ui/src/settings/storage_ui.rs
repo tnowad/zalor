@@ -133,6 +133,13 @@ pub(crate) fn storage_page(
     } else {
         files(ui, &mut prefs.files, page);
         overview(ui, status, page, actions);
+        #[cfg(not(target_arch = "wasm32"))]
+        card(ui, t("export.title"), |ui| {
+            muted(ui, t("export.open_hint"));
+            if Button::secondary(t("export.open")).show(ui).clicked() {
+                actions.push(DialogAction::Export);
+            }
+        });
     }
     confirm_dialog(ui.ctx(), status, page, actions);
 }

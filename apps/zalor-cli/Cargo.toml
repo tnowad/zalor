@@ -19,6 +19,11 @@ zalo-backup.workspace = true
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
 zalor-model.workspace = true
+zalor-export.workspace = true
+# The words of the export and system lines (`UiWords`), and what this device holds: the chat
+# cache, the synced history and the downloaded files, read as the app reads them.
+zalor-ui.workspace = true
+zalor-backend = { path = "../../crates/zalor-backend" }
 # Draws the coloured file-type icons of `zalor icons extract` (MIT/Apache-2.0); no text or
 # raster images in those SVGs.
 resvg = { version = "0.47", default-features = false }
@@ -36,6 +41,14 @@ tokio = { workspace = true, features = ["rt", "time", "macros", "signal", "sync"
 # Reads the server-rendered QR PNG back into its payload so it can be drawn
 # as text. Only this crate uses it, so it is not a workspace dependency.
 rqrr = { version = "0.11", default-features = false }
+# `zalor export --download` keeps what it fetched until the export has copied it.
+tempfile = "3.27"
+
+# The man pages and shell completions written by build.rs.
+[build-dependencies]
+clap.workspace = true
+clap_complete = "4"
+clap_mangen = "0.3"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

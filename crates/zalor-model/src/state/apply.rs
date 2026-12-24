@@ -88,6 +88,7 @@ impl State {
                     self.terminated = None;
                 }
                 self.connection = state;
+                self.connection_reported = true;
             }
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
@@ -105,6 +106,12 @@ impl State {
                 self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
+            ClientEvent::CaptionFailed {
+                conv,
+                text,
+                reason,
+                at,
+            } => self.caption_failed(&conv, text, reason, at),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
@@ -181,6 +188,7 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::FileKept { url, path } => self.file_kept(url, path),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
@@ -198,6 +206,9 @@ impl State {
             }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
+            }
+            ClientEvent::MessageRevealed { conv, msg, body } => {
+                self.message_revealed(&conv, &msg, body);
             }
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
@@ -334,6 +345,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.pending_sends.clear();
         self.link_previews.clear();
         self.gifs.clear();
         self.catalogs.clear();

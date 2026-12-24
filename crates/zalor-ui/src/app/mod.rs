@@ -154,8 +154,6 @@ pub struct UiApp {
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
     collections: crate::collections_ui::CollectionsUi,
-    /// Said once when a click copies text out of an encrypted chat.
-    copy_toast: crate::components::toast::Toast,
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
@@ -173,6 +171,8 @@ pub struct UiApp {
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
     catalog_ui: crate::catalog_ui::CatalogUi,
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::export_ui::ExportUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -320,7 +320,6 @@ impl UiApp {
             call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
-            copy_toast: crate::components::toast::Toast::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
@@ -339,6 +338,8 @@ impl UiApp {
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
             catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -687,6 +688,8 @@ impl UiApp {
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.lock();
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -884,6 +887,8 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.reset();
             discard_copies(&crate::platform::drop_shares());
             self.drop_send_to();
             self.drop_send_files();
@@ -924,7 +929,6 @@ impl UiApp {
         self.tools_ui = crate::rail::ToolsUi::default();
         self.translate_ui = crate::translate_ui::TranslateUi::default();
         self.collections = crate::collections_ui::CollectionsUi::default();
-        self.copy_toast = crate::components::toast::Toast::default();
         self.tools = GroupToolsUi::default();
         self.admin = GroupAdminUi::default();
         self.invite = GroupInviteUi::default();
