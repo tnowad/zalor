@@ -258,7 +258,8 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// Writes unpacked archive files into `dirs`.
+/// Writes unpacked archive files into `dirs`. Own stickers and what is kept with them are
+/// added to what is there, never written over it.
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
         // Not a file there: see [`MESSAGES_DIR`].
@@ -270,6 +271,11 @@ pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
         };
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap_or(dir))?;
+        let own = name.starts_with(OWN_STICKERS_DIR);
+        if own || name.starts_with(MY_STICKERS_DIR) {
+            crate::real::restore_stickers(&path, own, data)?;
+            continue;
+        }
         zalo_client::session::write_private_with(&path, data, true).map_err(io::Error::other)?;
     }
     Ok(())

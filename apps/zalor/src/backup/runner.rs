@@ -381,6 +381,18 @@ impl BackupRunner {
                 }
             }
         }
+        {
+            let mut core = self.model.lock();
+            if core
+                .state()
+                .account()
+                .is_some_and(|a| a.user_id.as_str() == uid)
+            {
+                core.dispatch(zalor_model::Command::MyStickers(
+                    zalor_model::my_stickers::MyStickersCommand::Load,
+                ));
+            }
+        }
         self.settings.update(|s| {
             if let Some(restored) = scoped.settings {
                 *s = super::scope::restored_settings(s, restored, &uid);
