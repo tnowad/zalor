@@ -1699,6 +1699,14 @@ impl<P: Platform> Runner<P> {
         }
         if let Some(live) = &self.live {
             todo::start(live, self.platform.clone(), &session, device.server_hints);
+            if let Some(l) = session.pin_limits {
+                live.emit(ClientEvent::List(zalor_model::ListEvent::PinLimits(
+                    zalor_model::list_actions::PinLimits {
+                        focused: l.focused,
+                        other: l.other,
+                    },
+                )));
+            }
         }
         self.connect_realtime(&session, &device);
     }

@@ -315,6 +315,7 @@ mod tests {
             send2me_id: None,
             extra_ver: None,
             task_setting: None,
+            pin_limits: None,
         };
         let same = DeviceId::for_session(Some(device.clone()), &session);
         assert_eq!(same, device);

@@ -1244,6 +1244,14 @@ fn history_page(conv: &ConvId, before: Option<&MsgId>, limit: u32, epoch: i64) -
 /// has two labels to show.
 fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
     use zalor_model::{Label, ListCommand, ListEvent};
+    if matches!(c, ListCommand::LoadLabels) {
+        shared.emit(ClientEvent::List(ListEvent::PinLimits(
+            zalor_model::list_actions::PinLimits {
+                focused: 5,
+                other: 5,
+            },
+        )));
+    }
     let event = match c {
         ListCommand::LoadLabels => ListEvent::LabelsLoaded {
             labels: vec![

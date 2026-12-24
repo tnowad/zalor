@@ -64,6 +64,19 @@ pub struct Session {
     /// while off (`getAllTodos`). Not secret. Absent in sessions saved before it was stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_setting: Option<Value>,
+    /// How many conversations may be pinned ([`PinLimits`]). Not secret. Absent in sessions
+    /// saved before it was stored: the client then leaves the limit to the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin_limits: Option<PinLimits>,
+}
+
+/// The pinned-conversation limits of the two chat-list tabs, from the sign-in settings
+/// (`settings.common.limit_pin_messages`, `settings.features.pin_setting.maxPinOther`; 5 each
+/// when unset, as the PC client).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinLimits {
+    pub focused: u32,
+    pub other: u32,
 }
 
 impl fmt::Debug for Session {
@@ -83,6 +96,7 @@ impl fmt::Debug for Session {
             .field("send2me_id", &self.send2me_id.as_ref().map(|_| "<set>"))
             .field("extra_ver", &self.extra_ver)
             .field("task_setting", &self.task_setting)
+            .field("pin_limits", &self.pin_limits)
             .finish()
     }
 }
@@ -630,6 +644,7 @@ mod tests {
             send2me_id: None,
             extra_ver: None,
             task_setting: None,
+            pin_limits: None,
         }
     }
 

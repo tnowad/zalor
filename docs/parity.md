@@ -86,7 +86,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Label colour and emoji editing — ✅ — the manage dialog renames and cycles the colour presets; the emoji from the server is kept, not edited — — Modal MANAGE_LABEL @790951
 - [ ] Pin a label as a quick tab above the list — ⛔ — 26.12.10 has only the strings (lang files); no code uses them, so there is no behaviour or storage to follow — — STR_PIN_LABEL, STR_UNPIN_LABEL_CONFIRM
 - [x] Pin / unpin conversations (server synced) — ✅ — docs/re/chat-list-actions.md §2 — — STR_PIN_CONVERSATION; `/api/pinconvers/updatev2` 12122
-- [ ] Pin limit popup ("you can pin at most N") and the pinned-conversation tip — 🟡 — server refusal is shown as a generic failure — S — Modal PIN_LIMIT_POPUP, POP_PINNED_CONVERSATION
+- [x] Pin limit popup ("you can pin at most N") — ✅ — per tab, from the login settings (5 by default); lists the pinned chats with Unpin. A session stored before the limit was kept leaves it to the server until the next login — — Modal POP_PINNED_CONVERSATION (PIN_LIMIT_POPUP is the group pin board's)
 - [x] Mute 1 h / 4 h / until 8:00 / until turned on, mirrored on the server, muted badge — ✅ — also in the info panel and tray — — STR_MUTE_*; `/api/social/profile/setmute`
 - [x] Mark as read, mark as unread, mark all as read — ✅ — `/api/conv/addUnreadMark` — — STR_MARK_AS_READ, STR_MARK_UNREAD_INTRO
 - [x] Hide conversation behind a 4-digit PIN, hidden chats viewer, change PIN — ✅ — — — Modal HIDDEN_CHAT, INPUT_PIN_HIDDEN_CONVS_RES_MNT

@@ -91,6 +91,8 @@ pub struct ChatList {
     unread_only: bool,
     /// The delete confirmation, while open.
     delete: Option<ConvId>,
+    /// The "you can pin at most N" dialog.
+    pin_limit: crate::pin_limit::PinLimitDialog,
     labels: LabelManager,
     /// The synced-history search asked for the current query.
     stored_for: String,
@@ -535,12 +537,21 @@ impl ChatList {
             self.out.intents.push(ListIntent::Delete(conv));
         }
         self.dialogs.show(ctx, core);
+        self.out
+            .intents
+            .extend(self.pin_limit.show(ctx, core.state()));
         let now = time_fmt::now();
         for intent in std::mem::take(&mut self.out.intents) {
             if let ListIntent::DeleteLabel(id) = &intent
                 && self.filter == Some(*id)
             {
                 self.filter = None;
+            }
+            if let ListIntent::Pin(conv, true) = &intent
+                && core.state().pin_blocked(conv).is_some()
+            {
+                self.pin_limit.open(conv.clone());
+                continue;
             }
             // Hiding needs a PIN: make one first, then hide (the dialog does it once saved).
             if let ListIntent::Hide(conv, true) = &intent
@@ -667,55 +678,65 @@ fn label_filter(
         caret,
         Color32::PLACEHOLDER,
     );
-    egui::Popup::menu(&response).show(|ui| {
-        ui.set_min_width(170.0);
-        if ui
-            .selectable_label(current.is_none() && !unread_only, t("list.filter_all"))
-            .clicked()
-        {
-            picked = Some(FilterPick::All);
-            ui.close();
-        }
-        if ui
-            .selectable_label(unread_only, t("list.filter_unread"))
-            .clicked()
-        {
-            picked = Some(FilterPick::Unread);
-            ui.close();
-        }
-        ui.separator();
-        for l in state.labels() {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());
-            let p = theme::palette(ui);
-            if response.hovered() || current == Some(l.id) {
-                ui.painter().rect_filled(rect, 4.0, p.row_hover);
-            }
-            chat_list_menu::tag_glyph(
-                ui.painter(),
-                rect.left_center() + vec2(10.0, 0.0),
-                13.0,
-                chat_list_menu::label_color(&l.color),
-            );
-            ui.painter().text(
-                rect.left_center() + vec2(26.0, 0.0),
-                Align2::LEFT_CENTER,
-                l.display_name(),
-                theme::regular(14.0),
-                p.text,
-            );
-            if response.clicked() {
-                picked = Some(FilterPick::Label(l.id));
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui.button(t("list.manage_labels")).clicked() {
-            picked = Some(FilterPick::Manage);
-            ui.close();
-        }
-    });
+    egui::Popup::menu(&response)
+        .show(|ui| filter_menu(ui, state, current, unread_only, &mut picked));
     picked
+}
+
+/// The entries of the "Labels" dropdown: all, unread, each label, manage.
+fn filter_menu(
+    ui: &mut Ui,
+    state: &State,
+    current: Option<i64>,
+    unread_only: bool,
+    picked: &mut Option<FilterPick>,
+) {
+    ui.set_min_width(170.0);
+    if ui
+        .selectable_label(current.is_none() && !unread_only, t("list.filter_all"))
+        .clicked()
+    {
+        *picked = Some(FilterPick::All);
+        ui.close();
+    }
+    if ui
+        .selectable_label(unread_only, t("list.filter_unread"))
+        .clicked()
+    {
+        *picked = Some(FilterPick::Unread);
+        ui.close();
+    }
+    ui.separator();
+    for l in state.labels() {
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());
+        let p = theme::palette(ui);
+        if response.hovered() || current == Some(l.id) {
+            ui.painter().rect_filled(rect, 4.0, p.row_hover);
+        }
+        chat_list_menu::tag_glyph(
+            ui.painter(),
+            rect.left_center() + vec2(10.0, 0.0),
+            13.0,
+            chat_list_menu::label_color(&l.color),
+        );
+        ui.painter().text(
+            rect.left_center() + vec2(26.0, 0.0),
+            Align2::LEFT_CENTER,
+            l.display_name(),
+            theme::regular(14.0),
+            p.text,
+        );
+        if response.clicked() {
+            *picked = Some(FilterPick::Label(l.id));
+            ui.close();
+        }
+    }
+    ui.separator();
+    if ui.button(t("list.manage_labels")).clicked() {
+        *picked = Some(FilterPick::Manage);
+        ui.close();
+    }
 }
 
 /// The "@" marker: a small round badge ("you were mentioned") whose right edge is at

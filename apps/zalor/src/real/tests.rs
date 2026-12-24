@@ -114,6 +114,7 @@ fn stored_session(device: &DeviceId) -> Session {
         send2me_id: None,
         extra_ver: None,
         task_setting: Some(serde_json::json!({"enable_feature": 1})),
+        pin_limits: None,
     }
 }
 

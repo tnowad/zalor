@@ -505,3 +505,44 @@ fn hiding_with_a_pin_goes_straight_through() {
     ));
     assert!(!rig.list.dialogs.is_open());
 }
+
+#[test]
+fn pinning_past_the_limit_opens_the_dialog() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.apply(ClientEvent::List(ListEvent::PinLimits(
+        zalor_model::list_actions::PinLimits {
+            focused: 1,
+            other: 1,
+        },
+    )));
+    let ctx = rig.ctx.clone();
+    for name in ["a", "b"] {
+        rig.list.out.intents.push(ListIntent::Pin(conv(name), true));
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+    }
+    let core = rig.model.lock();
+    assert!(core.state().conversation(&conv("a")).unwrap().is_pinned());
+    assert!(!core.state().conversation(&conv("b")).unwrap().is_pinned());
+    assert_eq!(
+        core.state().pin_blocked(&conv("b")),
+        Some((1, vec![conv("a")]))
+    );
+    drop(core);
+    // The first frame of a window only measures it.
+    let mut shown = Vec::new();
+    for _ in 0..2 {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.drive(ui.ctx(), &mut model.lock());
+        });
+        shown = texts(&out);
+        out.textures_delta.clear();
+    }
+    assert!(
+        shown.iter().any(|t| t.contains("at the same time")),
+        "{shown:?}"
+    );
+}

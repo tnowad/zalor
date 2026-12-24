@@ -69,6 +69,7 @@ mod noti_center;
 mod perf_tests;
 mod picker;
 mod pin_banner;
+mod pin_limit;
 mod presence;
 mod privacy_ui;
 #[cfg(test)]
