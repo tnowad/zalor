@@ -378,6 +378,10 @@ pub(crate) fn file_detail(a: &Attachment) -> String {
         ),
         AttachmentKind::Voice => t("parts.voice_message").to_owned(),
         AttachmentKind::Video { .. } => tf("parts.video_size", &[("size", &human_size(a.size))]),
+        _ if a.folder && a.size > 0 => {
+            format!("{} · {}", t("parts.folder"), human_size(a.size))
+        }
+        _ if a.folder => t("parts.folder").to_owned(),
         _ if a.size > 0 => human_size(a.size),
         _ => t("parts.file").to_owned(),
     }

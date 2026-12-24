@@ -190,6 +190,7 @@ fn gif_voice_and_file() {
             ext: "xlsx".into(),
             url: "https://f.test/gr/a/b".into(),
             thumb: String::new(),
+            folder: false,
         })
     );
 }

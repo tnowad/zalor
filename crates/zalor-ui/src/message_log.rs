@@ -3028,7 +3028,7 @@ fn paint_file_card(
         .name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| e.len() <= 4)
+        .filter(|e| e.len() <= 4 && !a.folder)
         .unwrap_or_default();
     // A 38×48 file-type tile, as tall as the card.
     let tile = Rect::from_min_size(rect.min, vec2(38.0, rect.height()));
@@ -3055,6 +3055,8 @@ fn paint_file_card(
                 icons::PLAY
             };
             (icon.to_owned(), FontId::proportional(18.0))
+        } else if a.folder {
+            (icons::FOLDER.to_owned(), FontId::proportional(20.0))
         } else if ext.is_empty() {
             (icons::FILE.to_owned(), FontId::proportional(18.0))
         } else {
@@ -3084,7 +3086,7 @@ fn paint_file_card(
             a,
         ));
     } else {
-        let mut name = crate::emoji_art::single_line(&a.name, theme::semibold(14.0), p.text);
+        let mut name = crate::emoji_art::single_line(a.title(), theme::semibold(14.0), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
         let name = painter.layout_job(name);
         crate::emoji_art::paint_galley(

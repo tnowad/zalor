@@ -117,6 +117,8 @@ pub struct FileInfo {
     pub ext: String,
     pub url: String,
     pub thumb: String,
+    /// A folder sent as a zip (`params.fType` 2).
+    pub folder: bool,
 }
 
 /// A sticker. `url` is the picture to show.
@@ -521,6 +523,7 @@ fn file(c: &Value, p: &Value) -> FileInfo {
         ext: ext.to_ascii_lowercase(),
         url: first(c, &["href", "fileUrl"]),
         thumb: pic(first(c, &["thumb"])),
+        folder: n(p, "fType") == Some(2),
     }
 }
 

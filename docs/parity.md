@@ -114,14 +114,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Quote / reply card — ✅ — click jumps to the original — — msgType `webchat` + `quote`
 - [x] Photos, albums (grouped photos with caption) — ✅ — viewer with zoom and prev/next — — `chat.photo`; STR_ALBUM_MSG_NO_BRACKET
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
-- [ ] GIF messages — 🟡 — shown as the first frame, not animated — S — `chat.gif`; STR_FORWARD_GIF
+- [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md
 - [x] Video messages, in-app playback (H.264 + AAC, controls bar, full screen, seek, volume) — ✅ — `zalor-video` — — `chat.video.msg`; STR_VIDEO_INLINE_FULLSCREEN @2075410
 - [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player — S — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
 - [ ] Voice-to-text on a voice message — ❌ — needs the Zalo AI endpoint, not mapped — M — STR_VOICE_TO_TEXT_* @19776153
 - [x] Files (icon, name, size, download, open, save as, show in folder, open with) — ✅ — `files/` — — `share.file`
-- [ ] Folder messages (folder icon, "Folder" label) — 🟡 — shown as a file — S — STR_FOLDER_MSG; `fType` 2
+- [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
 - [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — ❌ — download fails with a generic error — M — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
 - [ ] Expired photo / video placeholder ("content unavailable on this device") — ❌ — — S — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
 - [ ] Stickers (static and animated) — 🔄 — rendering works; sticker work is in progress — — `chat.sticker`

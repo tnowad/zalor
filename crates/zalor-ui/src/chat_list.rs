@@ -896,6 +896,8 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
         (Some(icons::MICROPHONE), t("parts.voice_message").to_owned())
     } else if let Some(name) = text.strip_prefix("[File] ") {
         (Some(icons::FILE), name.to_owned())
+    } else if let Some(name) = text.strip_prefix("[Folder] ") {
+        (Some(icons::FOLDER), name.to_owned())
     } else if let Some(rest) = text.strip_prefix("[Link]") {
         (Some(icons::LINK), rest.trim_start().to_owned())
     } else if let Some(rest) = text.strip_prefix("[Location]") {

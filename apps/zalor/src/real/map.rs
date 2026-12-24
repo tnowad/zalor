@@ -116,6 +116,7 @@ fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
         thumb_url: opt(m.thumb),
         full_url: opt(m.hd),
         duration_ms: m.duration_ms,
+        folder: false,
         album: m.album.map(|a| Album {
             id: a.id,
             index: a.index,
@@ -216,6 +217,7 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             size: f.size,
             url: opt(f.url),
             thumb_url: opt(f.thumb),
+            folder: f.folder,
             ..Attachment::default()
         }),
         Content::Sticker(s) => MessageBody::Sticker(Sticker {

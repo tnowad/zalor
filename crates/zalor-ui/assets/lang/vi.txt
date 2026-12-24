@@ -222,6 +222,7 @@ login.new_code = Lấy mã mới
 login.try_again = Thử lại
 parts.voice_message = Tin nhắn thoại
 parts.file = Tệp
+parts.folder = Thư mục
 parts.contact_card = Danh thiếp
 parts.location = Vị trí
 parts.open_map = Mở bản đồ
