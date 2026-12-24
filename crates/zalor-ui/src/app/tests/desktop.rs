@@ -888,6 +888,8 @@ fn links_from_outside_ask_before_anything_is_sent() {
 fn a_hidden_window_gets_the_new_count_too() {
     let mut h = Headless::new();
     let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    // X11: the window is the root viewport, hidden rather than closed.
+    rig.app.lifecycle = Lifecycle::new(Surface::Root { can_hide: true });
     rig.signed_in();
     h.frame(&mut rig, vec![]);
     let plain = rig.app.title();
