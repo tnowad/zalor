@@ -8,6 +8,11 @@ use std::collections::BTreeMap;
 
 use crate::ids::{ConvId, UserId};
 
+mod line;
+mod schedule;
+pub use line::{LineKind, line_kind};
+pub use schedule::{Schedule, TaskRepeat};
+
 /// `TODO_STATUS`: an assignee's (or the task's) progress.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TodoStatus {
@@ -69,6 +74,9 @@ pub struct Task {
     pub conv: Option<ConvId>,
     /// The message it was made from.
     pub msg_id: Option<String>,
+    /// The reminder and its repeat.
+    #[serde(default)]
+    pub schedule: Option<Schedule>,
 }
 
 /// What a task is to one user (`classifyTodoItem`).
@@ -187,6 +195,8 @@ pub struct TodoState {
     /// The server turned the feature off (`task_setting.enable_feature` is not 1): the PC client
     /// shows no To-do entry. Unknown counts as on.
     disabled: bool,
+    /// `task_setting.enable_repeat == 1`: the editor offers the reminder.
+    repeat: bool,
 }
 
 /// Why a board action failed, and its message in the PC client's words.
@@ -212,6 +222,8 @@ pub enum TodoNotice {
     Accepted,
     /// `STR_YOU_REOPEN_TASK`.
     Reopened,
+    /// `STR_UPDATE_TODO_SUCCESS`.
+    Updated,
     /// `STR_TIP_YOU_REMINDED`.
     Reminded,
 }
@@ -237,6 +249,8 @@ pub enum TodoEvent {
         id: Option<String>,
         notice: TodoNotice,
     },
+    /// Whether the account may set a repeating reminder (`task_setting.enable_repeat == 1`).
+    Repeat(bool),
     /// Say something small to the user (reminded).
     Notice(TodoNotice),
 }
@@ -257,6 +271,8 @@ pub enum TodoCommand {
     Delete {
         id: String,
     },
+    /// The creator's edit of a task (`todo/update`), as it should be afterwards.
+    Update(Box<Task>),
     /// "Remind": asks the assignees to update (`todo/ding`).
     Remind {
         id: String,
@@ -272,6 +288,8 @@ pub struct TaskDraft {
     pub watchers: Vec<UserId>,
     /// Due time, Unix milliseconds.
     pub due: Option<i64>,
+    /// The reminder.
+    pub schedule: Option<Schedule>,
 }
 
 /// A task to make. `local_id` is the pending message row that carries the task's text.
@@ -284,6 +302,7 @@ pub struct NewTask {
     pub assignees: Vec<UserId>,
     pub watchers: Vec<UserId>,
     pub due: Option<i64>,
+    pub schedule: Option<Schedule>,
     /// The creator is the only assignee: the task starts accepted.
     pub self_only: bool,
 }
@@ -297,6 +316,30 @@ pub enum NewTaskProblem {
     NoAssignee,
     /// `STR_ERR_TIME_IN_PAST`.
     DueInPast,
+    /// The reminder is in the past.
+    ReminderInPast,
+    /// The reminder is after the due time (the editor's `maxValidTimeValue`).
+    ReminderAfterDue,
+    /// Nothing was changed (`STR_SAME_TODO`).
+    Same,
+}
+
+/// The editor's checks of a reminder against the due time.
+pub fn check_reminder(
+    schedule: Option<&Schedule>,
+    due: Option<i64>,
+    now: i64,
+) -> Result<(), NewTaskProblem> {
+    let Some(s) = schedule else {
+        return Ok(());
+    };
+    if s.start < now {
+        return Err(NewTaskProblem::ReminderInPast);
+    }
+    if due.is_some_and(|d| s.start > d) {
+        return Err(NewTaskProblem::ReminderAfterDue);
+    }
+    Ok(())
 }
 
 /// The editor's checks: content, an assignee and a due time that is not in the past.
@@ -333,6 +376,11 @@ impl TodoState {
     /// False when the server turned the To-do feature off for the account.
     pub fn is_enabled(&self) -> bool {
         !self.disabled
+    }
+
+    /// Whether the editor offers a reminder and repeat.
+    pub fn can_repeat(&self) -> bool {
+        self.repeat
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -475,6 +523,13 @@ impl TodoState {
         Some(())
     }
 
+    /// Shows an edited task at once, remembering the old one for [`Self::revert`].
+    pub(crate) fn replace_local(&mut self, task: Task) {
+        if let Some(old) = self.tasks.insert(task.id.clone(), task.clone()) {
+            self.reverting.entry(task.id).or_insert(old);
+        }
+    }
+
     /// Takes back the optimistic change of `id`.
     fn revert(&mut self, id: &str) {
         if let Some(old) = self.reverting.remove(id) {
@@ -496,6 +551,7 @@ impl TodoState {
                 }
             }
             TodoEvent::Enabled(on) => self.disabled = !on,
+            TodoEvent::Repeat(on) => self.repeat = on,
             TodoEvent::SyncFailed => {
                 self.loading = false;
                 self.failed = true;

@@ -317,10 +317,10 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Group reminders and 1-1 reminders, due notification — ✅ — — — Modal REMINDER_COMPOSE
 - [x] Notes (board notes) — ✅ — — — Modal NOTICE_COMPOSE
-- [ ] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, accept / complete / reopen / remind / delete / jump, unverified calls; no edit, search or statistics — L — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
-- [ ] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date; no repeat or reminder, not from a message's menu — L — STR_TODO_*, PC@12400001
-- [ ] Task banners in a conversation ("N tasks assigned to you") — ❌ — — M — STR_TODO_BANNER_*
-- [ ] Todo notifications (due soon, overdue, accepted, reopened) — ❌ — — M — STR_TODO_DUE_TASK, STR_TODO_OVERDUE
+- [x] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, search, accept / complete / reopen / remind / delete / jump, the creator's edit, unverified calls; no advanced search, comment / progress report or detail view (statistics popups are ⛔ below) — M — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
+- [x] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date, reminder with no / daily / weekly / monthly repeat (offered when `task_setting.enable_repeat` is 1), unverified calls; no weekday picker (a rule set elsewhere is kept on edit), not from a message's menu — S — STR_TODO_*, PC@12400001
+- [ ] Task banners in a conversation ("N tasks assigned to you") — ⛔ — PC 26.12.10 has only the STR_TODO_BANNER_* texts, no code draws them — — STR_TODO_BANNER_*
+- [x] Todo notifications (due soon, overdue, accepted, reopened) — ✅ — a `chat.todo` line notifies with who did what (assigned, asked for an update, due, repeat reminder, accepted, completed, reopened, deleted, updated). As on the PC the due reminders are the server's lines (STR_TODO_DUE_TASK and STR_TODO_OVERDUE are unused there); no accept / complete buttons on the notification — — `todo/line.rs`
 - [ ] Todo onboarding and statistics popups — ⛔ — marketing UI — — STR_TODO_ONBOARDING_*
 - [ ] Auto-reply messages (busy-time auto replies with schedule) — ❌ — client has the calls — M — Modal AR_MANAGE @4849542, AR_EDITOR; `/api/autoreply/*`; STR_AR_*
 - [ ] Busy / away / online status and the busy-mode summary — ❌ — — M — STR_BUSY_MODE @13202177, Modal BUSY_PREVIEW @5709480; `/api/social/profile/mode`

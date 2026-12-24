@@ -110,8 +110,8 @@ pub use state::{
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{
-    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
-    TodoNotice, TodoState, TodoStatus,
+    Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
+    TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,
 };
 pub use transfer::{Transfer, human_size};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};

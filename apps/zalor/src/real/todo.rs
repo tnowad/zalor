@@ -18,14 +18,15 @@ use rand_core::RngCore as _;
 use zalo_client::api::SendGroupText;
 use zalo_client::api::todo::{
     CreateTodo, DATE_CUSTOM, DATE_NONE, DeleteTodo, DingTodo, GetTodo, NewTodo, SRC_EMPTY_SCREEN,
-    STATUS_IN_PROCESS, STATUS_WAITING, SetTodoStatus, TodoItem, VerifyTodos,
+    STATUS_IN_PROCESS, STATUS_WAITING, SetTodoStatus, TodoAssignee, TodoItem, UpdateTodo,
+    VerifyTodos,
 };
 use zalo_client::api::unverified::SendText;
 use zalo_client::{Error, SignedPlainCodec, Transport};
 use zalo_realtime::ThreadKind;
 use zalor_model::{
-    Assignee, ClientEvent, MsgId, NewTask, Task, TodoCommand, TodoEvent, TodoNotice, TodoStatus,
-    UserId,
+    Assignee, ClientEvent, MsgId, NewTask, Schedule, Task, TodoCommand, TodoEvent, TodoNotice,
+    TodoStatus, UserId,
 };
 
 use super::todo_store::{self, Block, Plan, Setting, Stored, plan};
@@ -72,7 +73,90 @@ pub(super) fn task_of(item: &TodoItem, me: Option<&str>) -> Task {
         updated: item.update_time,
         conv: conv.filter(|_| me.is_some()),
         msg_id: (!item.msg_id.is_empty()).then(|| item.msg_id.clone()),
+        schedule: item.schedule.as_ref().and_then(schedule_of),
     }
+}
+
+/// `{startTime, repeat, endTime}` as the model has it.
+fn schedule_of(v: &serde_json::Value) -> Option<Schedule> {
+    let start = v.get("startTime").and_then(|s| {
+        s.as_i64()
+            .or_else(|| s.as_str().and_then(|s| s.parse().ok()))
+    })?;
+    Some(Schedule {
+        start,
+        cron: v
+            .get("repeat")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+    })
+}
+
+fn schedule_wire(s: &Schedule) -> serde_json::Value {
+    serde_json::json!({"startTime": s.start, "repeat": s.cron, "endTime": s.end()})
+}
+
+/// An edited task as `todo/update` takes it.
+fn item_of(task: &Task) -> TodoItem {
+    let (to_uid, is_group) = task
+        .conv
+        .as_ref()
+        .and_then(map::parse_conv)
+        .map_or_else(Default::default, |(kind, id)| {
+            (id.to_owned(), kind == ThreadKind::Group)
+        });
+    TodoItem {
+        id: task.id.clone(),
+        creator: task.creator.as_str().to_owned(),
+        assignees: task
+            .assignees
+            .iter()
+            .map(|a| TodoAssignee {
+                user_id: a.user.as_str().to_owned(),
+                status: a.status.wire(),
+            })
+            .collect(),
+        watchers: task
+            .watchers
+            .iter()
+            .map(|w| w.as_str().to_owned())
+            .collect(),
+        content: task.content.clone(),
+        description: task.description.clone(),
+        due_date: task.due.unwrap_or(-1),
+        date_default_type: task.date_type,
+        status: task.status.wire(),
+        update_time: task.updated,
+        to_uid,
+        is_group,
+        msg_id: task.msg_id.clone().unwrap_or_default(),
+        schedule: task.schedule.as_ref().map(schedule_wire),
+    }
+}
+
+/// The creator's edit.
+async fn update<T: Transport + 'static>(live: &Live<T>, task: Task) {
+    let call = UpdateTodo {
+        item: item_of(&task),
+    };
+    let event = match live.api.call_api(&call, &live.codec).await {
+        // An answer without the task: the optimistic copy stands.
+        Ok(item) if item.id.is_empty() => TodoEvent::Changed(task),
+        Ok(item) => {
+            let mut answered = task_of(&item, Some(&live.uid));
+            answered.conv = task.conv.or(answered.conv);
+            TodoEvent::Changed(answered)
+        }
+        Err(e) => {
+            log::warn!("updating task {} failed: {e}", task.id);
+            TodoEvent::Failed {
+                id: Some(task.id),
+                notice: notice(&e, TodoNotice::UpdateFailed),
+            }
+        }
+    };
+    emit(live, event);
 }
 
 /// The failure the PC client words for an error code: 166 "not allowed", 212 "not found".
@@ -96,6 +180,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: TodoCommand) {
     match command {
         TodoCommand::Load => load(&live).await,
         TodoCommand::Create(new) => create(&live, new).await,
+        TodoCommand::Update(task) => update(&live, *task).await,
         TodoCommand::SetStatus { id, status } => set_status(&live, id, status).await,
         TodoCommand::Delete { id } => {
             let event = match live
@@ -161,12 +246,24 @@ fn describe(e: &Error) -> String {
     }
 }
 
+/// `task_setting.enable_repeat == 1`: the editor offers a reminder.
+fn repeat_on(setting: Option<&serde_json::Value>) -> bool {
+    setting
+        .and_then(|s| s.get("enable_repeat"))
+        .and_then(serde_json::Value::as_i64)
+        == Some(1)
+}
+
 /// Reads the board as `getAllTodos` does: nothing unless the feature is on; the stored tasks
 /// while the last read is younger than `verify_time`; else `todo/verify` from the stored cursor,
 /// again with each answer's `scrollId`, until nothing new comes (`__verifyTodoInternal`).
 async fn load<T: Transport + 'static>(live: &Live<T>) {
     let setting = Setting::of(live.task_setting().as_ref());
     emit(live, TodoEvent::Enabled(setting.enabled));
+    emit(
+        live,
+        TodoEvent::Repeat(repeat_on(live.task_setting().as_ref())),
+    );
     if !setting.enabled {
         log::info!("the to-do feature is off for this account (task_setting.enable_feature)");
         return emit(
@@ -439,7 +536,7 @@ async fn create<T: Transport + 'static>(live: &Live<T>, new: NewTask) {
         cli_msg_id: client_id.to_string(),
         msg_id,
         owner: live.uid.clone(),
-        schedule: None,
+        schedule: new.schedule.as_ref().map(schedule_wire),
         src: SRC_EMPTY_SCREEN,
     });
     let event = match live.api.call_api(&call, &live.codec).await {
@@ -523,6 +620,18 @@ mod tests {
         assert_eq!(conv_of(&t, "9").unwrap().as_str(), "u:5");
         // Made by me: the chat is with the one it was sent to.
         assert_eq!(conv_of(&t, "5").unwrap().as_str(), "u:8");
+    }
+
+    #[test]
+    fn an_edit_keeps_the_chat_and_the_reminder() {
+        let t = item(&json!({"id": 1, "creator": "9", "dueDate": 500,
+            "extra": {"toUid": "77", "isGroup": true},
+            "schedule": {"startTime": 400, "repeat": "0 0 9 * * ? * | d 1", "endTime": -1}}));
+        let task = task_of(&t, Some("9"));
+        let back = item_of(&task);
+        assert_eq!((back.to_uid.as_str(), back.is_group), ("77", true));
+        assert_eq!(back.due_date, 500);
+        assert_eq!(back.schedule, t.schedule);
     }
 
     #[test]
