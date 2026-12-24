@@ -190,6 +190,8 @@ pub struct AppPrefs {
     pub double_click_reply: bool,
     /// Typing `@` in a group offers its members (PC's "Suggest mentions").
     pub suggest_mentions: bool,
+    /// Zalo Android's chat switches.
+    pub chat: crate::chat_prefs::ChatPrefs,
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
     /// The screenshot shortcuts.
@@ -243,6 +245,7 @@ impl Default for AppPrefs {
             show_typing: true,
             double_click_reply: true,
             suggest_mentions: true,
+            chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,

@@ -150,6 +150,25 @@ fn enter_sends_and_shift_enter_adds_a_line() {
     assert!(sent(&out).is_none());
 }
 
+#[test]
+fn with_enter_sends_off_enter_adds_a_line_and_ctrl_enter_sends() {
+    let mut rig = Rig::new();
+    crate::chat_prefs::set(
+        &rig.ctx,
+        crate::ChatPrefs {
+            enter_sends: false,
+            ..crate::ChatPrefs::default()
+        },
+    );
+    rig.type_text("u:2", "xin");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none());
+    rig.type_text("u:2", "chào");
+    assert_eq!(rig.text("u:2"), "xin\nchào");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::COMMAND)]);
+    assert_eq!(sent(&out).expect("sent").0.text, "xin\nchào");
+}
+
 fn preedit(t: &str) -> Event {
     Event::Ime(ImeEvent::Preedit {
         text: t.into(),

@@ -848,6 +848,9 @@ impl UiApp {
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
+        core.state_mut()
+            .set_send_hd(self.app_prefs.chat.hd_photos);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {

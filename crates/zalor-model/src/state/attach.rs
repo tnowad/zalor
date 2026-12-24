@@ -52,6 +52,11 @@ impl State {
             .then_some(Command::Attach(AttachCommand::LoadBanks))
     }
 
+    /// "Send photos in HD by default": photos go at their original size.
+    pub fn set_send_hd(&mut self, hd: bool) {
+        self.send_hd = hd;
+    }
+
     /// Sends `photos` to `conv` (an album when there are two or more). Adds one pending image
     /// message and one upload chip per photo. `None` when signed out, `conv` is unknown or
     /// nothing was picked.
@@ -82,7 +87,7 @@ impl State {
         Some(Command::Attach(AttachCommand::SendPhotos {
             conv: conv.clone(),
             items,
-            hd,
+            hd: hd || self.send_hd,
         }))
     }
 
@@ -450,6 +455,18 @@ mod tests {
         assert_eq!(a.viewer_url(), Some("https://cdn/org"));
         assert_eq!(a.full_url, None, "same as `url`: no second picture");
         assert_eq!(s.uploads(&conv).count(), 0);
+    }
+
+    #[test]
+    fn hd_by_default_sends_the_original() {
+        let (mut s, conv) = signed_in();
+        s.set_send_hd(true);
+        let Some(Command::Attach(AttachCommand::SendPhotos { hd, .. })) =
+            s.send_photos(&conv, vec![pasted("a.png")], false, Timestamp(1))
+        else {
+            panic!("no command");
+        };
+        assert!(hd);
     }
 
     #[test]

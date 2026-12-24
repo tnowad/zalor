@@ -58,10 +58,10 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 
 - [ ] Chat and list font size — 🟡 — zalor has whole-UI zoom only — S — yes — str_setting_font_size_*
 - [ ] Open a chat at the last-read or newest message (setting) — ❌ — S — yes — str_setting_display_msg_*, server setting id 40
-- [ ] Auto-convert voice messages to text — ❌ — zalor converts on click — S — yes — str_convert_voice_to_text_automatically
-- [ ] Auto-play voice messages in sequence — ❌ — S — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
-- [ ] Enter sends vs newline toggle — ❌ — S — yes — setting_enter_send_msg_title
-- [ ] Send photos in HD by default — ❌ — zalor chooses per send — S — yes — setting_photo_hd_title
+- [x] Auto-convert voice messages to text — ✅ — switch in Settings > General; received voice messages are converted as they are shown (Zalo AI endpoint, unverified) — S — yes — str_convert_voice_to_text_automatically
+- [x] Auto-play voice messages in sequence — ✅ — switch in Settings > General, off by default, kept on this device — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
+- [x] Enter sends vs newline toggle — ✅ — switch in Settings > General; off, Ctrl+Enter or the send button sends — yes — setting_enter_send_msg_title
+- [x] Send photos in HD by default — ✅ — switch in Settings > General — S — yes — setting_photo_hd_title
 - [ ] Detect QR codes in photos (with a switch) — ❌ — S/M — yes — setting_privacy_auto_qr_photo
 - [ ] Settings synced with the account — 🟡 — zalor syncs privacy keys and mutes; Android writes generic numeric settings (stickers suggest 19, suggestions 20, theme 31, labels 38, font 54, 2FA 43, ...) — M — yes — `j820.s(id, value)`, gfv.s3 cmd 271
 - [ ] Bank-card / payment-card suggestions when typing account or invoice info — ❌ — S — yes — str_setting_opt_in_out_bank_card_csc, setting_privacy_parse_invoice_card. FLAG money

@@ -419,6 +419,7 @@ impl Composer {
         let mut accept = None;
         let sheet_mode = sheet_paste::mode(&ctx);
         let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
+        let enter_sends = crate::chat_prefs::get(&ctx).enter_sends;
         if focused && !composing {
             ui.input_mut(|i| {
                 if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
@@ -450,7 +451,14 @@ impl Composer {
                 if cmd.is_some() && take_key(i, Modifiers::NONE, Key::Escape) {
                     self.command_dismissed = true;
                 }
-                if accept.is_none() && take_key(i, Modifiers::NONE, Key::Enter) {
+                // With "Enter sends" off, Enter is the text edit's new line and Ctrl+Enter
+                // sends.
+                let send_key = if enter_sends || cmd.is_some() {
+                    Modifiers::NONE
+                } else {
+                    Modifiers::COMMAND
+                };
+                if accept.is_none() && take_key(i, send_key, Key::Enter) {
                     // In a command Enter picks a result; the command itself is not sent.
                     if cmd.is_some() {
                         command_enter = true;

@@ -376,6 +376,34 @@ fn messages_card(
             Some(t("settings.suggest_mentions_hint")),
             true,
         );
+        switch(
+            ui,
+            &mut prefs.chat.enter_sends,
+            t("settings.enter_sends"),
+            Some(t("settings.enter_sends_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.hd_photos,
+            t("settings.hd_photos"),
+            None,
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.play_voices_in_sequence,
+            t("settings.voice_sequence"),
+            None,
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.auto_voice_text,
+            t("settings.auto_voice_text"),
+            Some(t("settings.auto_voice_text_hint")),
+            true,
+        );
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(

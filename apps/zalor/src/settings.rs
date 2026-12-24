@@ -79,6 +79,8 @@ pub struct Settings {
     pub double_click_reply: bool,
     /// `@` offers group members.
     pub suggest_mentions: bool,
+    /// Enter sends, HD photos, voice messages in sequence, voice to text.
+    pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
     /// The screenshot shortcuts.
@@ -151,6 +153,7 @@ impl Settings {
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
             suggest_mentions: self.suggest_mentions,
+            chat: self.chat,
             avatar_background: self.avatar_background,
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
@@ -197,6 +200,7 @@ impl Settings {
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
         self.suggest_mentions = prefs.suggest_mentions;
+        self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
@@ -279,6 +283,7 @@ impl Default for Settings {
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
+            chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
@@ -467,6 +472,10 @@ mod tests {
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
+            chat: zalor_ui::ChatPrefs {
+                enter_sends: false,
+                ..zalor_ui::ChatPrefs::default()
+            },
             suggest_mentions: false,
             avatar_background: true,
             screenshot_keys: {
