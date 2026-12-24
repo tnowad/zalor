@@ -1,7 +1,7 @@
 //! Realtime events.
 
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 
 use zalo_realtime::ChatMessage;
 
@@ -45,7 +45,7 @@ impl<P: Platform> Runner<P> {
     /// caught, and a message that was not shown yet is set aside as it came.
     fn chat_message(&self, live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
         let shown = Cell::new(false);
-        let handled = catch_unwind(AssertUnwindSafe(|| {
+        let handled = zalo_redact::catching(AssertUnwindSafe(|| {
             if remote_delete::is_delete(&m) {
                 for event in remote_delete::events_for(live, &m) {
                     self.emit(event);
