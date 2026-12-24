@@ -12,6 +12,17 @@ pub(crate) enum Kind {
     Text = 0,
     /// The message composer: the soft keyboard's Return starts a new line and never sends.
     Message = 1,
+    /// A query: no forced capitals or autocorrect, and a Search key.
+    Search = 2,
+    /// Codes, links and the like: no capitals, autocorrect or suggestions.
+    Code = 3,
+    /// Digits. In a password field, a numeric PIN.
+    Number = 4,
+    Phone = 5,
+    /// `dd/mm/yyyy`.
+    Date = 6,
+    /// `HH:MM`.
+    Time = 7,
 }
 
 /// Says what the `TextEdit` behind `response` takes.

@@ -45,11 +45,12 @@ impl ContactPicker {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
                             .hint_text(t("common.search_friends"))
                             .desired_width(380.0),
                     );
+                    crate::keyboard::set(&field, crate::keyboard::Kind::Search);
                 });
                 let q = self.query.to_lowercase();
                 egui::ScrollArea::vertical()
@@ -189,7 +190,8 @@ impl BankDialog {
                         self.bank_picker(ui, state);
                         ui.horizontal(|ui| {
                             ui.label(t("attach.account_number"));
-                            ui.text_edit_singleline(&mut self.form.account_number);
+                            let field = ui.text_edit_singleline(&mut self.form.account_number);
+                            crate::keyboard::set(&field, crate::keyboard::Kind::Number);
                         });
                         ui.horizontal(|ui| {
                             ui.label(t("attach.account_holder"));
@@ -308,8 +310,9 @@ impl BankDialog {
         if banks.is_empty() {
             ui.horizontal(|ui| {
                 ui.label(t("attach.bank_bin"));
-                ui.text_edit_singleline(&mut self.form.bin)
-                    .on_hover_text(t("attach.bank_loading"));
+                let field = ui.text_edit_singleline(&mut self.form.bin);
+                crate::keyboard::set(&field, crate::keyboard::Kind::Number);
+                field.on_hover_text(t("attach.bank_loading"));
             });
             ui.horizontal(|ui| {
                 ui.label(t("attach.bank_name"));
@@ -327,7 +330,8 @@ impl BankDialog {
             .width(300.0)
             .height(300.0)
             .show_ui(ui, |ui| {
-                ui.text_edit_singleline(&mut self.bank_query);
+                let field = ui.text_edit_singleline(&mut self.bank_query);
+                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
                 let q = self.bank_query.to_lowercase();
                 for b in banks.iter().filter(|b| {
                     q.is_empty()

@@ -776,6 +776,7 @@ pub(crate) fn search_field(
             .font(theme::regular(13.0))
             .desired_width(edit_rect.width()),
     );
+    crate::keyboard::set(&field, crate::keyboard::Kind::Search);
     if clear {
         let x_rect = Rect::from_center_size(
             Pos2::new(rect.max.x - 16.0, rect.center().y),

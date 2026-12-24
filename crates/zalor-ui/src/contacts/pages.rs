@@ -615,6 +615,7 @@ pub(super) fn find(
                         .hint_text(t("contacts.phone_number"))
                         .desired_width(260.0),
                 );
+                crate::keyboard::set(&edit, crate::keyboard::Kind::Phone);
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
                 if (button(

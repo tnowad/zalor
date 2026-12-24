@@ -402,3 +402,14 @@ fn a_new_line_from_the_keyboard_stays_in_a_message_without_a_restart() {
     assert!(field.sent.is_empty());
     assert_eq!(field.keyboard.restarts, restarts);
 }
+
+#[test]
+fn the_keyboard_is_told_what_a_field_takes() {
+    let mut field = Field::new("", false, false);
+    assert_eq!(field.keyboard.kind, Kind::Text);
+    let response = field.ctx.read_response(Id::unique("field")).unwrap();
+    keyboard::set(&response, Kind::Phone);
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Phone);
+    field.type_step(0, "09");
+}

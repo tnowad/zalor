@@ -27,6 +27,12 @@ final class ImeView extends View {
 
     // keyboard::Kind in Rust.
     private static final int KIND_MESSAGE = 1;
+    private static final int KIND_SEARCH = 2;
+    private static final int KIND_CODE = 3;
+    private static final int KIND_NUMBER = 4;
+    private static final int KIND_PHONE = 5;
+    private static final int KIND_DATE = 6;
+    private static final int KIND_TIME = 7;
 
     private static native void nativeState(int epoch, String text, int start, int end);
 
@@ -84,21 +90,50 @@ final class ImeView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo info) {
-        info.inputType = InputType.TYPE_CLASS_TEXT
-                | (password
-                        ? InputType.TYPE_TEXT_VARIATION_PASSWORD
-                        : InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-                                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        info.inputType = inputType();
         info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
         if (kind == KIND_MESSAGE) {
             // A Return key, not a Send action: the composer has its own send button.
             info.imeOptions |= EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        } else if (kind == KIND_SEARCH) {
+            info.imeOptions |= EditorInfo.IME_ACTION_SEARCH;
+        }
+        if (password) {
+            info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
         }
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
         connection = new Connection();
         return connection;
+    }
+
+    private int inputType() {
+        if (password) {
+            return kind == KIND_NUMBER
+                    ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                    : InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        }
+        switch (kind) {
+            case KIND_SEARCH:
+                return InputType.TYPE_CLASS_TEXT;
+            case KIND_CODE:
+                return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            case KIND_NUMBER:
+                return InputType.TYPE_CLASS_NUMBER;
+            case KIND_PHONE:
+                return InputType.TYPE_CLASS_PHONE;
+            case KIND_DATE:
+                return InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE;
+            case KIND_TIME:
+                return InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME;
+            default:
+                return InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                        | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        }
     }
 
     private void updateSelection() {
