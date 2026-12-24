@@ -557,6 +557,7 @@ fn file_send_params() {
         file_url: "https://f".into(),
         send_source: send_source::DEFAULT,
         ttl: 0,
+        folder: None,
     };
     let p = f.params(&info());
     assert_eq!(

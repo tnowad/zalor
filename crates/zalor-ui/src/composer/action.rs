@@ -48,6 +48,8 @@ pub enum ComposerAction {
     CreateNote,
     /// The draft was sent with these pasted images queued: send them after the text.
     SendImages(Vec<PastedImage>),
+    /// More menu: "Send folder".
+    SendFolder,
 }
 
 impl ComposerAction {
@@ -55,7 +57,7 @@ impl ComposerAction {
     pub fn label(&self) -> &'static str {
         match self {
             Self::PickPhotos => t("composer.sending_photos"),
-            Self::AttachFile => t("composer.sending_files"),
+            Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::ShareContact => t("composer.sharing_card"),
             Self::Screenshot { .. } => t("composer.screenshots"),
             Self::BankAccount => t("composer.sending_bank"),
@@ -86,6 +88,7 @@ pub fn handle(
     let request = match action {
         ComposerAction::PickPhotos => AttachRequest::PickPhotos,
         ComposerAction::AttachFile => AttachRequest::AttachFile,
+        ComposerAction::SendFolder => AttachRequest::SendFolder,
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,

@@ -1689,6 +1689,9 @@ impl<P: Platform> Runner<P> {
         self.start_calls(&live);
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
+            session.important_msg_config.as_ref(),
+        )));
         if let Some(live) = &self.live {
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
         }
@@ -2096,6 +2099,7 @@ impl<P: Platform> Runner<P> {
                 None => self.emit(actions::signed_out(c)),
             },
             c @ (Command::SendRich { .. }
+            | Command::SendUrgent { .. }
             | Command::SendSticker { .. }
             | Command::LoadGroupMembers { .. }
             | Command::LoadStickerPacks

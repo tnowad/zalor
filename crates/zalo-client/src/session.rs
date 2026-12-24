@@ -64,6 +64,10 @@ pub struct Session {
     /// while off (`getAllTodos`). Not secret. Absent in sessions saved before it was stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_setting: Option<Value>,
+    /// `settings.features.important_msg_config`: whether messages may be marked important or
+    /// urgent (`enable_mark_urgency`, the PC's default is off) and their limits. Not secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub important_msg_config: Option<Value>,
 }
 
 impl fmt::Debug for Session {
@@ -83,6 +87,7 @@ impl fmt::Debug for Session {
             .field("send2me_id", &self.send2me_id.as_ref().map(|_| "<set>"))
             .field("extra_ver", &self.extra_ver)
             .field("task_setting", &self.task_setting)
+            .field("important_msg_config", &self.important_msg_config)
             .finish()
     }
 }
@@ -630,6 +635,7 @@ mod tests {
             send2me_id: None,
             extra_ver: None,
             task_setting: None,
+            important_msg_config: None,
         }
     }
 

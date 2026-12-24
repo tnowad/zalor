@@ -54,7 +54,11 @@ pub fn trigger(text: &str, caret: usize, mentions: &[MentionSpan], group: bool) 
         }
         let query: String = chars[at + 1..caret].iter().collect();
         return match c {
-            '@' if group && query.split(' ').count() <= 3 && !query.starts_with(' ') => {
+            // At the start of a message `@` also offers the commands, in 1-1 chats too.
+            '@' if (group || (at == 0 && super::command::matches(&query)))
+                && query.split(' ').count() <= 3
+                && !query.starts_with(' ') =>
+            {
                 Some(Trigger {
                     kind: TriggerKind::Mention,
                     range: at..caret,
@@ -251,7 +255,9 @@ pub fn popup(
                                 );
                             }
                             let x = rect.min.x + 46.0;
-                            let label = if c.detail.is_empty() {
+                            let label = if c.id.starts_with("cmd_") {
+                                format!("@{}", c.name)
+                            } else if c.detail.is_empty() {
                                 c.name.clone()
                             } else {
                                 format!("/{}", c.name)

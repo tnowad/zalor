@@ -549,3 +549,40 @@ fn a_reply_is_reported_with_the_text() {
         }
     )));
 }
+
+#[test]
+fn the_gif_command_is_picked_from_the_at_list_and_enter_sends_the_first_result() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "@gi");
+    rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(rig.text("u:2"), "@gif ");
+    // No result yet: Enter sends neither the command nor anything else.
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none());
+    let gif = zalor_model::GifItem {
+        id: "g".into(),
+        preview_url: String::new(),
+        normal_url: "https://gif/n".into(),
+        original_url: "https://gif/o".into(),
+        width: 10,
+        height: 10,
+    };
+    rig.state
+        .apply(ClientEvent::Gif(zalor_model::GifEvent::Feed {
+            keyword: None,
+            offset: 0,
+            items: Some(vec![gif.clone()]),
+        }));
+    // The list is asked for before an answer counts.
+    let _ = rig.state.request_gif_trending();
+    rig.state
+        .apply(ClientEvent::Gif(zalor_model::GifEvent::Feed {
+            keyword: None,
+            offset: 0,
+            items: Some(vec![gif.clone()]),
+        }));
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(out.contains(&ComposerOutput::Gif(gif)), "{out:?}");
+    assert!(sent(&out).is_none());
+    assert_eq!(rig.text("u:2"), "");
+}

@@ -24,6 +24,7 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 mod transfer;
+mod urgency;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
@@ -188,6 +189,8 @@ pub struct State {
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
     vanish: crate::vanish::Vanish,
+    /// Important / urgent marks ([`crate::urgency`]).
+    urgency: crate::urgency::Urgencies,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -1106,7 +1109,7 @@ impl State {
             _ => return None,
         };
         window.update(uid, |m| m.status = DeliveryStatus::Pending);
-        Some(command)
+        Some(self.retry_marked(conv, command))
     }
 
     /// Calls the peer of the 1-1 conversation `conv`. `None` when signed out, `conv` is not a
@@ -1414,6 +1417,7 @@ impl State {
             ClientEvent::Privacy(event) => self.privacy.apply(event),
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -1834,6 +1838,7 @@ impl State {
         self.privacy.clear();
         self.todo.clear();
         self.vanish.clear();
+        self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
         self.unread_marks.clear();

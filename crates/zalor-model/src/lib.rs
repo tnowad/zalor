@@ -49,6 +49,7 @@ pub mod template;
 pub mod text;
 pub mod todo;
 pub mod transfer;
+pub mod urgency;
 pub mod vanish;
 pub mod video;
 pub mod viewer;
@@ -115,6 +116,7 @@ pub use todo::{
     TodoNotice, TodoState, TodoStatus,
 };
 pub use transfer::{Transfer, human_size};
+pub use urgency::{Urgency, UrgencyConfig, UrgencyRefused};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use viewer::ViewerPicture;

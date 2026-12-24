@@ -792,6 +792,11 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             send2me_id: send2me_id(&data),
             extra_ver: data.get("extra_ver").filter(|v| v.is_object()).cloned(),
             task_setting: feature_settings("task_setting", &data, &self.server_info),
+            important_msg_config: feature_settings(
+                "important_msg_config",
+                &data,
+                &self.server_info,
+            ),
         };
         let result = LoginResult {
             session,
