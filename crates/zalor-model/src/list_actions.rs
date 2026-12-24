@@ -412,6 +412,8 @@ pub(crate) struct ListMeta {
     pub mentions: HashSet<ConvId>,
     /// Conversations kept out of the list.
     pub hidden: HashSet<ConvId>,
+    /// The client has said which chats are hidden since the account signed in.
+    pub hidden_known: bool,
     pub labels: Vec<Label>,
     pub labels_version: i64,
     pub next_ticket: u64,

@@ -53,6 +53,11 @@ impl State {
             })
     }
 
+    /// Whether the hidden chats have arrived. Until then [`Self::is_hidden`] says no for all.
+    pub fn hidden_known(&self) -> bool {
+        self.list.hidden_known
+    }
+
     /// Whether `conv` is hidden from the list.
     pub fn is_hidden(&self, conv: &ConvId) -> bool {
         self.list.hidden.contains(conv)
@@ -552,6 +557,7 @@ impl State {
             }
             ListEvent::HiddenSet(convs) => {
                 self.list.hidden = convs.into_iter().collect();
+                self.list.hidden_known = true;
             }
             ListEvent::StoredHits { query, hits } => {
                 self.list.stored = Some((query, hits));

@@ -700,9 +700,9 @@ impl UiApp {
         self.sync_app_prefs(ctx);
     }
 
-    /// Opens the conversation a notification asked for, once the chat list has it: at most
-    /// [`OPEN_WAIT_MS`] after the account is there, and not if the user has opened something
-    /// else in the meantime.
+    /// Opens the conversation a notification asked for, once the chat list has it and the hidden
+    /// chats are known: within [`OPEN_WAIT_MS`] of the account being there, and not if the user
+    /// has opened something else in the meantime.
     fn open_held(&mut self, core: &mut ModelCore) {
         if !matches!(core.state().session(), Session::SignedIn(_)) {
             return;
@@ -710,21 +710,21 @@ impl UiApp {
         let Some(mut held) = self.held_open.take() else {
             return;
         };
-        // A notification click only shows the window for a hidden chat: opening it would get
-        // past its PIN.
-        if core.state().is_hidden(&held.conv) {
-            return;
-        }
-        if core.state().conversation(&held.conv).is_some() {
-            let follow_ups = core.state_mut().open_conversation(&held.conv);
-            core.dispatch_all(follow_ups);
-            return;
-        }
         let now = time_fmt::now().millis();
         let active = core.state().active();
         let (since, was_active) = held.waiting.get_or_insert_with(|| (now, active.cloned()));
-        if now - *since < OPEN_WAIT_MS && active == was_active.as_ref() {
+        if now - *since >= OPEN_WAIT_MS || active != was_active.as_ref() {
+            return;
+        }
+        if !core.state().hidden_known() || core.state().conversation(&held.conv).is_none() {
             self.held_open = Some(held);
+            return;
+        }
+        // A notification click only shows the window for a hidden chat: opening it would get
+        // past its PIN.
+        if !core.state().is_hidden(&held.conv) {
+            let follow_ups = core.state_mut().open_conversation(&held.conv);
+            core.dispatch_all(follow_ups);
         }
     }
 
@@ -3506,6 +3506,8 @@ mod tests {
         assert_eq!(last_status(&seen).unread, 6);
 
         // A notification click reopens the window and opens the conversation.
+        rig.events.send(nothing_hidden());
+        rig.pump();
         assert!(shell.send(ShellRequest::OpenConversation(ConvId::new("b"))));
         rig.app.shell_logic(&h.ctx);
         assert!(rig.app.window_open());
@@ -3532,6 +3534,7 @@ mod tests {
         rig.signed_in();
         rig.events
             .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
+        rig.events.send(nothing_hidden());
         rig.pump();
         let (mut rig, shell, _seen) = with_desktop(rig);
         let mut store = LockStore::default();
@@ -3668,40 +3671,57 @@ mod tests {
         }
     }
 
-    /// A notification tapped before the chat list is in opens its chat when the list arrives,
-    /// unless that takes too long.
+    fn nothing_hidden() -> ClientEvent {
+        ClientEvent::List(zalor_model::ListEvent::HiddenSet(Vec::new()))
+    }
+
+    /// A notification tapped before the chat list and the hidden chats are in opens its chat
+    /// when both have arrived, unless the chat is hidden or that takes too long.
     #[test]
-    fn a_notification_waits_for_the_chat_list() {
+    fn a_notification_waits_for_the_chat_list_and_the_hidden_chats() {
+        use zalor_model::ListEvent;
         let h = Headless::new();
         let (mut rig, shell, _seen) = with_desktop(Rig::new());
         let tap = |id: &str| shell.send(ShellRequest::OpenConversation(ConvId::new(id)));
-        let load = |rig: &Rig, id: &str| {
-            rig.events
-                .send(ClientEvent::ConversationsLoaded(vec![conv(id, 1)]));
+        let apply = |rig: &mut Rig, event: ClientEvent| {
+            rig.events.send(event);
             rig.pump();
+            rig.app.shell_logic(&h.ctx);
         };
+        let loaded =
+            |ids: &[&str]| ClientEvent::ConversationsLoaded(ids.iter().map(|i| conv(i, 1)).collect());
+        let hidden = |id: &str| ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(id)]));
         let active = |rig: &Rig| rig.app.model().lock().state().active().cloned();
 
         // Before the session is restored.
-        assert!(tap("a"));
+        assert!(tap("h"));
         rig.app.shell_logic(&h.ctx);
         rig.signed_in();
         rig.pump();
-        rig.app.shell_logic(&h.ctx);
+        // The list is in, but a chat in it may yet turn out to be hidden.
+        apply(&mut rig, loaded(&["a", "h"]));
         assert_eq!(active(&rig), None);
-        load(&rig, "a");
+        apply(&mut rig, hidden("h"));
+        assert_eq!(active(&rig), None, "never opened");
+        assert!(rig.app.held_open.is_none());
+
+        assert!(tap("a"));
         rig.app.shell_logic(&h.ctx);
         assert_eq!(active(&rig), Some(ConvId::new("a")));
 
-        // Too late: forgotten.
+        // Too late, though nothing drew in between: forgotten.
         assert!(tap("b"));
         rig.app.shell_logic(&h.ctx);
         let waiting = rig.app.held_open.as_mut().and_then(|h| h.waiting.as_mut());
         waiting.expect("waiting").0 -= OPEN_WAIT_MS;
-        rig.app.shell_logic(&h.ctx);
-        load(&rig, "b");
-        rig.app.shell_logic(&h.ctx);
+        apply(&mut rig, loaded(&["a", "b", "h"]));
         assert_eq!(active(&rig), Some(ConvId::new("a")));
+
+        // Another account's hidden chats are not this one's.
+        apply(&mut rig, ClientEvent::LoggedOut { reason: None });
+        rig.signed_in();
+        rig.pump();
+        assert!(!rig.app.model().lock().state().hidden_known());
     }
 
     #[test]
