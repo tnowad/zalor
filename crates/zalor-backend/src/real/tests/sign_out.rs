@@ -37,6 +37,9 @@ fn kept_files() -> Vec<String> {
     files.extend(
         [
             "e2ee/100.json",
+            // The user's own import: it stays, and only its owner is shown it.
+            "imported-history.json",
+            "imported-history/100.json",
             "e2ee/222.json",
             "device.json",
             "trust.json",

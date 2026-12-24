@@ -77,7 +77,7 @@ on its prompt. `crates/zalor-backend/src/real/files/sign_out.rs` does the work.
 | Removed | Kept |
 |---|---|
 | The login (session and its keyring item) | The end-to-end encryption key store (`<data>/e2ee/<uid>.json`) and its keyring key `e2ee:<uid>` |
-| The account's chat list and messages, synced history, search index, drafts, to-dos, recent searches, sticker list, settings cache | Files you saved ("Save to Downloads", "Save as"), and history imported from a backup (`imported-history.json`) |
+| The account's chat list and messages, synced history, search index, drafts, to-dos, recent searches, sticker list, settings cache | Files you saved ("Save to Downloads", "Save as"), and history you imported from a backup (`imported-history/<uid>.json`): only that account is shown it ("Imported history" below) |
 | Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json` with saved bank accounts, call devices) |
 | Queue cursors; the sync key (`sync2.json`) when it is this account's | Other accounts' files; the device identity and trusted-device links (`device.json`, `trust.json`) |
 | The whole picture and avatar cache and the "not found" list, **other accounts' pictures included**: files are named by URL, not by account; they are downloaded again when needed | Zalo's emoji sheet |
@@ -279,9 +279,26 @@ and the result, and its buttons are off while one runs.
 Choose the backup file (the `ZDB4.0` file Zalo PC wrote) and type the key Zalo PC asked for (the
 password you set for the backup). zalor decrypts it with `zalo-backup` (the same code as
 `zalor-cli backup decrypt`), reads the messages from its SQLite databases with a small pure-Rust
-reader (`zalo_backup::sqlite`, no C library), and merges them into `imported-history.json` in the
-data directory. They show in their conversations at once and again at every start. Importing the
-same backup twice adds nothing.
+reader (`zalo_backup::sqlite`, no C library), and merges them into the signed-in account's
+`imported-history/<uid>.json` in the data directory. They show in their conversations at once and
+again whenever that account is signed in, and to no other account. Importing the same backup twice
+adds nothing.
+
+#### Imported history
+
+Signing out keeps imported history: it is your own import, not a copy of what Zalo holds. It is
+visible to the account that imported it only. Earlier versions wrote one `imported-history.json`
+with no owner:
+
+- if its messages show the account (somebody other than the other person writes in its 1-1 chats,
+  and it is the same account in all of them), it moves to that account's file the next time the
+  account is signed in, and is shown to no other;
+- otherwise it is not shown. Settings, Sync & backup, then offers "Add to this account" to whoever
+  is signed in, and asks before doing it. Left alone, the file stays as it is.
+
+A file is removed only after its messages have been saved in an account's file, and one that cannot
+be read is left as it is. Messages that an earlier version already copied into another account's
+chat cache stay there until that account signs out.
 
 Supported: text messages, in any database of the backup that has a text column and a conversation or
 sender column (`zalo_backup::messages`). Zalo documents no schema; the importer finds the message
