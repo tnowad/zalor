@@ -36,6 +36,10 @@ checks below on the desktop first.
 - [ ] Start the official Zalo PC: after reconnecting, zalor says another Zalo PC replaced the
       keys. Does Zalo PC read new encrypted messages again?
 - [ ] What did contacts see, if anything, when this device was set up?
+- [ ] Sign in to Zalo PC again afterwards: do encrypted chats work there, as the confirmation
+      says they should?
+- [ ] Close zalor right after confirming (before "Your phone answered") and start it again: it
+      asks the phone once by itself.
 
 ## First: the disappearing-message times
 
