@@ -37,6 +37,9 @@ pub const FEC_PT: u8 = 100;
 pub const VIDEO_CLOCK_HZ: u32 = 90_000;
 /// Bytes of the access unit in one fragment (the phone's size; 1070 with the header).
 pub const MAX_CHUNK: usize = 1068;
+/// Most packets one received frame is collected from (4 MiB at [`MAX_CHUNK`]; key frames are
+/// well under a tenth of that).
+const MAX_FRAME_PACKETS: usize = 4096;
 
 /// First byte of a fragment's 2-byte header.
 const FRAG_TAG: u8 = 0x1c;
@@ -444,6 +447,11 @@ impl FrameAssembler {
         if f.parts.insert(pkt.index, pkt.payload).is_some() {
             self.stats.late += 1;
         }
+        if f.parts.len() > MAX_FRAME_PACKETS {
+            self.pending.remove(&ts);
+            self.stats.dropped += 1;
+            return;
+        }
         if f.end.is_some() {
             self.try_complete(ts, now);
         }
@@ -715,5 +723,28 @@ mod tests {
         assert_eq!(units, vec![&[0x67, 9][..], &[0x68, 8][..], &[0x65, 7][..]]);
         assert!(is_key_frame(&au));
         assert!(!is_key_frame(&[0, 0, 1, 0x41, 5]));
+    }
+
+    /// A peer that never sets the marker bit must not grow one frame without end.
+    #[test]
+    fn an_endless_frame_is_dropped() {
+        let mut a = FrameAssembler::default();
+        let now = std::time::Instant::now();
+        for index in 0..10_000 {
+            a.push(
+                VideoPacket {
+                    index,
+                    ts: 1,
+                    pt: DELTA_PT,
+                    marker: false,
+                    ssrc: 1,
+                    payload: vec![0x41; 1000],
+                },
+                now,
+            );
+        }
+        let held: usize = a.pending.values().map(|f| f.parts.len()).sum();
+        assert!(held <= MAX_FRAME_PACKETS, "{held}");
+        assert!(a.stats().dropped >= 1);
     }
 }
