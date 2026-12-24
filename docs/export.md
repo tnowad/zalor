@@ -13,16 +13,24 @@ download size limit; the CLI fetches voice messages and files only, because it c
 which chats sharing is blocked.
 
 Left out: disappearing messages, messages that were not sent, and, in a chat with sharing
-blocked, photos and videos.
+blocked, photos and videos. Only Zalo knows in which chats sharing is blocked, so without
+`--online` the CLI leaves photos, stickers and videos out of every chat and says so.
+
+A recalled message keeps its line without its content, and one deleted for this account is
+gone: both are taken out of the synced history when the app hears of them.
 
 ## Privacy
 
 - A hidden chat needs its PIN. The CLI can check a PIN only with `--online`, and exports,
   lists and searches nothing while it is not known which chats are hidden.
 - The files are not encrypted unless a zip password is set. The app asks for a tick before an
-  end-to-end encrypted chat is exported without one.
-- A zip password uses WinZip's AES-256 format (AE-2), which 7-Zip and WinZip open; the file
-  names inside the zip are not hidden.
+  end-to-end encrypted chat is exported without one. The CLI does not know which chats are
+  encrypted and says so.
+- A zip password uses WinZip's AES-256 format (AE-2), which 7-Zip and WinZip open. The file
+  names inside the zip are not hidden, so chats and attached files are only numbered there
+  (also with initials).
+- The app lock guards the app's window. It does not guard the CLI, which reads the same files
+  as any program of this user can.
 - Everything from a message is escaped. The pages carry a Content-Security-Policy that allows no
   script and nothing from the network. A sender's web or script file gets `.txt` added to its
   name, and a program `.bin`.
@@ -37,8 +45,12 @@ media/00001.jpg, 00002-report.pdf, ...
 ```
 
 Several chats: `index.html` lists them, and each has these files in `chats/001-<name>/`.
+With a zip password or initials these are `chats/001/` and `media/00002.pdf`.
+
 A folder export is written only into a new or empty folder; a cancelled or failed export is
-removed.
+removed (only the files it wrote). Until everything is written each file's name ends in
+`.part`, and a zip is `name.zip.zalor-part`, so that what a crash leaves does not pass for an
+export.
 
 ## `chat.json`: `zalor-chat-export`, version 1
 
@@ -74,8 +86,10 @@ the app or the server. With initials, ids are `null`. No media address is includ
 
 ## Not done
 
-- A message deleted "only for me" before it was loaded can still be in the synced history.
-- Initials replace names of senders, mentions, reactions and system lines, not names that a
-  person typed into a message.
+- A message deleted "only for me" or recalled while no version of the app that records it was
+  signed in (or before this one) can still be in the synced history.
+- Initials replace names of senders, mentions, reactions, quoted cards and system lines, not
+  names that a person typed into a message or a file name in the text. A name that only the
+  server's own sentence spells, of someone this device does not know, stays.
 - A poll is exported as its question and events, without the options and votes.
 - The history of `feat/local-history` is not read yet: it would be another `Source`.

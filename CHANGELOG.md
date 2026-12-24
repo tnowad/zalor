@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Export
+- Recalled and deleted-for-me messages are also taken out of the history synced from the
+  phone, so they do not come back after a restart or in an export.
 - "Export chat" in a chat's details and in Settings, Data & storage, on desktop and Android:
   one chat or several as a web page that works offline and prints, plain text and JSON, into a
   folder or a zip file that can have a password (AES-256). A date range, with or without
