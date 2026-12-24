@@ -3353,7 +3353,7 @@ fn paint_file_card(
             egui::text::LayoutJob::simple_singleline(
                 line.clone(),
                 theme::regular(size),
-            p.text_secondary,
+                p.text_secondary,
             )
         };
         // A line a little too long for a narrow card is set smaller before it is cut.

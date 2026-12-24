@@ -121,67 +121,67 @@ impl Selection {
             .inner_margin(egui::Margin::symmetric(12, 0))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(any, egui::Button::new(t("list.mark_read")))
-                .clicked()
-            {
-                out.extend(
-                    chosen
-                        .iter()
-                        .map(|c| ListIntent::MarkUnread(c.clone(), false)),
-                );
-                done = true;
-            }
-            if state.privacy().separate_tabs() {
-                let (label, archive) = match tab {
-                    ChatTab::Focused => ("list.move_other", true),
-                    ChatTab::Other => ("list.move_focused", false),
-                };
-                if ui.add_enabled(any, egui::Button::new(t(label))).clicked() {
-                    out.extend(
-                        chosen
-                            .iter()
-                            .map(|c| ListIntent::Archive(c.clone(), archive)),
-                    );
-                    done = true;
-                }
-            }
-            ui.add_enabled_ui(any, |ui| {
-                ui.menu_button(t("list.label"), |ui| {
-                    let labels = state
-                        .labels()
-                        .iter()
-                        .map(|l| (Some(l.id), l.text.as_str()))
-                        .chain([(None, t("select.no_label"))]);
-                    for (id, text) in labels {
-                        if ui.button(text).clicked() {
-                            out.push(ListIntent::AssignMany(chosen.clone(), id));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(any, egui::Button::new(t("list.mark_read")))
+                        .clicked()
+                    {
+                        out.extend(
+                            chosen
+                                .iter()
+                                .map(|c| ListIntent::MarkUnread(c.clone(), false)),
+                        );
+                        done = true;
+                    }
+                    if state.privacy().separate_tabs() {
+                        let (label, archive) = match tab {
+                            ChatTab::Focused => ("list.move_other", true),
+                            ChatTab::Other => ("list.move_focused", false),
+                        };
+                        if ui.add_enabled(any, egui::Button::new(t(label))).clicked() {
+                            out.extend(
+                                chosen
+                                    .iter()
+                                    .map(|c| ListIntent::Archive(c.clone(), archive)),
+                            );
                             done = true;
-                            ui.close();
                         }
                     }
+                    ui.add_enabled_ui(any, |ui| {
+                        ui.menu_button(t("list.label"), |ui| {
+                            let labels = state
+                                .labels()
+                                .iter()
+                                .map(|l| (Some(l.id), l.text.as_str()))
+                                .chain([(None, t("select.no_label"))]);
+                            for (id, text) in labels {
+                                if ui.button(text).clicked() {
+                                    out.push(ListIntent::AssignMany(chosen.clone(), id));
+                                    done = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                    let red = theme::palette(ui).error;
+                    if ui
+                        .add_enabled(
+                            any,
+                            egui::Button::new(RichText::new(t("list.delete")).color(red)),
+                        )
+                        .clicked()
+                    {
+                        self.confirm = Some(Confirm::Delete);
+                    }
+                    if !self.leavable(state).is_empty()
+                        && ui
+                            .button(RichText::new(t("select.leave")).color(red))
+                            .clicked()
+                    {
+                        self.confirm = Some(Confirm::Leave);
+                        self.silent = false;
+                    }
                 });
-            });
-            let red = theme::palette(ui).error;
-            if ui
-                .add_enabled(
-                    any,
-                    egui::Button::new(RichText::new(t("list.delete")).color(red)),
-                )
-                .clicked()
-            {
-                self.confirm = Some(Confirm::Delete);
-            }
-            if !self.leavable(state).is_empty()
-                && ui
-                    .button(RichText::new(t("select.leave")).color(red))
-                    .clicked()
-            {
-                self.confirm = Some(Confirm::Leave);
-                self.silent = false;
-            }
-        });
             });
         ui.add_space(4.0);
         if done {
@@ -245,22 +245,22 @@ impl Selection {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
-                ui.add(egui::Label::new(message).wrap());
-                if confirm == Confirm::Leave {
-                    ui.checkbox(silent, t("select.leave_silent"));
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    let button =
+                        ui.add(egui::Label::new(message).wrap());
+                        if confirm == Confirm::Leave {
+                            ui.checkbox(silent, t("select.leave_silent"));
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let button =
                                 egui::Button::new(RichText::new(t(ok)).color(p.on_primary))
                                     .fill(p.badge);
-                    if ui.add(button).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button(t("common.cancel")).clicked() {
-                        answer = Some(false);
-                    }
-                });
+                            if ui.add(button).clicked() {
+                                answer = Some(true);
+                            }
+                            if ui.button(t("common.cancel")).clicked() {
+                                answer = Some(false);
+                            }
+                        });
                     });
                 answer
             });
