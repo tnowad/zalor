@@ -5,6 +5,8 @@
 //! | `Update` | `profile/update` (12075), then `me-v2` again |
 //! | `SetAvatar` | `profile/upavatar` (11819), then `me-v2` again 3 s later |
 //! | `SetMode` | `profile/mode` (11865) |
+//! | `LoadAvatarHistory` | `avatar-list` (12451) |
+//! | `ReuseAvatar` | `reuse-avatar` (12453), then `me-v2` again 3 s later |
 //!
 //! Every call is unverified (taken from the PC bundle, not captured). The profile is read once at
 //! sign-in ([`loaded`], from the `me-v2` answer the login already has).
@@ -13,12 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use zalo_client::api::my_profile::{SetUserMode, UpdateProfile, UploadAvatar, codes};
+use zalo_client::api::profile_media::{ListAvatarHistory, ReuseAvatar};
 use zalo_client::api::{GetMe, MeResp};
 use zalo_client::{Error, Transport};
 use zalor_model::my_profile::avatar;
 use zalor_model::{
-    Birthday, ClientEvent, Crop, EditFailure, Gender, MyProfile, MyProfileCommand, MyProfileEvent,
-    ProfileEdit, UserMode,
+    AvatarCursor, Birthday, ClientEvent, Crop, EditFailure, Gender, MyProfile, MyProfileCommand,
+    MyProfileEvent, OldAvatar, ProfileEdit, UserMode,
 };
 
 use super::{Live, map, photo};
@@ -38,6 +41,8 @@ pub(super) fn loaded(me: &MeResp) -> MyProfile {
         birthday: Birthday::parse(&p.sdob, p.dob.as_i64().unwrap_or(0)),
         mode: UserMode::from_wire(p.user_mode),
         status: p.status.clone(),
+        username: p.username.clone(),
+        cover_url: super::contacts::cover(&p.cover),
     }
 }
 
@@ -69,6 +74,8 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: MyProfileComma
     match command {
         MyProfileCommand::Update(edit) => update(&live, &edit).await,
         MyProfileCommand::SetAvatar { file, crop } => set_avatar(&live, file, crop).await,
+        MyProfileCommand::LoadAvatarHistory(from) => avatar_history(&live, from).await,
+        MyProfileCommand::ReuseAvatar { id } => reuse_avatar(&live, id).await,
         MyProfileCommand::SetMode(mode) => {
             let call = SetUserMode { mode: mode.wire() };
             let event = match live.api.call_api_raw(&call, &live.codec).await {
@@ -81,6 +88,64 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: MyProfileComma
             live.emit(ClientEvent::MyProfile(event));
         }
     }
+}
+
+/// One page of earlier pictures (`avatar-list`).
+async fn avatar_history<T: Transport + 'static>(live: &Live<T>, from: Option<AvatarCursor>) {
+    let call = from.map_or_else(ListAvatarHistory::default, |c| ListAvatarHistory {
+        page: c.page,
+        album_id: c.album_id,
+        photo_id: c.photo_id,
+        ..ListAvatarHistory::default()
+    });
+    let event = match live.api.call_api(&call, &live.codec).await {
+        Ok(answer) => {
+            let next = answer.has_more().then(|| AvatarCursor {
+                page: call.page + 1,
+                album_id: answer.album_id.to_string(),
+                photo_id: answer.next_photo_id.to_string(),
+            });
+            MyProfileEvent::AvatarHistory {
+                photos: answer
+                    .photos
+                    .into_iter()
+                    .filter(|p| !p.url.is_empty())
+                    .map(|p| OldAvatar {
+                        id: p.photo_id.to_string(),
+                        thumb_url: if p.thumbnail.is_empty() {
+                            p.url.clone()
+                        } else {
+                            p.thumbnail
+                        },
+                        url: p.url,
+                    })
+                    .collect(),
+                next,
+            }
+        }
+        Err(e) => {
+            log::warn!("loading the earlier profile pictures failed: {e}");
+            MyProfileEvent::AvatarHistoryFailed
+        }
+    };
+    live.emit(ClientEvent::MyProfile(event));
+}
+
+/// Makes an earlier picture the current one (`reuse-avatar`), then reads the profile again.
+async fn reuse_avatar<T: Transport + 'static>(live: &Live<T>, id: String) {
+    let call = ReuseAvatar { photo_id: id };
+    let event = match live.api.call_api_raw(&call, &live.codec).await {
+        Ok(_) => {
+            tokio::time::sleep(RELOAD_AFTER_AVATAR).await;
+            reload(live).await;
+            MyProfileEvent::Saved { avatar: true }
+        }
+        Err(e) => {
+            log::warn!("reusing a profile picture failed: {e}");
+            MyProfileEvent::Failed(failure(&e, true))
+        }
+    };
+    live.emit(ClientEvent::MyProfile(event));
 }
 
 async fn update<T: Transport + 'static>(live: &Live<T>, edit: &ProfileEdit) {

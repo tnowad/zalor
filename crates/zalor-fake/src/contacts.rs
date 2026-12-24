@@ -85,7 +85,18 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
         ContactsCommand::DismissSuggestion { user, .. } => {
             emit(ContactsEvent::SuggestionDismissed { user });
         }
-        ContactsCommand::SendRequest { user, message, .. } => {
+        ContactsCommand::SendRequest {
+            user,
+            message,
+            hide_activities,
+            ..
+        } => {
+            if hide_activities {
+                emit(ContactsEvent::FeedBlockChanged {
+                    user: user.clone(),
+                    blocked: true,
+                });
+            }
             emit(ContactsEvent::RequestResolved {
                 request: Some(FriendRequest {
                     message,
@@ -95,11 +106,22 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 resolution: Resolution::Sent,
             });
         }
-        ContactsCommand::Accept { user } => emit(ContactsEvent::RequestResolved {
+        ContactsCommand::Accept {
             user,
-            resolution: Resolution::Accepted,
-            request: None,
-        }),
+            hide_activities,
+        } => {
+            if hide_activities {
+                emit(ContactsEvent::FeedBlockChanged {
+                    user: user.clone(),
+                    blocked: true,
+                });
+            }
+            emit(ContactsEvent::RequestResolved {
+                user,
+                resolution: Resolution::Accepted,
+                request: None,
+            });
+        }
         ContactsCommand::Decline { user } => emit(ContactsEvent::RequestResolved {
             user,
             resolution: Resolution::Declined,
@@ -157,6 +179,9 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 relation: Relation::Stranger,
                 loaded: true,
                 official: None,
+                cover_url: None,
+                full_avatar: None,
+                username: "demo".into(),
             },
         }),
     }

@@ -300,6 +300,7 @@ fn the_dialog_shows_phone_birthday_and_mutual_groups() {
                 relation: Relation::Friend,
                 loaded: true,
                 official: None,
+                ..zalor_model::Details::default()
             },
         },
     );
@@ -404,6 +405,7 @@ fn friend_requests_show_badges_and_act() {
     assert_eq!(
         drain(&commands),
         [ContactsCommand::Accept {
+            hide_activities: false,
             user: UserId::new("r1")
         }]
     );
@@ -599,10 +601,12 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     assert!(painted(&output, "Send request"), "{:?}", texts(&output));
     assert!(painted(&output, "Greeting"));
     drain(&commands);
+    assert!(painted(&output, "Allow them to view my activities"));
+    click(&mut bench, "Allow them to view my activities");
     click(&mut bench, "Send request");
     let sent = drain(&commands);
     assert!(
-        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, .. }]
+        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, hide_activities: true, .. }]
             if user.as_str() == "77" && message.starts_with("Hi, my name is Tôi")),
         "{sent:?}"
     );

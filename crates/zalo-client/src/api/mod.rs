@@ -58,6 +58,9 @@ mod presence;
 // Privacy settings, `setting/me` and `setting/update`; unverified (shapes from the PC bundle).
 pub mod privacy;
 mod profile;
+// Full-size and earlier profile pictures; unverified (shapes from the PC bundle).
+#[cfg(feature = "unverified-api")]
+pub mod profile_media;
 #[cfg(feature = "unverified-api")]
 pub mod quick_messages;
 #[cfg(feature = "unverified-api")]

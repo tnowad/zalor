@@ -48,6 +48,18 @@ impl State {
         Command::MyProfile(MyProfileCommand::SetAvatar { file, crop })
     }
 
+    /// Asks for earlier profile pictures: the first page, or the one after what is loaded.
+    pub fn load_avatar_history(&mut self, first: bool) -> Option<Command> {
+        self.account()?;
+        self.my_profile.begin_history(first).map(Command::MyProfile)
+    }
+
+    /// Makes the earlier picture `id` the profile picture again.
+    pub fn reuse_avatar(&mut self, id: String) -> Command {
+        self.my_profile.begin();
+        Command::MyProfile(MyProfileCommand::ReuseAvatar { id })
+    }
+
     /// Switches to `mode` (shown at once, taken back if the server refuses). Nothing when the
     /// mode is already `mode` or nobody is signed in. The PC client offers online and busy
     /// only: away counts as online.

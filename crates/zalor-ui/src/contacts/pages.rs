@@ -234,6 +234,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         ],
                     }
                     .show(ui, state);
+                    crate::profile_media_ui::activities_box(ui, state, &r.user, actions);
                     match event {
                         RowEvent::Button(0) => {
                             actions.push(ContactsAction::Decline(r.user.clone()));
@@ -388,6 +389,8 @@ pub fn today() -> Date {
 
 /// How far ahead the birthdays page looks.
 pub const BIRTHDAY_DAYS: u32 = 30;
+/// How far back the birthdays page still lists one.
+const RECENT_BIRTHDAY_DAYS: u32 = 7;
 
 fn when(days: u32) -> String {
     match days {
@@ -402,8 +405,11 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
     page(ui, icons::BELL, title, |ui, _| {
         let today = today();
         let list = state.contacts().upcoming_birthdays(today, BIRTHDAY_DAYS);
+        let recent = state
+            .contacts()
+            .recent_birthdays(today, RECENT_BIRTHDAY_DAYS);
         card(ui, |ui| {
-            if list.is_empty() {
+            if list.is_empty() && recent.is_empty() {
                 empty(
                     ui,
                     &tf(
@@ -441,6 +447,29 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         subtitle: Some(line),
                         menu: &[],
                         buttons: &[Button::new(t("contacts.message"), e.days == 0)],
+                    }
+                    .show(ui, state);
+                    if event != RowEvent::None {
+                        actions.push(ContactsAction::Message {
+                            user: e.user.clone(),
+                            name,
+                            avatar: avatar_url,
+                        });
+                    }
+                }
+                if !recent.is_empty() {
+                    section_title(ui, t("contacts.recent_birthdays"));
+                }
+                for e in &recent {
+                    let name = state.display_name(e.user).to_owned();
+                    let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
+                    let event = Row {
+                        id: e.user.as_str(),
+                        name: &name,
+                        avatar_url: avatar_url.as_deref(),
+                        subtitle: Some(e.birthday.text()),
+                        menu: &[],
+                        buttons: &[Button::new(t("contacts.message"), false)],
                     }
                     .show(ui, state);
                     if event != RowEvent::None {
@@ -593,7 +622,18 @@ fn my_qr(ui: &mut Ui, state: &State) {
         }
         Some(url) => match crate::media::texture(ui, state, url) {
             Some(texture) => {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(SIDE, SIDE)));
+                // A click opens it large, where it can be saved or copied.
+                let code = egui::Image::new(&texture)
+                    .fit_to_exact_size(egui::vec2(SIDE, SIDE))
+                    .sense(egui::Sense::click());
+                if ui
+                    .add(code)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(t("contacts.qr_open"))
+                    .clicked()
+                {
+                    crate::profile_media_ui::view(ui.ctx(), url, "zalo-qr.png");
+                }
                 ui.weak(t("contacts.my_qr_hint"));
             }
             None => {
@@ -738,6 +778,9 @@ fn result_card(
             }
         }
     });
+    if relation == Relation::RequestReceived && !is_me {
+        crate::profile_media_ui::activities_box(ui, state, &user, actions);
+    }
     if let Some(code) = state.contacts().request_error(&user) {
         ui.label(RichText::new(request_error_text(code)).color(p.badge));
     }
@@ -752,6 +795,7 @@ fn result_card(
                 .desired_rows(3)
                 .desired_width(360.0),
         );
+        crate::profile_media_ui::activities_box(ui, state, &user, actions);
         let mut cancel = false;
         ui.horizontal(|ui| {
             if button(ui, t("contacts.send_request"), true, !busy).clicked() {
