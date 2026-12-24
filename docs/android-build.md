@@ -268,7 +268,7 @@ done by `FileActions.java`). No storage permission is used.
   URIs of other apps are read.
 - Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
   composer). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
-- "Show in folder" offers the file to other apps.
+- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder".
 
 What the app does for the phone:
 
