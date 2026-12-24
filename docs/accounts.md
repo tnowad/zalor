@@ -109,8 +109,8 @@ their account. When the two branches meet:
   switching for good.
 - The writers of an ended sign-in in `Runner::ended` become `(uid, fence, [Writer; 4])`, with
   the outbox's writer, so that `silence` closes it when the account is removed.
-- `zalo_client::accounts::account_files` (and `known_accounts`) need `outbox/<uid>.json` and
-  `outbox/<uid>/`; the test `what_signing_out_removes_is_part_of_what_removing_an_account_does`
+- `zalo_client::accounts::account_files` (and `known_accounts`) need `outbox/<uid>.json`, its
+  `.json.tmp`, `.json.bad` and `.lock` neighbours and `outbox/<uid>/`; the test `what_signing_out_removes_is_part_of_what_removing_an_account_does`
   fails until they do.
 - The "Remove from this device" question should say that unsent messages go too, as the outbox's
   sign-out question does.
