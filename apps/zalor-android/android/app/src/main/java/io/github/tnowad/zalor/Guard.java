@@ -92,6 +92,10 @@ public final class Guard {
     public void passcodeSet(boolean set) {
         preferences().edit().putBoolean("passcode", set).apply();
         applyScreen();
+        if (set) {
+            // An open bubble would go on showing the chat without the passcode.
+            BubbleActivity.closeAll();
+        }
     }
 
     public boolean lockScreenShown() {

@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 /**
@@ -51,9 +52,18 @@ public final class BubbleActivity extends Activity {
     }
 
     static void closeAll() {
+        close(null);
+    }
+
+    /** Closes the chat's bubble, or with null every one; it counts as closed at once. */
+    static void close(String conv) {
         synchronized (OPEN) {
-            for (BubbleActivity bubble : OPEN) {
-                bubble.runOnUiThread(bubble::finish);
+            for (Iterator<BubbleActivity> bubbles = OPEN.iterator(); bubbles.hasNext(); ) {
+                BubbleActivity bubble = bubbles.next();
+                if (conv == null || bubble.conv.equals(conv)) {
+                    bubbles.remove();
+                    bubble.runOnUiThread(bubble::finish);
+                }
             }
         }
     }

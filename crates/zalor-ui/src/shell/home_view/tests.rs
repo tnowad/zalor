@@ -53,6 +53,8 @@ fn hidden_and_muted_chats_stay_off_the_home_screen() {
     hide(&mut state, &["secret"]);
     let shown = home(&state, &mutes, 0, false);
     assert_eq!(shown.total, 1);
+    assert_eq!(shown.account, "me");
+    assert_eq!(shown.hidden, [ConvId::new("secret")]);
     assert_eq!(names(&shown.unread), ["old"]);
     assert_eq!(names(&shown.recent), ["read", "muted", "old"]);
 }
@@ -65,8 +67,6 @@ fn an_app_passcode_keeps_every_name_in() {
     assert!(locked.locked);
     assert_eq!(locked.total, 3);
     assert!(locked.unread.is_empty() && locked.recent.is_empty());
-    assert_eq!(
-        home(&State::default(), &MuteList::default(), 0, false),
-        Home::default()
-    );
+    // Before the stored session is restored nothing is known, so nothing is taken away.
+    assert!(home(&State::default(), &MuteList::default(), 0, false).pending);
 }

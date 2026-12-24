@@ -3,7 +3,7 @@
 //! one: never a hidden chat, nothing until the hidden ones are known, and no names at all while
 //! the account has an app passcode (the launcher does not ask for it).
 
-use zalor_model::{ConvId, State};
+use zalor_model::{ConvId, Session, State};
 
 use crate::mute::MuteList;
 
@@ -20,11 +20,16 @@ pub struct HomeChat {
 
 zalo_redact::redacted_debug!(struct HomeChat { conv, unread });
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Home {
     pub signed_in: bool,
+    /// Whose chats these are: another account's must not stay with the launcher.
+    pub account: String,
+    /// The hidden chats: a shortcut or notification one had before it was hidden goes.
+    pub hidden: Vec<ConvId>,
     pub locked: bool,
-    /// The hidden chats are not known yet: what was shown before stays.
+    /// The session or the hidden chats are not known yet: what was shown before stays. A
+    /// sign-out is told apart by the caller, who saw someone signed in before.
     pub pending: bool,
     /// Unread messages, muted and hidden chats left out.
     pub total: u32,
@@ -32,13 +37,22 @@ pub struct Home {
     pub recent: Vec<HomeChat>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Home { signed_in, locked, pending, total, unread, recent }
+);
+
 /// `passcode`: the signed-in account has an app passcode.
 pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Home {
-    if state.account().is_none() {
-        return Home::default();
-    }
+    let Some(account) = state.account() else {
+        return Home {
+            // Not a sign-out: the stored session is not restored yet.
+            pending: matches!(state.session(), Session::SignedOut),
+            ..Home::default()
+        };
+    };
     let mut home = Home {
         signed_in: true,
+        account: account.user_id.as_str().to_owned(),
         locked: passcode,
         ..Home::default()
     };
@@ -47,6 +61,11 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
         home.pending = !passcode;
         return home;
     }
+    home.hidden = state
+        .conversations()
+        .filter(|c| state.is_hidden(&c.id))
+        .map(|c| c.id.clone())
+        .collect();
     let mut unread = Vec::new();
     let mut recent = Vec::new();
     for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {

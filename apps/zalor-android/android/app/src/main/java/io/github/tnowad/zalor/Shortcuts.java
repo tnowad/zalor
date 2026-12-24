@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -86,9 +87,45 @@ final class Shortcuts {
         }
     }
 
+    /** Chats that were hidden: the launcher keeps nothing of them. */
+    static void forget(Context context, String[] convs) {
+        if (convs.length == 0) {
+            return;
+        }
+        ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+        List<String> ids = Arrays.asList(convs);
+        unname(context, manager, ids);
+        if (Build.VERSION.SDK_INT >= 30) {
+            manager.removeLongLivedShortcuts(ids);
+        }
+        manager.removeDynamicShortcuts(ids);
+    }
+
+    /**
+     * A shortcut the user pinned cannot be removed: it loses the chat's name and picture. With
+     * null, every one.
+     */
+    private static void unname(Context context, ShortcutManager manager, List<String> convs) {
+        List<ShortcutInfo> plain = new ArrayList<>();
+        for (ShortcutInfo pinned : manager.getPinnedShortcuts()) {
+            String id = pinned.getId();
+            if (!pinned.isDeclaredInManifest() && (convs == null || convs.contains(id))) {
+                plain.add(info(context, id, "", null));
+            }
+        }
+        if (!plain.isEmpty()) {
+            try {
+                manager.updateShortcuts(plain);
+            } catch (RuntimeException e) {
+                // Rate limited in the background.
+            }
+        }
+    }
+
     /** Signed out, or locked: no chat's name stays with the launcher. */
     static void clear(Context context) {
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
+        unname(context, manager, null);
         if (Build.VERSION.SDK_INT >= 30) {
             List<String> ids = new ArrayList<>();
             for (ShortcutInfo shortcut : manager.getShortcuts(

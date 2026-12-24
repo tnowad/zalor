@@ -487,8 +487,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     }
 
     /** What the widget and the launcher show (zalor_ui::home_view); names may be empty. */
-    public void home(String headline, String[] unread, String[] unreadNames, int[] counts,
-            String[] recent, String[] recentNames, String[] avatars) {
+    public void home(String account, String[] hidden, String headline, String[] unread,
+            String[] unreadNames, int[] counts, String[] recent, String[] recentNames,
+            String[] avatars) {
+        SharedPreferences preferences = preferences();
+        String before = preferences.getString("home_account", "");
+        if (!account.equals(before)) {
+            preferences.edit().putString("home_account", account).apply();
+            // Another account, or none: the last one's chats stay nowhere.
+            if (!before.isEmpty()) {
+                cancelAll();
+                Shortcuts.clear(context);
+            }
+        }
+        for (String conv : hidden) {
+            BubbleActivity.close(conv);
+            cancel(conv);
+        }
+        Shortcuts.forget(context, hidden);
         ChatsWidget.update(context, headline, unread, unreadNames, counts);
         if (recent.length == 0) {
             Shortcuts.clear(context);

@@ -370,7 +370,9 @@ screen, the permission prompt, and Back leaving the app running.
   fingerprints. Weak face unlock is not offered.
 - **Privacy.** While the account has a passcode, `FLAG_SECURE` (a setting, on by default), no
   names on the widget or in the launcher, no bubbles, and message notifications are
-  `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts.
+  `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts, and hiding one takes
+  away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
+  loses the name and picture. Signing out or switching accounts does the same for every chat.
 - **Notifications** (`Notify.java`). Channels: messages, groups, mentions, other, silent, calls,
   background, backup. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
   native view: the app's screens draw into one window only).

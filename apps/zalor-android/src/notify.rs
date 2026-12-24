@@ -229,17 +229,29 @@ fn sync_home(at_once: bool) {
         tf("home.unread", &[("n", &home.total.to_string())])
     };
     let shown = Some((home, headline));
-    if hub(|h| h.home == shown) {
-        return;
-    }
+    give_home(shown);
+}
+
+/// Hands `shown` to Java when it differs from what Java has.
+fn give_home(shown: Option<(Home, String)>) {
     let Some((home, headline)) = shown.clone() else {
         return;
     };
-    hub(|h| h.home = shown);
-    show_home(&home, &headline);
+    let Some(before) = hub(|h| (h.home != shown).then(|| std::mem::replace(&mut h.home, shown)))
+    else {
+        return;
+    };
+    let was_hidden = before.map(|(home, _)| home.hidden).unwrap_or_default();
+    let newly_hidden: Vec<&str> = home
+        .hidden
+        .iter()
+        .filter(|conv| !was_hidden.contains(conv))
+        .map(ConvId::as_str)
+        .collect();
+    show_home(&home, &headline, &newly_hidden);
 }
 
-fn show_home(home: &Home, headline: &str) {
+fn show_home(home: &Home, headline: &str, newly_hidden: &[&str]) {
     let picture = |url: Option<&str>| {
         url.and_then(zalor_backend::real::cached_picture_path)
             .and_then(|path| path.to_str().map(str::to_owned))
@@ -274,13 +286,17 @@ fn show_home(home: &Home, headline: &str) {
         let recent_names = strings(env, &recent_names)?;
         let avatars: Vec<&str> = avatars.iter().map(String::as_str).collect();
         let avatars = strings(env, &avatars)?;
+        let account = env.new_string(&home.account)?;
+        let hidden = strings(env, newly_hidden)?;
         env.call_method(
             object,
             jni_str!("home"),
             jni_sig!(
-                "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V"
+                "(Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V"
             ),
             &[
+                JValue::Object(&account),
+                JValue::Object(&hidden),
                 JValue::Object(&headline),
                 JValue::Object(&unread),
                 JValue::Object(&names),
@@ -566,6 +582,9 @@ fn apply_status(status: &ShellStatus) {
             ask_permission(false);
         } else {
             cancel_all();
+            // The session then reads as not yet known (`Home::pending`), which would leave the
+            // names on the home screen.
+            give_home(Some((Home::default(), t("home.signed_out").to_owned())));
         }
     }
 }
