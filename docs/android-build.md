@@ -286,11 +286,17 @@ What the app does for the phone:
   the session secrets and the E2EE store's key in `sealed/` (the places the desktop keyring
   holds), and `trust.json` and `sync2.json` in place. Chats and drafts are not sealed. Plain files
   from earlier builds are sealed when first read, each replaced only by a copy that was opened
-  again and compared.
-  - A lost or unusable key: the file is renamed to `*.unreadable`, never deleted, and the app
-    asks for a new sign-in. A lost E2EE key starts an empty key store beside the old one.
-  - A Keystore that fails for the moment: nothing on disk changes, and the sign-in screen says
-    to restart. A save meanwhile falls back to a plain private file, sealed again later.
+  again and compared. The E2EE stores of every account on the phone are sealed at start-up, not
+  only that of the account signing in.
+  - A lost or unusable key: the file is renamed to `*.unreadable` (the first and the latest are
+    kept), and the app asks for a new sign-in. A lost E2EE key starts an empty key store beside
+    the old one.
+  - A Keystore that fails for the moment: what is sealed stays as it is, and the sign-in screen
+    says to restart zalor or the phone, or to sign in again. A save meanwhile falls back to a
+    plain file in the app's private directory (losing the login or the keys would be worse),
+    sealed at the next start.
+  - Neither deletes anything of an account: the chats come back on signing in to it again. Only
+    signing out removes them.
 - **Login.** "Save QR to gallery" under the login code writes it to `Pictures/zalor`
   (Android 10 or later), to be picked from the photos in the official app's scanner. Whether
   that app accepts a login code from a picture is not known. The code expires; the pictures stay
