@@ -96,8 +96,72 @@ fn emoji_cell(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
     crate::emoji_art::reaction_button(ui, text, 22.0, CELL).on_hover_text(hint)
 }
 
+/// Columns of the extended picker.
+const GRID_COLUMNS: usize = 8;
+
+/// Every icon of the extended picker.
+pub fn extended() -> impl Iterator<Item = &'static str> {
+    zalor_model::emoji_set::REACTION_EMOJI
+        .iter()
+        .map(|(_, emoji)| *emoji)
+        .chain(zalor_model::emoji_set::EXTRA_REACTIONS.iter().copied())
+}
+
+fn quick_id() -> Id {
+    Id::unique("zalor-quick-reaction")
+}
+
+fn quick_choice_id() -> Id {
+    Id::unique("zalor-quick-reaction-chosen")
+}
+
+/// Publishes the user's default reaction (empty: a like).
+pub(crate) fn set_quick(ctx: &egui::Context, emoji: &str) {
+    ctx.data_mut(|d| d.insert_temp(quick_id(), emoji.to_owned()));
+}
+
+/// The default reaction.
+pub(crate) fn quick(ctx: &egui::Context) -> String {
+    ctx.data(|d| d.get_temp::<String>(quick_id()))
+        .filter(|e| !e.is_empty())
+        .unwrap_or_else(|| QUICK.to_owned())
+}
+
+/// A default reaction picked since the last call, for the app to remember.
+pub(crate) fn take_quick_choice(ctx: &egui::Context) -> Option<String> {
+    ctx.data_mut(|d| d.remove_temp(quick_choice_id()))
+}
+
+/// The extended picker: every icon; a right click makes one the default.
+fn grid(ui: &mut Ui) -> Option<Pick> {
+    let mut pick = None;
+    let all: Vec<&str> = extended().collect();
+    for row in all.chunks(GRID_COLUMNS) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for emoji in row {
+                let cell = emoji_cell(ui, emoji, t("react.pick_hint"));
+                if cell.clicked() {
+                    pick = Some(Pick::Icon((*emoji).to_owned()));
+                }
+                if cell.secondary_clicked() {
+                    set_quick(ui.ctx(), emoji);
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(quick_choice_id(), (*emoji).to_owned()));
+                }
+            }
+        });
+    }
+    pick
+}
+
 /// The palette row: the six icons, then × when the account has reactions to take back.
 pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
+    row(ui, has_mine, None)
+}
+
+/// [`palette`]; `more` adds the button that opens the extended picker below.
+fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
     let mut pick = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -124,7 +188,29 @@ pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
                 pick = Some(Pick::Remove);
             }
         }
+        if let Some(id) = more {
+            let plus = ui
+                .add_sized(
+                    [CELL, CELL],
+                    egui::Button::new(RichText::new(icons::PLUS).size(16.0))
+                        .frame_when_inactive(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t("react.more"));
+            if plus.clicked() {
+                ui.data_mut(|d| {
+                    let open = d.get_temp::<bool>(id).unwrap_or(false);
+                    d.insert_temp(id, !open);
+                });
+            }
+        }
     });
+    if let Some(id) = more
+        && ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false)
+        && let Some(p) = grid(ui)
+    {
+        pick = Some(p);
+    }
     pick
 }
 
@@ -150,6 +236,11 @@ pub fn react_button(
         .zip(hover_at)
         .is_some_and(|(r, at)| r.expand(6.0).contains(at));
     let open = button.hovered() || over_palette;
+    let expanded_id = id.with("expanded");
+    if !open {
+        ui.data_mut(|d| d.remove::<bool>(expanded_id));
+    }
+    let quick = quick(ui.ctx());
 
     // A round button on the reaction background with the bubble shadow, showing the icon a
     // click reacts with.
@@ -158,29 +249,33 @@ pub fn react_button(
     painter.circle_filled(rect.center(), r + 1.0, p.bubble_halo);
     painter.circle_filled(rect.center() + egui::vec2(0.0, 1.0), r, p.bubble_shadow);
     painter.circle_filled(rect.center(), r, p.reaction_bg);
-    crate::emoji_art::reaction(ui, current.unwrap_or(QUICK), rect, 17.0);
+    crate::emoji_art::reaction(ui, current.unwrap_or(&quick), rect, 17.0);
 
     let mut pick = None;
     if button.clicked() {
-        pick = Some(Pick::Icon(current.unwrap_or(QUICK).to_owned()));
+        pick = Some(Pick::Icon(current.unwrap_or(&quick).to_owned()));
     }
     if open {
-        let cells = if has_mine { 7.0 } else { 6.0 };
-        let width = CELL * cells + 16.0;
+        let expanded = ui
+            .data(|d| d.get_temp::<bool>(expanded_id))
+            .unwrap_or(false);
+        let cells = if has_mine { 8.0 } else { 7.0 };
+        let width = (CELL + 2.0) * if expanded { 8.0 } else { cells } + 16.0;
         let screen = ui.ctx().content_rect();
         let x = (rect.center().x - width / 2.0).clamp(
             screen.min.x + 4.0,
             (screen.max.x - width - 4.0).max(screen.min.x),
         );
-        let at = Pos2::new(x, rect.min.y - CELL - 20.0);
+        let at = Pos2::new(x, rect.min.y - 6.0);
         let shown = egui::Area::new(palette_id)
             .order(egui::Order::Foreground)
+            .pivot(egui::Align2::LEFT_BOTTOM)
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
                     .corner_radius(CornerRadius::same(20))
                     .inner_margin(egui::Margin::symmetric(6, 4))
-                    .show(ui, |ui| palette(ui, has_mine))
+                    .show(ui, |ui| row(ui, has_mine, Some(expanded_id)))
                     .inner
             });
         // The gap between the button and the palette counts as the palette.
@@ -195,6 +290,7 @@ pub fn react_button(
     }
     let _ = button.on_hover_text(match current {
         Some(_) => t("react.again"),
+        None if quick != QUICK => t("react.react"),
         None => t("react.like"),
     });
     pick

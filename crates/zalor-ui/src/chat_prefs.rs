@@ -1,5 +1,6 @@
-//! The chat switches of Zalo Android's settings that live on this device: Enter sends, HD
-//! photos, voice messages in sequence and voice to text without asking.
+//! The chat switches that live on this device (Enter sends, voice messages in sequence, voice to
+//! text without asking), handed to the widgets every frame along with the floating react button;
+//! and the sticker suggestion strip's "turn off" on its way back to the preferences.
 
 use egui::{Context, Id};
 use serde::{Deserialize, Serialize};
@@ -7,12 +8,9 @@ use serde::{Deserialize, Serialize};
 /// Kept in [`crate::AppPrefs::chat`] and `settings.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct ChatPrefs {
     /// Enter sends the message; off, Enter starts a new line and Ctrl+Enter sends.
     pub enter_sends: bool,
-    /// Photos go at their original size.
-    pub hd_photos: bool,
     /// When a voice message ends, the next one of the open conversation plays.
     pub play_voices_in_sequence: bool,
     /// Received voice messages are converted to text as they are shown.
@@ -23,7 +21,6 @@ impl Default for ChatPrefs {
     fn default() -> Self {
         Self {
             enter_sends: true,
-            hd_photos: false,
             play_voices_in_sequence: false,
             auto_voice_text: false,
         }
@@ -34,6 +31,14 @@ fn id() -> Id {
     Id::unique("zalor-chat-prefs")
 }
 
+fn react_id() -> Id {
+    Id::unique("zalor-chat-react-button")
+}
+
+fn off_id() -> Id {
+    Id::unique("zalor-chat-suggest-off")
+}
+
 /// Hands the preferences to the widgets (each frame, before they are drawn).
 pub(crate) fn set(ctx: &Context, prefs: ChatPrefs) {
     ctx.data_mut(|d| d.insert_temp(id(), prefs));
@@ -41,4 +46,21 @@ pub(crate) fn set(ctx: &Context, prefs: ChatPrefs) {
 
 pub(crate) fn get(ctx: &Context) -> ChatPrefs {
     ctx.data(|d| d.get_temp(id())).unwrap_or_default()
+}
+
+pub(crate) fn set_react_button(ctx: &Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(react_id(), on));
+}
+
+pub(crate) fn react_button(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(react_id())).unwrap_or(true)
+}
+
+pub(crate) fn turn_off_suggestions(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(off_id(), true));
+}
+
+pub(crate) fn take_suggestions_off(ctx: &Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(off_id()))
+        .unwrap_or(false)
 }

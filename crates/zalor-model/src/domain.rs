@@ -302,7 +302,13 @@ pub fn unsupported_text(msg_type: &str) -> String {
     if msg_type == "chat.vanish" {
         return VANISHED_TEXT.to_owned();
     }
-    format!("Unsupported message (type {msg_type})")
+    match msg_type {
+        "chat.sync.theme" => "The chat theme was changed".to_owned(),
+        "chat.video.memo" => "[Video message]".to_owned(),
+        "chat.video.live.msg" => "[Live video]".to_owned(),
+        "chat.livelocation" => "[Live location]".to_owned(),
+        _ => format!("Unsupported message (type {msg_type})"),
+    }
 }
 
 impl MessageBody {

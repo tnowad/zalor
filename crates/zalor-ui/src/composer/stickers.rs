@@ -13,7 +13,8 @@
 //! - a sticker shows its still picture and plays (five rounds) while the pointer is over it;
 //!   a click sends it.
 //!
-//! Not here: the sticker store and the pack sorter (docs/re/sticker.md).
+//! A right click makes a sticker a favourite (or not), kept in its own section; the button
+//! beside the search box opens the sticker store ([`crate::sticker_store_dialog`]).
 
 #![allow(
     clippy::cast_precision_loss,
@@ -49,6 +50,7 @@ const LOOKAHEAD: f32 = 1.0;
 pub enum Tab {
     #[default]
     Recent,
+    Favorite,
     Pack(u64),
 }
 
@@ -176,6 +178,27 @@ impl StickerPanel {
         let inner = rect.shrink2(vec2(8.0, 8.0));
         let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         let clear_width = if self.search.is_empty() { 0.0 } else { 26.0 };
+        let store = Rect::from_center_size(
+            pos2(inner.right() - 14.0, inner.center().y),
+            vec2(28.0, 28.0),
+        );
+        if ui
+            .interact(store, ui.scope_id().with("sticker-store"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t("sticker.store"))
+            .clicked()
+        {
+            crate::sticker_store_dialog::request_open(ui.ctx());
+            ui.close();
+        }
+        ui.painter().text(
+            store.center(),
+            Align2::CENTER_CENTER,
+            crate::icons::PLUS,
+            egui::FontId::proportional(18.0),
+            crate::theme::palette(ui).text_secondary,
+        );
+        let inner = inner.with_max_x(store.left() - 4.0);
         let edit = edit_ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(format!(
@@ -343,6 +366,15 @@ impl StickerPanel {
                 count: recent.len(),
             });
         }
+        let favorites = state.composer().favorite_stickers();
+        if !favorites.is_empty() {
+            out.push(Section {
+                tab: Tab::Favorite,
+                title: t("sticker.favorites").to_owned(),
+                stickers: Some(favorites.to_vec()),
+                count: favorites.len(),
+            });
+        }
         for pack in state.composer().sticker_packs().unwrap_or_default() {
             let stickers: Option<Vec<StickerInfo>> = state
                 .composer()
@@ -431,6 +463,7 @@ impl StickerPanel {
                             if r.clicked() {
                                 picked = Some((s.clone(), section.tab == Tab::Recent));
                             }
+                            favorite_on_right_click(&r, state, s, requests);
                         }
                     }
                     None => {
@@ -567,6 +600,15 @@ impl StickerPanel {
                         if active { p.primary } else { p.text_secondary },
                     );
                 }
+                Tab::Favorite => {
+                    clip.text(
+                        icon.center(),
+                        Align2::CENTER_CENTER,
+                        "\u{2764}",
+                        egui::FontId::proportional(18.0),
+                        if active { p.primary } else { p.text_secondary },
+                    );
+                }
                 Tab::Pack(id) => {
                     let url = state
                         .composer()
@@ -595,6 +637,24 @@ impl StickerPanel {
             }
         }
     }
+}
+
+/// A right click adds the sticker to the favourites, or takes it out.
+pub(crate) fn favorite_on_right_click(
+    r: &egui::Response,
+    state: &State,
+    sticker: &StickerInfo,
+    requests: &mut Vec<Request>,
+) {
+    let favorite = state.composer().is_favorite_sticker(sticker.id);
+    if r.secondary_clicked() {
+        requests.push(Request::Favorite(Box::new(sticker.clone()), !favorite));
+    }
+    r.clone().on_hover_text(t(if favorite {
+        "sticker.unfavorite_hint"
+    } else {
+        "sticker.favorite_hint"
+    }));
 }
 
 /// The search's state while the box has text.

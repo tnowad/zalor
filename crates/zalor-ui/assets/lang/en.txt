@@ -1516,7 +1516,6 @@ settings.show_typing_hint = You can see who is typing in your current conversati
 settings.double_click_reply = Double-click a message to reply
 settings.enter_sends = Press Enter to send
 settings.enter_sends_hint = Off: Enter starts a new line and Ctrl+Enter sends.
-settings.hd_photos = Send photos in HD by default
 settings.voice_sequence = Play voice messages one after another
 settings.auto_voice_text = Convert voice messages to text automatically
 settings.auto_voice_text_hint = Received voice messages are sent to Zalo to be turned into text as they are shown.
@@ -1892,3 +1891,64 @@ call.view_full = Full view
 call.snapshot = Send snapshot
 group_call.silence = Mute for me
 group_call.unsilence = Unmute for me
+
+# HD photos
+composer.hd_on = HD photos: on (click for standard quality)
+composer.hd_off = Send photos in HD
+
+# Photo editor
+editor.title = Edit photo
+editor.edit = Click to edit
+editor.edit_and_send = Edit and send photos
+editor.doodle = Draw a doodle
+editor.crop = Crop
+editor.blur = Blur
+editor.text = Text
+editor.text_hint = Type the text, then click the photo where it goes
+editor.rotate_left = Rotate left
+editor.rotate_right = Rotate right
+editor.flip = Flip
+editor.filters = Filters
+editor.filter_gray = Black and white
+editor.filter_sepia = Sepia
+editor.filter_brighter = Brighter
+editor.filter_contrast = More contrast
+editor.filter_warm = Warm
+editor.filter_cool = Cool
+editor.done = Done
+editor.err_open = Could not open the photo: {e}
+
+# Extended reaction picker
+react.more = More reactions
+react.pick_hint = React (right-click: make it the default)
+
+# Message types only the phone sends
+msg.theme_changed = The chat theme was changed
+msg.video_memo = Video message: open it on your phone
+msg.live_video = Live video: open it on your phone
+msg.live_location = Live location: open it on your phone
+
+# Jump buttons
+chat.jump_unread = Jump to the first unread message
+chat.jump_mention = Jump to the message that mentions you
+chat.jump_reaction = Jump to a new reaction
+
+# Sticker store and favourites
+sticker.store = Sticker store
+sticker.store_all = All packs
+sticker.store_mine = My stickers
+sticker.store_search = Search packs by name
+sticker.store_row = {name} ({n})
+sticker.add = Add
+sticker.remove = Remove
+sticker.move_up = Move up
+sticker.move_down = Move down
+sticker.favorites = Favourites
+sticker.favorite_hint = Right-click to add to favourites
+sticker.unfavorite_hint = Right-click to remove from favourites
+
+msg.copy_caption = Copy caption
+settings.react_button = Show the react button on messages
+info.voices = Voice messages
+info.no_voices = No voice message is shared in this conversation
+composer.suggest_off = Turn off sticker suggestions (Settings turns them back on)

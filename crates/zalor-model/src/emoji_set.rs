@@ -53,6 +53,15 @@ pub const REACTION_EMOJI: &[(&str, &str)] = &[
     ("\u{1F381}", "🎁"),
 ];
 
+/// The rest of Zalo's reaction icons that its emoticon sheet has a picture for, shown (and
+/// stored) as their text code. With [`REACTION_EMOJI`] they are the extended reaction picker.
+pub const EXTRA_REACTIONS: &[&str] = &[
+    ":)", "&-(", ";-)", ":))", ";-d", ";g", "|-)", ":!", ":l", ":;", ";f", ":v", ":wipe", ":-dig",
+    "b-)", ":-r", ":-<", ";-s", ";?", ";-x", ":-f", ";!", ";xx", ">-|", "p-(", ":--|", ":q", ";-a",
+    "8*", ":x", ":t", ";-/", ":-l", "$-)", "/-fade", "/-bome", "/-shit", "/-li", "/-share", "_()_",
+    "/-no", "/-bad", "/-loveu",
+];
+
 /// Cells across the sheet: the web client draws a cell with `background-size: 5100% auto`.
 pub const SHEET_COLUMNS: u32 = 51;
 

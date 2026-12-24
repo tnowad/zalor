@@ -45,6 +45,8 @@ pub struct Prefs {
     /// Minimise the zalor window while a screenshot is taken (Zalo PC's "capture without Zalo",
     /// localStorage `z_capzalo` = false; its default keeps the window).
     pub hide_window_on_capture: bool,
+    /// Send photos in HD (Android's HD / Standard choice); remembered until switched off.
+    pub hd_photos: bool,
 }
 
 impl Prefs {
@@ -207,6 +209,7 @@ mod tests {
                 is_default: true,
             }],
             hide_window_on_capture: true,
+            hd_photos: true,
         };
         store.save(&prefs).unwrap();
         assert_eq!(store.load(), prefs);

@@ -1,0 +1,369 @@
+//! The photo editor shown before a photo is sent (Zalo Android's editor, the desktop part of
+//! it): crop, rotate, flip, pen, box, arrow, mosaic, text and filters, with undo. Every step is
+//! painted into the picture at once.
+
+use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, vec2};
+use image::{Rgba, RgbaImage, imageops};
+
+use super::annotate::{self, Mark, Point, Tool};
+use super::capture;
+use super::edit_ops::{self, Filter};
+use crate::i18n::t;
+use crate::modal;
+
+/// Undo steps kept (each is a whole picture).
+const UNDO_MAX: usize = 8;
+
+const COLORS: [Color32; 5] = [
+    Color32::from_rgb(230, 40, 40),
+    Color32::from_rgb(255, 200, 0),
+    Color32::from_rgb(0, 104, 255),
+    Color32::BLACK,
+    Color32::WHITE,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditTool {
+    Crop,
+    Pen,
+    Box,
+    Arrow,
+    Blur,
+    Text,
+}
+
+impl EditTool {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::Crop, "editor.crop"),
+        (Self::Pen, "attach.tool_pen"),
+        (Self::Box, "attach.tool_box"),
+        (Self::Arrow, "attach.tool_arrow"),
+        (Self::Blur, "editor.blur"),
+        (Self::Text, "editor.text"),
+    ];
+}
+
+pub enum EditOutcome {
+    Open,
+    Cancel,
+    /// The finished picture.
+    Done(RgbaImage),
+}
+
+pub struct EditorDialog {
+    image: RgbaImage,
+    undo: Vec<RgbaImage>,
+    texture: Option<TextureHandle>,
+    tool: EditTool,
+    color: Color32,
+    /// The stroke or selection being dragged.
+    mark: Option<Mark>,
+    text: String,
+}
+
+impl EditorDialog {
+    pub fn new(image: RgbaImage) -> Self {
+        Self {
+            image: edit_ops::working_copy(image),
+            undo: Vec::new(),
+            texture: None,
+            tool: EditTool::Pen,
+            color: COLORS[0],
+            mark: None,
+            text: String::new(),
+        }
+    }
+
+    pub fn image(&self) -> &RgbaImage {
+        &self.image
+    }
+
+    /// Replaces the picture, keeping the old one for undo.
+    fn change(&mut self, image: RgbaImage) {
+        self.undo.push(std::mem::replace(&mut self.image, image));
+        if self.undo.len() > UNDO_MAX {
+            self.undo.remove(0);
+        }
+        self.texture = None;
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(image) = self.undo.pop() {
+            self.image = image;
+            self.texture = None;
+        }
+    }
+
+    pub fn rotate_left(&mut self) {
+        self.change(imageops::rotate270(&self.image));
+    }
+
+    pub fn rotate_right(&mut self) {
+        self.change(imageops::rotate90(&self.image));
+    }
+
+    pub fn flip(&mut self) {
+        self.change(imageops::flip_horizontal(&self.image));
+    }
+
+    pub fn filter(&mut self, filter: Filter) {
+        self.change(filter.apply(&self.image));
+    }
+
+    /// Finishes a drag from `a` to `b` (fractions of the picture) with the current tool.
+    fn commit(&mut self, mark: &Mark) {
+        if let (EditTool::Crop | EditTool::Blur, Mark::Box(a, b)) = (self.tool, mark) {
+            let Some(r) = capture::selection(*a, *b, self.image.dimensions())
+                .filter(|r| r.width > 1 && r.height > 1)
+            else {
+                return;
+            };
+            if self.tool == EditTool::Crop {
+                self.change(edit_ops::crop(&self.image, r));
+            } else {
+                self.change(edit_ops::pixelate(&self.image, r));
+            }
+            return;
+        }
+        let [r, g, b, _] = self.color.to_array();
+        let color = Rgba([r, g, b, 255]);
+        let painted = annotate::apply_colored(&self.image, std::slice::from_ref(mark), color);
+        self.change(painted);
+    }
+
+    /// Puts the typed text with its top left corner at `at`.
+    fn place_text(&mut self, ctx: &Context, at: Point) {
+        let text = self.text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let mut image = self.image.clone();
+        edit_ops::draw_text(ctx, &mut image, text, at, self.color);
+        self.change(image);
+    }
+
+    pub fn show(&mut self, ctx: &Context, done_label: &str) -> EditOutcome {
+        let screen = ctx.content_rect().size();
+        let width = modal::fit_width((screen.x * 0.9).clamp(320.0, 1600.0), screen.x);
+        if self.texture.is_none() {
+            let (w, h) = self.image.dimensions();
+            let preview = if w.max(h) > 2048 {
+                let scale = |side: u32| (side * 2048 / w.max(h)).max(1);
+                imageops::thumbnail(&self.image, scale(w), scale(h))
+            } else {
+                self.image.clone()
+            };
+            let size = [preview.width() as usize, preview.height() as usize];
+            self.texture = crate::texture::load(
+                ctx,
+                "zalor-photo-editor",
+                egui::ColorImage::from_rgba_unmultiplied(size, preview.as_raw()),
+                egui::TextureOptions::LINEAR,
+            );
+        }
+        // An empty picture has nothing to edit.
+        let Some(texture) = self.texture.as_ref().map(TextureHandle::id) else {
+            return EditOutcome::Cancel;
+        };
+        let mut outcome = EditOutcome::Open;
+        let ((), closed) = modal::show(
+            ctx,
+            "zalor-photo-editor",
+            t("editor.title"),
+            width,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .show(ui, |ui| {
+                        ui.set_width((width - 32.0).max(64.0));
+                        self.toolbar(ui);
+                        self.preview(ui, texture, (width - 32.0).max(64.0), screen.y);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if ui.button(done_label).clicked() {
+                                outcome = EditOutcome::Done(self.image.clone());
+                            }
+                            if ui.button(t("common.cancel")).clicked() {
+                                outcome = EditOutcome::Cancel;
+                            }
+                        });
+                    });
+                ui.add_space(12.0);
+            },
+        );
+        if closed && matches!(outcome, EditOutcome::Open) {
+            EditOutcome::Cancel
+        } else {
+            outcome
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (tool, key) in EditTool::ALL {
+                ui.selectable_value(&mut self.tool, tool, t(key));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t("editor.rotate_left")).clicked() {
+                self.rotate_left();
+            }
+            if ui.button(t("editor.rotate_right")).clicked() {
+                self.rotate_right();
+            }
+            if ui.button(t("editor.flip")).clicked() {
+                self.flip();
+            }
+            ui.menu_button(t("editor.filters"), |ui| {
+                for f in Filter::ALL {
+                    if ui.button(t(f.key())).clicked() {
+                        self.filter(f);
+                        ui.close();
+                    }
+                }
+            });
+            if ui
+                .add_enabled(
+                    !self.undo.is_empty(),
+                    egui::Button::new(t("attach.undo_mark")),
+                )
+                .clicked()
+            {
+                self.undo();
+            }
+            for color in COLORS {
+                let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                ui.painter().circle_filled(rect.center(), 7.0, color);
+                let ring = if color == self.color { 2.0 } else { 0.5 };
+                ui.painter().circle_stroke(
+                    rect.center(),
+                    8.5,
+                    Stroke::new(ring, ui.visuals().text_color()),
+                );
+                if response.clicked() {
+                    self.color = color;
+                }
+            }
+        });
+        if self.tool == EditTool::Text {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.text)
+                    .hint_text(t("editor.text_hint"))
+                    .desired_width(f32::INFINITY),
+            );
+        }
+    }
+
+    fn preview(&mut self, ui: &mut Ui, texture: egui::TextureId, width: f32, screen_height: f32) {
+        let (w, h) = self.image.dimensions();
+        #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
+        let aspect = h as f32 / w.max(1) as f32;
+        let max_height = (screen_height - 260.0).max(120.0);
+        let mut size = vec2(width, width * aspect);
+        if size.y > max_height {
+            size = vec2(max_height / aspect.max(f32::EPSILON), max_height);
+        }
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        ui.painter().image(
+            texture,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        let frac = |p: Pos2| {
+            (
+                ((p.x - rect.min.x) / rect.width()).clamp(0.0, 1.0),
+                ((p.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
+            )
+        };
+        let pointer = response.interact_pointer_pos().map(frac);
+        if self.tool == EditTool::Text {
+            if response.clicked()
+                && let Some(p) = pointer
+            {
+                self.place_text(ui.ctx(), p);
+            }
+            return;
+        }
+        if response.drag_started()
+            && let Some(p) = pointer
+        {
+            let tool = match self.tool {
+                EditTool::Pen => Tool::Pen,
+                EditTool::Arrow => Tool::Arrow,
+                _ => Tool::Box,
+            };
+            self.mark = Mark::start(tool, p);
+        }
+        if response.dragged()
+            && let Some(p) = pointer
+            && let Some(mark) = &mut self.mark
+        {
+            mark.drag_to(p);
+        }
+        if let Some(mark) = &self.mark {
+            let color = match self.tool {
+                EditTool::Crop | EditTool::Blur => Color32::WHITE,
+                _ => self.color,
+            };
+            for (a, b) in mark.segments(rect.width(), rect.height()) {
+                ui.painter().line_segment(
+                    [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
+                    Stroke::new(3.0, color),
+                );
+            }
+        }
+        if response.drag_stopped()
+            && let Some(mark) = self.mark.take()
+        {
+            self.commit(&mark);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_change_the_picture_and_undo_restores_it() {
+        let original = RgbaImage::from_fn(40, 20, |x, _| Rgba([(x * 6) as u8, 0, 0, 255]));
+        let mut editor = EditorDialog::new(original.clone());
+        editor.rotate_right();
+        assert_eq!(editor.image().dimensions(), (20, 40));
+        editor.flip();
+        editor.filter(Filter::Gray);
+        editor.tool = EditTool::Crop;
+        editor.commit(&Mark::Box((0.0, 0.0), (0.5, 0.5)));
+        assert_eq!(editor.image().dimensions(), (10, 20));
+        // A click is not a crop.
+        editor.commit(&Mark::Box((0.5, 0.5), (0.5, 0.5)));
+        assert_eq!(editor.image().dimensions(), (10, 20));
+        editor.tool = EditTool::Pen;
+        editor.color = COLORS[2];
+        editor.commit(&Mark::Pen(vec![(0.0, 0.5), (1.0, 0.5)]));
+        assert_eq!(editor.image().get_pixel(5, 10).0, [0, 104, 255, 255]);
+        for _ in 0..5 {
+            editor.undo();
+        }
+        assert_eq!(editor.image(), &original);
+        editor.undo();
+        assert_eq!(editor.image(), &original);
+    }
+
+    #[test]
+    fn the_editor_draws_and_refuses_an_empty_picture() {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        let mut editor = EditorDialog::new(RgbaImage::new(64, 48));
+        let mut empty = EditorDialog::new(RgbaImage::new(0, 0));
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(matches!(editor.show(ui.ctx(), "Send"), EditOutcome::Open));
+                assert!(matches!(empty.show(ui.ctx(), "Send"), EditOutcome::Cancel));
+            });
+            out.textures_delta.clear();
+        }
+    }
+}

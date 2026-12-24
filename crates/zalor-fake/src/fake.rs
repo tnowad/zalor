@@ -265,6 +265,9 @@ impl Backend for FakeBackend {
                 | Command::SendSticker { .. }
                 | Command::LoadGroupMembers { .. }
                 | Command::LoadStickerPacks
+                | Command::SetFavoriteStickers(_)
+                | Command::LoadStickerStore
+                | Command::EditStickerPacks(_)
                 | Command::LoadStickers { .. }
                 | Command::SearchStickers { .. }
                 | Command::LoadSticker { .. }
@@ -583,6 +586,30 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
                 })
                 .collect(),
         )),
+        Command::LoadStickerStore => shared.emit(ClientEvent::StickerStoreLoaded(
+            (1..=6)
+                .map(|id| zalor_model::StickerPack {
+                    id,
+                    name: format!("Demo pack {id}"),
+                    icon_url: None,
+                    total: DEMO_PACK_STICKERS,
+                })
+                .collect(),
+        )),
+        Command::EditStickerPacks(edit) => {
+            let mut ids = vec![1, 2];
+            edit.apply(&mut ids);
+            shared.emit(ClientEvent::StickerPacksLoaded(
+                ids.into_iter()
+                    .map(|id| zalor_model::StickerPack {
+                        id,
+                        name: format!("Demo pack {id}"),
+                        icon_url: None,
+                        total: DEMO_PACK_STICKERS,
+                    })
+                    .collect(),
+            ));
+        }
         Command::LoadStickers { pack } => shared.emit(ClientEvent::StickersLoaded {
             pack,
             stickers: (0..DEMO_PACK_STICKERS)

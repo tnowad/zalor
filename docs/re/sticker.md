@@ -28,6 +28,14 @@
 - `suggest/stickers` (11741, `{keyword, gif:1, guggy:0, imei}`) gives `sugg_sticker: [{cate_id, sticker_id}]`; the first 4 are shown (`DEFAULT_SUGGEST_SSG_LEN`), 65x78 cells in an 88 px strip above the input. Sending one clears the input.
 - Setting "Sticker suggestions" (`STR_SETTINGS_STICKER_SUGGEST`).
 
+## Store, pack list and favourites (zalor)
+
+- Store: `category/list/v2` (12020) gives `{dataUrl, cs, data, exCateIds}`; zalor reads the file at `dataUrl`, else `data`, and drops `exCateIds`. Entries are read as pack info (`id, name, iconUrl, totalImage`) **[inferred from PC's built-in entry]**. The file's `cs` checksum is not checked (its salt was not read). PC sends an encrypted empty string as `params`; zalor sends an empty object.
+- Pack list changes: `personalized/update` (11746) with `{version, sticker_cates, imei}`, applied to a fresh `personalized/list`.
+- Favourites are local to this computer.
+
+All unverified on the wire.
+
 ## Not done in zalor
 
-The store, pack sorting, adding a pack (`personalized/update` is unverified), full-screen sticker effects, AI/photo stickers, the popup's gear button, the on-device suggestion model.
+Sharing a pack, full-screen sticker effects, AI/photo stickers, voice stickers, the popup's gear button, the on-device suggestion model.

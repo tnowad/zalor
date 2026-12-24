@@ -54,13 +54,25 @@ pub enum ComposerAction {
     SendFolder,
     /// "Send from My Documents".
     MyDocuments,
+    /// The "HD" button: switch between HD and standard photos (remembered).
+    ToggleHdPhotos,
+    /// More menu: "Edit and send photos".
+    EditPhotos,
+    /// More menu: "Draw a doodle".
+    Doodle,
+    /// A pasted image chip was clicked: edit it in place.
+    EditPasted(PastedImage),
 }
 
 impl ComposerAction {
     /// The feature's name, for a "not available yet" notice.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::PickPhotos => t("composer.sending_photos"),
+            Self::PickPhotos
+            | Self::ToggleHdPhotos
+            | Self::EditPhotos
+            | Self::Doodle
+            | Self::EditPasted(_) => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::MyDocuments => t("composer.sending_my_docs"),
             Self::ShareContact => t("composer.sharing_card"),
@@ -95,12 +107,24 @@ pub fn handle(
         ComposerAction::AttachFile => AttachRequest::AttachFile,
         ComposerAction::SendFolder => AttachRequest::SendFolder,
         ComposerAction::MyDocuments => AttachRequest::MyDocuments,
+        ComposerAction::EditPhotos => AttachRequest::EditPhotos,
+        ComposerAction::Doodle => AttachRequest::Doodle,
+        ComposerAction::EditPasted(pasted) => {
+            features.attach.edit_pasted(conv, &pasted);
+            return None;
+        }
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,
         ComposerAction::ScreenshotDelayed { secs } => AttachRequest::ScreenshotDelayed(secs),
         ComposerAction::BankAccount => AttachRequest::BankAccount,
-        ComposerAction::SendImages(images) => return send_images(core, conv, &images),
+        ComposerAction::SendImages(images) => {
+            return send_images(core, conv, &images, features.attach.hd_photos());
+        }
+        ComposerAction::ToggleHdPhotos => {
+            features.attach.toggle_hd_photos(features.ctx);
+            return None;
+        }
         ComposerAction::CreatePoll
         | ComposerAction::CreateReminder
         | ComposerAction::CreateNote => {
@@ -125,7 +149,12 @@ pub fn handle(
 
 /// Sends the pasted images as photos (albums of at most [`MAX_PER_SEND`]), through the same
 /// upload as picked photos.
-fn send_images(core: &mut ModelCore, conv: &ConvId, images: &[PastedImage]) -> Option<String> {
+fn send_images(
+    core: &mut ModelCore,
+    conv: &ConvId,
+    images: &[PastedImage],
+    hd: bool,
+) -> Option<String> {
     let mut photos = Vec::with_capacity(images.len());
     let mut failed = None;
     for (i, pasted) in images.iter().enumerate() {
@@ -143,9 +172,7 @@ fn send_images(core: &mut ModelCore, conv: &ConvId, images: &[PastedImage]) -> O
     }
     let now = crate::time_fmt::now();
     for batch in photos.chunks(MAX_PER_SEND) {
-        let command = core
-            .state_mut()
-            .send_photos(conv, batch.to_vec(), false, now);
+        let command = core.state_mut().send_photos(conv, batch.to_vec(), hd, now);
         core.dispatch_all(command);
     }
     failed
@@ -227,6 +254,19 @@ mod tests {
             [Command::Attach(AttachCommand::LoadBanks)]
         );
 
+        // The HD button is remembered and reaches the upload.
+        assert_eq!(
+            handle(
+                &mut core,
+                &direct,
+                ComposerAction::ToggleHdPhotos,
+                &mut features
+            ),
+            None
+        );
+        assert!(features.attach.hd_photos());
+        assert!(crate::attach::hd_shown(&ctx));
+
         let image = Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::RED));
         let pasted = ComposerAction::SendImages(vec![PastedImage { id: 1, image }]);
         assert_eq!(handle(&mut core, &direct, pasted, &mut features), None);
@@ -234,7 +274,8 @@ mod tests {
         assert!(
             matches!(
                 sent.as_slice(),
-                [Command::Attach(AttachCommand::SendPhotos { items, .. })] if items.len() == 1
+                [Command::Attach(AttachCommand::SendPhotos { items, hd: true, .. })]
+                    if items.len() == 1
             ),
             "{sent:?}"
         );

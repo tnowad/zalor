@@ -257,7 +257,7 @@ async fn send_photos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
-    original: bool,
+    hd: bool,
 ) {
     let Some(dest) = dest(&conv) else {
         for i in items {
@@ -272,7 +272,7 @@ async fn send_photos<T: Transport + 'static>(
         let result = match read_source(&item.source).await {
             Ok(bytes) => {
                 let name = item.source.name();
-                tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, original))
+                tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, hd))
                     .await
                     .unwrap_or_else(|e| Err(e.to_string()))
             }

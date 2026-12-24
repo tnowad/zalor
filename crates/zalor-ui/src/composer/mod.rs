@@ -29,6 +29,7 @@ mod sheet_paste;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
+pub(crate) use stickers::favorite_on_right_click;
 pub mod styled;
 mod suggest;
 mod urgency;
@@ -93,6 +94,12 @@ pub enum Request {
     /// The search box holds this text.
     GifSearch(String),
     GifMoreResults,
+    /// The sticker store's packs.
+    StickerStore,
+    /// Add, remove or move one of the account's sticker packs.
+    EditPacks(zalor_model::sticker::PackEdit),
+    /// Add (`true`) or remove a favourite sticker.
+    Favorite(Box<StickerInfo>, bool),
 }
 
 /// What the composer asks the app for.
@@ -205,6 +212,9 @@ pub fn apply(
                 Request::GifMoreTrending => s.more_gif_trending(),
                 Request::GifSearch(text) => s.search_gifs(&text),
                 Request::GifMoreResults => s.more_gif_results(),
+                Request::StickerStore => s.request_sticker_store(),
+                Request::EditPacks(edit) => s.edit_sticker_packs(edit),
+                Request::Favorite(sticker, on) => s.set_favorite_sticker(&sticker, on),
             }
         }
     };
@@ -540,7 +550,9 @@ impl Composer {
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
-        attachment_chips(ui, draft);
+        if let Some(edit) = attachment_chips(ui, draft) {
+            out.push(ComposerOutput::Action(edit));
+        }
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
         if let Some(cancel) = crate::attach::chips(ui, state, conv) {
             out.push(ComposerOutput::Dispatch(cancel));
@@ -993,11 +1005,18 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 }
 
 /// Pasted images waiting to be sent, each with a remove button.
-fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
+fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
-        return;
+        return None;
+    }
+    // What the editor finished since the last pass.
+    for a in &mut draft.attachments {
+        if let Some(image) = crate::attach::take_edited(ui.ctx(), a.id) {
+            a.image = image;
+        }
     }
     let mut remove = None;
+    let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for a in &draft.attachments {
@@ -1011,7 +1030,14 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
                     )
                 );
                 ui.group(|ui| {
-                    ui.label(label);
+                    if ui
+                        .add(egui::Label::new(label).sense(egui::Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(t("editor.edit"))
+                        .clicked()
+                    {
+                        edit = Some(ComposerAction::EditPasted(a.clone()));
+                    }
                     if ui
                         .small_button(crate::icons::X)
                         .on_hover_text(t("common.remove"))
@@ -1026,6 +1052,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
     if let Some(id) = remove {
         draft.attachments.retain(|a| a.id != id);
     }
+    edit
 }
 
 /// The toolbar row and the divider under it.
@@ -1093,6 +1120,7 @@ fn toolbar(
             if thin(ui, crate::icons::IMAGE, t("attach.send_photos"), false).clicked() {
                 actions.push(ComposerAction::PickPhotos);
             }
+            hd_button(ui, B, actions);
             if thin(
                 ui,
                 crate::icons::PAPERCLIP,
@@ -1246,6 +1274,22 @@ fn toolbar(
                     {
                         actions.push(ComposerAction::MyDocuments);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::IMAGE,
+                            t("editor.edit_and_send")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::EditPhotos);
+                    }
+                    if ui
+                        .button(format!("{}  {}", icons::NOTE_PENCIL, t("editor.doodle")))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::Doodle);
+                    }
                     urgency::menu(ui, state, conv, out);
                 });
         },
@@ -1257,6 +1301,28 @@ fn toolbar(
         egui::Stroke::new(1.0, p.divider),
     );
     ui.add_space(1.0);
+}
+
+/// The HD / Standard switch for photos, lit while HD is on.
+fn hd_button(ui: &mut Ui, size: f32, actions: &mut Vec<ComposerAction>) {
+    let on = crate::attach::hd_shown(ui.ctx());
+    let hint = if on {
+        t("composer.hd_on")
+    } else {
+        t("composer.hd_off")
+    };
+    let button = crate::widgets::thin_icon_button(ui, size, hint, on, &|p, c, color| {
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            "HD",
+            crate::theme::semibold(13.0),
+            color,
+        );
+    });
+    if button.clicked() {
+        actions.push(ComposerAction::ToggleHdPhotos);
+    }
 }
 
 /// The quick "like" button: Zalo's thumbs-up emoji when its sheet is installed, else the

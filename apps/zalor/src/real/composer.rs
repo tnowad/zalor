@@ -23,10 +23,11 @@ use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::composer::WithUrgency;
 use zalo_client::api::composer::{
-    GetMyStickerPacks, GetPackStickers, GetQuickMessages, GetStickerDetail, GetStickerPackInfo,
-    GetStickerSuggestKeywords, MentionWire, QuoteWire, RichExtras, SearchStickers,
-    SendGroupMention, SendGroupQuote, SendGroupStyled, SendUserQuote, SendUserStyled,
-    StickerDetail, StyleWire, SuggestStickers, parse_mentions, parse_rtf_content,
+    GetMyStickerPacks, GetPackStickers, GetQuickMessages, GetStickerCatalogue, GetStickerDetail,
+    GetStickerPackInfo, GetStickerSuggestKeywords, MentionWire, QuoteWire, RichExtras,
+    SearchStickers, SendGroupMention, SendGroupQuote, SendGroupStyled, SendUserQuote,
+    SendUserStyled, StickerDetail, StickerPackInfo, StyleWire, SuggestStickers,
+    UpdateMyStickerPacks, parse_mentions, parse_rtf_content,
 };
 use zalo_client::api::unverified::{
     SendGroupSticker, SendSticker, StickerRef, StickerSource as WireSource,
@@ -34,6 +35,7 @@ use zalo_client::api::unverified::{
 use zalo_client::api::vanish::WithTtl;
 use zalo_client::api::{GetGroupInfo, GroupMsg, SendResult};
 use zalo_realtime::ThreadKind;
+use zalor_model::sticker::PackEdit;
 use zalor_model::{
     AdminEvent, ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention,
     MentionKind, MsgId, Profile, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
@@ -47,6 +49,8 @@ const GROUP_TYPE_COMMUNITY: i64 = 2;
 
 /// Sticker packs whose names and icons are fetched (the panel shows the first ones).
 const MAX_PACKS: usize = 40;
+/// Packs listed from the store.
+const MAX_STORE_PACKS: usize = 600;
 /// Stickers asked for per search.
 const SEARCH_LIMIT: u32 = 40;
 
@@ -597,6 +601,109 @@ fn to_stored(i: &StickerInfo, checksum: &str) -> sticker_store::StoredSticker {
     }
 }
 
+/// Saves the favourites, keeping the checksums the store knows.
+fn save_favorites<T>(live: &Live<T>, list: &[StickerInfo]) {
+    let mut store = sticker_store(live);
+    let items = list
+        .iter()
+        .map(|i| {
+            let sum = store
+                .find(i.id)
+                .or_else(|| store.recent().iter().find(|s| s.id == i.id))
+                .or_else(|| store.favorites().iter().find(|s| s.id == i.id))
+                .map(|s| s.checksum.clone())
+                .unwrap_or_default();
+            to_stored(i, &sum)
+        })
+        .collect();
+    store.set_favorites(items);
+    save_sticker_store(live, &store);
+}
+
+/// The store: the catalogue's JSON file, or its inline copy when that cannot be read.
+async fn load_store<T: Transport + 'static>(live: Arc<Live<T>>) {
+    let catalogue = match live.api.call_api(&GetStickerCatalogue, &live.codec).await {
+        Ok(c) => c,
+        Err(e) => return failed(&live, ComposerLoad::StickerStore, e),
+    };
+    let mut list = None;
+    let url = catalogue.data_url.replacen("http://", "https://", 1);
+    if url.starts_with("https://") {
+        let cache = super::media_cache::MediaCache::global();
+        list = super::fetch_body(&live, cache, &url, &url)
+            .await
+            .ok()
+            .and_then(|body| serde_json::from_slice(&body).ok());
+    }
+    let packs: Vec<StickerPack> = catalogue
+        .packs(list.as_ref().unwrap_or(&catalogue.data))
+        .into_iter()
+        .filter_map(|info| {
+            let id = info.id.as_u64()?;
+            Some(store_pack(id, Some(info)))
+        })
+        .take(MAX_STORE_PACKS)
+        .collect();
+    if packs.is_empty() {
+        return failed(&live, ComposerLoad::StickerStore, "the store list is empty");
+    }
+    live.emit(ClientEvent::StickerStoreLoaded(packs));
+}
+
+/// A pack as the model shows it, from what is known about it.
+fn store_pack(id: u64, info: Option<StickerPackInfo>) -> StickerPack {
+    let name = info
+        .as_ref()
+        .map(|i| i.name.clone())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("Pack {id}"));
+    let total = info
+        .as_ref()
+        .map_or(0, |i| usize::try_from(i.total_image).unwrap_or(0));
+    let icon_url = info.and_then(|i| {
+        [i.icon_url, i.thumb_url, i.icon_preview]
+            .into_iter()
+            .find(|u| !u.is_empty())
+    });
+    StickerPack {
+        id,
+        name,
+        icon_url,
+        total,
+    }
+}
+
+/// Applies `edit` to the server's pack list as it is now, then reads it again.
+async fn edit_packs<T: Transport + 'static>(live: Arc<Live<T>>, edit: PackEdit) {
+    let mine = match live.api.call_api(&GetMyStickerPacks, &live.codec).await {
+        Ok(r) => r,
+        Err(e) => return failed(&live, ComposerLoad::PackEdit, e),
+    };
+    let mut ids: Vec<u64> = mine
+        .sticker_cates
+        .iter()
+        .filter_map(zalo_client::api::NumStr::as_u64)
+        .collect();
+    // An entry that is not read would be dropped from the account by the update.
+    if ids.len() != mine.sticker_cates.len() {
+        return failed(&live, ComposerLoad::PackEdit, "unreadable pack list");
+    }
+    if edit.apply(&mut ids) {
+        let update = UpdateMyStickerPacks {
+            version: mine.version,
+            cates: ids,
+        };
+        if let Err(e) = live.api.call_api(&update, &live.codec).await {
+            return failed(&live, ComposerLoad::PackEdit, e);
+        }
+    }
+    // The stored list is dropped: the order can change without the version doing so.
+    let mut store = sticker_store(&live);
+    store.forget_pack_list();
+    save_sticker_store(&live, &store);
+    load_packs(live).await;
+}
+
 /// Puts `sticker` first among the account's recently used stickers on disk.
 fn remember_recent<T>(live: &Live<T>, sticker: &StickerInfo) {
     let mut store = sticker_store(live);
@@ -640,6 +747,12 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
         .map(stored_info)
         .collect();
     live.emit(ClientEvent::RecentStickersLoaded(recent));
+    let favorites = sticker_store(&live)
+        .favorites()
+        .iter()
+        .map(stored_info)
+        .collect();
+    live.emit(ClientEvent::FavoriteStickersLoaded(favorites));
     let mine = match live.api.call_api(&GetMyStickerPacks, &live.codec).await {
         Ok(r) => r,
         Err(e) => return failed(&live, ComposerLoad::StickerPacks, e),
@@ -679,26 +792,7 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
         .collect();
     let mut packs = Vec::new();
     for (cid, task) in ids.into_iter().zip(tasks) {
-        let info = task.await.ok().and_then(Result::ok);
-        let name = info
-            .as_ref()
-            .map(|i| i.name.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| format!("Pack {cid}"));
-        let total = info
-            .as_ref()
-            .map_or(0, |i| usize::try_from(i.total_image).unwrap_or(0));
-        let icon_url = info.and_then(|i| {
-            [i.icon_url, i.thumb_url, i.icon_preview]
-                .into_iter()
-                .find(|u| !u.is_empty())
-        });
-        packs.push(StickerPack {
-            id: cid,
-            name,
-            icon_url,
-            total,
-        });
+        packs.push(store_pack(cid, task.await.ok().and_then(Result::ok)));
     }
     store.set_packs(
         &list_version,
@@ -931,6 +1025,29 @@ pub(super) async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
     ));
 }
 
+/// The sticker panel's loads, the favourites, the store and the pack list's changes.
+fn sticker_command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
+    match command {
+        Command::LoadStickerPacks => {
+            tokio::spawn(load_packs(live));
+        }
+        Command::LoadStickers { pack } => {
+            tokio::spawn(load_pack(live, pack));
+        }
+        Command::SearchStickers { keyword } => {
+            tokio::spawn(search(live, keyword));
+        }
+        Command::SetFavoriteStickers(list) => save_favorites(&live, &list),
+        Command::LoadStickerStore => {
+            tokio::spawn(load_store(live));
+        }
+        Command::EditStickerPacks(change) => {
+            tokio::spawn(edit_packs(live, change));
+        }
+        _ => {}
+    }
+}
+
 /// Runs a composer command (the composer arm of `Runner::command`).
 pub fn command<T: Transport + 'static>(
     live: Option<Arc<Live<T>>>,
@@ -950,6 +1067,9 @@ pub fn command<T: Transport + 'static>(
             }
             Command::LoadGroupMembers { .. }
             | Command::LoadStickerPacks
+            | Command::SetFavoriteStickers(_)
+            | Command::LoadStickerStore
+            | Command::EditStickerPacks(_)
             | Command::LoadStickers { .. }
             | Command::SearchStickers { .. }
             | Command::LoadSticker { .. }
@@ -1017,15 +1137,12 @@ pub fn command<T: Transport + 'static>(
                 tokio::spawn(load_members(live, conv, group));
             }
         }
-        Command::LoadStickerPacks => {
-            tokio::spawn(load_packs(live));
-        }
-        Command::LoadStickers { pack } => {
-            tokio::spawn(load_pack(live, pack));
-        }
-        Command::SearchStickers { keyword } => {
-            tokio::spawn(search(live, keyword));
-        }
+        c @ (Command::LoadStickerPacks
+        | Command::LoadStickers { .. }
+        | Command::SearchStickers { .. }
+        | Command::SetFavoriteStickers(_)
+        | Command::LoadStickerStore
+        | Command::EditStickerPacks(_)) => sticker_command(live, c),
         Command::LoadQuickMessages => {
             tokio::spawn(load_quick(live));
         }

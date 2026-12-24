@@ -1516,7 +1516,6 @@ settings.show_typing_hint = Bạn thấy được ai đang soạn tin trong các
 settings.double_click_reply = Nhấp đúp tin nhắn để trả lời
 settings.enter_sends = Nhấn Enter để gửi
 settings.enter_sends_hint = Tắt: Enter xuống dòng, Ctrl+Enter để gửi.
-settings.hd_photos = Mặc định gửi ảnh HD
 settings.voice_sequence = Phát lần lượt các tin nhắn thoại
 settings.auto_voice_text = Tự động chuyển tin nhắn thoại thành văn bản
 settings.auto_voice_text_hint = Tin nhắn thoại nhận được sẽ được gửi đến Zalo để chuyển thành văn bản khi hiển thị.
@@ -1892,3 +1891,64 @@ call.view_full = Toàn khung
 call.snapshot = Gửi ảnh chụp
 group_call.silence = Tắt tiếng với tôi
 group_call.unsilence = Bật tiếng với tôi
+
+# Ảnh HD
+composer.hd_on = Ảnh HD: đang bật (bấm để gửi chất lượng thường)
+composer.hd_off = Gửi ảnh HD
+
+# Sửa ảnh
+editor.title = Sửa ảnh
+editor.edit = Bấm để sửa
+editor.edit_and_send = Sửa rồi gửi ảnh
+editor.doodle = Vẽ hình
+editor.crop = Cắt
+editor.blur = Làm mờ
+editor.text = Chữ
+editor.text_hint = Nhập chữ rồi bấm vào chỗ muốn đặt trên ảnh
+editor.rotate_left = Xoay trái
+editor.rotate_right = Xoay phải
+editor.flip = Lật
+editor.filters = Bộ lọc
+editor.filter_gray = Đen trắng
+editor.filter_sepia = Nâu cổ điển
+editor.filter_brighter = Sáng hơn
+editor.filter_contrast = Tương phản
+editor.filter_warm = Ấm
+editor.filter_cool = Lạnh
+editor.done = Xong
+editor.err_open = Không mở được ảnh: {e}
+
+# Bảng cảm xúc mở rộng
+react.more = Thêm cảm xúc
+react.pick_hint = Thả cảm xúc (bấm chuột phải: đặt làm mặc định)
+
+# Loại tin nhắn chỉ điện thoại gửi
+msg.theme_changed = Hình nền trò chuyện đã được đổi
+msg.video_memo = Tin nhắn video: mở trên điện thoại
+msg.live_video = Video trực tiếp: mở trên điện thoại
+msg.live_location = Vị trí trực tiếp: mở trên điện thoại
+
+# Nút nhảy tới tin nhắn
+chat.jump_unread = Tới tin chưa đọc đầu tiên
+chat.jump_mention = Tới tin nhắc đến bạn
+chat.jump_reaction = Tới cảm xúc mới
+
+# Kho sticker và yêu thích
+sticker.store = Kho sticker
+sticker.store_all = Tất cả
+sticker.store_mine = Sticker của tôi
+sticker.store_search = Tìm bộ sticker theo tên
+sticker.store_row = {name} ({n})
+sticker.add = Thêm
+sticker.remove = Xóa
+sticker.move_up = Chuyển lên
+sticker.move_down = Chuyển xuống
+sticker.favorites = Yêu thích
+sticker.favorite_hint = Bấm chuột phải để thêm vào yêu thích
+sticker.unfavorite_hint = Bấm chuột phải để bỏ yêu thích
+
+msg.copy_caption = Sao chép chú thích
+settings.react_button = Hiện nút thả cảm xúc trên tin nhắn
+info.voices = Tin nhắn thoại
+info.no_voices = Chưa có tin nhắn thoại nào trong hội thoại này
+composer.suggest_off = Tắt gợi ý sticker (bật lại trong Cài đặt)

@@ -343,6 +343,10 @@ pub enum ClientEvent {
     },
     /// The recently used stickers saved for this account, most recent first.
     RecentStickersLoaded(Vec<StickerInfo>),
+    /// The favourite stickers saved on this computer.
+    FavoriteStickersLoaded(Vec<StickerInfo>),
+    /// The packs the sticker store offers ([`Command::LoadStickerStore`]).
+    StickerStoreLoaded(Vec<StickerPack>),
     /// The user's quick messages ([`Command::LoadQuickMessages`]).
     QuickMessagesLoaded(Vec<QuickMessage>),
     /// A quick message was saved or deleted (or the attempt failed); the refreshed list comes as
@@ -511,6 +515,13 @@ pub enum Command {
     },
     /// Load the user's sticker packs (answer: [`ClientEvent::StickerPacksLoaded`]).
     LoadStickerPacks,
+    /// Save the favourite stickers on this computer.
+    SetFavoriteStickers(Vec<StickerInfo>),
+    /// Load the sticker store's packs (answer: [`ClientEvent::StickerStoreLoaded`]).
+    LoadStickerStore,
+    /// Add, remove or move one of the account's sticker packs (answer: the new list as
+    /// [`ClientEvent::StickerPacksLoaded`]).
+    EditStickerPacks(crate::sticker::PackEdit),
     /// Load the stickers of `pack` (answer: [`ClientEvent::StickersLoaded`]).
     LoadStickers {
         pack: u64,

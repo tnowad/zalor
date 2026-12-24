@@ -366,6 +366,13 @@ fn messages_card(
         );
         switch(
             ui,
+            &mut prefs.react_button,
+            t("settings.react_button"),
+            None,
+            true,
+        );
+        switch(
+            ui,
             &mut prefs.double_click_reply,
             t("settings.double_click_reply"),
             None,
@@ -383,13 +390,6 @@ fn messages_card(
             &mut prefs.chat.enter_sends,
             t("settings.enter_sends"),
             Some(t("settings.enter_sends_hint")),
-            true,
-        );
-        switch(
-            ui,
-            &mut prefs.chat.hd_photos,
-            t("settings.hd_photos"),
-            None,
             true,
         );
         switch(

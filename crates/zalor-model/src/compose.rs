@@ -272,6 +272,10 @@ pub struct GroupMembers {
 
 /// The composer's data in [`crate::State`].
 #[derive(Clone, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one 'asked already' flag per list"
+)]
 pub struct ComposerData {
     members: HashMap<ConvId, GroupMembers>,
     members_requested: HashSet<ConvId>,
@@ -293,6 +297,9 @@ pub struct ComposerData {
     /// Suggested stickers by keyword (`None` while loading).
     suggestions: HashMap<String, Option<Vec<u64>>>,
     recent: Vec<StickerInfo>,
+    favorites: Vec<StickerInfo>,
+    store: Option<Vec<StickerPack>>,
+    store_requested: bool,
     quick: Option<Vec<QuickMessage>>,
     quick_requested: bool,
 }
@@ -502,6 +509,50 @@ impl ComposerData {
         crate::sticker::push_recent(&mut self.recent, sticker);
     }
 
+    /// The favourite stickers, newest first.
+    pub fn favorite_stickers(&self) -> &[StickerInfo] {
+        &self.favorites
+    }
+
+    pub fn is_favorite_sticker(&self, id: u64) -> bool {
+        self.favorites.iter().any(|s| s.id == id)
+    }
+
+    /// Adds or removes a favourite; the new list when it changed.
+    pub(crate) fn set_favorite(
+        &mut self,
+        sticker: &StickerInfo,
+        on: bool,
+    ) -> Option<Vec<StickerInfo>> {
+        if self.is_favorite_sticker(sticker.id) == on {
+            return None;
+        }
+        if on {
+            self.favorites.insert(0, sticker.clone());
+            self.favorites.truncate(crate::sticker::MAX_FAVORITES);
+        } else {
+            self.favorites.retain(|s| s.id != sticker.id);
+        }
+        Some(self.favorites.clone())
+    }
+
+    pub(crate) fn favorites_loaded(&mut self, list: Vec<StickerInfo>) {
+        self.favorites = list;
+    }
+
+    /// The store's packs, once loaded.
+    pub fn sticker_store(&self) -> Option<&[StickerPack]> {
+        self.store.as_deref()
+    }
+
+    pub(crate) fn request_store(&mut self) -> Option<Command> {
+        (!std::mem::replace(&mut self.store_requested, true)).then_some(Command::LoadStickerStore)
+    }
+
+    pub(crate) fn store_loaded(&mut self, packs: Vec<StickerPack>) {
+        self.store = Some(packs);
+    }
+
     pub(crate) fn quick_loaded(&mut self, list: Vec<QuickMessage>) {
         self.quick = Some(list);
     }
@@ -519,6 +570,8 @@ impl ComposerData {
                 self.members_requested.remove(conv);
             }
             ComposerLoad::StickerPacks => self.packs_requested = false,
+            ComposerLoad::StickerStore => self.store_requested = false,
+            ComposerLoad::PackEdit => {}
             ComposerLoad::Stickers(pack) => {
                 self.pack_requested.remove(pack);
             }
@@ -556,6 +609,9 @@ pub enum ComposerLoad {
     PackInfo(u64),
     SuggestKeywords,
     Suggest(String),
+    StickerStore,
+    /// A change to the pack list did not go through.
+    PackEdit,
 }
 
 #[cfg(test)]

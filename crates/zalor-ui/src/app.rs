@@ -788,6 +788,19 @@ impl UiApp {
         self.draw(ui);
     }
 
+    /// The composer's and the message log's preferences, and what they changed last frame.
+    fn push_chat_prefs(&mut self, ctx: &egui::Context) {
+        if crate::chat_prefs::take_suggestions_off(ctx) {
+            self.app_prefs.sticker_suggest = false;
+        }
+        crate::composer::set_sticker_suggest(ctx, self.app_prefs.sticker_suggest);
+        crate::chat_prefs::set_react_button(ctx, self.app_prefs.react_button);
+        if let Some(emoji) = crate::reactions::take_quick_choice(ctx) {
+            self.app_prefs.quick_reaction = emoji;
+        }
+        crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -858,13 +871,12 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
-        crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        self.push_chat_prefs(ui.ctx());
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
         crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
-        core.state_mut().set_send_hd(self.app_prefs.chat.hd_photos);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
@@ -988,7 +1000,7 @@ impl UiApp {
                 let files = dialog.files().to_vec();
                 self.send_to = None;
                 for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone());
+                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
                 }
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
@@ -1846,6 +1858,25 @@ impl UiApp {
                                 crate::composer::apply(core, conv, *out, now, &mut features)
                             {
                                 self.conversation.composer_notice(notice);
+                            }
+                            None
+                        }
+                        ConversationAction::Log(LogAction::Seen {
+                            mentions,
+                            reactions,
+                        }) => {
+                            let state = core.state_mut();
+                            for uid in mentions {
+                                let msg = state
+                                    .messages(conv)
+                                    .and_then(|w| w.by_uid(uid))
+                                    .and_then(|m| m.server_id.clone());
+                                if let Some(msg) = msg {
+                                    state.dismiss_mention(conv, &msg);
+                                }
+                            }
+                            for msg in reactions {
+                                state.dismiss_reaction(conv, &msg);
                             }
                             None
                         }

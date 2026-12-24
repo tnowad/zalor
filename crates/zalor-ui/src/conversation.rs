@@ -338,6 +338,7 @@ pub struct ConversationView {
     msg_dialog: Option<MsgDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
+    sticker_store: Option<crate::sticker_store_dialog::StickerStoreDialog>,
     /// The selection mode's Recall / Delete confirmation.
     confirm: Option<crate::multi_actions::Confirm>,
 }
@@ -604,6 +605,47 @@ impl ConversationView {
         }
     }
 
+    /// The sticker store and the pack dialog.
+    fn sticker_dialogs(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        actions: &mut Vec<ConversationAction>,
+    ) {
+        if crate::sticker_store_dialog::take_open(ctx) {
+            self.sticker_store = Some(crate::sticker_store_dialog::StickerStoreDialog::default());
+        }
+        if let Some(dialog) = &mut self.sticker_store {
+            let shown = dialog.show(ctx, state);
+            actions.extend(shown.requests.into_iter().map(|r| {
+                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
+            }));
+            if let Some(pack) = shown.open_pack {
+                self.sticker_pack = Some(StickerPackDialog::new(pack));
+            }
+            if shown.closed {
+                self.sticker_store = None;
+            }
+        }
+        if let Some(dialog) = &self.sticker_pack {
+            let shown = dialog.show(ctx, state);
+            actions.extend(shown.requests.into_iter().map(|r| {
+                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
+            }));
+            if let Some(sticker) = shown.send {
+                actions.push(ConversationAction::Composer(Box::new(
+                    crate::composer::ComposerOutput::Sticker(
+                        sticker,
+                        zalor_model::StickerSource::Panel,
+                    ),
+                )));
+            }
+            if shown.closed {
+                self.sticker_pack = None;
+            }
+        }
+    }
+
     /// The "who reacted" dialog and the pinned-message preview, for `conv`. Returns what the
     /// forward, add-members and "seen by" dialogs ask for.
     fn dialogs(
@@ -657,23 +699,7 @@ impl ConversationView {
                 self.msg_dialog = None;
             }
         }
-        if let Some(dialog) = &self.sticker_pack {
-            let shown = dialog.show(ctx, state);
-            actions.extend(shown.requests.into_iter().map(|r| {
-                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
-            }));
-            if let Some(sticker) = shown.send {
-                actions.push(ConversationAction::Composer(Box::new(
-                    crate::composer::ComposerOutput::Sticker(
-                        sticker,
-                        zalor_model::StickerSource::Panel,
-                    ),
-                )));
-            }
-            if shown.closed {
-                self.sticker_pack = None;
-            }
-        }
+        self.sticker_dialogs(ctx, state, &mut actions);
         if let Some(confirm) = self.confirm.take() {
             match confirm.show(ctx) {
                 None => self.confirm = Some(confirm),

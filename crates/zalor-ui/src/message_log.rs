@@ -68,6 +68,11 @@ pub enum LogAction {
     },
     /// Show who reacted to the message with this row id.
     ShowReactions(u64),
+    /// Mentions of the account (row ids) and reactions on its messages came into view.
+    Seen {
+        mentions: Vec<u64>,
+        reactions: Vec<zalor_model::MsgId>,
+    },
     /// Translate the message with this row id ([`crate::translate_ui`]).
     Translate(u64),
     /// Pin (`true`) or unpin the message with this row id.
@@ -735,6 +740,8 @@ pub struct MessageLog {
     to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
+    /// The buttons to the first unread message, mentions and reactions.
+    jumps: crate::jump_buttons::JumpButtons,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
     /// Folded poll notices shown in full: the row ids of the last notice of each run, and a
@@ -1050,6 +1057,38 @@ impl MessageLog {
         }
         #[cfg(test)]
         let mut button = None;
+        // The first frame's place is not yet the real one: nothing counts as seen on it.
+        if settled {
+            let shown: Vec<u64> = geometry
+                .visible(offset, offset + viewport_height)
+                .filter_map(|row| rows.uids.get(row).copied())
+                .collect();
+            let divider = divider.and_then(|uid| {
+                let row = rows.uids.iter().position(|u| *u == uid)?;
+                Some((uid, geometry.top(row) < offset))
+            });
+            let outcome = self.jumps.show(
+                ui,
+                output.inner_rect,
+                &crate::jump_buttons::View {
+                    conv,
+                    targets: state.jump_targets(conv),
+                    divider,
+                    visible: &shown,
+                    above_scroll_button: extras::scroll_button_visible(offset, max_offset),
+                },
+            );
+            if let Some(uid) = outcome.jump {
+                self.jump = Some(uid);
+                ui.ctx().request_repaint();
+            }
+            if !outcome.seen_mentions.is_empty() || !outcome.seen_reactions.is_empty() {
+                actions.push(LogAction::Seen {
+                    mentions: outcome.seen_mentions,
+                    reactions: outcome.seen_reactions,
+                });
+            }
+        }
         if extras::scroll_button_visible(offset, max_offset) {
             let unread = extras::unread_below(&messages, view.seen_newest);
             #[cfg(test)]
@@ -1497,7 +1536,16 @@ fn body_text(body: &MessageBody) -> (String, bool) {
         MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
             (t("vanish.deleted").to_owned(), true)
         }
-        MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
+        MessageBody::Unsupported { msg_type } => {
+            let known = match msg_type.as_str() {
+                "chat.sync.theme" => "msg.theme_changed",
+                "chat.video.memo" => "msg.video_memo",
+                "chat.video.live.msg" => "msg.live_video",
+                "chat.livelocation" => "msg.live_location",
+                _ => return (zalor_model::unsupported_text(msg_type), true),
+            };
+            (t(known).to_owned(), true)
+        }
         other => (other.preview_text(), false),
     }
 }
@@ -3559,6 +3607,7 @@ fn hover_actions(
     }
     let hovered = ui.rect_contains_pointer(area);
     if reactable
+        && crate::chat_prefs::react_button(ui.ctx())
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
@@ -3724,6 +3773,13 @@ fn menu_items(
         && ui.button(t("msg.copy_selected")).clicked()
     {
         ui.ctx().copy_text(text.clone());
+        ui.close();
+    }
+    if let MessageBody::Attachment(a) = &m.body
+        && let Some(caption) = a.caption()
+        && ui.button(t("msg.copy_caption")).clicked()
+    {
+        ui.ctx().copy_text(caption.to_owned());
         ui.close();
     }
     if let Some(text) = m.body.text()

@@ -89,7 +89,8 @@ No new zalo-realtime event type was needed: the controls already pass through as
 | Metadata | stripped (zalor: re-encoding drops it; EXIF orientation is applied first) |
 | Input limits | 100 MB, 30000 × 30000 (`maxInputSize`, `maxInputWidth/Height`); above → offered as a file |
 | GIF | sent unchanged, ≤ 3 MB (`maxGifSize`), never in an album |
-| ORIGINAL | only with `enable_upload_original` **and** a paid cloud account (`is_original:1` in `jcp`, `/zcloud-upload/photo` 12671/12672). zalor's `hd` flag sends the bytes unchanged on the normal endpoint and is off by default **[zalor]**. |
+| ORIGINAL | only with `enable_upload_original` **and** a paid cloud account (`is_original:1` in `jcp`, `/zcloud-upload/photo` 12671/12672). zalor never does this. |
+| HD | the user's HD / Standard choice (Zalo Android): box 4096 × 4096, at most 10 MB, same start quality 0.9; Android's server tunes `photoHDSize` 1024..=4096 (default 2048) and `maxHDSize` 5..=10 MB. Acceptance of the larger size on the PC upload endpoint is unverified **[zalor]** |
 
 Transparent pixels are flattened onto white **[zalor]** (what PC's worker does with alpha was
 not checked). Uploaded file name: the picked name with `.jpg`; a pasted image is

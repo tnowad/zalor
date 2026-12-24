@@ -75,6 +75,8 @@ pub struct StickerStore {
     singles: BTreeMap<u64, StoredSticker>,
     /// The recently used stickers, most recent first (PC keeps them per user in local storage).
     recent: Vec<StoredSticker>,
+    /// The favourite stickers, newest first (kept on this computer only).
+    favorites: Vec<StoredSticker>,
 }
 
 fn within(now_ms: u64, then_ms: u64) -> bool {
@@ -105,6 +107,11 @@ impl StickerStore {
         self.stickers.retain(|id, _| known.contains(id));
     }
 
+    /// Makes the next [`Self::packs_fresh`] read the list again.
+    pub fn forget_pack_list(&mut self) {
+        self.packs_ms = 0;
+    }
+
     /// The stored stickers of `pack` while under a day old.
     pub fn pack_fresh(&self, pack: u64, now_ms: u64) -> Option<&[StoredSticker]> {
         let p = self.stickers.get(&pack)?;
@@ -132,6 +139,15 @@ impl StickerStore {
 
     pub fn recent(&self) -> &[StoredSticker] {
         &self.recent
+    }
+
+    pub fn favorites(&self) -> &[StoredSticker] {
+        &self.favorites
+    }
+
+    pub fn set_favorites(&mut self, favorites: Vec<StoredSticker>) {
+        self.version = VERSION;
+        self.favorites = favorites;
     }
 
     pub fn set_recent(&mut self, recent: Vec<StoredSticker>) {
