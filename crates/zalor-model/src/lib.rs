@@ -94,7 +94,7 @@ pub use my_profile::{
     MyProfileState, ProfileEdit, UserMode,
 };
 pub use password_login::{
-    PasswordCommand, PasswordEvent, PasswordForm, Secret, SecurityQuestion, SignIn,
+    PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};

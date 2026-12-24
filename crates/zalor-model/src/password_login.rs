@@ -21,6 +21,29 @@ pub enum PasswordCommand {
     /// Fetch a (new) captcha.
     Captcha,
     SignIn(Box<SignIn>),
+    /// Password recovery: have the activation code sent to the number.
+    SendCode {
+        phone: String,
+        iso: String,
+        captcha: String,
+        captcha_token: String,
+    },
+    CheckCode {
+        code: String,
+    },
+    /// Set the new password and sign in, answering the question when there was one.
+    NewPassword {
+        password: Secret,
+        answer: Option<(Vec<String>, SecurityQuestion)>,
+    },
+}
+
+/// The page of the password recovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetStep {
+    Phone,
+    Code,
+    NewPassword,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,9 +81,17 @@ pub struct SecurityQuestion {
 /// [`crate::ClientEvent::Password`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordEvent {
-    Captcha { png: Vec<u8>, token: String },
+    Captcha {
+        png: Vec<u8>,
+        token: String,
+    },
     Question(SecurityQuestion),
-    Failed { reason: String },
+    CodeSent,
+    /// With the security question to answer along with the new password, if any.
+    CodeAccepted(Option<SecurityQuestion>),
+    Failed {
+        reason: String,
+    },
 }
 
 /// The open form.
@@ -74,6 +105,8 @@ pub struct PasswordForm {
     pub busy: bool,
     pub error: Option<String>,
     pub question: Option<SecurityQuestion>,
+    /// Set while recovering a forgotten password.
+    pub reset: Option<ResetStep>,
 }
 
 impl State {
@@ -104,14 +137,23 @@ impl State {
         Some(Command::Password(PasswordCommand::Captcha))
     }
 
-    /// Sends the form, unless one attempt is already on its way.
-    pub fn sign_in_with_password(&mut self, request: SignIn) -> Option<Command> {
+    /// Sends what a page of the form holds, unless one request is already on its way.
+    pub fn submit_password(&mut self, command: PasswordCommand) -> Option<Command> {
         let form = self.password_form.as_mut().filter(|f| !f.busy)?;
         form.busy = true;
         form.error = None;
-        Some(Command::Password(PasswordCommand::SignIn(Box::new(
-            request,
-        ))))
+        Some(Command::Password(command))
+    }
+
+    /// "Forgot password": the recovery pages, with a new captcha.
+    pub fn open_password_reset(&mut self) -> Option<Command> {
+        let form = self.password_form.as_mut()?;
+        *form = PasswordForm {
+            reset: Some(ResetStep::Phone),
+            generation: form.generation,
+            ..PasswordForm::default()
+        };
+        Some(Command::Password(PasswordCommand::Captcha))
     }
 
     pub(crate) fn apply_password(&mut self, event: PasswordEvent) {
@@ -127,9 +169,20 @@ impl State {
                 form.busy = false;
                 form.question = Some(q);
             }
+            PasswordEvent::CodeSent => {
+                form.busy = false;
+                form.reset = Some(ResetStep::Code);
+            }
+            PasswordEvent::CodeAccepted(question) => {
+                form.busy = false;
+                form.reset = Some(ResetStep::NewPassword);
+                form.question = question;
+            }
             PasswordEvent::Failed { reason } => {
                 form.busy = false;
-                form.question = None;
+                if form.reset.is_none() {
+                    form.question = None;
+                }
                 form.error = Some(reason);
             }
         }
@@ -155,20 +208,48 @@ mod tests {
     #[test]
     fn one_attempt_at_a_time_and_the_password_stays_out_of_debug() {
         let mut s = State::new();
-        assert_eq!(s.sign_in_with_password(request()), None);
+        assert_eq!(
+            s.submit_password(PasswordCommand::SignIn(Box::new(request()))),
+            None
+        );
         assert_eq!(s.open_password_login().len(), 2);
         s.apply(ClientEvent::Password(PasswordEvent::Captcha {
             png: vec![1],
             token: "t".into(),
         }));
-        let command = s.sign_in_with_password(request()).unwrap();
+        let command = s
+            .submit_password(PasswordCommand::SignIn(Box::new(request())))
+            .unwrap();
         assert!(!format!("{command:?}").contains("hunter22"));
-        assert_eq!(s.sign_in_with_password(request()), None);
+        assert_eq!(
+            s.submit_password(PasswordCommand::SignIn(Box::new(request()))),
+            None
+        );
         s.apply(ClientEvent::Password(PasswordEvent::Failed {
             reason: "wrong".into(),
         }));
-        assert!(s.sign_in_with_password(request()).is_some());
+        assert!(
+            s.submit_password(PasswordCommand::SignIn(Box::new(request())))
+                .is_some()
+        );
         assert_eq!(s.close_password_login(), Command::StartQrLogin);
         assert!(s.password_form().is_none());
+    }
+
+    #[test]
+    fn recovery_goes_phone_code_new_password() {
+        let mut s = State::new();
+        s.open_password_login();
+        assert!(s.open_password_reset().is_some());
+        let step = |s: &State| s.password_form().unwrap().reset;
+        assert_eq!(step(&s), Some(ResetStep::Phone));
+        s.apply(ClientEvent::Password(PasswordEvent::CodeSent));
+        assert_eq!(step(&s), Some(ResetStep::Code));
+        s.apply(ClientEvent::Password(PasswordEvent::Failed {
+            reason: "bad code".into(),
+        }));
+        assert_eq!(step(&s), Some(ResetStep::Code));
+        s.apply(ClientEvent::Password(PasswordEvent::CodeAccepted(None)));
+        assert_eq!(step(&s), Some(ResetStep::NewPassword));
     }
 }

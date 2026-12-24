@@ -1,8 +1,8 @@
 //! Signing in with a phone number and password: the captcha, a wrong password (the server's
 //! message and a new captcha), then the session and the chat list.
 
-use zalor_model::Secret;
 use zalor_model::password_login::SignIn;
+use zalor_model::{PasswordCommand, Secret};
 
 use zalo_client::http::TransportError;
 
@@ -76,7 +76,10 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
         s.password_form().is_some_and(|f| f.captcha.is_some())
     });
     let t = token(&h);
-    let command = h.state.sign_in_with_password(request(&t, "wrong")).unwrap();
+    let command = h
+        .state
+        .submit_password(PasswordCommand::SignIn(Box::new(request(&t, "wrong"))))
+        .unwrap();
     h.send(command);
     h.run_until("a new captcha after the refusal", |s, _| {
         s.password_form()
@@ -87,7 +90,10 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
         Some("Invalid phone number or password")
     );
     let t = token(&h);
-    let command = h.state.sign_in_with_password(request(&t, "right")).unwrap();
+    let command = h
+        .state
+        .submit_password(PasswordCommand::SignIn(Box::new(request(&t, "right"))))
+        .unwrap();
     h.send(command);
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
     assert!(h.state.password_form().is_none());

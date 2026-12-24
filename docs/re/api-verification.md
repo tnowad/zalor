@@ -135,3 +135,17 @@ questionType, answerType, cptch_cert}`; the same call is repeated with `make_ans
 picked values joined by commas, an empty captcha and `cptch_cert`. Not done: `quest_cert`
 (PC sends one kept from an earlier login, which may spare the question), `viewerkey`,
 `last_uid`.
+
+## Password recovery (`login/reset.rs`, unverified)
+
+Same source and transport as password login; never seen on the wire.
+
+| Call | Request | Answer |
+|---|---|---|
+| `GET /api/register/verifyPhone` (`verifyphone`) | `imei, phone_num, iso_code, active_type` 1, `computer_name, language, context` 2, `cptch_token, cptch_answer` | sends the code; error 18073 (no new code) goes on to the code page too |
+| `GET /api/register/validateActiveCode` (`validateactivecode`) | `imei, computer_name, phone_num, iso_code, otp_code, time_zone, reset_passw` 1, `active_type` 3, `language` | `{enk, token, requireSEQ, question}` |
+| `GET /api/login/loginByResetPwd` (`loginbyresetpwd`) | `phone_num, iso_code, passwd, re_passwd, imei, time_zone, language, computer_name, resetpwd_token[, question_type, answer_type, answers]` | a sign-in answer |
+
+`passwd` is the new password under AES-256-CBC with a zero IV and `enk` as the base64 key (the
+session cipher). PC also reads `getServerInfo` `settings.authen.passw_rules` to check the new
+password before sending it, and offers the code by voice call or Zalo message.

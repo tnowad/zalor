@@ -4,6 +4,8 @@
 #[cfg(feature = "unverified-api")]
 pub mod password;
 pub mod qr;
+#[cfg(feature = "unverified-api")]
+pub mod reset;
 pub mod trust;
 
 #[cfg(all(test, feature = "unverified-api"))]

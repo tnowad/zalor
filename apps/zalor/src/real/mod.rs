@@ -1564,7 +1564,11 @@ impl<P: Platform> Runner<P> {
     }
 
     fn password(&mut self, command: zalor_model::PasswordCommand) {
-        if self.password_login.as_ref().is_none_or(UnboundedSender::is_closed) {
+        if self
+            .password_login
+            .as_ref()
+            .is_none_or(UnboundedSender::is_closed)
+        {
             if let Some(task) = self.login_task.take() {
                 task.abort();
             }

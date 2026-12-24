@@ -56,18 +56,66 @@ pub(super) async fn flow<P: Platform>(
                         ClientEvent::Password(PasswordEvent::Question(question(q))),
                     ),
                     Err(e) => {
-                        // The server's own message, as PC shows it.
-                        fail(match &e {
-                            Error::Api { message, .. } if !message.is_empty() => message.clone(),
-                            other => format!("Sign in failed: {other}"),
-                        });
+                        fail(reason(&e));
                         // A captcha is good for one attempt.
                         captcha(&mut login, &events).await;
                     }
                 }
             }
+            PasswordCommand::SendCode {
+                phone,
+                iso,
+                captcha: text,
+                captcha_token,
+            } => {
+                match login
+                    .send_reset_code(&phone, &iso, &text, &captcha_token)
+                    .await
+                {
+                    Ok(()) => emit_to(&events, ClientEvent::Password(PasswordEvent::CodeSent)),
+                    Err(e) => {
+                        fail(reason(&e));
+                        captcha(&mut login, &events).await;
+                    }
+                }
+            }
+            PasswordCommand::CheckCode { code } => {
+                match login.check_reset_code(&code, &time_zone()).await {
+                    Ok(q) => emit_to(
+                        &events,
+                        ClientEvent::Password(PasswordEvent::CodeAccepted(q.map(question))),
+                    ),
+                    Err(e) => fail(reason(&e)),
+                }
+            }
+            PasswordCommand::NewPassword { password, answer } => {
+                let answer = answer.map(picked);
+                match login
+                    .reset_password(&password.0, &time_zone(), answer.as_ref())
+                    .await
+                {
+                    Ok(result) => {
+                        return signed_in(platform, &events, device, result, &done).await;
+                    }
+                    Err(e) => fail(reason(&e)),
+                }
+            }
         }
     }
+}
+
+/// The server's own message, as PC shows it.
+fn reason(e: &Error) -> String {
+    match e {
+        Error::Api { message, .. } if !message.is_empty() => message.clone(),
+        other => format!("Sign in failed: {other}"),
+    }
+}
+
+/// `+07:00`, the whole hours of this computer's offset (PC's `time_zone`).
+fn time_zone() -> String {
+    let hours = chrono::Local::now().offset().local_minus_utc() / 3600;
+    format!("{}{:02}:00", if hours < 0 { '-' } else { '+' }, hours.abs())
 }
 
 async fn captcha<T: zalo_client::Transport>(login: &mut PasswordLogin<'_, T>, events: &EventSink) {
@@ -93,12 +141,7 @@ async fn captcha<T: zalo_client::Transport>(login: &mut PasswordLogin<'_, T>, ev
 }
 
 fn credentials(request: SignIn) -> (Credentials, Option<Answer>) {
-    let answer = request.answer.map(|(values, q)| Answer {
-        values,
-        question_type: q.question_type,
-        answer_type: q.answer_type,
-        captcha_cert: q.captcha_cert,
-    });
+    let answer = request.answer.map(picked);
     let who = Credentials {
         phone: request.phone,
         iso: request.iso,
@@ -107,6 +150,15 @@ fn credentials(request: SignIn) -> (Credentials, Option<Answer>) {
         captcha_token: request.captcha_token,
     };
     (who, answer)
+}
+
+fn picked((values, q): (Vec<String>, SecurityQuestion)) -> Answer {
+    Answer {
+        values,
+        question_type: q.question_type,
+        answer_type: q.answer_type,
+        captcha_cert: q.captcha_cert,
+    }
 }
 
 fn question(q: zalo_client::login::password::SecurityQuestion) -> SecurityQuestion {

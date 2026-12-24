@@ -47,7 +47,7 @@ pub struct SecurityQuestion {
 }
 
 impl SecurityQuestion {
-    fn parse(data: &Value) -> Option<Self> {
+    pub(super) fn parse(data: &Value) -> Option<Self> {
         let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice> = data["choices"]
             .as_array()?
@@ -111,9 +111,13 @@ pub enum PasswordOutcome {
 
 /// One password login: keeps the client's cookies across the captcha and the attempts.
 pub struct PasswordLogin<'a, T> {
-    client: &'a ApiClient<T>,
-    flow: QrLogin<'a, T>,
+    pub(super) client: &'a ApiClient<T>,
+    pub(super) flow: QrLogin<'a, T>,
     server_info: bool,
+    /// The number and country a reset code was asked for.
+    pub(super) phone: (String, String),
+    /// Set once a reset code was accepted.
+    pub(super) ticket: Option<super::reset::ResetTicket>,
 }
 
 impl<'a, T: Transport> PasswordLogin<'a, T> {
@@ -122,10 +126,12 @@ impl<'a, T: Transport> PasswordLogin<'a, T> {
             client,
             flow: QrLogin::new(client, codecs, opts),
             server_info: false,
+            phone: Default::default(),
+            ticket: None,
         }
     }
 
-    async fn prepare(&mut self) -> Result<()> {
+    pub(super) async fn prepare(&mut self) -> Result<()> {
         if !self.server_info {
             self.flow.server_info().await?;
             self.server_info = true;
@@ -222,12 +228,17 @@ impl<'a, T: Transport> PasswordLogin<'a, T> {
             }
             Err(e) => return Err(e),
         };
+        let result = self.finish(data).await?;
+        Ok(PasswordOutcome::LoggedIn(Box::new(result)))
+    }
+
+    /// The session of a sign-in answer: its cookie, then `getLoginInfo`.
+    pub(super) async fn finish(&mut self, data: Value) -> Result<LoginResult> {
         let Some(sek) = data["zpw_sek"].as_str().filter(|s| !s.is_empty()) else {
-            return Err(Error::Login("loginByPasswv2: no zpw_sek".into()));
+            return Err(Error::Login("sign-in answer without zpw_sek".into()));
         };
         self.client.cookie_jar().set_session_cookie(sek);
-        let result = self.flow.finish_sign_in(data).await?;
-        Ok(PasswordOutcome::LoggedIn(Box::new(result)))
+        self.flow.finish_sign_in(data).await
     }
 }
 
@@ -238,7 +249,7 @@ fn unix_secs() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use serde_json::json;
 
     use super::*;
@@ -246,15 +257,15 @@ mod tests {
     use crate::http::ClientInfo;
     use crate::testing::{FakePlain, FakePreLogin, ScriptedTransport};
 
-    const AUTH: &str = "https://wpa.zaloapp.com/api/login";
+    const AUTH: &str = "https://wpa.zaloapp.com";
 
-    fn client() -> ApiClient<ScriptedTransport> {
+    pub(crate) fn client() -> ApiClient<ScriptedTransport> {
         let mut info = ClientInfo::new("imei-1", "box");
         info.zpw_type = 25;
         ApiClient::new(ScriptedTransport::new(), info, HostMap::new())
     }
 
-    fn reply(c: &ApiClient<ScriptedTransport>, api: &str, code: i64, data: &Value) {
+    pub(crate) fn reply(c: &ApiClient<ScriptedTransport>, api: &str, code: i64, data: &Value) {
         // As PC reads it: only a success answer's `data` is encrypted.
         let data = if code == 0 {
             json!(format!("p:{data}"))
@@ -266,15 +277,15 @@ mod tests {
             .push_ok(&format!("{AUTH}/{api}"), 200, &body.to_string());
     }
 
-    fn server_info(c: &ApiClient<ScriptedTransport>) {
+    pub(crate) fn server_info(c: &ApiClient<ScriptedTransport>) {
         c.transport().push_ok(
-            &format!("{AUTH}/getServerInfo"),
+            &format!("{AUTH}/api/login/getServerInfo"),
             200,
             &json!({"error_code": 0, "data": {}}).to_string(),
         );
     }
 
-    fn codecs() -> LoginCodecs<'static> {
+    pub(crate) fn codecs() -> LoginCodecs<'static> {
         LoginCodecs {
             pre_login: &FakePreLogin,
             signed_plain: &FakePlain,
@@ -292,7 +303,7 @@ mod tests {
     }
 
     /// The plaintext params of the request to `api`, from its form body or query.
-    fn sent(c: &ApiClient<ScriptedTransport>, api: &str) -> String {
+    pub(crate) fn sent(c: &ApiClient<ScriptedTransport>, api: &str) -> String {
         let requests = c.transport().requests_to(&format!("{AUTH}/{api}"));
         format!("{:?}", requests.last().expect("a request"))
     }
@@ -303,26 +314,26 @@ mod tests {
         server_info(&c);
         reply(
             &c,
-            "getCaptcha",
+            "api/login/getCaptcha",
             0,
             &json!({"captcha_img": "aW1n", "token": "tok"}),
         );
         reply(
             &c,
-            "loginByPasswv2",
+            "api/login/loginByPasswv2",
             18036,
             &json!({"content": "Who?", "questionType": 1, "answerType": 2,
                     "choices": [{"title": "A", "value": 7, "thumb": ""}]}),
         );
         reply(
             &c,
-            "loginByPasswv2",
+            "api/login/loginByPasswv2",
             0,
             &json!({"uid": "1", "zpw_sek": "SEK"}),
         );
         reply(
             &c,
-            "getLoginInfo",
+            "api/login/getLoginInfo",
             0,
             &json!({"uid": "1", "zpw_enk": "ENK"}),
         );
@@ -333,7 +344,7 @@ mod tests {
             panic!("expected the question");
         };
         assert_eq!((q.answer_type, q.choices[0].value.as_str()), (2, "7"));
-        let first = sent(&c, "loginByPasswv2");
+        let first = sent(&c, "api/login/loginByPasswv2");
         assert!(!first.contains("secret"), "the password is encrypted");
         let answer = Answer {
             values: vec!["7".into(), "8".into()],
@@ -349,7 +360,7 @@ mod tests {
         assert_eq!(result.session.zpw_enk, "ENK");
         assert_eq!(
             c.transport()
-                .requests_to(&format!("{AUTH}/getServerInfo"))
+                .requests_to(&format!("{AUTH}/api/login/getServerInfo"))
                 .len(),
             1
         );
@@ -359,7 +370,7 @@ mod tests {
     async fn a_wrong_password_is_the_servers_error() {
         let c = client();
         server_info(&c);
-        reply(&c, "loginByPasswv2", 18017, &json!({}));
+        reply(&c, "api/login/loginByPasswv2", 18017, &json!({}));
         let mut login = PasswordLogin::new(&c, codecs(), QrOptions::default());
         let e = login.sign_in(&who(), None).await.unwrap_err();
         assert_eq!(e.api_code().map(crate::error::ApiCode::code), Some(18017));

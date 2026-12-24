@@ -1009,9 +1009,8 @@ impl UiApp {
                 let command = match action {
                     PasswordAction::Back => Some(core.state_mut().close_password_login()),
                     PasswordAction::ReloadCaptcha => core.state_mut().reload_captcha(),
-                    PasswordAction::SignIn(request) => {
-                        core.state_mut().sign_in_with_password(*request)
-                    }
+                    PasswordAction::Forgot => core.state_mut().open_password_reset(),
+                    PasswordAction::Submit(command) => core.state_mut().submit_password(*command),
                 };
                 core.dispatch_all(command);
             }

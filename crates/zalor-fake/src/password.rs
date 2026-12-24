@@ -27,6 +27,21 @@ fn captcha(shared: &Shared) {
 pub(crate) fn command(shared: &Arc<Shared>, command: PasswordCommand) {
     match command {
         PasswordCommand::Captcha => captcha(shared),
+        PasswordCommand::SendCode { .. } => {
+            shared.emit(ClientEvent::Password(PasswordEvent::CodeSent));
+        }
+        PasswordCommand::CheckCode { code } => {
+            shared.emit(ClientEvent::Password(if code == "000000" {
+                PasswordEvent::Failed {
+                    reason: "Code invalid or expired.".into(),
+                }
+            } else {
+                PasswordEvent::CodeAccepted(None)
+            }));
+        }
+        PasswordCommand::NewPassword { .. } => {
+            crate::rt::spawn(crate::fake::signed_in(shared.clone()));
+        }
         PasswordCommand::SignIn(who) => {
             if who.password.0.contains("wrong") {
                 shared.emit(ClientEvent::Password(PasswordEvent::Failed {
