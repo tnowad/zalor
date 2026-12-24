@@ -63,6 +63,8 @@ pub enum DialogAction {
         expect(dead_code, reason = "no export on the web")
     )]
     Export,
+    /// Turn to another page of Settings (a link on a page). Done by the dialog itself.
+    ShowPage(Page),
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).
@@ -515,6 +517,13 @@ fn settings(
                 return;
             }
             page_body(body, state, *page, extra, actions);
+            actions.retain(|action| match action {
+                DialogAction::ShowPage(to) => {
+                    *page = *to;
+                    false
+                }
+                _ => true,
+            });
             crate::settings_search::arrived(body.ctx());
         });
     finger_scroll(&body, &scrolled);
