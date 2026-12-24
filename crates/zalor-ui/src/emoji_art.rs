@@ -580,7 +580,7 @@ fn draw(painter: &Painter, sheet: Option<&Installed>, what: &What, rect: Rect, c
 /// An emoji at `size` in a `cell`-sized square (reaction palette): from zalor's art or the sheet
 /// when it has it, else with the emoji font. Clickable.
 pub fn button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
-    button_in(ui, emoji, size, Vec2::splat(cell))
+    button_in(ui, emoji, emoji, size, Vec2::splat(cell))
 }
 
 /// Draws the emoji with sheet key `key` as a `side` point picture centred in `rect` (the picker's
@@ -599,7 +599,31 @@ pub fn sprite(ui: &Ui, key: &str, fallback: &str, rect: Rect, side: f32) {
     draw(ui.painter(), sheet.as_deref(), &what, rect, color);
 }
 
-fn button_in(ui: &mut Ui, emoji: &str, size: f32, cell: Vec2) -> Response {
+/// The sheet key of reaction `emoji`: its Zalo emoticon (`👍` is `/-strong`), whose art differs
+/// from the Unicode emoji's, when the sheet has that cell; else the emoji itself.
+fn reaction_key<'a>(sheet: Option<&Installed>, emoji: &'a str) -> &'a str {
+    zalor_model::emoji_set::REACTION_EMOJI
+        .iter()
+        .find(|(_, e)| *e == emoji)
+        .map(|(code, _)| *code)
+        .filter(|code| sheet.is_some_and(|s| s.uv(code).is_some()))
+        .unwrap_or(emoji)
+}
+
+/// [`sprite`] for a reaction: Zalo's emoticon art, as the official client draws reactions.
+pub fn reaction(ui: &Ui, emoji: &str, rect: Rect, side: f32) {
+    let sheet = installed(ui.ctx());
+    sprite(ui, reaction_key(sheet.as_deref(), emoji), emoji, rect, side);
+}
+
+/// [`button`] for a reaction.
+pub fn reaction_button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
+    let sheet = installed(ui.ctx());
+    let key = reaction_key(sheet.as_deref(), emoji);
+    button_in(ui, key, emoji, size, Vec2::splat(cell))
+}
+
+fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
@@ -612,7 +636,7 @@ fn button_in(ui: &mut Ui, emoji: &str, size: f32, cell: Vec2) -> Response {
         // Without art, draw what the font can: the first code point.
         let fallback = emoji.chars().next().map(String::from).unwrap_or_default();
         let what = What {
-            key: emoji,
+            key,
             fallback: &fallback,
             font: &font,
             side: None,

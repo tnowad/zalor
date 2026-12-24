@@ -500,3 +500,24 @@ fn labels_use_the_shared_layer() {
     let keys: Vec<&str> = spots.iter().map(|s| s.key.as_str()).collect();
     assert_eq!(keys, [":)", "😀"]);
 }
+
+#[test]
+fn reactions_use_their_zalo_emoticon_cell() {
+    let ctx = egui::Context::default();
+    let cells = [("/-strong", (43, 34)), ("👍", (1, 1))];
+    install(
+        &ctx,
+        EmojiSheet {
+            width: 102,
+            height: 82,
+            rgba: vec![255; 102 * 82 * 4].into(),
+            columns: 51,
+            cells: std::sync::Arc::new(cells.iter().map(|(k, c)| ((*k).to_owned(), *c)).collect()),
+        },
+    );
+    let sheet = installed(&ctx);
+    assert_eq!(reaction_key(sheet.as_deref(), "👍"), "/-strong");
+    // Without the emoticon's cell, or a sheet, the emoji itself is drawn.
+    assert_eq!(reaction_key(sheet.as_deref(), "❤"), "❤");
+    assert_eq!(reaction_key(None, "👍"), "👍");
+}

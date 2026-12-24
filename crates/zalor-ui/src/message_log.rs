@@ -51,7 +51,7 @@ use crate::log_extras::{self as extras, DayPill, Highlight};
 use crate::log_geometry::{Anchor, Geometry};
 use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
 use crate::msg_select;
-use crate::reactions::{self, Pick};
+use crate::reactions;
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media, time_fmt};
 
@@ -894,6 +894,7 @@ impl MessageLog {
                 window,
                 Rect::from_min_size(origin, vec2(width, rows.header)),
             );
+            let mut buttons = Vec::new();
             for row in geometry.visible(viewport.min.y, viewport.max.y) {
                 let rect = Rect::from_min_size(
                     origin + vec2(0.0, geometry.top(row)),
@@ -927,8 +928,10 @@ impl MessageLog {
                     rows.specs[row],
                     &layout,
                     rect,
+                    &mut buttons,
                 ));
             }
+            paint_react_buttons(ui, &buttons, &mut actions);
             let shown = if sticky_visible {
                 paint_sticky_day(ui, rows, origin, width, viewport.min.y)
             } else {
@@ -2348,6 +2351,7 @@ fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32, corner: u8) {
 /// Paints the row of `group[0]`; `group` is the row's message and, for an album, the rows its
 /// grid shows.
 #[expect(clippy::too_many_lines, reason = "every kind of row")]
+#[expect(clippy::too_many_arguments, reason = "one row's paint inputs")]
 fn paint_row(
     ui: &Ui,
     state: &State,
@@ -2356,6 +2360,7 @@ fn paint_row(
     spec: RowSpec,
     layout: &RowLayout,
     rect: Rect,
+    buttons: &mut Vec<ReactButton>,
 ) -> Vec<LogAction> {
     let m = group[0];
     let p = theme::palette(ui);
@@ -2592,7 +2597,9 @@ fn paint_row(
         msg_select::row_overlay(ui, m.uid, rect, bubble);
         return actions;
     }
-    actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
+    actions.extend(hover_actions(
+        ui, state, conv, m, bubble, &response, buttons,
+    ));
     actions
 }
 
@@ -3320,6 +3327,28 @@ fn last_incoming(state: &State, conv: &ConvId) -> Option<u64> {
         .map(|m| m.uid)
 }
 
+/// A react button still to be painted. It hangs below its bubble, into the next row, so it is
+/// painted after all the rows: on top of that row and taking its clicks.
+struct ReactButton {
+    uid: u64,
+    rect: Rect,
+    current: Option<String>,
+    has_mine: bool,
+}
+
+fn paint_react_buttons(ui: &Ui, buttons: &[ReactButton], actions: &mut Vec<LogAction>) {
+    for b in buttons {
+        if let Some(pick) =
+            reactions::react_button(ui, b.uid, b.rect, b.current.as_deref(), b.has_mine)
+        {
+            actions.push(LogAction::React {
+                uid: b.uid,
+                emoji: pick.icon().map(str::to_owned),
+            });
+        }
+    }
+}
+
 /// The react button on the bubble's bottom edge (shown on hover, and always on the newest
 /// message from someone else; a click reacts, hovering opens the palette), the round reply and
 /// "more" buttons beside a hovered bubble, and the context menu.
@@ -3330,6 +3359,7 @@ fn hover_actions(
     m: &Message,
     bubble: Rect,
     response: &egui::Response,
+    react_buttons: &mut Vec<ReactButton>,
 ) -> Vec<LogAction> {
     let mut actions = Vec::new();
     // Reacting, replying and pinning need the server id: pending and failed sends have none.
@@ -3346,19 +3376,19 @@ fn hover_actions(
         area = area.union(*b);
     }
     let hovered = ui.rect_contains_pointer(area);
-    let react = |pick: Pick| LogAction::React {
-        uid: m.uid,
-        emoji: pick.icon().map(str::to_owned),
-    };
     if reactable
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
             || !m.reactions.is_empty()
             || last_incoming(state, conv) == Some(m.uid))
-        && let Some(pick) = reactions::react_button(ui, m.uid, like, current, has_mine)
     {
-        actions.push(react(pick));
+        react_buttons.push(ReactButton {
+            uid: m.uid,
+            rect: like,
+            current: current.map(str::to_owned),
+            has_mine,
+        });
     }
     if (hovered || more_open) && !reactions::palette_open(ui, m.uid) {
         if reactable
@@ -4095,7 +4125,19 @@ mod tests {
                     "the static card without a board"
                 );
                 let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, layout.height()));
-                assert!(paint_row(ui, &state, &conv, &[&m], spec, &layout, rect).is_empty());
+                assert!(
+                    paint_row(
+                        ui,
+                        &state,
+                        &conv,
+                        &[&m],
+                        spec,
+                        &layout,
+                        rect,
+                        &mut Vec::new()
+                    )
+                    .is_empty()
+                );
                 heights.push((key, layout.height()));
             });
             out.textures_delta.clear();
@@ -4188,7 +4230,7 @@ mod tests {
                         .iter()
                         .collect();
                     assert_eq!(group[0].uid, m.uid);
-                    assert!(paint_row(ui, &state, &conv, &group, *spec, layout, rect).is_empty());
+                    assert!(paint_row(ui, &state, &conv, &group, *spec, layout, rect, &mut Vec::new()).is_empty());
                     y += layout.height();
                 }
             });
@@ -4264,7 +4306,19 @@ mod tests {
                     let height = layout.height();
                     assert!(height >= layout.above() + layout.bubble.y + layout.gap);
                     let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
-                    assert!(paint_row(ui, &state, &conv, &[m], *spec, &layout, rect).is_empty());
+                    assert!(
+                        paint_row(
+                            ui,
+                            &state,
+                            &conv,
+                            &[m],
+                            *spec,
+                            &layout,
+                            rect,
+                            &mut Vec::new()
+                        )
+                        .is_empty()
+                    );
                     y += height;
                 }
                 // The reaction chip and the status pill add room under their bubbles.
@@ -4312,7 +4366,16 @@ mod tests {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let layout = layout_row(ui, &state, &messages[0], specs[0], width);
             let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, layout.height()));
-            paint_row(ui, &state, &conv, &[&messages[0]], specs[0], &layout, rect);
+            paint_row(
+                ui,
+                &state,
+                &conv,
+                &[&messages[0]],
+                specs[0],
+                &layout,
+                rect,
+                &mut Vec::new(),
+            );
             rects = Some((layout.height(), layout.bubble, rect));
         });
         out.textures_delta.clear();
@@ -4785,6 +4848,50 @@ mod tests {
             }],
         );
         assert!(!msg_select::multi_active(&ctx));
+    }
+
+    /// The react button hangs below its bubble: the next row must not cover it.
+    #[test]
+    fn the_react_button_is_painted_over_the_next_bubble() {
+        let ctx = harness();
+        let state = chat_state(1..3);
+        let mut log = MessageLog::default();
+        let fill = theme::palette_of(ctx.theme() == egui::Theme::Dark).bubble_other;
+        let mut shapes = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                log.show(ui, &state, &ConvId::new("a"));
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let bubbles = |shapes: &[egui::epaint::ClippedShape]| -> Vec<(usize, Rect)> {
+            shapes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == fill => Some((i, r.rect)),
+                    _ => None,
+                })
+                .collect()
+        };
+        shapes(Vec::new());
+        let first = bubbles(&shapes(Vec::new()))[0].1;
+        let over = egui::Event::PointerMoved(first.center());
+        shapes(vec![over.clone()]);
+        let painted = shapes(vec![over]);
+        let next = bubbles(&painted)[1];
+        let like = react_rect(first);
+        assert!(like.intersects(next.1), "{like:?} {next:?}");
+        let button = painted
+            .iter()
+            .position(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.center == like.center()))
+            .expect("the hovered bubble shows its react button");
+        assert!(button > next.0);
     }
 
     #[test]

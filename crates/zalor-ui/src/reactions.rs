@@ -12,8 +12,8 @@
 
 use crate::i18n::{t, tf};
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke,
-    Ui, Vec2, vec2,
+    Align, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui,
+    Vec2, vec2,
 };
 use zalor_model::{ConvId, Reactions, State, UserId};
 
@@ -93,7 +93,7 @@ pub fn chip_hover(state: &State, r: &Reactions) -> String {
 }
 
 fn emoji_cell(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
-    crate::emoji_art::button(ui, text, 22.0, CELL).on_hover_text(hint)
+    crate::emoji_art::reaction_button(ui, text, 22.0, CELL).on_hover_text(hint)
 }
 
 /// The palette row: the six icons, then × when the account has reactions to take back.
@@ -151,32 +151,14 @@ pub fn react_button(
         .is_some_and(|(r, at)| r.expand(6.0).contains(at));
     let open = button.hovered() || over_palette;
 
-    // A round button on the reaction background with the bubble shadow; the icon turns blue on
-    // hover.
-    let fg = if button.hovered() {
-        p.primary
-    } else {
-        p.text_secondary
-    };
+    // A round button on the reaction background with the bubble shadow, showing the icon a
+    // click reacts with.
     let painter = ui.painter();
     let r = rect.width() / 2.0;
     painter.circle_filled(rect.center(), r + 1.0, p.bubble_halo);
     painter.circle_filled(rect.center() + egui::vec2(0.0, 1.0), r, p.bubble_shadow);
     painter.circle_filled(rect.center(), r, p.reaction_bg);
-    match current {
-        Some(icon) => {
-            crate::emoji_art::sprite(ui, icon, icon, rect, 17.0);
-        }
-        None => {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                icons::THUMBS_UP,
-                FontId::proportional(16.0),
-                fg,
-            );
-        }
-    }
+    crate::emoji_art::reaction(ui, current.unwrap_or(QUICK), rect, 17.0);
 
     let mut pick = None;
     if button.clicked() {
@@ -387,7 +369,7 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
         for icon in &row.icons {
             let cell = Rect::from_min_size(Pos2::new(x, rect.min.y), vec2(18.0, 18.0));
             x += 18.0;
-            crate::emoji_art::sprite(ui, icon, icon, cell, 16.0);
+            crate::emoji_art::reaction(ui, icon, cell, 16.0);
         }
     });
 }
@@ -415,7 +397,7 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
         Pos2::new(rect.min.x + 6.0 + 10.0, rect.center().y),
         vec2(20.0, 20.0),
     );
-    crate::emoji_art::sprite(ui, emoji, emoji, icon, 20.0);
+    crate::emoji_art::reaction(ui, emoji, icon, 20.0);
     ui.painter().galley(
         Pos2::new(icon.max.x + 6.0, rect.center().y - text.size().y / 2.0),
         text,
@@ -438,10 +420,10 @@ pub fn paint_chip(
     y: f32,
     height: f32,
 ) -> Option<egui::Response> {
-    let galley = chip_galley(ui, r)?;
+    let (icons, count) = chip_content(ui, r)?;
     let p = theme::palette(ui);
     let painter = ui.painter();
-    let size = Vec2::new(galley.size().x + 2.0 * CHIP_PAD, height);
+    let size = Vec2::new(content_width(&icons, &count) + 2.0 * CHIP_PAD, height);
     let chip = Rect::from_min_size(Pos2::new(right - size.x, y - height / 2.0), size);
     let response = ui
         .interact(chip, id, Sense::click())
@@ -462,37 +444,55 @@ pub fn paint_chip(
             egui::StrokeKind::Inside,
         );
     }
-    let at = chip.center() - galley.size() / 2.0;
-    painter.galley(at, galley.clone(), Color32::PLACEHOLDER);
-    crate::emoji_art::paint(painter, &galley, at, p.text);
+    let mut x = chip.min.x + CHIP_PAD;
+    for icon in &icons {
+        let cell = Rect::from_center_size(
+            Pos2::new(x + CHIP_ICON / 2.0, chip.center().y),
+            Vec2::splat(CHIP_ICON),
+        );
+        crate::emoji_art::reaction(ui, icon, cell, CHIP_ICON);
+        x += CHIP_ICON;
+    }
+    painter.galley(
+        Pos2::new(x + CHIP_GAP, chip.center().y - count.size().y / 2.0),
+        count,
+        Color32::PLACEHOLDER,
+    );
     Some(response.on_hover_text(chip_hover(state, r)))
 }
 
 /// Space left and right of the chip's content.
 const CHIP_PAD: f32 = 6.0;
 
-/// The chip's content: the top icons, then the total after a 4 px gap.
-fn chip_galley(ui: &Ui, r: &Reactions) -> Option<std::sync::Arc<egui::Galley>> {
-    let (icons, count) = chip_text(r)?;
+/// A chip icon's side, and the space before the total.
+const CHIP_ICON: f32 = 16.0;
+const CHIP_GAP: f32 = 4.0;
+
+/// The chip's content: the top icons and the laid-out total.
+fn chip_content(ui: &Ui, r: &Reactions) -> Option<(Vec<String>, std::sync::Arc<egui::Galley>)> {
+    let summary = r.summary();
+    let (_, count) = chip_text(r)?;
     let p = theme::palette(ui);
-    let mut job = egui::text::LayoutJob::default();
-    crate::emoji_art::append(
-        &mut job,
-        &icons,
-        0.0,
-        &egui::TextFormat::simple(FontId::proportional(14.0), p.text),
-    );
-    job.append(
-        &count,
-        4.0,
-        egui::TextFormat::simple(theme::regular(13.0), p.text_secondary),
-    );
-    Some(ui.painter().layout_job(job))
+    let count = ui
+        .painter()
+        .layout_no_wrap(count, theme::regular(13.0), p.text_secondary);
+    let icons = summary
+        .iter()
+        .take(CHIP_ICONS)
+        .map(|(e, _)| (*e).to_owned())
+        .collect();
+    Some((icons, count))
+}
+
+fn content_width(icons: &[String], count: &egui::Galley) -> f32 {
+    #[expect(clippy::cast_precision_loss, reason = "at most three icons")]
+    let icons = icons.len() as f32 * CHIP_ICON;
+    icons + CHIP_GAP + count.size().x
 }
 
 /// The width the chip needs (for the bubble's layout).
 pub fn chip_width(ui: &Ui, r: &Reactions) -> Option<f32> {
-    chip_galley(ui, r).map(|g| g.size().x + 2.0 * CHIP_PAD)
+    chip_content(ui, r).map(|(icons, count)| content_width(&icons, &count) + 2.0 * CHIP_PAD)
 }
 
 #[cfg(test)]

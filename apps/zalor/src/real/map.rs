@@ -14,6 +14,7 @@ use zalo_client::compose::{ChatRow, is_self};
 use zalo_client::content::{self, Content};
 use zalo_client::login::qr::QrCode;
 use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
+use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
@@ -444,50 +445,6 @@ fn disconnect_text(reason: &DisconnectReason) -> String {
         other => format!("{other:?}"),
     }
 }
-
-/// Zalo reaction icons (`rIcon`) and the emoji zalor shows for them. Single code points without
-/// variation selectors, so egui's emoji fonts draw them; a test checks the glyphs. The first six
-/// are the official palette (`zalo_client::api::reaction_icons::PALETTE`); icons not listed are
-/// shown as their text.
-pub const REACTION_EMOJI: &[(&str, &str)] = &[
-    (":>", "😆"),
-    (":-h", "😡"),
-    (":-((", "😢"),
-    ("/-strong", "👍"),
-    (":o", "😮"),
-    ("/-heart", "❤"),
-    ("/-weak", "👎"),
-    ("--b", "😓"),
-    (":d", "😄"),
-    (":')", "😂"),
-    (":-*", "😘"),
-    (":3", "😊"),
-    (":b", "😛"),
-    (";d", "😁"),
-    (":~", "😍"),
-    (";p", "😜"),
-    (":*", "😗"),
-    (";o", "😲"),
-    (":((", "😭"),
-    (":p", "😋"),
-    (":$", "😳"),
-    ("x-)", "😵"),
-    ("8-)", "😎"),
-    (":(", "😞"),
-    (":|", "😐"),
-    (":z", "😴"),
-    (":-o", "😱"),
-    (":-bye", "👋"),
-    (":handclap", "👏"),
-    ("/-break", "💔"),
-    ("/-ok", "👌"),
-    ("/-v", "✌"),
-    ("/-thanks", "🙏"),
-    ("/-punch", "💪"),
-    ("/-rose", "🌹"),
-    ("/-bd", "🎂"),
-    ("\u{1F381}", "🎁"),
-];
 
 /// A reaction (`rIcon`, with its `rType` for icons sent as a number only) as the model's emoji.
 /// `None` means the reactions were taken back (`rType` -1 or an empty icon).
