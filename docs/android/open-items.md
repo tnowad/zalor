@@ -194,7 +194,7 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 
 ### 4. Business tools (zBusiness)
 
-- [ ] Product catalogs: create, edit, rename, delete catalogs and products (photos, price, description), move, duplicate, multi-select — ❌ — all endpoints are already in zalor's table — L — yes — `product_catalog_*`, `/api/prodcatalog/*` (`endpoints_table.rs`) **Done:** read-only view of the own catalogs and their products (own profile > Product catalogs; `unverified-api`, response shape read from the PC, not captured). **Left:** every create/edit/delete (not built).
+- [x] Product catalogs: create, edit, rename, delete catalogs and products (photos, price, description), move, duplicate, multi-select — 🟡 — `product_catalog_*`, `/api/prodcatalog/*` **Done:** all of it (own profile > Product catalogs), unverified on the wire (docs/re/product-catalog.md); one photo per product as on the PC; move and duplicate are done with create and delete calls. **Left:** switching the catalog feature on (`catalog/register`).
 - [ ] Send a catalog or products into a chat; share/copy product links — ❌ — M — yes — `product_catalog_send_*`, `str_gridmenu_product_catalog` — **Left:** the send message shape is not read.
 - [ ] View another account's catalog from its profile or a received product card — ❌ — M — yes — `catalog.zalo.me`, `product_catalog_bottom_sheet_*` **Left:** `catalog/list` and `product/list` take no owner id in the PC bundle; `catalog.zalo.me` links open in the browser.
 - [ ] Business profile: create/edit category, address, website, description; view others' — ❌ — M — yes — `str_title_info_business_account`, `str_btn_create_business_account`, `com/zing/zalo/business_account` — **Left:** calls and shapes not read.

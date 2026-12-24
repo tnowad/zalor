@@ -25,7 +25,7 @@ enum View {
     List,
     One(u64),
     /// Choosing where a message goes.
-    Add(StarredMessage),
+    Add(Box<StarredMessage>),
 }
 
 #[derive(Default)]
@@ -79,7 +79,7 @@ impl CollectionsUi {
     /// Asks which collection `item` goes to.
     pub fn add(&mut self, item: StarredMessage) {
         *self = Self {
-            view: Some(View::Add(item)),
+            view: Some(View::Add(Box::new(item))),
             ..Self::default()
         };
     }
@@ -144,7 +144,7 @@ impl CollectionsUi {
                 let Some(View::Add(item)) = &self.view else {
                     return None;
                 };
-                let item = item.clone();
+                let item = (**item).clone();
                 if core.state_mut().organize(|o| o.collections.add(id, item)) {
                     self.view = None;
                 } else {

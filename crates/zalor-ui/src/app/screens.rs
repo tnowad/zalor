@@ -327,7 +327,7 @@ impl UiApp {
                     core.state_mut().unstar(&conv, &msg);
                 }
                 StarAction::Collections => self.collections.open(),
-                StarAction::Collect(item) => self.collections.add(item),
+                StarAction::Collect(item) => self.collections.add(*item),
             }
         }
     }

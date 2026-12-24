@@ -1,16 +1,24 @@
-//! The account's own product catalogs, to look at: a tab per catalog, the products under it.
-//! Creating and editing them stays on the phone.
+//! The account's own product catalogs: a tab per catalog, the products under it, and the forms
+//! to create, edit, copy, move and delete both ([`forms`]). Unverified against Zalo.
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::components::empty_state::EmptyState;
-use crate::components::{loading, tabs};
+use crate::components::icon_button::IconButton;
+use crate::components::{loading, menu_body, tabs};
 use crate::tokens::{pad, size, space};
 use egui::{Context, Id, ScrollArea, Ui};
-use zalor_model::{Fetched, Product, State};
+use std::collections::BTreeSet;
+use zalor_model::catalog::{MAX_CATALOGS, MAX_PRODUCTS};
+use zalor_model::{Catalog, CatalogCommand, Fetched, Product, State};
 
 use crate::components::scroll::finger_scroll;
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::{icons, media, modal, theme};
+
+mod forms;
+use forms::Form;
 
 const BUS: &str = "zalor-catalog";
 const PHOTO: f32 = 64.0;
@@ -24,32 +32,100 @@ pub(crate) fn request(ctx: &Context) {
 pub(crate) struct CatalogUi {
     open: bool,
     selected: Option<String>,
+    /// The form in place of the list.
+    form: Option<Form>,
+    /// The products ticked, while picking several.
+    picked: Option<BTreeSet<String>>,
+}
+
+/// What a frame of the list asked for.
+enum Act {
+    Open(Form),
+    Send(CatalogCommand),
+    Pick(bool),
+}
+
+fn title(catalog: &Catalog) -> &str {
+    if catalog.name.is_empty() {
+        t("catalog.default")
+    } else {
+        &catalog.name
+    }
 }
 
 fn product(ui: &mut Ui, state: &State, item: &Product) {
     let p = theme::palette(ui);
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(PHOTO), egui::Sense::hover());
-        match item
-            .photos
-            .first()
-            .and_then(|url| media::texture(ui, state, url))
-        {
-            Some(texture) => crate::message_parts::paint_cover(ui, &texture, rect, 6.0),
-            None => crate::message_parts::placeholder(ui, rect, icons::IMAGE, 6),
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(PHOTO), egui::Sense::hover());
+    match item
+        .photos
+        .first()
+        .and_then(|url| media::texture(ui, state, url))
+    {
+        Some(texture) => crate::message_parts::paint_cover(ui, &texture, rect, 6.0),
+        None => crate::message_parts::placeholder(ui, rect, icons::IMAGE, 6),
+    }
+    ui.vertical(|ui| {
+        ui.label(egui::RichText::new(&item.name).font(theme::semibold(size::ICON_SMALL)));
+        if !item.price.is_empty() {
+            let price = format!("{} {}", item.price, item.currency);
+            ui.label(egui::RichText::new(price.trim()).color(p.primary));
         }
-        ui.vertical(|ui| {
-            ui.label(egui::RichText::new(&item.name).font(theme::semibold(size::ICON_SMALL)));
-            if !item.price.is_empty() {
-                let price = format!("{} {}", item.price, item.currency);
-                ui.label(egui::RichText::new(price.trim()).color(p.primary));
-            }
-            if !item.description.is_empty() {
-                let text = egui::RichText::new(&item.description).color(p.text_secondary);
-                ui.add(egui::Label::new(text).wrap());
-            }
-        });
+        if !item.description.is_empty() {
+            let text = egui::RichText::new(&item.description).color(p.text_secondary);
+            ui.add(egui::Label::new(text).wrap());
+        }
     });
+}
+
+/// One product with its checkbox (while picking) or its menu.
+fn row(
+    ui: &mut Ui,
+    state: &State,
+    catalog: &str,
+    item: &Product,
+    picked: Option<&mut BTreeSet<String>>,
+) -> Option<Act> {
+    let mut act = None;
+    ui.horizontal(|ui| {
+        if let Some(picked) = picked {
+            let on = picked.contains(&item.id);
+            let id = Id::NULL.with(("catalog-pick", &item.id));
+            if Checkbox::new(id, on, "").show(ui).clicked() && !picked.remove(&item.id) {
+                picked.insert(item.id.clone());
+            }
+        } else {
+            let menu = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
+            egui::Popup::menu(&menu).show(|ui| {
+                menu_body(ui, |ui| {
+                    if ui.button(t("catalog.edit_product")).clicked() {
+                        act = Some(Act::Open(Form::edit(catalog, item)));
+                        ui.close();
+                    }
+                    if ui.button(t("catalog.duplicate")).clicked() {
+                        act = Some(Act::Send(CatalogCommand::Copy {
+                            items: vec![item.clone()],
+                            from: None,
+                            to: catalog.to_owned(),
+                        }));
+                        ui.close();
+                    }
+                    if ui.button(t("catalog.move")).clicked() {
+                        act = Some(Act::Open(Form::move_from(catalog, vec![item.clone()])));
+                        ui.close();
+                    }
+                    if ui.button(t("catalog.delete_product")).clicked() {
+                        act = Some(Act::Open(Form::delete_products(
+                            catalog,
+                            vec![item.id.clone()],
+                        )));
+                        ui.close();
+                    }
+                });
+            });
+        }
+        product(ui, state, item);
+    });
+    act
 }
 
 impl CatalogUi {
@@ -59,8 +135,10 @@ impl CatalogUi {
             .data_mut(|d| d.remove_temp::<bool>(Id::NULL.with(BUS)))
             .is_some()
         {
-            self.open = true;
-            self.selected = None;
+            *self = Self {
+                open: true,
+                ..Self::default()
+            };
             let command = core.state_mut().request_catalogs();
             core.dispatch_all(command);
         }
@@ -68,8 +146,13 @@ impl CatalogUi {
             self.open = false;
             return;
         }
-        if self.selected.is_none()
-            && let Some(Fetched::Ready(list)) = core.state().catalogs().list()
+        if core.state().catalogs().stale() {
+            let command = core.state_mut().request_catalogs();
+            core.dispatch_all(command);
+            self.picked = None;
+        }
+        if let Some(Fetched::Ready(list)) = core.state().catalogs().list()
+            && !list.iter().any(|c| Some(&c.id) == self.selected.as_ref())
         {
             self.selected = list.first().map(|c| c.id.clone());
         }
@@ -79,63 +162,185 @@ impl CatalogUi {
             let command = core.state_mut().request_catalog_products(&id);
             core.dispatch_all(command);
         }
+        if let Some(form) = &mut self.form {
+            let done = form.show(ctx, core.state());
+            if let Some(done) = done {
+                self.form = None;
+                if let Some(command) = done.and_then(|c| core.state_mut().change_catalogs(c)) {
+                    core.dispatch(command);
+                }
+            }
+            return;
+        }
         let state = core.state();
-        let selected = &mut self.selected;
-        let ((), closed) = modal::show(ctx, "catalogs", t("catalog.title"), 460.0, true, |ui| {
+        let (act, closed) = modal::show(ctx, "catalogs", t("catalog.title"), 460.0, true, |ui| {
             egui::Frame::new()
                 .inner_margin(pad::XL)
-                .show(ui, |ui| match state.catalogs().list() {
-                    None | Some(Fetched::Loading) => loading::show(ui, None),
-                    Some(Fetched::Failed) => EmptyState::new(t("catalog.failed")).show(ui),
-                    Some(Fetched::Ready(list)) if list.is_empty() => {
-                        EmptyState::new(t("catalog.empty")).show(ui);
-                    }
-                    Some(Fetched::Ready(list)) => {
-                        let tabs: Vec<(usize, &str)> = list
-                            .iter()
-                            .map(|c| {
-                                if c.name.is_empty() {
-                                    t("catalog.default")
-                                } else {
-                                    &c.name
-                                }
-                            })
-                            .enumerate()
-                            .collect();
-                        let at = |id: &str| list.iter().position(|c| c.id == id);
-                        let mut on = selected.as_deref().and_then(at).unwrap_or(usize::MAX);
-                        if tabs::show_wrapped(ui, "catalog-tabs", &tabs, &mut on) {
-                            *selected = list.get(on).map(|c| c.id.clone());
-                        }
-                        ui.separator();
-                        let items = selected
-                            .as_deref()
-                            .and_then(|id| state.catalogs().products(id));
-                        let scrolled =
-                            ScrollArea::vertical()
-                                .max_height(360.0)
-                                .show(ui, |ui| match items {
-                                    None | Some(Fetched::Loading) => loading::show(ui, None),
-                                    Some(Fetched::Failed) => {
-                                        EmptyState::new(t("catalog.failed")).show(ui);
-                                    }
-                                    Some(Fetched::Ready(items)) if items.is_empty() => {
-                                        EmptyState::new(t("catalog.no_products")).show(ui);
-                                    }
-                                    Some(Fetched::Ready(items)) => {
-                                        for item in items {
-                                            product(ui, state, item);
-                                            ui.add_space(space::M);
-                                        }
-                                    }
-                                });
-                        finger_scroll(ui, &scrolled);
-                    }
-                });
+                .show(ui, |ui| self.body(ui, state))
+                .inner
         });
         if closed {
             self.open = false;
         }
+        match act {
+            Some(Act::Open(form)) => self.form = Some(form),
+            Some(Act::Send(command)) => {
+                if let Some(command) = core.state_mut().change_catalogs(command) {
+                    core.dispatch(command);
+                }
+            }
+            Some(Act::Pick(on)) => self.picked = on.then(BTreeSet::new),
+            None => {}
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, state: &State) -> Option<Act> {
+        let p = theme::palette(ui);
+        let list = match state.catalogs().list() {
+            None | Some(Fetched::Loading) => {
+                loading::show(ui, None);
+                return None;
+            }
+            Some(Fetched::Failed) => {
+                EmptyState::new(t("catalog.failed")).show(ui);
+                return None;
+            }
+            Some(Fetched::Ready(list)) => list,
+        };
+        let mut act = None;
+        let busy = state.catalogs().busy();
+        if busy {
+            loading::compact(ui, Some(t("catalog.saving")));
+        }
+        if state.catalogs().change_failed() {
+            ui.colored_label(p.error, t("catalog.change_failed"));
+        }
+        let new_catalog = Button::secondary(t("catalog.new"))
+            .enabled(!busy && list.len() < MAX_CATALOGS)
+            .show(ui);
+        if new_catalog.clicked() {
+            act = Some(Act::Open(Form::name(None, "")));
+        }
+        if list.is_empty() {
+            EmptyState::new(t("catalog.empty")).show(ui);
+            return act;
+        }
+        ui.add_space(space::S);
+        let tabs: Vec<(usize, &str)> = list.iter().map(title).enumerate().collect();
+        let at = |id: &str| list.iter().position(|c| c.id == id);
+        let mut on = self.selected.as_deref().and_then(at).unwrap_or(usize::MAX);
+        if tabs::show_wrapped(ui, "catalog-tabs", &tabs, &mut on) {
+            self.selected = list.get(on).map(|c| c.id.clone());
+            self.picked = None;
+        }
+        ui.separator();
+        let catalog = self.selected.as_deref().and_then(at).map(|i| &list[i])?;
+        let items = state.catalogs().products(&catalog.id);
+        let ready: &[Product] = match items {
+            Some(Fetched::Ready(items)) => items,
+            _ => &[],
+        };
+        let loaded = matches!(items, Some(Fetched::Ready(_)));
+        ui.add_enabled_ui(!busy, |ui| {
+            self.toolbar(ui, list, catalog, ready, loaded, &mut act);
+        });
+        let scrolled = ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| match items {
+                None | Some(Fetched::Loading) => loading::show(ui, None),
+                Some(Fetched::Failed) => EmptyState::new(t("catalog.failed")).show(ui),
+                Some(Fetched::Ready(items)) if items.is_empty() => {
+                    EmptyState::new(t("catalog.no_products")).show(ui);
+                }
+                Some(Fetched::Ready(items)) => {
+                    for item in items {
+                        let asked = row(ui, state, &catalog.id, item, self.picked.as_mut());
+                        act = asked.or_else(|| act.take());
+                        ui.add_space(space::M);
+                    }
+                }
+            });
+        finger_scroll(ui, &scrolled);
+        act.filter(|_| !busy)
+    }
+
+    /// The actions of the open catalog, or of the products picked.
+    fn toolbar(
+        &self,
+        ui: &mut Ui,
+        list: &[Catalog],
+        catalog: &Catalog,
+        items: &[Product],
+        loaded: bool,
+        act: &mut Option<Act>,
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            if let Some(picked) = &self.picked {
+                let chosen: Vec<Product> = items
+                    .iter()
+                    .filter(|i| picked.contains(&i.id))
+                    .cloned()
+                    .collect();
+                ui.label(tf(
+                    "catalog.picked",
+                    &[("count", &chosen.len().to_string())],
+                ));
+                let some = !chosen.is_empty();
+                if Button::text(t("catalog.move"))
+                    .enabled(some)
+                    .show(ui)
+                    .clicked()
+                {
+                    *act = Some(Act::Open(Form::move_from(&catalog.id, chosen.clone())));
+                }
+                if Button::text(t("catalog.delete_product"))
+                    .enabled(some)
+                    .show(ui)
+                    .clicked()
+                {
+                    let ids = chosen.iter().map(|i| i.id.clone()).collect();
+                    *act = Some(Act::Open(Form::delete_products(&catalog.id, ids)));
+                }
+                if Button::text(t("common.cancel")).show(ui).clicked() {
+                    *act = Some(Act::Pick(false));
+                }
+                return;
+            }
+            if Button::text(t("catalog.add_product"))
+                .enabled(loaded && items.len() < MAX_PRODUCTS)
+                .show(ui)
+                .clicked()
+            {
+                *act = Some(Act::Open(Form::add(&catalog.id)));
+            }
+            if Button::text(t("catalog.select"))
+                .enabled(!items.is_empty())
+                .show(ui)
+                .clicked()
+            {
+                *act = Some(Act::Pick(true));
+            }
+            if Button::text(t("catalog.rename")).show(ui).clicked() {
+                *act = Some(Act::Open(Form::name(Some((catalog, items)), &catalog.name)));
+            }
+            if Button::text(t("catalog.duplicate_catalog"))
+                .enabled(loaded && list.len() < MAX_CATALOGS)
+                .show(ui)
+                .clicked()
+            {
+                let name = tf("catalog.copy_name", &[("name", title(catalog))]);
+                *act = Some(Act::Send(CatalogCommand::Duplicate {
+                    name: name
+                        .chars()
+                        .take(zalor_model::catalog::MAX_CATALOG_NAME)
+                        .collect(),
+                    items: items.to_vec(),
+                }));
+            }
+            if Button::text(t("catalog.delete")).show(ui).clicked() {
+                *act = Some(Act::Open(Form::delete_catalog(catalog)));
+            }
+        });
     }
 }
 
@@ -184,9 +389,47 @@ mod tests {
         let mut ui_state = CatalogUi {
             open: true,
             selected: None,
+            ..CatalogUi::default()
         };
         crate::responsive_tests::fits_a_finger("catalogs", |ui| {
             ui_state.show(ui.ctx(), &mut core);
         });
+    }
+
+    #[test]
+    fn the_forms_draw_and_a_draft_is_cleaned() {
+        let draft = zalor_model::ProductDraft {
+            name: "  Hat ".into(),
+            price: "12.500 đ".into(),
+            ..zalor_model::ProductDraft::default()
+        }
+        .cleaned()
+        .unwrap();
+        assert_eq!(
+            (draft.name.as_str(), draft.price.as_str()),
+            ("Hat", "12500")
+        );
+        assert!(zalor_model::ProductDraft::default().cleaned().is_none());
+
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let core = model.lock();
+        let catalog = zalor_model::Catalog {
+            id: "1".into(),
+            name: "A".into(),
+        };
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        for mut form in [
+            Form::name(None, ""),
+            Form::add("1"),
+            Form::move_from("1", Vec::new()),
+            Form::delete_catalog(&catalog),
+        ] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(form.show(ui.ctx(), core.state()), None);
+            });
+            out.textures_delta.clear();
+        }
     }
 }

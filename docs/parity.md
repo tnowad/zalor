@@ -393,9 +393,9 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Account dialog (avatar, name, phone, id) — ✅ — edits through "Edit your profile" and the avatar badge — — Modal FRIEND_PROFILE (own)
 - [ ] Zalo diary / stories viewing and posting — ⛔ — the PC client has no feed screen either (only block-from-feed); stories live in the phone app — — Modal BLOCK_STORIES, STR_BLOCK_STORIES_POPUP_DES
 - [ ] Zalo AI assistant (Kiki, AI summary) — ⛔ — external service and plan-gated — — STR_TAB_KIKI_ASSISTANT, STR_KIKI_*
-- [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
+- [ ] zBusiness tools: product catalog, business profile, quick pay — 🟡 — niche, business accounts only; own catalogs and products can be created, edited, moved, copied and deleted (unverified, docs/re/product-catalog.md); no business profile or quick pay — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
 - [ ] Zalo Shop, Zing MP3 tabs — ⛔ — embedded web apps — — STR_TAB_ZALOSHOP, STR_TAB_ZMP3
-- [ ] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); no catalog — S — STR_MENU_TOOLS; rail.tools
+- [x] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); catalogs are under the own profile — S — STR_MENU_TOOLS; rail.tools
 - [x] Help / About Zalo / hotkey list — ✅ — About zalor (version), the Shortcuts page and Ctrl+/; PC's feedback and send-log entries go to Zalo's own support, not for a third-party client — S — STR_MENU_ABOUT_ZALO, STR_MENU_HELP
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md

@@ -7,6 +7,9 @@
   as read, delete all and pin to top. Settings > General turns it off.
 - Collections: put messages into named collections, and rename, delete and search them (Starred
   tab > folder button). They are kept on this device only and do not match the phone.
+- Product catalogs can be edited, not only read: create, rename, copy and delete catalogs; add,
+  edit (with a photo, price and description), copy, move and delete products. Not yet checked
+  against Zalo.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

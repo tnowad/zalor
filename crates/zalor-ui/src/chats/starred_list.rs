@@ -47,7 +47,7 @@ pub enum StarAction {
     /// The header button: manage the collections.
     Collections,
     /// Add a starred message to a collection.
-    Collect(StarredMessage),
+    Collect(Box<StarredMessage>),
 }
 
 /// The list's own state: how many are shown and which row was picked last.
@@ -270,7 +270,7 @@ impl StarredList {
                     ui.close();
                 }
                 if ui.button(t("collections.add")).clicked() {
-                    out.push(StarAction::Collect(item.clone()));
+                    out.push(StarAction::Collect(Box::new(item.clone())));
                     ui.close();
                 }
                 if ui.button(t("msg.unstar")).clicked() {

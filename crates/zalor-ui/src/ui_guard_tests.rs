@@ -36,6 +36,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     // The bank list is long and has a search of its own, which `Dropdown` does not.
     ("attach/dialogs.rs", 1),
     // Context and popup menu items, sized by `menu_body` or `touch_rows`.
+    ("account/catalog_ui.rs", 4),
     ("attach/editor.rs", 1),
     ("chats/chat_list/folder.rs", 1),
     ("chats/chat_list/rows.rs", 6),

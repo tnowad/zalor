@@ -41,7 +41,11 @@ fn search_finds_by_text_and_every_view_draws() {
     crate::theme::apply(&ctx);
     for size in [egui::vec2(320.0, 568.0), egui::vec2(1280.0, 800.0)] {
         let mut ui_state = CollectionsUi::default();
-        for view in [View::List, View::One(id), View::Add(item("3", "x"))] {
+        for view in [
+            View::List,
+            View::One(id),
+            View::Add(Box::new(item("3", "x"))),
+        ] {
             ui_state.view = Some(view);
             ui_state.renaming = true;
             let input = egui::RawInput {
