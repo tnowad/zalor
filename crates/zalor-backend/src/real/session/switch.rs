@@ -5,7 +5,8 @@ use std::path::Path;
 use zalo_client::roster::Remembered;
 use zalor_model::{Account, AccountsCommand, RememberedAccount, Snapshot, UserId};
 
-use crate::real::files::sign_out;
+use crate::real::files::{Fence, sign_out};
+use crate::real::stores::list_store;
 use crate::real::{Arc, ClientEvent, ConnectionState, DeviceId, Platform, Runner, blocking};
 
 fn cached(root: &Path, uid: &str) -> Option<Box<Snapshot>> {
@@ -67,19 +68,30 @@ impl<P: Platform> Runner<P> {
             AccountsCommand::Switch(uid) => self.switch_to(uid.as_str().to_owned()).await,
             AccountsCommand::Add => self.add_account().await,
             AccountsCommand::Remove(uid) => self.remove_account(uid.as_str().to_owned()).await,
+            // Taken in `command`, which drops everything until it comes.
+            AccountsCommand::Switched => {}
         }
     }
 
     /// Ends the current sign-in so that none of it reaches the model from here on. Its files
     /// and login stay.
-    fn leave_account(&mut self) {
+    async fn leave_account(&mut self) {
         if let Some(gate) = self.gate.take() {
             gate.close();
         }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
+            let _ = task.await;
         }
+        // A login that finished just now is for the screen that goes away: it is not signed in
+        // over the account that takes over. Its session is stored and gets parked with the
+        // others.
+        while self.logged_in_rx.try_recv().is_ok() {}
+        // A session being saved (the to-do setting) must not land over the next account's.
+        let writing: Vec<_> = self.ended.iter().map(|e| e.1.clone()).collect();
+        let _ = tokio::task::spawn_blocking(move || writing.iter().for_each(Fence::wait)).await;
+        self.stale = true;
         self.password_login = None;
         self.account = None;
         self.profile = None;
@@ -87,6 +99,7 @@ impl<P: Platform> Runner<P> {
     }
 
     fn accounts_failed(&self, why: &str) {
+        self.emit(ClientEvent::AccountKept);
         self.emit(ClientEvent::Error {
             message: zalor_ui::i18n::tf("err.account_switch", &[("e", why)]),
         });
@@ -94,7 +107,7 @@ impl<P: Platform> Runner<P> {
 
     async fn switch_to(&mut self, uid: String) {
         if self.live.as_ref().is_some_and(|l| l.uid == uid) {
-            return;
+            return self.emit(ClientEvent::AccountKept);
         }
         if let Err(e) = self.park_current().await {
             return self.accounts_failed(&e);
@@ -107,7 +120,7 @@ impl<P: Platform> Runner<P> {
         .await
         .ok()
         .flatten();
-        self.leave_account();
+        self.leave_account().await;
         let p = self.platform.clone();
         let target = uid.clone();
         let loaded = blocking(move || {
@@ -124,7 +137,9 @@ impl<P: Platform> Runner<P> {
                     next: None,
                     cache: None,
                 });
-                self.accounts_failed(&why);
+                self.emit(ClientEvent::Error {
+                    message: zalor_ui::i18n::tf("err.account_switch", &[("e", &why)]),
+                });
                 self.announce_accounts().await;
                 return;
             }
@@ -164,7 +179,7 @@ impl<P: Platform> Runner<P> {
         if let Err(e) = self.park_current().await {
             return self.accounts_failed(&e);
         }
-        self.leave_account();
+        self.leave_account().await;
         self.emit(ClientEvent::AccountSwitched {
             next: None,
             cache: None,
@@ -179,7 +194,18 @@ impl<P: Platform> Runner<P> {
         let p = Arc::clone(&self.platform);
         let keep = self.live.as_ref().map(|l| l.uid.clone());
         let target = uid.clone();
+        // What that account's earlier sign-ins are still writing stops first, or it would
+        // bring a file back.
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ended)
+            .into_iter()
+            .partition(|e| e.0 == uid);
+        self.ended = kept;
         let removed = blocking(move || {
+            for (_, fence, writers) in &gone {
+                fence.mute();
+                fence.wait();
+                writers.iter().for_each(list_store::Writer::close);
+            }
             // Noted first, as at sign-out.
             sign_out::owe(&*p, &target);
             p.forget_session(&target)?;

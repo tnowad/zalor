@@ -267,6 +267,8 @@ pub struct State {
     signed_out: Option<UserId>,
     /// See [`State::other_accounts`].
     pub(crate) other_accounts: Vec<crate::RememberedAccount>,
+    /// See [`State::switching_accounts`].
+    pub(crate) switching: bool,
     /// See [`State::on_leave`].
     pub(crate) leave_listener: Option<Arc<dyn Fn(Snapshot) + Send + Sync>>,
     /// See [`State::expired_in`].

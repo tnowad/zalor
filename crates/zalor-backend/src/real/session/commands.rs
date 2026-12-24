@@ -1,5 +1,7 @@
 //! The UI's commands, one arm each.
 
+use zalor_model::AccountsCommand;
+
 use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
@@ -12,6 +14,15 @@ impl<P: Platform> Runner<P> {
     #[allow(clippy::too_many_lines)] // one arm per command
     pub(in crate::real) async fn command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
+        // Conversation ids repeat across accounts: a send, a read receipt or a draft asked for
+        // before the model heard of the switch would reach the new account.
+        if self.stale {
+            self.stale = command != Command::Accounts(AccountsCommand::Switched);
+            if self.stale {
+                log::debug!("dropped: it was asked of the account before");
+            }
+            return;
+        }
         let live = self.live.clone();
         if live
             .as_ref()

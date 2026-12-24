@@ -4,6 +4,8 @@ use std::path::Path;
 
 use zalor_model::{AccountsCommand, RememberedAccount};
 
+use zalo_client::api::unverified::SendText;
+
 use super::expiry::qr_login_replies;
 use super::*;
 
@@ -143,4 +145,57 @@ fn removing_another_account_takes_its_files_and_only_them() {
     assert!(exists(&root, &format!("drafts/{UID}.json")));
     assert!(h.parked.lock().unwrap().is_empty());
     assert!(h.store.lock().unwrap().is_some());
+}
+
+/// Conversation ids repeat across accounts: what was asked before the model heard of the
+/// switch must not reach the account that took over.
+#[test]
+fn a_send_asked_before_the_switch_is_not_sent_by_the_other_account() {
+    let (mut h, _conn) = restored();
+    remember_other(&h);
+    let late = h
+        .state
+        .send_text(&u3(), "của tài khoản một", Timestamp(1_800_000_000_000))
+        .expect("a send");
+    h.http.route(&url::<SendText>(), |_| {
+        Ok(reply(ok(&json!({"msgId": "901"}))))
+    });
+    me_is(&h.http, OTHER);
+    chat_list_replies(&h.http);
+    h.send(Command::Accounts(AccountsCommand::Switch(UserId::new(
+        OTHER,
+    ))));
+    h.send(late);
+    h.run_until("the other account", signed_in_as(OTHER));
+    // What the new account asks for is carried out, so the client has been past the late one.
+    let own = h
+        .state
+        .send_text(&u3(), "của tài khoản hai", Timestamp(1_800_000_000_001))
+        .expect("a send");
+    h.send(own);
+    h.run_until("its ack", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.iter().any(|m| m.server_id == Some(MsgId::new("901"))))
+    });
+    let sent = h.http.requests_to(&url::<SendText>());
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(params(&sent[0])["message"], "của tài khoản hai");
+}
+
+/// `zalor login --add` may make another account the stored one while the app runs.
+#[test]
+fn logging_out_leaves_a_login_another_process_stored() {
+    let (mut h, _conn) = restored();
+    let mut theirs = h.store.lock().unwrap().clone().expect("signed in");
+    theirs.uid = OTHER.into();
+    *h.store.lock().unwrap() = Some(theirs);
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    assert_eq!(
+        h.store.lock().unwrap().as_ref().map(|s| s.uid.clone()),
+        Some(OTHER.into())
+    );
 }

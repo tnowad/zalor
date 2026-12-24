@@ -1,7 +1,9 @@
 //! Several accounts on one computer, one of them active (docs/accounts.md).
 
 use super::{CACHED_MESSAGES, Snapshot, State};
+use crate::domain::DeliveryStatus;
 use crate::ids::UserId;
+use crate::window::MessageWindow;
 use crate::{Account, ClientEvent, Session};
 
 /// An account that can be switched to.
@@ -24,6 +26,10 @@ pub enum AccountsCommand {
     Add,
     /// Remove a remembered account that is not the active one, with its data.
     Remove(UserId),
+    /// The model has applied [`ClientEvent::AccountSwitched`] (its follow-up): what the client
+    /// gets from here on is meant for the account that took over. What was queued before is
+    /// the old account's and is not carried out.
+    Switched,
 }
 
 zalo_redact::redacted_debug!(
@@ -31,6 +37,7 @@ zalo_redact::redacted_debug!(
         Switch,
         Add,
         Remove,
+        Switched,
     }
 );
 
@@ -39,6 +46,29 @@ impl State {
     /// [`ClientEvent::Accounts`]. Kept across sign-ins.
     pub fn other_accounts(&self) -> &[RememberedAccount] {
         &self.other_accounts
+    }
+
+    /// Notes that the account is being changed: until [`ClientEvent::AccountSwitched`] (or
+    /// [`ClientEvent::AccountKept`]) nothing of the old one is to be shown or acted on.
+    pub fn begin_account_switch(&mut self) {
+        self.switching = true;
+        self.mark_changed();
+    }
+
+    /// Between [`Self::begin_account_switch`] and the client's answer.
+    pub fn switching_accounts(&self) -> bool {
+        self.switching
+    }
+
+    /// A message or a file is still on its way. Its result is heard only while its account is
+    /// signed in, so the account is not changed until then.
+    pub fn sending(&self) -> bool {
+        !self.uploads.is_empty()
+            || self
+                .windows
+                .values()
+                .flat_map(MessageWindow::iter)
+                .any(|m| m.status == DeliveryStatus::Pending)
     }
 
     /// `listener` gets what the leaving account had when another takes over
@@ -57,7 +87,12 @@ impl State {
         }
         self.end_sign_in(None);
         self.info = None;
+        self.switching = false;
         if let Some(account) = next {
+            // Signed out earlier and back since: its files are wanted again.
+            if self.signed_out.as_ref() == Some(&account.user_id) {
+                self.signed_out = None;
+            }
             let cache = cache.filter(|c| c.account.user_id == account.user_id);
             self.session = Session::SignedIn(account);
             if let Some(cache) = cache {
@@ -113,7 +148,11 @@ mod tests {
             next: Some(account("2")),
             cache: None,
         });
-        assert!(follow_ups.is_empty());
+        // Only the word that the old account's commands are over.
+        assert_eq!(
+            follow_ups,
+            [crate::Command::Accounts(AccountsCommand::Switched)]
+        );
         assert_eq!(s.account().map(|a| a.user_id.as_str()), Some("2"));
         assert_eq!(s.conversations().len(), 0);
         assert_eq!(s.signed_out_by_user(), None);
@@ -129,6 +168,26 @@ mod tests {
             cache: Some(Box::new(parted[0].clone())),
         });
         assert_eq!(s.conversations().len(), 1);
+    }
+
+    #[test]
+    fn a_message_on_its_way_is_told_apart() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(account("1")));
+        s.apply(ClientEvent::ConversationsLoaded(vec![chat("of one")]));
+        assert!(!s.sending());
+        let conv = ConvId::new("u:9");
+        let commands = s.send_text(&conv, "hi", crate::Timestamp(1));
+        let Some(crate::Command::SendText { local_id, .. }) = commands else {
+            panic!("no send");
+        };
+        assert!(s.sending());
+        s.apply(ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason: "no".into(),
+        });
+        assert!(!s.sending());
     }
 
     #[test]

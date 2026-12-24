@@ -269,8 +269,11 @@ struct Runner<P: Platform> {
     has_others: bool,
     /// Closes the event sink of the current sign-in's tasks.
     gate: Option<zalor_ui::EventGate>,
+    /// Another account took over and the model has not said so yet: what is asked for
+    /// meanwhile was meant for the one before ([`session::switch`]).
+    stale: bool,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 3])>,
+    ended: Vec<(String, files::Fence, [list_store::Writer; 3])>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,

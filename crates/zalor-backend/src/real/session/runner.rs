@@ -23,6 +23,7 @@ impl<P: Platform> Runner<P> {
             profile: None,
             has_others: false,
             gate: None,
+            stale: false,
             ended: Vec::new(),
             live: None,
             receipts_task: None,
@@ -114,7 +115,8 @@ impl<P: Platform> Runner<P> {
                 live.versions_writer.clone(),
                 live.drafts.writer(),
             ];
-            self.ended.push((live.fence.clone(), writers));
+            self.ended
+                .push((live.uid.clone(), live.fence.clone(), writers));
         }
     }
 
@@ -159,12 +161,13 @@ impl<P: Platform> Runner<P> {
         // With several accounts, this one stays on the list to come back to.
         self.park_if_several().await;
         let p = self.platform.clone();
+        let account = self.account.clone();
         let cleared = blocking(move || {
             // A session being saved must not come back after this.
             if let Some(fence) = fence {
                 fence.wait();
             }
-            p.clear_session()
+            clear_login(&*p, account.as_deref())
         });
         if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
@@ -183,7 +186,7 @@ impl<P: Platform> Runner<P> {
             .take()
             .or_else(|| self.live.as_ref().map(|l| l.uid.clone()));
         let live = self.live.as_ref().map(|l| &l.fence);
-        for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
+        for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.1)) {
             fence.mute();
         }
         // Session items still being handled may write the key store after the files are
@@ -202,7 +205,7 @@ impl<P: Platform> Runner<P> {
         let forgotten = blocking(move || {
             // What is being written finishes first, then goes with the rest; a background save
             // still to run must not bring a file back.
-            for (fence, writers) in &ended {
+            for (_, fence, writers) in &ended {
                 fence.wait();
                 for writer in writers {
                     writer.close();
@@ -215,7 +218,7 @@ impl<P: Platform> Runner<P> {
                 // Its copy among the remembered accounts, if there is one.
                 p.unpark_session(uid);
             }
-            p.clear_session()
+            clear_login(&*p, account.as_deref())
         })
         .await;
         if let Err(e) = forgotten {
@@ -236,6 +239,18 @@ impl<P: Platform> Runner<P> {
             log::warn!("removing the account's files failed: {e}");
         }
     }
+}
+
+/// Forgets the stored login of the account that is ending. Another process (`zalor login
+/// --add`) may have made another account the stored one meanwhile: that one stays.
+fn clear_login<P: Platform>(platform: &P, account: Option<&str>) -> zalo_client::Result<()> {
+    if let Some(uid) = account
+        && let Ok(Some(stored)) = platform.load_session()
+        && stored.uid != uid
+    {
+        return platform.forget_session(uid);
+    }
+    platform.clear_session()
 }
 
 pub(in crate::real) async fn next_realtime(

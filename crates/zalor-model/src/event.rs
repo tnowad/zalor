@@ -74,6 +74,9 @@ pub enum ClientEvent {
     LoggedIn(Account),
     /// The accounts other than the signed-in one ([`State::other_accounts`](crate::State::other_accounts)).
     Accounts(Vec<crate::RememberedAccount>),
+    /// [`Command::Accounts`](crate::Command::Accounts) could not leave the signed-in account: it
+    /// stays.
+    AccountKept,
     /// Another account takes over: nothing of the one before stays in the model, and nothing of
     /// it is removed. `next` is the one being signed in (`None`: the sign-in screen), `cache`
     /// what was saved of it.
@@ -540,6 +543,7 @@ zalo_redact::redacted_debug!(
         LoggedOut,
         Accounts,
         AccountSwitched,
+        AccountKept,
         SessionUnavailable,
         Connection,
         ProfilesLoaded,

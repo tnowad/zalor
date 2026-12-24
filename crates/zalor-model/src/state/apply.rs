@@ -69,7 +69,11 @@ impl State {
                 follow_ups.push(Command::LoadConversations);
             }
             ClientEvent::Accounts(accounts) => self.other_accounts = accounts,
-            ClientEvent::AccountSwitched { next, cache } => self.switch_accounts(next, cache),
+            ClientEvent::AccountSwitched { next, cache } => {
+                self.switch_accounts(next, cache);
+                follow_ups.push(Command::Accounts(crate::AccountsCommand::Switched));
+            }
+            ClientEvent::AccountKept => self.switching = false,
             ClientEvent::LoggedOut { reason } => {
                 if let Some(account) = self.account().or(self.kept_account.as_ref()) {
                     self.signed_out = Some(account.user_id.clone());
