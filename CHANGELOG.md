@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Hidden chats no longer show at startup before the server says which they are: they are kept with
+  the chat cache, and without them no chat is shown until the answer comes. They are also left out
+  of starred messages, recent searches, search results and more pickers.
+- Accepting a call from its notification while zalor is locked answers only after unlocking.
+
 ## 0.1.1-nightly.20261224.1
 
 Android and touch screens have not been tried on a real phone, and most of this has not been
@@ -74,10 +82,6 @@ Most of this has not been tried against live Zalo yet.
 ### Security
 - Risky received files ask before opening, and links are limited to safe schemes.
 - Hidden chats no longer show in notifications, pickers or media controls.
-- Hidden chats no longer show at startup before the server says which they are: they are kept with
-  the chat cache, and without them no chat is shown until the answer comes. They are also left out
-  of starred messages, recent searches, search results and more pickers.
-- Accepting a call from its notification while zalor is locked answers only after unlocking.
 - Encrypted groups no longer send content in the clear.
 
 ### Logs keep your messages out
