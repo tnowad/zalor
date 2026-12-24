@@ -98,9 +98,19 @@ pub trait Platform: Send + Sync + 'static {
 /// it. The path is a received file's name: it must never pass through a command interpreter
 /// (`cmd /C start` would run `a&calc.pdf`).
 #[cfg(target_os = "android")]
-pub fn open_with_system(_path: &Path) -> Result<(), String> {
-    // Needs an intent and a content provider, which the Android app does not have yet.
-    Err("opening files is not supported on Android yet".to_owned())
+pub fn open_with_system(path: &Path) -> Result<(), String> {
+    let opener = FILE_OPENER.get().ok_or("this app cannot open files")?;
+    opener(path);
+    Ok(())
+}
+
+/// How the Android app hands a file to another app (an intent, which only it can send).
+#[cfg(target_os = "android")]
+static FILE_OPENER: std::sync::OnceLock<fn(&Path)> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn set_file_opener(opener: fn(&Path)) {
+    let _ = FILE_OPENER.set(opener);
 }
 
 /// Hands `path` to the desktop's opener (`ShellExecute`, `open`, `xdg-open`) without waiting for

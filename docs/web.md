@@ -20,6 +20,21 @@ unavailable) on the web:
 - **System tray, desktop notifications, and single-instance** behaviour.
 - **Login, realtime sync and any network** — the fake backend replaces all of it.
 
+## Back
+
+The browser's Back (button, gesture or Android key) pops one level, as the Android app does: it
+closes what is open over the screen, then the info drawer or notification list, then returns to
+the chat list. On the chat list it leaves the site.
+
+A page cannot cancel Back, so the script in `index.html` keeps one history entry for each level
+the app can go back. `WebBack` (given to `launch_web`) reports that depth, which the script matches
+with `pushState` or `history.go`, and takes a request for each level Back went up (`zalor_back`,
+exported by `apps/zalor-web`). Limits:
+
+- Forward cannot reopen what Back closed; it does nothing visible, and the Back after it may too.
+- Dialogs stacked over each other count as one level.
+- A reload starts the demo over and drops the extra entries.
+
 ## Building and running locally
 
 The web crate is `apps/zalor-web`, built with [trunk](https://trunkrs.dev) 0.22.2. You need the

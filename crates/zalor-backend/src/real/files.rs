@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 use zalo_client::Transport;
@@ -76,6 +77,56 @@ fn stop(url: &str) -> bool {
         handle.abort();
     }
     found
+}
+
+/// The URLs being downloaded into the index, so that a second path wanting one waits for it
+/// instead of downloading it again. The index only has a file once it is written and recorded.
+#[derive(Clone, Default)]
+pub(super) struct InFlight(Arc<Mutex<HashMap<String, watch::Receiver<()>>>>);
+
+/// The right to download one URL. Dropping it (done, failed or aborted) wakes the waiters.
+pub(super) struct Claim {
+    all: InFlight,
+    url: String,
+    _done: watch::Sender<()>,
+}
+
+impl InFlight {
+    fn map(&self) -> std::sync::MutexGuard<'_, HashMap<String, watch::Receiver<()>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits until nobody is downloading `url`.
+    pub(super) async fn wait(&self, url: &str) {
+        let running = self.map().get(url).cloned();
+        if let Some(mut done) = running {
+            // Nothing is ever sent: this returns when the claim is dropped.
+            let _ = done.changed().await;
+        }
+    }
+
+    /// Waits for whoever is downloading `url`, then claims it: look in the index after this.
+    pub(super) async fn claim(&self, url: &str) -> Claim {
+        loop {
+            self.wait(url).await;
+            let mut map = self.map();
+            if !map.contains_key(url) {
+                let (tx, rx) = watch::channel(());
+                map.insert(url.to_owned(), rx);
+                return Claim {
+                    all: self.clone(),
+                    url: url.to_owned(),
+                    _done: tx,
+                };
+            }
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.all.map().remove(&self.url);
+    }
 }
 
 /// Removes its file when dropped, unless disarmed: a download aborted half way leaves nothing.
@@ -189,7 +240,8 @@ async fn fetch_plain<T: Transport + 'static>(
 
 /// Downloads `url` and saves it as `name` in the downloads folder (`open` false), or into the
 /// open folder and hands it to the system's app (`open` true). A URL downloaded before, whose
-/// file is still there ([`download_index`]), is not downloaded again.
+/// file is still there ([`download_index`]), is not downloaded again. One being downloaded ahead
+/// ([`super::autodl`]) is waited for.
 pub(super) async fn download<T: Transport + 'static, P: Platform>(
     live: Arc<Live<T>>,
     platform: Arc<P>,
@@ -210,6 +262,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                 .ok_or("there is no downloads folder")?
         };
         let name = safe_name(&name);
+        let claim = live.in_flight.claim(&url).await;
         let known = known_file(&live, &url).await;
         // Opening reuses any indexed copy; saving reuses one already in the downloads folder
         // and copies one kept elsewhere.
@@ -242,6 +295,8 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                 }
                 (None, None) => return Err("nothing to save".to_owned()),
             };
+            // Indexed: the waiters can have it.
+            drop(claim);
             if open {
                 platform.open_path(&path)?;
             }
@@ -351,7 +406,8 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = video_path(&dir, &url);
         // A video already downloaded (auto-download) is copied, as closing the player deletes
-        // its file.
+        // its file. One still being downloaded is waited for.
+        live.in_flight.wait(&url).await;
         if let Some(kept) = known_file(&live, &url).await
             && std::fs::copy(&kept, &path).is_ok()
         {
@@ -466,6 +522,28 @@ mod tests {
         }
         assert!(!stop(&url));
         assert!(path.exists());
+    }
+
+    /// An aborted download frees its URL: the waiter takes it over.
+    #[tokio::test]
+    async fn an_aborted_claim_passes_to_the_waiter() {
+        let all = InFlight::default();
+        let held = all.claim("u").await;
+        let owner = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        let other = all.claim("another").await;
+        let waiter = tokio::spawn({
+            let all = all.clone();
+            async move { drop(all.claim("u").await) }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        owner.abort();
+        waiter.await.unwrap();
+        drop(other);
+        assert!(all.map().is_empty());
     }
 
     #[test]
