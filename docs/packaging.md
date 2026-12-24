@@ -108,6 +108,7 @@ zsh and fish completions (`packaging/linux/completions`); the .deb and .rpm list
 
 `packaging/check-packages.sh [--cli target/release/zalor] PACKAGE...` checks that built packages
 hold what they should, and with `--cli` that the completions and man page name every CLI command.
+A test of `zalor-cli` checks the same on every change, so the release does not pass `--cli`.
 
 Removing a package leaves the user's settings and data (`~/.config/zalor`, `~/.local/share/zalor`).
 A "Start zalor when I log in" entry stays too, and is skipped once the program is gone

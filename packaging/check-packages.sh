@@ -6,12 +6,14 @@
 # Takes .deb, .rpm, .pkg.tar.zst, .tar.gz (the Linux tarball and the macOS CLI one), .AppImage
 # (which is run to unpack itself: only give it one you built), the Windows portable .zip and
 # -setup.exe, and the macOS .dmg (the last two with 7z). With --cli, also checks that the shell
-# completions and the man page name every command of that binary.
+# completions and the man page name every command of that binary. A package whose listing tool
+# is not installed is skipped with a warning; one that lacks a file fails the script.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 app_id=io.github.tnowad.Zalor
 failed=0
+skipped=0
 
 fail() {
     echo "FAIL $*" >&2
@@ -25,6 +27,18 @@ need() {
     for wanted in "$@"; do
         grep -Eqx -- "$wanted" "$list" || fail "$package lacks $wanted"
     done
+}
+
+# have TOOL... : one of them is installed.
+have() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null && return 0
+    done
+    # The "::warning::" form shows on the run page of GitHub Actions.
+    echo "::warning::not checked, none of these is installed: $*" >&2
+    skipped=1
+    return 1
 }
 
 # The files of a Linux package, as regexes below PREFIX ("usr/" or "").
@@ -110,6 +124,7 @@ for package in "$@"; do
             need "$list" "$name" "usr/share/doc/zalor/copyright"
             ;;
         *.rpm)
+            have rpm bsdtar || continue
             if command -v rpm >/dev/null; then
                 rpm -qpl "$package" | plain >"$list"
             else
@@ -119,6 +134,7 @@ for package in "$@"; do
             need "$list" "$name" "usr/share/licenses/zalor/LICENSE"
             ;;
         *.pkg.tar.*)
+            [[ $name != *.zst ]] || have zstd || continue
             tar -tf "$package" | plain >"$list"
             check_linux "$list" "$name" usr/ 1
             need "$list" "$name" "usr/share/licenses/zalor/LICENSE"
@@ -143,10 +159,12 @@ for package in "$@"; do
             need "$list" "$name" 'zalor-desktop\.exe' 'zalor\.exe' LICENSE README.md
             ;;
         *-setup.exe)
+            have 7z || continue
             7z l -slt "$package" | sed -n 's/^Path = //p' | tr '\\' / >"$list"
             need "$list" "$name" '.*zalor-desktop\.exe'
             ;;
         *.dmg)
+            have 7z || continue
             7z l -slt "$package" | sed -n 's/^Path = //p' >"$list"
             need "$list" "$name" '.*zalor\.app/Contents/MacOS/zalor-desktop' \
                 '.*zalor\.app/Contents/Info\.plist'
@@ -160,4 +178,8 @@ done
 if [[ $failed != 0 ]]; then
     exit 1
 fi
-echo "all packages are complete"
+if [[ $skipped != 0 ]]; then
+    echo "the checked packages are complete; some were not checked"
+else
+    echo "all packages are complete"
+fi

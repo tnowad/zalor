@@ -181,3 +181,37 @@ fn run() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod packaged_files {
+    use clap::CommandFactory as _;
+
+    /// The completions and the man page shipped in the packages name every command. Checked
+    /// here, on every change, so that a release does not stop on it.
+    #[test]
+    fn name_every_command() {
+        let linux = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux");
+        let read = |file: &str| std::fs::read_to_string(linux.join(file)).unwrap();
+        let word = |text: &str, name: &str| {
+            text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .any(|w| w == name)
+        };
+        let man = read("man/zalor.1");
+        let listed: String = man
+            .lines()
+            .filter(|l| l.starts_with(".B"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let cli = super::Cli::command();
+        for command in cli.get_subcommands().map(clap::Command::get_name) {
+            for file in [
+                "completions/zalor.bash",
+                "completions/_zalor",
+                "completions/zalor.fish",
+            ] {
+                assert!(word(&read(file), command), "{file} lacks {command}");
+            }
+            assert!(word(&listed, command), "man/zalor.1 lacks {command}");
+        }
+    }
+}
