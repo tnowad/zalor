@@ -3,7 +3,7 @@
 //! Once per frame, [`MediaSession::frame`]
 //!
 //! 1. pauses the voice message and the video that play when a call connects (setting "Pause
-//!    media during calls"; other players are paused by the call task, `apps/zalor/src/mpris.rs`),
+//!    media during calls"; other players are paused by the call task, `apps/zalor/src/media/mpris.rs`),
 //! 2. applies the media keys that arrived (play, pause, stop, seek) to what is on, and
 //! 3. publishes what is on, for MPRIS to show.
 //!
