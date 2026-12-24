@@ -26,26 +26,36 @@
 //! The pieces that touch no window or model ([`History`](history::History), the archive) are plain functions and
 //! have their own tests.
 
-mod archive;
 mod history;
 mod runner;
 mod scope;
 
-pub use archive::Dirs;
 pub use history::{history_path, load_history, others_old_history};
 pub use runner::BackupRunner;
+pub use zalor_backend::backup::archive::Dirs;
 
-/// The imported history of earlier versions, which has no owner, in the data directory.
-pub const HISTORY_FILE: &str = "imported-history.json";
-/// The imported histories by account.
-pub(crate) const HISTORY_DIR: &str = "imported-history";
-/// The chat cache's file name ([`crate::cache`]).
-pub(crate) const CACHE_FILE: &str = "chat-cache.json";
-/// The per-account chat caches' directory in the data directory ([`crate::cache::path_for`]).
-pub(crate) const CACHE_DIR: &str = "chat-cache";
-/// The per-account composer drafts ([`crate::real`]'s `draft_store`): unlike the derived caches
-/// they cannot be rebuilt, so the archive holds them.
-pub(crate) const DRAFTS_DIR: &str = "drafts";
+/// Starts the scheduled backups (Settings, Sync & backup), which run while zalor does.
+pub fn start_scheduled(dirs: Dirs, model: &zalor_ui::SharedModel, waker: &zalor_ui::Waker) {
+    use zalor_backend::backup::auto::{App, AutoBackup, FsHost};
+    let host = FsHost {
+        on_failed: Some(Box::new(|| {
+            let shown = notify_rust::Notification::new()
+                .summary("zalor")
+                .body(zalor_ui::i18n::t("autobackup.notify_failed"))
+                .show();
+            if let Err(e) = shown {
+                log::warn!("cannot say that the backup failed: {e}");
+            }
+        })),
+    };
+    let app = App::of(model.clone(), waker.clone());
+    let backups = AutoBackup::new(dirs, std::sync::Arc::new(host), app);
+    backups.follow();
+    zalor_ui::auto_backup::set_auto_backup(std::sync::Arc::new(backups));
+}
+
+pub use zalor_backend::backup::HISTORY_FILE;
+pub(crate) use zalor_backend::backup::{CACHE_FILE, HISTORY_DIR};
 
 /// What the backup tests share.
 #[cfg(test)]

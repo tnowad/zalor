@@ -59,6 +59,9 @@ impl UiApp {
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
+                if let Some(device) = crate::platform::device::device() {
+                    device.set_biometric(user, false);
+                }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
             core.dispatch(Command::Logout);

@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, Mutex, PoisonError};
 
 fn store_with(user: &str, pin: &str) -> LockStore {
     let mut store = LockStore::default();
@@ -339,4 +340,110 @@ fn the_key_is_named_for_the_platform() {
     assert_eq!(cmd_name(&ctx), "Cmd");
     ctx.set_os(egui::os::OperatingSystem::Nix);
     assert_eq!(cmd_name(&ctx), "Ctrl");
+}
+
+/// A phone whose prompt the test answers.
+#[derive(Default)]
+struct Phone(Mutex<PhoneState>);
+
+#[derive(Default)]
+struct PhoneState {
+    biometric: Biometric,
+    asked: Vec<u64>,
+    passed: Option<u64>,
+    front: bool,
+    passcode: Vec<bool>,
+}
+
+impl Phone {
+    fn state(&self) -> std::sync::MutexGuard<'_, PhoneState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Device for Phone {
+    fn biometric(&self, _account: &str) -> Biometric {
+        self.state().biometric
+    }
+    fn set_biometric(&self, _account: &str, on: bool) {
+        self.state().biometric = if on { Biometric::On } else { Biometric::Off };
+    }
+    fn ask_biometric(&self, _account: &str, ticket: u64) -> bool {
+        let mut state = self.state();
+        if state.front {
+            state.asked.push(ticket);
+        }
+        state.front
+    }
+    fn take_unlocked(&self) -> Option<u64> {
+        self.state().passed.take()
+    }
+    fn hides_screen(&self) -> bool {
+        true
+    }
+    fn set_hides_screen(&self, _on: bool) {}
+    fn passcode_set(&self, set: bool) {
+        self.state().passcode.push(set);
+    }
+    fn on_lock_screen(&self) -> bool {
+        true
+    }
+    fn set_on_lock_screen(&self, _on: bool) {}
+}
+
+fn with_phone(store: &LockStore) -> (AppLock, Arc<Phone>) {
+    let phone = Arc::new(Phone::default());
+    let mut lock = AppLock::new(store);
+    lock.device = Some(phone.clone());
+    phone.state().biometric = Biometric::On;
+    (lock, phone)
+}
+
+#[test]
+fn the_prompt_shows_once_a_lock_and_only_its_answer_unlocks() {
+    let store = store_with("42", "1234");
+    let (mut lock, phone) = with_phone(&LockStore::default());
+    lock.lock_now("42", &store);
+    // Not in front: asked again later.
+    lock.biometric("42");
+    assert!(phone.state().asked.is_empty());
+    phone.state().front = true;
+    lock.biometric("42");
+    lock.biometric("42");
+    assert_eq!(phone.state().asked.len(), 1);
+    let first = phone.state().asked[0];
+    phone.state().passed = Some(first);
+    lock.biometric("42");
+    assert!(!lock.is_locked());
+    // The next lock asks anew, and the old answer opens nothing.
+    lock.lock_now("42", &store);
+    phone.state().passed = Some(first);
+    lock.biometric("42");
+    assert!(lock.is_locked());
+    assert_eq!(phone.state().asked.len(), 2);
+}
+
+#[test]
+fn a_changed_enrolment_does_not_unlock() {
+    let store = store_with("42", "1234");
+    let (mut lock, phone) = with_phone(&LockStore::default());
+    lock.lock_now("42", &store);
+    phone.state().biometric = Biometric::Changed;
+    phone.state().front = true;
+    phone.state().passed = Some(lock.ticket);
+    lock.biometric("42");
+    assert!(lock.is_locked());
+    assert!(phone.state().asked.is_empty());
+}
+
+#[test]
+fn removing_the_passcode_turns_the_finger_off_and_tells_the_phone() {
+    let store = store_with("42", "1234");
+    let (mut lock, phone) = with_phone(&store);
+    lock.sync(Who::SignedIn("42"), &store, 0.0);
+    lock.sync(Who::SignedIn("42"), &store, 1.0);
+    assert_eq!(phone.state().passcode, [true]);
+    lock.sync(Who::SignedIn("42"), &LockStore::default(), 2.0);
+    assert_eq!(phone.state().passcode, [true, false]);
+    assert_eq!(phone.state().biometric, Biometric::Off);
 }

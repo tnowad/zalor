@@ -183,6 +183,20 @@ fn notification_switches(
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
         ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
     }
+    if let Some(device) = crate::platform::device::device() {
+        let mut shown = device.on_lock_screen();
+        let was = shown;
+        switch::setting(
+            ui,
+            &mut shown,
+            t("settings.notify_lock_screen"),
+            Some(t("settings.notify_lock_screen_hint")),
+            true,
+        );
+        if shown != was {
+            device.set_on_lock_screen(shown);
+        }
+    }
     if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
         crate::autoreply_ui::request(ui.ctx());
     }

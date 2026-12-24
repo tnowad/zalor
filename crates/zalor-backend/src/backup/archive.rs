@@ -17,6 +17,9 @@ use base64::engine::general_purpose::STANDARD;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use serde_json::Value;
+use zalor_ui::account_prefs::FIELDS;
+
 use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
 
 const ARCHIVE_FORMAT: &str = "zalor-backup";
@@ -145,6 +148,34 @@ impl Dirs {
     }
 }
 
+/// The per-account folders an archive holds, and where each keeps the file of `uid`.
+pub fn account_files(uid: &str) -> [String; 3] {
+    [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR].map(|dir| format!("{dir}/{uid}.json"))
+}
+
+/// The account's own preferences, in the config directory.
+pub fn prefs_file(uid: &str) -> String {
+    format!("{PREFS_DIR}/{uid}.json")
+}
+
+/// `settings.json` without what is other accounts'. `None` when it cannot be read, as it cannot
+/// then be told apart.
+pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
+    let mut settings: Value = serde_json::from_slice(bytes).ok()?;
+    let fields = settings.as_object_mut()?;
+    // What an earlier version kept for every account together.
+    for field in FIELDS {
+        fields.remove(field);
+    }
+    if let Some(lock) = fields.get_mut("app_lock").and_then(Value::as_object_mut) {
+        lock.retain(|owner, _| owner == uid);
+    }
+    if let Some(handled) = fields.get_mut("sync_handled").and_then(Value::as_array_mut) {
+        handled.retain(|owner| owner.as_str() == Some(uid));
+    }
+    serde_json::to_vec_pretty(&settings).ok()
+}
+
 /// Reads from `dirs` the files of account `uid` an archive holds. Missing files are left out; a
 /// file that is there and cannot be read is an error, so that no backup is silently incomplete.
 /// Nothing of another account is read, nor the files of earlier versions that name no account.
@@ -154,7 +185,7 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
         return Ok(files);
     }
     if let Some(data) = &dirs.data {
-        for name in super::scope::account_files(uid) {
+        for name in account_files(uid) {
             // The chat cache is a folder; the archive holds it as one document.
             let bytes = if name.starts_with("chat-cache/") {
                 export_cache(data, uid)?
@@ -168,12 +199,12 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
     }
     if let Some(config) = &dirs.config {
         if let Some(bytes) = read_if_there(&config.join("settings.json"))? {
-            let own = super::scope::own_settings(&bytes, uid).ok_or_else(|| {
+            let own = own_settings(&bytes, uid).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "settings.json cannot be read")
             })?;
             files.push(("settings.json".to_owned(), own));
         }
-        let name = super::scope::prefs_file(uid);
+        let name = prefs_file(uid);
         if let Some(bytes) = read_if_there(&config.join(&name))? {
             files.push((name, bytes));
         }
@@ -245,51 +276,94 @@ pub fn is_sealed(bytes: &[u8]) -> bool {
     bytes.starts_with(MAGIC)
 }
 
-fn cipher(password: &str, salt: &[u8]) -> Option<Aes256Gcm> {
-    let mut key = [0u8; 32];
-    Argon2::default()
-        .hash_password_into(password.as_bytes(), salt, &mut key)
-        .ok()?;
-    Some(Aes256Gcm::new((&key).into()))
+/// A key derived from a passphrase, kept instead of the passphrase itself so that archives can
+/// be sealed unattended. The passphrase alone opens them ([`open`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Key {
+    pub salt: [u8; SALT],
+    pub key: [u8; 32],
+}
+
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Key(..)")
+    }
+}
+
+impl Key {
+    /// The key of `password` under `salt`; `None` if the system cannot.
+    pub fn derive(password: &str, salt: [u8; SALT]) -> Option<Self> {
+        let mut key = [0u8; 32];
+        Argon2::default()
+            .hash_password_into(password.as_bytes(), &salt, &mut key)
+            .ok()?;
+        Some(Self { salt, key })
+    }
+
+    /// [`Self::derive`] with a new random salt.
+    pub fn new(password: &str) -> Option<Self> {
+        let mut salt = [0u8; SALT];
+        OsRng.try_fill_bytes(&mut salt).ok()?;
+        Self::derive(password, salt)
+    }
+
+    fn cipher(&self) -> Aes256Gcm {
+        Aes256Gcm::new((&self.key).into())
+    }
+
+    /// Seals `archive`; `None` if the system gives no randomness.
+    pub fn seal(&self, archive: &[u8]) -> Option<Vec<u8>> {
+        let mut nonce = [0u8; NONCE];
+        OsRng.try_fill_bytes(&mut nonce).ok()?;
+        let mut body = archive.to_vec();
+        let tag = self
+            .cipher()
+            .encrypt_inout_detached(&Nonce::from(nonce), MAGIC, body.as_mut_slice().into())
+            .ok()?;
+        Some([MAGIC, &self.salt, &nonce, &body, &tag].concat())
+    }
+
+    /// The archive inside `sealed`, if this key sealed it.
+    pub fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+        let rest = sealed.strip_prefix(MAGIC)?;
+        let (_, rest) = rest.split_at_checked(SALT)?;
+        let (nonce, rest) = rest.split_at_checked(NONCE)?;
+        let (body, tag) = rest.split_at_checked(rest.len().checked_sub(TAG)?)?;
+        let mut body = body.to_vec();
+        let nonce: [u8; NONCE] = nonce.try_into().ok()?;
+        let tag: [u8; TAG] = tag.try_into().ok()?;
+        self.cipher()
+            .decrypt_inout_detached(
+                &Nonce::from(nonce),
+                MAGIC,
+                body.as_mut_slice().into(),
+                &Tag::from(tag),
+            )
+            .ok()?;
+        Some(body)
+    }
 }
 
 /// Seals `archive` with `password`; `None` if the system cannot.
 pub fn seal(archive: &[u8], password: &str) -> Option<Vec<u8>> {
-    let mut salt = [0u8; SALT];
-    let mut nonce = [0u8; NONCE];
-    OsRng.try_fill_bytes(&mut salt).ok()?;
-    OsRng.try_fill_bytes(&mut nonce).ok()?;
-    let mut body = archive.to_vec();
-    let tag = cipher(password, &salt)?
-        .encrypt_inout_detached(&Nonce::from(nonce), MAGIC, body.as_mut_slice().into())
-        .ok()?;
-    Some([MAGIC, &salt, &nonce, &body, &tag].concat())
+    Key::new(password)?.seal(archive)
 }
 
 /// The archive inside `sealed`; `None` for a wrong password or a damaged file.
 pub fn open(sealed: &[u8], password: &str) -> Option<Vec<u8>> {
-    let rest = sealed.strip_prefix(MAGIC)?;
-    let (salt, rest) = rest.split_at_checked(SALT)?;
-    let (nonce, rest) = rest.split_at_checked(NONCE)?;
-    let (body, tag) = rest.split_at_checked(rest.len().checked_sub(TAG)?)?;
-    let mut body = body.to_vec();
-    let nonce: [u8; NONCE] = nonce.try_into().ok()?;
-    let tag: [u8; TAG] = tag.try_into().ok()?;
-    cipher(password, salt)?
-        .decrypt_inout_detached(
-            &Nonce::from(nonce),
-            MAGIC,
-            body.as_mut_slice().into(),
-            &Tag::from(tag),
-        )
-        .ok()?;
-    Some(body)
+    let salt = sealed.strip_prefix(MAGIC)?.get(..SALT)?.try_into().ok()?;
+    Key::derive(password, salt)?.open(sealed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::testing::temp;
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("zalor-archive-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
 
     #[test]
     fn archives_round_trip_and_keep_secrets_out() {

@@ -45,6 +45,10 @@ zalo-call-media = { path = "../zalo-call-media" }
 zalor-audio.workspace = true
 base64.workspace = true
 md-5.workspace = true
+# zalor's own backup archive and its passphrase (src/backup/).
+aes-gcm.workspace = true
+argon2 = "0.5"
+thiserror.workspace = true
 # Folders are sent as an archive (real/attach/folder.rs).
 flate2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }

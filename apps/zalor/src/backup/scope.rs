@@ -4,50 +4,23 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use zalor_backend::backup::archive::{account_files, prefs_file};
 use zalor_model::Snapshot;
 use zalor_model::storage::AUTO_DOWNLOAD_SIZES_MB;
 use zalor_ui::AccountPrefs;
-use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
+use zalor_ui::account_prefs::FIELDS;
 
 use super::history::History;
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
+use super::{CACHE_FILE, HISTORY_FILE};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
 /// The longest quick reaction a restore takes.
 const MAX_REACTION_CHARS: usize = 8;
 
-/// The per-account folders an archive holds, and where each keeps the file of `uid`.
-pub fn account_files(uid: &str) -> [String; 3] {
-    [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR].map(|dir| format!("{dir}/{uid}.json"))
-}
-
 fn cache_owner(bytes: &[u8]) -> Option<String> {
     let snapshot: Snapshot = serde_json::from_slice(bytes).ok()?;
     Some(snapshot.account.user_id.as_str().to_owned())
-}
-
-/// The account's own preferences, in the config directory.
-pub fn prefs_file(uid: &str) -> String {
-    format!("{PREFS_DIR}/{uid}.json")
-}
-
-/// `settings.json` without what is other accounts'. `None` when it cannot be read, as it cannot
-/// then be told apart.
-pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
-    let mut settings: Value = serde_json::from_slice(bytes).ok()?;
-    let fields = settings.as_object_mut()?;
-    // What an earlier version kept for every account together.
-    for field in FIELDS {
-        fields.remove(field);
-    }
-    if let Some(lock) = fields.get_mut("app_lock").and_then(Value::as_object_mut) {
-        lock.retain(|owner, _| owner == uid);
-    }
-    if let Some(handled) = fields.get_mut("sync_handled").and_then(Value::as_array_mut) {
-        handled.retain(|owner| owner.as_str() == Some(uid));
-    }
-    serde_json::to_vec_pretty(&settings).ok()
 }
 
 /// What a restore takes from an archive for one account.
@@ -354,8 +327,8 @@ pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPref
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::archive::place_of;
     use crate::backup::testing::history;
+    use zalor_backend::backup::archive::place_of;
 
     /// A file named for the signed-in account is not taken on its name alone, and no name
     /// reaches outside the folders of the archive.

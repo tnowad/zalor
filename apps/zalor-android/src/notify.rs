@@ -470,6 +470,21 @@ fn save_if_changed() {
     }
 }
 
+/// A scheduled backup failed (backups.rs). The words name no chat and no folder.
+pub(crate) fn backup_failed() {
+    call_java("backupFailed", |env, object| {
+        let channel = env.new_string(t("autobackup.title"))?;
+        let text = env.new_string(t("autobackup.notify_failed"))?;
+        env.call_method(
+            object,
+            jni_str!("backupFailed"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&channel), JValue::Object(&text)],
+        )?;
+        Ok(())
+    });
+}
+
 // ---- calls into Java ---------------------------------------------------------------------------
 
 fn call_java(what: &str, call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<()>) {
@@ -756,6 +771,9 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         if let Some(save) = save {
             save.flush(PAUSE_SAVE_WAIT);
         }
+    }
+    if foreground {
+        crate::guard::forget_states();
     }
     let Some((model, _, waker)) = model() else {
         return;

@@ -6,7 +6,10 @@
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
+mod backups;
 mod gallery;
+mod guard;
+mod java;
 mod live;
 mod media;
 mod notify;
@@ -113,6 +116,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     platform::install(&app);
+    guard::install(&app);
     notify::install_call_hook();
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own
@@ -148,6 +152,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
+    backups::install(&app, &model, &waker);
     // A paused app may be ended without another word: save at once.
     notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;

@@ -149,6 +149,10 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         recent_store::path(root, uid),
         recent_store::words_path(root, uid),
         todo_store::path(root, uid),
+        plain(uid).then(|| {
+            root.join(crate::backup::auto::DIR)
+                .join(format!("{uid}.json"))
+        }),
         index.clone(),
     ];
     let mut paths = crate::cache::account_paths(root, uid);

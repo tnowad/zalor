@@ -19,6 +19,8 @@ public class ZalorActivity extends NativeActivity {
 
     private ImeView ime;
     private FileActions files;
+    private BackupFolder backups;
+    private Guard guard;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -27,6 +29,9 @@ public class ZalorActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
         files = new FileActions(this);
+        backups = new BackupFolder(this);
+        // Before the first frame: the recent apps must not see a locked app's window.
+        guard = new Guard(this);
         if (savedInstanceState == null) {
             files.receive(getIntent());
         }
@@ -66,6 +71,16 @@ public class ZalorActivity extends NativeActivity {
         return files;
     }
 
+    /** Called from the Rust thread (apps/zalor-android/src/guard.rs). */
+    public Guard guard() {
+        return guard;
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/backups.rs). */
+    public BackupFolder backups() {
+        return backups;
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -76,7 +91,9 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        files.onResult(requestCode, resultCode, data);
+        if (!backups.onResult(requestCode, resultCode, data)) {
+            files.onResult(requestCode, resultCode, data);
+        }
     }
 
     public void imeStart(

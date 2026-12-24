@@ -11,6 +11,7 @@
 pub(crate) mod android;
 #[cfg(target_os = "android")]
 pub(crate) mod android_ime;
+pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]

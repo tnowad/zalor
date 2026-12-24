@@ -50,12 +50,14 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static final String CHANNEL_QUIET = "messages_silent";
     private static final String CHANNEL_CALLS = "calls";
     static final String CHANNEL_SERVICE = "background";
+    private static final String CHANNEL_BACKUP = "backup";
     private static final String GROUP = "messages";
     private static final int ID_MESSAGE = 1;
     private static final int ID_SUMMARY = 2;
     private static final int ID_CALL = 3;
     static final int ID_SERVICE = 4;
     static final int ID_CALL_SERVICE = 5;
+    private static final int ID_BACKUP = 6;
     private static final long RING_MS = 60_000;
 
     private static Notify instance;
@@ -383,6 +385,19 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                     .setContentIntent(openIntent(null))
                     .build());
         }
+    }
+
+    /** An automatic backup failed. */
+    public void backupFailed(String channelName, String text) {
+        manager.createNotificationChannel(new NotificationChannel(
+                CHANNEL_BACKUP, channelName, NotificationManager.IMPORTANCE_DEFAULT));
+        manager.notify(ID_BACKUP, new Notification.Builder(context, CHANNEL_BACKUP)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(null))
+                .build());
     }
 
     public synchronized void service(boolean wanted) {
