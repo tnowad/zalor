@@ -202,6 +202,18 @@ pub(crate) fn volume_offer(ui: &mut Ui) -> Option<CallAction> {
     action
 }
 
+/// Moves the call to its small window, where the system has windows.
+fn pop_out_button(ui: &mut Ui, action: &mut Option<CallAction>) {
+    if crate::calls::pop_out::available(ui.ctx())
+        && ui
+            .add(call_button(ui, t("call.pop_out"), overlay::FILL))
+            .on_hover_text(t("call.pop_out_tip"))
+            .clicked()
+    {
+        *action = Some(CallAction::PopOut);
+    }
+}
+
 /// The in-call bar: accent fill, white text, mute and hang up.
 fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
@@ -264,14 +276,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 if !call.video && call.phase == CallPhase::Connected {
                     speaker_button(ui);
                 }
-                if crate::calls::pop_out::available(ui.ctx())
-                    && ui
-                        .add(call_button(ui, t("call.pop_out"), overlay::FILL))
-                        .on_hover_text(t("call.pop_out_tip"))
-                        .clicked()
-                {
-                    action = Some(CallAction::PopOut);
-                }
+                pop_out_button(ui, &mut action);
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), overlay::CONTROL_BG)

@@ -24,6 +24,10 @@ pub(crate) struct Has {
 
 /// What the check holds open.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one view"
+)]
 pub(crate) struct DeviceTest {
     mic: Option<Recorder>,
     /// The microphone picked something up since the test began.

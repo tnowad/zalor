@@ -206,6 +206,10 @@ impl Devices {
 impl Audio {
     /// Swaps the sound card under a running call: the queues, the codec and the echo canceller
     /// stay.
+    #[expect(
+        clippy::used_underscore_binding,
+        reason = "`_device` is only held, and here replaced"
+    )]
     pub(super) fn follow_devices(
         &mut self,
         now: Instant,

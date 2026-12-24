@@ -330,7 +330,9 @@ impl GroupCallEngine {
                     state: MemberState::Calling,
                     muted: false,
                     camera_on: false,
-                    rung_at: c.ring_deadline.map(|d| d - self.config.ring_timeout),
+                    rung_at: c
+                        .ring_deadline
+                        .and_then(|d| d.checked_sub(self.config.ring_timeout)),
                 });
             }
             changed = true;

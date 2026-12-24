@@ -181,6 +181,7 @@ struct Current {
 pub type ConvFor = fn(&str) -> ConvId;
 
 /// The call task's state.
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct CallDriver<A> {
     engine: CallEngine,
     imei: String,

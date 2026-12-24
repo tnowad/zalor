@@ -313,8 +313,7 @@ fn two_peers_over_local_sockets_hear_each_other_on_a_bad_network() {
     let ticks = 200; // 4 s
     for tick in 0..ticks {
         let now = t0 + Duration::from_millis(20 * tick as u64);
-        for from in 0..2 {
-            let p = &mut peers[from];
+        for (from, p) in peers.iter_mut().enumerate() {
             let at = tick * FRAME_SAMPLES;
             let voice = tone_frame(p.hz, at, SAMPLE_RATE, FRAME_SAMPLES, 0.3);
             let opus = p.sender.encode(&frame_of(&voice)).unwrap();

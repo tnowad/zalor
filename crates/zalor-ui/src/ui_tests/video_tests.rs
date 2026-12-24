@@ -995,9 +995,7 @@ fn a_call_can_move_to_its_small_window_and_back() {
     sent_now(&commands);
     click(&mut bench, "Mute");
     assert!(
-        sent_now(&commands)
-            .iter()
-            .any(|c| *c == Command::SetCallMuted { muted: true }),
+        sent_now(&commands).contains(&Command::SetCallMuted { muted: true }),
         "mute did nothing"
     );
 }

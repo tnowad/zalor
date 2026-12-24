@@ -58,6 +58,10 @@ fn title_font() -> egui::FontId {
 }
 
 /// The video call's view state: textures, minimized, full screen, the share picker.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one view"
+)]
 pub struct VideoView {
     remote: Tex,
     local: Tex,

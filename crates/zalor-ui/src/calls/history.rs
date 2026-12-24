@@ -68,7 +68,7 @@ impl CallHistory {
             self.built = Some(Instant::now());
         }
         let mut action = None;
-        let (_, closed) = modal::show(
+        let ((), closed) = modal::show(
             ctx,
             "zalor-call-history",
             t("calls.history"),
