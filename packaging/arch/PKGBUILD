@@ -5,7 +5,7 @@
 # packaging/arch/build-local.sh builds the current checkout with this file instead.
 
 pkgname=zalor
-pkgver=0.1.1nightly.20261224
+pkgver=0.1.1nightly.20261224.1
 pkgrel=1
 pkgdesc='Unofficial native Zalo client (desktop app and CLI)'
 arch=(x86_64 aarch64)
