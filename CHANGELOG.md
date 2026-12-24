@@ -11,6 +11,9 @@
 - Errors and results in banners, history notices, upload and call failures, poll and group-name
   checks and the desktop's "keeps awake" reasons are in the app's language. The detail after the
   colon still comes from the library or server in English.
+- Vietnamese wording is consistent: "file" and "link" (not "tệp" and "liên kết"), one tone-mark
+  spelling ("xóa", "hủy"), "phó nhóm" for a group admin, and a few untranslated or wrong strings
+  ("Busy", "Không tồn tại" for a missing camera).
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
