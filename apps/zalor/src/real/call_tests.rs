@@ -1241,3 +1241,19 @@ fn only_a_device_that_does_not_open_gets_a_dialog() {
         Some(CallProblem::NoMicrophoneNorSpeaker)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn members_added_to_a_group_call_are_rung_with_12435() {
+    let mut rig = Rig::new().await;
+    let call_id = rig.group_call().await;
+    rig.inputs
+        .send(CallInput::Group(GroupInput::Invite {
+            invitees: vec![UserId::new("900")],
+        }))
+        .unwrap();
+    assert!(wait_for(&mut rig, 5, |r| r.signals.ids().contains(&12435)).await);
+    let sent = rig.signals.sent();
+    let add = sent.iter().find(|(id, _)| *id == 12435).unwrap();
+    assert_eq!(add.1["callId"], call_id);
+    assert_eq!(add.1["partners"], "[\"900\"]\n");
+}

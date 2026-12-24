@@ -102,7 +102,12 @@ pub enum CallCommand {
     JoinGroupCall { call_id: u32, video: bool },
     /// Share `source` in place of the camera, or stop sharing (`None`).
     ShareScreen { source: Option<ScreenSource> },
+    /// Ring more members of the group into the running group call.
+    InviteToGroupCall { invitees: Vec<UserId> },
 }
+
+/// The most people in a group call, us included.
+pub const MAX_GROUP_CALL_USERS: usize = 8;
 
 /// Why a call cannot be made, or has no sound or picture: what Zalo PC shows in a dialog
 /// (`STR_CALL_NO_MIC`, `STR_CALL_NO_SPEAKER`, `STR_CALL_NO_MIC_SPEAKER`, `STR_CALL_NO_CAMERA`,

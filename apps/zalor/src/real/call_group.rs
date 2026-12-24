@@ -102,6 +102,8 @@ pub enum GroupInput {
     },
     /// Join a group call that rang here earlier.
     Join { call_id: u32, video: bool },
+    /// Ring more members into the running call.
+    Invite { invitees: Vec<UserId> },
 }
 
 /// The audio of a group call: our microphone out, every member's stream in, mixed.
@@ -239,6 +241,20 @@ fn outcome(reason: &GroupEndReason, outgoing: bool, connected: bool) -> CallOutc
 
 impl<A: AudioIo> CallDriver<A> {
     pub(super) fn group_input(&mut self, input: GroupInput, now: Instant) {
+        if let GroupInput::Invite { invitees } = input {
+            let invitees = invitees
+                .iter()
+                .map(|u| Invitee {
+                    zalo_id: u.as_str().to_owned(),
+                    name: String::new(),
+                    avatar: String::new(),
+                })
+                .collect();
+            if let Err(e) = self.group.invite(invitees) {
+                log::info!("call: cannot add members: {e}");
+            }
+            return;
+        }
         if self.engine.call_id().is_some() || self.group.is_active() {
             log::info!("call: group call asked for while in a call; ignored");
             return;
@@ -247,6 +263,7 @@ impl<A: AudioIo> CallDriver<A> {
             return;
         }
         match input {
+            GroupInput::Invite { .. } => {}
             GroupInput::Dial {
                 conv,
                 info,

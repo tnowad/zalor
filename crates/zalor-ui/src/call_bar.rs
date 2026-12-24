@@ -30,6 +30,8 @@ pub enum CallAction {
     },
     /// Share a screen or window, or stop (`None`).
     ShareScreen(Option<ScreenSource>),
+    /// Open the "add members" picker of a group call.
+    OpenAddMembers,
 }
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
@@ -160,6 +162,14 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                         .clicked()
                     {
                         action = Some(CallAction::Mute(!call.muted));
+                    }
+                    if call.group.is_some()
+                        && call.phase == CallPhase::Connected
+                        && ui
+                            .add(filled(t("group_call.add"), Color32::from_white_alpha(40)))
+                            .clicked()
+                    {
+                        action = Some(CallAction::OpenAddMembers);
                     }
                     if call.video {
                         let (label, fill) = if call.camera_on {

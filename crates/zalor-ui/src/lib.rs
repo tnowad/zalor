@@ -41,6 +41,7 @@ mod forward_dialog;
 mod frame_stats;
 mod gif_anim;
 mod group_admin;
+mod group_call_add;
 mod group_tools;
 mod hidden_chats;
 pub mod i18n;

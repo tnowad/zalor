@@ -232,7 +232,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Galleries from the server (full history, filters by sender and date, delete from store) — 🟡 — shows only what is loaded in the chat — M — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP, STR_COMMUNITY_DEL_ITEM_IN_MEDIA_STORE_IN_GR
 - [ ] Pin Media Box to the top / media box for a conversation — ❌ — — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
-- [ ] Group call: add members during the call, member list actions — 🟡 — join and leave only — M — STR_TITLE_GROUP_CALL_ADD_MEMBERS
+- [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
 - [x] Highlight messages from owner/admins, admin-only sending, admin-only pins — ✅ — — — STR_MARK_ADMIN_MESSAGE, STR_LOCK_SEND_MESSAGE_MESSAGE_FULL
 - [ ] Mute participants on entry; "new members can read recent messages" — 🟡 — read-recent switch exists via settings; mute-on-entry missing — S — STR_MUTE_PARTICIPANT
 - [x] Mutual groups with a person — ✅ — in the profile dialog — — STR_MUTUAL_GROUP
@@ -293,13 +293,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Echo cancellation, noise suppression, gain control — ✅ — — — STR_CALL_*
 - [x] Call notifications, ring in DND, pause media during calls, MPRIS, sleep inhibit — ✅ — plus for zalor — — docs/settings.md
 - [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; the PC page has no test sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
-- [ ] Hold / resume — ❌ — — S — `/api/voicecall/holdreq`, `unholdreq`
-- [ ] Voice call to video upgrade — ❌ — zalor says a voice call cannot switch to video; the wire call `requestaudio2video` is in the endpoint table — S — `/api/voicecall/requestaudio2video`; STR_CALL_NO_VALID
-- [ ] Call history page (all calls with filters and redial) — ❌ — calls only appear in their chat — M — STR_CALL_CONTENT_*; Modal VIDEO_CALL_SUGGEST
+- [ ] Hold / resume — ❌ — the PC client has no hold button or text: it only forwards signals 411-414 that its native helper asks for; when, and what the peer receives, needs a capture — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §11
+- [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
+- Call history page — ⛔ — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat, as here — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
 - [ ] Meetings (Zalo Meeting / Zavi: meeting id, password, list, invitations) — ⛔ — a separate product with its own service — — STR_MEETING_*, STR_ZAVI_*
-- [ ] Add members to an ongoing 1-1 call (turns into group) — ❌ — — M — `/api/voicecall/group/adduser`
+- [ ] Add members to an ongoing 1-1 call (turns into group) — ❌ — the PC helper asks the window for friends to add, but how the running 1-1 call becomes a group call on the wire (no group id) needs a capture — M — `/api/voicecall/group/adduser`; docs/re/calls.md §11
 
 ## 10. My Cloud, files and storage
 
