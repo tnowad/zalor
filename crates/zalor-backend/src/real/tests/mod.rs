@@ -237,6 +237,15 @@ impl Platform for TestPlatform {
         }
     }
 
+    fn outbox_limits(&self) -> super::outbox::Limits {
+        super::outbox::Limits {
+            gap: Duration::ZERO,
+            retry: vec![Duration::from_millis(10)],
+            check_after: Duration::from_millis(10),
+            ..super::outbox::Limits::default()
+        }
+    }
+
     fn tune_realtime(&self, config: &mut RealtimeConfig) {
         config.retry = RetryPolicy {
             steps: vec![Duration::from_millis(10)],
@@ -666,6 +675,8 @@ mod history;
 mod list_cache;
 mod media_rules;
 mod message_actions;
+mod outbox;
+mod outbox_forced;
 mod password_login;
 mod profile_social;
 mod reactions;

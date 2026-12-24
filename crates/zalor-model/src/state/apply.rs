@@ -92,6 +92,8 @@ impl State {
                 self.connection = state;
                 self.connection_reported = true;
             }
+            ClientEvent::Outbox(entries) => self.outbox_changed(entries),
+            ClientEvent::OutboxTaken { local_id, taken } => self.outbox_taken(local_id, taken),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -100,6 +102,7 @@ impl State {
             ClientEvent::ConversationsLoaded(list) => {
                 self.verify_restored_windows(&list);
                 self.merge_conversations(list);
+                self.show_outbox();
             }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => {
@@ -108,12 +111,7 @@ impl State {
                 self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
-            ClientEvent::CaptionFailed {
-                conv,
-                text,
-                reason,
-                at,
-            } => self.caption_failed(&conv, text, reason, at),
+            ClientEvent::CaptionFailed { reason } => self.caption_failed(&reason),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
@@ -348,6 +346,7 @@ impl State {
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
@@ -430,6 +429,8 @@ impl State {
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
+                | ClientEvent::Outbox(_)
+                | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)

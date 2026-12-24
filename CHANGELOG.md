@@ -22,6 +22,23 @@
 - Accessibility: high contrast and reduced motion (also following the desktop), new messages and
   errors announced to screen readers (never the message text), and focus returns to where it was
   when a dialog closes.
+### Writing and sending
+- Messages, replies, stickers, photos and files written while offline, or while the connection
+  drops, are kept on disk per account and sent in order when it returns, also after a restart.
+  Each can be sent again, edited or deleted. A message whose answer was lost is never repeated on
+  its own: zalor asks. After an hour of waiting it asks before sending, and a backlog goes out
+  one message at a time, which stops at any refusal of the server or when you pause it. What
+  waits for a chat you left, deleted or blocked, or replies to a recalled message, waits for you.
+  A message already on its way cannot be edited, so it is not sent twice. Unsent messages of a
+  chat you left or deleted are reached from the chat list.
+- A line over the input says offline, connecting, waiting for the phone or "Sending 3 of 12".
+- Signing out asks first when messages wait to be sent. Another account never sends them.
+- Drafts now keep pasted pictures and formatting across restarts.
+- Emoji search in Vietnamese and English, with or without accents, `:name` completion,
+  favourite emoji, and recent emoji kept between runs.
+- Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
+  are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
+  Ctrl+Shift+X strikes through.
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.
@@ -117,7 +134,8 @@
 - Forwarding text or a card out of an encrypted chat, saving it to My Documents and pinning a
   message now ask first: the copy won't be encrypted.
 - Encrypted messages carry the chat's disappearing time (not checked against Zalo).
-- A forwarded caption that fails is retried on its own, without sending the photo or video again.
+- A forwarded caption that fails is retried on its own, without sending the photo or video again, also
+  after a restart.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
 - Nothing you type in an encrypted chat leaves your computer before you send it: no preview is

@@ -108,6 +108,8 @@ pub struct AttachUi {
     docs: Option<(ConvId, MyDocsPicker)>,
     bank: Option<(ConvId, BankDialog)>,
     editing: Option<editing::Editing>,
+    /// Files pasted or dropped, waiting for the go-ahead.
+    asked: Option<Asked>,
     #[cfg(not(target_arch = "wasm32"))]
     video_edit: Option<video_edit::VideoEdit>,
     /// Trimmed copies of videos on their way out, removed once nothing is uploading them.
@@ -125,6 +127,19 @@ pub struct AttachUi {
     pub(crate) sent: SentCopies,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
     pub show_toolbar: bool,
+}
+
+/// Files named in the question before sending; the rest are counted.
+const PASTE_LISTED: usize = 5;
+
+/// Files that are not sent until the user says so.
+struct Asked {
+    /// Whose chat it is: the question does not outlive the account.
+    account: Option<zalor_model::UserId>,
+    conv: ConvId,
+    files: Vec<PathBuf>,
+    /// Dropped on the window, not pasted.
+    dropped: bool,
 }
 
 impl Default for AttachUi {
@@ -149,6 +164,7 @@ impl AttachUi {
             docs: None,
             bank: None,
             editing: None,
+            asked: None,
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -180,6 +196,7 @@ impl AttachUi {
             docs: None,
             bank: None,
             editing: None,
+            asked: None,
             #[cfg(not(target_arch = "wasm32"))]
             video_edit: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -355,12 +372,14 @@ impl AttachUi {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()
+            || self.asked.is_some()
             || self.scanning.is_some()
             || self.editing_video()
             || matches!(self.shot.1, Shot::Cropping(_));
+        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+        let mut copied: Vec<PathBuf> = Vec::new();
         let (dropped, pasted) = ctx.input_mut(|i| {
-            #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
-            let mut dropped: Vec<PathBuf> = i
+            let dropped: Vec<PathBuf> = i
                 .raw
                 .dropped_files
                 .iter()
@@ -374,7 +393,7 @@ impl AttachUi {
                     return true;
                 };
                 let files = crate::files::uri::paths_from_paste(text);
-                dropped.extend_from_slice(&files);
+                copied.extend_from_slice(&files);
                 files.is_empty()
             });
             let pasted: Vec<Arc<egui::ColorImage>> = i
@@ -392,8 +411,20 @@ impl AttachUi {
         if modal_open {
             return;
         }
-        if !dropped.is_empty() {
-            self.send_paths(core, conv, dropped);
+        // Nothing goes on a gesture alone: a slipped drop or an unexpected clipboard is shown
+        // first.
+        let (files, was_dropped) = if dropped.is_empty() {
+            (copied, false)
+        } else {
+            (dropped, true)
+        };
+        if !files.is_empty() {
+            self.asked = Some(Asked {
+                account: core.state().account().map(|a| a.user_id.clone()),
+                conv: conv.clone(),
+                files,
+                dropped: was_dropped,
+            });
         }
         // A paste into the composer becomes its image chip, sent with the draft
         // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
@@ -592,6 +623,59 @@ impl AttachUi {
             });
     }
 
+    fn asked_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let Some(asked) = &self.asked else {
+            return;
+        };
+        if core.state().account().map(|a| &a.user_id) != asked.account.as_ref() {
+            self.asked = None;
+            return;
+        }
+        let chat = core
+            .state()
+            .conversation(&asked.conv)
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        let title = if asked.dropped {
+            t("attach.drop_title")
+        } else {
+            t("attach.paste_title")
+        };
+        let files = &asked.files;
+        let (choice, ()) = crate::components::dialog::ConfirmDialog::new(
+            "zalor-paste-files",
+            title,
+            t("outbox.send"),
+        )
+        .show(ctx, |ui| {
+            let to = tf("attach.send_to", &[("name", &chat)]);
+            ui.add(egui::Label::new(to).truncate());
+            for file in files.iter().take(PASTE_LISTED) {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                let line = match std::fs::metadata(file) {
+                    Ok(m) if m.is_file() => {
+                        format!("{name} · {}", crate::message_log::human_size(m.len()))
+                    }
+                    _ => name.into_owned(),
+                };
+                ui.add(egui::Label::new(line).truncate());
+            }
+            if files.len() > PASTE_LISTED {
+                let more = (files.len() - PASTE_LISTED).to_string();
+                ui.weak(tf("attach.paste_more", &[("n", &more)]));
+            }
+        });
+        match choice {
+            Some(crate::components::dialog::Choice::Confirm) => {
+                if let Some(asked) = self.asked.take() {
+                    self.send_paths(core, &asked.conv, asked.files);
+                }
+            }
+            Some(crate::components::dialog::Choice::Cancel) => self.asked = None,
+            None => {}
+        }
+    }
+
     fn dialogs_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
         if let Some((conv, picker)) = &mut self.docs {
             if let Some(cloud) = picker.wants_history(core.state())
@@ -612,6 +696,7 @@ impl AttachUi {
             }
         }
         self.editor_ui(ctx, core);
+        self.asked_ui(ctx, core);
         self.scanner_ui(ctx, core);
         #[cfg(not(target_arch = "wasm32"))]
         self.video_edit_ui(ctx, core);
@@ -845,7 +930,12 @@ pub(crate) fn hd_shown(ctx: &Context) -> bool {
 /// Public so the composer can draw them where it wants.
 pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
     let mut cancel = None;
-    let uploads: Vec<_> = state.uploads(conv).cloned().collect();
+    // One that waits for its turn has no progress to show.
+    let uploads: Vec<_> = state
+        .uploads(conv)
+        .filter(|u| !state.outbox_waiting(u.local_id))
+        .cloned()
+        .collect();
     if uploads.is_empty() {
         return None;
     }
@@ -981,3 +1071,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod asked_tests;

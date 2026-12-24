@@ -165,9 +165,13 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
     kind: E2eeKind,
     build: &mut BuildEntry<'_>,
 ) -> Result<MsgId, String> {
+    let id = u64::try_from(client_id).unwrap_or_default();
     let _work = live.e2ee.work.lock().await;
     let prepared = prepare_peer(live, peer).await;
     super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
+    if prepared.is_err() {
+        live.outbox.note_unsent(id);
+    }
     prepared?;
     let list = {
         let mut store = live.e2ee.store();
@@ -207,6 +211,7 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             .iter()
             .any(|e| e.get("toId").and_then(Value::as_str) == Some(peer))
         {
+            live.outbox.note_unsent(id);
             return Err(WAITING_FOR_PHONE.to_owned());
         }
         outgoing::list_params(&entries)
@@ -222,7 +227,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             .map(|id| MsgId::new(id.as_str()))
             .inspect(|id| live.e2ee.note_sent(id, client_id))
             .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned()),
-        Err(e) => Err(on_plain_send_error(live, peer, &e)),
+        Err(e) => {
+            live.outbox.note(id, &e);
+            Err(on_plain_send_error(live, peer, &e))
+        }
     }
 }
 
@@ -244,7 +252,7 @@ pub(super) fn text_entry(
     Ok(e)
 }
 
-pub(super) async fn send_encrypted<T: Transport + 'static>(
+pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     live: &Live<T>,
     peer: &str,
     local_id: LocalId,

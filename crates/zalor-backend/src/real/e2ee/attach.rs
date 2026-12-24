@@ -383,11 +383,11 @@ pub(in crate::real) async fn send_quote<T: Transport + 'static>(
     let call = EncryptUserIds {
         user_ids: vec![owner.to_owned()],
     };
-    let ids = live
-        .api
-        .call_api(&call, &live.codec)
-        .await
-        .map_err(|e| format!("cannot look up the quoted message's owner: {e}"))?;
+    let ids = live.api.call_api(&call, &live.codec).await.map_err(|e| {
+        live.outbox
+            .note(u64::try_from(client_id).unwrap_or_default(), &e);
+        format!("cannot look up the quoted message's owner: {e}")
+    })?;
     quote.owner_global_id = id_map(&ids)
         .remove(owner)
         .ok_or("the server gave no global id for the quoted message's owner")?;

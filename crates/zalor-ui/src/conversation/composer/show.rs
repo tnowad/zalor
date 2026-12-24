@@ -17,6 +17,10 @@ impl Composer {
         if group {
             out.push(ComposerOutput::Request(Request::Members(conv.clone())));
             if !state.may(conv, Action::SendMessage) {
+                // What waited for this chat can still be seen and dropped.
+                let mut queued = Vec::new();
+                self.outbox.show(ui, state, conv, false, &mut queued);
+                out.extend(queued.into_iter().map(ComposerOutput::Outbox));
                 // Only the owner and admins send here: the official composer gives way to a
                 // notice (`STR_LOCK_SEND_MESSAGE_MESSAGE_FULL`).
                 send_locked(ui);
@@ -42,10 +46,25 @@ impl Composer {
         }
         let id = input_id();
         let ctx = ui.ctx().clone();
-        self.persist.fill(&mut self.drafts, state, conv);
+        self.persist
+            .fill(&mut self.drafts, state, conv, &mut self.next_image);
         let draft = self.drafts.entry(conv.clone()).or_default();
         if state.drafts_loaded() {
             apply_prefill(&ctx, conv, draft);
+        }
+        // A queued text taken back for editing.
+        if let Some((text, quote)) = state.taken_back(conv) {
+            if draft.text.trim().is_empty() {
+                let attachments = std::mem::take(&mut draft.attachments);
+                *draft = Draft::from_rich(text, quote.cloned());
+                draft.attachments = attachments;
+            } else {
+                // Typed meanwhile: both are kept.
+                let end = draft.text.chars().count();
+                draft.replace(end..end, &format!("\n{}", text.text));
+            }
+            out.push(ComposerOutput::Outbox(OutboxAction::Took));
+            ui.memory_mut(|m| m.request_focus(id));
         }
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
@@ -69,6 +88,7 @@ impl Composer {
             Some((c, held)) if !focused && c == conv => held.start.min(n)..held.end.min(n),
             _ => sel.clone(),
         };
+        self.emoji.load(&ctx);
         let format_was_open = self.format;
 
         // Suggestions for what the caret is typing.
@@ -76,7 +96,8 @@ impl Composer {
             .then(|| suggest::trigger(&draft.text, sel.end, draft.mentions(), group))
             .flatten()
             .filter(|t| t.kind != TriggerKind::Mention || suggest_mentions(ui.ctx()));
-        if raw.is_none() {
+        // A composition hides the trigger for a moment; it does not undo an Escape.
+        if raw.is_none() && !composing {
             self.dismissed = None;
         }
         let mut cmd = command::parse(&draft.text).map(|(k, q)| (k, q.to_owned()));
@@ -100,12 +121,17 @@ impl Composer {
                 }
                 list
             }
+            Some(t) if t.kind == TriggerKind::Emoji => {
+                let vietnamese = crate::i18n::language() == crate::i18n::Lang::Vi;
+                suggest::emoji_candidates(&t.query, &self.emoji.recent, vietnamese)
+            }
             Some(t) => {
                 out.push(ComposerOutput::Request(Request::QuickMessages));
                 suggest::quick_candidates(state, &t.query)
             }
             None => Vec::new(),
         };
+        let trig = trig.filter(|t| t.kind != TriggerKind::Emoji || !candidates.is_empty());
         self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
 
         // Stickers for the typed text (sticker_suggest.rs): Tab, Enter and Escape are its too.
@@ -197,6 +223,9 @@ impl Composer {
                         draft.toggle(sel.clone(), what);
                     }
                 }
+                if take_key(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::X) {
+                    draft.toggle(sel.clone(), Toggle::Strike);
+                }
                 let on_list = draft.list_of(&sel).is_some()
                     || draft
                         .line_styles()
@@ -230,17 +259,28 @@ impl Composer {
                 TriggerKind::Mention => {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
-                TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+                TriggerKind::Quick => {
+                    let text = suggest::fill_placeholders(state, conv, &c.detail);
+                    draft.replace(t.range.clone(), &text)
+                }
+                TriggerKind::Emoji => {
+                    self.emoji.used(&c.name);
+                    draft.replace(t.range.clone(), &c.name)
+                }
             });
         }
 
         let p = crate::theme::palette(ui);
+        let mut queued = Vec::new();
+        self.outbox
+            .show(ui, state, conv, draft.is_empty(), &mut queued);
+        out.extend(queued.into_iter().map(ComposerOutput::Outbox));
         quote_chip(ui, state, draft);
         urgency::chip(ui, state, conv, &mut out);
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
-        if let Some(edit) = attachment_chips(ui, draft) {
+        if let Some(edit) = attachment_chips(ui, conv, draft) {
             out.push(ComposerOutput::Action(edit));
         }
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
@@ -286,11 +326,15 @@ impl Composer {
             voice_started(&mut self.recording_shown, &mut self.notice, started);
         }
         if let Some(text) = quick_pick {
+            let text = suggest::fill_placeholders(state, conv, &text);
             new_caret = Some(draft.replace(target.clone(), &text));
         }
         // The focus goes back after the input is drawn: before, the input takes this frame's
         // click as one elsewhere and gives it up again.
-        let formatted = self.format && format::bar(ui, draft, &target);
+        // Also over any selection, without being opened.
+        // Not over the text an input method is still composing, which may show as selected.
+        let bar = self.format || (!target.is_empty() && !composing);
+        let formatted = bar && format::bar(ui, draft, &target);
         // Opening the bar over a selection keeps the selection too.
         let opened = self.format && !format_was_open && !target.is_empty();
 
@@ -500,6 +544,7 @@ impl Composer {
             let title = match trigger.kind {
                 TriggerKind::Mention => t("composer.mention"),
                 TriggerKind::Quick => t("composer.quick_messages"),
+                TriggerKind::Emoji => t("composer.emoji"),
             };
             let width = input_rect.width().clamp(220.0, 360.0);
             if let Some(k) = suggest::popup(
@@ -519,7 +564,14 @@ impl Composer {
                     TriggerKind::Mention => {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
-                    TriggerKind::Quick => draft.replace(trigger.range.clone(), &c.detail),
+                    TriggerKind::Quick => {
+                        let text = suggest::fill_placeholders(state, conv, &c.detail);
+                        draft.replace(trigger.range.clone(), &text)
+                    }
+                    TriggerKind::Emoji => {
+                        self.emoji.used(&c.name);
+                        draft.replace(trigger.range.clone(), &c.name)
+                    }
                 };
                 let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
                 s.cursor
@@ -618,6 +670,7 @@ impl Composer {
         }
         let now = ui.input(|i| i.time);
         self.persist.track(&ctx, &self.drafts, conv, now, &mut out);
+        self.emoji.store(&ctx);
         out
     }
 }

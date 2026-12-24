@@ -202,13 +202,20 @@ pub struct AppLock {
 }
 
 /// The "Do you want to log out?" question, of the lock screen and the expired-session prompt.
-pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str) -> Option<Choice> {
+/// `unsent`: messages still waiting to be sent, which signing out deletes.
+pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str, unsent: usize) -> Option<Choice> {
     ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
         .cancel_label(t("applock.logout_no"))
         .width(360.0)
         .danger()
         .show(ctx, |ui| {
             ui.label(t("applock.logout_confirm"));
+            if unsent > 0 {
+                ui.label(crate::i18n::tf(
+                    "outbox.logout_unsent",
+                    &[("n", &unsent.to_string())],
+                ));
+            }
         })
         .0
 }
@@ -527,7 +534,8 @@ impl AppLock {
                 finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
-            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm") {
+            let unsent = state.outbox().len();
+            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm", unsent) {
                 Some(Choice::Confirm) => {
                     self.logout_confirm = false;
                     action = Some(LockAction::Logout);

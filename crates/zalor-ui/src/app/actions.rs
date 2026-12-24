@@ -226,6 +226,8 @@ impl UiApp {
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
             BannerAction::DismissInfo => core.state_mut().dismiss_info(),
             BannerAction::DismissUnshown => core.state_mut().dismiss_unshown(),
+            // `banners::show` opens the sheet itself.
+            BannerAction::ViewOutbox => {}
             BannerAction::CancelSync => {
                 if let Some(c) = core.state_mut().cancel_sync() {
                     core.dispatch(c);

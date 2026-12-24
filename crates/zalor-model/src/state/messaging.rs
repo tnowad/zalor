@@ -315,6 +315,10 @@ impl State {
 
     /// Re-sends a failed message of our own with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
+        // A queued message is retried by whoever keeps the queue.
+        if self.outbox_entry(local_id).is_some() {
+            return self.retry_queued(local_id);
+        }
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
         let message = window.by_uid(uid)?;
@@ -531,21 +535,12 @@ impl State {
         }
     }
 
-    pub(super) fn caption_failed(
-        &mut self,
-        conv: &ConvId,
-        text: String,
-        reason: String,
-        at: Timestamp,
-    ) {
+    pub(super) fn caption_failed(&mut self, reason: &str) {
         self.set_error(encode(
             &format!("The caption was not sent: {reason}"),
             "err.forward_caption",
-            &[("e", &reason)],
+            &[("e", reason)],
         ));
-        if let Some(local_id) = self.insert_pending(conv, MessageBody::Text(text), at) {
-            self.send_failed(conv, local_id, reason);
-        }
     }
 
     // ---- internals ---------------------------------------------------------------------------
