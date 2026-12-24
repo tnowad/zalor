@@ -126,7 +126,7 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         painter.layout_job(job)
     };
     let name = if quote.msg.as_ref().is_some_and(|m| state.is_unencrypted(m)) {
-        format!("{name} \u{b7} {}", t("e2ee.plain_mark"))
+        format!("{} \u{b7} {name}", t("e2ee.plain_mark"))
     } else {
         name.to_owned()
     };

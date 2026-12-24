@@ -10,7 +10,7 @@ use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
 use crate::i18n::{t, t_dyn, tf};
-use crate::tokens::space;
+use crate::tokens::{space, text};
 use crate::{icons, theme};
 
 /// Paints the lock at `left` (the end of the name), vertically centred on `center_y`, with its
@@ -153,7 +153,8 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
 /// unencrypted (`docs/re/e2ee.md` §13.4). Nothing for other chats.
 pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
     if state.e2ee(conv).is_some() {
-        ui.add(egui::Label::new(egui::RichText::new(t(key)).weak().small()).wrap());
+        let line = egui::RichText::new(t(key)).weak().size(text::CAPTION);
+        ui.add(egui::Label::new(line).wrap());
     }
 }
 
