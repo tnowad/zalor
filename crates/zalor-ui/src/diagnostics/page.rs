@@ -1,5 +1,6 @@
 //! Settings, Help: diagnostics, the live checks and what is new.
 
+use std::cell::OnceCell;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::{RichText, Ui};
@@ -53,7 +54,7 @@ pub(crate) struct HelpState {
     /// The report made last: whole, and its lines.
     report: Option<(String, Vec<String>)>,
     /// The last crash, read once.
-    crash: Option<Option<String>>,
+    crash: OnceCell<Option<String>>,
     step: usize,
     results: Option<Results>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -185,7 +186,7 @@ fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
             page.start_checks(ui.ctx());
         }
     });
-    if let Some(text) = page.crash.get_or_insert_with(crash::last) {
+    if let Some(text) = page.crash.get_or_init(crash::last) {
         card(ui, t("diag.last_crash"), |ui| {
             note(ui, t("diag.last_crash_hint"));
             note(ui, &text.lines().take(4).collect::<Vec<_>>().join("\n"));

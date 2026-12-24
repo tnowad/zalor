@@ -871,7 +871,7 @@ impl UiApp {
             self.leaving = None;
             self.gated = None;
             // Its report and check notes are removed from the disk with the sign-out.
-            self.settings_page.help = Default::default();
+            self.settings_page.help = crate::diagnostics::page::HelpState::default();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)

@@ -33,23 +33,23 @@ static RECORDED: AtomicUsize = AtomicUsize::new(0);
 pub fn install_hook() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        if !zalo_redact::is_catching() {
-            if let Some(dir) = dir() {
-                let message = info
-                    .payload()
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_owned())
-                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                let location = info.location().map(|l| (l.file(), l.line()));
-                let thread = std::thread::current();
-                let count = RECORDED.fetch_add(1, Ordering::SeqCst);
-                if count < RECORDS {
-                    let trace = std::backtrace::Backtrace::force_capture().to_string();
-                    let name = thread.name().unwrap_or("");
-                    let text = describe(name, location, &message, &trace);
-                    record(&dir, count == 0, &text);
-                }
+        if !zalo_redact::is_catching()
+            && let Some(dir) = dir()
+        {
+            let message = info
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            let location = info.location().map(|l| (l.file(), l.line()));
+            let thread = std::thread::current();
+            let count = RECORDED.fetch_add(1, Ordering::SeqCst);
+            if count < RECORDS {
+                let trace = std::backtrace::Backtrace::force_capture().to_string();
+                let name = thread.name().unwrap_or("");
+                let text = describe(name, location, &message, &trace);
+                record(&dir, count == 0, &text);
             }
         }
         before(info);
