@@ -133,6 +133,8 @@ pub enum LogAction {
     Details(u64),
     /// Report this message.
     Report(u64),
+    /// Copy this message to My Documents.
+    SaveToMyDocs(u64),
     /// Open the reminder dialog filled in from this message.
     Remind(u64),
     /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
@@ -3255,6 +3257,12 @@ fn paint_file_card(
                     Some(u) if state.downloaded_path(u).is_some() => {
                         format!("{detail} · {}", t("parts.on_device"))
                     }
+                    Some(_) if !cloud && !a.folder => {
+                        match parts::expiry_note(m.ts, a.size, crate::time_fmt::now()) {
+                            Some(note) => format!("{detail} · {note}"),
+                            None => detail,
+                        }
+                    }
                     _ => detail,
                 }
             });
@@ -3267,6 +3275,17 @@ fn paint_file_card(
         );
         if cloud {
             paint_in_cloud(painter, detail, text_left + text_width, p.text_secondary);
+        } else if a
+            .url
+            .as_deref()
+            .is_some_and(|u| state.downloaded_path(u).is_none())
+            && response.hovered()
+            && ui.rect_contains_pointer(detail)
+        {
+            let days = zalor_model::retention::keep_days(a.size).to_string();
+            response
+                .clone()
+                .on_hover_text(tf("parts.expiry_tip", &[("days", &days)]));
         }
     }
     let Some(url) = &a.url else {
@@ -3677,6 +3696,14 @@ fn menu_items(
             .clicked()
     {
         actions.push(LogAction::Forward(m.uid));
+        ui.close();
+    }
+    if reactable
+        && zalor_model::forwardable(&m.body)
+        && zalor_model::my_docs::cloud_conv(state).is_some_and(|c| c != *conv)
+        && ui.button(t("msg.save_to_my_docs")).clicked()
+    {
+        actions.push(LogAction::SaveToMyDocs(m.uid));
         ui.close();
     }
     if let Some(url) = &found.link {

@@ -445,7 +445,7 @@ async fn delete_conv<T: Transport + 'static>(
                 cli_msg_id,
                 conver,
             };
-            live.api.call_api_raw(&call, &live.codec).await
+            super::actions::send_action(live, conv, &call).await
         }
         ThreadKind::User => {
             let call = DeleteUserConversation {
@@ -453,10 +453,9 @@ async fn delete_conv<T: Transport + 'static>(
                 cli_msg_id,
                 conver,
             };
-            live.api.call_api_raw(&call, &live.codec).await
+            super::actions::send_action(live, conv, &call).await
         }
     }
-    .map(drop)
     .map_err(|e| e.to_string())
 }
 

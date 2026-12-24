@@ -52,6 +52,8 @@ pub enum ComposerAction {
     SendImages(Vec<PastedImage>),
     /// More menu: "Send folder".
     SendFolder,
+    /// "Send from My Documents".
+    MyDocuments,
 }
 
 impl ComposerAction {
@@ -60,6 +62,7 @@ impl ComposerAction {
         match self {
             Self::PickPhotos => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
+            Self::MyDocuments => t("composer.sending_my_docs"),
             Self::ShareContact => t("composer.sharing_card"),
             Self::Screenshot { .. } | Self::ScreenshotDelayed { .. } => t("composer.screenshots"),
             Self::BankAccount => t("composer.sending_bank"),
@@ -91,6 +94,7 @@ pub fn handle(
         ComposerAction::PickPhotos => AttachRequest::PickPhotos,
         ComposerAction::AttachFile => AttachRequest::AttachFile,
         ComposerAction::SendFolder => AttachRequest::SendFolder,
+        ComposerAction::MyDocuments => AttachRequest::MyDocuments,
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,

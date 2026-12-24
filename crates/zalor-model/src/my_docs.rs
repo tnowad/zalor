@@ -1,5 +1,5 @@
-//! "My Documents" (the zCloud tool's `MY_CLOUD` screen): every photo, video, file and voice
-//! message of the My Cloud conversation in one list, with a size per kind, a sort and a view.
+//! "My Documents" (the zCloud tool's `MY_CLOUD` screen): every photo, video, file, voice
+//! message, link and text of the My Cloud conversation in one list, with a size per kind, a sort and a view.
 //!
 //! The original (`compact-app-pc.*.js`, offsets from the minified bundle) keeps a local zCloud
 //! store and lists it with `CloudService.filterAndSort(sortBy, direction, convId, {offset,
@@ -16,22 +16,86 @@
 
 use crate::domain::{AttachmentKind, Message, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp};
+use crate::search_filter::FileType;
 use crate::state::State;
 
 /// `rCMR` constant `a`: items per page of the list.
 pub const PAGE: usize = 60;
 
-/// The four media types the screen groups by.
+/// Android's per-send limit is not known; this is the message selection's.
+pub const MAX_SEND: usize = crate::recall::MAX_SELECTED;
+
+/// What an item is: the four media types the screen groups by, and the texts and links that
+/// are kept there too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DocKind {
     Photo,
     Video,
     File,
     Voice,
+    Text,
+    Link,
 }
 
 impl DocKind {
-    pub const ALL: [Self; 4] = [Self::Photo, Self::Video, Self::File, Self::Voice];
+    /// The kinds that take space, shown as tiles.
+    pub const MEDIA: [Self; 4] = [Self::Photo, Self::Video, Self::File, Self::Voice];
+}
+
+/// The type filter (Android's "Filter by file type").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypeFilter {
+    #[default]
+    All,
+    PhotoVideo,
+    Audio,
+    Text,
+    Link,
+    Pdf,
+    Document,
+    Spreadsheet,
+    Presentation,
+    Archive,
+}
+
+impl TypeFilter {
+    pub const ALL: [Self; 10] = [
+        Self::All,
+        Self::PhotoVideo,
+        Self::Text,
+        Self::Link,
+        Self::Pdf,
+        Self::Document,
+        Self::Spreadsheet,
+        Self::Presentation,
+        Self::Archive,
+        Self::Audio,
+    ];
+
+    pub fn matches(self, item: &DocItem) -> bool {
+        let file = |t: FileType| item.kind == DocKind::File && t.matches(&item.name);
+        let ext = |list: &[&str]| {
+            item.kind == DocKind::File
+                && item
+                    .name
+                    .rsplit_once('.')
+                    .is_some_and(|(_, e)| list.contains(&e.to_ascii_lowercase().as_str()))
+        };
+        match self {
+            Self::All => true,
+            Self::PhotoVideo => matches!(item.kind, DocKind::Photo | DocKind::Video),
+            Self::Audio => {
+                item.kind == DocKind::Voice || ext(&["mp3", "m4a", "aac", "wav", "ogg", "flac"])
+            }
+            Self::Text => item.kind == DocKind::Text,
+            Self::Link => item.kind == DocKind::Link,
+            Self::Pdf => file(FileType::Pdf),
+            Self::Document => file(FileType::Word) || ext(&["txt", "rtf", "odt", "md"]),
+            Self::Spreadsheet => file(FileType::Excel) || ext(&["csv", "ods"]),
+            Self::Presentation => file(FileType::PowerPoint) || ext(&["pptx", "odp"]),
+            Self::Archive => ext(&["zip", "rar", "7z", "tar", "gz", "xz"]),
+        }
+    }
 }
 
 /// The sort menu, in the order the original lists it (`U` @16428516).
@@ -87,6 +151,7 @@ pub struct Usage {
 impl Usage {
     pub fn of(&self, kind: DocKind) -> u64 {
         match kind {
+            DocKind::Text | DocKind::Link => 0,
             DocKind::Photo => self.photo,
             DocKind::Video => self.video,
             DocKind::File => self.file,
@@ -99,11 +164,15 @@ impl Usage {
     }
 }
 
-/// The kind a message counts as, `None` for text, stickers, cards and the like. GIFs are not
-/// photos in the original (`MSG_PHOTO`, `MSG_PHOTO_2`, `MSG_DOODLE` only).
+/// The kind a message counts as, `None` for stickers, cards, notices and the like. GIFs are
+/// not photos in the original (`MSG_PHOTO`, `MSG_PHOTO_2`, `MSG_DOODLE` only).
 pub fn kind_of(m: &Message) -> Option<DocKind> {
-    let MessageBody::Attachment(a) = &m.body else {
-        return None;
+    let a = match &m.body {
+        MessageBody::Attachment(a) => a,
+        MessageBody::Link(_) => return Some(DocKind::Link),
+        MessageBody::Text(t) => return Some(text_kind(t)),
+        MessageBody::RichText(r) => return Some(text_kind(&r.text)),
+        _ => return None,
     };
     match a.kind {
         AttachmentKind::Image { .. } => Some(DocKind::Photo),
@@ -114,23 +183,61 @@ pub fn kind_of(m: &Message) -> Option<DocKind> {
     }
 }
 
+/// A text with a web address in it counts as a link.
+fn text_kind(text: &str) -> DocKind {
+    if text
+        .split_whitespace()
+        .any(|w| w.starts_with("http://") || w.starts_with("https://"))
+    {
+        DocKind::Link
+    } else {
+        DocKind::Text
+    }
+}
+
 fn item_of(m: &Message) -> Option<DocItem> {
     let kind = kind_of(m)?;
-    let MessageBody::Attachment(a) = &m.body else {
-        return None;
-    };
-    Some(DocItem {
+    let mut item = DocItem {
         uid: m.uid,
         // A message the server does not know yet can be neither deleted nor jumped to.
         server_id: m.server_id.clone()?,
         ts: m.ts,
         kind,
-        name: a.name.clone(),
-        size: a.size,
-        url: a.url.clone(),
-        thumb_url: a.preview_url().map(str::to_owned),
-        duration_ms: a.duration_ms,
-    })
+        name: String::new(),
+        size: 0,
+        url: None,
+        thumb_url: None,
+        duration_ms: 0,
+    };
+    let first_line = |t: &str| t.trim().lines().next().unwrap_or_default().to_owned();
+    match &m.body {
+        MessageBody::Attachment(a) => {
+            item.name.clone_from(&a.name);
+            item.size = a.size;
+            item.url.clone_from(&a.url);
+            item.thumb_url = a.preview_url().map(str::to_owned);
+            item.duration_ms = a.duration_ms;
+        }
+        MessageBody::Link(l) => {
+            item.name = if l.title.trim().is_empty() {
+                l.url.clone()
+            } else {
+                l.title.clone()
+            };
+        }
+        MessageBody::Text(t) => item.name = first_line(t),
+        MessageBody::RichText(r) => item.name = first_line(&r.text),
+        _ => return None,
+    }
+    Some(item)
+}
+
+/// Keeps the items the type filter and the search box let through.
+pub fn narrow(items: &mut Vec<DocItem>, filter: TypeFilter, query: &str) {
+    let query = query.trim();
+    items.retain(|i| {
+        filter.matches(i) && (query.is_empty() || crate::text::matches_search(&i.name, query))
+    });
 }
 
 /// Sorts `items` as the menu says; ties keep the newest first.
@@ -177,6 +284,7 @@ pub fn usage(state: &State) -> Usage {
             DocKind::Video => u.video += i.size,
             DocKind::File => u.file += i.size,
             DocKind::Voice => u.voice += i.size,
+            DocKind::Text | DocKind::Link => {}
         }
     }
     u
@@ -314,5 +422,73 @@ mod tests {
         let u = usage(&s);
         assert_eq!((u.photo, u.file, u.voice, u.total()), (300, 900, 50, 1250));
         assert_eq!(loaded(&s), 4);
+    }
+
+    #[test]
+    fn texts_and_links_are_listed_searched_and_filtered_by_type() {
+        let item = |uid, name: &str, kind| {
+            let mut i = item(uid, 1, 0, kind);
+            name.clone_into(&mut i.name);
+            i
+        };
+        assert_eq!(text_kind("see https://a.test now"), DocKind::Link);
+        assert_eq!(text_kind("ghi chú"), DocKind::Text);
+        let all = vec![
+            item(1, "Ghi chú họp", DocKind::Text),
+            item(2, "report.PDF", DocKind::File),
+            item(3, "photos.zip", DocKind::File),
+            item(4, "", DocKind::Photo),
+        ];
+        let got = |filter, query: &str| {
+            let mut v = all.clone();
+            narrow(&mut v, filter, query);
+            uids(&v)
+        };
+        assert_eq!(got(TypeFilter::All, "ghi chu"), [1]);
+        assert_eq!(got(TypeFilter::Pdf, ""), [2]);
+        assert_eq!(got(TypeFilter::Archive, ""), [3]);
+        assert_eq!(got(TypeFilter::PhotoVideo, ""), [4]);
+    }
+
+    #[test]
+    fn sending_from_my_documents_forwards_the_picks_oldest_first() {
+        let mut s = State::new();
+        s.apply(crate::ClientEvent::LoggedIn(crate::Account {
+            user_id: crate::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let conv = |id: &str, special| {
+            let mut c = crate::Conversation::new(
+                ConvId::new(id),
+                crate::domain::ConversationKind::Direct {
+                    peer: crate::UserId::new(id),
+                },
+                id,
+            );
+            c.special = special;
+            c
+        };
+        s.apply(crate::ClientEvent::ConversationsLoaded(vec![
+            conv("c", crate::SpecialChat::MyCloud),
+            conv("friend", crate::SpecialChat::default()),
+        ]));
+        for (id, ts) in [("1", 10), ("2", 20)] {
+            s.apply(crate::ClientEvent::MessageReceived {
+                conv: ConvId::new("c"),
+                message: attach(id, ts, AttachmentKind::File, 1),
+            });
+        }
+        let picks = [MsgId::new("2"), MsgId::new("1"), MsgId::new("gone")];
+        assert_eq!(
+            s.send_from_my_docs(&ConvId::new("friend"), &picks),
+            Some(crate::Command::ForwardMany {
+                conv: ConvId::new("c"),
+                msgs: vec![MsgId::new("1"), MsgId::new("2")],
+                targets: vec![ConvId::new("friend")],
+                note: None,
+            })
+        );
     }
 }

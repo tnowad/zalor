@@ -15,6 +15,10 @@ use crate::ids::ConvId;
 /// Photos, files, videos and voice messages up to this size are downloaded ahead of time when
 /// auto-download is on (`STR_FILES_CONF_SEC_AUTO_DOWNLOAD_ENABLE`: "under 30MB"; the bundle's
 /// `predownload_max_file_size` is 31457280).
+pub const AUTO_DOWNLOAD_SIZES_MB: [u32; 3] = [10, 30, 100];
+/// Android's rule: chats with one person and groups of at most this many members.
+pub const AUTO_DOWNLOAD_GROUP_MEMBERS: i64 = 20;
+/// The default size limit.
 pub const AUTO_DOWNLOAD_MAX_BYTES: u64 = 30 * 1024 * 1024;
 
 /// File types that are never downloaded ahead of time (`new_zrf.blacklist_file_extensions`).
@@ -42,9 +46,13 @@ pub enum OpenCheck {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilePrefs {
-    /// Download photos, files, videos and voice messages under 30 MB when they arrive
+    /// Download files and voice messages under [`Self::auto_download_max_mb`] when they arrive
     /// (`z_file_enable_auto_download`, on by default).
     pub auto_download: bool,
+    /// Videos too (Android's "Videos" choice); off by default.
+    pub auto_download_videos: bool,
+    /// The largest size downloaded ahead, in MiB (one of [`AUTO_DOWNLOAD_SIZES_MB`]).
+    pub auto_download_max_mb: u32,
     /// "Save file in folder": where "Save" puts files. `None` is the system's downloads folder.
     pub save_dir: Option<String>,
     /// Extensions the user chose to always open (`z_file_white_list`), lower case, no dot.
@@ -55,6 +63,8 @@ impl Default for FilePrefs {
     fn default() -> Self {
         Self {
             auto_download: true,
+            auto_download_videos: false,
+            auto_download_max_mb: 30,
             save_dir: None,
             trusted_extensions: Vec::new(),
         }
@@ -62,17 +72,22 @@ impl Default for FilePrefs {
 }
 
 impl FilePrefs {
+    /// The size limit in bytes.
+    pub fn auto_download_max_bytes(&self) -> u64 {
+        u64::from(self.auto_download_max_mb) * 1024 * 1024
+    }
+
     /// Whether an incoming attachment is downloaded ahead of time. An unknown size (0) only
     /// counts for pictures and voice messages, which are small.
     pub fn should_auto_download(&self, kind: &AttachmentKind, name: &str, size: u64) -> bool {
-        if !self.auto_download || size > AUTO_DOWNLOAD_MAX_BYTES {
+        if !self.auto_download || size > self.auto_download_max_bytes() {
             return false;
         }
         match kind {
             AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } | AttachmentKind::Voice => {
                 true
             }
-            AttachmentKind::Video { .. } => size > 0,
+            AttachmentKind::Video { .. } => self.auto_download_videos && size > 0,
             AttachmentKind::File => {
                 size > 0 && !AUTO_DOWNLOAD_SKIPPED.contains(&extension_of(name).as_str())
             }
@@ -340,6 +355,14 @@ mod tests {
             "v",
             0
         ));
+        let video = AttachmentKind::Video {
+            width: 1,
+            height: 1,
+        };
+        assert!(!p.should_auto_download(&video, "v", 10), "videos are off");
+        p.auto_download_videos = true;
+        p.auto_download_max_mb = 100;
+        assert!(p.should_auto_download(&video, "v", AUTO_DOWNLOAD_MAX_BYTES + 1));
         p.auto_download = false;
         assert!(!p.should_auto_download(&photo(), "a.jpg", 10));
     }

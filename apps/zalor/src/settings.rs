@@ -549,6 +549,8 @@ mod tests {
             },
             files: zalor_model::storage::FilePrefs {
                 auto_download: false,
+                auto_download_videos: true,
+                auto_download_max_mb: 100,
                 save_dir: Some("/srv/zalo files".into()),
                 trusted_extensions: vec!["appimage".into()],
             },

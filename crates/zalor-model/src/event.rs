@@ -254,6 +254,11 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// Files of earlier sessions that are still on this computer (url, path), sent after
+    /// signing in.
+    FilesOnDevice {
+        files: Vec<(String, String)>,
+    },
     /// `done` of `total` bytes (when the server said) of a [`Command::OpenFile`] or
     /// [`Command::SaveFile`] download have arrived.
     FileProgress {

@@ -80,6 +80,7 @@ pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
 mod multi_actions;
 pub mod mute;
+mod my_docs_picker;
 mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;

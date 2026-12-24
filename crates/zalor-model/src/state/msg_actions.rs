@@ -7,7 +7,7 @@ use super::State;
 use crate::domain::{Conversation, MessageBody, Preview};
 use crate::event::Command;
 use crate::group_invite::{InviteReport, Refusal};
-use crate::ids::{ConvId, MsgId, UserId};
+use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::search;
 use crate::window::MessageWindow;
 
@@ -153,6 +153,50 @@ impl State {
             msg,
             targets: seen,
             note: (!note.is_empty()).then(|| note.to_owned()),
+        })
+    }
+
+    /// Loads `conv`'s history without opening it: the first page, or else the next older one.
+    pub fn load_history_of(&mut self, conv: &ConvId) -> Option<Command> {
+        if !self.conversations.contains_key(conv) {
+            return None;
+        }
+        let window = self.windows.entry(conv.clone()).or_default();
+        if window.requested {
+            return self.request_older(conv);
+        }
+        window.requested = true;
+        window.loading_older = true;
+        Some(Command::LoadHistory {
+            conv: conv.clone(),
+            before: None,
+            limit: super::HISTORY_PAGE,
+        })
+    }
+
+    /// "Send from My Documents": forwards the picked messages of the My Cloud chat to `conv`,
+    /// oldest first, at most [`crate::my_docs::MAX_SEND`].
+    pub fn send_from_my_docs(&mut self, conv: &ConvId, picks: &[MsgId]) -> Option<Command> {
+        self.account()?;
+        let cloud = crate::my_docs::cloud_conv(self)?;
+        if !self.conversations.contains_key(conv) {
+            return None;
+        }
+        let mut msgs: Vec<(Timestamp, MsgId)> = self
+            .windows
+            .get(&cloud)?
+            .iter()
+            .filter(|m| forwardable(&m.body))
+            .filter_map(|m| Some((m.ts, m.server_id.clone()?)))
+            .filter(|(_, id)| picks.contains(id))
+            .collect();
+        msgs.sort_by_key(|(ts, _)| *ts);
+        msgs.truncate(crate::my_docs::MAX_SEND);
+        (!msgs.is_empty()).then(|| Command::ForwardMany {
+            conv: cloud,
+            msgs: msgs.into_iter().map(|(_, id)| id).collect(),
+            targets: vec![conv.clone()],
+            note: None,
         })
     }
 

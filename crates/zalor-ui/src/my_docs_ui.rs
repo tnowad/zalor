@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use egui::{Align2, Color32, Rect, RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE};
+use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE, TypeFilter};
 use zalor_model::{ConvId, MsgId, State};
 
 use crate::i18n::{t, tf};
@@ -39,12 +39,16 @@ pub enum DocsAction {
     Jump(ConvId, MsgId),
     /// Delete these messages (row uids) for this account.
     Delete(Vec<u64>),
+    /// Use it as a conversation: open the My Cloud chat.
+    OpenChat(ConvId),
 }
 
 /// The page's own state.
 #[derive(Debug, Default)]
 pub struct MyDocs {
     kind: Option<DocKind>,
+    filter: TypeFilter,
+    query: String,
     sort: DocSort,
     view: DocView,
     page: usize,
@@ -73,6 +77,8 @@ fn kind_key(kind: DocKind) -> &'static str {
         DocKind::Video => "docs.videos",
         DocKind::File => "docs.files",
         DocKind::Voice => "docs.voice",
+        DocKind::Text => "docs.texts",
+        DocKind::Link => "docs.links",
     }
 }
 
@@ -93,6 +99,8 @@ impl MyDocs {
     /// Called when the page is opened: back to the first page, nothing selected.
     pub fn enter(&mut self) {
         self.kind = None;
+        self.filter = TypeFilter::All;
+        self.query.clear();
         self.page = 0;
         self.selected.clear();
         self.confirming = false;
@@ -121,7 +129,8 @@ impl MyDocs {
             .map_or_else(|| t("docs.title").to_owned(), |c| c.name.clone());
         let all = my_docs::items(state, None, DocSort::TimeDesc);
         let usage = my_docs::usage(state);
-        let items = my_docs::items(state, self.kind, self.sort);
+        let mut items = my_docs::items(state, self.kind, self.sort);
+        my_docs::narrow(&mut items, self.filter, &self.query);
         // Rows deleted elsewhere leave the selection.
         self.selected.retain(|u| items.iter().any(|i| i.uid == *u));
         if all.is_empty() && my_docs::has_older(state) {
@@ -149,9 +158,23 @@ impl MyDocs {
                             ))
                             .color(p.text_secondary),
                         );
+                        if let Some(conv) = &conv
+                            && ui.button(t("docs.open_chat")).clicked()
+                        {
+                            out.push(DocsAction::OpenChat(conv.clone()));
+                        }
                         ui.add_space(16.0);
                         self.tiles(ui, usage);
                         ui.add_space(16.0);
+                        if crate::my_docs_picker::search_row(
+                            ui,
+                            "my-docs-type",
+                            &mut self.filter,
+                            &mut self.query,
+                        ) {
+                            self.page = 0;
+                        }
+                        ui.add_space(8.0);
                         self.toolbar(ui, state, &name, &items, &mut out);
                         ui.add_space(8.0);
                         if items.is_empty() {
@@ -189,7 +212,7 @@ impl MyDocs {
         let width = ((ui.available_width() - 3.0 * gap) / 4.0).max(80.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for kind in DocKind::ALL {
+            for kind in DocKind::MEDIA {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
                 let active = self.kind == Some(kind);
@@ -633,7 +656,7 @@ fn file_name(item: &DocItem) -> String {
         DocKind::Photo => t("docs.photo_name").to_owned(),
         DocKind::Voice => t("docs.voice_name").to_owned(),
         DocKind::Video => t("docs.video_name").to_owned(),
-        DocKind::File => name.to_owned(),
+        DocKind::File | DocKind::Text | DocKind::Link => name.to_owned(),
     }
 }
 
@@ -667,8 +690,9 @@ fn paint_thumb(ui: &Ui, state: &State, item: &DocItem, rect: Rect, radius: f32) 
     let glyph = match item.kind {
         DocKind::Photo => crate::icons::IMAGE,
         DocKind::Video => crate::icons::VIDEO,
-        DocKind::File => crate::icons::FILE,
+        DocKind::File | DocKind::Text => crate::icons::FILE,
         DocKind::Voice => crate::icons::MICROPHONE,
+        DocKind::Link => crate::icons::LINK,
     };
     ui.painter().text(
         rect.center(),

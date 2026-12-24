@@ -976,7 +976,7 @@ mod tests {
             self.time += 0.05;
             let input = egui::RawInput {
                 events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 900.0))),
                 time: Some(self.time),
                 ..Default::default()
             };
@@ -1198,7 +1198,7 @@ mod tests {
         h.prefs.files.trust("appimage");
         with_lang(Lang::En, || {
             assert!(h.prefs.files.auto_download);
-            h.click("Download files and voice messages under 30 MB when they arrive");
+            h.click("Download files and voice messages when they arrive");
             assert!(!h.prefs.files.auto_download);
             h.click(".appimage  ×");
             assert!(h.prefs.files.trusted_extensions.is_empty());

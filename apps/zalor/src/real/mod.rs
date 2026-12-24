@@ -576,7 +576,7 @@ impl<T: Transport + 'static> Live<T> {
         }
         let message = self.to_incoming(&g);
         if !is_self(g.uid_from.as_str(), &self.uid) {
-            autodl::consider(self, &message.body);
+            autodl::consider(self, thread, thread_id, &message.body);
         }
         self.emit(ClientEvent::MessageReceived {
             conv: conv.clone(),
@@ -1990,6 +1990,7 @@ impl<P: Platform> Runner<P> {
             Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {
+                    tokio::spawn(files::announce_known(live.clone()));
                     tokio::spawn(load_conversations(live));
                 }
             }

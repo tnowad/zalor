@@ -15,12 +15,13 @@ use egui::{
     Vec2, vec2,
 };
 use zalor_model::{
-    Attachment, AttachmentKind, Message, MessageBody, ReplyQuote, State, format_duration,
+    Attachment, AttachmentKind, Message, MessageBody, ReplyQuote, State, Timestamp, format_duration,
 };
 
 use crate::image_viewer::{self, Origin, ViewerItem};
 use crate::message_log::{LogAction, human_size};
 use crate::theme::{self, Palette};
+use crate::time_fmt;
 use crate::{avatar, icons, media};
 
 /// Height of a reply quote block inside a bubble (8 px padding around a 13 px title and line,
@@ -390,6 +391,25 @@ pub(crate) fn file_detail(a: &Attachment) -> String {
         _ if a.size > 0 => human_size(a.size),
         _ => t("parts.file").to_owned(),
     }
+}
+
+/// "Expires today / in 2 days / on 07/01/2027" for a file sent at `sent`, `None` once that
+/// day has passed (`zalor_model::retention`).
+pub(crate) fn expiry_note(sent: Timestamp, size: u64, now: Timestamp) -> Option<String> {
+    let at = zalor_model::retention::expires_at(sent, size);
+    if now >= at {
+        return None;
+    }
+    let (day, today) = (time_fmt::local_date(at)?, time_fmt::local_date(now)?);
+    Some(match (day - today).num_days() {
+        ..=0 => t("parts.expires_today").to_owned(),
+        1 => t("parts.expires_in_day").to_owned(),
+        n @ 2..=3 => tf("parts.expires_in_days", &[("n", &n.to_string())]),
+        _ => tf(
+            "parts.expires_on",
+            &[("date", &day.format("%d/%m/%Y").to_string())],
+        ),
+    })
 }
 
 // ---- cards -------------------------------------------------------------------------------------
@@ -771,6 +791,17 @@ mod tests {
         assert_eq!(album_size(6, 304.0), vec2(304.0, 202.0));
         // Never wider than the album maximum.
         assert!(album_size(3, 2000.0).x <= ALBUM_MAX_WIDTH);
+    }
+
+    #[test]
+    fn expiry_counts_calendar_days_and_stops_once_past() {
+        let sent = Timestamp(1_800_000_000_000);
+        let after = |days: i64| Timestamp(sent.millis() + days * 86_400_000);
+        let note = |now| expiry_note(sent, 10, now);
+        assert_eq!(note(after(12)), Some("Expires in 2 days".to_owned()));
+        assert_eq!(note(after(13)), Some("Expires in 1 day".to_owned()));
+        assert!(note(sent).is_some_and(|s| s.starts_with("Expires on ")));
+        assert_eq!(note(after(14)), None);
     }
 
     #[test]

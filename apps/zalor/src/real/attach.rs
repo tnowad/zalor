@@ -317,6 +317,10 @@ async fn send_one_photo<T: Transport + 'static>(
         CHUNK_SIZE,
         album.is_some(),
     );
+    // Never send what cannot be encrypted into an encrypted group.
+    if dest.group && super::e2ee::attach::encrypted(live, dest) {
+        return Err(super::e2ee::attach::NO_GROUP_MEDIA.into());
+    }
     // An E2EE chat: the photo is encrypted before upload (docs/re/e2ee.md §5.4).
     let e2ee_peer = super::e2ee::attach::peer(live, dest);
     let (data, key) = if e2ee_peer.is_some() {
@@ -426,7 +430,7 @@ async fn send_files<T: Transport + 'static>(
 async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
-        if super::e2ee::attach::peer(&live, &dest).is_some() {
+        if super::e2ee::attach::encrypted(&live, &dest) {
             return Err(
                 "voice messages in end-to-end encrypted chats are not supported yet".into(),
             );
@@ -507,6 +511,10 @@ async fn send_one_file<T: Transport + 'static>(
             .await
             .map_err(|e| e.to_string())?
     };
+    // Never send what cannot be encrypted into an encrypted group.
+    if dest.group && super::e2ee::attach::encrypted(live, &dest) {
+        return Err(super::e2ee::attach::NO_GROUP_MEDIA.into());
+    }
     // An E2EE chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
     let e2ee_peer = super::e2ee::attach::peer(live, &dest);
     let plain_size = data.len() as u64;
@@ -589,7 +597,7 @@ async fn send_contact<T: Transport + 'static>(
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         // No E2EE form of this yet; never send it in the clear into an encrypted chat.
-        if super::e2ee::attach::peer(&live, &dest).is_some() {
+        if super::e2ee::attach::encrypted(&live, &dest) {
             return Err("contact cards cannot be sent in an end-to-end encrypted chat yet".into());
         }
         let qr = GetQr {
@@ -632,7 +640,7 @@ async fn send_bank<T: Transport + 'static>(
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         // No E2EE form of this yet; never send it in the clear into an encrypted chat.
-        if super::e2ee::attach::peer(&live, &dest).is_some() {
+        if super::e2ee::attach::encrypted(&live, &dest) {
             return Err("bank cards cannot be sent in an end-to-end encrypted chat yet".into());
         }
         let send = SendBankCard {

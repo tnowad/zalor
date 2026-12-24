@@ -14,7 +14,8 @@ use egui::{RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
-    CleanupView, ConvFilter, FilePrefs, OpenCheck, StorageReport, format_bytes,
+    AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, OpenCheck, StorageReport,
+    format_bytes,
 };
 
 use crate::app_prefs::AppPrefs;
@@ -140,6 +141,16 @@ fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
     });
     card(ui, t("storage.auto_title"), |ui| {
         ui.checkbox(&mut files.auto_download, t("storage.auto_download"));
+        ui.add_enabled_ui(files.auto_download, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut files.auto_download_videos, t("storage.auto_videos"));
+                ui.add_space(16.0);
+                ui.label(t("storage.auto_max"));
+                for mb in AUTO_DOWNLOAD_SIZES_MB {
+                    ui.radio_value(&mut files.auto_download_max_mb, mb, format!("{mb} MB"));
+                }
+            });
+        });
         muted(ui, t("storage.auto_hint"));
     });
     card(ui, t("storage.allowed_ext"), |ui| {

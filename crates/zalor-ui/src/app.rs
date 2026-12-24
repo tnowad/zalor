@@ -1852,6 +1852,10 @@ impl UiApp {
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {
                             core.state_mut().request_voice_text(&url)
                         }
+                        ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
+                            zalor_model::my_docs::cloud_conv(core.state())
+                                .and_then(|cloud| core.state_mut().forward(conv, uid, &[cloud], ""))
+                        }
                         ConversationAction::Log(LogAction::Translate(uid)) => {
                             self.translate_ui.open(core, conv, uid, &self.app_prefs);
                             None
@@ -2084,6 +2088,11 @@ impl UiApp {
         };
         for action in actions {
             match action {
+                DocsAction::OpenChat(conv) => {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                }
                 DocsAction::Download(files) => {
                     for (url, name) in files {
                         if let Some(command) = core.state_mut().save_file(&url, &name) {

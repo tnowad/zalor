@@ -129,7 +129,11 @@ async fn send<T: Transport + 'static>(
     let Some((kind, id)) = map::parse_conv(&conv).map(|(k, i)| (k, i.to_owned())) else {
         return;
     };
-    if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
+    let dest = zalo_client::api::upload::Dest {
+        group: kind == ThreadKind::Group,
+        id: id.clone(),
+    };
+    if super::e2ee::attach::encrypted(&live, &dest) {
         return live.emit(ClientEvent::SendFailed {
             conv,
             local_id,
