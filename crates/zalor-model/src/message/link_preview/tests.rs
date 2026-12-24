@@ -15,6 +15,10 @@ fn state() -> State {
         phone: None,
         avatar_url: None,
     }));
+    s.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
         conv(),
         ConversationKind::Direct {

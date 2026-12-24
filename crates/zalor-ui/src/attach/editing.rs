@@ -133,8 +133,12 @@ impl AttachUi {
         let (edit, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| {
             pick::is_photo(p) && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
         });
+        // A video that can be sent as one opens in the video editor.
+        let (looked, rest): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|p| super::needs_a_look(p));
+        self.send_videos_at(core, conv, looked, super::videos::Picked::Edit);
         if !rest.is_empty() {
-            Self::send_paths(core, conv, rest, self.prefs.hd_photos);
+            self.send_paths(core, conv, rest);
         }
         let mut editing = Editing {
             conv: conv.clone(),

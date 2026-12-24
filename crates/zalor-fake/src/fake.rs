@@ -260,6 +260,24 @@ impl Backend for FakeBackend {
                         shared.emit(event);
                     });
                 }
+                // The fake account keeps no history on disk.
+                Command::LoadHistoryUntil { conv, target, .. } => {
+                    shared.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+                Command::SearchHistory {
+                    conv,
+                    query,
+                    filter,
+                } => shared.emit(ClientEvent::HistorySearched {
+                    conv,
+                    query,
+                    filter,
+                    hits: Vec::new(),
+                }),
                 Command::SendText {
                     conv,
                     local_id,
@@ -308,6 +326,9 @@ impl Backend for FakeBackend {
                         url,
                         reason: "no files in the demo backend".into(),
                     });
+                }
+                Command::KeepFile { url, .. } => {
+                    shared.emit(ClientEvent::FileKept { url, path: None });
                 }
                 Command::CancelDownload { url } => {
                     // Nothing downloads in the demo; the answer keeps the model's marks right.
@@ -612,6 +633,11 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         phone: None,
         avatar_url: None,
     }));
+    // No demo chat is encrypted until one says so.
+    shared.emit(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     // The demo account has important and urgent marks turned on.
     shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
         enabled: true,

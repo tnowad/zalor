@@ -190,6 +190,15 @@ fn answer_if_ready() {
     waker.wake();
 }
 
+/// Hands the backend the stored "Files" preferences. Call before the cache writer starts, which
+/// applies the history limits among them.
+pub(crate) fn apply_file_prefs(app: &AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        let stored: StoredPrefs = stored::load(&dir.join(FILE_NAME));
+        zalor_backend::real::file_prefs::set(&stored.files);
+    }
+}
+
 /// Loads the stored settings and wires the model. Call before the model thread starts.
 pub(crate) fn start(
     app: &AndroidApp,
@@ -289,6 +298,7 @@ impl DesktopHooks for Hooks {
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
+        zalor_backend::real::file_prefs::set(&prefs.files);
         let language_changed = hub(|h| {
             let changed = h.prefs.language != prefs.language;
             h.prefs = prefs.clone();
@@ -549,6 +559,11 @@ fn publish_labels() {
         t("notify.decline"),
         t("notify.accept"),
         t("notify.in_call"),
+        // These four stay last: `Notify.configure` counts them from the end.
+        t("permission.continue"),
+        t("permission.notifications"),
+        t("permission.microphone"),
+        t("permission.camera"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;

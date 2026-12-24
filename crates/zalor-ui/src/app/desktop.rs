@@ -453,7 +453,7 @@ impl UiApp {
                 let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
                 for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
+                    self.attach.send_paths(core, conv, files.clone());
                     self.attach.sent.add(conv, &files);
                     if let Some(text) = &text {
                         let command = core.state_mut().send_text(conv, text, time_fmt::now());

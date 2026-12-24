@@ -407,6 +407,11 @@ impl Toolbar<'_> {
                 t("editor.doodle"),
                 ComposerAction::Doodle,
             ),
+            (
+                crate::icons::FILE,
+                t("scan.title"),
+                ComposerAction::ScanDocument,
+            ),
         ] {
             if ui.button(format!("{icon}  {label}")).clicked() {
                 self.actions.push(action);

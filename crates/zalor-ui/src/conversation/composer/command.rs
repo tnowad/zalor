@@ -142,6 +142,7 @@ impl CommandStrip {
                                 .small()
                                 .color(p.text_secondary),
                         );
+                        crate::e2ee::search_line(ui);
                         let scrolled = egui::ScrollArea::horizontal().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.set_min_height(CELL.y);

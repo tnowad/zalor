@@ -102,13 +102,11 @@ runtime. ALSA reaches PipeWire or PulseAudio through the host's ALSA plugins (`p
 
 `packaging/linux/install-files.sh [--no-cli] BIN_DIR PREFIX` installs the binaries, the desktop
 file, the metainfo and the hicolor icons under `PREFIX`. The AppImage, Flatpak, PKGBUILD and the
-release tarball all use it. It also installs the man pages (`packaging/linux/man`) and the bash,
-zsh and fish completions (`packaging/linux/completions`); the .deb and .rpm list the same files in
-`apps/zalor/Cargo.toml`.
+release tarball all use it. It also installs the man pages and shell completions: the desktop
+app's from `packaging/linux`, the CLI's from `BIN_DIR/share`, where `apps/zalor-cli/build.rs`
+writes them. The .deb and .rpm list the same files in `apps/zalor/Cargo.toml`.
 
-`packaging/check-packages.sh [--cli target/release/zalor] PACKAGE...` checks that built packages
-hold what they should, and with `--cli` that the completions and man page name every CLI command.
-A test of `zalor-cli` checks the same on every change, so the release does not pass `--cli`.
+`packaging/check-packages.sh PACKAGE...` checks that built packages hold what they should.
 
 Removing a package leaves the user's settings and data (`~/.config/zalor`, `~/.local/share/zalor`).
 A "Start zalor when I log in" entry stays too, and is skipped once the program is gone

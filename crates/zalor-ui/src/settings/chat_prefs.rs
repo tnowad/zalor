@@ -21,6 +21,8 @@ pub struct ChatPrefs {
     pub open_at_last_seen: bool,
     /// Look for QR codes in the photo shown in the viewer, and offer what they say.
     pub detect_qr: bool,
+    /// Videos on screen play by themselves, without sound (`crate::media::autoplay`).
+    pub autoplay_videos: bool,
     /// A deleted conversation can be taken back for a few seconds (`crate::undo_delete`).
     pub undo_delete: bool,
     /// The size of message text: an index into `TEXT_SIZES`.
@@ -52,6 +54,7 @@ impl Default for ChatPrefs {
             auto_voice_text: false,
             open_at_last_seen: false,
             detect_qr: true,
+            autoplay_videos: false,
             undo_delete: false,
             text_size: 1,
         }

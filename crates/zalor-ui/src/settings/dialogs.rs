@@ -44,6 +44,8 @@ pub enum Page {
     Storage,
     /// Sync from the phone, Zalo PC backup import, zalor's own export and restore.
     Sync,
+    /// Diagnostics, the live checks and what is new.
+    Help,
     About,
 }
 
@@ -55,6 +57,12 @@ pub enum DialogAction {
     CancelSync,
     DismissSync,
     Backup(BackupRequest),
+    /// Close the settings and open "Export chat".
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
+    Export,
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).
@@ -393,7 +401,7 @@ const NAV_TOP: f32 = 56.0;
 const TITLE_ROW: f32 = 52.0;
 
 /// The pages in the order of the nav.
-fn pages() -> [(Page, &'static str, &'static str); 8] {
+fn pages() -> [(Page, &'static str, &'static str); 9] {
     [
         (Page::General, icons::GEAR_SIX, t("settings.page_general")),
         (
@@ -410,6 +418,7 @@ fn pages() -> [(Page, &'static str, &'static str); 8] {
         (Page::Calls, icons::PHONE, t("settings.page_calls")),
         (Page::Storage, icons::FOLDER, t("settings.page_storage")),
         (Page::Sync, icons::ARROW_CLOCKWISE, t("settings.page_sync")),
+        (Page::Help, icons::INFO, t("settings.page_help")),
         (Page::About, icons::INFO, t("settings.page_about")),
     ]
 }
@@ -480,51 +489,85 @@ fn settings(
             Pos2::new(content.max.x - space::L, content.max.y),
         )
     };
+    if !stacked {
+        // The search, in the strip above the page, short of the ×.
+        let strip = Rect::from_min_max(
+            Pos2::new(content.min.x + space::L, content.min.y + space::L),
+            Pos2::new(content.max.x - TITLE_ROW, content.min.y + 56.0),
+        );
+        let mut field = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+        crate::settings_search::field(&mut field, &mut extra.page.query);
+    }
     let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body_area));
     body.spacing_mut().item_spacing.y = space::M;
     let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-settings-body")
         .auto_shrink([false, false])
-        .show(&mut body, |body| match page {
-            Page::General => {
-                crate::settings_ui::general(body, extra.prefs, state, actions);
-                crate::desktop_ui::shortcuts(body, extra.prefs, extra.desktop);
+        .show(&mut body, |body| {
+            if stacked {
+                crate::settings_search::field(body, &mut extra.page.query);
             }
-            Page::Notifications => {
-                crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
-                // Sounds are the desktop app's own.
-                if extra.desktop.update.is_some() {
-                    crate::desktop_ui::sounds(body, extra.prefs);
-                }
+            if let Some(found) = crate::settings_search::results(body, &mut extra.page.query) {
+                *page = found;
+                return;
             }
-            Page::Privacy => {
-                crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
-                crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
+            if !extra.page.query.trim().is_empty() {
+                return;
             }
-            Page::Shortcuts => {
-                crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
-            }
-            Page::Calls => {
-                crate::call_devices_ui::calls_page(body, &mut extra.page.calls, extra.video);
-            }
-            Page::Storage => {
-                crate::storage_ui::storage_page(
-                    body,
-                    extra.prefs,
-                    extra.storage,
-                    state,
-                    &mut extra.page.storage,
-                    actions,
-                );
-                crate::ownerless::card(body, &mut extra.page.ownerless);
-            }
-            Page::Sync => {
-                sync(body, state, extra.prefs, actions);
-                crate::settings_ui::backup(body, extra.backup, extra.page, actions);
-            }
-            Page::About => about_page(body, extra, actions),
+            page_body(body, state, *page, extra, actions);
+            crate::settings_search::arrived(body.ctx());
         });
     finger_scroll(&body, &scrolled);
+}
+
+/// The cards of `page`.
+fn page_body(
+    body: &mut Ui,
+    state: &State,
+    page: Page,
+    extra: &mut DialogContext<'_>,
+    actions: &mut Vec<DialogAction>,
+) {
+    match page {
+        Page::General => {
+            crate::settings_ui::general(body, extra.prefs, state, actions);
+            crate::desktop_ui::shortcuts(body, extra.prefs, extra.desktop);
+        }
+        Page::Notifications => {
+            crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
+            // Sounds are the desktop app's own.
+            if extra.desktop.update.is_some() {
+                crate::desktop_ui::sounds(body, extra.prefs);
+            }
+        }
+        Page::Privacy => {
+            crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
+            crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
+        }
+        Page::Shortcuts => {
+            crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
+        }
+        Page::Calls => {
+            crate::call_devices_ui::calls_page(body, &mut extra.page.calls, extra.video);
+        }
+        Page::Storage => {
+            crate::storage_ui::storage_page(
+                body,
+                extra.prefs,
+                extra.storage,
+                state,
+                &mut extra.page.storage,
+                actions,
+            );
+            crate::ownerless::card(body, &mut extra.page.ownerless);
+        }
+        Page::Sync => {
+            sync(body, state, extra.prefs, actions);
+            crate::settings_ui::backup(body, extra.backup, extra.page, actions);
+        }
+        Page::Help => crate::diagnostics::page::show(body, state, &mut extra.page.help),
+        Page::About => about_page(body, extra, actions),
+    }
 }
 
 fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<DialogAction>) {

@@ -49,6 +49,8 @@ with what Zalo PC does, in [re/storage-management.md](re/storage-management.md).
 |---|---|---|
 | Save file in folder | `files.save_dir` | Empty is the system downloads folder. Applies to the next save. |
 | Auto-download | `files.auto_download` (default on) | Files and voice messages of at most 30 MB that arrive live are fetched ahead; `.zip` never. |
+| Message history: keep at most | `files.history_max_mb` (default 0, everything) | [history.md](history.md) |
+| Message history: keep messages for | `files.history_max_days` (default 0, everything) | |
 | Allowed extensions | `files.trusted_extensions` | Extensions that open without the "open this file?" question, added by its "Always open" box. |
 
 The page also measures zalor's data (media messages, saved files, cache, system data, other
@@ -458,3 +460,22 @@ forgotten. Without one the file is readable by anyone who has it, so keep it som
   notification click sends). A friend with no conversation yet opens an empty one.
 - With zalor not running there is no owner of the name, so the shells show nothing from it.
 - Switching the setting off makes every call answer empty at once; no restart.
+
+## Help and diagnostics
+
+Settings, Help holds the diagnostics page and "What's new". The diagnostics files are in
+`diagnostics/` in zalor's data folder, readable by the user only, and are removed at sign-out,
+also by `zalor logout` (the list is `zalo_redact::report::ACCOUNT_FILES`):
+
+| File | What |
+| --- | --- |
+| `log.txt`, `log.old.txt` | The log, at most 256 KiB each. A message built from values is kept only as fixed error words, short codes and salted id codes (`zalo_redact::report`). |
+| `detail-until` | When the detailed level turns itself off. |
+| `crash.txt` | This run's panics: place and stack names, never the message. A panic caught by `zalo_redact::catching` writes nothing, and a run that ends normally removes the file. |
+| `last-crash.txt`, `crash-offer` | What the run before left, or Android's exit reason; the marker is there until the crash is offered. |
+| `last-sync`, `zalor-report.txt` | The end of the last sync from the phone; the copy of a report handed to Android's export. |
+| `exit-seen` | The newest Android exit record looked at. Stays at sign-out. |
+| `live-checks.json` | The results and notes of the live checks. |
+| `welcome-seen`, `seen-version` | So the welcome and "What's new" show once. These stay at sign-out. |
+
+A report is made only when asked and leaves the device only if the user shares it.

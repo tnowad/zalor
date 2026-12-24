@@ -49,7 +49,9 @@ impl State {
                     self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
-            ClientEvent::Restored(snapshot) => self.restore(*snapshot),
+            ClientEvent::Restored(snapshot) => {
+                self.without_history(|state| state.restore(*snapshot));
+            }
             ClientEvent::LoggedIn(account) => {
                 self.password_form = None;
                 if self
@@ -127,6 +129,25 @@ impl State {
                 messages,
                 has_older,
             } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::LocalHistoryLoaded {
+                conv,
+                messages,
+                has_older,
+            } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
+            ClientEvent::HistoryEmptyBefore { conv, before } => {
+                self.history_empty_before(&conv, &before);
+            }
+            ClientEvent::HistorySearched {
+                conv,
+                query,
+                filter,
+                hits,
+            } => self.history_searched(&conv, &query, &filter, hits),
+            ClientEvent::HistoryLocated {
+                conv,
+                target,
+                found,
+            } => self.history_was_located(conv, target, found),
             ClientEvent::CloudPageLoaded {
                 conv,
                 before,
@@ -188,6 +209,7 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::FileKept { url, path } => self.file_kept(url, path),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
@@ -262,6 +284,7 @@ impl State {
                     self.e2ee.remove(&conv);
                 }
             },
+            ClientEvent::E2eeListed { peers, groups } => self.e2ee_listed = (peers, groups),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::List(event) => self.apply_list(event),
             ClientEvent::GroupCreated { conversation, open } => {
@@ -316,6 +339,8 @@ impl State {
         self.expired_in.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
+        self.clear_history_log();
+        self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
@@ -359,6 +384,8 @@ impl State {
         self.todo.clear();
         self.vanish.clear();
         self.sharing_blocked.clear();
+        self.sharing_read = None;
+        self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
@@ -409,6 +436,7 @@ impl State {
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::E2eeListed { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
                 | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)

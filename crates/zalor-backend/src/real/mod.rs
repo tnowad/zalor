@@ -41,12 +41,14 @@ mod chat;
 mod composer;
 mod contacts;
 mod e2ee;
+mod export_data;
 mod files;
 mod groups;
 mod live;
 mod map;
 mod phrases;
 mod platform;
+pub(crate) mod scrub;
 mod session;
 mod stores;
 #[cfg(test)]
@@ -60,16 +62,19 @@ use chat::history::{
     load_conversations, load_group_history, load_synced_history, look_up_users, mark_group_read,
     receipts_loop, resolve_users, send_group_text, send_user_text, text_now_for,
 };
+use chat::local_history;
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
+pub use export_data::{from_group_msg, local_data, local_file, synced_messages};
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
+pub use scrub::restored as scrub_restored;
 use session::phone_sync::phone_sync;
 use session::qr::{qr_flow, signed_in};
 use session::{connection, maintenance, password_login};
@@ -241,6 +246,8 @@ struct Live<T> {
     phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
     vanish: vanish::Ttls,
+    /// Numbers the searches of the stored history: only the latest one is run.
+    history_searches: std::sync::atomic::AtomicU64,
 }
 
 impl<T: Transport + 'static> Live<T> {}

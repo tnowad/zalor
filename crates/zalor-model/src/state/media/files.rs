@@ -66,6 +66,40 @@ impl State {
         })
     }
 
+    /// Downloads the file at `url` for keeping ([`Command::KeepFile`]). `None` when signed
+    /// out, the URL is empty or it is on this device already.
+    pub fn keep_file(&mut self, url: &str, name: &str) -> Option<Command> {
+        if url.is_empty() || self.account().is_none() || self.downloaded.contains_key(url) {
+            return None;
+        }
+        self.keep_failed.remove(url);
+        Some(Command::KeepFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Whether [`Self::keep_file`] of `url` has ended, and with the file.
+    pub fn kept(&self, url: &str) -> Option<bool> {
+        if self.downloaded.contains_key(url) {
+            Some(true)
+        } else {
+            self.keep_failed.contains(url).then_some(false)
+        }
+    }
+
+    pub(in crate::state) fn file_kept(&mut self, url: String, path: Option<String>) {
+        self.transfers.remove(&url);
+        match path {
+            Some(path) => {
+                self.downloaded.insert(url, path);
+            }
+            None => {
+                self.keep_failed.insert(url);
+            }
+        }
+    }
+
     /// Where the video at `url` is for the in-app player, if it was asked for.
     pub fn video(&self, url: &str) -> Option<&VideoLoad> {
         self.videos.get(url)
@@ -235,5 +269,34 @@ mod tests {
         });
         assert!(s.is_expired("a") && s.is_expired("f"));
         assert!(!s.is_expired("b") && !s.is_expired("c"));
+    }
+
+    #[test]
+    fn a_file_kept_for_an_export_ends_either_way() {
+        let mut s = State::default();
+        assert!(s.keep_file("u", "a.pdf").is_none(), "signed out");
+        s.apply(ClientEvent::LoggedIn(crate::Account {
+            user_id: crate::UserId::new("1"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(matches!(
+            s.keep_file("u", "a.pdf"),
+            Some(Command::KeepFile { .. })
+        ));
+        assert_eq!(s.kept("u"), None);
+        let kept = |path: Option<&str>| ClientEvent::FileKept {
+            url: "u".into(),
+            path: path.map(Into::into),
+        };
+        s.apply(kept(None));
+        assert_eq!(s.kept("u"), Some(false));
+        // Asked again after a failure.
+        assert!(s.keep_file("u", "a.pdf").is_some());
+        assert_eq!(s.kept("u"), None);
+        s.apply(kept(Some("/tmp/a.pdf")));
+        assert_eq!(s.kept("u"), Some(true));
+        assert!(s.keep_file("u", "a.pdf").is_none());
     }
 }

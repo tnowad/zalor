@@ -7,7 +7,7 @@ use crate::tokens::pad;
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
     pub(super) fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        self.resolve_jump(ui.ctx(), core.state());
+        self.resolve_jump(ui.ctx(), core);
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
@@ -111,7 +111,11 @@ impl UiApp {
             desktop: &self.desktop_info,
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
-            if let DialogAction::Backup(request) = action {
+            if matches!(action, DialogAction::Export) {
+                self.dialog = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.export.open(None);
+            } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
                     desktop.hooks.backup_request(request);
                     self.backup_status.busy = true;
@@ -133,11 +137,15 @@ impl UiApp {
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
                     }
+                    // Recorded beside whatever else is running.
+                    let limits = matches!(job, crate::StorageJob::HistoryLimits(_));
                     desktop
                         .hooks
                         .storage_request(crate::StorageRequest { account, job });
-                    self.storage_status.busy = true;
-                    self.storage_status.outcome = None;
+                    if !limits {
+                        self.storage_status.busy = true;
+                        self.storage_status.outcome = None;
+                    }
                 }
             } else {
                 Self::dialog_action(core, &action);
@@ -169,6 +177,9 @@ impl UiApp {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }
+        if let Some((conv, uids)) = self.admin.take_forward() {
+            self.conversation.open_forward_many(conv, uids);
+        }
         let mutes = self.admin.take_mutes();
         self.apply_mutes(mutes);
         self.invite.show(&ctx, core);
@@ -185,6 +196,8 @@ impl UiApp {
             None => {}
         }
         self.catalog_ui.show(&ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export.show(&ctx, core, &self.app_prefs.files);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -489,6 +502,11 @@ impl UiApp {
         }
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(conv) = self.info.take_export() {
+            self.info_drawer = false;
+            self.export.open(Some(conv));
+        }
         if self.info.take_add_members()
             && let Some(conv) = core.state().active().cloned()
         {
@@ -576,6 +594,21 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older_at(conv, time_fmt::now())
+                        }
+                        ConversationAction::Log(LogAction::LoadGap(uid)) => {
+                            let state = core.state_mut();
+                            state
+                                .history_gaps(conv)
+                                .into_iter()
+                                .find(|gap| gap.0 == uid)
+                                .and_then(|gap| state.request_gap(conv, &gap.1))
+                        }
+                        ConversationAction::SearchHistory { query, filter } => Some(
+                            core.state_mut()
+                                .request_history_search(conv, &query, &filter),
+                        ),
+                        ConversationAction::LoadHistoryAt(target) => {
+                            core.state_mut().request_history_at(conv, target)
                         }
                         ConversationAction::Log(LogAction::Retry(local_id)) => {
                             core.state_mut().retry_send(conv, local_id)

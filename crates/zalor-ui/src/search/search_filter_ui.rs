@@ -34,6 +34,10 @@ pub struct FilterRow {
     to_text: String,
     /// The last "Apply" had a date that did not parse.
     bad_date: bool,
+    /// Offers "Go to date" after the chips (the search inside a chat).
+    pub date_jump: bool,
+    /// It was pressed.
+    pub date_jump_asked: bool,
 }
 
 /// Which chips a search has.
@@ -72,6 +76,10 @@ impl FilterRow {
                 Chips::None => {}
             }
             self.date_chip(ui, filter);
+            if self.date_jump {
+                let label = format!("{}  {}", crate::icons::CALENDAR_BLANK, t("chat.date_go"));
+                self.date_jump_asked |= Button::secondary(&label).show(ui).clicked();
+            }
         });
         *filter != before
     }
@@ -293,7 +301,7 @@ fn preset_range(today: NaiveDate, first: u64, last: u64) -> (Option<Timestamp>, 
     )
 }
 
-fn day_start(d: NaiveDate) -> Option<Timestamp> {
+pub(crate) fn day_start(d: NaiveDate) -> Option<Timestamp> {
     at(d, NaiveTime::MIN)
 }
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::convert::{RECALLED_MSG_TYPE, apply_recalls};
+use super::convert::{RECALLED_MSG_TYPE, apply_recalls, mark_recalled};
 use super::run::{SyncResult, SyncedConversation, SyncedMessage};
 use crate::error::{Error, Result};
 use crate::session::{data_dir, write_private};
@@ -240,11 +240,55 @@ impl HistoryStore {
         Ok(removed)
     }
 
+    /// Forgets what the message with `key` held, after it was recalled (`recalled`: its line
+    /// stays, as a recalled one) or deleted for this account (the line goes). Returns whether
+    /// anything changed.
+    pub fn retract(&self, group: bool, thread_id: &str, key: &str, recalled: bool) -> Result<bool> {
+        let Some(mut stored) = self.load(group, thread_id)? else {
+            return Ok(false);
+        };
+        let Some(at) = stored.messages.iter().position(|m| m.key() == key) else {
+            return Ok(false);
+        };
+        if !recalled {
+            stored.messages.remove(at);
+        } else if stored.messages[at].msg_type == RECALLED_MSG_TYPE {
+            return Ok(false);
+        } else {
+            mark_recalled(&mut stored.messages[at]);
+        }
+        write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+        Ok(true)
+    }
+
     /// [`Self::prune_vanished`] on every stored conversation.
     pub fn prune_all_vanished(&self, now_ms: u64) -> Result<usize> {
         let mut removed = 0;
         for c in self.list()? {
             removed += self.prune_vanished(c.group, &c.thread_id, &[], now_ms)?;
+        }
+        Ok(removed)
+    }
+
+    /// Drops the stored messages named in `ids` (message keys) and those sent up to `up_to`
+    /// (ms): what was recalled or deleted must not stay on the disk. Returns how many went.
+    pub fn remove(
+        &self,
+        group: bool,
+        thread_id: &str,
+        ids: &[String],
+        up_to: u64,
+    ) -> Result<usize> {
+        let Some(mut stored) = self.load(group, thread_id)? else {
+            return Ok(0);
+        };
+        let before = stored.messages.len();
+        stored
+            .messages
+            .retain(|m| m.ts > up_to && !ids.contains(&m.key()));
+        let removed = before - stored.messages.len();
+        if removed > 0 {
+            write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         }
         Ok(removed)
     }

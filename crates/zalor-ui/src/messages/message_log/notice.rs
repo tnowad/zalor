@@ -25,6 +25,11 @@ pub(super) fn expand_id() -> egui::Id {
     egui::Id::NULL.with("zalor-log-expand")
 }
 
+/// Where a click on the pill that loads missing messages is left for [`MessageLog::show`].
+pub(super) fn gap_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-log-gap")
+}
+
 /// Where the status pill (or the readers' avatars) painted this frame is left for
 /// [`MessageLog::show`], which keeps its floating buttons off it.
 pub(super) fn status_id() -> egui::Id {

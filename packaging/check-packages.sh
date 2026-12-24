@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Check that each built package holds what it should. For CI and for a local build:
 #
-#   packaging/check-packages.sh [--cli PATH/TO/zalor] PACKAGE...
+#   packaging/check-packages.sh PACKAGE...
 #
 # Takes .deb, .rpm, .pkg.tar.zst, .tar.gz (the Linux tarball and the macOS CLI one), .AppImage
 # (which is run to unpack itself: only give it one you built), the Windows portable .zip and
-# -setup.exe, and the macOS .dmg (the last two with 7z). With --cli, also checks that the shell
-# completions and the man page name every command of that binary. A package whose listing tool
-# is not installed is skipped with a warning; one that lacks a file fails the script.
+# -setup.exe, and the macOS .dmg (the last two with 7z). A package whose listing tool is not
+# installed is skipped with a warning; one that lacks a file fails the script.
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/.." && pwd)
 app_id=io.github.tnowad.Zalor
 failed=0
 skipped=0
@@ -77,31 +75,10 @@ check_linux() {
 # Paths as tar writes them, without "./" and without the single folder of a tarball.
 plain() { sed -e 's,^\./,,' -e 's,^/,,' -e '/\/$/d'; }
 
-check_commands() {
-    local cli=$1 commands command file
-    commands=$("$cli" --help | sed -n '/^Commands:/,/^Options:/s/^  \([a-z-]*\) .*/\1/p')
-    [[ -n $commands ]] || { fail "$cli --help lists no commands"; return; }
-    for command in $commands; do
-        for file in zalor.bash _zalor zalor.fish; do
-            grep -Eq -- "(^|[ \"'])$command([ \"']|$)" "$root/packaging/linux/completions/$file" ||
-                fail "completions/$file lacks the command $command"
-        done
-        [[ $command == help ]] ||
-            grep -Eq -- "^\.(B|BR)[ a-z\\\", ]*(^| )$command( |\"|$)" "$root/packaging/linux/man/zalor.1" ||
-            fail "man/zalor.1 lacks the command $command"
-    done
-}
-
-cli=
-if [[ ${1:-} == --cli ]]; then
-    cli=$(realpath "$2")
-    shift 2
-fi
-if [[ $# -eq 0 && -z $cli ]]; then
+if [[ $# -eq 0 ]]; then
     sed -n '2,10p' "$0" >&2
     exit 2
 fi
-[[ -z $cli ]] || check_commands "$cli"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

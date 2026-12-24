@@ -14,10 +14,11 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use zalor_backend::cache;
+use zalor_backend::cache::history::{History, Limits};
 use zalor_model::{
     Account, Attachment, AttachmentKind, ClientEvent, Command, ConvId, Conversation,
-    ConversationKind, IncomingMessage, ListEvent, MessageBody, MsgId, Preview, Profile, Timestamp,
-    UserId,
+    ConversationKind, HistoryOp, IncomingMessage, ListEvent, MessageBody, MsgId, Preview, Profile,
+    Timestamp, UserId,
 };
 use zalor_ui::{ModelOptions, SharedModel, UiApp};
 
@@ -192,8 +193,12 @@ fn saver_write(model: &SharedModel, dir: &std::path::Path) {
     let live = LIVE.load(Relaxed);
     let saver =
         cache::CacheSaver::spawn(model.clone(), dir.to_owned(), Some("me".to_owned())).unwrap();
-    // Its first write copies everything, as after a start.
-    std::thread::sleep(Duration::from_secs(3));
+    // Its first write copies everything, as after a start; the first of all also starts the
+    // message history with what is cached.
+    let flush = saver.flusher();
+    measure("cache saver: first write (starts the history)", || {
+        flush.flush(Duration::from_secs(120));
+    });
     eprintln!(
         "PERF memory: {} KiB held by the cache saver",
         LIVE.load(Relaxed).saturating_sub(live) / 1024
@@ -516,5 +521,142 @@ fn perf_heavy_account() {
             has_older: true,
         });
     });
+    message_history(&dir);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+const STORED: usize = 100_000;
+
+/// The message history on the device with 100 000 messages in one chat, and scrolling up
+/// through it (docs/history.md).
+#[allow(clippy::too_many_lines)] // One measurement after the other.
+fn message_history(dir: &std::path::Path) {
+    let history = History::open(dir, "history").unwrap();
+    let conv = chat_id(1);
+    let put = |n: usize| HistoryOp::Put {
+        conv: conv.clone(),
+        message: {
+            let mut m = message(n, 1_000_000 + i64::try_from(n).unwrap());
+            m.server_id = MsgId::new(format!("{}", 1_000_000 + n));
+            Box::new(m)
+        },
+        ttl: 0,
+        plain: false,
+    };
+    let ops: Vec<HistoryOp> = (0..STORED).map(put).collect();
+    measure("stored history: first write of 100 000", || {
+        history.apply(&ops).unwrap();
+    });
+    eprintln!("PERF stored history: {} KiB on disk", history.size() / 1024);
+    measure("stored history: one new message (synced)", || {
+        history.apply(&[put(STORED)]).unwrap();
+    });
+    measure("stored history: newest page", || {
+        history.page(&conv, None, 50, 0).unwrap()
+    });
+    let middle = MsgId::new(format!("{}", 1_000_000 + STORED / 2));
+    measure("stored history: a page from the middle", || {
+        history.page(&conv, Some(&middle), 50, 0).unwrap()
+    });
+    measure("stored history: recall an old message", || {
+        history
+            .apply(&[HistoryOp::Recall {
+                conv: conv.clone(),
+                msg: MsgId::new("1000100"),
+            }])
+            .unwrap();
+    });
+    measure("stored history: search all of it", || {
+        let mut found = 0;
+        history
+            .scan(0, |_, m, _| {
+                found += usize::from(matches!(&m.body, MessageBody::Text(t) if t.contains("so 1")));
+            })
+            .unwrap();
+        found
+    });
+    measure("stored history: start-up check of the limits", || {
+        history.enforce(Limits::default(), 0).unwrap();
+    });
+
+    // Scrolled up to the oldest message: the window holds them all.
+    let (model, _commands) = model();
+    model
+        .lock()
+        .state_mut()
+        .apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+    {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("u1"),
+            },
+            "Trò chuyện dài",
+        )]));
+        drop(state.open_conversation(&conv));
+    }
+    let mut frames = Frames::new(model.clone(), egui::vec2(1280.0, 800.0));
+    frames.frame(Vec::new());
+    let mut before = None;
+    let mut loaded = 0;
+    let live = || LIVE.load(Relaxed) / (1024 * 1024);
+    let held_before = live();
+    measure(
+        "scroll up: page 100 000 messages into the window, 500 at a time",
+        || {
+            loop {
+                let page = history.page(&conv, before.as_ref(), 500, 0).unwrap();
+                before = page.messages.first().map(|m| m.server_id.clone());
+                loaded += page.messages.len();
+                let has_older = page.has_older;
+                model.lock().apply(ClientEvent::LocalHistoryLoaded {
+                    conv: conv.clone(),
+                    messages: page.messages,
+                    has_older,
+                });
+                if !has_older {
+                    break;
+                }
+            }
+        },
+    );
+    assert_eq!(loaded, STORED + 1);
+    for _ in 0..30 {
+        frames.frame(Vec::new());
+    }
+    let chat = egui::pos2(800.0, 400.0);
+    frames.median("idle frame, 100 000 messages loaded", 31, |_| Vec::new());
+    frames.median("scrolling up, 100 000 messages loaded", 31, |_| {
+        wheel(400.0, chat)
+    });
+    let held = live();
+    // Another chat is opened: the window goes back to its usual size.
+    let other = chat_id(2);
+    {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            other.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("u2"),
+            },
+            "Khác",
+        )]));
+        drop(state.open_conversation(&other));
+    }
+    for _ in 0..3 {
+        frames.frame(Vec::new());
+    }
+    eprintln!(
+        "PERF memory: {held_before} MiB before, {held} MiB with 100 000 loaded, {} MiB after leaving",
+        live()
+    );
 }

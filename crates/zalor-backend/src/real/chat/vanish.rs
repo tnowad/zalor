@@ -149,6 +149,7 @@ pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, comma
     tokio::spawn(async move {
         match command {
             VanishCommand::Load => load(&live).await,
+            VanishCommand::LoadSharing => super::conv_notices::load_block_sharing(&live).await,
             VanishCommand::Set { conv, ttl_ms } => set(&live, conv, ttl_ms).await,
             VanishCommand::Purge { conv, ids } => prune_stored(&live, &ids, Some(&conv)).await,
         }

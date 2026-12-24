@@ -299,6 +299,7 @@ fn send_all(
                     source: MediaSource::Path(video_path.clone()),
                     size: video.len() as u64,
                 }],
+                cover_ms: 0,
             }),
         ),
         (

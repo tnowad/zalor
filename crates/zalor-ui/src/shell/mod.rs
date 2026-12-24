@@ -264,6 +264,7 @@ impl ShellSender {
                         log::warn!(
                             "the window did not take the quit request in {after:?}; exiting"
                         );
+                        crate::diagnostics::crash::clean_exit();
                         std::process::exit(0);
                     }
                 });
