@@ -133,6 +133,38 @@ impl AttachUi {
         }
     }
 
+    /// The buttons and dialogs of a conversation's own window: the same saved choices, its own
+    /// picks and dialogs.
+    pub(crate) fn for_window(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            prefs: self.prefs.clone(),
+            account: self.account.clone(),
+            unowned: self.unowned.clone(),
+            capture: self.capture.clone(),
+            delay: Duration::ZERO,
+            dialogs: Vec::new(),
+            shot: (None, Shot::Idle),
+            contacts: None,
+            docs: None,
+            bank: None,
+            editing: None,
+            notice: None,
+            sent: SentCopies::default(),
+            show_toolbar: false,
+        }
+    }
+
+    /// Takes over the account and the saved choices of `other`, the other window's.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.account != other.account {
+            self.account.clone_from(&other.account);
+            self.bank = None;
+        }
+        self.prefs.clone_from(&other.prefs);
+        self.unowned.clone_from(&other.unowned);
+    }
+
     /// Takes the saved bank accounts of the account that is signed in now.
     pub fn set_account(&mut self, account: Option<&str>) {
         if self.account.as_deref() == account {

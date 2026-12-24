@@ -381,6 +381,7 @@ impl UiApp {
 
     fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         crate::presence::tick(ui.ctx(), core);
+        self.keep_popouts_apart(core);
         let active = core.state().active().cloned();
         if mode.single_pane() {
             // One pane: the list, or the open conversation with a back button.

@@ -186,6 +186,13 @@ impl State {
         self.unread_marks.clear();
     }
 
+    /// Makes `conv` the open conversation and returns the one that was, with none of what
+    /// [`State::open_conversation`] does: for drawing another window's conversation, which
+    /// asks what is open.
+    pub fn swap_active(&mut self, conv: Option<ConvId>) -> Option<ConvId> {
+        std::mem::replace(&mut self.active, conv)
+    }
+
     /// The user looks at `conv` in a window beside the main one (`None`: at no such window).
     /// What arrives there counts as read, as in the open conversation of the main window.
     pub fn set_watched(&mut self, conv: Option<ConvId>) -> Vec<Command> {

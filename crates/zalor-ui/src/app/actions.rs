@@ -421,7 +421,9 @@ impl UiApp {
             return;
         };
         let expired = time_fmt::now().millis() - asked.millis() > 15_000;
-        if expired || state.active() != Some(conv) {
+        if !expired && self.popouts.has(conv) {
+            // Its own window makes the jump.
+        } else if expired || state.active() != Some(conv) {
             self.pending_jump = None;
         } else if self.conversation.jump_to_message(state, conv, msg) {
             self.pending_jump = None;

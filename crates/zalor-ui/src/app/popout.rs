@@ -7,6 +7,7 @@
 
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::*;
@@ -14,12 +15,19 @@ use super::*;
 #[derive(Default)]
 pub(crate) struct Popouts {
     windows: Vec<Popout>,
+    /// One of the windows had the keyboard in this pass.
+    focused: bool,
+    /// The dialogs and overlays the main window showed at the end of the last pass.
+    overlays: Vec<egui::LayerId>,
 }
 
 struct Popout {
     conv: ConvId,
     view: ConversationView,
     attach: AttachUi,
+    /// The cursor and undo history of its message box. The box has one id in every window, so
+    /// they are swapped in while it draws: one chat's text must not be undone into another's.
+    edit: Option<TextEditState>,
     /// Asked for again: bring the window forward.
     raise: bool,
 }
@@ -31,19 +39,18 @@ fn viewport_id(conv: &ConvId) -> ViewportId {
 impl Popouts {
     /// Gives `conv` a window, or brings the one it has forward. What is typed for it and not
     /// sent moves there from `main`.
-    pub fn open(&mut self, conv: &ConvId, main: &mut ConversationView) {
+    pub fn open(&mut self, conv: &ConvId, main: &mut ConversationView, attach: &AttachUi) {
         if let Some(window) = self.windows.iter_mut().find(|w| w.conv == *conv) {
             window.raise = true;
             return;
         }
-        let mut attach = AttachUi::default();
-        attach.show_toolbar = false;
         let mut view = ConversationView::default();
         main.composer_mut().move_draft(view.composer_mut(), conv);
         self.windows.push(Popout {
             conv: conv.clone(),
             view,
-            attach,
+            attach: attach.for_window(),
+            edit: None,
             raise: false,
         });
     }
@@ -62,16 +69,60 @@ impl Popouts {
         }
     }
 
+    /// Call at the end of each pass of the main window: a dialog or overlay that came up there
+    /// while the user was in one of these windows would be out of sight, so the main window
+    /// comes forward.
+    pub fn show_main_for_dialogs(&mut self, ctx: &Context) {
+        if self.windows.is_empty() {
+            self.overlays.clear();
+            return;
+        }
+        let overlays: Vec<egui::LayerId> = ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .into_iter()
+                .filter(|l| matches!(l.order, egui::Order::Middle | egui::Order::Foreground))
+                .collect()
+        });
+        if self.focused && overlays.iter().any(|l| !self.overlays.contains(l)) {
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            // Wayland lets no window take the focus: this marks it as wanting attention.
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+        self.overlays = overlays;
+    }
+
+    #[cfg(test)]
+    pub fn set_focused(&mut self) {
+        self.focused = true;
+    }
+
     #[cfg(test)]
     pub fn open_convs(&self) -> Vec<&ConvId> {
         self.windows.iter().map(|w| &w.conv).collect()
     }
 }
 
+/// Closing a window whose message box is recording would throw the recording away: it asks
+/// first, and the window stays.
+fn holds_recording(view: &mut ConversationView) -> bool {
+    let recording = view.composer().has_recording();
+    if recording {
+        view.composer_mut().ask_discard_recording();
+    }
+    recording
+}
+
 impl UiApp {
     /// Whether `conv` may have a window of its own now.
     fn may_pop_out(state: &State, conv: &ConvId) -> bool {
-        !state.is_hidden(conv) && !state.hidden_withheld() && state.conversation(conv).is_some()
+        // The web and Android have one window.
+        cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+            && !state.is_hidden(conv)
+            && !state.hidden_withheld()
+            && state.conversation(conv).is_some()
     }
 
     /// Moves `conv` into a window of its own. A hidden chat stays in the main window, behind
@@ -85,13 +136,14 @@ impl UiApp {
             self.conversation.composer_mut().ask_discard_recording();
             return;
         }
-        // Its history, as opening it here would ask for it; then the main window lets go.
+        // Its history, as opening it here would ask for it. The main window then keeps what it
+        // showed, unless that was this chat.
+        let before = core.state().active().filter(|c| *c != conv).cloned();
         let commands = core.state_mut().open_conversation(conv);
         core.dispatch_all(commands);
-        if core.state().active() == Some(conv) {
-            core.state_mut().close_conversation();
-        }
-        self.popouts.open(conv, &mut self.conversation);
+        core.state_mut().swap_active(before);
+        self.popouts
+            .open(conv, &mut self.conversation, &self.attach);
     }
 
     /// A conversation with a window of its own that was opened in the main one (the list, a
@@ -101,7 +153,8 @@ impl UiApp {
             && self.popouts.has(&conv)
         {
             core.state_mut().close_conversation();
-            self.popouts.open(&conv, &mut self.conversation);
+            self.popouts
+                .open(&conv, &mut self.conversation, &self.attach);
         }
     }
 
@@ -129,6 +182,10 @@ impl UiApp {
                 ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
             }
             // The pane draws the app's own view: lend it this window's.
+            window.attach.adopt(&self.attach);
+            let input = crate::composer::input_id();
+            let main_edit = TextEditState::load(ctx, input);
+            window.edit.take().unwrap_or_default().store(ctx, input);
             std::mem::swap(&mut self.conversation, &mut window.view);
             std::mem::swap(&mut self.attach, &mut window.attach);
             let mut keep = true;
@@ -152,7 +209,10 @@ impl UiApp {
             });
             std::mem::swap(&mut self.conversation, &mut window.view);
             std::mem::swap(&mut self.attach, &mut window.attach);
-            let keep = keep && core.state().active() != Some(&conv);
+            self.attach.adopt(&window.attach);
+            window.edit = TextEditState::load(ctx, input);
+            main_edit.unwrap_or_default().store(ctx, input);
+            let keep = keep || holds_recording(&mut window.view);
             if !keep {
                 window
                     .view
@@ -162,10 +222,15 @@ impl UiApp {
             keep
         });
         self.popouts.windows = windows;
+        self.popouts.focused = watched.is_some();
         core.set_watched(watched);
     }
 
     fn popout_body(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        // What is drawn here reads the open conversation: whether its pictures may be saved,
+        // where a card's quick reply goes. While this window draws, that is its chat.
+        let before = core.state_mut().swap_active(Some(conv.clone()));
+        crate::presence::tick(ui.ctx(), core);
         ui.push_id(("popout", conv.as_str()), |ui| {
             self.conversation_pane(
                 ui,
@@ -175,6 +240,24 @@ impl UiApp {
                 true,
             );
         });
+        // The jump to a search result of this chat is made here, not in the main window.
+        if let Some(((to, msg), _)) = &self.pending_jump
+            && to == conv
+            && self.conversation.jump_to_message(core.state(), conv, msg)
+        {
+            self.pending_jump = None;
+            ui.ctx().request_repaint();
+        }
+        match self.card_actions.show(ui.ctx(), core, &mut self.contacts) {
+            Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
+            Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
+            None => {}
+        }
+        crate::modal::restore_focus(ui.ctx());
+        // An action above may have opened another chat in the main window: that one stays.
+        if core.state().active() == Some(conv) {
+            core.state_mut().swap_active(before);
+        }
         discard_copies(&self.attach.sent.take_done(core.state()));
     }
 }

@@ -19,6 +19,10 @@ impl UiApp {
             let model = self.model.clone();
             let mut core = model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
+            // Closed to the tray or locked, no conversation window is drawn: nothing is read.
+            if !self.lifecycle.is_open() || self.lock.is_locked() {
+                core.set_watched(None);
+            }
             let now = time_fmt::now().millis();
             let account = core
                 .state()

@@ -673,6 +673,8 @@ impl UiApp {
             self.main_screen(ui, &mut core);
             let now = time_fmt::now().millis();
             self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
+            // What the main window just opened may be a chat that has its own.
+            self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
         } else {
             self.popouts = popout::Popouts::default();
@@ -744,6 +746,7 @@ impl UiApp {
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
             crate::emoji_art::install(ui.ctx(), sheet);
         }
+        self.popouts.show_main_for_dialogs(ui.ctx());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
