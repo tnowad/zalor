@@ -1,6 +1,6 @@
 //! The sticker store and the pack list's manager (Zalo Android's "Sticker store" and "My
-//! stickers"): browse the packs by name, open one to try or add it, and reorder or remove the
-//! account's own.
+//! stickers"): browse the packs by name, open one to try or add it, and reorder, hide (on this
+//! device) or remove the account's own. A third page holds the stickers the person made.
 
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
@@ -10,6 +10,7 @@ use crate::input_mode;
 use crate::tokens::{size, space};
 use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
 use zalor_model::sticker::PackEdit;
+use zalor_model::my_stickers::{MAX_OWN, MyStickers, MyStickersEdit};
 use zalor_model::{State, StickerPack};
 
 use crate::components::scroll::finger_scroll;
@@ -21,9 +22,20 @@ fn open_id() -> Id {
     Id::unique("zalor-open-sticker-store")
 }
 
+fn make_id() -> Id {
+    Id::unique("zalor-make-sticker")
+}
+
 /// Asks the conversation to open the store (the sticker panel's button).
 pub(crate) fn request_open(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(open_id(), true));
+}
+
+/// The same, straight into making a sticker.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn request_make(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(make_id(), true));
+    request_open(ctx);
 }
 
 pub(crate) fn take_open(ctx: &Context) -> bool {
@@ -36,12 +48,17 @@ enum Page {
     #[default]
     Store,
     Mine,
+    Made,
 }
 
 #[derive(Default)]
 pub struct StickerStoreDialog {
     page: Page,
     filter: String,
+    /// The own sticker whose removal waits for a second press.
+    asking: Option<u64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    maker: Option<crate::sticker_maker::Maker>,
 }
 
 /// What the dialog wants this frame.
@@ -64,10 +81,33 @@ fn matching<'a>(packs: &'a [StickerPack], filter: &str) -> Vec<&'a StickerPack> 
 
 /// Below this width the own packs' buttons go under the name.
 const NARROW: f32 = 420.0;
+/// One of the person's own stickers in the grid.
+const OWN_CELL: f32 = 96.0;
 
 impl StickerStoreDialog {
     pub fn show(&mut self, ctx: &Context, state: &State) -> Output {
         let mut out = Output::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if ctx.data_mut(|d| d.remove_temp::<bool>(make_id())) == Some(true) {
+                self.page = Page::Made;
+                self.maker = Some(crate::sticker_maker::Maker::default());
+            }
+            if let Some(maker) = &mut self.maker {
+                let shown = maker.show(ctx);
+                if let Some(sticker) = shown.made {
+                    out.requests
+                        .push(Request::MyStickers(Box::new(MyStickersEdit::AddOwn(
+                            sticker,
+                        ))));
+                }
+                if shown.closed {
+                    self.maker = None;
+                }
+                return out;
+            }
+        }
+        crate::sticker_view::want_kept(ctx);
         let ((), closed) = modal::show(
             ctx,
             "zalor-sticker-store",
@@ -85,22 +125,32 @@ impl StickerStoreDialog {
         self.page = Page::Mine;
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_made(&mut self) {
+        self.page = Page::Made;
+    }
+
     fn body(&mut self, ui: &mut Ui, state: &State, out: &mut Output) {
         out.requests.push(Request::StickerPacks);
         ui.add_space(space::M);
         let pages = [
             (Page::Store, t("sticker.store_all")),
             (Page::Mine, t("sticker.store_mine")),
+            (Page::Made, t("sticker.made")),
         ];
-        tabs::show(ui, "sticker-store", &pages, &mut self.page);
+        tabs::show_wrapped(ui, "sticker-store", &pages, &mut self.page);
         let composer = state.composer();
+        if self.page == Page::Made {
+            self.made(ui, composer.my_stickers(), out);
+            return;
+        }
         let mine = composer.sticker_packs();
         let packs = match self.page {
             Page::Store => {
                 out.requests.push(Request::StickerStore);
                 composer.sticker_store()
             }
-            Page::Mine => mine,
+            Page::Mine | Page::Made => mine,
         };
         if self.page == Page::Store {
             crate::picker::search_field(ui, &mut self.filter, t("sticker.store_search"));
@@ -111,13 +161,13 @@ impl StickerStoreDialog {
         };
         let shown = match self.page {
             Page::Store => matching(packs, &self.filter),
-            Page::Mine => packs.iter().collect(),
+            Page::Mine | Page::Made => packs.iter().collect(),
         };
         if shown.is_empty() {
             EmptyState::new(t("composer.stickers_none")).show(ui);
             return;
         }
-        // The account's own packs have three buttons: on a phone they get a line of their own.
+        // The account's own packs have four buttons: on a phone they get a line of their own.
         let target = input_mode::target(ui.ctx(), size::BUTTON);
         let stacked = self.page == Page::Mine && ui.available_width() < NARROW;
         let height = if stacked {
@@ -148,6 +198,100 @@ impl StickerStoreDialog {
     }
 
     #[allow(clippy::too_many_arguments, reason = "one row of the list")]
+    /// The stickers the person made: make another, or remove one.
+    fn made(&mut self, ui: &mut Ui, kept: Option<&MyStickers>, out: &mut Output) {
+        let p = theme::palette(ui);
+        let Some(kept) = kept else {
+            loading::show(ui, None);
+            return;
+        };
+        ui.add_space(space::M);
+        ui.vertical_centered(|ui| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let room = kept.own.len() < MAX_OWN;
+                if Button::primary(t("sticker.make"))
+                    .enabled(room)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.maker = Some(crate::sticker_maker::Maker::default());
+                }
+                if !room {
+                    let n = MAX_OWN.to_string();
+                    ui.label(tf("maker.full", &[("n", &n)]));
+                }
+            }
+            ui.add(
+                egui::Label::new(RichText::new(t("sticker.made_note")).color(p.text_secondary))
+                    .wrap(),
+            );
+        });
+        if kept.own.is_empty() {
+            EmptyState::new(t("sticker.made_none")).show(ui);
+            return;
+        }
+        let scrolled = ScrollArea::vertical()
+            .id_salt("zalor-own-sticker-list")
+            .max_height(320.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                // As many to a row as fit, in the middle.
+                let width = ui.available_width();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a handful of columns"
+                )]
+                let columns = ((width / OWN_CELL) as usize).max(1);
+                #[expect(clippy::cast_precision_loss, reason = "a handful of columns")]
+                let cell_width = width / columns as f32;
+                let height = OWN_CELL + input_mode::target(ui.ctx(), size::BUTTON);
+                for row in kept.own.chunks(columns) {
+                    let (line, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                    let mut at = line.min;
+                    for s in row {
+                        let cell = egui::Rect::from_min_size(at, vec2(cell_width, height));
+                        at.x += cell_width;
+                        let picture = egui::Rect::from_center_size(
+                            cell.center_top() + vec2(0.0, OWN_CELL / 2.0),
+                            vec2(OWN_CELL, OWN_CELL),
+                        );
+                        crate::own_stickers::paint(ui, picture.shrink(space::XS), s);
+                        let below = cell.with_min_y(picture.bottom());
+                        let layout = egui::Layout::top_down(egui::Align::Center);
+                        let mut child = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(("own", s.id))
+                                .max_rect(below)
+                                .layout(layout),
+                        );
+                        self.remove_own(&mut child, s.id, out);
+                    }
+                }
+            });
+        finger_scroll(ui, &scrolled);
+        ui.add_space(space::M);
+    }
+
+    fn remove_own(&mut self, ui: &mut Ui, id: u64, out: &mut Output) {
+        let asked = self.asking == Some(id);
+        let button = if asked {
+            Button::danger(t("sticker.remove_sure"))
+        } else {
+            Button::text(t("sticker.remove"))
+        };
+        if button.show(ui).clicked() {
+            if asked {
+                self.asking = None;
+                out.requests
+                    .push(Request::MyStickers(Box::new(MyStickersEdit::RemoveOwn(id))));
+            } else {
+                self.asking = Some(id);
+            }
+        }
+    }
+
     fn row(
         &self,
         ui: &mut Ui,
@@ -168,12 +312,12 @@ impl StickerStoreDialog {
             );
             ui.allocate_ui_with_layout(line, right, |ui| {
                 ui.add_space(space::XL);
-                self.actions(ui, pack, place, owned, out);
+                self.actions(ui, state, pack, place, owned, out);
             });
         } else {
             ui.allocate_ui_with_layout(line, right, |ui| {
                 ui.add_space(space::XL);
-                self.actions(ui, pack, place, owned, out);
+                self.actions(ui, state, pack, place, owned, out);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     name(ui, state, pack, out);
                 });
@@ -185,6 +329,7 @@ impl StickerStoreDialog {
     fn actions(
         &self,
         ui: &mut Ui,
+        state: &State,
         pack: &StickerPack,
         (at, len): (usize, usize),
         owned: bool,
@@ -201,6 +346,7 @@ impl StickerStoreDialog {
                     out.requests.push(Request::EditPacks(PackEdit::Add(id)));
                 }
             }
+            Page::Made => {}
             Page::Mine => {
                 if Button::secondary(t("sticker.remove")).show(ui).clicked() {
                     out.requests.push(Request::EditPacks(PackEdit::Remove(id)));
@@ -220,6 +366,21 @@ impl StickerStoreDialog {
                 {
                     out.requests
                         .push(Request::EditPacks(PackEdit::Move { id, by: -1 }));
+                }
+                if let Some(kept) = state.composer().my_stickers() {
+                    let hidden = kept.hidden_packs.contains(&id);
+                    let label = t(if hidden {
+                        "sticker.unhide"
+                    } else {
+                        "sticker.hide"
+                    });
+                    if Button::text(label).show(ui).clicked() {
+                        out.requests
+                            .push(Request::MyStickers(Box::new(MyStickersEdit::HidePack {
+                                pack: id,
+                                hidden: !hidden,
+                            })));
+                    }
                 }
             }
         }

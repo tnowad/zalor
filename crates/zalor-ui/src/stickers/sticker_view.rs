@@ -8,6 +8,8 @@
 //!   after it came to rest (`_playWhenMouseOver`).
 //! - In the sticker panel ([`Play::Hover`], `autoPlay: false`) it shows the still picture and
 //!   plays only while the pointer is over it.
+//! - With animations paused (the person's choice, else "reduce motion") every sticker behaves
+//!   as in the panel. Nothing is redrawn for a sticker off screen or in a hidden window.
 //!
 //! The frame maths is [`zalor_model::sticker::Sprite`]. This module only keeps when each
 //! animation started (in the egui context, so it survives the row being scrolled away briefly)
@@ -53,15 +55,17 @@ pub enum Play {
 struct Run {
     /// When it started (`ctx.input time`), if running or finished.
     started: Option<f64>,
-    /// The last time it was drawn, to restart after it was off screen for a while.
-    seen: f64,
+    /// The last pass it was drawn in, to start again after it was off screen.
+    seen: u64,
     /// The pointer was over it the last time.
     over: bool,
 }
 
-/// A sticker that left the screen for this long plays again when it comes back (PC mounts the
-/// component again).
-const REMOUNT_SECS: f64 = 1.0;
+/// A sticker not drawn for more than this many passes plays again when it comes back (PC
+/// mounts the component again). Passes, not time: an idle window draws nothing for long.
+const REMOUNT_PASSES: u64 = 2;
+/// Animations start on a shared beat, so that many of them change in the same frames.
+const BEAT: f64 = 0.04;
 
 /// Wanted stickers: `(cate_id, id)` of messages whose detail is not known yet.
 #[derive(Clone, Debug, Default)]
@@ -78,8 +82,16 @@ pub fn paint(
     play: Play,
     over: bool,
 ) -> bool {
-    let sprite = Sprite::of(sticker);
+    want_kept(ui.ctx());
+    let sprite = Sprite::of(sticker).filter(|_| ui.is_rect_visible(rect));
     let now = ui.input(|i| i.time);
+    let beat = (now / BEAT).floor() * BEAT;
+    let pass = ui.ctx().cumulative_pass_nr();
+    let play = if crate::gif_anim::paused(ui.ctx()) {
+        Play::Hover
+    } else {
+        play
+    };
     let mut frame = None;
     let mut running = false;
     if let Some(sprite) = sprite {
@@ -87,18 +99,18 @@ pub fn paint(
         let mut run: Run = ui.ctx().data_mut(|d| d.get_temp(id).unwrap_or_default());
         let want = match play {
             Play::Auto => {
-                let away = now - run.seen > REMOUNT_SECS;
+                let away = pass.saturating_sub(run.seen) > REMOUNT_PASSES;
                 let finished = run
                     .started
                     .is_some_and(|s| !sprite.frame_at(elapsed_ms(now, s), LOOPS).1);
                 if run.started.is_none() || away || (over && !run.over && finished) {
-                    run.started = Some(now);
+                    run.started = Some(beat);
                 }
                 true
             }
             Play::Hover => {
-                if over && !run.over {
-                    run.started = Some(now);
+                if over && (!run.over || run.started.is_none()) {
+                    run.started = Some(beat);
                 }
                 if !over {
                     run.started = None;
@@ -107,7 +119,7 @@ pub fn paint(
             }
         };
         run.over = over;
-        run.seen = now;
+        run.seen = pass;
         if want
             && let Some(url) = sticker.sprite_url.as_deref()
             && let Some(sheet) = media::full_texture(ui.ctx(), state, url)
@@ -117,9 +129,11 @@ pub fn paint(
             let (index, playing) = sprite.frame_at(elapsed, LOOPS);
             if playing {
                 running = true;
-                ui.ctx().request_repaint_after(Duration::from_millis(
-                    sprite.next_change_ms(elapsed).max(1),
-                ));
+                if crate::gif_anim::window_shown(ui.ctx()) {
+                    ui.ctx().request_repaint_after(Duration::from_millis(
+                        sprite.next_change_ms(elapsed).max(1),
+                    ));
+                }
             }
             frame = Some((sheet, sprite.uv_x(index)));
         }
@@ -205,13 +219,30 @@ pub fn want_detail(ctx: &Context, state: &State, cate_id: u64, id: u64) -> Optio
     None
 }
 
-/// Call after drawing a frame: the commands for the sticker details the frame wanted.
+fn kept_id() -> Id {
+    Id::unique("zalor-kept-wanted")
+}
+
+/// Notes that the frame shows something that depends on what is kept on this device (a sticker,
+/// a GIF, a panel), so that it is read once.
+pub(crate) fn want_kept(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(kept_id(), true));
+}
+
+/// Call after drawing a frame: the commands for the sticker details the frame wanted, and
+/// (once per account) for what is kept on this device, when something of it was shown.
 pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
+    let kept = state.composer().my_stickers();
+    crate::gif_anim::set_pause(ctx, kept.and_then(|k| k.pause_motion));
+    crate::own_stickers::keep_only(ctx, kept.map_or(&[], |k| &k.own));
+    let wanted_kept = ctx.data_mut(|d| d.remove_temp::<bool>(kept_id())) == Some(true);
+    let load = wanted_kept.then(|| state.request_my_stickers()).flatten();
     let key = Id::unique("zalor-sticker-wanted");
     let wanted = ctx.data_mut(|d| std::mem::take(&mut d.get_temp_mut_or_default::<Wanted>(key).0));
     wanted
         .into_iter()
         .filter_map(|(cate, id)| state.request_sticker(cate, id))
+        .chain(load)
         .collect()
 }
 
@@ -241,7 +272,15 @@ pub(crate) fn draw_cell(
     let r = ui
         .interact(cell, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let over = r.hovered() || focused;
+    r.widget_info(|| {
+        let name = if s.text.is_empty() {
+            crate::i18n::t("preview.sticker")
+        } else {
+            &s.text
+        };
+        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+    });
+    let over = r.hovered() || r.has_focus() || focused;
     if over {
         ui.painter().rect_filled(
             cell.shrink(2.0),
@@ -251,6 +290,8 @@ pub(crate) fn draw_cell(
     }
     let picture = Rect::from_center_size(cell.center(), vec2(PANEL_SIDE, PANEL_SIDE));
     paint(ui, state, picture, s, id, Play::Hover, over);
+    let primary = crate::theme::palette(ui).primary;
+    crate::components::focus_ring(ui, &r, cell.shrink(2.0), radius::CONTROL, primary);
     r
 }
 
