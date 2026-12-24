@@ -22,7 +22,7 @@ const LONG_AGO: &str = "1600000000000";
 fn paired() -> (Harness, ServerConn, E2eeStore, E2eeStore) {
     let (phone, mut mine) = devices();
     pair(&mut mine, &phone);
-    let (mut h, conn) = ready(&mine, &phone);
+    let (h, conn) = ready(&mine, &phone);
     // The last request of the connection: it must not come in the middle of a test.
     h.requests_to(&url::<GetE2eeGroups>(), 1);
     (h, conn, mine, phone)
@@ -711,10 +711,7 @@ fn gifs_are_refused_and_links_go_encrypted_in_an_encrypted_chat() {
 /// `file_done`, and returns why the message failed.
 fn change_during_upload(commands: &[u16]) -> String {
     let (mut h, mut conn, _mine, _phone) = paired();
-    let upload = format!(
-        "{}/api/message/asyncfile/upload",
-        host(DomainType::File)
-    );
+    let upload = format!("{}/api/message/asyncfile/upload", host(DomainType::File));
     h.http.route(&upload, |_| {
         Ok(reply(ok(&json!({"finished": 1, "fileId": "77"}))))
     });

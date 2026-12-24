@@ -47,6 +47,34 @@ pub(in crate::real) async fn send_text_e2ee<T: Transport + 'static>(
     send_rich_e2ee(live, peer, client_id, message, Vec::new(), None).await
 }
 
+/// A rich text to an encrypted group.
+async fn send_group_e2ee<T: Transport + 'static>(
+    live: &Live<T>,
+    id: &str,
+    client_id: i64,
+    message: &str,
+    text: &RichText,
+    styles: Vec<StyleWire>,
+    quote: Option<Quote>,
+) -> Result<MsgId, String> {
+    let props = (!styles.is_empty())
+        .then(|| zalo_client::api::composer::TextProperties { styles, ver: 0 }.to_json());
+    let quote = quote.map(|q| {
+        let w = quote_wire(live, Some(id), &q);
+        (w.owner.clone(), quote_fields(&w))
+    });
+    super::super::e2ee::group::send_rich(
+        live,
+        id,
+        client_id,
+        message,
+        props.as_deref(),
+        &wire_mentions(&text.mentions),
+        quote,
+    )
+    .await
+}
+
 pub(super) async fn send_rich<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
@@ -68,22 +96,7 @@ pub(super) async fn send_rich<T: Transport + 'static>(
         return e2ee_ack(&live, conv, local_id, result);
     }
     if kind == ThreadKind::Group && super::super::e2ee::attach::encrypted_group(&live, &id) {
-        let props = (!styles.is_empty())
-            .then(|| zalo_client::api::composer::TextProperties { styles, ver: 0 }.to_json());
-        let quote = quote.map(|q| {
-            let w = quote_wire(&live, Some(&id), &q);
-            (w.owner.clone(), quote_fields(&w))
-        });
-        let result = super::super::e2ee::group::send_rich(
-            &live,
-            &id,
-            client_id,
-            &message,
-            props.as_deref(),
-            &wire_mentions(&text.mentions),
-            quote,
-        )
-        .await;
+        let result = send_group_e2ee(&live, &id, client_id, &message, &text, styles, quote).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     if super::super::e2ee::trust::refused_plain(&live, &conv, local_id) {

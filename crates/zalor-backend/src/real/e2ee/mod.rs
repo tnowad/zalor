@@ -660,7 +660,10 @@ fn finish_decrypt<T: Transport + 'static>(
                     m.msg_type
                 );
             } else if out.clear {
-                log::info!("e2ee: nothing encrypted in an encrypted {} message", m.msg_type);
+                log::info!(
+                    "e2ee: nothing encrypted in an encrypted {} message",
+                    m.msg_type
+                );
             }
             out.clear
         }

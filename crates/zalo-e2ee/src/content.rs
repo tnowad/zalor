@@ -198,11 +198,9 @@ pub fn is_checked_kind(msg_type: &str) -> bool {
 fn shows_plaintext(msg: &Value, msg_type: &str) -> bool {
     let c = &msg["content"];
     match msg_type {
-        "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg" => {
-            c["href"].as_str().is_some_and(|url| {
-                !url.is_empty() && media::key_param(url).is_none_or(str::is_empty)
-            })
-        }
+        "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg" => c["href"]
+            .as_str()
+            .is_some_and(|url| !url.is_empty() && media::key_param(url).is_none_or(str::is_empty)),
         "chat.sticker" => c["id"].as_i64().is_some_and(|id| id != 0),
         _ => false,
     }
@@ -326,12 +324,19 @@ mod tests {
             json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg?e2esession=X:K"}})
         ));
         // Nothing shown, nothing claimed.
-        assert!(!clear(json!({"msgType": "share.file", "content": {"href": ""}})));
+        assert!(!clear(
+            json!({"msgType": "share.file", "content": {"href": ""}})
+        ));
         assert!(clear(
             json!({"msgType": "chat.sticker", "content": {"id": 5, "catId": 6}})
         ));
         // Which fields of these are ciphertexts is not known.
-        for kind in ["chat.gif", "chat.recommended", "chat.location.new", "chat.undo"] {
+        for kind in [
+            "chat.gif",
+            "chat.recommended",
+            "chat.location.new",
+            "chat.undo",
+        ] {
             assert!(!is_checked_kind(kind));
             assert!(!clear(
                 json!({"msgType": kind, "content": {"href": "https://f/a", "title": "X:t"}})

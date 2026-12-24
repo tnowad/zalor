@@ -270,7 +270,10 @@ fn a_pin_never_carries_the_key_of_encrypted_media() {
         }))
         .unwrap();
         let (params, _) = TopicParams::for_message(&m, "me");
-        let sent = format!("{:?}{}{}{:?}", params.extra, params.href, params.thumb, params.title);
+        let sent = format!(
+            "{:?}{}{}{:?}",
+            params.extra, params.href, params.thumb, params.title
+        );
         assert!(!sent.contains("SECRET"), "{msg_type}");
     }
 }

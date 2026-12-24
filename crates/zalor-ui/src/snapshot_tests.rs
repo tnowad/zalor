@@ -2461,11 +2461,7 @@ fn snapshot_new_screens() {
 /// unencrypted, one line says so.
 #[test]
 fn copying_out_of_an_encrypted_chat_is_said() {
-    let pin = format!(
-        "{} {}",
-        crate::icons::PUSH_PIN,
-        crate::i18n::t("msg.pin")
-    );
+    let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
     let forward = format!(
         "{} {}",
         crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
