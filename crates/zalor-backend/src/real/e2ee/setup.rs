@@ -163,7 +163,9 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
         let mut store = live.e2ee.store();
         let attempts = &mut store.setup.attempts;
         let ahead = attempts.iter().any(|t| *t > now);
-        attempts.iter_mut().for_each(|t| *t = (*t).min(now));
+        for t in attempts.iter_mut() {
+            *t = (*t).min(now);
+        }
         if let Some(at) = not_before(attempts, now) {
             if ahead {
                 live.e2ee.save(&store);

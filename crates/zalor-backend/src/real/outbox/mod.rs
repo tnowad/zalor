@@ -148,7 +148,7 @@ pub(super) struct Outbox {
     /// The last write of the queue failed: nothing is sent on the strength of it.
     unwritten: Arc<AtomicBool>,
     /// Keeps other processes off this queue while it is used.
-    _lock: Option<Arc<File>>,
+    held: Option<Arc<File>>,
 }
 
 impl Outbox {
@@ -206,13 +206,13 @@ impl Outbox {
             uid: uid.to_owned(),
             limits,
             unwritten: Arc::default(),
-            _lock: lock,
+            held: lock,
         }
     }
 
     /// Whether this process holds the account's lock: `false` while another one has it.
     pub(super) fn owns_account(&self) -> bool {
-        self._lock.is_some()
+        self.held.is_some()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
