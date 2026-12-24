@@ -418,6 +418,7 @@ fn footer(ui: &Ui, screen: Rect, groups: &[Vec<Tool>]) -> (Option<&'static str>,
 
 /// The "more" menu's entries: copy the photo, view in folder (desktop), edit and send it (when
 /// its chat is known), jump to the message (when the message is known) and open in the browser.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
 fn menu_entries(has_msg: bool, has_conv: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut entries = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
