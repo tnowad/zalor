@@ -2997,6 +2997,25 @@ mod tests {
     }
 
     /// The To-do section paints its tabs and the tasks, and a `chat.todo` line is a card.
+    /// Syncs `task`, and with it a copy from a hidden chat, which the board neither lists nor
+    /// counts.
+    fn send_tasks(rig: &Rig, task: &zalor_model::Task) {
+        let secret = zalor_model::Task {
+            id: "8".into(),
+            content: "Việc kín".into(),
+            conv: Some(ConvId::new("g:hidden")),
+            ..task.clone()
+        };
+        let hidden = vec![ConvId::new("g:hidden")];
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(hidden)));
+        rig.events
+            .send(ClientEvent::Todo(zalor_model::TodoEvent::Synced {
+                tasks: vec![task.clone(), secret],
+                deleted: vec![],
+            }));
+    }
+
     #[test]
     fn todo_section_and_task_card_are_painted() {
         use zalor_model::{Assignee, Task, TaskCard, TodoEvent, TodoStatus};
@@ -3022,21 +3041,7 @@ mod tests {
             conv: Some(conv.clone()),
             ..Task::default()
         };
-        // A task of a hidden chat is neither listed nor counted.
-        let secret = Task {
-            id: "8".into(),
-            content: "Việc kín".into(),
-            conv: Some(ConvId::new("g:hidden")),
-            ..task.clone()
-        };
-        rig.events
-            .send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
-                ConvId::new("g:hidden"),
-            ])));
-        rig.events.send(ClientEvent::Todo(TodoEvent::Synced {
-            tasks: vec![task.clone(), secret],
-            deleted: vec![],
-        }));
+        send_tasks(&rig, &task);
         rig.pump();
         rig.app.section = Section::Todo;
         let frames = |rig: &mut Rig, from: i32| {
