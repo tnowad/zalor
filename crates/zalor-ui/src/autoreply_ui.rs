@@ -357,4 +357,30 @@ mod tests {
         assert_eq!(say("00:00", "00:00"), "24 00:00 25 00:00");
         assert!(window("noon", "14:00", now).is_none());
     }
+
+    #[test]
+    fn the_dialog_works_under_a_finger_at_every_size() {
+        use zalor_model::{AutoReplyEvent, ClientEvent};
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let rule = ReplyRule {
+            enable: true,
+            content: "A long answer that goes on and on until it has to wrap".into(),
+            scope: ReplyScope::Except,
+            ..ReplyRule::default()
+        };
+        model
+            .lock()
+            .apply(ClientEvent::AutoReply(AutoReplyEvent::Loaded(vec![
+                rule.clone(),
+            ])));
+        for (what, editor) in [("auto reply list", false), ("auto reply editor", true)] {
+            let mut dialog = AutoReplyUi {
+                open: true,
+                editor: editor.then(|| editor_of(rule.clone())),
+            };
+            crate::responsive_tests::fits_a_finger(what, |ui| {
+                dialog.show(ui.ctx(), &mut model.lock());
+            });
+        }
+    }
 }

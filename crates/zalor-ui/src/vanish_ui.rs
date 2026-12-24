@@ -330,3 +330,32 @@ pub fn countdown_mark(ui: &Ui, id: Id, rect: Rect, ttl_ms: i64, ts: Timestamp, c
         .on_hover_text(tip);
     ui.ctx().request_repaint_after(TICK);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picker_works_under_a_finger_at_every_size() {
+        use zalor_model::{ClientEvent, Conversation, ConversationKind, UserId};
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let conv = ConvId::new("u:7");
+        model
+            .lock()
+            .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Direct {
+                    peer: UserId::new("7"),
+                },
+                "Lan",
+            )]));
+        let mut vanish = VanishUi {
+            picker: Some(Picker { conv, selected: 0 }),
+            last_tick: 0,
+        };
+        crate::responsive_tests::fits_a_finger("disappearing messages", |ui| {
+            vanish.show(ui.ctx(), &mut model.lock());
+        });
+        assert!(vanish.picker.is_some(), "the chat may set it");
+    }
+}

@@ -935,4 +935,37 @@ mod tests {
         );
         assert!(take_requests(&ctx).is_empty());
     }
+
+    #[test]
+    fn the_avatar_dialog_works_under_a_finger_at_every_size() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut profile = MyProfileUi {
+            avatar: Some(AvatarDialog {
+                // No file dialog: a picture is already chosen.
+                pick: None,
+                load: None,
+                picture: Some((
+                    Loaded {
+                        bytes: Vec::new(),
+                        width: 640,
+                        height: 480,
+                        preview: egui::ColorImage::filled([4, 3], Color32::GRAY),
+                    },
+                    None,
+                )),
+                zoom: 1.0,
+                cx: 0.5,
+                cy: 0.5,
+                error: None,
+                sent: false,
+                baseline: 0,
+                cancelled: false,
+            }),
+            ..MyProfileUi::default()
+        };
+        crate::responsive_tests::fits_a_finger("avatar", |ui| {
+            profile.show(ui.ctx(), &mut model.lock());
+        });
+        assert!(profile.avatar.is_some(), "still open");
+    }
 }

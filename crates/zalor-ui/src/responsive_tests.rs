@@ -553,7 +553,7 @@ const SIZES: [(f32, f32); 5] = [
 
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
 /// each way, and none of them past a side of the window.
-fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
+pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::Role;
     for (width, height) in SIZES {
         let ctx = egui::Context::default();
@@ -588,10 +588,6 @@ fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
                 continue;
             };
             let name = node.label().unwrap_or_default();
-            // The muted callers' card (`muted_callers_ui`) is not on the components yet.
-            if name == crate::i18n::t("callmute.add") {
-                continue;
-            }
             seen += 1;
             let place = format!("{what} {width}x{height}: {:?} {name:?} {at:?}", node.role());
             assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
@@ -601,7 +597,7 @@ fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     }
 }
 
-fn signed_in_state() -> zalor_model::State {
+pub(crate) fn signed_in_state() -> zalor_model::State {
     let mut state = zalor_model::State::new();
     state.apply(ClientEvent::LoggedIn(Account {
         user_id: UserId::new("me"),
@@ -610,6 +606,20 @@ fn signed_in_state() -> zalor_model::State {
         avatar_url: None,
     }));
     state
+}
+
+/// A model signed in as [`signed_in_state`], for the dialogs that are drawn from it.
+pub(crate) fn signed_in_model() -> (SharedModel, mpsc::Receiver<Command>) {
+    let (tx, commands) = mpsc::channel();
+    let model = SharedModel::new(
+        Box::new(tx),
+        &ModelOptions {
+            auto_start_login: false,
+            ..ModelOptions::default()
+        },
+    );
+    *model.lock().state_mut() = signed_in_state();
+    (model, commands)
 }
 
 fn dialog_fits_a_finger(what: &str, open: Dialog) {
@@ -675,4 +685,29 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         lock.screen(ui, &state, Some(&entry));
     });
     fits_a_finger("welcome", crate::welcome::show);
+}
+
+#[test]
+fn the_muted_callers_card_works_under_a_finger_at_every_size() {
+    let state = signed_in_state();
+    let mut prefs = crate::app_prefs::AppPrefs::default();
+    std::sync::Arc::make_mut(&mut prefs.muted_callers).insert("u:7".to_owned());
+    fits_a_finger("muted callers", |ui| {
+        crate::muted_callers_ui::show(ui, &mut prefs, &state);
+    });
+}
+
+#[test]
+fn the_profile_editor_works_under_a_finger_at_every_size() {
+    let (model, _commands) = signed_in_model();
+    let mut profile = crate::my_profile_ui::MyProfileUi::default();
+    let mut asked = false;
+    fits_a_finger("profile editor", |ui| {
+        if !std::mem::replace(&mut asked, true) {
+            crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::EditProfile);
+        }
+        profile.show(ui.ctx(), &mut model.lock());
+        // Each size has its own context.
+        asked = ui.ctx().cumulative_frame_nr() < 5;
+    });
 }
