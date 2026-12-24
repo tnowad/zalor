@@ -648,9 +648,17 @@ pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
 /// scrolling, and a dialog's main buttons in view without it
 /// ([`BELOW_THE_FOLD`] apart). Once with the modifier keys named as on
 /// Linux and Windows, once as on macOS, whatever system the test runs on.
-pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
+pub(crate) fn fits_a_finger(what: &str, screen: impl FnMut(&mut egui::Ui)) {
+    fits_a_finger_at(&SIZES, what, screen);
+}
+
+/// [`fits_a_finger`] at the given window sizes.
+fn fits_a_finger_at(sizes: &[(f32, f32)], what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::os::OperatingSystem::{Mac, Nix};
-    for (os, (width, height)) in [Nix, Mac].into_iter().flat_map(|os| SIZES.map(|s| (os, s))) {
+    for (os, (width, height)) in [Nix, Mac]
+        .into_iter()
+        .flat_map(|os| sizes.iter().map(move |s| (os, *s)))
+    {
         let ctx = egui::Context::default();
         ctx.set_os(os);
         crate::fonts::install(&ctx);
@@ -963,4 +971,35 @@ fn a_header_beside_the_chat_list_keeps_a_whole_vietnamese_name() {
             }
         }
     }
+}
+
+/// A larger system font on a phone held sideways leaves less height than any other size here:
+/// 320 points, from a 360 dp phone (`platform::system_config`).
+#[test]
+fn a_phone_with_a_large_font_held_sideways_still_works() {
+    const SIDEWAYS: [(f32, f32); 2] = [(568.0, 320.0), (669.0, 320.0)];
+    let state = signed_in_state();
+    let mut prefs = crate::app_prefs::AppPrefs::default();
+    let backup = crate::backup_ui::BackupStatus::default();
+    let storage = crate::StorageStatus::default();
+    let mut page = crate::settings_ui::SettingsState::default();
+    for open in [Dialog::Settings(Page::General), Dialog::Account] {
+        let what = format!("{open:?}");
+        let mut dialog = Some(open);
+        fits_a_finger_at(&SIDEWAYS, &what, |ui| {
+            let mut extra = crate::dialogs::DialogContext {
+                prefs: &mut prefs,
+                backup: &backup,
+                storage: &storage,
+                page: &mut page,
+            };
+            crate::dialogs::show(ui.ctx(), &mut dialog, &state, &mut extra);
+        });
+    }
+    let mut signing_in = zalor_model::State::new();
+    let _ = signing_in.start_qr_login();
+    let mut login = crate::login::LoginScreen::default();
+    fits_a_finger_at(&SIDEWAYS, "login", |ui| {
+        login.show(ui, &signing_in, Timestamp(0));
+    });
 }

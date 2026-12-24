@@ -498,6 +498,17 @@ fn strings<'local>(
     Ok(array)
 }
 
+/// Follows a change of the phone's language while the app's language is "system".
+pub(crate) fn system_language_changed() {
+    let Some(prefs) = hub(|h| h.model.is_some().then(|| h.prefs.clone())) else {
+        return;
+    };
+    if prefs.language.is_none() {
+        i18n::set_language(prefs.effective_language());
+        publish_labels();
+    }
+}
+
 /// The channel names and button labels, in the app's language.
 fn publish_labels() {
     let labels = [

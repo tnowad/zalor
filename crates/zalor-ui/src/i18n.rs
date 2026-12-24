@@ -153,8 +153,21 @@ pub fn with_lang<R>(lang: Lang, f: impl FnOnce() -> R) -> R {
 /// The language the environment asks for (`LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, `LANG`), else
 /// English. `LANGUAGE` may list several (`vi:en`); the first one we have wins.
 pub fn detect_system() -> Lang {
-    detect_from(|var| std::env::var(var).ok())
+    let told = match SYSTEM.load(Ordering::Relaxed) {
+        1 => Some(Lang::En),
+        2 => Some(Lang::Vi),
+        _ => None,
+    };
+    told.unwrap_or_else(|| detect_from(|var| std::env::var(var).ok()))
 }
+
+/// The system's language where the system says it while the app runs (Android), which counts
+/// more than the environment read at start.
+pub fn set_system_language(lang: Lang) {
+    SYSTEM.store(if lang == Lang::Vi { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+static SYSTEM: AtomicU8 = AtomicU8::new(0);
 
 pub(crate) fn detect_from(env: impl Fn(&str) -> Option<String>) -> Lang {
     for var in ["LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"] {

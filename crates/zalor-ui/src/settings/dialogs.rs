@@ -550,7 +550,7 @@ pub(crate) fn zoom_row(ui: &mut Ui) {
         ui.set_min_height(input_mode::target(ui.ctx(), crate::tokens::size::CONTROL));
         ui.label(t("settings.zoom"))
             .on_hover_text(t("settings.zoom_tip"));
-        let zoom = ui.ctx().zoom_factor();
+        let zoom = layout::user_zoom(ui.ctx());
         let mut next = zoom;
         if IconButton::new("−", t("zoom.out")).show(ui).clicked() {
             next = layout::zoom_step(zoom, -1);
@@ -567,7 +567,7 @@ pub(crate) fn zoom_row(ui: &mut Ui) {
             next = layout::zoom_step(zoom, 1);
         }
         if (next - zoom).abs() > f32::EPSILON {
-            ui.ctx().set_zoom_factor(next);
+            layout::set_user_zoom(ui.ctx(), next);
         }
     });
 }

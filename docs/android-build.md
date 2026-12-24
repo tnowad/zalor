@@ -314,6 +314,20 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - Only the settings notifications need (and theme and language) are saved between runs.
 - The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
 
+### Font size, dark mode and language
+
+The manifest keeps the activity when the phone's settings change, so `ZalorActivity` reports
+them at start and in `onConfigurationChanged`, and `zalor_ui::platform::system_config` follows
+them while the app runs:
+
+- **Font size.** `fontScale` from 0.9 to 1.3 multiplies the zoom, on top of the user's own.
+  Above 1 it stops where the window would have less than 320 x 568 points (either way up), so a
+  360 dp phone goes to 1.125 and a 320 dp one stays at 1. egui has no text-only scale, so
+  buttons and spacing grow with the text.
+- **Dark mode**, when the theme setting is "System".
+- **Language**, when the language setting is "System": the first of the phone's languages that
+  the app has, else English. Notification channels and buttons are renamed too.
+
 ### Background delivery and notifications
 
 zalor cannot receive Zalo's push messages, so messages arrive only while the process holds its

@@ -18,6 +18,8 @@
   instead of naming a system keyring.
 - The reason a saved sign-in or a sync key could not be used is shown whole on small screens
   instead of being cut after three lines.
+- Android: the app follows the phone's font size, its dark mode while the theme is "System", and
+  a change of the phone's language while the language is "System", without a restart.
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with

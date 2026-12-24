@@ -78,7 +78,7 @@ impl UiApp {
             self.apply_app_prefs(ui.ctx());
             ui.ctx().request_repaint_of(ViewportId::ROOT);
         }
-        self.prefs.zoom = ui.ctx().zoom_factor();
+        self.prefs.zoom = layout::user_zoom(ui.ctx());
         self.prefs.info_open = self.info_open;
         self.after_recording_bar(ui.ctx());
         let time = ui.input(|i| i.time);

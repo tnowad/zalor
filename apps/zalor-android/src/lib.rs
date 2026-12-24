@@ -18,7 +18,7 @@ use std::time::Duration;
 use zalor_backend::cache;
 use zalor_model::{Command, VideoFeed};
 use zalor_ui::{
-    AndroidApp, Lang, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
+    AndroidApp, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
     launch_android, set_qr_saver,
 };
 
@@ -104,9 +104,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         "zalor Android starting ({} backend)",
         if live::DEMO { "fake" } else { "live" }
     );
-    if app.config().language().as_deref() == Some("vi") {
-        zalor_ui::i18n::set_language(Lang::Vi);
-    }
+    // From the locale set above; what the activity reports counts more.
+    zalor_ui::i18n::set_language(zalor_ui::i18n::detect_system());
     let gallery_app = app.clone();
     set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
     if let Err(e) = media::install(&app) {

@@ -11,6 +11,7 @@ pub use winit::platform::android::activity::AndroidApp;
 
 use crate::app::Back;
 use crate::ime_bridge::{Bridge, ToJava};
+use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
     android_ime, mobile_notify,
@@ -150,11 +151,18 @@ impl eframe::App for AndroidShell {
         if self.ime.has_pending() {
             ctx.request_repaint();
         }
+        // Last, so that nothing else of this frame reads a zoom that is about to change.
+        if let Some(system) = system_config::current() {
+            system_config::follow_font_scale(ctx, system);
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some(insets) = self.insets(ctx) {
             raw_input.safe_area_insets = Some(insets);
+        }
+        if let Some(system) = system_config::current() {
+            system_config::follow_theme(system, raw_input);
         }
         let mut events = Vec::with_capacity(raw_input.events.len());
         for mut event in raw_input.events.drain(..) {

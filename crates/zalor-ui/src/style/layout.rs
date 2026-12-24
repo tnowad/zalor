@@ -151,6 +151,29 @@ impl UiPrefs {
     }
 }
 
+fn system_scale_id() -> egui::Id {
+    egui::Id::unique("zalor-system-scale")
+}
+
+/// The part of the zoom factor that follows the system's font size (a phone); 1 elsewhere.
+pub(crate) fn system_scale(ctx: &Context) -> f32 {
+    ctx.data(|d| d.get_temp(system_scale_id())).unwrap_or(1.0)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_system_scale(ctx: &Context, scale: f32) {
+    ctx.data_mut(|d| d.insert_temp(system_scale_id(), scale));
+}
+
+/// The zoom the user chose, which is what is shown, stepped and saved.
+pub(crate) fn user_zoom(ctx: &Context) -> f32 {
+    (ctx.zoom_factor() / system_scale(ctx) * 1000.0).round() / 1000.0
+}
+
+pub(crate) fn set_user_zoom(ctx: &Context, zoom: f32) {
+    ctx.set_zoom_factor(zoom * system_scale(ctx));
+}
+
 /// `zoom` one step in (`steps` > 0) or out, rounded to the step and kept in range.
 pub fn zoom_step(zoom: f32, steps: i8) -> f32 {
     let z = zoom + f32::from(steps) * ZOOM_STEP;
@@ -173,7 +196,7 @@ pub fn zoom_keys(ctx: &Context) {
     ];
     let reset = KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0);
     let zoom_out = KeyboardShortcut::new(Modifiers::COMMAND, Key::Minus);
-    let before = ctx.zoom_factor();
+    let before = user_zoom(ctx);
     let mut zoom = before;
     ctx.input_mut(|i| {
         if i.consume_shortcut(&reset) {
@@ -187,7 +210,7 @@ pub fn zoom_keys(ctx: &Context) {
         }
     });
     if (zoom - before).abs() > f32::EPSILON {
-        ctx.set_zoom_factor(zoom);
+        set_user_zoom(ctx, zoom);
     }
 }
 

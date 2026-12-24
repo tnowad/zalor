@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
+use zalor_ui::platform::system_config::{self, SystemConfig};
 use zalor_ui::platform::{
     ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
     safe_file_name, set_platform, shared_text, wake,
@@ -282,4 +283,39 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local
         ))
     })
     .resolve::<zalor_ui::jni_policy::Quiet>()
+}
+
+/// A size in dp; 0 (unknown) for what no screen has.
+fn dp(size: i32) -> f32 {
+    u16::try_from(size).map_or(0.0, f32::from)
+}
+
+/// What `ZalorActivity` reads from the system's configuration, at start and at each change.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorActivity_nativeConfiguration<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    font_scale: f32,
+    dark: bool,
+    languages: JString<'local>,
+    width_dp: i32,
+    height_dp: i32,
+) {
+    env.with_env(|env| {
+        let language = system_config::language_of(&languages.try_to_string(env)?);
+        let language_changed = system_config::report(SystemConfig {
+            font_scale,
+            dark,
+            language,
+            width_dp: dp(width_dp),
+            height_dp: dp(height_dp),
+        });
+        if language_changed {
+            crate::notify::system_language_changed();
+        }
+        wake();
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
