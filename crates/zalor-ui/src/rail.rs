@@ -2,15 +2,28 @@
 //! avatar (opens the account dialog), Messages with the unread badge, Contacts, and Settings at
 //! the bottom.
 
+use crate::components::badge::{self, Badge};
+use crate::components::focus_ring;
 use crate::i18n::{t, tf};
-use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Ui, Vec2, vec2};
+use crate::tokens::{radius, size, space};
+use egui::scroll_area::ScrollBarVisibility;
+use egui::{
+    Align2, CornerRadius, FontId, Pos2, Rect, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, vec2,
+};
 use zalor_model::State;
 use zalor_model::zalo_icons::{CHAT_FILLED, CLOUD_Z};
 
-use crate::{avatar, icons, theme};
+use crate::{avatar, icons, input_mode, theme};
 
 pub const WIDTH: f32 = 70.0;
 const TILE: Vec2 = vec2(54.0, 48.0);
+/// From one tile's top to the next's.
+const STEP: f32 = TILE.y + space::M;
+const AVATAR: f32 = size::AVATAR_SMALL;
+/// Above the avatar, under it, and below the last tile.
+const TOP: f32 = 16.0;
+const AVATAR_GAP: f32 = 22.0;
+const BOTTOM: f32 = 15.0;
 
 /// The rail's sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,19 +57,36 @@ fn is_cloud(c: &zalor_model::Conversation) -> bool {
     c.special == zalor_model::SpecialChat::MyCloud
 }
 
-/// The rail badge: the count, capped at "5+" like the reference.
-pub fn badge_label(unread: u32) -> Option<String> {
-    match unread {
-        0 => None,
-        1..=5 => Some(unread.to_string()),
-        _ => Some("5+".to_owned()),
-    }
-}
-
-/// Draws the rail into `ui` (the whole rail panel).
-#[expect(clippy::too_many_lines, reason = "the avatar and the two tile stacks")]
+/// Draws the rail into `ui` (the whole rail panel). In a window too short for all of it, it
+/// scrolls.
 pub fn show(
     ui: &mut Ui,
+    state: &State,
+    section: Section,
+    sidebar_collapsed: bool,
+) -> Option<RailAction> {
+    let room = ui.available_height();
+    // Messages, Contacts, Starred and To-do; the sidebar toggle, My Cloud, storage, tools and
+    // settings.
+    let top_tiles = if state.todo().is_enabled() { 4.0 } else { 3.0 };
+    let needed = TOP + AVATAR + AVATAR_GAP + (top_tiles + 5.0) * STEP + BOTTOM;
+    ScrollArea::vertical()
+        .id_salt("rail-scroll")
+        .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            let size = vec2(ui.available_width(), room.max(needed));
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            tiles(ui, rect, state, section, sidebar_collapsed)
+        })
+        .inner
+}
+
+/// The avatar, the sections from the top and the other tiles from the bottom of `rect`.
+#[expect(clippy::too_many_lines, reason = "the avatar and the two tile stacks")]
+fn tiles(
+    ui: &Ui,
+    rect: Rect,
     state: &State,
     section: Section,
     sidebar_collapsed: bool,
@@ -68,33 +98,15 @@ pub fn show(
     let has_cloud = state.conversations().any(is_cloud);
     let mut action = None;
     let p = theme::palette(ui);
-    let rect = ui.max_rect();
     let x = rect.center().x;
 
     // Own avatar.
-    let center = Pos2::new(x, rect.min.y + 16.0 + 20.0);
-    let avatar_rect = Rect::from_center_size(center, Vec2::splat(40.0));
-    let response = ui
-        .interact(
-            avatar_rect,
-            ui.scope_id().with("rail-account"),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if let Some(account) = state.account() {
-        avatar::show(
-            ui,
-            state,
-            center,
-            40.0,
-            (&account.display_name, account.user_id.as_str()),
-            account.avatar_url.as_deref(),
-        );
-        let response =
-            response.on_hover_text(tf("rail.account", &[("name", &account.display_name)]));
-        if response.clicked() {
-            action = Some(RailAction::Account);
-        }
+    let center = Pos2::new(x, rect.min.y + TOP + AVATAR / 2.0);
+    let avatar_rect = Rect::from_center_size(center, Vec2::splat(AVATAR));
+    if account_button(ui, state, "rail-account", center, AVATAR) {
+        action = Some(RailAction::Account);
+    }
+    if state.account().is_some() {
         ui.painter()
             .circle_stroke(center, 20.5, (1.0, p.rail_icon.gamma_multiply(0.8)));
         if state.user_mode().is_busy() {
@@ -107,52 +119,52 @@ pub fn show(
         }
     }
 
-    let mut y = avatar_rect.max.y + 22.0;
-    let tiles = [
+    let mut y = avatar_rect.max.y + AVATAR_GAP;
+    let sections = [
         (
             Icon::Chat,
             t("rail.messages"),
             Section::Messages,
-            badge_label(state.total_unread()),
+            state.total_unread(),
         ),
         (
             Icon::Glyph(icons::ADDRESS_BOOK),
             t("rail.contacts"),
             Section::Contacts,
-            None,
+            0,
         ),
         (
             Icon::Glyph(icons::STAR),
             t("rail.starred"),
             Section::Starred,
-            None,
+            0,
         ),
         (
             Icon::Glyph(icons::LIST_CHECKS),
             t("rail.todo"),
             Section::Todo,
-            None,
+            0,
         ),
     ];
     let todo_on = state.todo().is_enabled();
-    for (icon, hint, target, badge) in tiles {
+    for (icon, hint, target, unread) in sections {
         if target == Section::Todo && !todo_on {
             continue;
         }
-        let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
+        let at = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
         // The cloud tile takes the highlight while My Cloud is the open conversation.
         let selected = section == target && !(cloud && target == Section::Messages);
-        if self::tile(ui, tile, icon, hint, selected, badge.as_deref()) {
+        if tile(ui, at, icon, hint, selected, unread) {
             action = Some(RailAction::Section(target));
         }
-        y += TILE.y + 8.0;
+        y += STEP;
     }
 
     // The bottom stack, bottom up: settings, tools, storage, My Cloud (the official rail's
-    // order). Tools opens a menu ([`crate::tools_menu`]).
-    let step = vec2(0.0, -(TILE.y + 8.0));
+    // order), then the chat list's toggle. Tools opens a menu ([`crate::tools_menu`]).
+    let step = vec2(0.0, -STEP);
     let settings = Rect::from_min_size(
-        Pos2::new(x - TILE.x / 2.0, rect.max.y - 15.0 - TILE.y),
+        Pos2::new(x - TILE.x / 2.0, rect.max.y - BOTTOM - TILE.y),
         TILE,
     );
     if tile(
@@ -161,7 +173,7 @@ pub fn show(
         Icon::Glyph(icons::GEAR_SIX),
         t("info.settings"),
         false,
-        None,
+        0,
     ) {
         action = Some(RailAction::Settings);
     }
@@ -172,7 +184,7 @@ pub fn show(
         Icon::Glyph(icons::BRIEFCASE),
         t("rail.tools"),
         false,
-        None,
+        0,
     );
     if let Some(tool) = crate::tools_menu::popup(&response) {
         action = Some(RailAction::Tool(tool));
@@ -184,7 +196,7 @@ pub fn show(
         Icon::FolderCloud,
         t("rail.storage"),
         section == Section::Cloud,
-        None,
+        0,
     ) {
         action = Some(RailAction::Section(Section::Cloud));
     }
@@ -195,26 +207,53 @@ pub fn show(
         Icon::CloudZ,
         t("special.cloud"),
         cloud && section == Section::Messages,
-        None,
+        0,
     ) && has_cloud
     {
         action = Some(RailAction::Cloud);
     }
-    // The chat list's toggle (Ctrl+Shift+B) shows up on the rail only while the list is hidden.
-    if sidebar_collapsed {
-        let toggle = cloud_tile.translate(step);
-        if tile(
-            ui,
-            toggle,
-            Icon::Glyph(icons::SIDEBAR_SIMPLE),
-            t("rail.show_sidebar"),
-            true,
-            None,
-        ) {
-            action = Some(RailAction::ToggleSidebar);
-        }
+    // Ctrl+Shift+B with a pointer; lit while the list is hidden.
+    let hint = if sidebar_collapsed {
+        t("rail.show_sidebar")
+    } else {
+        t("rail.hide_sidebar")
+    };
+    if tile(
+        ui,
+        cloud_tile.translate(step),
+        Icon::Glyph(icons::SIDEBAR_SIMPLE),
+        hint,
+        sidebar_collapsed,
+        0,
+    ) {
+        action = Some(RailAction::ToggleSidebar);
     }
     action
+}
+
+/// The account's avatar, `side` across: opens the account dialog.
+fn account_button(ui: &Ui, state: &State, salt: &str, center: Pos2, side: f32) -> bool {
+    let Some(account) = state.account() else {
+        return false;
+    };
+    let area = Rect::from_center_size(center, Vec2::splat(input_mode::target(ui.ctx(), side)));
+    let hint = tf("rail.account", &[("name", &account.display_name)]);
+    let response = ui
+        .interact(area, ui.scope_id().with(salt), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&hint);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &hint));
+    avatar::show(
+        ui,
+        state,
+        center,
+        side,
+        (&account.display_name, account.user_id.as_str()),
+        account.avatar_url.as_deref(),
+    );
+    let ring = theme::palette(ui).rail_icon;
+    focus_ring(ui, &response, area, radius::CARD, ring);
+    response.clicked()
 }
 
 /// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
@@ -226,72 +265,58 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let cell = rect.width() / if state.todo().is_enabled() { 7.0 } else { 6.0 };
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
-    if let Some(account) = state.account() {
+    if state.account().is_some() {
         let c = center(0.0);
-        let response = ui
-            .interact(
-                Rect::from_center_size(c, TILE),
-                ui.scope_id().with("bar-account"),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(tf("rail.account", &[("name", &account.display_name)]));
-        avatar::show(
-            ui,
-            state,
-            c,
-            32.0,
-            (&account.display_name, account.user_id.as_str()),
-            account.avatar_url.as_deref(),
-        );
-        ui.painter()
-            .circle_stroke(c, 16.5, (1.5, p.rail_icon.gamma_multiply(0.6)));
-        if response.clicked() {
+        if account_button(ui, state, "bar-account", c, 32.0) {
             action = Some(RailAction::Account);
         }
+        ui.painter()
+            .circle_stroke(c, 16.5, (1.5, p.rail_icon.gamma_multiply(0.6)));
     }
     let tiles = [
         (
             Icon::Chat,
             t("rail.messages"),
             Some(Section::Messages),
-            badge_label(state.total_unread()),
+            state.total_unread(),
         ),
         (
             Icon::Glyph(icons::ADDRESS_BOOK),
             t("rail.contacts"),
             Some(Section::Contacts),
-            None,
+            0,
         ),
         (
             Icon::Glyph(icons::STAR),
             t("rail.starred"),
             Some(Section::Starred),
-            None,
+            0,
         ),
         (
             Icon::Glyph(icons::LIST_CHECKS),
             t("rail.todo"),
             Some(Section::Todo),
-            None,
+            0,
         ),
         (
             Icon::FolderCloud,
             t("rail.storage"),
             Some(Section::Cloud),
-            None,
+            0,
         ),
-        (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, None),
+        (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, 0),
     ];
     let todo_on = state.todo().is_enabled();
     let shown = tiles
         .into_iter()
         .filter(|t| t.2 != Some(Section::Todo) || todo_on);
-    for (i, (icon, hint, target, badge)) in shown.enumerate() {
+    // Seven cells on the narrowest phone are thinner than a tile.
+    let width = TILE.x.min(cell);
+    for (i, (icon, hint, target, unread)) in shown.enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "six tiles")]
-        let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), TILE);
+        let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), vec2(width, TILE.y));
         let selected = target == Some(section);
-        if tile(ui, tile_rect, icon, hint, selected, badge.as_deref()) {
+        if tile(ui, tile_rect, icon, hint, selected, unread) {
             action = Some(target.map_or(RailAction::Settings, RailAction::Section));
         }
     }
@@ -370,8 +395,8 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
     }
 }
 
-fn tile(ui: &Ui, rect: Rect, icon: Icon, hint: &str, selected: bool, badge: Option<&str>) -> bool {
-    tile_response(ui, rect, icon, hint, selected, badge).clicked()
+fn tile(ui: &Ui, rect: Rect, icon: Icon, hint: &str, selected: bool, unread: u32) -> bool {
+    tile_response(ui, rect, icon, hint, selected, unread).clicked()
 }
 
 fn tile_response(
@@ -380,50 +405,37 @@ fn tile_response(
     icon: Icon,
     hint: &str,
     selected: bool,
-    badge: Option<&str>,
+    unread: u32,
 ) -> egui::Response {
     let p = theme::palette(ui);
     let response = ui
         .interact(rect, ui.scope_id().with(("rail", hint)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, true, hint);
+        info.selected = selected.then_some(true);
+        info
+    });
+    // Keyboard focus may be on a tile scrolled out of sight.
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
     let painter = ui.painter();
+    let corner = CornerRadius::same(radius::CARD);
     if selected {
-        painter.rect_filled(rect, CornerRadius::same(8), p.rail_active);
+        painter.rect_filled(rect, corner, p.rail_active);
     } else if response.hovered() {
-        painter.rect_filled(
-            rect,
-            CornerRadius::same(8),
-            p.rail_active.gamma_multiply(0.5),
-        );
+        painter.rect_filled(rect, corner, p.rail_active.gamma_multiply(0.5));
     }
     paint_icon(painter, p, rect.center(), icon, selected);
-    if let Some(badge) = badge {
-        let label = painter.layout_no_wrap(
-            badge.to_owned(),
-            theme::semibold(10.0),
-            egui::Color32::WHITE,
-        );
-        let size = vec2((label.size().x + 8.0).max(16.0), 16.0);
-        let badge_rect = Rect::from_center_size(rect.center() + vec2(9.5, -12.0), size);
-        painter.rect_filled(badge_rect, CornerRadius::same(8), p.badge);
-        painter.galley(
-            badge_rect.center() - label.size() / 2.0,
-            label,
-            egui::Color32::PLACEHOLDER,
-        );
+    if unread > 0 {
+        // Over the icon's top right corner.
+        let right = rect.center() + vec2(19.0, -12.0);
+        Badge::new(unread)
+            .cap(badge::CAP_CHAT_LIST)
+            .paint(painter, p, right);
     }
+    focus_ring(ui, &response, rect, corner, p.rail_icon);
     response
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn badges_cap_at_five() {
-        assert_eq!(badge_label(0), None);
-        assert_eq!(badge_label(5).as_deref(), Some("5"));
-        assert_eq!(badge_label(6).as_deref(), Some("5+"));
-    }
 }
