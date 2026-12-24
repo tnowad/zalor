@@ -67,6 +67,7 @@ impl Platform {
 
 struct Rig {
     ctx: egui::Context,
+    size: egui::Vec2,
     log: MessageLog,
     state: State,
     platform: Platform,
@@ -76,6 +77,11 @@ struct Rig {
 }
 
 fn state_of(bodies: Vec<MessageBody>) -> State {
+    state_from("lan", bodies)
+}
+
+/// A group chat of `bodies`, all from `sender` ("me" is the account).
+fn state_from(sender: &str, bodies: Vec<MessageBody>) -> State {
     let mut state = State::new();
     state.apply(ClientEvent::LoggedIn(Account {
         user_id: UserId::new("me"),
@@ -98,7 +104,7 @@ fn state_of(bodies: Vec<MessageBody>) -> State {
             .map(|(i, body)| IncomingMessage {
                 server_id: MsgId::new(format!("m{i}")),
                 local_id: None,
-                sender: UserId::new("lan"),
+                sender: UserId::new(sender),
                 ts: Timestamp(1_700_000_000_000 + i * 60_000),
                 body,
                 reactions: zalor_model::Reactions::default(),
@@ -134,6 +140,7 @@ impl Rig {
         theme::apply(&ctx);
         let mut rig = Self {
             ctx,
+            size: vec2(400.0, 700.0),
             log: MessageLog::default(),
             state,
             platform,
@@ -152,7 +159,7 @@ impl Rig {
 
     fn frame(&mut self, events: Vec<Event>) {
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
@@ -600,4 +607,341 @@ fn select_text_ends_when_its_message_is_deleted() {
     rig.idle(3);
     assert!(rig.find("Done").is_none());
     assert_eq!(msg_select::text_mode(&rig.ctx), None);
+}
+
+// ---- swipe to reply -------------------------------------------------------------------------
+
+impl Rig {
+    fn replied(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|a| matches!(a, LogAction::Reply(_)))
+    }
+}
+
+#[test]
+fn a_swipe_towards_the_middle_replies() {
+    for platform in PLATFORMS {
+        for (sender, way) in [("lan", 1.0), ("me", -1.0)] {
+            let mut rig = Rig::new(platform, state_from(sender, vec![text("hello there")]));
+            let from = rig.at("hello there");
+            rig.frame(rig.platform.down(from));
+            let mut p = from;
+            for _ in 0..6 {
+                p.x += way * 15.0;
+                rig.frame(rig.platform.moved(p));
+            }
+            let pulled = rig.at("hello there").x - from.x;
+            assert!(
+                pulled * way > 40.0,
+                "{platform:?} {sender}: it follows ({pulled})"
+            );
+            rig.frame(rig.platform.up(p));
+            rig.idle(2);
+            assert!(rig.replied(), "{platform:?} {sender}");
+            assert!(
+                (rig.at("hello there").x - from.x).abs() < 0.5,
+                "back in place"
+            );
+            // The other way is not a reply.
+            rig.actions.clear();
+            rig.swipe(from, vec2(-way * 90.0, 0.0), 6);
+            assert!(!rig.replied(), "{platform:?} {sender}");
+        }
+    }
+}
+
+#[test]
+fn a_short_slow_swipe_or_a_scroll_does_not_reply() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, long_chat());
+        rig.tap(Pos2::new(350.0, 100.0));
+        let from = rig.at("line number 75");
+        rig.swipe(from, vec2(40.0, 0.0), 40);
+        rig.idle(3);
+        rig.swipe(from, vec2(60.0, 120.0), 8);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}");
+        // A sideways swipe leaves the log where it is.
+        let from = Pos2::new(120.0, 300.0);
+        rig.idle(60);
+        let before = rows(&rig);
+        rig.swipe(from, vec2(100.0, 20.0), 8);
+        rig.idle(3);
+        assert!(rig.replied(), "{platform:?}");
+        assert!(moved(&before, &rows(&rig)).abs() < 8.0, "{platform:?}");
+    }
+}
+
+#[test]
+fn a_swipe_from_the_screen_edge_or_in_select_text_does_nothing() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, one("hello there"));
+        let at = rig.at("hello there");
+        rig.swipe(Pos2::new(12.0, at.y), vec2(120.0, 0.0), 6);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}: the edge is Back's");
+        msg_select::begin_text(&rig.ctx, "a", rig.log.rows.as_ref().unwrap().uids[0]);
+        rig.idle(2);
+        rig.swipe(at, vec2(100.0, 0.0), 6);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}: the drag selects");
+    }
+}
+
+#[test]
+fn a_pinch_or_a_cancelled_touch_does_not_reply() {
+    let mut rig = Rig::new(Platform::Winit, one("hello there"));
+    let from = rig.at("hello there");
+    let to = from + vec2(100.0, 0.0);
+    let second = |phase| Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(2),
+        phase,
+        pos: Pos2::new(300.0, 100.0),
+        force: None,
+    };
+    rig.frame(rig.platform.down(from));
+    rig.frame(vec![second(TouchPhase::Start)]);
+    rig.frame(rig.platform.moved(to));
+    rig.frame(vec![second(TouchPhase::End)]);
+    rig.frame(rig.platform.up(to));
+    rig.idle(3);
+    assert!(!rig.replied(), "a pinch");
+    rig.frame(rig.platform.down(from));
+    rig.frame(rig.platform.moved(to));
+    rig.frame(vec![touch(TouchPhase::Cancel, to), Event::PointerGone]);
+    rig.idle(3);
+    assert!(!rig.replied(), "cancelled");
+    // And the next swipe works.
+    rig.swipe(from, vec2(100.0, 0.0), 6);
+    rig.idle(3);
+    assert!(rig.replied());
+}
+
+#[test]
+fn closing_the_conversation_ends_select_text() {
+    let mut rig = Rig::new(Platform::Winit, one("hello there"));
+    let uid = rig.log.rows.as_ref().unwrap().uids[0];
+    msg_select::begin_text(&rig.ctx, "a", uid);
+    rig.idle(2);
+    assert!(msg_select::text_mode(&rig.ctx).is_some());
+    // Back to the chat list for a frame, then the same conversation again.
+    let mut out = rig.ctx.run_ui(egui::RawInput::default(), |_| {});
+    out.textures_delta.clear();
+    rig.idle(1);
+    assert_eq!(msg_select::text_mode(&rig.ctx), None);
+}
+
+/// The targets under a bubble are 44 pt under a finger and do not overlap each other.
+#[test]
+fn reaction_targets_are_apart_for_a_finger() {
+    let mut state = one("hello there");
+    let conv = ConvId::new("a");
+    state.apply(ClientEvent::ReactionChanged {
+        conv: conv.clone(),
+        msg: MsgId::new("m0"),
+        user: UserId::new("lan"),
+        emoji: Some("👍".into()),
+    });
+    let mut rig = Rig::new(Platform::Winit, state);
+    rig.tap(Pos2::new(350.0, 100.0));
+    let bubble = Rect::from_min_size(Pos2::new(66.0, 100.0), vec2(120.0, 60.0));
+    let react = super::hover::react_target(&rig.ctx, bubble);
+    assert!(react.width() >= 44.0 && react.height() >= 44.0);
+    assert!(react.min.y >= bubble.max.y - 13.0);
+    assert!(react.max.y <= bubble.max.y + super::metrics::TOUCH_REACT_SPACE);
+}
+
+/// A voice message and, if `reacted`, an own newest message with a reaction.
+fn voice_state() -> State {
+    state_of(vec![MessageBody::Attachment(zalor_model::Attachment {
+        kind: zalor_model::AttachmentKind::Voice,
+        name: "a.aac".into(),
+        url: Some("https://example.com/a.aac".into()),
+        duration_ms: 12_000,
+        ..zalor_model::Attachment::default()
+    })])
+}
+
+/// The card is too low for two 44 pt buttons: "to text" must get the tap, not the save button.
+#[test]
+fn a_tap_on_to_text_converts_and_does_not_save() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, voice_state());
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        let button = rig.at(crate::icons::TEXT_AA);
+        for offset in [vec2(0.0, 0.0), vec2(-18.0, 18.0), vec2(18.0, -18.0)] {
+            rig.actions.clear();
+            rig.tap(button + offset);
+            assert!(
+                matches!(rig.actions.as_slice(), [LogAction::VoiceToText(_)]),
+                "{platform:?} {offset:?}: {:?}",
+                rig.actions
+            );
+        }
+        assert!(rig.find(crate::icons::DOWNLOAD_SIMPLE).is_none());
+    }
+}
+
+/// Rows with buttons inside the bubble are measured apart for a finger, and no taller than
+/// they estimate by much.
+#[test]
+fn template_card_buttons_are_a_target_tall_for_a_finger() {
+    for platform in PLATFORMS {
+        let state = state_of(vec![MessageBody::Template(Box::new(
+            zalor_model::Template {
+                buttons: vec![zalor_model::TemplateButton {
+                    label: "Open".into(),
+                    url: Some("https://example.com/open".into()),
+                    action: None,
+                }],
+                ..zalor_model::Template::default()
+            },
+        ))]);
+        let mut rig = Rig::new(platform, state);
+        let height = |rig: &Rig| rig.log.rows.as_ref().map_or(0.0, |r| r.heights[0]);
+        let mouse = height(&rig);
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        assert!(height(&rig) >= mouse + 11.0, "{mouse} {}", height(&rig));
+        let button = rig.at("Open");
+        rig.tap(button);
+        assert!(rig.opened("https://example.com/open"));
+    }
+}
+
+#[test]
+fn a_tap_on_a_link_card_opens_it() {
+    for platform in PLATFORMS {
+        let url = "https://example.com/card";
+        let card = MessageBody::Link(zalor_model::LinkPreview {
+            url: url.into(),
+            title: "A page".into(),
+            description: String::new(),
+            thumb_url: None,
+            site: String::new(),
+            sticker_pack: None,
+        });
+        let mut rig = Rig::new(platform, state_of(vec![card]));
+        let p = rig.at("A page");
+        rig.tap(p);
+        assert!(rig.opened(url), "{platform:?}");
+    }
+}
+
+#[test]
+fn the_status_pill_is_under_the_reactions() {
+    for touch in [false, true] {
+        let mut state = state_from("me", vec![text("hello there")]);
+        state.apply(ClientEvent::ReactionChanged {
+            conv: ConvId::new("a"),
+            msg: MsgId::new("m0"),
+            user: UserId::new("lan"),
+            emoji: Some("👍".into()),
+        });
+        let mut rig = Rig::new(Platform::Winit, state);
+        if touch {
+            rig.tap(Pos2::new(350.0, 100.0));
+            rig.idle(3);
+        }
+        let buttons = rig.react_buttons();
+        let pill = rig.at(crate::i18n::t("receipt.sent"));
+        let below = pill.y - super::metrics::STATUS_HEIGHT / 2.0 - buttons[0].y;
+        assert!(
+            below >= super::metrics::REACT_SIZE / 2.0,
+            "touch={touch}: {below}"
+        );
+    }
+}
+
+/// A long group name in the intro wraps inside a narrow log, above the avatars, and leaves the
+/// rows under it where they were.
+#[test]
+fn a_long_group_name_fits_the_intro() {
+    let name = "Hội đồng hương Thừa Thiên Huế tại Thành phố Hồ Chí Minh khóa hai nghìn hai mươi";
+    for width in [320.0, 360.0] {
+        let mut tops = Vec::new();
+        for name in ["Huế", name] {
+            let mut state = one("hello there");
+            let mut conv = state.conversation(&ConvId::new("a")).unwrap().clone();
+            conv.name = name.into();
+            state.apply(ClientEvent::ConversationsLoaded(vec![conv]));
+            let mut rig = Rig::new(Platform::Winit, state);
+            rig.size = vec2(width, 568.0);
+            rig.idle(4);
+            let painted = rig
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("the name");
+            let rect = painted.galley.rect.translate(painted.pos.to_vec2());
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width,
+                "{width}: {rect:?}"
+            );
+            assert!(painted.galley.rows.len() <= 2);
+            let header = rig.log.rows.as_ref().unwrap().header;
+            assert!((header - super::metrics::INTRO_HEIGHT).abs() < f32::EPSILON);
+            let avatars = super::metrics::INTRO_FIRST_ROW - super::metrics::INTRO_AVATAR / 2.0;
+            assert!(rect.height() <= avatars, "{width}: {rect:?}");
+            tops.push(rig.at("hello there").y);
+        }
+        assert!((tops[0] - tops[1]).abs() < 0.5, "{width}: {tops:?}");
+    }
+}
+
+/// A poll's widget and the card under its notice have taller buttons for a finger: their rows
+/// are measured again, not taken from the mouse's heights.
+#[test]
+fn poll_rows_are_measured_again_for_a_finger() {
+    use zalor_model::group_tools::{Poll, PollOption, ToolEvent};
+    for event in [None, Some("lan voted in the poll: Lunch?".to_owned())] {
+        let mut state = one("hello there");
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: IncomingMessage {
+                server_id: MsgId::new("p"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_100_000),
+                body: MessageBody::Poll(zalor_model::Poll {
+                    question: "Lunch?".into(),
+                    event: event.clone(),
+                    poll_id: Some(7),
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        state.apply(ClientEvent::GroupTools(ToolEvent::Loaded {
+            conv: ConvId::new("a"),
+            polls: Some(vec![Poll {
+                id: 7,
+                conv: ConvId::new("a"),
+                question: "Lunch?".into(),
+                options: vec![PollOption {
+                    id: 1,
+                    content: "Noodles".into(),
+                    ..PollOption::default()
+                }],
+                ..Poll::default()
+            }]),
+            reminders: None,
+            notes: None,
+        }));
+        let mut rig = Rig::new(Platform::Winit, state);
+        let height = |rig: &Rig| rig.log.rows.as_ref().map_or(0.0, |r| r.heights[1]);
+        let mouse = height(&rig);
+        rig.tap(Pos2::new(390.0, 100.0));
+        rig.idle(3);
+        assert!(
+            height(&rig) >= mouse + 11.0,
+            "{event:?}: {mouse} {}",
+            height(&rig)
+        );
+    }
 }

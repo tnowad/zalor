@@ -485,6 +485,12 @@ pub(crate) fn card_layout(
             template: Some(l),
         });
     }
+    // "Vote on your phone" wraps on a narrow card instead of being cut.
+    let footer_rows = if matches!(body, MessageBody::Poll(_)) {
+        2
+    } else {
+        1
+    };
     let width = card_width(max_width);
     let text_width = |lead: bool| if lead { width - TILE - 12.0 } else { width };
     let (banner, lead, title, text, footer, target) = match body {
@@ -638,7 +644,7 @@ pub(crate) fn card_layout(
         theme::regular(12.0),
         p.text_secondary,
         tw,
-        1,
+        footer_rows,
     );
     let mut text_h = 0.0;
     for g in [&title, &body, &footer].into_iter().flatten() {

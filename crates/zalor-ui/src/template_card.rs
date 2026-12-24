@@ -10,6 +10,7 @@
 //! Every part with a web link opens it on click, and known `action.*` parts run in the app
 //! ([`crate::card_actions`]); the rest are drawn but do nothing. Layout happens once per row width ([`layout`]), painting from it.
 
+use crate::input_mode;
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
@@ -158,6 +159,7 @@ impl Builder<'_> {
     }
 
     fn buttons(&mut self, t: &Template) {
+        let height = input_mode::target(self.painter.ctx(), BUTTON_H);
         for b in &t.buttons {
             self.y += 4.0;
             let target = target(b.url.as_ref(), b.action.as_ref());
@@ -176,12 +178,12 @@ impl Builder<'_> {
             ) else {
                 continue;
             };
-            let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, BUTTON_H));
+            let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, height));
             if let Some(target) = target {
                 self.links.push((rect, target));
             }
             self.parts.push(Part::Button { rect, galley: g });
-            self.y += BUTTON_H;
+            self.y += height;
         }
     }
 
@@ -356,7 +358,11 @@ pub(crate) fn paint(
     if let Some(widget) = &l.widget {
         crate::widget_card::paint(ui, state, widget, rect.min);
     }
-    let hovered = response.hover_pos().and_then(|pos| {
+    // A finger is gone in the frame that makes its click: ask where the click was first.
+    let at = response
+        .interact_pointer_pos()
+        .or_else(|| response.hover_pos());
+    let hovered = at.and_then(|pos| {
         l.links
             .iter()
             .find(|(r, _)| r.translate(origin).contains(pos))

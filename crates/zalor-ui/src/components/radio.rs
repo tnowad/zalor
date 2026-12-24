@@ -4,6 +4,7 @@
 use egui::{Id, Response, Ui};
 
 use super::checkbox::Mark;
+use crate::tokens::text;
 
 /// One radio button; [`show`] is a whole group.
 #[must_use = "a radio button does nothing until shown"]
@@ -12,6 +13,7 @@ pub struct Radio<'a> {
     selected: bool,
     label: &'a str,
     enabled: bool,
+    text_size: f32,
 }
 
 impl<'a> Radio<'a> {
@@ -21,11 +23,18 @@ impl<'a> Radio<'a> {
             selected,
             label,
             enabled: true,
+            text_size: text::BODY,
         }
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// The label's font size, for a choice that previews a size.
+    pub fn text_size(mut self, size: f32) -> Self {
+        self.text_size = size;
         self
     }
 
@@ -47,6 +56,7 @@ impl<'a> Radio<'a> {
             enabled: self.enabled,
             hide_label: false,
             round: true,
+            text_size: self.text_size,
         }
     }
 }

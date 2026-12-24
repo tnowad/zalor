@@ -9,13 +9,16 @@
 use egui::{Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, OutLink, State};
 
+use crate::components::icon_button::IconButton;
 use crate::i18n::t;
+use crate::input_mode;
 use crate::message_parts::{paint_cover, placeholder};
+use crate::tokens::space;
 
 /// Thumbnail edge.
 const THUMB: f32 = 64.0;
-/// Space to keep clear for the close button on the text's right.
-const CLOSE_SPACE: f32 = 36.0;
+/// The side of the close button with a mouse.
+const CLOSE: f32 = 24.0;
 
 /// Draws `conv`'s card, if any. Returns `true` when the user closed it.
 pub(super) fn show(ui: &mut Ui, state: &State, conv: &ConvId) -> bool {
@@ -29,7 +32,7 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
     let p = crate::theme::palette(ui);
     let mut closed = false;
     let mut opened = false;
-    let inner = crate::widgets::chip_inset().show(ui, |ui| {
+    crate::widgets::chip_inset().show(ui, |ui| {
         let frame = egui::Frame::new()
             .fill(p.page_bg)
             .corner_radius(4.0)
@@ -48,7 +51,8 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        let width = (ui.available_width() - CLOSE_SPACE).max(60.0);
+                        let close = input_mode::target(ui.ctx(), CLOSE);
+                        let width = (ui.available_width() - close - space::L).max(60.0);
                         let row = |ui: &mut Ui, text: &str, font, color| {
                             let mut job = egui::text::LayoutJob::simple_singleline(
                                 text.to_owned(),
@@ -81,22 +85,17 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
             opened = true;
         }
         // Top right, 8 px in (`.preview-close`).
+        let side = input_mode::target(ui.ctx(), CLOSE);
         let button = Rect::from_min_size(
-            egui::pos2(rect.right() - 8.0 - 24.0, rect.top() + 8.0),
-            vec2(24.0, 24.0),
+            egui::pos2(rect.right() - space::M - side, rect.top() + space::M),
+            vec2(side, side),
         );
         let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(button));
-        closed = crate::widgets::icon_button(
-            &mut close_ui,
-            crate::icons::X,
-            24.0,
-            t("common.close"),
-            true,
-            false,
-        )
-        .clicked();
+        closed = IconButton::new(crate::icons::X, t("common.close"))
+            .size(CLOSE)
+            .show(&mut close_ui)
+            .clicked();
     });
-    let _ = inner;
     if opened && !closed {
         ui.ctx().open_url(egui::OpenUrl::new_tab(&link.href));
     }
