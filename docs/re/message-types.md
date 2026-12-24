@@ -2,7 +2,7 @@
 
 This file covers every chat message type the official client renders: its wire `msgType`, the
 shape of its `content`, and the zalor body it becomes. The parser is
-`crates/zalo-client/src/content.rs`, and `apps/zalor/src/real/map.rs::body` turns its result
+`crates/zalo-client/src/content.rs`, and `crates/zalor-backend/src/real/map.rs::body` turns its result
 into a `zalor_model::MessageBody`. Every message goes through that one path:
 
 - history (`getrecentv2`);

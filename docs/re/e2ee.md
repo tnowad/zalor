@@ -2,7 +2,7 @@
 
 How the official Zalo PC client (26.11.x, `~/Projects/zalo-for-linux/app/pc-dist/`) encrypts
 1-1 and group chats, and what zalor implements (`crates/zalo-e2ee`,
-`apps/zalor/src/real/e2ee.rs`). Read-only study of the user's own install; nothing was copied.
+`crates/zalor-backend/src/real/e2ee.rs`). Read-only study of the user's own install; nothing was copied.
 
 Marks:
 

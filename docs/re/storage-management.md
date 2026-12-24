@@ -55,7 +55,7 @@ zalor [Z]:
 | on by default, per installation (`files.auto_download`) | `FilePrefs` |
 | at most 30 x 1024 x 1024 bytes; unknown size only for pictures and voice | `FilePrefs::should_auto_download` |
 | `.zip` is never fetched ahead | `AUTO_DOWNLOAD_SKIPPED` |
-| only files and voice messages that arrive live from someone else (not history, not own sends), two at a time, into `ZaloDownloads` and the download index | `apps/zalor/src/real/autodl.rs`, hooked in `Live::message` |
+| only files and voice messages that arrive live from someone else (not history, not own sends), two at a time, into `ZaloDownloads` and the download index | `crates/zalor-backend/src/real/autodl.rs`, hooked in `Live::message` |
 | a later "open" reuses the copy (`files::known_file`); the 7-day shelf life of the index applies | `download_index.rs` |
 
 Differences: pictures are fetched anyway to be shown (the photo cache), so the switch has nothing

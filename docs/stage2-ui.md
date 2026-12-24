@@ -466,7 +466,7 @@ What exists now, and where it departs from §4.
   `zalor-ui` (`UiApp`, QR login, chat list, conversation, `MessageLog`, composer) and
   `apps/zalor` (bootstrap, tokio thread, `RealBackend` on zalo-client/zalo-realtime in
   `src/real`, and the scripted `FakeBackend`, selected with `--fake` or `ZALOR_FAKE=1`).
-  `zalor-model` does not depend on `zalo-client`; the mapping lives in `apps/zalor/src/real`
+  `zalor-model` does not depend on `zalo-client`; the mapping lives in `crates/zalor-backend/src/real`
   (the command/event table is in `real/mod.rs`). The app also uses `zalo-client::sync2` (Sync V2),
   `zalo-e2ee`, `zalo-call`, `zalo-call-media`, `zalor-audio` and `zalor-video`.
 - **Async boundary** as in §4.2, with two differences. `zalor-ui` defines a `CommandSink` trait

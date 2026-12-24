@@ -7,7 +7,7 @@ android {
     namespace = "io.github.tnowad.zalor"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
-    // No Java or Kotlin sources: without this the Kotlin standard library is packed anyway.
+    // No Kotlin sources (the two classes are Java): without this the Kotlin standard library is packed anyway.
     enableKotlin = false
 
     defaultConfig {
@@ -17,5 +17,13 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = providers.gradleProperty("zalorVersion").getOrElse("dev")
+    }
+
+    // The debug key signs the APK, but it is not debuggable: `adb run-as` on a debuggable build
+    // reads the app's private files, the login session among them.
+    buildTypes {
+        getByName("debug") {
+            isDebuggable = false
+        }
     }
 }

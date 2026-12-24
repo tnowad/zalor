@@ -97,6 +97,16 @@ pub trait Platform: Send + Sync + 'static {
 /// Hands `path` to the desktop's opener (`ShellExecute`, `open`, `xdg-open`) without waiting for
 /// it. The path is a received file's name: it must never pass through a command interpreter
 /// (`cmd /C start` would run `a&calc.pdf`).
+#[cfg(target_os = "android")]
+pub fn open_with_system(_path: &Path) -> Result<(), String> {
+    // Needs an intent and a content provider, which the Android app does not have yet.
+    Err("opening files is not supported on Android yet".to_owned())
+}
+
+/// Hands `path` to the desktop's opener (`ShellExecute`, `open`, `xdg-open`) without waiting for
+/// it. The path is a received file's name: it must never pass through a command interpreter
+/// (`cmd /C start` would run `a&calc.pdf`).
+#[cfg(not(target_os = "android"))]
 pub fn open_with_system(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let opened = open::that_detached(path);
@@ -202,6 +212,8 @@ impl Platform for SystemPlatform {
         zalo_client::emoji_sheet::Cache::in_default_dir()
     }
 
+    /// Android has no keyring here: the E2EE key store stays a 0600 file in the app sandbox.
+    #[cfg(not(target_os = "android"))]
     fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
         Some(Arc::new(zalo_client::session::KeyringBackend::default()))
     }

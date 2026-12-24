@@ -98,7 +98,7 @@ you" above the chat (`STR_TODO_BANNER_*`).
 - `crates/zalo-client/src/api/todo.rs`: the calls above and the lenient task reader.
 - `crates/zalor-model/src/todo.rs`, `state/todo.rs`: tasks, classification, tabs and sections,
   optimistic status changes, `create_task`, live `chat.todo` lines.
-- `apps/zalor/src/real/todo.rs`: the wiring (sync loop, send-then-create, status then `get`).
+- `crates/zalor-backend/src/real/todo.rs`: the wiring (sync loop, send-then-create, status then `get`).
 - `crates/zalor-ui/src/todo_ui.rs`: the rail section "To-do", the board, the editor; the card of a
   `chat.todo` line is in `message_parts.rs` (`MessageBody::Task`).
 

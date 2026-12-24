@@ -333,7 +333,7 @@ Notes on these calls:
 - `ClientEvent::ReactionFailed` rolls the change back (one count off, or the removed reactions
   restored) and sets the error text to the server's error.
 
-**Backend** (`apps/zalor/src/real/social.rs`).
+**Backend** (`crates/zalor-backend/src/real/social.rs`).
 
 - `GroupReact` and `React` are sent with the target's `cliMsgId` and client `msgType`. Both come
   from `known.rs`, a cache of the last 20,000 messages the backend handed to the model (history,

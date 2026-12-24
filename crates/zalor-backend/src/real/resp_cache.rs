@@ -79,7 +79,7 @@ impl RespCache {
         static CACHE: OnceLock<Option<RespCache>> = OnceLock::new();
         CACHE
             .get_or_init(|| {
-                if cfg!(test) {
+                if cfg!(any(test, feature = "testing")) {
                     return Some(Self::open(None));
                 }
                 let dirs = directories::ProjectDirs::from("", "", "zalor")?;

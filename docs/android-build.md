@@ -182,12 +182,13 @@ working, composer visible above the keyboard, and a written verdict on Vietnames
 Items 1 to 4 and the check half of 14. It needs no account and no backend refactor, and it
 answers the question that decides the app shape. It does require the SDK/NDK licence acceptance.
 
-## 9. Building the demo APK
+## 9. Building the APK
 
-`apps/zalor-android` is the first part of M1: a `cdylib` with `android_main` that runs `zalor-ui`
-on the fake backend inside `android.app.NativeActivity` (no Java or Kotlin). NativeActivity was
-chosen over GameActivity (§5) because it needs no code of its own and winit reads no
-`GameTextInput` yet. The §2 to §4 text describes the tree before this.
+`apps/zalor-android` is a `cdylib` with `android_main` that runs `zalor-ui` inside
+`android.app.NativeActivity` (no Java or Kotlin) on the live backend, the `zalor-backend` crate
+the desktop app also runs. NativeActivity was chosen over GameActivity (§5) because it needs no
+code of its own and winit reads no `GameTextInput` yet. The §1 to §4 text describes the tree
+before this.
 
 Needs a JDK 17 or newer, Gradle 9.x, the Android SDK with `platforms;android-36`,
 `build-tools;36.0.0` and `ndk;28.2.13676358`, `cargo install cargo-ndk`, and
@@ -198,14 +199,52 @@ ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh             # arm64-v
 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh x86_64
 adb install -r apps/zalor-android/android/app/build/outputs/apk/debug/app-debug.apk
 adb logcat -s zalor
+DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backend, no account
 ```
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
-until the old one is removed. It asks for no permission.
+until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
 
 Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
-(read from the content rect, polled because winit does not report changes) and the Back key.
+(read from the content rect, polled because winit does not report changes), the Back key, and a
+0.5 s long-press as right-click (egui's long touch).
 
-Not done: it has not been run on a device or emulator; the Vietnamese typing spike (item 3);
-long-press for right-click menus (item 8); app-private paths (item 6), so settings are not kept
-and features that write files may fail; the CI check (item 14).
+### Text input
+
+winit still reports no IME events (§4 item 4), so the activity is now `ZalorActivity`, a
+`NativeActivity` subclass with one invisible view (`ImeView`) that the keyboard types into. No
+winit or egui change, no GameActivity, no androidx.
+
+- `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
+  autocorrect and swipe typing have what they need. After each change it sends the whole text and
+  selection over JNI.
+- `crates/zalor-ui/src/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
+  app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
+  tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
+- The composing underline is not drawn in the field; the text itself appears as it is typed.
+
+What the app does for the phone:
+
+- **Files.** `android_main` points `HOME`, the XDG directories and `TMPDIR` into the app's
+  private directory. The session is a 0600 `session.json` there (the `keyring` crate is left out
+  on Android, where its only store forgets everything). It is not encrypted with the Android
+  Keystore. Backups and device transfer are off.
+- **Login.** "Save QR to gallery" under the login code writes it to `Pictures/zalor`
+  (Android 10 or later), to be picked from the photos in the official app's scanner. Whether
+  that app accepts a login code from a picture is not known. The code expires; the pictures stay
+  until you delete them.
+- **TLS.** reqwest and the websocket use the bundled `webpki-roots`, not the system store.
+- **Logs.** `adb logcat -s zalor`: info and above, the payload-logging libraries capped, panic
+  messages scrubbed by `zalo-redact`.
+
+Not tried on a device or emulator: none of the above has run. Also open:
+
+- No notifications and no foreground service: nothing arrives once Android stops the process
+  (§4 item 7).
+- Logging in may end the account's desktop or web session (§4 item 6).
+- Calls, camera and screen share are not built; recording a voice message fails without the
+  microphone permission, which is not asked for.
+- No file, photo or folder pickers, no share sheet; opening a received file reports an error and
+  "Save to Downloads" writes inside the app's private directory, where no other app sees it.
+- Settings (theme, language, app lock) are not saved between runs.
+- The CI check (item 14).

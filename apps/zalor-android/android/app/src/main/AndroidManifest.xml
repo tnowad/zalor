@@ -1,17 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No uses-permission on purpose: the demo runs on the fake backend and needs none. -->
+<!-- INTERNET is the only permission: the login QR picture goes to the gallery through MediaStore,
+     which needs none from Android 10. Backups are off: the files hold the login session. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application
         android:allowBackup="false"
-        android:hasCode="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="zalor"
         android:theme="@style/Theme.Zalor">
 
         <!-- configChanges: the activity is not recreated (the event loop could not be). -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".ZalorActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"

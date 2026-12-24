@@ -65,7 +65,7 @@ runtime, as the web client does, and caches them per user.
    checks the PNG signature, and writes it to `<cache dir>/zalor/emoji/`
    (`~/.cache/zalor/emoji/` on Linux): `index.json` (URL and table, zalor's format) and
    `emoji.<hash>.png`. Sheets of older versions are removed.
-3. The desktop backend (`apps/zalor/src/real/emoji.rs`) starts this at startup with a
+3. The desktop backend (`crates/zalor-backend/src/real/emoji.rs`) starts this at startup with a
    cookie-less transport, so no session data goes to the CDN. It decodes the PNG off the
    runtime and sends `ClientEvent::EmojiSheetLoaded`. On any failure it only logs, and the UI
    keeps using fonts.

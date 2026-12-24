@@ -537,13 +537,13 @@ impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
 
 /// [`SecretBackend`] on the OS keyring (Secret Service, Keychain, Credential
 /// Manager).
-#[cfg(feature = "keyring")]
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
 #[derive(Debug, Clone)]
 pub struct KeyringBackend {
     service: String,
 }
 
-#[cfg(feature = "keyring")]
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
 impl KeyringBackend {
     pub fn new(service: impl Into<String>) -> Self {
         Self {
@@ -556,14 +556,14 @@ impl KeyringBackend {
     }
 }
 
-#[cfg(feature = "keyring")]
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
 impl Default for KeyringBackend {
     fn default() -> Self {
         Self::new(KEYRING_SERVICE)
     }
 }
 
-#[cfg(feature = "keyring")]
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
 impl SecretBackend for KeyringBackend {
     fn get(&self, account: &str) -> Result<Option<String>> {
         match self.entry(account)?.get_password() {
@@ -591,13 +591,13 @@ impl SecretBackend for KeyringBackend {
 /// `keyring` feature is on and [`keyring_enabled`], plain file otherwise.
 pub fn default_store() -> Result<Box<dyn SessionStore>> {
     let file = FileSessionStore::at_default_path()?;
-    #[cfg(feature = "keyring")]
+    #[cfg(all(feature = "keyring", not(target_os = "android")))]
     {
         Ok(Box::new(
             SplitSessionStore::new(file, KeyringBackend::default()).with_keyring(keyring_enabled()),
         ))
     }
-    #[cfg(not(feature = "keyring"))]
+    #[cfg(any(not(feature = "keyring"), target_os = "android"))]
     {
         Ok(Box::new(file))
     }
@@ -606,7 +606,7 @@ pub fn default_store() -> Result<Box<dyn SessionStore>> {
 /// Moves the default session's secrets to where the preference wants them (see
 /// [`SplitSessionStore::migrate`]). Blocking; call it off the UI thread.
 pub fn migrate_default() -> Result<Migration> {
-    #[cfg(feature = "keyring")]
+    #[cfg(all(feature = "keyring", not(target_os = "android")))]
     {
         SplitSessionStore::new(
             FileSessionStore::at_default_path()?,
@@ -615,7 +615,7 @@ pub fn migrate_default() -> Result<Migration> {
         .with_keyring(keyring_enabled())
         .migrate()
     }
-    #[cfg(not(feature = "keyring"))]
+    #[cfg(any(not(feature = "keyring"), target_os = "android"))]
     {
         Ok(Migration::Unchanged)
     }

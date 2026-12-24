@@ -110,7 +110,7 @@ The client makes these lines itself from the controls. They are not chat message
   - `Command::CreateGroup`;
   - `ClientEvent::GroupCreated { conversation, open }`;
   - a group's first message now makes a group row (`g:` ids), not a 1-1 row.
-- **Backend:** `apps/zalor/src/real/group_create.rs`.
+- **Backend:** `crates/zalor-backend/src/real/group_create.rs`.
   - **create:** list and open the group; add the line "You created the group"; upload the photo
     if one was picked; refresh with `getmg-v2`.
   - **join with the account:** list the group from the event, then refresh it.

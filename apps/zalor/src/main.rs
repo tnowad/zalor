@@ -17,10 +17,8 @@
 //! ([`backup`]) are described in docs/settings.md.
 
 mod autostart;
-mod backend;
 mod backup;
 mod backup_crypt;
-mod cache;
 mod call_media;
 mod dbus_extras;
 mod desktop;
@@ -33,9 +31,7 @@ mod logging;
 mod mpris;
 mod network;
 mod notify;
-mod real;
 mod ringer;
-mod service;
 mod session;
 mod settings;
 mod signals;
@@ -46,7 +42,6 @@ mod start_guard;
 mod storage;
 mod system;
 mod tray;
-mod video;
 
 #[cfg(test)]
 mod fake_tests;
@@ -54,6 +49,7 @@ mod fake_tests;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use zalor_backend::{backend, cache, real, service, video};
 use zalor_model::{Command, VideoFeed};
 
 use backend::ClientThread;
@@ -170,6 +166,10 @@ fn start_session_watchers(
 #[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
     logging::init();
+    // What the desktop does for the length of a call (awake, other players paused).
+    zalor_backend::call_media::set_hook(|pause_others| {
+        Box::new(call_media::CallMedia::start(pause_others))
+    });
     zalo_client::install_crypto_provider();
     let fake = use_fake_backend();
 

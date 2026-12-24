@@ -7,7 +7,7 @@
 //!
 //! This crate deliberately does not depend on `zalo-client`; the mapping from the client's
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
-//! (`apps/zalor/src/real`).
+//! (`crates/zalor-backend/src/real`).
 
 mod account_security;
 pub mod app_lock;

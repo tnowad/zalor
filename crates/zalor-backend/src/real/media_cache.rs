@@ -98,7 +98,7 @@ impl MediaCache {
         static CACHE: OnceLock<Option<MediaCache>> = OnceLock::new();
         CACHE
             .get_or_init(|| {
-                if cfg!(test) {
+                if cfg!(any(test, feature = "testing")) {
                     return None;
                 }
                 let dirs = directories::ProjectDirs::from("", "", "zalor")?;

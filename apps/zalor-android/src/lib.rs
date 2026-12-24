@@ -1,28 +1,22 @@
-//! zalor Android demo: the full egui app running on the scripted fake backend, with no account
-//! and no network (the manifest asks for no permission at all). The crate is Android-only; on
-//! other targets it is empty so the workspace still checks.
+//! zalor on Android: the egui app on the live backend (`zalor-backend`), or on the scripted
+//! fake one with the `demo` feature. The crate is Android-only; on other targets it is empty so
+//! the workspace still checks.
 //!
 //! `NativeActivity` loads this library and calls `android_main` on a thread of its own. Built
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
-use std::thread;
+mod gallery;
+mod live;
 
-use zalor_fake::{Backend, FakeBackend, FakeScript};
-use zalor_model::Command;
+use std::time::Duration;
+
+use zalor_backend::cache;
+use zalor_model::{Command, VideoFeed};
 use zalor_ui::{
-    AndroidApp, CommandSink, Lang, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker,
-    event_channel, launch_android,
+    AndroidApp, Lang, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
+    launch_android, set_qr_saver,
 };
-
-/// Forwards UI commands to the fake backend's runtime.
-struct CmdSink(tokio::sync::mpsc::UnboundedSender<Command>);
-
-impl CommandSink for CmdSink {
-    fn send(&self, command: Command) -> bool {
-        self.0.send(command).is_ok()
-    }
-}
 
 /// The library's entry point, looked up by name by the activity glue.
 #[expect(
@@ -31,12 +25,21 @@ impl CommandSink for CmdSink {
 )]
 #[unsafe(no_mangle)]
 extern "Rust" fn android_main(app: AndroidApp) {
+    // The libraries that log payloads or cookies are capped, as on the desktop.
+    let mut filter = String::from("info");
+    for target in zalo_redact::QUIET_TARGETS {
+        filter.push(',');
+        filter.push_str(target);
+        filter.push_str("=warn");
+    }
     android_logger::init_once(
         android_logger::Config::default()
             .with_tag("zalor")
-            .with_max_level(log::LevelFilter::Info),
+            .with_max_level(log::LevelFilter::Info)
+            .with_filter(android_logger::FilterBuilder::new().parse(&filter).build()),
     );
-    std::panic::set_hook(Box::new(|info| log::error!("{info}")));
+    // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
+    zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
     let status = match run(app) {
         Ok(()) => 0,
         Err(e) => {
@@ -50,33 +53,55 @@ extern "Rust" fn android_main(app: AndroidApp) {
 }
 
 fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
-    log::info!("zalor Android demo starting (fake backend)");
+    // First: nothing may look for a directory, or start a thread, before this.
+    live::use_private_dirs(&app)?;
+    log::info!(
+        "zalor Android starting ({} backend)",
+        if live::DEMO { "fake" } else { "live" }
+    );
     if app.config().language().as_deref() == Some("vi") {
         zalor_ui::i18n::set_language(Lang::Vi);
     }
+    let gallery_app = app.clone();
+    set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
 
-    let (events, events_rx) = event_channel();
-    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("zalor-rt")
-        .enable_time()
-        .build()?;
-    thread::Builder::new()
-        .name("zalor-client".into())
-        .spawn(move || {
-            runtime.block_on(FakeBackend::new(FakeScript::default()).run(cmd_rx, events));
-        })?;
-
-    // ModelOptions::default() sets auto_start_login, so the demo asks for a QR code right away.
-    let model = SharedModel::new(Box::new(CmdSink(cmd_tx)), &ModelOptions::default());
     let waker = Waker::new();
-    let _model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), None)?;
+    let video = VideoFeed::new();
+    let wake = waker.clone();
+    video.set_notify(move || wake.wake());
+    let (events, events_rx) = event_channel();
+    let (client, commands) = live::spawn_client(events, &video)?;
+    // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
+    // login. The fake one waits to be asked.
+    let model = SharedModel::new(
+        Box::new(commands),
+        &ModelOptions {
+            auto_start_login: live::DEMO,
+            video,
+            ..ModelOptions::default()
+        },
+    );
+    // The last run's chat list, before the first frame and any network call.
+    let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
+        let restored = cache::restore(&model, &dir);
+        cache::CacheSaver::spawn(model.clone(), dir, restored)
+            .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
+            .ok()
+    });
+    let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), None)?;
 
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
         ..LaunchOptions::default()
     };
-    launch_android(&options, &waker, model, app)?;
+    let result = launch_android(&options, &waker, model.clone(), app);
+
+    model.lock().dispatch(Command::Shutdown);
+    client.join(Duration::from_secs(3));
+    model_thread.join(Duration::from_secs(1));
+    if let Some(saver) = cache_saver {
+        saver.finish();
+    }
+    result?;
     Ok(())
 }

@@ -35,8 +35,6 @@ rand_core = { version = "0.6.4", features = ["getrandom"] }
 directories.workspace = true
 log.workspace = true
 getrandom = "0.2"
-# Linux uses the blocking Secret Service client (needs libdbus at build time).
-keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 md-5.workspace = true
 # Only for `install_crypto_provider`; the same version and provider reqwest uses.
 rustls = { workspace = true, features = ["ring", "std"] }
@@ -46,6 +44,12 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
 url = "2"
+
+# Not on Android, where this crate's only store is an in-memory mock: there the secrets stay in
+# the 0600 session file in the app's private directory, whatever the `keyring` feature says.
+# Linux uses the blocking Secret Service client (needs libdbus at build time).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
