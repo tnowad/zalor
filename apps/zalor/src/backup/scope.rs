@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use zalor_model::Snapshot;
+use zalor_model::storage::AUTO_DOWNLOAD_SIZES_MB;
 use zalor_ui::AccountPrefs;
 use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
 
@@ -13,6 +14,8 @@ use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
+/// The longest quick reaction a restore takes.
+const MAX_REACTION_CHARS: usize = 8;
 
 /// The per-account folders an archive holds, and where each keeps the file of `uid`.
 pub fn account_files(uid: &str) -> [String; 3] {
@@ -207,49 +210,144 @@ fn legacy_prefs(fields: &serde_json::Map<String, Value>) -> Option<AccountPrefs>
     (old != AccountPrefs::default()).then_some(old)
 }
 
-/// The settings after a restore by `uid`: the archive's for the app, this computer's for the
-/// machine and for every account.
-pub fn restored_settings(kept: &Settings, mut restored: Settings, uid: &str) -> Settings {
-    restored.autostart = kept.autostart;
-    restored.start_minimized = kept.start_minimized;
-    // Where this machine keeps the login is not the backup's to decide.
-    restored.store_in_keyring = kept.store_in_keyring;
-    // So are the folder files are saved to and the types that open without asking: an archive
-    // can come from anyone.
-    restored.files.save_dir.clone_from(&kept.files.save_dir);
-    restored
-        .files
-        .trusted_extensions
-        .clone_from(&kept.files.trusted_extensions);
+/// The settings after a restore by `uid`. An archive can come from anyone, so this takes from
+/// it only what is named here, over this computer's settings. The pattern lists every field: a
+/// new setting does not compile until it is put on one side.
+pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Settings {
+    let Settings {
+        // Looks and habits: the archive's.
+        close_to_tray,
+        notifications,
+        ui_zoom_percent,
+        chat_list_width,
+        sidebar_collapsed,
+        info_panel_open,
+        theme,
+        language,
+        notify_sound,
+        notify_calls,
+        notify_muted_mentions,
+        dnd,
+        follow_system_dnd,
+        notify_direct,
+        notify_groups,
+        notify_reactions,
+        notify_birthdays,
+        sheet_paste,
+        status_on_taskbar,
+        pause_media_in_calls,
+        sticker_suggest,
+        show_typing,
+        double_click_reply,
+        suggest_mentions,
+        chat,
+        avatar_background,
+        screenshot_keys,
+        sync_suggest,
+        react_button,
+        // The archive's, within limits.
+        quick_reaction,
+        files,
+        // The archive's only where it shows or unlocks less.
+        show_preview,
+        preview_direct,
+        preview_groups,
+        desktop_search,
+        lock_with_screen,
+        // This account's own only.
+        app_lock,
+        sync_handled,
+        // This computer's: how it starts, where it keeps the login, its window, what is muted
+        // for the moment.
+        autostart: _,
+        start_minimized: _,
+        store_in_keyring: _,
+        window: _,
+        dnd_until_ms: _,
+        muted_until_ms: _,
+        // Every account's preferences stay as they are here; the restore's own are put in by
+        // the caller ([`restored_prefs`]).
+        mute_exceptions: _,
+        muted_callers: _,
+        account: _,
+        unowned_declined: _,
+        accounts: _,
+        unowned: _,
+        translate_allowed: _,
+        favorites: _,
+        mutes: _,
+        mutes_synced: _,
+        extra: _,
+    } = restored;
+    let mut new = Settings {
+        close_to_tray,
+        notifications,
+        ui_zoom_percent,
+        chat_list_width,
+        sidebar_collapsed,
+        info_panel_open,
+        theme,
+        language,
+        notify_sound,
+        notify_calls,
+        notify_muted_mentions,
+        dnd,
+        follow_system_dnd,
+        notify_direct,
+        notify_groups,
+        notify_reactions,
+        notify_birthdays,
+        sheet_paste,
+        status_on_taskbar,
+        pause_media_in_calls,
+        sticker_suggest,
+        show_typing,
+        double_click_reply,
+        suggest_mentions,
+        chat,
+        avatar_background,
+        screenshot_keys,
+        sync_suggest,
+        react_button,
+        show_preview: kept.show_preview && show_preview,
+        preview_direct: kept.preview_direct && preview_direct,
+        preview_groups: kept.preview_groups && preview_groups,
+        desktop_search: kept.desktop_search && desktop_search,
+        lock_with_screen: kept.lock_with_screen || lock_with_screen,
+        ..kept.clone()
+    };
+    // A reaction is sent to other people: an emoji or a code, not a text.
+    if quick_reaction.chars().count() <= MAX_REACTION_CHARS {
+        new.quick_reaction = quick_reaction;
+    }
+    // Not where files are saved, nor which types open without asking.
+    new.files.auto_download = files.auto_download;
+    new.files.auto_download_videos = files.auto_download_videos;
+    if AUTO_DOWNLOAD_SIZES_MB.contains(&files.auto_download_max_mb) {
+        new.files.auto_download_max_mb = files.auto_download_max_mb;
+    }
     // A passcode set here stays; one of the account's own from the archive can only add a lock.
-    let mut lock = kept.app_lock.clone();
-    if lock.get(uid).is_none()
-        && let Some(entry) = restored.app_lock.get(uid)
+    if new.app_lock.get(uid).is_none()
+        && let Some(entry) = app_lock.0.get(uid)
     {
-        lock.set(uid, entry.clone());
+        new.app_lock.set(uid, entry.clone());
     }
-    restored.app_lock = lock;
-    // Every account's preferences stay; the restore's own are put in afterwards.
-    let mine = kept.app_prefs();
-    let mut theirs = restored.app_prefs();
-    theirs.account = mine.account;
-    theirs.unowned_declined = mine.unowned_declined;
-    theirs.accounts = mine.accounts;
-    theirs.unowned = mine.unowned;
-    theirs.mutes = mine.mutes;
-    theirs.mute_exceptions = mine.mute_exceptions;
-    theirs.muted_callers = mine.muted_callers;
-    theirs.favorites = mine.favorites;
-    theirs.translate_allowed = mine.translate_allowed;
-    theirs.mutes_synced = mine.mutes_synced;
-    restored.set_app_prefs(&theirs);
-    restored.extra.clone_from(&kept.extra);
-    let handled = restored.sync_handled.contains(uid);
-    restored.sync_handled.clone_from(&kept.sync_handled);
-    if handled {
-        restored.sync_handled.insert(uid.to_owned());
+    if sync_handled.contains(uid) {
+        new.sync_handled.insert(uid.to_owned());
     }
-    restored
+    new
+}
+
+/// The account's preferences after a restore: the call exceptions and quick contacts of the
+/// archive. The mutes stay those here (they are written to the account on the server, which an
+/// old archive must not change), and so does the consent to translate, which only the user gives.
+pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPrefs {
+    AccountPrefs {
+        mute_exceptions: restored.mute_exceptions,
+        muted_callers: restored.muted_callers,
+        favorites: restored.favorites,
+        ..kept
+    }
 }
 
 #[cfg(test)]
@@ -307,5 +405,49 @@ mod tests {
         assert!(restored.files.trusted_extensions.is_empty());
         // The rest of the choices do travel.
         assert!(!restored.files.auto_download);
+    }
+
+    /// A crafted archive cannot loosen anything or speak for the user.
+    #[test]
+    fn a_restore_takes_nothing_it_is_not_allowed_to() {
+        let kept = Settings {
+            show_preview: false,
+            preview_direct: false,
+            preview_groups: false,
+            desktop_search: false,
+            ..Settings::default()
+        };
+        let mut archived = Settings {
+            lock_with_screen: false,
+            autostart: true,
+            store_in_keyring: false,
+            dnd_until_ms: i64::MAX,
+            muted_until_ms: i64::MAX,
+            quick_reaction: "a whole sentence".into(),
+            theme: zalor_ui::ThemeChoice::Dark,
+            ..Settings::default()
+        };
+        archived.files.auto_download_max_mb = u32::MAX;
+        archived.window.maximized = true;
+        archived.extra.insert("mutes".into(), Value::Null);
+        let restored = restored_settings(&kept, archived, "me");
+        assert_eq!(
+            restored,
+            Settings {
+                theme: zalor_ui::ThemeChoice::Dark,
+                ..kept
+            }
+        );
+
+        let mut here = AccountPrefs::default();
+        here.mutes.mute("u:a", 5);
+        let mut theirs = AccountPrefs::default();
+        theirs.mutes.mute("u:b", 5);
+        theirs.translate_allowed.insert("u:c".into());
+        theirs.favorites.insert("u:d".into());
+        let restored = restored_prefs(here.clone(), theirs);
+        assert_eq!(restored.mutes, here.mutes);
+        assert!(restored.translate_allowed.is_empty());
+        assert!(restored.favorites.contains("u:d"));
     }
 }

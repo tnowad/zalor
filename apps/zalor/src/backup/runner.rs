@@ -351,7 +351,8 @@ impl BackupRunner {
             }
             if let Some(prefs) = scoped.prefs {
                 let mut all = s.app_prefs();
-                all.put_account(&uid, prefs);
+                let kept = all.all_accounts().remove(&uid).unwrap_or_default();
+                all.put_account(&uid, super::scope::restored_prefs(kept, prefs));
                 s.set_app_prefs(&all);
             }
         });
