@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use chrono::{Datelike, Duration, NaiveDateTime};
-use egui::{Context, Id};
+use egui::{Context, Id, RichText};
 use zalor_model::organizer::arrange::Arrangement;
 use zalor_model::{ConvId, MsgId, Timestamp, UserId};
 
@@ -15,7 +15,7 @@ use crate::group_tools::time::{from_local, parse, when};
 use crate::i18n::{t, tf};
 use crate::keyboard::Kind;
 use crate::model::ModelCore;
-use crate::tokens::{size, space};
+use crate::tokens::{size, space, text};
 use crate::{input_mode, modal};
 
 /// One of the ready-made times.
@@ -66,7 +66,7 @@ struct Open {
 /// A chat was snoozed: the arrangement before, for "Undo", and when.
 #[derive(Clone)]
 struct Done {
-    before: Arc<Arrangement>,
+    arranged: Arc<(Arrangement, Arrangement)>,
     until: Timestamp,
     at: f64,
     account: Option<UserId>,
@@ -99,14 +99,14 @@ pub(crate) fn request(ctx: &Context, conv: ConvId, msg: Option<MsgId>) {
 pub(crate) fn take_done(
     ctx: &Context,
     account: Option<&UserId>,
-) -> Option<(String, Box<Arrangement>)> {
+) -> Option<(String, Box<(Arrangement, Arrangement)>)> {
     let done = ctx.data_mut(|d| d.remove_temp::<Option<Done>>(done_id()))??;
     // Another account's arrangement must never be put back.
     let fresh = ctx.input(|i| i.time) - done.at < crate::undo_delete::SECONDS;
     (fresh && done.account.as_ref() == account).then(|| {
         (
             tf("undo.snoozed", &[("time", &when(done.until))]),
-            Box::new(Arc::unwrap_or_clone(done.before)),
+            Box::new(Arc::unwrap_or_clone(done.arranged)),
         )
     })
 }
@@ -138,6 +138,16 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
         let mut chosen = None;
         dialog::body(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::M;
+            let note = if open.msg.is_some() {
+                t("snooze.message_note")
+            } else {
+                t("snooze.chat_note")
+            };
+            let p = crate::theme::palette(ui);
+            let note = RichText::new(note)
+                .size(text::CAPTION)
+                .color(p.text_secondary);
+            ui.add(egui::Label::new(note).wrap());
             for preset in Preset::ALL {
                 let Some(at) = local.and_then(|now| preset.at(now)).and_then(from_local) else {
                     continue;
@@ -189,7 +199,7 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
 }
 
 fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
-    let before = Arc::new(core.state().arrangement().clone());
+    let before = core.state().arrangement().clone();
     let state = core.state_mut();
     match &open.msg {
         Some(msg) => {
@@ -200,7 +210,7 @@ fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
         None => {
             if state.snooze_chat(&open.conv, until) {
                 let done = Done {
-                    before,
+                    arranged: Arc::new((before, core.state().arrangement().clone())),
                     until,
                     at: ctx.input(|i| i.time),
                     account: core.state().account().map(|a| a.user_id.clone()),

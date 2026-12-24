@@ -109,10 +109,12 @@ impl State {
 
     /// Conversations of `tab` with something unread (for the tab's dot).
     pub fn unread_in(&self, tab: ChatTab) -> usize {
+        // With the Media Box a tab of its own, its chats are counted there and nowhere else.
+        let boxed = self.arrangement.media_box_tab && !self.organizer.media_box_off;
         self.conversations
             .values()
-            .filter(|c| self.in_tab(c, tab) && c.has_unread() && !self.is_hidden(&c.id))
-            .filter(|c| !self.is_set_aside(&c.id))
+            .filter(|c| self.in_tab(c, tab) && c.has_unread() && self.counts_unread(&c.id))
+            .filter(|c| !(boxed && !c.is_pinned() && is_official(c)))
             .count()
     }
 
@@ -120,7 +122,7 @@ impl State {
     pub fn total_unread(&self) -> u32 {
         self.conversations
             .values()
-            .filter(|c| !self.is_hidden(&c.id) && !self.is_set_aside(&c.id))
+            .filter(|c| self.counts_unread(&c.id))
             .map(|c| c.unread)
             .sum()
     }

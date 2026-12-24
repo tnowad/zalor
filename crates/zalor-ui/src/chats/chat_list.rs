@@ -496,7 +496,7 @@ impl ChatList {
             FilterPick::MarkAllRead => {
                 let unread = state
                     .conversations()
-                    .filter(|c| c.has_unread())
+                    .filter(|c| c.has_unread() && state.counts_unread(&c.id))
                     .map(|c| c.id.clone())
                     .collect();
                 self.out.intents.push(ListIntent::Bulk(Bulk::Read, unread));
@@ -915,8 +915,8 @@ impl ChatList {
             core.state_mut().set_archive_stays(stays);
         }
         let account = core.state().account().map(|a| &a.user_id);
-        if let Some((text, before)) = crate::snooze::take_done(ctx, account) {
-            let reversal = crate::reversal::Reversal::arrangement(text, before);
+        if let Some((text, arranged)) = crate::snooze::take_done(ctx, account) {
+            let reversal = crate::reversal::Reversal::arrangement(text, arranged);
             self.undoable.offer(ctx, core, reversal);
         }
         let back = self.undoable.drive(ctx, core, &mut self.mute_requests);

@@ -65,6 +65,14 @@ impl State {
         self.is_snoozed(conv) || self.is_archived(conv)
     }
 
+    /// Whether the unread messages of `conv` are counted: on the tabs and folders, the rail,
+    /// the tray, the window's title and a phone's widget and badge. A hidden, archived or
+    /// snoozed chat is in none of them. A muted one the platform's places leave out on top of
+    /// this, as they did before there was an archive.
+    pub fn counts_unread(&self, conv: &ConvId) -> bool {
+        !self.is_hidden(conv) && !self.is_set_aside(conv)
+    }
+
     /// Archives `conv`, or takes it back. Whether anything changed.
     pub fn set_archived(&mut self, conv: &ConvId, on: bool) -> bool {
         if self.is_hidden(conv) || self.is_archived(conv) == on {
@@ -182,10 +190,14 @@ impl State {
             return None;
         }
         let a = &self.arrangement;
+        // One of a chat that is not loaded waits until it is: it must neither be dropped nor
+        // keep the reminder thread waking for it.
+        let known = |c: &ConvId| self.conversations.contains_key(c);
         a.snoozed
-            .values()
-            .copied()
-            .chain(a.messages.iter().map(|m| m.until))
+            .iter()
+            .filter(|(c, _)| known(c))
+            .map(|(_, t)| *t)
+            .chain(a.messages.iter().filter(|m| known(&m.conv)).map(|m| m.until))
             .min()
     }
 
@@ -197,8 +209,9 @@ impl State {
         }
         let a = &mut self.arrangement;
         let mut due: Vec<DueSnooze> = Vec::new();
+        let known = &self.conversations;
         a.snoozed.retain(|conv, until| {
-            let keep = *until > now;
+            let keep = *until > now || !known.contains_key(conv);
             if !keep {
                 due.push(DueSnooze {
                     conv: conv.clone(),
@@ -209,7 +222,7 @@ impl State {
             keep
         });
         a.messages.retain(|m| {
-            let keep = m.until > now;
+            let keep = m.until > now || !known.contains_key(&m.conv);
             if !keep {
                 due.push(DueSnooze {
                     conv: m.conv.clone(),
@@ -219,7 +232,7 @@ impl State {
             }
             keep
         });
-        due.retain(|d| self.conversations.contains_key(&d.conv) && !self.is_hidden(&d.conv));
+        due.retain(|d| !self.is_hidden(&d.conv));
         let a = &mut self.arrangement;
         a.woken
             .retain(|_, w| w.at.millis() > now.millis() - WOKEN_KEPT);
@@ -291,7 +304,7 @@ impl State {
 
     /// Whether something of `conv` is still waiting to be sent, or failed to be.
     pub fn waiting_to_send(&self, conv: &ConvId) -> bool {
-        self.send_state(conv).is_some()
+        self.send_state(conv).is_some() || self.outbox().iter().any(|e| &e.conv == conv)
     }
 
     /// Takes the arrangement of a cache, keeping what changed since start-up.

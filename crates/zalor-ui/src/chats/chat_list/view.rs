@@ -190,8 +190,12 @@ impl ChatList {
             Slot::Focused | Slot::Other => {}
         }
         let plain = filters.is_empty();
+        // "Their message is last", "waiting to be sent" and the kinds are of chats, strangers'
+        // among them: their line opens into the ones that pass.
+        let unfold = filters.unanswered || filters.waiting || filters.kind != ChatKind::Any;
+        let tab = self.priority_tab();
         let mut lines: Vec<Line<'a>> = state
-            .chat_list_folding(self.priority_tab(), plain)
+            .chat_list_folding(tab, plain)
             .into_iter()
             .filter_map(|e| match e {
                 ListEntry::Conversation(c) => wanted(&c).then_some(Line::Conv(c)),
@@ -201,12 +205,6 @@ impl ChatList {
                     None
                 }
                 ListEntry::Strangers { unread: 0, .. } if filters.unread => None,
-                // A filtered list is of chats; only "Unread" keeps the line.
-                ListEntry::Strangers { .. }
-                    if filters.unanswered || filters.waiting || filters.kind != ChatKind::Any =>
-                {
-                    None
-                }
                 ListEntry::Strangers {
                     count,
                     unread,
@@ -229,6 +227,18 @@ impl ChatList {
                 }),
             })
             .collect();
+        if unfold && filters.label.is_none() && filters.mentions.is_none() {
+            lines.retain(|l| {
+                !matches!(
+                    l,
+                    Line::Folder {
+                        folder: Folder::Strangers,
+                        ..
+                    }
+                )
+            });
+            lines.extend(state.strangers(tab).filter(wanted).map(conv));
+        }
         if plain && self.view == Slot::Focused {
             for folder in [Folder::Snoozed, Folder::Archive] {
                 let mut members = folder.members(state, ChatTab::Focused);

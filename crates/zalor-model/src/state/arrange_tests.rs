@@ -183,3 +183,138 @@ fn the_tabs_keep_the_users_order_and_it_goes_at_sign_out() {
     s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.arrangement().is_empty());
 }
+
+#[test]
+fn a_chat_with_something_queued_is_waiting_to_be_sent() {
+    let mut s = signed_in();
+    let b = ConvId::new("g:b");
+    assert!(!s.waiting_to_send(&b));
+    s.apply(ClientEvent::Outbox(vec![crate::OutboxEntry {
+        conv: b.clone(),
+        queued_at: Timestamp(21),
+        state: crate::OutboxState::Held,
+        rows: vec![crate::OutboxRow {
+            local_id: crate::LocalId(1),
+            body: MessageBody::Text("later".into()),
+        }],
+        editable: None,
+    }]));
+    assert!(s.waiting_to_send(&b));
+    // Also once something arrived after the queued row.
+    receive(&mut s, "g:b", 99);
+    assert!(s.waiting_to_send(&b));
+    assert!(!s.waiting_to_send(&ConvId::new("u:a")));
+}
+
+#[test]
+fn a_snooze_of_a_chat_not_loaded_yet_is_kept_for_it() {
+    let mut s = signed_in();
+    let late = ConvId::new("u:late");
+    s.arrange(|a| a.snoozed.insert(late.clone(), Timestamp(10)));
+    assert_eq!(s.next_snooze(), None);
+    s.snooze_chat(&ConvId::new("u:c"), Timestamp(20));
+    assert_eq!(s.take_due_snoozes(Timestamp(50)).len(), 1);
+    assert!(s.is_snoozed(&late));
+    s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        late.clone(),
+        ConversationKind::Direct {
+            peer: UserId::new("late"),
+        },
+        "Late",
+    )]));
+    assert_eq!(s.next_snooze(), Some(Timestamp(10)));
+    assert_eq!(s.take_due_snoozes(Timestamp(50)).len(), 1);
+    assert!(!s.is_snoozed(&late));
+}
+
+#[test]
+fn undo_takes_back_its_own_change_only() {
+    let mut s = signed_in();
+    let (a, b, c) = (ConvId::new("u:a"), ConvId::new("g:b"), ConvId::new("u:c"));
+    let folder = s
+        .arrange(|x| {
+            x.put_folder(Folder {
+                name: "F".into(),
+                ..Folder::default()
+            })
+        })
+        .flatten()
+        .unwrap();
+    s.snooze_chat(&a, Timestamp(100));
+    let before = s.arrangement().clone();
+    s.set_archived(&a, true);
+    s.set_archived(&b, true);
+    s.arrange(|x| x.folders[0].rules.chats.insert(c.clone()));
+    let after = s.arrangement().clone();
+    // Later: a message is snoozed, a folder renamed and another chat put in it, and one of
+    // the archived chats taken back and snoozed.
+    s.snooze_message(&c, &MsgId::new("m"), Timestamp(500));
+    s.arrange(|x| {
+        x.folders[0].name = "G".into();
+        x.folders[0].rules.chats.insert(a.clone());
+    });
+    s.snooze_chat(&b, Timestamp(900));
+    s.arrange(|x| x.revert(&before, &after));
+    assert!(!s.is_archived(&a));
+    assert_eq!(s.arrangement().snoozed.get(&a), Some(&Timestamp(100)));
+    assert_eq!(s.arrangement().snoozed.get(&b), Some(&Timestamp(900)));
+    assert_eq!(s.arrangement().messages.len(), 1);
+    let f = s.arrangement().folder(folder).unwrap();
+    assert_eq!(f.name, "G");
+    assert_eq!(f.rules.chats, [a].into());
+}
+
+#[test]
+fn a_delete_taken_back_keeps_the_archive_and_the_snoozes() {
+    let mut s = signed_in();
+    let a = ConvId::new("u:a");
+    s.set_archived(&a, true);
+    s.snooze_message(&a, &MsgId::new("m"), Timestamp(500));
+    let before = s.arrangement().clone();
+    let Some(crate::Command::List(crate::ListCommand::Delete { ticket, .. })) =
+        s.delete_conversation(&a)
+    else {
+        panic!("no delete");
+    };
+    assert!(s.arrangement().is_empty());
+    s.undo_delete(ticket);
+    assert_eq!(s.arrangement(), &before);
+}
+
+#[test]
+fn a_mark_read_taken_back_counts_what_arrived_since_and_keeps_the_mention() {
+    let mut s = signed_in();
+    let b = ConvId::new("g:b");
+    s.list.mentions.insert(b.clone());
+    let Some(crate::Command::List(crate::ListCommand::MarkUnread { ticket, .. })) =
+        s.mark_unread(&b, false)
+    else {
+        panic!("nothing to mark");
+    };
+    receive(&mut s, "g:b", 99);
+    s.undo_delete(ticket);
+    assert_eq!(s.conversation(&b).unwrap().unread, 2);
+    assert!(s.has_mention(&b));
+}
+
+#[test]
+fn what_is_here_wins_over_a_backup() {
+    let mut s = signed_in();
+    let (a, b) = (ConvId::new("u:a"), ConvId::new("g:b"));
+    s.set_archived(&a, true);
+    s.snooze_chat(&b, Timestamp(100));
+    let old = s.snapshot(10).unwrap();
+    s.set_archived(&a, false);
+    s.unsnooze(&b);
+    s.snooze_chat(&a, Timestamp(900));
+    s.set_archived(&b, true);
+    s.set_archive_stays(true);
+    let mut newer = old.clone();
+    newer.arrangement = s.arrangement().clone();
+    s.set_archive_stays(false);
+    s.restore(old);
+    assert!(!s.arrangement().archive_stays);
+    assert!(!s.arrangement().archived.contains_key(&a));
+    assert!(!s.arrangement().snoozed.contains_key(&b));
+    assert_eq!(s.arrangement().snoozed.get(&a), Some(&Timestamp(900)));
+}

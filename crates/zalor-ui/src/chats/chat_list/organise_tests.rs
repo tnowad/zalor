@@ -222,3 +222,101 @@ fn a_snooze_that_is_over_notifies_past_a_mute_and_never_for_a_hidden_chat() {
     assert!(crate::notify_rules::Rules::from_prefs(&prefs).notice_allowed(&notices[0], 200, 600));
     assert_eq!(core.state().total_unread(), 2);
 }
+
+/// One rule for every number: the rail, the tray and title, the widget and the Android badge.
+#[test]
+fn archived_snoozed_and_hidden_chats_are_in_no_count() {
+    let rig = Rig::new();
+    let an = ConvId::new("u:an");
+    let counts = |core: &crate::model::ModelCore| {
+        let state = core.state();
+        let mutes = crate::mute::MuteList::default();
+        let (tray, top) = crate::app::counted_unread(state, &mutes, 0);
+        let home = crate::home_view::home(state, &mutes, 0, false);
+        assert_eq!(top.len(), home.unread.len());
+        (state.total_unread(), tray, home.total)
+    };
+    let mut core = rig.model.lock();
+    core.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(
+        Vec::new(),
+    )));
+    assert_eq!(counts(&core), (2, 2, 2));
+    core.state_mut().set_archived(&an, true);
+    assert_eq!(counts(&core), (0, 0, 0));
+    core.state_mut().set_archived(&an, false);
+    core.state_mut().snooze_chat(&an, Timestamp(100));
+    assert_eq!(counts(&core), (0, 0, 0));
+}
+
+#[test]
+fn mark_all_read_leaves_what_is_set_aside() {
+    let mut rig = Rig::new();
+    let an = ConvId::new("u:an");
+    rig.model
+        .lock()
+        .state_mut()
+        .snooze_chat(&an, Timestamp(i64::MAX));
+    let model = rig.model.clone();
+    rig.list.picked(model.lock().state(), FilterPick::MarkAllRead);
+    rig.drive();
+    assert_eq!(rig.model.lock().state().conversation(&an).unwrap().unread, 2);
+}
+
+/// A filtered list is of chats: the strangers' ones are behind a line only while unfiltered.
+#[test]
+fn a_filter_of_chats_finds_strangers_too() {
+    let mut rig = Rig::new();
+    let mut stranger = chat("u:new", "New", false, 1, "u:new", 40);
+    stranger.stranger = true;
+    rig.model
+        .lock()
+        .apply(ClientEvent::ConversationsLoaded(vec![stranger]));
+    assert!(!rig.listed().contains(&"u:new".to_owned()));
+    rig.list.filters.unanswered = true;
+    assert!(rig.listed().contains(&"u:new".to_owned()));
+    rig.list.filters = Filters {
+        kind: ChatKind::People,
+        ..Filters::default()
+    };
+    assert!(rig.listed().contains(&"u:new".to_owned()));
+}
+
+#[test]
+fn a_folders_count_follows_an_incoming_message() {
+    let mut rig = Rig::new();
+    let id = rig
+        .model
+        .lock()
+        .state_mut()
+        .arrange(|a| {
+            let mut f = OwnFolder {
+                name: "Groups".into(),
+                ..OwnFolder::default()
+            };
+            f.rules.kind = ChatKind::Groups;
+            a.put_folder(f)
+        })
+        .flatten()
+        .unwrap();
+    let unread = |rig: &mut Rig| {
+        let core = rig.model.lock();
+        let tabs = rig.list.tabs_now(core.state());
+        tabs.iter()
+            .find(|t| t.slot == Slot::Folder(id))
+            .unwrap()
+            .unread
+    };
+    assert_eq!(unread(&mut rig), 0);
+    rig.model.lock().apply(ClientEvent::MessageReceived {
+        conv: ConvId::new("g:team"),
+        message: zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new("m9"),
+            local_id: None,
+            sender: UserId::new("x"),
+            ts: Timestamp(99),
+            body: zalor_model::MessageBody::Text("new".into()),
+            reactions: zalor_model::Reactions::default(),
+        },
+    });
+    assert_eq!(unread(&mut rig), 1);
+}

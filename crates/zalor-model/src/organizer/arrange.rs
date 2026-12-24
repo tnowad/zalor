@@ -189,7 +189,74 @@ impl Arrangement {
         self.messages.retain(|m| &m.conv != conv);
     }
 
-    /// Takes in what a cache holds, keeping what was changed since start-up.
+    /// Takes what is kept for `conv` out, to be given back by [`Self::put_back`].
+    pub(crate) fn take(&mut self, conv: &ConvId) -> Self {
+        let mut out = Self::default();
+        out.archived
+            .extend(self.archived.remove(conv).map(|a| (conv.clone(), a)));
+        out.snoozed
+            .extend(self.snoozed.remove(conv).map(|t| (conv.clone(), t)));
+        out.woken
+            .extend(self.woken.remove(conv).map(|w| (conv.clone(), w)));
+        let (mine, rest) = std::mem::take(&mut self.messages)
+            .into_iter()
+            .partition(|m| &m.conv == conv);
+        out.messages = mine;
+        self.messages = rest;
+        out
+    }
+
+    /// Gives back what [`Self::take`] took.
+    pub(crate) fn put_back(&mut self, taken: Self) {
+        self.archived.extend(taken.archived);
+        self.snoozed.extend(taken.snoozed);
+        self.woken.extend(taken.woken);
+        self.messages.extend(taken.messages);
+    }
+
+    /// Takes back what changed from `before` to `after` in the archive, the snoozes and the
+    /// folders' chosen chats ("Undo"). What has changed again since, and everything the action
+    /// did not touch, stays as it is now.
+    pub fn revert(&mut self, before: &Self, after: &Self) {
+        revert_map(&mut self.archived, &before.archived, &after.archived);
+        revert_map(&mut self.snoozed, &before.snoozed, &after.snoozed);
+        revert_map(&mut self.woken, &before.woken, &after.woken);
+        let find = |all: &[MessageSnooze], like: &MessageSnooze| {
+            all.iter()
+                .find(|m| m.conv == like.conv && m.msg == like.msg)
+                .cloned()
+        };
+        for touched in before.messages.iter().chain(&after.messages) {
+            let (was, made) = (
+                find(&before.messages, touched),
+                find(&after.messages, touched),
+            );
+            if was == made || find(&self.messages, touched) != made {
+                continue;
+            }
+            self.messages
+                .retain(|m| !(m.conv == touched.conv && m.msg == touched.msg));
+            self.messages.extend(was);
+        }
+        for folder in &mut self.folders {
+            let (Some(was), Some(made)) = (before.folder(folder.id), after.folder(folder.id)) else {
+                continue;
+            };
+            for conv in was.rules.chats.symmetric_difference(&made.rules.chats) {
+                if folder.rules.chats.contains(conv) != made.rules.chats.contains(conv) {
+                    continue;
+                }
+                if was.rules.chats.contains(conv) {
+                    folder.rules.chats.insert(conv.clone());
+                } else {
+                    folder.rules.chats.remove(conv);
+                }
+            }
+        }
+    }
+
+    /// Takes in what a cache or a backup holds, keeping what there is here: what a backup
+    /// restored into a running app says of a chat or a setting that has its own here is older.
     pub(crate) fn merge_cached(&mut self, cached: Self) {
         if self.is_empty() {
             *self = cached;
@@ -199,13 +266,22 @@ impl Arrangement {
             self.folders = cached.folders;
             self.order = cached.order;
         }
-        self.media_box_tab |= cached.media_box_tab;
-        self.archive_stays |= cached.archive_stays;
+        let here: BTreeSet<ConvId> = self
+            .archived
+            .keys()
+            .chain(self.snoozed.keys())
+            .chain(self.woken.keys())
+            .cloned()
+            .collect();
         for (conv, a) in cached.archived {
-            self.archived.entry(conv).or_insert(a);
+            if !here.contains(&conv) {
+                self.archived.insert(conv, a);
+            }
         }
         for (conv, until) in cached.snoozed {
-            self.snoozed.entry(conv).or_insert(until);
+            if !here.contains(&conv) {
+                self.snoozed.insert(conv, until);
+            }
         }
         for m in cached.messages {
             if !self
@@ -217,7 +293,25 @@ impl Arrangement {
             }
         }
         for (conv, w) in cached.woken {
-            self.woken.entry(conv).or_insert(w);
+            if !here.contains(&conv) {
+                self.woken.insert(conv, w);
+            }
+        }
+    }
+}
+
+fn revert_map<T: Clone + PartialEq>(
+    now: &mut BTreeMap<ConvId, T>,
+    before: &BTreeMap<ConvId, T>,
+    after: &BTreeMap<ConvId, T>,
+) {
+    for conv in before.keys().chain(after.keys()) {
+        let (was, made) = (before.get(conv), after.get(conv));
+        if was != made && now.get(conv) == made {
+            match was {
+                Some(value) => now.insert(conv.clone(), value.clone()),
+                None => now.remove(conv),
+            };
         }
     }
 }

@@ -16,7 +16,10 @@ use crate::tokens::space;
 /// What puts an action back as it was.
 pub(crate) struct Reversal {
     text: String,
-    before: Option<Box<Arrangement>>,
+    /// The arrangement before and after the action.
+    arranged: Option<Box<(Arrangement, Arrangement)>>,
+    /// The label the action gave; only chats that still have it are given their old one.
+    label: Option<i64>,
     intents: Vec<ListIntent>,
     unmute: Vec<ConvId>,
     /// Commands not sent yet, with their tickets.
@@ -24,11 +27,12 @@ pub(crate) struct Reversal {
 }
 
 impl Reversal {
-    /// An action that only changed the arrangement, which was `before`.
-    pub fn arrangement(text: String, before: Box<Arrangement>) -> Self {
+    /// An action that only changed the arrangement.
+    pub fn arrangement(text: String, arranged: Box<(Arrangement, Arrangement)>) -> Self {
         Self {
             text,
-            before: Some(before),
+            arranged: Some(arranged),
+            label: None,
             intents: Vec::new(),
             unmute: Vec::new(),
             held: Vec::new(),
@@ -52,12 +56,17 @@ pub(crate) fn run(
     convs.retain(|c| !core.state().is_hidden(c));
     let mut reversal = Reversal {
         text: String::new(),
-        before: None,
+        arranged: None,
+        label: None,
         intents: Vec::new(),
         unmute: Vec::new(),
         held: Vec::new(),
     };
-    let arrangement = Box::new(core.state().arrangement().clone());
+    let before = matches!(
+        bulk,
+        Bulk::Archive(_) | Bulk::Folder(..) | Bulk::Unsnooze
+    )
+    .then(|| core.state().arrangement().clone());
     let count = match bulk {
         Bulk::Read => {
             for conv in &convs {
@@ -70,7 +79,10 @@ pub(crate) fn run(
             reversal.text = counted("undo.read", reversal.held.len());
             reversal.held.len()
         }
-        Bulk::Label(label) => relabel(core, &convs, label, &mut reversal),
+        Bulk::Label(label) => {
+            reversal.label = label;
+            relabel(core, &convs, label, &mut reversal)
+        }
         Bulk::MoveTab(other) => {
             for conv in &convs {
                 if let Some(command) = core.state_mut().archive_conversation(conv, other) {
@@ -96,7 +108,6 @@ pub(crate) fn run(
                 },
                 n,
             );
-            reversal.before = Some(arrangement);
             n
         }
         Bulk::Folder(id, on) => {
@@ -113,7 +124,6 @@ pub(crate) fn run(
                 }
             });
             reversal.text = counted(if on { "undo.filed" } else { "undo.unfiled" }, n);
-            reversal.before = Some(arrangement);
             n
         }
         Bulk::Unsnooze => {
@@ -122,7 +132,6 @@ pub(crate) fn run(
                 core.state_mut().unsnooze(conv);
             }
             reversal.text = counted("undo.unsnoozed", n);
-            reversal.before = Some(arrangement);
             n
         }
         Bulk::Mute(choice) => {
@@ -142,6 +151,7 @@ pub(crate) fn run(
             reversal.unmute.len()
         }
     };
+    reversal.arranged = before.map(|b| Box::new((b, core.state().arrangement().clone())));
     (count > 0).then_some(reversal)
 }
 
@@ -264,8 +274,9 @@ impl Undoable {
             for (ticket, _) in reversal.held.iter().rev() {
                 core.state_mut().undo_delete(*ticket);
             }
-            if let Some(before) = reversal.before {
-                core.state_mut().arrange(|a| *a = *before);
+            if let Some(arranged) = &reversal.arranged {
+                core.state_mut()
+                    .arrange(|a| a.revert(&arranged.0, &arranged.1));
             }
             mutes.extend(reversal.unmute.iter().map(|conv| MuteRequest {
                 conv: conv.as_str().to_owned(),
@@ -273,7 +284,14 @@ impl Undoable {
                 exceptions: None,
             }));
             ctx.request_repaint();
-            return reversal.intents;
+            let mut intents = reversal.intents;
+            for intent in &mut intents {
+                if let ListIntent::AssignMany(convs, _) = intent {
+                    let state = core.state();
+                    convs.retain(|c| state.label_of(c).map(|l| l.id) == reversal.label);
+                }
+            }
+            return intents;
         }
         self.expire(ctx, core);
         Vec::new()
