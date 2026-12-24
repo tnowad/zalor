@@ -13,6 +13,10 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default overall timeout; QR long-polls pass their own.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 
+/// Longest API answer read; real ones are a few megabytes at most.
+const MAX_RESPONSE_BYTES: u64 = 64 << 20;
+/// Longest download held in memory when the caller names no limit (Sync V2 batch files).
+const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
 /// Most redirects a download follows (reqwest's own default).
 const MAX_REDIRECTS: usize = 10;
 
@@ -125,7 +129,10 @@ impl Transport for ReqwestTransport {
         }
         let resp = rb.send().await.map_err(|e| map_err(&e))?;
         let status = resp.status().as_u16();
-        let body = resp.text().await.map_err(|e| map_err(&e))?;
+        // What `Response::text` does for UTF-8, the only charset Zalo sends, with a limit.
+        let bytes = read_limited(resp, MAX_RESPONSE_BYTES).await?;
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        let body = String::from_utf8_lossy(bytes).into_owned();
         Ok(HttpResponse { status, body })
     }
 
@@ -140,8 +147,8 @@ impl Transport for ReqwestTransport {
     ) -> Result<(u16, Vec<u8>), TransportError> {
         let resp = self.fetch(url, timeout).await?;
         let status = resp.status().as_u16();
-        let body = resp.bytes().await.map_err(|e| download_error(&e))?;
-        Ok((status, body.to_vec()))
+        let body = read_limited(resp, MAX_DOWNLOAD_BYTES).await?;
+        Ok((status, body))
     }
 
     async fn get_bytes_progress(
@@ -227,6 +234,22 @@ fn map_err(e: &reqwest::Error) -> TransportError {
     } else {
         TransportError::Other(message_without_query(e))
     }
+}
+
+/// The body of `resp`, refused as soon as it is known to be longer than `max` bytes.
+async fn read_limited(mut resp: reqwest::Response, max: u64) -> Result<Vec<u8>, TransportError> {
+    let too_large = || TransportError::Other(format!("too large (over {max} bytes)"));
+    if resp.content_length().is_some_and(|len| len > max) {
+        return Err(too_large());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| download_error(&e))? {
+        body.extend_from_slice(&chunk);
+        if body.len() as u64 > max {
+            return Err(too_large());
+        }
+    }
+    Ok(body)
 }
 
 /// [`map_err`] for downloads, whose URL path is as good as the file itself: the message

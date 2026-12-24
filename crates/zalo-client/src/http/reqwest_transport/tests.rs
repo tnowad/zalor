@@ -123,3 +123,27 @@ async fn a_download_error_names_the_host_only() {
     assert!(!err.to_string().contains("secret-token"), "{err}");
     assert!(!err.to_string().contains("sig=1"), "{err}");
 }
+
+#[tokio::test]
+async fn a_body_past_the_limit_is_refused() {
+    let huge = format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\nx",
+        1u64 << 40
+    );
+    let (url, _requests) = serve(vec![huge.clone(), huge]);
+    let t = local();
+    let req = HttpRequest {
+        method: Method::Get,
+        url: url.clone(),
+        headers: Vec::new(),
+        form: None,
+        multipart: None,
+        timeout: Some(TIMEOUT),
+    };
+    for err in [
+        t.send(req).await.unwrap_err(),
+        t.get_bytes(url, TIMEOUT).await.unwrap_err(),
+    ] {
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+}
