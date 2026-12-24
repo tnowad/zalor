@@ -95,6 +95,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — banner: add, accept or cancel the request, block, report, delete — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
+- [x] Outbox for messages written offline — ✅ — kept per account, sent in order, never repeated after a lost answer without asking; the official client keeps failed bubbles only. The match of a lost answer relies on the echo's `cliMsgId` and, for group text, the recent history; unverified live — — `zalor-backend/src/real/outbox`
 - [x] Draft preview ("Draft: ...") in the row — ✅ — the draft text replaces the preview, "Draft" replaces the time — — STR_DRAFT_*
 - [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`conversation/composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
@@ -117,7 +118,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
 - [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md
 - [x] Video messages, in-app playback (H.264 + AAC, controls bar, full screen, seek, volume) — ✅ — `zalor-video` — — `chat.video.msg`; STR_VIDEO_INLINE_FULLSCREEN @2075410
-- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player; autoplay means downloading every visible video unasked and keeping a decoder per visible row, which `zalor-video` (one player, in its own window) is not built for — M — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
+- [x] Inline video autoplay (muted) in the chat and its sound toggle — 🟡 — Settings, General, off by default: visible videos only, already downloaded, or fetched when at most 5 MiB and the download settings allow videos (off by default), at most two decoders, none on a metered network or battery saver on Linux and Android (not detected elsewhere), none under a dialog or during a call; no sound in the log, a click opens the player — — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
 - [x] Voice-to-text on a voice message — ✅ — "Aa" button on the voice card, the text under it; `POST /api/aifeatures/voice2text` and the `voice2text`/`convert_finish` control, unverified live; an end-to-end encrypted recording cannot be converted, and there is no onboarding tip or re-upload of an expired recording — — STR_VOICE_TO_TEXT_* @19776153
@@ -158,7 +159,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Send photos (multi-pick, albums, caption, retake, HD) — ✅ — unverified on the wire — — Modal PHOTO_CONFIGURATION
 - [x] Send files (multi, size limit, progress, cancel) — ✅ — unverified on the wire — — Modal EXCEED_SIZE_LIMIT_MODAL_V2
 - [x] Send a video as a video message (thumbnail, duration, inline player) — ✅ — a file when it cannot be read; unverified on the wire — — `/api/message/video/file/upload`; `chat.video.msg`
-- [x] Send a folder — ✅ — drop it or More > Send folder; zipped, up to 800 MB; end-to-end encrypted chats get the zip as a plain file; unverified on the wire — — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
+- [x] Send a folder — ✅ — drop it or More > Send folder; zipped, up to 800 MB; end-to-end encrypted chats get the zip encrypted; unverified on the wire — — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
 - [x] Paste images and file URIs; drag and drop with a drop zone — ✅ — — — STR_DRAG_FILE_TEXT, STR_DROP_FILE_HERE
 - [ ] Drop text or links to send — 🟡 — files only: winit (the zalor fork too) delivers dropped local files only, no dragged text or web URL, so this needs a change in the windowing library first — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
 - [x] Paste a copied Excel range as a table image or text (Copy Excel setting) — ✅ — ask / photo / text when the clipboard holds both; the picture is added as a chip and goes with the next send — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
@@ -173,7 +174,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] AI stickers and personalized sticker pack — 🟡 — the personalized pack list is read and saved by "My stickers"; the AI sticker panel is not built — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
 - [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
-- [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted 1-1 chats get the text alone (docs/re/link-preview.md) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
+- [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted chats get the card encrypted (docs/re/e2ee.md §5.6) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
 - [x] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ✅ — text only (a marked link goes without a card), offered when the server enables `important_msg_config` (from the next sign-in), not in E2EE chats; the mark is not drawn on messages; unverified on the wire — — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE; `metaData.urgency`
 - [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
@@ -232,7 +233,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Photos/videos, files, links galleries with "View all" and date ranges — ✅ — from loaded messages — — `/api/mediastore/list`
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
-- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
+- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; grouped by month, jump to a day, Auto/3/4 columns, select several to save, forward or delete for me, and the chat's largest files; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
 - [x] Media Box folder of official accounts, pin to top, turn off — 🟡 — Official Account chats fold into one "Media Box" line with mark all read, delete all and pin; Settings > General turns it off; the settings are kept on this device only (the official app's server setting is not read) — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
@@ -279,7 +280,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 8. Search
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
-- [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
+- [x] Search inside a conversation with next/previous and match count — ✅ — covers everything kept on this computer (docs/history.md) — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
 - [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search/search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
@@ -315,6 +316,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Download progress and cancel (media in chat) — ✅ — files, photos, voice and video show real bytes and a percent (a ring over the tile, "Downloading 45% · 1.20 MB / 2.66 MB" on a file card); a downloading file's button cancels it, as does closing or cancelling the video player; "Cancelled" shows until it is started again. No pause: the PC has none for chat files (pause and resume exist only for the zCloud group download) — — STR_DOWNLOADING, STR_MEDIA_DOWNLOADING, STR_CANCELLED, STR_FILE_CANCEL; docs/re/media-viewer-downloads.md
 - [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — rotate left/right, forward, download, the thumbnail strip with hide/show, original size, sender and time, copy photo, view in folder, jump to message; no OCR ("Extract text"): a pure-Rust route needs a bundled text model, not worth it — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*, STR_OCR; docs/re/media-viewer-downloads.md
 - [x] Photo cache, avatar cache, history cache — ✅ — 64 MiB bounded — — docs/re/cache-system.md
+- [x] Message history kept on this computer, with size and age limits — ✅ — docs/history.md — — Zalo PC keeps its message database without a limit
 
 ## 11. To-do, reminders and notes
 
@@ -331,13 +333,15 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 ## 12. Notifications and desktop integration
 
-- [x] Desktop notifications (title, avatar, preview, mark as read, inline reply) — ✅ — Linux freedesktop actions — — STR_SETTINGS_NOTICATIONS_SHOW
-- [x] Notification sound toggle, DND hours, follow system DND — ✅ — — — STR_SETTINGS_NOTICATIONS_SOUND
+- [ ] Global shortcuts (show, mute in a call) — 🟡 — portal on Linux, hot keys on Windows / macOS; off by default; not tried on a real desktop — — global_keys/
+- [x] Check for updates — ✅ — zalor's own: GitHub releases, on the button or daily if switched on; installs nothing — — update/
+- [x] Desktop notifications (title, avatar, preview, mark as read, inline reply) — ✅ — Linux freedesktop actions; withdrawn when read elsewhere or when the app lock engages — — STR_SETTINGS_NOTICATIONS_SHOW
+- [x] Notification sound toggle, DND hours, follow system DND — ✅ — a sound per kind (chime, knock, off) — STR_SETTINGS_NOTICATIONS_SOUND
 - [x] Mentions notify in muted groups — ✅ — — — isGroupMentionMeMuted
-- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — Linux only for the richer menu — — tray/
+- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — the count is drawn on the icon (1 to 9, 9+), also on the macOS Dock and in the window title — — tray/
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy dot on the tray icon (off by default), not on the taskbar window icon — S — STR_SETTING_STATUS_TASKBAR_TITLE
-- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — startup/launch.rs
+- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — Linux, and the Windows installer for `zalo:` (untried there); not macOS. A phone link is looked up only on the button — startup/launch.rs
 - [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `chats/noti_center.rs`; STR_MENTION_ME_FILTER
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them; the NOTI_GUIDE modal is the browser permission guide of Zalo Web, not needed here — S — Modal NOTI_GUIDE
 - [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray/
@@ -376,8 +380,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 ## 14. E2EE, sync and backup
 
-- [ ] End-to-end encrypted 1-1 chats (text, photos, files, stickers, replies) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
-- [ ] E2EE: voice, video, location, forward corner cases — 🟡 — text forwards go encrypted and videos go as encrypted files; voice, GIF, contact and bank cards are refused in an encrypted 1-1 chat (never sent in the clear); sending them encrypted is not built, the shapes would need a capture — M — docs/re/e2ee.md "Not done"
+- [ ] End-to-end encrypted 1-1 and group chats (text, photos, files, stickers, replies, mentions) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
+- [ ] E2EE: voice, video, GIFs, cards, links, location, forward — 🟡 — sent and received encrypted, forwarding included; unverified on the wire, new videos, voice messages and cards composed as PC forwards them; bank cards are refused (PC has no encrypted form) — M — docs/re/e2ee.md §5.6
 - [x] E2EE "End to end encryption" intro and turning encryption off — 🧪 — the header lock opens the intro; a 550 (the contact's device cannot take encrypted messages) asks once, and accepting sends 580; shapes from the bundle only. The upgrade onboarding (E2EE_ONBOARDING/SETUP) belongs to the non-default rollout and is not built; `STR_TURN_OFF_E2EE_SESSION` is unused in PC — — Modal E2EE_BY_DEFAULT_INTRO, E2EE_DOWNGRADE; `real/e2ee/off.rs`, `zalor-ui/e2ee.rs`
 - [x] E2EE file size limit warnings, group-add warnings — 🧪 — adding people to an encrypted group of 10 or more is refused with "Create new group". The size warnings are Zalo Web's (no wasm); PC's limit for encrypted chats is the normal 1 GB, so there is nothing to add — — Modal E2EE_GROUP_ADD_MEM_WARN
 - [x] Sync messages from the phone (Sync V2) with progress and cancel — ✅ — — — STR_SETTING_MSG_SYNC; `/api/transfer-sync-v2/request-sync`

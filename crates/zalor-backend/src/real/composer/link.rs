@@ -88,6 +88,16 @@ pub fn command<T: Transport + 'static>(
             local_id,
             reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
         }),
+        // The model asks only where the chat is not encrypted; this does not rest on it.
+        (Some(live), LinkCommand::Load { conv, url })
+            if crate::real::e2ee::is_e2ee_chat(&live, &conv) =>
+        {
+            live.emit(ClientEvent::Link(LinkEvent::Loaded {
+                conv,
+                url,
+                link: None,
+            }));
+        }
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
                 let answer = live
@@ -119,7 +129,7 @@ pub fn command<T: Transport + 'static>(
     }
 }
 
-async fn send<T: Transport + 'static>(
+pub(in crate::real) async fn send<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -130,12 +140,24 @@ async fn send<T: Transport + 'static>(
         return;
     };
     let client_id = client_id(local_id);
-    if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
-        let result = super::e2ee::send_styled(&live, &id, client_id, &text.text, None).await;
-        return e2ee_ack(&live, conv, local_id, result);
-    }
-    if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
-        let result = super::e2ee::group::send_encrypted(&live, &id, client_id, &text.text).await;
+    let dest = zalo_client::api::upload::Dest {
+        group: kind == ThreadKind::Group,
+        id: id.clone(),
+    };
+    if super::e2ee::attach::encrypted(&live, &dest) {
+        // The card's own fields: mentions in a link's text are not carried.
+        let card = wire(&link);
+        let fields = zalo_e2ee::outgoing::LinkFields {
+            msg: text.text,
+            href: card.href,
+            src: card.src,
+            title: card.title,
+            desc: card.desc,
+            thumb: card.thumb,
+            params: card.media,
+            kind: card.kind,
+        };
+        let result = super::e2ee::attach::send_link(&live, &dest, client_id, fields).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     if super::e2ee::trust::refused_plain(&live, &conv, local_id) {

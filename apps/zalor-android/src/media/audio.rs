@@ -50,7 +50,12 @@ impl Drop for Guard {
     }
 }
 
-pub(super) fn open(mic: PcmQueue, speaker: PcmQueue, errors: ErrorSink) -> Box<dyn Send> {
+pub(super) fn open(
+    mic: PcmQueue,
+    speaker: PcmQueue,
+    errors: ErrorSink,
+    ask: bool,
+) -> Box<dyn Send> {
     static NEXT: AtomicI64 = AtomicI64::new(1);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let session = Session {
@@ -60,7 +65,7 @@ pub(super) fn open(mic: PcmQueue, speaker: PcmQueue, errors: ErrorSink) -> Box<d
         errors: Arc::new(errors),
     };
     *current() = Some(session.clone());
-    if let Err(e) = bridge::call_with_session("startCall", id) {
+    if let Err(e) = bridge::call_with_session_set("startCall", id, ask) {
         (session.errors)(format!("cannot open the audio devices: {e}"));
     }
     Box::new(Guard(id))

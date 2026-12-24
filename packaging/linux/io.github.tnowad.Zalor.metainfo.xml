@@ -17,7 +17,8 @@
     <ul>
       <li>QR code login</li>
       <li>Conversations and realtime messages</li>
-      <li>Desktop notifications and a tray icon</li>
+      <li>Desktop notifications with reply, per chat, and a tray icon with the unread count</li>
+      <li>zalo: links and "Send with zalor" from the file manager, always asking first</li>
       <li>Vietnamese input method support</li>
     </ul>
     <p>
@@ -28,6 +29,7 @@
   </description>
   <launchable type="desktop-id">io.github.tnowad.Zalor.desktop</launchable>
   <icon type="stock">io.github.tnowad.Zalor</icon>
+  <!-- Screenshots: to be added with pictures of the current window (fake data only). -->
   <url type="homepage">https://github.com/tnowad/zalor</url>
   <url type="bugtracker">https://github.com/tnowad/zalor/issues</url>
   <url type="vcs-browser">https://github.com/tnowad/zalor</url>
@@ -43,6 +45,7 @@
   </keywords>
   <provides>
     <binary>zalor-desktop</binary>
+    <mediatype>x-scheme-handler/zalo</mediatype>
   </provides>
   <requires>
     <internet>always</internet>

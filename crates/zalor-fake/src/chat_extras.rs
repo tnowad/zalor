@@ -21,6 +21,9 @@ pub(crate) fn translate(shared: &Arc<Shared>, command: &TranslateCommand) {
 pub(crate) fn vanish(shared: &Arc<Shared>, command: VanishCommand, me: &str) {
     match command {
         VanishCommand::Load => shared.emit(ClientEvent::Vanish(VanishEvent::Loaded(Vec::new()))),
+        VanishCommand::LoadSharing => shared.emit(ClientEvent::Sharing(
+            zalor_model::sharing::SharingEvent::Loaded(Vec::new()),
+        )),
         VanishCommand::Set { conv, ttl_ms } => {
             shared.emit(ClientEvent::Vanish(VanishEvent::Changed(TtlChange {
                 conv,

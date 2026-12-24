@@ -191,8 +191,11 @@ impl UiApp {
     /// The same for the check in Settings > Calls, which also ends with the session.
     fn release_unseen_check(&mut self, unseen: bool) {
         let mut core = self.model.lock();
-        if (unseen || !matches!(core.state().session(), Session::SignedIn(_)))
-            && let Some(on) = self.settings_page.calls.test.stop()
+        let signed_in = matches!(core.state().session(), Session::SignedIn(_));
+        // Behind the lock or signed out, nobody is waiting for an answer any more.
+        let keep_question = signed_in && !self.lock.is_locked();
+        if (unseen || !signed_in)
+            && let Some(on) = self.settings_page.calls.test.stop(keep_question)
         {
             core.dispatch(Command::Call(CallCommand::TestCamera { on }));
         }
@@ -329,6 +332,22 @@ mod tests {
         let store = s.rig.app.app_prefs.app_lock.clone();
         assert!(s.rig.app.lock.lock_now("me", &store));
         assert!(!painted(&mut s), "over a locked app");
+    }
+
+    #[test]
+    fn picture_in_picture_keeps_a_hidden_chats_picture_to_itself() {
+        let s = Screen::with_chat(1000.0);
+        let model = s.rig.app.model().clone();
+        let conv = ConvId::new(CONV);
+        let private = |core: &ModelCore| s.rig.app.picture_private(core.state(), &conv);
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        assert!(!private(&model.lock()));
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])));
+        assert!(private(&model.lock()));
     }
 
     /// The click that starts a recording draws no bar in its own frame.

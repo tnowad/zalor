@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write as _};
-use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -322,6 +321,8 @@ fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, fs::File)> {
 /// disk before they take the name; the name itself is once [`sync_dir`] has run.
 pub(super) fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (tmp, file) = write_beside(path, bytes)?;
+    #[cfg(test)]
+    synced(path);
     let done = file.sync_all().and_then(|()| fs::rename(&tmp, path));
     if done.is_err() {
         drop(fs::remove_file(&tmp));
@@ -345,6 +346,10 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
             Ok(())
         })
         .and_then(|()| {
+            #[cfg(test)]
+            for (_, path, _) in &written {
+                synced(path);
+            }
             thread::scope(|scope| {
                 let syncing: Vec<_> = written
                     .chunks(written.len().div_ceil(READERS).max(1))
@@ -375,6 +380,8 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
 /// Makes what was renamed into or removed from `dir` survive a power cut. Windows has no such
 /// call for a folder; NTFS journals its names.
 pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    synced(dir);
     #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
@@ -496,7 +503,7 @@ pub(super) fn read_part<T: DeserializeOwned>(
         }
     };
     // A file that makes the parser panic would do so at every start: it is damaged too.
-    let part = catch_unwind(|| serde_json::from_slice(&bytes).ok())
+    let part = zalo_redact::catching(|| serde_json::from_slice(&bytes).ok())
         .ok()
         .flatten();
     if part.is_none() {
@@ -679,4 +686,31 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
         write_file(&dir.join(ORGANIZER), &encode(&snapshot.organizer)?)?;
     }
     sync_dir(dir)
+}
+
+/// What a test runs at each file sync below a folder of its own: a slow disk, or something
+/// that happens in the middle of a write.
+#[cfg(test)]
+pub(super) type OnSync = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+static ON_SYNC: std::sync::Mutex<Vec<(PathBuf, OnSync)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(super) fn on_sync(below: &Path, run: OnSync) {
+    ON_SYNC.lock().unwrap().push((below.to_owned(), run));
+}
+
+#[cfg(test)]
+pub(super) fn synced(path: &Path) {
+    let run: Vec<OnSync> = ON_SYNC
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(below, _)| path.starts_with(below))
+        .map(|(_, run)| run.clone())
+        .collect();
+    for run in run {
+        run();
+    }
 }

@@ -180,7 +180,10 @@ pub(in crate::real) async fn load_block_sharing<T: Transport + 'static>(live: &L
                 .collect();
             live.emit(ClientEvent::Sharing(SharingEvent::Loaded(list)));
         }
-        Err(e) => log::warn!("cannot read where block sharing is on: {e}"),
+        Err(e) => {
+            log::warn!("cannot read where block sharing is on: {e}");
+            live.emit(ClientEvent::Sharing(SharingEvent::Failed));
+        }
     }
 }
 

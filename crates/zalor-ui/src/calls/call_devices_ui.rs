@@ -183,9 +183,11 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState, feed: &VideoFeed) {
     let lists = state.shown.clone();
 
     // Phones have no rail with its Tools menu: the history is reached from here too.
-    if Button::secondary(t("calls.history")).show(ui).clicked() {
-        crate::calls::history::request(ui.ctx());
-    }
+    card(ui, t("calls.history"), |ui| {
+        if Button::secondary(t("common.open")).show(ui).clicked() {
+            crate::calls::history::request(ui.ctx());
+        }
+    });
     card(ui, t("calls.microphone"), |ui| {
         if let Some(c) = picker(
             ui,

@@ -720,6 +720,8 @@ thread_local! {
 }
 
 static PLATFORM: crate::CallControls = crate::CallControls {
+    access: |_, _| zalor_audio::MicAccess::Granted,
+    app_settings: || {},
     speaker_on: || SPEAKER.get(),
     set_speaker: |on| SPEAKER.set(on),
     flip_camera: || FLIPS.set(FLIPS.get() + 1),

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::account_prefs::AccountPrefs;
+use crate::desktop_prefs::DesktopPrefs;
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 
@@ -238,6 +239,8 @@ pub struct AppPrefs {
     pub files: zalor_model::storage::FilePrefs,
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
+    /// The recently used and favourite emoji.
+    pub emoji: Arc<crate::emoji_picker::KeptEmoji>,
     /// The react button on a message bubble.
     pub react_button: bool,
     /// Whose `mutes`, `mute_exceptions`, `muted_callers`, `favorites`, `translate_allowed` and
@@ -250,6 +253,8 @@ pub struct AppPrefs {
     pub accounts: Arc<BTreeMap<String, AccountPrefs>>,
     /// What an earlier version kept without saying whose it is.
     pub unowned: Option<Arc<AccountPrefs>>,
+    /// Sounds per kind, global shortcuts and the check for new versions.
+    pub desktop: DesktopPrefs,
 }
 
 /// The keyboard shortcuts the user chose and what makes the window easier to see.
@@ -312,6 +317,7 @@ impl Default for AppPrefs {
             sync_handled: Arc::default(),
             keyring: false,
             quick_reaction: String::new(),
+            emoji: Arc::default(),
             react_button: true,
             account: None,
             unowned_declined: String::new(),
@@ -320,6 +326,7 @@ impl Default for AppPrefs {
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),
+            desktop: DesktopPrefs::default(),
         }
     }
 }

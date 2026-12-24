@@ -25,6 +25,8 @@ pub enum BannerAction {
     DismissInfo,
     /// [`State::dismiss_unshown`].
     DismissUnshown,
+    /// The unsent messages, while no chat is open. [`show`] opens them itself.
+    ViewOutbox,
     /// The sync suggestion's "Sync now" and close ([`crate::sync_suggest`]).
     SyncNow,
     DismissSyncSuggestion,
@@ -150,6 +152,22 @@ fn unshown_banner(count: u32, lost: u32) -> Banner {
     }
 }
 
+/// With no chat open, what waits for chats that are gone is offered here.
+fn queue_banner(state: &State) -> Option<Banner> {
+    if state.active().is_some() || state.account().is_none() {
+        return None;
+    }
+    Some(Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: crate::composer::waiting_words(state)?,
+        hover: None,
+        tone: Tone::Normal,
+        button: Some((BannerAction::ViewOutbox, t("outbox.view"))),
+        close: None,
+        whole: false,
+    })
+}
+
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     let mut out = Vec::new();
     if client_gone {
@@ -199,6 +217,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
                 close: None,
                 whole: false,
             }),
+            ConnectionState::Offline if !state.connection_reported() => {}
             ConnectionState::Offline => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
                 text: t("banners.offline").into(),
@@ -210,6 +229,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             }),
         }
     }
+    out.extend(queue_banner(state));
     out.extend(maintenance_banner(state, now));
     if let Some(error) = state.last_error()
         && state.terminated() != Some(error)
@@ -255,9 +275,22 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
         // The countdown.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
+    // The composer's line then leaves the connection to this one.
+    let connection = match state.connection() {
+        ConnectionState::Online => false,
+        ConnectionState::Offline => state.connection_reported(),
+        ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => true,
+    };
+    if connection && state.account().is_some() && !state.session_expired() {
+        crate::composer::connection_said(ui.ctx());
+    }
     for banner in banners(state, client_gone, now()) {
         if let Some(a) = draw(ui, &banner) {
-            action = Some(a);
+            if a == BannerAction::ViewOutbox {
+                crate::composer::open_alone(ui.ctx());
+            } else {
+                action = Some(a);
+            }
         }
         ui.add_space(space::S);
     }
@@ -508,6 +541,9 @@ mod tests {
     #[test]
     fn banners_follow_the_state() {
         let mut s = signed_in();
+        // Nothing is known yet: not "no internet".
+        assert!(texts(&s, false).is_empty());
+        s.apply(ClientEvent::Connection(ConnectionState::Offline));
         assert_eq!(texts(&s, false), [t("banners.offline")]);
         assert_eq!(button(&s), Some(BannerAction::Reconnect));
         s.apply(ClientEvent::Connection(ConnectionState::Reconnecting {
@@ -566,7 +602,8 @@ mod tests {
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
             theme::apply(&ctx);
-            let state = signed_in();
+            let mut state = signed_in();
+            state.apply(ClientEvent::Connection(ConnectionState::Offline));
             let mut list = crate::chat_list::ChatList::default();
             let mut banner_rect = Rect::NOTHING;
             for _ in 0..2 {

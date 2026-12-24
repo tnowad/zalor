@@ -72,6 +72,7 @@ pub use chat::drafts;
 pub use chat::list_actions;
 pub use chat::my_docs;
 pub use chat::notices;
+pub use chat::outbox;
 pub use chat::recent_search;
 pub use chat::search;
 pub use chat::search_filter;
@@ -140,7 +141,7 @@ pub use domain::{
 pub use domain::{
     CALL_MARKER, PREVIEW_CHARS, RECALLED_TEXT, VANISHED_TEXT, format_duration, unsupported_text,
 };
-pub use drafts::StoredDraft;
+pub use drafts::{DraftImage, StoredDraft};
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{AfterSave, ClientEvent, Command, SaveMark};
@@ -159,6 +160,7 @@ pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,
 };
+pub use outbox::{OutboxCommand, OutboxEntry, OutboxRow, OutboxState};
 pub use password_login::{
     PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };
@@ -176,10 +178,10 @@ pub use state::presence::{
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CACHED_MESSAGES, CALL_LOG_LIMIT, CachedMessages, CallLogEntry, HISTORY_PAGE, JumpTargets,
-    MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media, PickedPhoto, PickedVideo, QrLogin,
-    QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot,
-    State, VideoLoad, forwardable,
+    CACHED_MESSAGES, CALL_LOG_LIMIT, CachedMessages, CallLogEntry, HISTORY_PAGE, HistoryOp,
+    HistoryTarget, JumpTargets, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media, PickedPhoto,
+    PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION, SearchHit, SendState,
+    Session, Snapshot, State, VideoLoad, forwardable,
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};

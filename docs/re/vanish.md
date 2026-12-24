@@ -72,5 +72,37 @@ line, ttl by message, sweep), `zalo_client::api::vanish` (the two calls, `WithTt
 parser), `crates/zalor-backend/src/real/chat/vanish.rs` (calls, control, `ttl` of sends, synced-history prune),
 `zalor-ui/src/vanish_ui.rs` (row, picker, intro, line, countdown). Skipped: zBusiness (`Renew`,
 locked durations), community detection (the model has no community kind), the intro image, the
-"introduced" flag across restarts, `ttl` on E2EE sends (`zalo-e2ee` writes `ttl` 0), the
+"introduced" flag across restarts, `qmsgTTL` of an encrypted reply (0), the
 `ttlmsg` table (expired ids are forgotten once removed).
+
+**Check this call first on a live account.** `getConvers` (id 12022) is **unverified**: if Zalo
+refuses it, answers in another shape or slowly, every chat falls back to the rules below. An
+answer without `convers`, or an entry without `destId` or `ttl`, counts as unreadable and never as
+"no timers".
+
+**When a time counts as known.** The list has been read on this connection (the PC reads it again
+after a reconnect), or the chat's time was told since, and no change of that chat is on its way or
+unanswered. A send waits 5 s at most for that, the wait for a change included; each request is
+given the same 5 s. One task reads the list, again after pauses that double from 2 s to 5 min
+while it fails, and every waiting message shares that read. A list asked for before a change does
+not undo it.
+
+**Without the list**, what is known of the chat decides (`real/chat/vanish/times.rs`): the last
+time told in this session or kept in the chat cache, and whether its newest text disappears.
+
+- A sign of a timer: sent with it, and the chat says so once.
+- The signs disagree, or a change got no answer: that message alone is held, with "Send with
+  <time>" and "Send without a time limit". A task's message and a forward fail instead.
+- No sign: sent without a time limit, and the chat says once that it could not be checked. A
+  timer set elsewhere, with nothing here to show it, is missed this way.
+
+Offline the message waits for the connection. `zalor send` sends nothing if it cannot read the
+list, unless given `--without-timer-check`.
+
+**Still sent without the chat's time:** a plain forward (`ttl` 0 is inferred,
+`message-actions.md`) and a bank card (the call has no `ttl` field that is known). Whether the
+official client does the same is not known.
+
+E2EE sends carry the same `ttl` in every entry: PC's `buildMsgParams` passes the send's options
+to `buildParams`, which writes `ttl = opts.ttl ?? 0` (`compact-app-pc.6e40982504e66f1664fe.js`,
+`iiq4.f`). **Unverified live**, including whether the server deletes such a message.

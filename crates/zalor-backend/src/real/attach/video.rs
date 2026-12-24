@@ -5,9 +5,13 @@
 //! `forward` with `msgType` 5 and `msgInfo {videoUrl, thumbUrl, duration, width, height, fileSize,
 //! title}`. The calls are unverified on the wire.
 //!
-//! A video that cannot go out as one falls back to a file message (the previous behaviour): an
-//! encrypted chat, a file that is not an H.264 MP4 or MOV the player could open, one whose first
+//! A video that cannot go out as one falls back to a file message (the previous behaviour): a
+//! file that is not an H.264 MP4 or MOV the player could open, one whose first
 //! picture cannot be decoded, or a memory source.
+//!
+//! Either way the video goes without its location and device details
+//! ([`zalor_video::scrub`]); one they cannot be removed from is not sent. Pictures that are not
+//! re-encoded (HEIF, JPEG XL) and 3GP videos come the same way, to go as cleaned files.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,13 +19,15 @@ use std::sync::Arc;
 use image::DynamicImage;
 use zalo_client::Transport;
 use zalo_client::api::upload::{
-    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadJob, UploadKind, Uploaded, VIDEO_MAX_BYTES,
+    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadData, UploadJob, UploadKind, Uploaded,
+    VIDEO_MAX_BYTES,
 };
+use zalo_e2ee::outgoing::Forward;
 use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
 use super::{
-    Live, Outcome, client_id, dest, error_text, file_len, msg_id_of, progress, read_source, report,
+    Live, Outcome, cleaned_source, client_id, dest, file_len, msg_id_of, progress, report,
     send_one_file,
 };
 
@@ -38,10 +44,11 @@ pub(super) struct Prepared {
     pub poster_jpeg: Vec<u8>,
 }
 
-/// Opens `path`, reads its size and length and encodes its first picture as the poster.
-pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
+/// Opens `path`, reads its size and length and encodes the picture at `cover_ms` as the poster.
+pub(super) fn prepare(path: &Path, cover_ms: u32) -> Result<Prepared, String> {
     let mut clip = Clip::open(path).map_err(|e| e.to_string())?;
-    let (w, h, rgba) = zalor_video::poster::first_frame(&mut clip).map_err(|e| e.to_string())?;
+    let (w, h, rgba) =
+        zalor_video::poster::frame_at(&mut clip, u64::from(cover_ms)).map_err(|e| e.to_string())?;
     let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the poster has a bad size")?;
     let mut img = DynamicImage::ImageRgba8(img);
     if w.max(h) > POSTER_MAX_SIDE {
@@ -56,52 +63,70 @@ pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
     })
 }
 
-pub(super) async fn send_videos<T: Transport + 'static>(
+pub(in crate::real) async fn send_videos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
+    cover_ms: u32,
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one(&live, &conv, &item, &token).await;
+        let result = send_one(&live, &conv, &item, cover_ms, &token).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
 }
 
-async fn send_one<T: Transport + 'static>(
+pub(super) async fn send_one<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,
+    cover_ms: u32,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
+    // A folder is zipped, its pictures and videos cleaned one by one.
+    let folder = matches!(&item.source, MediaSource::Path(p) if p.is_dir());
     let MediaSource::Path(path) = &item.source else {
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     };
     let size = file_len(path);
-    if size > VIDEO_MAX_BYTES {
+    if folder || size > VIDEO_MAX_BYTES {
         // `send_one_file` words the refusal.
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     }
-    let encrypted = super::super::e2ee::attach::encrypted(live, &dest);
-    let prepared = if encrypted {
-        Err("an encrypted chat".to_owned())
-    } else {
+    // A HEIC picture or a 3GP also comes this way, to be cleaned: neither is a video message.
+    let video_name = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp4", "mov", "m4v"]
+            .iter()
+            .any(|v| e.eq_ignore_ascii_case(v))
+    });
+    let prepared = if video_name {
         let p = path.clone();
-        tokio::task::spawn_blocking(move || prepare(&p))
+        tokio::task::spawn_blocking(move || prepare(&p, cover_ms))
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
+    } else {
+        Err("not a video message's container".to_owned())
     };
     let prepared = match prepared {
         Ok(p) => p,
         Err(why) => {
             log::info!("a video is sent as a file: {why}");
-            return send_one_file(live, conv, item, cancel).await;
+            return send_one_file(live, conv, item, cancel, true).await;
         }
     };
-    let data = read_source(&item.source).await?;
+    // Cleaned before either way out: encrypted or not, it goes without those details.
+    let plain = cleaned_source(&item.source).await?;
     let name = item.source.name();
+    if super::super::e2ee::attach::encrypted(live, &dest) {
+        return send_encrypted(live, conv, item, &dest, plain, prepared, cancel).await;
+    }
+    let data = match plain {
+        super::Plain::Bytes(data) => data.into(),
+        super::Plain::Clean(stream) => stream.upload_data().map_err(|e| e.to_string())?,
+        super::Plain::Path(_) => return Err("the video was not read".into()),
+    };
     let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
     let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;
     // The optimistic row plays and shows its poster from now on.
@@ -130,9 +155,62 @@ async fn send_one<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| super::failed(live, item.local_id, &e))?;
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(super::NO_MESSAGE_ID)?),
+    })
+}
+
+/// A video message of an encrypted chat: video and poster are encrypted and uploaded, then
+/// sent as PC forwards a video. As PC, the video's upload does not say `isE2EE` although what
+/// goes up is ciphertext. **Unverified.**
+async fn send_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    item: &OutgoingItem,
+    dest: &Dest,
+    plain: super::Plain,
+    prepared: Prepared,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    use super::super::e2ee::attach;
+
+    let video = attach::encrypt_to_disk(live, plain, cancel).await?;
+    let name = attach::upload_name("video", &item.source.name());
+    let url = upload_video(live, conv, item, dest, &name, video.data, cancel).await?;
+    let video_url = attach::keyed_url(&url, &video.key);
+    let id = client_id(item.local_id);
+    let thumb_url = attach::upload_preview(
+        live,
+        dest,
+        UploadKind::VideoThumb,
+        id,
+        &prepared.poster_jpeg,
+        cancel,
+    )
+    .await?;
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+        conv: conv.clone(),
+        local_id: item.local_id,
+        url: video_url.clone(),
+        thumb_url: thumb_url.clone(),
+        full_url: String::new(),
+    }));
+    let what = Forward::Video {
+        title: String::new(),
+        video_url,
+        thumb_url,
+        width: prepared.width,
+        height: prepared.height,
+        duration_ms: prepared.duration_ms,
+        size: video.size,
+    };
+    let sent = attach::send_forward(live, dest, id, what).await?;
+    Ok(Outcome {
+        msg_id: Some(sent.as_str().to_owned()),
     })
 }
 
@@ -142,7 +220,7 @@ async fn upload_video<T: Transport + 'static>(
     item: &OutgoingItem,
     dest: &Dest,
     name: &str,
-    data: Arc<[u8]>,
+    data: UploadData,
     cancel: &CancelToken,
 ) -> Result<String, String> {
     let job = UploadJob {
@@ -163,7 +241,7 @@ async fn upload_video<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| super::failed(live, item.local_id, &e))?;
     match uploaded {
         Uploaded::File { url, .. } if !url.is_empty() => Ok(url),
         _ => Err(zalor_ui::i18n::t("err.video_link").to_owned()),
@@ -196,7 +274,7 @@ async fn upload_poster<T: Transport + 'static>(
         |_, _| {},
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| super::failed(live, item.local_id, &e))?;
     let Uploaded::Photo { urls, .. } = uploaded else {
         return Err(zalor_ui::i18n::t("err.poster_back").to_owned());
     };
@@ -215,7 +293,7 @@ mod tests {
     #[test]
     fn a_clip_is_prepared_with_its_size_length_and_a_jpeg_poster() {
         let file = TempClip::new(&sample_clip(10, 10, 5, false));
-        let p = prepare(file.path()).unwrap();
+        let p = prepare(file.path(), 0).unwrap();
         assert_eq!((p.width, p.height), (WIDTH, HEIGHT));
         assert!(
             p.duration_ms >= 900 && p.duration_ms <= 1100,
@@ -228,6 +306,6 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_video_is_not_prepared() {
         let file = TempClip::new(b"plain text");
-        assert!(prepare(file.path()).is_err());
+        assert!(prepare(file.path(), 0).is_err());
     }
 }

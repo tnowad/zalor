@@ -35,6 +35,9 @@ use crate::error::{Error, Result};
 use crate::hosts::DomainType;
 use crate::http::{ApiClient, ApiRequest, ClientInfo, Method, Multipart, Part, Transport};
 
+mod data;
+pub use data::{Patch, UploadData};
+
 /// `getDefaultChunkSize()`: bytes per upload chunk when the server sets no
 /// `sharefile.chunk_size_file` (PC).
 pub const CHUNK_SIZE: usize = 256_000;
@@ -130,13 +133,16 @@ pub enum UploadKind {
     /// The poster of a video message (PC `VideoThumb`, `getInfoUploadVideoThumbFromData`). Works as a
     /// photo: `photoId`, `photo_success`.
     VideoThumb,
+    /// The thumbnail of an encrypted photo (PC `PhotoThumb`): a photo upload, `eeType
+    /// "thumb"`. **Unverified.**
+    PhotoThumb,
 }
 
 impl UploadKind {
     fn upload_path(self, group: bool) -> &'static str {
         match (self, group) {
-            (Self::Photo, false) => "/api/message/photo_original/upload",
-            (Self::Photo, true) => "/api/group/photo_original/upload",
+            (Self::Photo | Self::PhotoThumb, false) => "/api/message/photo_original/upload",
+            (Self::Photo | Self::PhotoThumb, true) => "/api/group/photo_original/upload",
             (Self::File, false) => "/api/message/asyncfile/upload",
             (Self::File, true) => "/api/group/asyncfile/upload",
             (Self::Video, false) => "/api/message/video/file/upload",
@@ -148,7 +154,7 @@ impl UploadKind {
 
     /// Whether the upload is answered with a `photoId` (and `photo_success`) rather than a `fileId`.
     fn is_photo_like(self) -> bool {
-        matches!(self, Self::Photo | Self::VideoThumb)
+        matches!(self, Self::Photo | Self::VideoThumb | Self::PhotoThumb)
     }
 }
 
@@ -194,7 +200,12 @@ impl UploadChunk {
             .with("imei", info.imei.as_str())
             .with("chunkId", self.chunk_id);
         if self.e2ee {
-            with_dest(p.with("isE2EE", 1), &self.dest, "toid").with("eeType", "normal")
+            let ee = if self.kind == UploadKind::PhotoThumb {
+                "thumb"
+            } else {
+                "normal"
+            };
+            with_dest(p.with("isE2EE", 1), &self.dest, "toid").with("eeType", ee)
         } else {
             with_dest(p, &self.dest, "toid")
         }
@@ -469,7 +480,7 @@ pub struct UploadJob {
     pub e2ee: bool,
     pub file_name: String,
     pub client_id: i64,
-    pub data: Arc<[u8]>,
+    pub data: UploadData,
     pub chunk_size: usize,
 }
 
@@ -515,7 +526,7 @@ pub async fn upload<T: Transport>(
     let total_chunk = chunk_count(size, job.chunk_size);
     let chunk = |chunk_id: u32| {
         let (a, b) = chunk_range(size, job.chunk_size, chunk_id);
-        UploadChunk {
+        Ok::<_, Error>(UploadChunk {
             kind: job.kind,
             dest: job.dest.clone(),
             e2ee: job.e2ee,
@@ -524,8 +535,8 @@ pub async fn upload<T: Transport>(
             total_size: total,
             total_chunk,
             chunk_id,
-            data: job.data[a..b].into(),
-        }
+            data: job.data.read(a, b)?,
+        })
     };
     let send = |c: UploadChunk| async move {
         let req = c.request(api.info());
@@ -540,7 +551,7 @@ pub async fn upload<T: Transport>(
         if cancel.is_cancelled() {
             return Err(cancelled_error());
         }
-        last = send(chunk(chunk_id)).await?;
+        last = send(chunk(chunk_id)?).await?;
         log::debug!(
             "upload chunk {chunk_id}/{total_chunk} ({} of {total} bytes) answered: finished {}, id {}",
             chunk_range(size, job.chunk_size, chunk_id).1,
@@ -581,7 +592,7 @@ pub async fn upload<T: Transport>(
     if done.is_none() && chunk_urls.is_none() {
         log::info!("no upload control after {REPLAY_AFTER:?}; sending the last chunk again");
         // A failed replay is not fatal: the control may still come.
-        if let Err(e) = send(chunk(total_chunk)).await {
+        if let Err(e) = send(chunk(total_chunk)?).await {
             if is_cancelled(&e) {
                 return Err(e);
             }

@@ -126,6 +126,8 @@ impl Deck {
 
     /// Pauses what plays (a call started).
     pub fn pause(&mut self) {
+        // Nor does one still being fetched start by itself later.
+        self.autoplay.clear();
         self.player.pause();
     }
 
@@ -727,6 +729,18 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the decoder did not finish");
+    }
+
+    #[test]
+    fn a_message_that_arrives_after_a_pause_does_not_play_by_itself() {
+        let (mut d, _out) = deck();
+        assert_eq!(d.click("u"), Click::Fetch);
+        // A call connects.
+        d.pause();
+        d.on_bytes("u", wav(1000));
+        settle(&mut d);
+        assert!(matches!(d.entries.get("u"), Some(Entry::Ready { .. })));
+        assert!(!d.player.is_playing());
     }
 
     #[test]

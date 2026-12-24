@@ -693,12 +693,21 @@ fn tasks_gifs_and_links_to_a_chat_turned_off_send_nothing() {
 }
 
 #[test]
-fn gifs_are_refused_and_links_go_encrypted_in_an_encrypted_chat() {
+fn gifs_and_links_go_encrypted_in_an_encrypted_chat() {
     let (mut h, _conn, _mine, _phone) = paired();
+    let base = url::<SendE2eeText>();
+    h.http.push_ok(
+        &base.replace("/sms", "/gif"),
+        200,
+        &ok(&json!({"msgId": "49"})),
+    );
     h.send(gif(u3(), 1));
-    failure(&mut h, LocalId(1));
-    h.http
-        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "50"})));
+    acked(&mut h, "49");
+    h.http.push_ok(
+        &base.replace("/sms", "/link"),
+        200,
+        &ok(&json!({"msgId": "50"})),
+    );
     h.send(link(u3(), 2));
     acked(&mut h, "50");
     assert!(h.http.requests().iter().all(|r| {
@@ -799,6 +808,78 @@ fn agreeing_to_send_in_the_clear_is_for_one_chat_until_encryption_returns() {
     });
 }
 
+/// Where a phone was, as its video says it.
+pub(super) const PLACE: &[u8] = b"+21.0278+105.8342/";
+
+/// A short clip with the place in its header, on disk.
+pub(super) fn tagged_clip() -> zalor_video::testing::TempClip {
+    let mut clip = zalor_video::testing::sample_clip(10, 10, 5, false);
+    let moov = clip.windows(4).position(|w| w == b"moov").unwrap() - 4;
+    let size = u32::from_be_bytes(clip[moov..moov + 4].try_into().unwrap());
+    let atom = |kind: &[u8; 4], body: &[u8]| {
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    };
+    let udta = atom(b"udta", &atom(b"\xa9xyz", PLACE));
+    let grown = size + u32::try_from(udta.len()).unwrap();
+    clip[moov..moov + 4].copy_from_slice(&grown.to_be_bytes());
+    clip.extend(udta);
+    zalor_video::testing::TempClip::new(&clip)
+}
+
+#[test]
+fn a_video_is_uploaded_without_its_place_and_an_attached_file_as_it_is() {
+    for (video, path) in [(true, "/video/file/upload"), (false, "/asyncfile/upload")] {
+        let (mut h, _conn, _mine, _phone) = paired();
+        let file = tagged_clip();
+        let local_id = LocalId(1_800_000_000_960);
+        let items = vec![zalor_model::OutgoingItem {
+            local_id,
+            source: zalor_model::MediaSource::Path(file.path().to_path_buf()),
+            size: std::fs::metadata(file.path()).unwrap().len(),
+        }];
+        h.send(Command::Attach(if video {
+            zalor_model::AttachCommand::SendVideos {
+                conv: plain_chat(),
+                items,
+                cover_ms: 0,
+            }
+        } else {
+            zalor_model::AttachCommand::SendFiles {
+                conv: plain_chat(),
+                items,
+            }
+        }));
+        // The upload is left unanswered by the script: what matters is what was posted.
+        failure(&mut h, local_id);
+        let posted: Vec<u8> = h
+            .http
+            .requests()
+            .into_iter()
+            .filter(|r| r.url.path().ends_with(path))
+            .flat_map(|r| r.multipart.unwrap().parts)
+            .flat_map(|p| p.data.to_vec())
+            .collect();
+        assert!(posted.windows(4).any(|w| w == b"moov"), "{path}");
+        let mut expected = std::fs::read(file.path()).unwrap();
+        if video {
+            // As it is read gives what cleaning it whole gives.
+            zalor_video::scrub::scrub(&mut expected).unwrap();
+        }
+        assert!(posted == expected, "{path}");
+        assert_eq!(
+            posted.windows(PLACE.len()).any(|w| w == PLACE),
+            !video,
+            "{path}"
+        );
+    }
+}
+
 // ---- link previews -----------------------------------------------------------------------
 
 /// Composing a link asks Zalo for its preview and nobody else: the linked site must not learn
@@ -844,7 +925,8 @@ fn composing_a_link_makes_no_request_to_its_own_host() {
         h.http
             .requests_to(&url::<zalo_client::api::link::ParseLink>())
             .len(),
-        2 * links.len()
+        links.len(),
+        "the encrypted chat asks nothing at all"
     );
     let downloads = h.http.downloads();
     assert!(

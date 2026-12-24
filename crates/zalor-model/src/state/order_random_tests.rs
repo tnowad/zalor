@@ -270,6 +270,7 @@ fn step(
                 text: RichText::plain("cũ"),
                 quote: None,
                 time: now,
+                images: Vec::new(),
             };
             s.apply(ClientEvent::DraftsLoaded(vec![(conv, draft)]));
         }

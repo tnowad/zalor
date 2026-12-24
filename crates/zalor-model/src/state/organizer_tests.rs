@@ -289,3 +289,44 @@ fn a_recall_that_comes_with_history_empties_the_collection_too() {
     });
     assert!(s.organizer().collections.get(id).unwrap().items.is_empty());
 }
+
+#[test]
+fn a_collected_message_keeps_that_it_came_from_an_encrypted_chat() {
+    let mut s = state();
+    let conv = ConvId::new(A);
+    let uid = |s: &State, id: &str| {
+        let window = s.messages(&conv).unwrap();
+        window
+            .iter()
+            .find(|m| m.server_id.as_ref().is_some_and(|x| x.as_str() == id))
+            .unwrap()
+            .uid
+    };
+    let first = uid(&s, "1");
+    let collect = |s: &State, uid| s.collectable(&conv, uid, Timestamp(5)).unwrap();
+    assert!(!collect(&s, first).encrypted);
+    s.apply(ClientEvent::E2eeStatus {
+        conv: conv.clone(),
+        status: Some(E2eeStatus::Ready),
+    });
+    let item = collect(&s, first);
+    assert!(item.encrypted);
+    // One that came in the clear into that chat is not marked.
+    s.apply(ClientEvent::Unencrypted {
+        msgs: vec![MsgId::new("2")],
+    });
+    assert!(!collect(&s, uid(&s, "2")).encrypted);
+    // The mark is the copy's own: it is stored with it, and an older file has none.
+    let json = serde_json::to_string(&item).unwrap();
+    assert!(
+        serde_json::from_str::<crate::starred::StarredMessage>(&json)
+            .unwrap()
+            .encrypted
+    );
+    let old = json.replace(",\"encrypted\":true", "");
+    assert!(
+        !serde_json::from_str::<crate::starred::StarredMessage>(&old)
+            .unwrap()
+            .encrypted
+    );
+}

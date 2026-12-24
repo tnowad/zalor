@@ -165,9 +165,13 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
     kind: E2eeKind,
     build: &mut BuildEntry<'_>,
 ) -> Result<MsgId, String> {
+    let id = u64::try_from(client_id).unwrap_or_default();
     let _work = live.e2ee.work.lock().await;
     let prepared = prepare_peer(live, peer).await;
     super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
+    if prepared.is_err() {
+        live.outbox.note_unsent(id);
+    }
     prepared?;
     let list = {
         let mut store = live.e2ee.store();
@@ -185,6 +189,7 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         );
         targets.retain(|a| store.has_session(a));
         let mut entries = Vec::new();
+        let ttl = live.ttl_of(ThreadKind::User, peer);
         for addr in &targets {
             let remote = store.remote_registration_id(addr).unwrap_or(0);
             let ext = protocol::E2eeExt {
@@ -194,7 +199,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             };
             let mut enc = |p: &[u8]| store.encrypt(addr, p).map(|e| e.envelope);
             match build(&mut enc, &ext, &addr.uid, addr.device) {
-                Ok(e) => entries.push(e),
+                Ok(mut e) => {
+                    e.set_ttl(ttl);
+                    entries.push(e);
+                }
                 Err(e) => log::warn!("e2ee: cannot encrypt for a device: {e}"),
             }
         }
@@ -203,6 +211,7 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             .iter()
             .any(|e| e.get("toId").and_then(Value::as_str) == Some(peer))
         {
+            live.outbox.note_unsent(id);
             return Err(WAITING_FOR_PHONE.to_owned());
         }
         outgoing::list_params(&entries)
@@ -218,7 +227,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             .map(|id| MsgId::new(id.as_str()))
             .inspect(|id| live.e2ee.note_sent(id, client_id))
             .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned()),
-        Err(e) => Err(on_plain_send_error(live, peer, &e)),
+        Err(e) => {
+            live.outbox.note(id, &e);
+            Err(on_plain_send_error(live, peer, &e))
+        }
     }
 }
 
@@ -240,7 +252,7 @@ pub(super) fn text_entry(
     Ok(e)
 }
 
-pub(super) async fn send_encrypted<T: Transport + 'static>(
+pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     live: &Live<T>,
     peer: &str,
     local_id: LocalId,
@@ -269,7 +281,9 @@ pub(in crate::real) async fn send_styled<T: Transport + 'static>(
          ext: &protocol::E2eeExt,
          to: &str,
          device: u32| text_entry(enc, text, styles, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await
+    let id = send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await?;
+    super::sent::text(live, &super::user(peer), &id, client_id, text);
+    Ok(id)
 }
 
 // ---- receipts and media ----------------------------------------------------------------------

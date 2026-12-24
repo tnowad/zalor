@@ -124,7 +124,7 @@ impl ForwardDialog {
             true,
             self,
             |ui, this| this.body(ui, state),
-            |ui, this| this.footer(ui, state),
+            |ui, this| this.footer(ui),
         );
         if send {
             (Some(self.request()), true)
@@ -189,14 +189,7 @@ impl ForwardDialog {
         });
     }
 
-    fn footer(&self, ui: &mut Ui, state: &State) -> bool {
-        // By the button, so that it is read however short the window.
-        let plain = |key: &String| state.e2ee(&ConvId::new(key.as_str())).is_none();
-        if state.e2ee(&self.conv).is_some() && self.picked.iter().any(plain) {
-            dialog::body(ui, |ui| {
-                crate::e2ee::copy_line(ui, state, &self.conv, "e2ee.copy_forward");
-            });
-        }
+    fn footer(&self, ui: &mut Ui) -> bool {
         let n = tf(
             "newgroup.selected",
             &[("n", &self.picked.len().to_string())],

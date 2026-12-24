@@ -1120,4 +1120,20 @@ fn expired_synced_messages_are_pruned_by_ttl_and_by_id() {
         1
     );
     assert_eq!(store.prune_vanished(true, "nobody", &[], 0).unwrap(), 0);
+
+    // Recalled: the line stays without its text. Deleted for this account: it goes.
+    assert!(store.retract(false, PEER_UID, "22", true).unwrap());
+    assert!(!store.retract(false, PEER_UID, "22", true).unwrap());
+    let left = store.load(false, PEER_UID).unwrap().unwrap().messages;
+    assert_eq!((left.len(), left[0].content.as_str()), (1, ""));
+    assert!(store.retract(false, PEER_UID, "22", false).unwrap());
+    assert!(!store.retract(false, PEER_UID, "22", false).unwrap());
+    assert!(
+        store
+            .load(false, PEER_UID)
+            .unwrap()
+            .unwrap()
+            .messages
+            .is_empty()
+    );
 }

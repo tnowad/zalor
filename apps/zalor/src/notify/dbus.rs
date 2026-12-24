@@ -364,13 +364,16 @@ mod imp {
 mod imp {
     use super::Caps;
 
+    #[cfg(all(unix, not(target_os = "macos")))]
     pub fn capabilities() -> Option<Caps> {
         None
     }
 
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[derive(Clone)]
     pub struct Bus;
 
+    #[cfg(all(unix, not(target_os = "macos")))]
     impl Bus {
         pub fn session() -> Option<Self> {
             None
@@ -390,7 +393,9 @@ mod imp {
     }
 }
 
-pub use imp::{Badge, Bus, capabilities};
+pub use imp::Badge;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub use imp::{Bus, capabilities};
 
 #[cfg(test)]
 mod tests {

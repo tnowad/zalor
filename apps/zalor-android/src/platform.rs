@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -35,6 +35,42 @@ pub(crate) fn install(app: &AndroidApp) {
             platform.open_file(path);
         }
     });
+}
+
+/// Whether Android asks to save data or power, asked every half minute, so that videos do not
+/// play by themselves then.
+static SAVING: AtomicBool = AtomicBool::new(false);
+const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Starts asking, and tells the UI where to read the answer.
+pub(crate) fn watch_saving() {
+    zalor_ui::set_autoplay_restriction(|| SAVING.load(Ordering::Relaxed));
+    let Some(platform) = PLATFORM.get().cloned() else {
+        return;
+    };
+    let poll = move || {
+        loop {
+            platform.with_files(|env, files| {
+                let saving = env
+                    .call_method(
+                        files,
+                        jni_str!("savesResources"),
+                        jni_sig!(() -> jboolean),
+                        &[],
+                    )?
+                    .z()?;
+                SAVING.store(saving, Ordering::Relaxed);
+                Ok(())
+            });
+            std::thread::sleep(EVERY);
+        }
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("zalor-saver".into())
+        .spawn(poll)
+    {
+        log::warn!("cannot watch for power and data saving: {e}");
+    }
 }
 
 struct Android(AndroidApp);
@@ -165,6 +201,25 @@ impl Platform for Android {
         });
     }
 
+    fn clipboard_text(&self) -> Option<String> {
+        let mut text = None;
+        self.with_files(|env, files| {
+            let value = env
+                .call_method(
+                    files,
+                    jni_str!("clipboardText"),
+                    jni_sig!(() -> java.lang.String),
+                    &[],
+                )?
+                .l()?;
+            if !value.is_null() {
+                text = Some(env.cast_local::<JString>(value)?.try_to_string(env)?);
+            }
+            Ok(())
+        });
+        text
+    }
+
     fn discard(&self, files: &[PathBuf]) {
         for file in files {
             self.with_path(jni_str!("discard"), file);
@@ -209,15 +264,25 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
     _class: JClass<'local>,
     files: JObjectArray<'local, JString<'local>>,
     text: JString<'local>,
+    target: JString<'local>,
 ) {
     env.with_env(|env| {
+        let target = if target.is_null() {
+            None
+        } else {
+            Some(zalor_model::ConvId::new(target.try_to_string(env)?))
+        };
         let files = paths(env, &files)?;
         let text = if text.is_null() {
             None
         } else {
             shared_text(&text.try_to_string(env)?)
         };
-        deliver(Incoming::Share(Share { files, text }));
+        deliver(Incoming::Share(Share {
+            files,
+            text,
+            target,
+        }));
         Ok::<_, jni::errors::Error>(())
     })
     .resolve::<zalor_ui::jni_policy::Quiet>();
@@ -283,6 +348,32 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local
         ))
     })
     .resolve::<zalor_ui::jni_policy::Quiet>()
+}
+
+/// What was dropped on the window from another app: offered to the chat in view.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObjectArray<'local, JString<'local>>,
+    text: JString<'local>,
+) {
+    env.with_env(|env| {
+        let files = paths(env, &files)?;
+        let text = if text.is_null() {
+            None
+        } else {
+            shared_text(&text.try_to_string(env)?)
+        };
+        deliver(Incoming::Share(Share {
+            files,
+            text,
+            target: crate::notify::active_chat(),
+        }));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 /// A size in dp; 0 (unknown) for what no screen has.

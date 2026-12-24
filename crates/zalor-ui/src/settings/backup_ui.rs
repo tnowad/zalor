@@ -13,8 +13,13 @@ pub enum BackupRequest {
     /// Import the text messages of a Zalo PC backup (`ZDB4.0`). `key` is the backup's private
     /// key (the password the official app asks for); it is used once and not kept.
     ImportZalo { path: PathBuf, key: String },
-    /// Write zalor's own data (chat cache, imported history, settings) to `path`.
-    Export { path: PathBuf, password: Password },
+    /// Write zalor's own data (chat cache, imported history, settings) to `path`, with the
+    /// message history when `history` is set.
+    Export {
+        path: PathBuf,
+        password: Password,
+        history: bool,
+    },
     /// Read an archive written by [`Self::Export`] back into zalor's data.
     Restore { path: PathBuf, password: Password },
     /// The imported history that names no account is the signed-in one's.
@@ -57,6 +62,8 @@ pub enum BackupOutcome {
     },
     /// The archive was written.
     Exported,
+    /// The archive was written with the newest part of the message history only.
+    ExportedRecent,
     /// The history without an owner was deleted.
     Deleted,
     /// The archive was restored; zalor must restart to use it.
@@ -87,6 +94,7 @@ zalo_redact::redacted_debug!(
         WrongPassword,
         Imported,
         Exported,
+        ExportedRecent,
         Deleted,
         Restored,
         WrongKeyOrFile,

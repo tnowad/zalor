@@ -1,3 +1,4 @@
+mod diagnostics_flow;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
 mod scenes;
@@ -347,6 +348,10 @@ fn sign_in(core: &mut ModelCore) {
     core.apply(ClientEvent::Connection(
         zalor_model::ConnectionState::Online,
     ));
+    core.apply(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
 }
 
 const FRIENDS: [&str; 10] = [

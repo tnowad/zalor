@@ -1,7 +1,8 @@
 //! Photo preparation before upload, as Zalo PC does it (`docs/re/attachments.md` §3):
 //! fit into 2560×2560, re-encode as JPEG starting at quality 0.9 and lowering it by ×0.9 until
 //! the result is at most 5 MB (at most 100 tries), and drop the metadata (re-encoding does).
-//! GIFs are sent unchanged (PC keeps them, up to 3 MB, outside albums).
+//! GIFs keep their pictures (PC sends them as they are, up to 3 MB, outside albums) but lose
+//! their comments and XMP.
 //!
 //! "HD" is Zalo Android's choice: a larger box and size cap ([`HD_MAX_DIMENSION`],
 //! [`HD_MAX_BYTES`], the upper ends of its server-tuned `photoHDSize` / `maxHDSize`). It is not
@@ -62,8 +63,11 @@ pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
         if bytes.len() as u64 > GIF_MAX_BYTES {
             return Err("GIFs over 3 MB cannot be sent as photos; send it as a file".into());
         }
+        // As it is, without its comments and XMP, which may say where it was made.
+        let mut data = bytes.to_vec();
+        zalor_video::scrub::scrub(&mut data).map_err(|e| e.to_string())?;
         return Ok(Prepared {
-            data: bytes.to_vec(),
+            data,
             file_name: name.to_owned(),
             width: w,
             height: h,
@@ -220,6 +224,24 @@ fn jpeg_name(name: &str) -> String {
         _ => name,
     };
     format!("{stem}.jpg")
+}
+
+/// The longest side of an encrypted photo's own thumbnail.
+const THUMB_MAX_SIDE: u32 = 360;
+const THUMB_MAX_BYTES: u64 = 200 * 1024;
+
+/// A small JPEG of a prepared photo, `None` when it is small already or cannot be made. An
+/// encrypted photo needs its own: the server cannot shrink ciphertext.
+pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(data).ok()?;
+    if img.width().max(img.height()) <= THUMB_MAX_SIDE {
+        return None;
+    }
+    encode_jpeg_under(
+        &img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE),
+        THUMB_MAX_BYTES,
+    )
+    .ok()
 }
 
 #[cfg(test)]

@@ -49,7 +49,9 @@ impl State {
                     self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
-            ClientEvent::Restored(snapshot) => self.restore(*snapshot),
+            ClientEvent::Restored(snapshot) => {
+                self.without_history(|state| state.restore(*snapshot));
+            }
             ClientEvent::LoggedIn(account) => {
                 self.password_form = None;
                 if self
@@ -88,7 +90,10 @@ impl State {
                     self.terminated = None;
                 }
                 self.connection = state;
+                self.connection_reported = true;
             }
+            ClientEvent::Outbox(entries) => self.outbox_changed(entries),
+            ClientEvent::OutboxTaken { local_id, taken } => self.outbox_taken(local_id, taken),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -97,6 +102,7 @@ impl State {
             ClientEvent::ConversationsLoaded(list) => {
                 self.verify_restored_windows(&list);
                 self.merge_conversations(list);
+                self.show_outbox();
             }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => {
@@ -105,6 +111,7 @@ impl State {
                 self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
+            ClientEvent::CaptionFailed { reason } => self.caption_failed(&reason),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
@@ -120,6 +127,25 @@ impl State {
                 messages,
                 has_older,
             } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::LocalHistoryLoaded {
+                conv,
+                messages,
+                has_older,
+            } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
+            ClientEvent::HistoryEmptyBefore { conv, before } => {
+                self.history_empty_before(&conv, &before);
+            }
+            ClientEvent::HistorySearched {
+                conv,
+                query,
+                filter,
+                hits,
+            } => self.history_searched(&conv, &query, &filter, hits),
+            ClientEvent::HistoryLocated {
+                conv,
+                target,
+                found,
+            } => self.history_was_located(conv, target, found),
             ClientEvent::CloudPageLoaded {
                 conv,
                 before,
@@ -181,6 +207,7 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::FileKept { url, path } => self.file_kept(url, path),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
@@ -198,6 +225,9 @@ impl State {
             }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
+            }
+            ClientEvent::MessageRevealed { conv, msg, body } => {
+                self.message_revealed(&conv, &msg, body);
             }
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
@@ -252,6 +282,7 @@ impl State {
                     self.e2ee.remove(&conv);
                 }
             },
+            ClientEvent::E2eeListed { peers, groups } => self.e2ee_listed = (peers, groups),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::List(event) => self.apply_list(event),
             ClientEvent::GroupCreated { conversation, open } => {
@@ -304,14 +335,18 @@ impl State {
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
         self.expired_in.clear();
+        self.withdrawn.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
+        self.clear_history_log();
+        self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
@@ -333,6 +368,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.pending_sends.clear();
         self.link_previews.clear();
         self.gifs.clear();
         self.catalogs.clear();
@@ -348,6 +384,8 @@ impl State {
         self.todo.clear();
         self.vanish.clear();
         self.sharing_blocked.clear();
+        self.sharing_read = None;
+        self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
@@ -391,6 +429,8 @@ impl State {
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
+                | ClientEvent::Outbox(_)
+                | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
@@ -398,6 +438,7 @@ impl State {
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::E2eeListed { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
                 | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)

@@ -1,15 +1,20 @@
 //! Messages of a conversation: history, sending, receiving and reconciling.
 
-use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, Rejected, State};
+use super::{HISTORY_PAGE, HistoryOp, MAX_WINDOW_MESSAGES, Rejected, State};
 use crate::window::MessageWindow;
 
+/// The most withdrawn messages held until they are taken.
+const MAX_WITHDRAWN: usize = 256;
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
+use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
+use crate::attach::Upload;
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp};
 use crate::reactions::Reactions;
+use crate::system_line::encode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ingest {
@@ -23,6 +28,28 @@ impl State {
     /// The sender recalled `msg`.
     /// Rewrites a system line (its `rev` moves, so the log lays it out again).
     pub(super) fn notice_updated(&mut self, conv: &ConvId, msg: &MsgId, text: String) {
+        self.replace_body(conv, msg, MessageBody::Notice(text), |old| {
+            matches!(old, MessageBody::Notice(_))
+        });
+    }
+
+    /// Only the placeholder is replaced: a recalled or deleted row stays as it is.
+    pub(super) fn message_revealed(&mut self, conv: &ConvId, msg: &MsgId, body: MessageBody) {
+        self.replace_body(conv, msg, body, |old| {
+            matches!(old, MessageBody::Text(t)
+                if t == UNREADABLE_TEXT || t == GROUP_UNREADABLE_TEXT)
+        });
+    }
+
+    /// Gives the message `msg` the body `body` when `replaces` says so of its old one, and the
+    /// chat list's preview with it.
+    fn replace_body(
+        &mut self,
+        conv: &ConvId,
+        msg: &MsgId,
+        body: MessageBody,
+        replaces: impl Fn(&MessageBody) -> bool,
+    ) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
@@ -31,11 +58,12 @@ impl State {
         };
         let updated = window
             .update(uid, |m| {
-                if matches!(m.body, MessageBody::Notice(_)) {
-                    m.body = MessageBody::Notice(text);
+                if replaces(&m.body) {
+                    m.body = body;
                 }
             })
             .cloned();
+        self.log_message(conv, uid);
         if let Some(m) = updated
             && let Some(c) = self.conversations.get_mut(conv)
             && c.last_message.as_ref().is_some_and(|p| p.ts == m.ts)
@@ -49,7 +77,26 @@ impl State {
         }
     }
 
+    /// The messages recalled, deleted or disappeared since the last call: what was already told
+    /// about them (a notification) is to go.
+    pub fn take_withdrawn(&mut self) -> Vec<(ConvId, MsgId)> {
+        std::mem::take(&mut self.withdrawn)
+    }
+
+    pub(in crate::state) fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) {
+        // Where nothing takes them, only the latest are of use.
+        if self.withdrawn.len() >= MAX_WITHDRAWN {
+            self.withdrawn.remove(0);
+        }
+        self.withdrawn.push((conv.clone(), msg.clone()));
+    }
+
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
+        self.withdraw(conv, msg);
+        self.log_history(HistoryOp::Recall {
+            conv: conv.clone(),
+            msg: msg.clone(),
+        });
         let found = self
             .windows
             .get_mut(conv)
@@ -107,6 +154,14 @@ impl State {
     pub fn request_older(&mut self, conv: &ConvId) -> Option<Command> {
         let now = self.clock;
         self.request_older_at(conv, now)
+    }
+
+    /// The user left `conv`: its window goes back to the usual size.
+    pub(super) fn shrink_window(&mut self, conv: &ConvId) {
+        if let Some(window) = self.windows.get_mut(conv) {
+            window.extra = 0;
+        }
+        self.prune_window(conv);
     }
 
     /// [`Self::request_older`] with the current time, which the cloud segment log's five-minute
@@ -258,8 +313,12 @@ impl State {
         Some(local_id)
     }
 
-    /// Re-sends a failed text or sticker message with the same local id.
+    /// Re-sends a failed message of our own with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
+        // A queued message is retried by whoever keeps the queue.
+        if self.outbox_entry(local_id).is_some() {
+            return self.retry_queued(local_id);
+        }
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
         let message = window.by_uid(uid)?;
@@ -313,6 +372,14 @@ impl State {
                     gif: self.gifs.sent(local_id)?.clone(),
                 })
             }
+            MessageBody::Attachment(_) | MessageBody::Contact(_) => {
+                let command = self.pending_sends.get(&local_id)?.clone();
+                // The progress chip of an upload comes back with it.
+                if let Some(upload) = Upload::of(conv, &command) {
+                    self.uploads.insert(local_id, upload);
+                }
+                Command::Attach(command)
+            }
             _ => return None,
         };
         window.update(uid, |m| m.status = DeliveryStatus::Pending);
@@ -325,16 +392,25 @@ impl State {
         messages: Vec<IncomingMessage>,
         has_older: bool,
     ) {
+        let gap = self.take_gap_answer(conv);
         let window = self.windows.entry(conv.clone()).or_default();
         window.requested = true;
         window.loading_older = false;
+        let oldest = window.iter().next().map(|m| m.ts);
+        let held = window.len();
         // An empty page cannot be paged back from.
-        window.has_older = has_older && !messages.is_empty();
+        if !(gap && messages.is_empty()) {
+            window.has_older = has_older && !messages.is_empty();
+        }
         // Messages arrived (for example synced from the phone): an earlier "unavailable" notice no
         // longer applies.
         if !messages.is_empty() && window.notice.take().is_some() {
             window.rev += 1;
         }
+        let older = messages
+            .iter()
+            .filter(|m| oldest.is_some_and(|oldest| m.ts <= oldest))
+            .count();
         for message in messages {
             let before = self.before(conv, &message);
             let id = message.server_id.clone();
@@ -348,6 +424,13 @@ impl State {
                 log::warn!("a message of a history page could not be applied");
                 self.note_unshown(conv, &id);
             }
+        }
+        // What was paged back to stays while the conversation is open: dropping the oldest
+        // rows would drop exactly this.
+        if self.active.as_ref() == Some(conv)
+            && let Some(window) = self.windows.get_mut(conv)
+        {
+            window.extra += older.min(window.len().saturating_sub(held));
         }
         self.prune_window(conv);
         self.resolve_unread_mark(conv);
@@ -406,10 +489,11 @@ impl State {
     }
 
     pub(super) fn history_unavailable(&mut self, conv: ConvId, reason: String) {
+        let gap = self.take_gap_answer(&conv);
         let window = self.windows.entry(conv).or_default();
         window.requested = true;
         window.loading_older = false;
-        window.has_older = false;
+        window.has_older &= gap;
         window.notice = Some(reason);
         window.rev += 1;
     }
@@ -451,6 +535,14 @@ impl State {
         }
     }
 
+    pub(super) fn caption_failed(&mut self, reason: &str) {
+        self.set_error(encode(
+            &format!("The caption was not sent: {reason}"),
+            "err.forward_caption",
+            &[("e", reason)],
+        ));
+    }
+
     // ---- internals ---------------------------------------------------------------------------
 
     /// Caps `conv`'s window to [`MAX_WINDOW_MESSAGES`] by dropping its oldest rows. Call after
@@ -459,7 +551,7 @@ impl State {
     /// server.
     pub(super) fn prune_window(&mut self, conv: &ConvId) {
         if let Some(window) = self.windows.get_mut(conv) {
-            window.trim_oldest(MAX_WINDOW_MESSAGES);
+            window.trim_oldest(MAX_WINDOW_MESSAGES + window.extra);
         }
     }
 
@@ -496,6 +588,7 @@ impl State {
                 let m = m.clone();
                 self.touch_preview(conv, &m);
             }
+            self.log_message(conv, uid);
             return Ingest::Reconciled;
         }
         let outgoing = self.my_id() == Some(&incoming.sender);
@@ -507,6 +600,7 @@ impl State {
         {
             let server_id = incoming.server_id;
             window.update(uid, |m| m.server_id = Some(server_id));
+            self.log_message(conv, uid);
             return Ingest::Reconciled;
         }
         let uid = self.next_uid();
@@ -537,6 +631,8 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        // Before the window can drop it again.
+        self.log_message(conv, uid);
         if live {
             self.prune_window(conv);
         }
@@ -580,6 +676,7 @@ impl State {
         if let Some(m) = updated {
             self.touch_preview(conv, &m);
         }
+        self.log_message(conv, uid);
     }
 }
 

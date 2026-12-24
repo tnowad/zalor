@@ -150,6 +150,7 @@ pub fn status_kind(state: &State, m: &Message) -> Option<ReceiptLabel> {
 /// read message, which shows avatars instead.
 pub fn status_text(label: ReceiptLabel) -> Option<String> {
     let (icon, key) = match label {
+        ReceiptLabel::Waiting => (icons::CLOCK, "receipt.waiting"),
         ReceiptLabel::Sending => (icons::CLOCK, "receipt.sending"),
         ReceiptLabel::Sent => (icons::CHECK, "receipt.sent"),
         ReceiptLabel::Received => (icons::CHECKS, "receipt.received"),

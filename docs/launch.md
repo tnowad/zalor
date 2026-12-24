@@ -19,7 +19,7 @@ which then hands off, so the user sees the same result.
 | Argument | Effect |
 | --- | --- |
 | `https://zalo.me/g/<id>`, `zalo://...g/<id>` | The "Join group" dialog with the link filled in. |
-| `https://zalo.me/<phone>`, `.../phone/<phone>` | The add-friend page with the number looked up (Message or Add friend). `0...`, `84...` and `+84...` all work. |
+| `https://zalo.me/<phone>`, `.../phone/<phone>` | After a question showing the number (it is sent to Zalo), the add-friend page with it looked up (Message or Add friend). `0...`, `84...` and `+84...` all work. |
 | `zalo://creategroup` | The new-group dialog. |
 | `/path/file`, `file:///path/file` | A "Send to..." picker, then the files are sent like dropped ones. Directories and missing files are skipped; at most 50. |
 | `--new-message` | The chat list with the search box focused. |

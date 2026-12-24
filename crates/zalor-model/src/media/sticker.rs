@@ -29,7 +29,7 @@ pub const LOOPS: u32 = 5;
 
 /// Where a sent sticker was picked, which PC reports as the send's `zsource` (the sticker-source
 /// enum `Anfm`, 100 + n; the sticker/emoji/GIF popup is its "EMOJI" panel).
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StickerSource {
     /// From a pack in the panel (`STICKER_EMOJI_PANEL`).
     #[default]

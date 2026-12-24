@@ -4,34 +4,27 @@
 //! on the wire yet (`docs/re/api-verification.md`), so every failure prints the server's
 //! `error_code` and message as is.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+pub use crate::cli::{
+    MsgArgs, ReactArgs, ReactIcon, ReadArgs, RecallArgs, SendArgs, TargetType, ThreadArgs,
+    TypingArgs,
+};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail};
-use clap::{Args, ValueEnum};
 use serde_json::Value;
 use zalo_client::api::unverified::{
     ClientMsgType, GroupReact, GroupUndo, React, ReactTarget, Reaction, SeenV2, SendText,
     UNDO_REFUSED, Undo, UserTyping,
 };
+use zalo_client::api::vanish::GetAutoDeleteConvers;
 use zalo_client::api::{ApiCall, GetGroupRecent, GroupMsg, GroupRecent, GroupTyping, JsonString};
 use zalo_client::api::{SendGroupText, SendResult};
+use zalo_client::codec::SessionCodec;
 use zalo_client::compose::{is_self, unwrap_json_string};
 use zalo_client::sync2::{HistoryStore, to_group_msg};
-use zalo_client::{ApiCode, Error};
+use zalo_client::{ApiClient, ApiCode, Error, Transport};
 
 use crate::chat::{Ctx, MAX_HISTORY, OutputArgs, parse, print_json};
-
-/// The chat a command acts on.
-#[derive(Args)]
-#[group(required = true, multiple = false)]
-pub struct ThreadArgs {
-    /// User id (a 1-1 chat; see `zalor friends`)
-    #[arg(long, value_name = "ID")]
-    pub user: Option<String>,
-    /// Group id (see `zalor groups`)
-    #[arg(long, value_name = "ID")]
-    pub group: Option<String>,
-}
 
 impl ThreadArgs {
     /// `(group, id)`.
@@ -42,69 +35,6 @@ impl ThreadArgs {
             (None, None) => (false, ""),
         }
     }
-}
-
-#[derive(Args)]
-pub struct SendArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    /// Message text (several words are joined with spaces)
-    #[arg(required = true, num_args = 1.., value_name = "TEXT")]
-    pub text: Vec<String>,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct TypingArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct ReadArgs {
-    /// User id of the 1-1 chat to mark read
-    #[arg(long, value_name = "ID")]
-    pub user: String,
-    /// How many of the peer's newest synced messages to mark read
-    #[arg(long, value_name = "N", default_value_t = 20,
-          value_parser = clap::value_parser!(u32).range(1..=500))]
-    pub limit: u32,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-/// Where a command finds the message it acts on, and overrides for one that is not stored.
-#[derive(Args)]
-pub struct MsgArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    /// The message's server id (`msgId`; `zalor history` with `--json`, or what `zalor send`
-    /// printed)
-    #[arg(long = "msg", value_name = "MSG_ID")]
-    pub msg_id: String,
-    /// The message's client id (`cliMsgId`), for a message that is not in the synced copy or
-    /// the group's recent history (e.g. one just sent: `zalor send` prints it)
-    #[arg(long, value_name = "ID")]
-    pub cli_msg_id: Option<u64>,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum ReactIcon {
-    /// `/-strong` (rType 3)
-    Like,
-    /// `/-heart` (rType 5)
-    Heart,
-    /// `:>` (rType 0)
-    Haha,
-    /// `:o` (rType 32)
-    Wow,
-    /// `:-((` (rType 2)
-    Cry,
-    /// `:-h` (rType 20)
-    Angry,
 }
 
 impl ReactIcon {
@@ -126,14 +56,6 @@ impl ReactIcon {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum TargetType {
-    Text,
-    Photo,
-    Sticker,
-    File,
-}
-
 impl From<TargetType> for ClientMsgType {
     fn from(t: TargetType) -> Self {
         match t {
@@ -143,28 +65,6 @@ impl From<TargetType> for ClientMsgType {
             TargetType::File => Self::File,
         }
     }
-}
-
-#[derive(Args)]
-pub struct ReactArgs {
-    #[command(flatten)]
-    pub msg: MsgArgs,
-    /// The reaction
-    #[arg(long, value_enum, default_value = "like")]
-    pub icon: ReactIcon,
-    /// The target's type, for a message that is not stored (else taken from the message)
-    #[arg(long = "type", value_enum, value_name = "TYPE")]
-    pub kind: Option<TargetType>,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct RecallArgs {
-    #[command(flatten)]
-    pub msg: MsgArgs,
-    #[command(flatten)]
-    pub out: OutputArgs,
 }
 
 fn now_ms() -> i64 {
@@ -217,17 +117,64 @@ fn report(out: &OutputArgs, raw: &Value, line: &str) -> anyhow::Result<()> {
     }
 }
 
+/// How long `send` waits for the disappearing times.
+const TIME_WAIT: Duration = Duration::from_secs(10);
+
+/// The disappearing time `send` gives its message: the chat's. A message must not lose a time
+/// its chat has, so when the list cannot be read (it is **unverified**) nothing is sent, unless
+/// `anyway`.
+async fn chat_time<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    group: bool,
+    id: &str,
+    wait: Duration,
+    anyway: bool,
+) -> anyhow::Result<i64> {
+    let call = client.call_api(&GetAutoDeleteConvers, codec);
+    let why = match tokio::time::timeout(wait, call).await {
+        Ok(Ok(list)) => {
+            return Ok(list
+                .convers
+                .iter()
+                .find(|c| c.is_group == group && c.dest_id.as_str() == id)
+                .map_or(0, |c| c.ttl.max(0)));
+        }
+        Ok(Err(e)) => call_error(GetAutoDeleteConvers::PATH, &e),
+        Err(_) => anyhow::anyhow!("no answer to {}", GetAutoDeleteConvers::PATH),
+    };
+    if !anyway {
+        return Err(why.context(
+            "cannot read the chat's disappearing-message time, so nothing was sent; \
+             --without-timer-check sends without a time limit",
+        ));
+    }
+    eprintln!("warning: {why}; sending without a time limit");
+    Ok(0)
+}
+
 pub async fn send(ctx: &Ctx, args: &SendArgs) -> anyhow::Result<()> {
     let text = args.text.join(" ");
     if text.trim().is_empty() {
         bail!("the message is empty");
     }
     let (group, id) = args.to.thread();
+    let ttl = chat_time(
+        &ctx.client,
+        &ctx.codec,
+        group,
+        id,
+        TIME_WAIT,
+        args.without_timer_check,
+    )
+    .await?;
     let (raw, client_id) = if group {
-        let c = SendGroupText::new(id, text);
+        let mut c = SendGroupText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     } else {
-        let c = SendText::new(id, text);
+        let mut c = SendText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     };
     if args.out.json {
@@ -455,6 +402,51 @@ pub async fn recall(ctx: &Ctx, args: &RecallArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser as _;
+    use zalo_client::hosts::HostMap;
+    use zalo_client::http::{ClientInfo, HttpResponse, TransportError};
+    use zalo_client::testing::ScriptedTransport;
+
+    /// `chat_time` of user `5` against a server that answers as `how` says.
+    async fn time_from(how: &str, anyway: bool) -> anyhow::Result<i64> {
+        let host = zalo_client::hosts::DomainType::Conversation.service_key();
+        let hosts = HostMap::from_login(&serde_json::json!({
+            "zpw_service_map_v3": {host: ["https://conversation.test"]}
+        }));
+        let info = ClientInfo::new("imei", "host");
+        let client = ApiClient::new(ScriptedTransport::new(), info, hosts);
+        let codec = SessionCodec::from_enk("MDEyMzQ1Njc4OWFiY2RlZg==").unwrap();
+        let answer = match how {
+            "refuses" => Some(r#"{"error_code":112,"error_message":"no","data":null}"#),
+            "nonsense" => Some(r#"{"error_code":0,"error_message":"","data":"xx"}"#),
+            _ => None,
+        };
+        let held = client.transport().hold("https://");
+        if answer.is_some() {
+            drop(held);
+        } else {
+            std::mem::forget(held);
+        }
+        client.transport().route("https://", move |_| match answer {
+            Some(body) => Ok(HttpResponse {
+                status: 200,
+                body: body.into(),
+            }),
+            None => Err(TransportError::Timeout),
+        });
+        let wait = Duration::from_millis(50);
+        chat_time(&client, &codec, false, "5", wait, anyway).await
+    }
+
+    #[tokio::test]
+    async fn send_refuses_without_the_time_unless_told_to_go_on() {
+        for how in ["refuses", "nonsense", "silent"] {
+            let why = time_from(how, false).await.unwrap_err();
+            let why = format!("{why:#}");
+            assert!(why.contains("--without-timer-check"), "{how}: {why}");
+            assert_eq!(time_from(how, true).await.unwrap(), 0, "{how}");
+        }
+    }
 
     #[test]
     fn errors_spell_out_the_server_code() {
@@ -483,7 +475,6 @@ mod tests {
 
     #[test]
     fn thread_args_parse() {
-        use clap::Parser as _;
         #[derive(clap::Parser)]
         struct T {
             #[command(flatten)]

@@ -254,7 +254,36 @@ impl UiApp {
         }
         self.release_unseen_mic();
         self.sync();
+        self.sync_title(ctx);
         self.sync_app_prefs(ctx);
+    }
+
+    /// Puts the unread count in the window's title, which taskbars and docks show.
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let unread = self
+            .last_status
+            .as_ref()
+            .filter(|s| s.signed_in)
+            .map_or(0, |s| s.unread);
+        if unread == self.titled_unread {
+            return;
+        }
+        self.titled_unread = unread;
+        // A hidden root window stays, with its title. A closed document is built anew with it.
+        let target = match self.lifecycle.surface() {
+            Surface::Document if !self.lifecycle.is_open() => return,
+            Surface::Document => document_id(),
+            Surface::Root { .. } => ViewportId::ROOT,
+        };
+        ctx.send_viewport_cmd_to(target, ViewportCommand::Title(self.title()));
+    }
+
+    /// The window's title now.
+    pub(super) fn title(&self) -> String {
+        match self.titled_unread {
+            0 => self.window.title.clone(),
+            n => format!("({n}) {}", self.window.title),
+        }
     }
 
     /// Opens the conversation a notification asked for, once the chat list has it and the hidden
@@ -378,10 +407,7 @@ impl UiApp {
                     }
                     self.focus_search();
                 }
-                LaunchIntent::FindPhone(phone) => {
-                    self.section = Section::Contacts;
-                    self.contacts.find_phone(core, &phone);
-                }
+                LaunchIntent::FindPhone(who) => self.link_ask.push(who),
                 LaunchIntent::JoinGroup(link) => {
                     crate::group_admin::request(
                         ctx,
@@ -398,9 +424,20 @@ impl UiApp {
                 },
             }
         }
+        // One question at a time: after the "Send to..." picker, which would cover it.
+        if self.send_to.is_none()
+            && let Some(who) = self.link_ask.show(ctx)
+        {
+            self.section = Section::Contacts;
+            self.contacts.find_phone(core, &who);
+        }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
-        for share in shares {
+        for mut share in shares {
+            // A target from the share sheet may be stale, or hidden since.
+            share.target = share
+                .target
+                .filter(|c| core.state().conversation(c).is_some() && !core.state().is_hidden(c));
             let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),
@@ -420,7 +457,7 @@ impl UiApp {
                 let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
                 for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
+                    self.attach.send_paths(core, conv, files.clone());
                     self.attach.sent.add(conv, &files);
                     if let Some(text) = &text {
                         let command = core.state_mut().send_text(conv, text, time_fmt::now());

@@ -175,6 +175,22 @@ fn a_control_event_that_panics_does_not_stop_the_backend() {
     assert_eq!(texts(&h), ["vẫn đây"]);
 }
 
+/// The connection line says "connecting" from the start of a sign-in, not after it.
+#[test]
+fn a_stored_session_says_connecting_before_anything_else() {
+    let disk = Disk::default();
+    let (h, _conn) = run(&disk);
+    let connecting = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::Connection(ConnectionState::Connecting)));
+    let logged_in = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::LoggedIn(_)));
+    assert!(connecting.expect("said") < logged_in.expect("signed in"));
+}
+
 #[test]
 fn a_kill_before_the_save_leaves_the_cursor_behind() {
     let disk = Disk::default();

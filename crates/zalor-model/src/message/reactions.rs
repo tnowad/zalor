@@ -272,6 +272,13 @@ impl State {
                 return;
             }
         }
+        self.log_history(crate::HistoryOp::React {
+            conv: conv.clone(),
+            msg: msg.clone(),
+            user: user.clone(),
+            icon: icon.clone(),
+            action: action.map(str::to_owned),
+        });
         if self.my_id() == Some(user)
             && let Some(i) = self
                 .pending_reactions

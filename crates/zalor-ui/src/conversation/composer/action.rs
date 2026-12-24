@@ -60,6 +60,8 @@ pub enum ComposerAction {
     EditPhotos,
     /// More menu: "Draw a doodle".
     Doodle,
+    /// More menu: "Scan document".
+    ScanDocument,
     /// A pasted image chip was clicked: edit it in place.
     EditPasted(PastedImage),
 }
@@ -72,6 +74,7 @@ impl ComposerAction {
             | Self::ToggleHdPhotos
             | Self::EditPhotos
             | Self::Doodle
+            | Self::ScanDocument
             | Self::EditPasted(_) => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::MyDocuments => t("composer.sending_my_docs"),
@@ -109,6 +112,7 @@ pub fn handle(
         ComposerAction::MyDocuments => AttachRequest::MyDocuments,
         ComposerAction::EditPhotos => AttachRequest::EditPhotos,
         ComposerAction::Doodle => AttachRequest::Doodle,
+        ComposerAction::ScanDocument => AttachRequest::Scan,
         ComposerAction::EditPasted(pasted) => {
             features.attach.edit_pasted(conv, &pasted);
             return None;

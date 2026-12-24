@@ -2,9 +2,10 @@
 //! speaker, and the camera's picture. Everything stops when the page is left or a call starts.
 
 use egui::{ColorImage, RichText, TextureHandle, TextureOptions, Ui, vec2};
-use zalor_audio::{Meter, Output, Pcm, Player, Recorder, devices};
+use zalor_audio::{Meter, MicAccess, Output, Pcm, Player, Recorder, devices};
 use zalor_model::{VideoFeed, VideoSource};
 
+use crate::calls::{Capture, call_controls};
 use crate::components::button::Button;
 use crate::components::section::card;
 use crate::i18n::t;
@@ -41,6 +42,15 @@ pub(crate) struct DeviceTest {
     picture: Option<(u64, TextureHandle)>,
     /// The page drew the card this frame.
     drawn: bool,
+    /// The check that waits for the answer to the system's permission question.
+    waiting: Option<Capture>,
+    /// The check the system does not allow.
+    refused: Option<Capture>,
+}
+
+/// Whether `what` may be used; a system that asks nobody allows it.
+fn access(what: Capture, ask: bool) -> MicAccess {
+    call_controls().map_or(MicAccess::Granted, |c| (c.access)(what, ask))
 }
 
 /// A second of a soft two-note chime.
@@ -70,6 +80,38 @@ fn level(meter: &Meter) -> f32 {
 }
 
 impl DeviceTest {
+    /// The user asked to check `what`, or the system's question about it was answered: starts
+    /// the check when allowed, waits while the question is up, and says so when refused.
+    fn check(&mut self, what: Capture, access: MicAccess) {
+        self.waiting = None;
+        self.refused = None;
+        match (access, what) {
+            (MicAccess::Granted, Capture::Microphone) => self.start_mic(),
+            (MicAccess::Granted, Capture::Camera) => self.camera = true,
+            (MicAccess::Asking, _) => self.waiting = Some(what),
+            (MicAccess::Denied, _) => self.refused = Some(what),
+        }
+    }
+
+    /// Why a check does not run, and the way to change that.
+    fn refusal(&self, ui: &mut Ui, what: Capture) {
+        if self.refused != Some(what) {
+            return;
+        }
+        let key = match what {
+            Capture::Microphone => "voice_rec.no_permission",
+            Capture::Camera => "call.camera_denied",
+        };
+        ui.label(RichText::new(t(key)).color(status::DECLINE));
+        if Button::secondary(t("call.open_settings"))
+            .show(ui)
+            .clicked()
+            && let Some(controls) = call_controls()
+        {
+            (controls.app_settings)();
+        }
+    }
+
     fn start_mic(&mut self) {
         self.heard = false;
         match zalor_audio::start_recording(devices::current().input.as_deref()) {
@@ -97,6 +139,14 @@ impl DeviceTest {
             return;
         }
         self.drawn = true;
+        if let Some(what) = self.waiting {
+            match access(what, false) {
+                MicAccess::Asking => ui
+                    .ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200)),
+                answered => self.check(what, answered),
+            }
+        }
         let p = theme::palette(ui);
         card(ui, t("calls.check"), |ui| {
             let label = if self.mic.is_some() {
@@ -105,8 +155,9 @@ impl DeviceTest {
                 t("calls.check_mic")
             };
             if has.mic && Button::secondary(label).show(ui).clicked() && self.mic.take().is_none() {
-                self.start_mic();
+                self.check(Capture::Microphone, access(Capture::Microphone, true));
             }
+            self.refusal(ui, Capture::Microphone);
             if let Some(mic) = &self.mic {
                 let meter = mic.capture.snapshot();
                 if meter.error.is_some() || meter.full {
@@ -152,8 +203,13 @@ impl DeviceTest {
                     t("calls.check_camera")
                 };
                 if Button::secondary(label).show(ui).clicked() {
-                    self.camera = !self.camera;
+                    if self.camera {
+                        self.camera = false;
+                    } else {
+                        self.check(Capture::Camera, access(Capture::Camera, true));
+                    }
                 }
+                self.refusal(ui, Capture::Camera);
                 if self.camera {
                     self.preview(ui, feed);
                 }
@@ -191,9 +247,17 @@ impl DeviceTest {
     /// Nobody sees the check (the window is closed, minimized, locked, in the background, or
     /// signed out), and no frame may draw: everything it holds is let go now. `Some(false)`:
     /// the camera preview has to stop.
-    pub(crate) fn stop(&mut self) -> Option<bool> {
+    ///
+    /// The system's permission question itself takes the app out of sight: with
+    /// `keep_question`, a check that waits for its answer goes on waiting.
+    pub(crate) fn stop(&mut self, keep_question: bool) -> Option<bool> {
+        let waiting = self.waiting;
         self.drawn = false;
-        self.end_frame(false)
+        let camera = self.end_frame(false);
+        if keep_question {
+            self.waiting = waiting;
+        }
+        camera
     }
 
     /// As if the camera check had been running for a while.
@@ -218,6 +282,8 @@ impl DeviceTest {
             self.camera = false;
             self.mic_error = false;
             self.speaker_error = false;
+            self.waiting = None;
+            self.refused = None;
         }
         if !self.camera {
             self.picture = None;
@@ -249,6 +315,74 @@ mod tests {
         assert_eq!(test.end_frame(false), Some(true));
         test.drawn = true;
         assert_eq!(test.end_frame(true), Some(false), "a call");
+    }
+
+    #[test]
+    fn the_check_waits_through_the_question_and_goes_on_when_allowed() {
+        let mut test = DeviceTest::default();
+        test.check(Capture::Camera, MicAccess::Asking);
+        assert!(!test.holds_camera());
+        // The question takes the app out of sight.
+        assert_eq!(test.stop(true), None);
+        assert_eq!(test.waiting, Some(Capture::Camera));
+        test.check(Capture::Camera, MicAccess::Granted);
+        test.drawn = true;
+        assert_eq!(test.end_frame(false), Some(true), "the camera starts");
+        assert_eq!((test.waiting, test.refused), (None, None));
+    }
+
+    #[test]
+    fn a_refused_check_stays_off_and_leaving_forgets_the_question() {
+        let mut test = DeviceTest::default();
+        test.check(Capture::Camera, MicAccess::Asking);
+        test.check(Capture::Camera, MicAccess::Denied);
+        assert!(!test.holds_camera());
+        assert_eq!(test.refused, Some(Capture::Camera));
+        test.check(Capture::Microphone, MicAccess::Asking);
+        assert!(
+            test.mic.is_none() && !test.mic_error,
+            "nothing is recorded yet"
+        );
+        // The page is left, or the app locked.
+        test.drawn = true;
+        assert_eq!(test.end_frame(false), None);
+        assert_eq!(test.end_frame(false), None);
+        assert_eq!(test.waiting, None);
+        test.check(Capture::Camera, MicAccess::Asking);
+        assert_eq!(test.stop(false), None);
+        assert_eq!(test.waiting, None);
+    }
+
+    #[test]
+    fn the_answer_is_picked_up_by_the_page() {
+        static ALLOWED: crate::calls::CallControls = crate::calls::CallControls {
+            speaker_on: || false,
+            set_speaker: |_| {},
+            flip_camera: || {},
+            access: |_, ask| {
+                assert!(!ask, "asked once");
+                MicAccess::Granted
+            },
+            app_settings: || {},
+        };
+        crate::calls::set_test_call_controls(&ALLOWED);
+        let mut test = DeviceTest {
+            waiting: Some(Capture::Camera),
+            ..DeviceTest::default()
+        };
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let has = Has {
+            mic: true,
+            speaker: true,
+            camera: true,
+        };
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            test.show(ui, &VideoFeed::default(), has);
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(test.end_frame(false), Some(true));
     }
 
     #[test]

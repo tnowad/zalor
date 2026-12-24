@@ -13,10 +13,48 @@
 //! quote and the mentions, and they are part of the backup.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{Command, ConvId, Quote, RichText, State, Timestamp};
+
+/// A picture pasted into a draft and not sent yet. The pixels are not part of the draft's JSON:
+/// whoever stores drafts keeps them in a file of their own, named by `hash`.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DraftImage {
+    pub width: u32,
+    pub height: u32,
+    /// Names the pixels.
+    pub hash: String,
+    /// Straight (not premultiplied) RGBA, `width * height * 4` bytes.
+    #[serde(skip)]
+    pub rgba: Arc<[u8]>,
+}
+
+impl DraftImage {
+    pub fn new(width: u32, height: u32, rgba: Arc<[u8]>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (width, height, &rgba).hash(&mut h);
+        Self {
+            width,
+            height,
+            hash: format!("{:016x}", h.finish()),
+            rgba,
+        }
+    }
+}
+
+impl PartialEq for DraftImage {
+    fn eq(&self, other: &Self) -> bool {
+        (self.width, self.height, &self.hash) == (other.width, other.height, &other.hash)
+    }
+}
+
+impl Eq for DraftImage {}
+
+zalo_redact::redacted_debug!(struct DraftImage { width, height });
 
 /// One conversation's saved draft.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +65,9 @@ pub struct StoredDraft {
     pub quote: Option<Quote>,
     /// When the draft started; the chat list sorts by it like a message time.
     pub time: Timestamp,
+    /// Pasted pictures, in the order they will be sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<DraftImage>,
 }
 
 zalo_redact::redacted_debug!(struct StoredDraft { time });
@@ -36,6 +77,11 @@ impl StoredDraft {
     /// the original's `draftText` is empty then).
     pub fn has_text(&self) -> bool {
         !self.text.text.trim().is_empty()
+    }
+
+    /// Whether the chat list says there is a draft: text or pictures.
+    pub fn is_listed(&self) -> bool {
+        self.has_text() || !self.images.is_empty()
     }
 }
 
@@ -52,7 +98,7 @@ impl Drafts {
     pub(crate) fn sort_time(&self, conv: &ConvId) -> Timestamp {
         self.map
             .get(conv)
-            .filter(|d| d.has_text())
+            .filter(|d| d.is_listed())
             .map_or(Timestamp::default(), |d| d.time)
     }
 }
@@ -63,11 +109,12 @@ impl State {
         self.drafts.map.get(conv)
     }
 
-    /// The draft text the chat list shows for `conv`, if it has any.
+    /// The draft text the chat list shows for `conv`, if it is listed: empty for a draft of
+    /// pictures alone.
     pub fn draft_preview(&self, conv: &ConvId) -> Option<&str> {
         self.draft(conv)
-            .filter(|d| d.has_text())
-            .map(|d| d.text.text.as_str())
+            .filter(|d| d.is_listed())
+            .map(|d| d.text.text.trim())
     }
 
     /// Whether the stored drafts have arrived (the composer waits for them before it fills a
@@ -84,21 +131,35 @@ impl State {
         draft: Option<(RichText, Option<Quote>)>,
         now: Timestamp,
     ) -> Option<Command> {
+        self.save_draft_with(conv, draft, Vec::new(), now)
+    }
+
+    /// [`State::save_draft`] with the pictures pasted into the input.
+    pub fn save_draft_with(
+        &mut self,
+        conv: &ConvId,
+        draft: Option<(RichText, Option<Quote>)>,
+        images: Vec<DraftImage>,
+        now: Timestamp,
+    ) -> Option<Command> {
         let new = draft
-            .filter(|(text, quote)| !text.text.trim().is_empty() || quote.is_some())
+            .filter(|(text, quote)| {
+                !text.text.trim().is_empty() || quote.is_some() || !images.is_empty()
+            })
             .map(|(mut text, quote)| {
                 text.quote = None;
                 let kept = self
                     .drafts
                     .map
                     .get(conv)
-                    .filter(|d| d.has_text())
+                    .filter(|d| d.is_listed())
                     .map(|d| d.time);
-                let has_text = !text.text.trim().is_empty();
+                let listed = !text.text.trim().is_empty() || !images.is_empty();
                 StoredDraft {
-                    time: if has_text { kept.unwrap_or(now) } else { now },
+                    time: if listed { kept.unwrap_or(now) } else { now },
                     text,
                     quote,
+                    images,
                 }
             });
         if self.drafts.map.get(conv) == new.as_ref() {
@@ -219,11 +280,13 @@ mod tests {
             text: RichText::plain("old"),
             quote: None,
             time: Timestamp(1),
+            images: Vec::new(),
         };
         let other = StoredDraft {
             text: RichText::plain("other"),
             quote: Some(quote()),
             time: Timestamp(2),
+            images: Vec::new(),
         };
         s.drafts_read(vec![(c.clone(), old), (conv("u:2"), other)]);
         assert!(s.drafts_loaded());
@@ -269,6 +332,24 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_of_pictures_alone_is_kept_and_listed() {
+        let mut s = State::new();
+        let c = conv("u:1");
+        let image = DraftImage::new(1, 1, vec![1, 2, 3, 255].into());
+        let empty = Some((RichText::plain(""), None));
+        let cmd = s.save_draft_with(&c, empty.clone(), vec![image.clone()], Timestamp(7));
+        assert!(cmd.is_some());
+        assert_eq!(s.draft_preview(&c), Some(""));
+        assert_eq!(s.drafts.sort_time(&c), Timestamp(7));
+        assert!(
+            s.save_draft_with(&c, empty.clone(), vec![image], Timestamp(8))
+                .is_none()
+        );
+        assert!(s.save_draft(&c, empty, Timestamp(9)).is_some());
+        assert_eq!(s.draft_preview(&c), None);
+    }
+
+    #[test]
     fn stored_draft_round_trips_through_json() {
         let d = StoredDraft {
             text: RichText {
@@ -290,6 +371,7 @@ mod tests {
             },
             quote: Some(quote()),
             time: Timestamp(77),
+            images: Vec::new(),
         };
         let json = serde_json::to_string(&d).unwrap();
         assert_eq!(serde_json::from_str::<StoredDraft>(&json).unwrap(), d);

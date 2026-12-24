@@ -26,9 +26,12 @@
 //! plain 0600 file (with a warning in the log).
 
 pub(super) mod attach;
+pub(super) mod contact;
 pub(super) mod group;
 pub(super) mod off;
+mod pending;
 mod send;
+mod sent;
 mod sessions;
 pub(super) mod trust;
 mod vault;
@@ -58,7 +61,7 @@ use zalo_e2ee::outgoing::{self, Entry};
 use zalo_e2ee::protocol::{self, BundleError, DeleteKind, SessionControl, SessionItem, cmd};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, PreKeyBundle, device};
 use zalo_realtime::{ChatMessage, E2eeSessionEvent, RealtimeHandle, ThreadKind};
-use zalor_model::e2ee::UNREADABLE_TEXT;
+use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, map};
@@ -91,6 +94,8 @@ pub(super) const STORE_LOCKED: &str = "e2ee.store_locked_phone";
 
 /// The E2EE state of the signed-in account.
 pub(super) struct E2ee {
+    /// Messages waiting for a key ([`pending`]).
+    pending: pending::Pending,
     path: Option<PathBuf>,
     vault: Vault,
     store: Mutex<E2eeStore>,
@@ -116,6 +121,8 @@ pub(super) struct E2ee {
     sent: Mutex<std::collections::HashMap<String, i64>>,
     /// Whether the server's list of encrypted chats arrived since the start.
     listed: std::sync::atomic::AtomicBool,
+    /// The server's list of encrypted groups has arrived.
+    groups_listed: std::sync::atomic::AtomicBool,
 }
 
 /// How long a session item may take: far above its few requests and their timeouts.
@@ -204,6 +211,7 @@ impl E2ee {
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
         Self {
+            pending: pending::Pending::default(),
             path,
             vault,
             store: Mutex::new(store),
@@ -218,6 +226,7 @@ impl E2ee {
             offered: Mutex::default(),
             sent: Mutex::default(),
             listed: std::sync::atomic::AtomicBool::new(false),
+            groups_listed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -550,6 +559,9 @@ async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
             for g in groups {
                 trust::turned_on(live, &map::conv_id(ThreadKind::Group, &g));
             }
+            live.e2ee
+                .groups_listed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
     }
@@ -810,8 +822,18 @@ pub(super) fn incoming<T: Transport + 'static>(
     if m.thread == ThreadKind::Group {
         return group::incoming(live, m);
     }
-    let sender_device = protocol::sender_device(&m.raw);
     learn_peer(live, &m.thread_id, None);
+    decrypt_direct(live, m)
+}
+
+/// The decryption of a 1-1 message, without what its arrival says about the chat: also run
+/// again when a key arrives later ([`pending`]), when the chat may have been turned off since.
+fn decrypt_direct<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    m: &mut ChatMessage,
+) -> Option<bool> {
+    let chat = map::conv_id(m.thread, &m.thread_id);
+    let sender_device = protocol::sender_device(&m.raw);
     if m.is_self && sender_device == Some(device::PC) {
         // Encrypted for the other devices: Zalo PC skips it too ("sender chain").
         return None;
@@ -887,6 +909,7 @@ fn finish_decrypt<T: Transport + 'static>(
         }
         Err(e) => {
             log::info!("e2ee: cannot decrypt a message ({}): {e}", m.msg_type);
+            live.e2ee.pending.keep(m);
             set_unreadable(m, unreadable);
             false
         }
@@ -911,6 +934,13 @@ async fn lookup_global_ids<T: Transport + 'static>(live: Arc<Live<T>>, ids: Vec<
     }
 }
 
+/// Whether `m` is what [`set_unreadable`] leaves.
+fn is_placeholder(m: &ChatMessage) -> bool {
+    m.content
+        .as_str()
+        .is_some_and(|t| [UNREADABLE_TEXT, GROUP_UNREADABLE_TEXT].contains(&t))
+}
+
 /// Replaces an unreadable message by a text notice (the i18n key `unreadable`, or the
 /// model's text), in the typed fields and in `raw` (which the mapping reads).
 fn set_unreadable(m: &mut ChatMessage, unreadable: &str) {
@@ -931,6 +961,14 @@ fn registered<T: Transport + 'static>(live: &Live<T>) -> bool {
         .local
         .as_ref()
         .is_some_and(|l| l.registered)
+}
+
+/// The 1-1 chat with `peer` as a destination.
+fn user(peer: &str) -> zalo_client::api::upload::Dest {
+    zalo_client::api::upload::Dest {
+        group: false,
+        id: peer.to_owned(),
+    }
 }
 
 /// Where to fetch a media URL and the key to decrypt it with: an E2EE URL

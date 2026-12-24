@@ -250,6 +250,7 @@ pub struct ConfirmDialog<'a> {
     title: &'a str,
     width: f32,
     footer: Footer<'a>,
+    note: Option<&'a str>,
 }
 
 impl<'a> ConfirmDialog<'a> {
@@ -260,7 +261,18 @@ impl<'a> ConfirmDialog<'a> {
             title,
             width: 400.0,
             footer: Footer::new(confirm),
+            note: None,
         }
+    }
+
+    /// A line kept in view right above the buttons: why the confirm button is off.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "the export dialog, its user, is not on the web")
+    )]
+    pub fn note(mut self, note: Option<&'a str>) -> Self {
+        self.note = note;
+        self
     }
 
     pub fn width(mut self, width: f32) -> Self {
@@ -297,6 +309,7 @@ impl<'a> ConfirmDialog<'a> {
             title,
             width,
             footer,
+            note,
         } = self;
         let mut choice = None;
         let (inner, closed) = modal::show_pinned(
@@ -318,7 +331,14 @@ impl<'a> ConfirmDialog<'a> {
                 ui.add_space(space::S);
                 inner
             },
-            |ui| choice = footer.show(ui),
+            |ui| {
+                if let Some(note) = note {
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(pad::XL, 0))
+                        .show(ui, |ui| ui.add(egui::Label::new(note).wrap()));
+                }
+                choice = footer.show(ui);
+            },
         );
         (choice.or(closed.then_some(Choice::Cancel)), inner)
     }

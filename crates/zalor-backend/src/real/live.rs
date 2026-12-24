@@ -6,13 +6,36 @@ use super::{
     Arc, ClientEvent, ConvId, GroupMsg, HistoryStore, Live, MsgId, MutexGuard, Names, PoisonError,
     Profile, RECENT_MESSAGES, StoredConversation, SyncPhase, SyncStatus, ThreadKind, Timestamp,
     Transport, UserId, WeakUnboundedSender, autodl, blocking, call, emit_to, group_cards, is_self,
-    look_up_users, map, resolve_users, social, text_now_for, to_group_msg,
+    look_up_users, map, resolve_users, social, text_now_for,
 };
 use zalo_realtime::ChatMessage;
 
 impl<T: Transport + 'static> Live<T> {
     pub(in crate::real) fn emit(&self, event: ClientEvent) {
-        self.fence.send(|| emit_to(&self.events, event));
+        super::vanish::observe(&self.vanish, &event);
+        // The synced history outlives the model's copy: what was taken back or deleted must
+        // not come back from it, in the app or in an export. Done before the model hears.
+        match &event {
+            ClientEvent::MessageRecalled { conv, msg } => self.retract_stored(conv, msg, true),
+            ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
+            _ => {}
+        }
+        if self.outbox.observe(&event, &self.events, &self.fence) {
+            self.fence.send(|| emit_to(&self.events, event));
+        }
+    }
+
+    fn retract_stored(&self, conv: &ConvId, msg: &MsgId, recalled: bool) {
+        let (Some(store), Some((kind, id))) = (self.history_store(), map::parse_conv(conv)) else {
+            return;
+        };
+        let group = kind == ThreadKind::Group;
+        if let Some(Err(e)) = self
+            .fence
+            .write(|| store.retract(group, id, msg.as_str(), recalled))
+        {
+            log::warn!("cannot take a message out of the synced history: {e}");
+        }
     }
 
     pub(in crate::real) fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
@@ -47,45 +70,18 @@ impl<T: Transport + 'static> Live<T> {
         let Some(store) = self.history_store() else {
             return Vec::new();
         };
-        blocking(move || store.list()).await.unwrap_or_else(|e| {
+        let (root, uid) = (self.sync_root.clone(), self.uid.clone());
+        blocking(move || {
+            if let Some(root) = root {
+                crate::real::scrub::at_start(&root, &uid);
+            }
+            store.list()
+        })
+        .await
+        .unwrap_or_else(|e| {
             log::warn!("cannot read the synced history: {e}");
             Vec::new()
         })
-    }
-
-    /// The synced copy of one conversation, as history messages, oldest first.
-    pub(in crate::real) async fn stored_history(
-        &self,
-        group: bool,
-        id: &str,
-    ) -> Vec<zalor_model::IncomingMessage> {
-        let Some(store) = self.history_store() else {
-            return Vec::new();
-        };
-        let id_owned = id.to_owned();
-        match blocking(move || store.load(group, &id_owned)).await {
-            Ok(Some(stored)) => {
-                let conv = stored.to_synced();
-                let thread = if group {
-                    ThreadKind::Group
-                } else {
-                    ThreadKind::User
-                };
-                let conv_id = map::conv_id(thread, id);
-                let msgs: Vec<GroupMsg> = stored
-                    .messages
-                    .iter()
-                    .map(|m| to_group_msg(&conv, m, &self.uid))
-                    .collect();
-                self.know(&conv_id, &msgs);
-                msgs.iter().map(|g| map::incoming(g, &self.uid)).collect()
-            }
-            Ok(None) => Vec::new(),
-            Err(e) => {
-                log::warn!("cannot read the synced history of a conversation: {e}");
-                Vec::new()
-            }
-        }
     }
 
     pub(in crate::real) fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {

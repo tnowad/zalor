@@ -4,6 +4,11 @@ Nothing on this page has been tried against Zalo's servers. The tests run on a m
 so only you can do these. Use an account you can afford to have trouble with, and send harmless
 text.
 
+The same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
+checks". Each step is marked Pass, Fail or Skip with a note, and the results go into the
+diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
+(`crates/zalor-ui/src/diagnostics/live.rs`).
+
 ## Before you start (desktop)
 
 Encrypted chats work only when this computer has registered its own keys. That changes the
@@ -18,6 +23,18 @@ The log holds no message text and no keys.
 
 The Android app cannot register, so it cannot take part in encrypted chats. The encryption
 checks below are for the desktop.
+
+## First: the disappearing-message times
+
+Every send asks for these, and the call (`autodelete/getConvers`) has never been answered to
+zalor by the real server (`docs/re/vanish.md` §6). Before anything else:
+
+- [ ] Start zalor with the log on: no "cannot read the disappearing-message times" line.
+- [ ] A chat with a time set on the phone shows it in zalor, and a message sent from zalor
+      disappears on the phone.
+- [ ] An ordinary chat gets no "could not be checked" line, and its first message after start
+      goes without a delay.
+- [ ] With no chat using a time: does the answer still read (an empty `convers` list)?
 
 ## Encrypted chats: nothing may be marked
 
@@ -122,6 +139,16 @@ On a real phone, with a build that already holds a signed-in account from before
 - [ ] Change the phone's font size, dark mode and language while zalor is open: it follows
       (dark mode and language only while zalor's setting is "System"), and a running call is
       not cut.
+
+## Separate windows, calls and Media Box
+
+- [ ] Desktop: right-click a chat, "Open in a new window", and have a message sent to it. It
+      arrives there and is marked read (on the phone too) only while that window has the focus.
+      Locking zalor closes the window.
+- [ ] During a call, press "Small window" (on Android, leave the app) and go to another
+      program. The call stays in a small window, and mute, camera and hang up work there.
+- [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
+      Settings, General, and on again: the chats go back into the list and are folded again.
 
 ## Nothing is lost when zalor dies
 

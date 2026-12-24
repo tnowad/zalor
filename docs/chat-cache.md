@@ -4,6 +4,9 @@ The cache is what makes start-up instant: the chat list, names, hidden set and t
 messages of up to 1000 conversations, read before the window opens. Code:
 `crates/zalor-backend/src/cache/`.
 
+Older messages are kept in the message history ([history.md](history.md)), which the same writer
+fills.
+
 ## Why a folder per account
 
 It was one JSON file, rewritten whole. A heavy account (2000 chats, 10 000 people, 1000 cached
@@ -56,7 +59,10 @@ leaves the old files.
 
 The writer holds one lock from its look at the model to its last file, and sign-out and
 "Remove other accounts' data" remove under it. A signed-out account is not written again until
-it signs in.
+it signs in. A sign-in takes the same lock, so between the steps of a write (and between batches
+of conversation files) the writer lets whoever is waiting go first; if anything was removed
+meanwhile it stops there and the next write reads the folder again. The order above is what
+keeps a folder written only part of the way harmless.
 
 The Media Box settings, collections and notes are in `organizer`, written after `index`. It is a
 file of its own so that an earlier version, which writes `index` anew, leaves it in place.

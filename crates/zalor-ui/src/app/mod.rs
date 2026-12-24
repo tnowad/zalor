@@ -85,6 +85,14 @@ zalo_redact::redacted_debug!(
     struct WindowSpec {}
 );
 
+/// Behind the lock nothing plays, and no chat video keeps a decoder.
+#[cfg(not(target_arch = "wasm32"))]
+fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
+    crate::video_viewer::pause();
+    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
+    core.dispatch_all(commands);
+}
+
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
 
@@ -116,6 +124,7 @@ impl WindowSpec {
 
 mod back;
 mod leave;
+mod link_ask;
 mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
@@ -135,6 +144,8 @@ pub struct UiApp {
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The jump whose message was asked from the history on this device.
+    jump_asked: Option<(ConvId, MsgId)>,
     /// The Starred tab ([`Section::Starred`]).
     starred: StarredList,
     /// The Cloud storage page (My Documents).
@@ -153,8 +164,6 @@ pub struct UiApp {
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
     collections: crate::collections_ui::CollectionsUi,
-    /// Said once when a click copies text out of an encrypted chat.
-    copy_toast: crate::components::toast::Toast,
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
@@ -172,6 +181,8 @@ pub struct UiApp {
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
     catalog_ui: crate::catalog_ui::CatalogUi,
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::export_ui::ExportUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -213,17 +224,30 @@ pub struct UiApp {
     backup_status: BackupStatus,
     /// The Data & storage page's job and last scan, as the app last reported them.
     storage_status: crate::StorageStatus,
+    /// Global shortcuts and new versions, as the app last reported them.
+    desktop_info: crate::desktop_prefs::DesktopInfo,
     /// The "open this file?" question for unusual extensions.
     open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
+    /// The welcome, the crash offer and "What's new".
+    notices: crate::diagnostics::welcome::Notices,
     section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,
+    /// Log out was asked for while messages wait to be sent.
+    unsent_logout: bool,
     lifecycle: Lifecycle,
     /// Hands focus to the window with an activation token (Wayland).
     activator: Box<dyn crate::activation::Activator>,
     window: WindowSpec,
+    /// The unread count the window's title shows.
+    titled_unread: u32,
+    /// The screens' places in physical pixels, to keep a saved window on one of them.
+    monitors: Vec<window_state::Monitor>,
+    /// The saved placement was checked against the screens.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    placement_checked: bool,
     /// The builder of the open document window, kept unchanged while it is open so egui does not
     /// resize it every pass. `None` while closed.
     document: Option<ViewportBuilder>,
@@ -256,6 +280,8 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
+    /// Lookups that links asked for and the user has not yet allowed.
+    link_ask: link_ask::LinkAsk,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
     /// The latest account to be signed in, kept while nobody is: another one gets none of what
@@ -307,6 +333,7 @@ impl UiApp {
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
             pending_jump: None,
+            jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),
@@ -317,7 +344,6 @@ impl UiApp {
             call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
-            copy_toast: crate::components::toast::Toast::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
@@ -336,6 +362,8 @@ impl UiApp {
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
             catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -357,12 +385,16 @@ impl UiApp {
             settings_page: SettingsState::default(),
             backup_status: BackupStatus::default(),
             storage_status: crate::StorageStatus::default(),
+            desktop_info: crate::desktop_prefs::DesktopInfo::default(),
             expired_logout: false,
+            unsent_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
+            notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            link_ask: link_ask::LinkAsk::default(),
             account: None,
             last_account: None,
             ownerless_later: false,
@@ -376,6 +408,10 @@ impl UiApp {
             activator: Box::<crate::activation::NativeActivator>::default(),
             window,
             document: None,
+            titled_unread: 0,
+            monitors: Vec::new(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+            placement_checked: false,
             window_state: WindowState::default(),
             reported_window_state: WindowState::default(),
             drawn_since_open: 0,
@@ -420,6 +456,12 @@ impl UiApp {
         self
     }
 
+    /// The welcome, the crash offer and "What's new" with their marks in `dir`.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_in(&mut self, dir: std::path::PathBuf) {
+        self.notices = crate::diagnostics::welcome::Notices::new(Some(dir));
+    }
+
     /// Starts with the app preferences the app stored (the theme and language are already in
     /// effect, see [`crate::launch`]).
     #[must_use]
@@ -462,6 +504,44 @@ impl UiApp {
     /// Whether quitting was requested.
     pub fn quitting(&self) -> bool {
         self.lifecycle.is_quitting()
+    }
+
+    /// Notes where the screens are while no window is open (before the first one, and while in
+    /// the tray). A windowed root that starts where no screen is any more is moved onto one.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn watch_screens(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.placement_checked && self.lifecycle.is_open() {
+            return;
+        }
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        self.monitors = window
+            .available_monitors()
+            .map(|m| window_state::Monitor {
+                position: [m.position().x, m.position().y],
+                size: [m.size().width, m.size().height],
+            })
+            .collect();
+        if std::mem::replace(&mut self.placement_checked, true) {
+            return;
+        }
+        if let Surface::Root { .. } = self.lifecycle.surface()
+            && let Ok(at) = window.outer_position()
+        {
+            let mut state = self.window_state;
+            state.position = Some([at.x, at.y]);
+            let size = window.outer_size();
+            state.size = [size.width, size.height];
+            if !state.keep_on_screen(&self.monitors)
+                && let Some(to) = state.centred_on(&self.monitors)
+            {
+                let scale = ctx.pixels_per_point().max(0.1);
+                #[expect(clippy::cast_precision_loss, reason = "screen coordinates")]
+                let to = egui::pos2(to[0] as f32, to[1] as f32) / scale;
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+            }
+        }
     }
 
     fn close_to_tray(desktop: &mut Option<Desktop>) -> bool {
@@ -590,14 +670,17 @@ impl UiApp {
             }
             return;
         }
-        let builder = self
-            .document
-            .get_or_insert_with(|| {
-                // The saved placement (if any) and the zoom it was saved under.
-                self.window
-                    .builder(Some(&self.window_state), self.prefs.zoom)
-            })
-            .clone();
+        if self.document.is_none() {
+            // The saved placement (if any) and the zoom it was saved under. A screen that is
+            // gone takes the position with it.
+            let mut state = self.window_state;
+            state.keep_on_screen(&self.monitors);
+            let builder = self.window.builder(Some(&state), self.prefs.zoom);
+            self.document = Some(builder.with_title(self.title()));
+        }
+        let Some(builder) = self.document.clone() else {
+            return;
+        };
         // `None` while eframe has blocked a failed open; `on_viewport_open_failed` handles it.
         let _ = ctx.try_show_viewport_immediate(document_id(), builder, |ui, _class| {
             self.document_ui(ui);
@@ -650,6 +733,10 @@ impl UiApp {
             self.app_prefs.quick_reaction = emoji;
         }
         crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+        if let Some(emoji) = crate::emoji_picker::take_changed(ctx) {
+            self.app_prefs.emoji = emoji;
+        }
+        crate::emoji_picker::hand_over(ctx, self.app_prefs.emoji.clone());
         crate::msg_menu::set_double_click_reply(ctx, self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ctx, self.app_prefs.suggest_mentions);
         crate::chat_prefs::set(ctx, self.app_prefs.chat);
@@ -660,6 +747,62 @@ impl UiApp {
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
     }
 
+    /// The crash offer and "What's new", over the main window only.
+    fn main_notices(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        // Not over an open chat's composer, a dialog or a call.
+        let busy = self.dialog.is_some()
+            || core.state().active().is_some()
+            || core.state().call().is_some();
+        if let Some(view) = self.notices.over_main(ctx, busy) {
+            crate::diagnostics::page::open(ctx, view);
+            self.dialog = Some(Dialog::Settings(Page::Help));
+        }
+    }
+
+    /// What every screen needs, whichever is drawn.
+    fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        self.follow_account(core);
+        // The sign-in screens and the lock have it too, not only what comes after them.
+        crate::theme::use_accent(ctx, self.app_prefs.look.accent);
+        crate::diagnostics::report::observe(core.state());
+        // Before anything is drawn: the first frame must not fetch what should wait.
+        crate::media::set_hold_foreign(ctx, !self.app_prefs.pictures_from_anywhere);
+    }
+
+    /// The videos playing by themselves in the chat, then the player over (or beside) the app.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_videos(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let downloads = Some(&self.app_prefs.files);
+        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), downloads);
+        core.dispatch_all(commands);
+        match crate::video_viewer::show(ctx, core.state_mut()) {
+            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
+            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// What was picked for sending: what is still being looked into or asked about, then the
+    /// copies nothing needs any more.
+    fn tidy_sent(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.poll_videos(ctx, core);
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+        // A copy whose video is still being looked into is not uploading yet, and is needed.
+        if !self.attach.holding_files() {
+            discard_copies(&self.attach.sent.take_done(core.state()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.discard_trimmed(core.state());
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -667,23 +810,29 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
-        self.follow_account(&core);
-        // Before anything is drawn: the first frame must not fetch what should wait.
-        crate::media::set_hold_foreign(ui.ctx(), !self.app_prefs.pictures_from_anywhere);
+        self.before_screen(ui.ctx(), &core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
-        if self.picture_in_picture(ui, &mut core) {
+        if crate::calls::picture_in_picture() {
+            self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                hold_videos(ui.ctx(), &mut core);
+                self.attach.hold_camera();
+            }
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.lock();
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -697,13 +846,19 @@ impl UiApp {
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
+            self.main_notices(ui.ctx(), &core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
             core.set_watched(None);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
+                core.dispatch(command);
+            }
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
+        self.unsent_logout_prompt(ui.ctx(), &mut core);
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
@@ -713,57 +868,50 @@ impl UiApp {
             core.dispatch_all(commands);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
-            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
-            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
-                // A video is named by its sender: the same question as any other file.
-                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
-                    let command = core.state_mut().open_file(&url, &name);
-                    core.dispatch_all(command);
-                }
-            }
-            None => {}
-        }
+        self.draw_videos(ui.ctx(), &mut core);
         if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
             self.section = Section::Messages;
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
-        discard_copies(&self.attach.sent.take_done(core.state()));
-        self.load_account_settings(&mut core);
-        let fetches = media::after_frame(ui.ctx(), core.state_mut());
+        self.tidy_sent(ui.ctx(), &mut core);
+        self.after_screen(ui.ctx(), &mut core);
+        self.popouts.show_main_for_dialogs(ui.ctx());
+        drop(core);
+        self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What follows a drawn screen: what it asked for, and what it changed.
+    fn after_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        self.load_account_settings(core);
+        let fetches = media::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::voice::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        self.push_chat_prefs(ui.ctx());
+        self.push_chat_prefs(ctx);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
-        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+        if let Some(mode) = crate::composer::take_sheet_paste(ctx) {
             self.app_prefs.sheet_paste = mode;
         }
-        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
-        let keys = self.media.frame(
-            ui.ctx(),
-            core.state_mut(),
-            self.app_prefs.pause_media_in_calls,
-        );
+        crate::composer::set_sheet_paste(ctx, self.app_prefs.sheet_paste);
+        let keys = self
+            .media
+            .frame(ctx, core.state_mut(), self.app_prefs.pause_media_in_calls);
         core.dispatch_all(keys);
         let widgets = crate::widget_card::revision();
         let fetches = crate::widget_card::after_frame(core.state_mut());
         if widgets != crate::widget_card::revision() {
             // A card's layout arrived: the rows with its fallback are measured again.
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
         core.dispatch_all(fetches);
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
-            crate::emoji_art::install(ui.ctx(), sheet);
+            crate::emoji_art::install(ctx, sheet);
         }
-        self.popouts.show_main_for_dialogs(ui.ctx());
-        drop(core);
-        self.end_frame(ui, started, lock_wait);
     }
 
     /// What waits for an owner; `history` is whether imported messages do.
@@ -820,6 +968,22 @@ impl UiApp {
         }
     }
 
+    /// Signing out deletes what waits to be sent, so it is asked about first.
+    fn unsent_logout_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !self.unsent_logout {
+            return;
+        }
+        let unsent = core.state().outbox().len();
+        match crate::app_lock_ui::confirm_logout(ctx, "zalor-unsent-logout-confirm", unsent) {
+            Some(crate::components::dialog::Choice::Confirm) => {
+                self.unsent_logout = false;
+                core.dispatch(Command::Logout);
+            }
+            Some(crate::components::dialog::Choice::Cancel) => self.unsent_logout = false,
+            None => {}
+        }
+    }
+
     /// Over everything once the server has ended the session: log in again, or log out, which
     /// removes the account's files.
     fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -837,7 +1001,9 @@ impl UiApp {
             None => {}
         }
         if self.expired_logout {
-            match crate::app_lock_ui::confirm_logout(ctx, "zalor-expired-logout-confirm") {
+            let unsent = core.state().outbox().len();
+            let id = "zalor-expired-logout-confirm";
+            match crate::app_lock_ui::confirm_logout(ctx, id, unsent) {
                 Some(crate::components::dialog::Choice::Confirm) => {
                     self.expired_logout = false;
                     core.dispatch(Command::Logout);
@@ -866,10 +1032,21 @@ impl UiApp {
         } else {
             LOGIN_BG
         };
+        self.notices.signed_out(ui, core.state(), fill);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
-                self.login_screen(ui, core);
+                // Only once it is sure a sign-in is needed, not while one is restored.
+                let asking = matches!(core.state().session(), Session::QrLogin(_));
+                let mut language = None;
+                if asking && self.notices.welcome(ui, &mut language) {
+                    if let Some(lang) = language {
+                        self.app_prefs.language = Some(lang);
+                        crate::i18n::set_language(lang);
+                    }
+                } else {
+                    self.login_screen(ui, core);
+                }
             });
     }
 
@@ -881,6 +1058,8 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.reset();
             discard_copies(&crate::platform::drop_shares());
             self.drop_send_to();
             self.drop_send_files();
@@ -889,6 +1068,8 @@ impl UiApp {
             self.conversation.composer_mut().drop_recording();
             self.leaving = None;
             self.gated = None;
+            // Its report and check notes are removed from the disk with the sign-out.
+            self.settings_page.help = crate::diagnostics::page::HelpState::default();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)
@@ -921,7 +1102,6 @@ impl UiApp {
         self.tools_ui = crate::rail::ToolsUi::default();
         self.translate_ui = crate::translate_ui::TranslateUi::default();
         self.collections = crate::collections_ui::CollectionsUi::default();
-        self.copy_toast = crate::components::toast::Toast::default();
         self.tools = GroupToolsUi::default();
         self.admin = GroupAdminUi::default();
         self.invite = GroupInviteUi::default();
@@ -936,6 +1116,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
     }
 
@@ -984,7 +1165,11 @@ impl UiApp {
 }
 
 impl eframe::App for UiApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.watch_screens(ctx, frame);
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let _ = frame;
         self.shell_logic(ctx);
     }
 

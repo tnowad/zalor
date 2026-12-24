@@ -60,7 +60,7 @@ fn recall_target(m: &SyncedMessage) -> Option<(Option<String>, Option<String>)> 
 }
 
 /// Marks `m` recalled: type 36, and its text and attachments dropped.
-fn mark_recalled(m: &mut SyncedMessage) {
+pub(super) fn mark_recalled(m: &mut SyncedMessage) {
     m.msg_type = RECALLED_MSG_TYPE;
     m.content.clear();
     m.meta = None;
@@ -247,6 +247,7 @@ pub fn merge_synced_rows(
         let responded =
             s.responded_by_me || s.messages.iter().any(|m| is_own(&synced, m, self_uid));
         let ts = last.as_ref().and_then(GroupMsg::ts_ms).unwrap_or(s.last_ts);
+        let disappearing = s.messages.last().is_some_and(|m| m.ttl_ms() > 0);
         let (from, from_uid, preview, msg_id) = match &last {
             Some(m) => {
                 let own = m.uid_from.as_str() == self_uid;
@@ -274,6 +275,7 @@ pub fn merge_synced_rows(
                 row.ts = Some(ts);
                 if last.is_some() {
                     row.preview = preview;
+                    row.disappearing = disappearing;
                     row.from = from;
                     row.from_uid = from_uid;
                     row.msg_id = msg_id;
@@ -296,6 +298,7 @@ pub fn merge_synced_rows(
         row.from = from;
         row.from_uid = from_uid;
         row.preview = preview;
+        row.disappearing = disappearing;
         row.responded_by_me = responded;
         rows.push(row);
     }

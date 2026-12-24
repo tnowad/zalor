@@ -94,6 +94,21 @@ impl Manager {
         };
     }
 
+    /// The editor of a new message, without the click on "Create".
+    #[cfg(test)]
+    pub(super) fn create_for_test(&mut self, state: &State) {
+        self.open(state);
+        self.form = Some(Form {
+            id: None,
+            keyword: "chao".into(),
+            content: "Chào {name}, mình là {me}".into(),
+            media: false,
+            tip: false,
+            error: None,
+            focus: false,
+        });
+    }
+
     #[allow(clippy::too_many_lines)] // the list, with its buttons, in one pass
     pub(crate) fn show(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<ComposerOutput>) {
         if !self.open {
@@ -321,7 +336,12 @@ impl Manager {
                         !busy,
                         egui::TextEdit::multiline(&mut form.content)
                             .hint_text(t("qm.content_hint"))
-                            .desired_rows(7)
+                            // A short window keeps the line under the box in view.
+                            .desired_rows(if ui.ctx().content_rect().height() < 480.0 {
+                                3
+                            } else {
+                                7
+                            })
                             .desired_width(f32::INFINITY),
                     );
                     if form.content != before {
@@ -330,6 +350,11 @@ impl Manager {
                             form.content = form.content.chars().take(MAX_CONTENT).collect();
                         }
                     }
+                    ui.label(
+                        RichText::new(t("qm.placeholders"))
+                            .small()
+                            .color(p.text_secondary),
+                    );
                     let left = quick::remaining(&form.content);
                     if left <= isize::try_from(WARN_REMAINING).unwrap_or(10) {
                         ui.label(
@@ -443,6 +468,41 @@ mod tests {
         };
         crate::responsive_tests::fits_a_finger("quick message form", |ui| {
             manager.show(ui, &state, &mut Vec::new());
+        });
+    }
+
+    /// A phone lying down, in the longer language: the line that explains the placeholders is
+    /// all in view without scrolling.
+    #[test]
+    fn a_short_window_shows_the_placeholder_line_whole() {
+        let state = crate::responsive_tests::signed_in_state();
+        crate::i18n::with_lang(crate::i18n::Lang::Vi, || {
+            let mut manager = Manager::default();
+            manager.create_for_test(&state);
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::apply(&ctx);
+            crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 360.0));
+            let mut seen = None;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..egui::RawInput::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| manager.show(ui, &state, &mut Vec::new()));
+                out.textures_delta.clear();
+                seen = out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text() == crate::i18n::t("qm.placeholders") =>
+                    {
+                        Some((t.galley.rect.translate(t.pos.to_vec2()), s.clip_rect))
+                    }
+                    _ => None,
+                });
+            }
+            let (line, clip) = seen.expect("the line is drawn");
+            assert!(clip.contains_rect(line), "{line:?} in {clip:?}");
         });
     }
 }

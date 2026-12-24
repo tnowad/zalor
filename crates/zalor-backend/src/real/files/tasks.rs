@@ -248,8 +248,13 @@ mod tests {
 
         keep_picture(&closed, &cache, "late", b"picture");
         keep_missing(&closed, &missing, "https://f.test/late", 100);
+        let plain = || {
+            let mut f = temp_in(dir.path()).unwrap();
+            std::io::Write::write_all(&mut f, b"plain").unwrap();
+            f
+        };
         assert_eq!(
-            write_decrypted(&closed, &video, b"plain"),
+            write_decrypted(&closed, &video, plain()),
             Err("signed out".to_owned())
         );
         assert_eq!(cache.get("late"), None);
@@ -259,7 +264,7 @@ mod tests {
 
         keep_picture(&open, &cache, "late", b"picture");
         keep_missing(&open, &missing, "https://f.test/late", 100);
-        write_decrypted(&open, &video, b"plain").unwrap();
+        write_decrypted(&open, &video, plain()).unwrap();
         assert_eq!(cache.get("late"), Some(b"picture".to_vec()));
         assert!(missing.has("https://f.test/late", 100));
         assert_eq!(std::fs::read(&video).unwrap(), b"plain");

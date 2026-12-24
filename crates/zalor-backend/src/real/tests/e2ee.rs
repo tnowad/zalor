@@ -4,7 +4,7 @@
 //! peer's phone are decrypted and acknowledged. The peer is a second `zalo-e2ee` store.
 
 use rand_core::OsRng;
-use zalo_client::api::e2ee::SendE2eeText;
+use zalo_client::api::e2ee::{GetE2eeGroups, SendE2eeText};
 use zalo_client::api::unverified::{SendText, Undo};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, protocol};
 use zalor_model::E2eeStatus;
@@ -16,6 +16,14 @@ pub(super) const PEER: &str = "u3";
 
 /// `restored()` with `store` (when given) as this computer's E2EE store.
 pub(super) fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) {
+    restored_over(store, |_| {})
+}
+
+/// [`restored_with`], with `more` in the data directory as an earlier run left it.
+pub(super) fn restored_over(
+    store: Option<&E2eeStore>,
+    more: impl FnOnce(&std::path::Path),
+) -> (Harness, ServerConn) {
     let device = device();
     let session = stored_session(&device);
     let mut h = Harness::start_with(
@@ -33,6 +41,7 @@ pub(super) fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) 
             if let Some(store) = store {
                 store.save(&store_path(dir, UID)).unwrap();
             }
+            more(dir);
         },
     );
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
@@ -303,7 +312,16 @@ fn session_init_and_message_from_the_phone_are_decrypted() {
 
 /// A store with this computer registered and ready, its 563/564 answered.
 pub(super) fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
-    let (mut h, mut conn) = restored_with(Some(mine));
+    ready_over(mine, phone, |_| {})
+}
+
+/// [`ready`] over what an earlier run left in the data directory.
+pub(super) fn ready_over(
+    mine: &E2eeStore,
+    phone: &E2eeStore,
+    more: impl FnOnce(&std::path::Path),
+) -> (Harness, ServerConn) {
+    let (mut h, mut conn) = restored_over(Some(mine), more);
     answer(&h, &mut conn, 563, &list_answer(reg(phone)));
     answer(
         &h,
@@ -566,7 +584,6 @@ fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
 )]
 fn group_sender_keys_messages_and_sends() {
     use zalo_client::api::GetGroupInfo;
-    use zalo_client::api::e2ee::SendE2eeGroup;
     const MEMBER: &str = "u2";
     let (_, mine) = devices();
     let mut member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
@@ -694,24 +711,6 @@ fn group_sender_keys_messages_and_sends() {
         .group_decrypt("g1", UID, 2, p["stickerId"].as_str().unwrap())
         .unwrap();
     assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
-
-    // What has no encrypted form is refused, not sent in the clear.
-    let local_id = zalor_model::LocalId(1_800_000_000_800);
-    h.send(Command::Attach(
-        zalor_model::AttachCommand::SendContactCard {
-            conv: g1(),
-            local_id,
-            contact: zalor_model::UserId::new(MEMBER),
-        },
-    ));
-    h.run_until("the refusal", |_, seen| {
-        seen.iter()
-            .any(|e| matches!(e, ClientEvent::SendFailed { local_id: l, .. } if *l == local_id))
-    });
-    let _ = SendE2eeGroup {
-        kind: zalo_client::api::e2ee::E2eeKind::Sms,
-        entry_json: String::new(),
-    };
 }
 
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.
@@ -861,11 +860,10 @@ fn an_unsupported_device_offers_to_turn_encryption_off() {
 }
 
 #[test]
-fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
+fn a_bank_card_is_not_sent_in_the_clear_to_an_e2ee_peer() {
     let (phone, mine) = devices();
     let (mut h, _conn) = ready(&mine, &phone);
     let at = Timestamp(1_800_000_000_000);
-    let contact = h.state.send_contact_card(&u3(), &UserId::new("u2"), at);
     let bank = h.state.send_bank_card(
         &u3(),
         zalor_model::BankCard {
@@ -877,15 +875,11 @@ fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
         at,
     );
     let before = h.http.requests().len();
-    for command in [contact, bank].into_iter().flatten() {
-        h.send(command);
-    }
-    h.run_until("both refusals", |s, _| {
+    h.send(bank.unwrap());
+    h.run_until("the refusal", |s, _| {
         s.messages(&u3()).is_some_and(|w| {
             w.iter()
-                .filter(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
-                .count()
-                == 2
+                .any(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
         })
     });
     assert!(
@@ -893,4 +887,94 @@ fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
             .iter()
             .all(|r| !r.url.as_str().contains("card") && !r.url.as_str().contains("forward")),
     );
+}
+
+/// Without keys the list of encrypted groups is not asked for: a group is known as encrypted
+/// from what it sends (a sender key, a message), and stays known at the next start.
+#[test]
+fn a_computer_without_keys_remembers_the_groups_it_saw_encrypted() {
+    let (mut h, mut conn) = restored_with(None);
+    answer(&h, &mut conn, 563, &list_answer(7));
+    h.run_until("the lock", |s, _| s.e2ee(&u3()).is_some());
+    assert!(h.state.e2ee(&g1()).is_none());
+    conn.push(
+        561,
+        0,
+        &session_push(561, "7", "u2", 0, &json!({"tId": "g1", "data": "x"})),
+    );
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    assert_eq!(
+        h.state.e2ee(&g1()),
+        Some(&E2eeStatus::NotReady(NOT_SET_UP.to_owned()))
+    );
+    assert!(h.http.requests_to(&url::<GetE2eeGroups>()).is_empty());
+    let stored = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
+    assert!(stored.is_group("g1"));
+    drop(h);
+    // The next start knows it before anything arrives.
+    let (mut h, _conn) = restored_with(Some(&stored));
+    h.run_until("the lock", |s, _| s.e2ee(&g1()).is_some());
+}
+
+/// Without keys there is no list of encrypted groups to wait for: a group counts as plain,
+/// and its typed links get a preview, until something received from it says otherwise. That
+/// is stored, so the next start knows it before anything arrives.
+#[test]
+fn a_group_gets_link_previews_until_it_is_seen_encrypted() {
+    let (mut h, mut conn) = restored_with(None);
+    answer(&h, &mut conn, 563, &list_answer(7));
+    h.run_until("known", |s, _| s.may_look_up(&g1()));
+    let typed = |h: &mut Harness, conv: ConvId| {
+        h.state
+            .link_text_changed(&conv, "https://example.test/x", true, false)
+    };
+    assert!(typed(&mut h, g1()).is_some(), "a preview is asked for");
+    conn.push(
+        561,
+        0,
+        &session_push(561, "7", "u2", 0, &json!({"tId": "g1", "data": "x"})),
+    );
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    assert!(!h.state.may_look_up(&g1()));
+    assert!(typed(&mut h, g1()).is_none(), "nothing is asked for");
+    let stored = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
+    drop(h);
+    let (mut h, _conn) = restored_with(Some(&stored));
+    h.run_until("the lock and the word on the rest", |s, seen| {
+        s.e2ee(&g1()).is_some()
+            && seen
+                .iter()
+                .any(|e| matches!(e, ClientEvent::E2eeListed { groups: true, .. }))
+    });
+    assert!(!h.state.may_look_up(&g1()));
+    assert!(typed(&mut h, g1()).is_none());
+    let allowed = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::E2eeListed { groups: true, .. }));
+    let locked = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::E2eeStatus { conv, .. } if *conv == g1()));
+    assert!(locked < allowed, "the stored lock is told first");
+}
+
+/// A computer with keys follows the server's list of groups, and until that has arrived a
+/// group is not known to be plain.
+#[test]
+fn a_set_up_computer_waits_for_the_list_of_groups() {
+    let (phone, mine) = devices();
+    let (mut h, mut conn) = restored_with(Some(&mine));
+    h.http
+        .push_ok(&url::<GetE2eeGroups>(), 200, &ok(&json!({"groups": []})));
+    let group = g1();
+    assert!(!h.state.may_look_up(&group));
+    answer(&h, &mut conn, 563, &list_answer(reg(&phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(&mine), "submitTs": 1}),
+    );
+    h.run_until("the list of groups", |s, _| s.may_look_up(&group));
 }
