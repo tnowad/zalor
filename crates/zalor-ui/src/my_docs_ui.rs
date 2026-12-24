@@ -19,14 +19,24 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use egui::{Align2, Color32, Rect, RichText, ScrollArea, Sense, Ui, vec2};
+use egui::{Align2, Rect, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
 use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE, TypeFilter};
 use zalor_model::{ConvId, MsgId, State};
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::{focus_ring, touch_rows};
 use crate::i18n::{t, tf};
-use crate::{modal, theme, time_fmt};
+use crate::tokens::{radius, size, space};
+use crate::{input_mode, theme, time_fmt};
 
 const ROW_HEIGHT: f32 = 40.0;
+/// Below this width the page's side margins shrink.
+const NARROW: f32 = 480.0;
 const TILE_HEIGHT: f32 = 64.0;
 const GRID_CELL: f32 = 132.0;
 
@@ -141,7 +151,14 @@ impl MyDocs {
 
         egui::Frame::new()
             .fill(p.page_bg)
-            .inner_margin(egui::Margin::symmetric(24, 16))
+            .inner_margin(egui::Margin::symmetric(
+                if ui.available_width() < NARROW {
+                    12
+                } else {
+                    24
+                },
+                16,
+            ))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 ScrollArea::vertical()
@@ -161,7 +178,7 @@ impl MyDocs {
                             .color(p.text_secondary),
                         );
                         if let Some(conv) = &conv
-                            && ui.button(t("docs.open_chat")).clicked()
+                            && Button::secondary(t("docs.open_chat")).show(ui).clicked()
                         {
                             out.push(DocsAction::OpenChat(conv.clone()));
                         }
@@ -180,10 +197,7 @@ impl MyDocs {
                         self.toolbar(ui, state, &name, &items, &mut out);
                         ui.add_space(8.0);
                         if items.is_empty() {
-                            ui.add_space(24.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(RichText::new(t("docs.empty")).color(p.text_secondary));
-                            });
+                            EmptyState::new(t("docs.empty")).show(ui);
                         } else {
                             let range = page_range(items.len(), self.page);
                             match self.view {
@@ -224,6 +238,10 @@ impl MyDocs {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
                 let active = self.kind == Some(kind);
+                response.widget_info(|| {
+                    let name = format!("{}, {}", t(kind_key(kind)), size_text(usage.of(kind)));
+                    WidgetInfo::selected(Role::Button, true, active, name)
+                });
                 let fill = if active {
                     p.row_selected
                 } else if response.hovered() {
@@ -231,7 +249,8 @@ impl MyDocs {
                 } else {
                     p.surface
                 };
-                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().rect_filled(rect, radius::CARD, fill);
+                focus_ring(ui, &response, rect, radius::CARD, p.primary);
                 ui.painter().text(
                     rect.left_top() + vec2(14.0, 14.0),
                     Align2::LEFT_CENTER,
@@ -279,37 +298,52 @@ impl MyDocs {
                 .font(theme::semibold(14.0))
                 .color(p.text),
         );
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let mut all_selected = !items.is_empty() && self.selected.len() == items.len();
-            let label = if self.selected.is_empty() {
-                t("docs.select").to_owned()
-            } else {
-                let bytes: u64 = items
-                    .iter()
-                    .filter(|i| self.selected.contains(&i.uid))
-                    .map(|i| i.size)
-                    .sum();
-                tf(
-                    "docs.selected",
-                    &[
-                        ("count", &self.selected.len().to_string()),
-                        ("size", &size_text(bytes)),
-                    ],
-                )
-            };
-            if ui
-                .add_enabled(
-                    !items.is_empty(),
-                    egui::Checkbox::new(&mut all_selected, label),
-                )
-                .changed()
+        ui.add_space(space::XS);
+        let narrow = ui.available_width() < NARROW + 100.0;
+        let label = if self.selected.is_empty() {
+            t("docs.select").to_owned()
+        } else {
+            let bytes: u64 = items
+                .iter()
+                .filter(|i| self.selected.contains(&i.uid))
+                .map(|i| i.size)
+                .sum();
+            tf(
+                "docs.selected",
+                &[
+                    ("count", &self.selected.len().to_string()),
+                    ("size", &size_text(bytes)),
+                ],
+            )
+        };
+        let all_selected = !items.is_empty() && self.selected.len() == items.len();
+        let select_all = |ui: &mut Ui, selected: &mut BTreeSet<u64>| {
+            let id = egui::Id::unique("my-docs-select-all");
+            if Checkbox::new(id, all_selected, &label)
+                .enabled(!items.is_empty())
+                .show(ui)
+                .clicked()
             {
                 if all_selected {
-                    self.selected = items.iter().map(|i| i.uid).collect();
+                    selected.clear();
                 } else {
-                    self.selected.clear();
+                    *selected = items.iter().map(|i| i.uid).collect();
                 }
+            }
+        };
+        // A narrow page puts the buttons on a line of their own.
+        if narrow {
+            select_all(ui, &mut self.selected);
+        }
+        let height = input_mode::target(ui.ctx(), size::CONTROL);
+        if narrow && !self.selected.is_empty() {
+            ui.horizontal_wrapped(|ui| self.selection_buttons(ui, state, items, out));
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.set_min_height(height);
+            if !narrow {
+                select_all(ui, &mut self.selected);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.selected.is_empty() {
@@ -328,10 +362,9 @@ impl MyDocs {
             (DocView::Grid, "docs.view_grid", crate::icons::SQUARES_FOUR),
             (DocView::List, "docs.view_list", "\u{2630}"),
         ] {
-            let active = self.view == view;
-            if ui
-                .add(egui::Button::selectable(active, glyph))
-                .on_hover_text(t(key))
+            if IconButton::new(glyph, t(key))
+                .active(self.view == view)
+                .show(ui)
                 .clicked()
             {
                 self.view = view;
@@ -340,19 +373,14 @@ impl MyDocs {
     }
 
     fn sort_menu(&mut self, ui: &mut Ui) {
-        egui::ComboBox::from_id_salt("my-docs-sort")
-            .selected_text(t(sort_key(self.sort)))
+        let options = DocSort::ALL.map(|sort| (sort, t(sort_key(sort))));
+        let name = t(sort_key(self.sort));
+        if Dropdown::new("my-docs-sort", name)
             .width(220.0)
-            .show_ui(ui, |ui| {
-                for sort in DocSort::ALL {
-                    if ui
-                        .selectable_value(&mut self.sort, sort, t(sort_key(sort)))
-                        .clicked()
-                    {
-                        self.page = 0;
-                    }
-                }
-            });
+            .show(ui, &options, &mut self.sort)
+        {
+            self.page = 0;
+        }
     }
 
     /// Cancel, Delete, Jump to message, Download (drawn right to left).
@@ -363,29 +391,30 @@ impl MyDocs {
         items: &[DocItem],
         out: &mut Vec<DocsAction>,
     ) {
-        let p = theme::palette(ui);
+        touch_rows(ui);
         let picked: Vec<&DocItem> = items
             .iter()
             .filter(|i| self.selected.contains(&i.uid))
             .collect();
-        if ui.button(t("docs.cancel_selection")).clicked() {
-            self.selected.clear();
-        }
-        if ui
-            .button(RichText::new(t("docs.delete")).color(p.error))
+        if Button::secondary(t("docs.cancel_selection"))
+            .show(ui)
             .clicked()
         {
+            self.selected.clear();
+        }
+        if Button::danger(t("docs.delete")).show(ui).clicked() {
             self.confirming = true;
         }
         let one = picked.len() == 1;
-        if ui
-            .add_enabled(one, egui::Button::new(t("docs.jump")))
+        if Button::secondary(t("docs.jump"))
+            .enabled(one)
+            .show(ui)
             .clicked()
             && let (Some(item), Some(conv)) = (picked.first(), my_docs::cloud_conv(state))
         {
             out.push(DocsAction::Jump(conv, item.server_id.clone()));
         }
-        if ui.button(t("docs.download")).clicked() {
+        if Button::secondary(t("docs.download")).show(ui).clicked() {
             let files: Vec<(String, String)> = picked
                 .iter()
                 .filter_map(|i| Some((i.url.clone()?, file_name(i))))
@@ -435,13 +464,18 @@ impl MyDocs {
         ui.painter()
             .hline(head.x_range(), head.max.y, (1.0, p.divider));
         for item in page {
-            let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+            let height = input_mode::target(ui.ctx(), ROW_HEIGHT);
+            let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
             let checked = self.selected.contains(&item.uid);
+            response.widget_info(|| {
+                WidgetInfo::selected(Role::CheckBox, true, checked, file_name(item))
+            });
             if checked {
                 ui.painter().rect_filled(rect, 4.0, p.row_selected);
             } else if response.hovered() {
                 ui.painter().rect_filled(rect, 4.0, p.row_hover);
             }
+            focus_ring(ui, &response, rect, radius::SMALL, p.primary);
             let box_rect =
                 Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
             ui.painter().rect_stroke(
@@ -528,7 +562,10 @@ impl MyDocs {
                         Sense::click(),
                     );
                     let checked = self.selected.contains(&item.uid);
-                    ui.painter().rect_filled(rect, 8.0, p.surface);
+                    response.widget_info(|| {
+                        WidgetInfo::selected(Role::CheckBox, true, checked, file_name(item))
+                    });
+                    ui.painter().rect_filled(rect, radius::CARD, p.surface);
                     paint_thumb(
                         ui,
                         state,
@@ -547,10 +584,11 @@ impl MyDocs {
                         label,
                         p.text,
                     );
+                    focus_ring(ui, &response, rect, radius::CARD, p.primary);
                     if checked {
                         ui.painter().rect_stroke(
                             rect,
-                            8.0,
+                            radius::CARD,
                             (2.0, p.primary),
                             egui::StrokeKind::Inside,
                         );
@@ -573,17 +611,19 @@ impl MyDocs {
             return;
         }
         self.page = self.page.min(pages - 1);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.horizontal(|ui| {
-            if ui
-                .add_enabled(self.page > 0, egui::Button::new("\u{2039}"))
+            if IconButton::new("\u{2039}", t("docs.page_prev"))
+                .enabled(self.page > 0)
+                .show(ui)
                 .clicked()
             {
                 self.page -= 1;
             }
             ui.label(format!("{} / {pages}", self.page + 1));
-            if ui
-                .add_enabled(self.page + 1 < pages, egui::Button::new("\u{203A}"))
+            if IconButton::new("\u{203A}", t("docs.page_next"))
+                .enabled(self.page + 1 < pages)
+                .show(ui)
                 .clicked()
             {
                 self.page += 1;
@@ -593,55 +633,25 @@ impl MyDocs {
 
     /// "Delete data": `STR_MY_CLOUD_DELETE_TITLE`, `STR_MY_CLOUD_DELETE_CONFIRM_DESC`.
     fn confirm(&mut self, ui: &Ui, items: &[DocItem], out: &mut Vec<DocsAction>) {
-        let p = theme::palette(ui);
         let picked: Vec<&DocItem> = items
             .iter()
             .filter(|i| self.selected.contains(&i.uid))
             .collect();
         let bytes: u64 = picked.iter().map(|i| i.size).sum();
-        let mut decided = None;
-        let ((), closed) = modal::show(
-            ui.ctx(),
+        let (decided, ()) = ConfirmDialog::new(
             "my-docs-delete",
             t("docs.delete_title"),
-            400.0,
-            true,
-            |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.label(
-                        RichText::new(tf("docs.delete_desc", &[("size", &size_text(bytes))]))
-                            .color(p.text),
-                    );
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    if ui
-                        .button(RichText::new(t("docs.delete_ok")).color(
-                            if ui.visuals().dark_mode {
-                                Color32::WHITE
-                            } else {
-                                p.error
-                            },
-                        ))
-                        .clicked()
-                    {
-                        decided = Some(true);
-                    }
-                    if ui.button(t("docs.cancel")).clicked() {
-                        decided = Some(false);
-                    }
-                });
-                ui.add_space(12.0);
-            },
-        );
-        if decided == Some(true) {
+            t("docs.delete_ok"),
+        )
+        .danger()
+        .show(ui.ctx(), |ui| {
+            ui.label(tf("docs.delete_desc", &[("size", &size_text(bytes))]));
+        });
+        if decided == Some(Choice::Confirm) {
             out.push(DocsAction::Delete(picked.iter().map(|i| i.uid).collect()));
             self.selected.clear();
         }
-        if decided.is_some() || closed {
+        if decided.is_some() {
             self.confirming = false;
         }
     }
