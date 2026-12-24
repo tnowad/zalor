@@ -82,7 +82,7 @@ fn ids(s: &State, tab: ChatTab) -> Vec<String> {
         .into_iter()
         .filter_map(|e| match e {
             ListEntry::Conversation(c) => Some(c.id.as_str().to_owned()),
-            ListEntry::Strangers { .. } => None,
+            ListEntry::Strangers { .. } | ListEntry::MediaBox { .. } => None,
         })
         .collect()
 }

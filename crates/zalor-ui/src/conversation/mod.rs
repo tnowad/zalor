@@ -106,6 +106,8 @@ pub struct Chrome {
     pub compact: bool,
     /// The in-chat search bar is open (the header's search button is lit).
     pub search_open: bool,
+    /// The conversation has its window to itself: there is no info panel to open.
+    pub alone: bool,
 }
 
 /// The header's height, with its divider as the last pixel row (the official client's divider
@@ -162,7 +164,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         NAME_MIN_WIDTH
     };
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
-    let tools = HeaderTools::fit(ui.ctx(), direct, calls, room);
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, !chrome.alone, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name =
         crate::emoji_art::single_line(&c.name, crate::theme::semibold(text::TITLE), p.text);
@@ -253,7 +255,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
     }
 
-    let restricted = state.community_restricted(&c.id);
+    // Nobody to ring: a community hides its members and names no owner or deputy to us.
+    let restricted = state.community_restricted(&c.id) && state.callable_admins(&c.id).is_empty();
     actions.extend(header_buttons(
         ui, state, direct, &tools, restricted, chrome,
     ));
@@ -321,13 +324,14 @@ struct HeaderTools {
 impl HeaderTools {
     /// The actions of a chat in `room` points: all of them when they fit, else those used most
     /// and a "more" button.
-    fn fit(ctx: &egui::Context, direct: bool, calls: bool, room: f32) -> Self {
+    fn fit(ctx: &egui::Context, direct: bool, calls: bool, info: bool, room: f32) -> Self {
         use HeaderTool::{AddMember, Call, Info, Search, Video};
         let pitch = input_mode::target(ctx, size::CONTROL) + TOOL_GAP;
         let has = |tool: &HeaderTool| match tool {
             Call | Video => calls,
             AddMember => !direct,
-            Info | Search => true,
+            Info => info,
+            Search => true,
         };
         let mut shown: Vec<_> = [Info, Search, AddMember, Call, Video]
             .into_iter()
@@ -510,6 +514,8 @@ pub struct ConversationView {
     /// Pinned messages and days that are being loaded to scroll to.
     history_jump: HistoryJump,
     forward: Option<ForwardDialog>,
+    /// Waiting for the confirmation that a copy won't be encrypted.
+    leaving: Option<crate::e2ee::Leaving>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
     /// "Message detail" or the report of a message.
@@ -755,7 +761,30 @@ impl ConversationView {
                 }
             });
         actions.extend(self.dialogs(ui.ctx(), state, conv));
-        actions
+        self.confirm_leaving(ui.ctx(), state, conv, actions)
+    }
+
+    /// Holds back what would leave end-to-end encryption until the person agrees.
+    fn confirm_leaving(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        conv: &ConvId,
+        actions: Vec<ConversationAction>,
+    ) -> Vec<ConversationAction> {
+        let mut through = Vec::with_capacity(actions.len());
+        for action in actions {
+            match crate::e2ee::Leaving::hold(state, conv, action) {
+                Ok(action) => through.push(action),
+                Err(leaving) => self.leaving = Some(*leaving),
+            }
+        }
+        if let Some(leaving) = self.leaving.take() {
+            let (waiting, agreed) = leaving.ask(ctx, conv);
+            self.leaving = waiting;
+            through.extend(agreed);
+        }
+        through
     }
 
     /// Scrolls to the message with server id `msg` of `conv` and highlights it, once it is

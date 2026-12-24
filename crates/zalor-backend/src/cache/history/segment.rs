@@ -307,7 +307,11 @@ impl Seg {
                 let written = super::step()
                     .and_then(|()| file.write_all(&bytes))
                     .and_then(|()| super::step())
-                    .and_then(|()| file.sync_data());
+                    .and_then(|()| {
+                        #[cfg(test)]
+                        store::synced(path);
+                        file.sync_data()
+                    });
                 if let Err(e) = written {
                     // Left in place, the next try would take them as stored and never sync them.
                     drop(file.set_len(self.info.len));

@@ -69,6 +69,10 @@ The composer and message bubbles have no component.
 
 - Round a size to the scale. A token is added only for a value with a meaning of its own.
 - Text needs 4.5:1 against its ground in both themes; `style/theme.rs` tests the palette's pairs.
+  High contrast (`style/look.rs`, 7:1) comes through `theme::palette(ui)`: a screen that names
+  `theme::LIGHT` or `palette_of` directly does not get it.
+- Every control needs a name a screen reader can read (`ui_tests/a11y_tests.rs`). Nothing moves
+  on its own when `look::reduced_motion` says so.
   Login stays light on purpose.
 - `ui_guard_tests/values.rs` fails on a font size, gap, radius or colour written in a screen.
   Values that are data (avatar palette, drawing colours, chart series, an illustration) are

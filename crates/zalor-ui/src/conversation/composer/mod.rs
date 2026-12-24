@@ -395,6 +395,40 @@ fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
 }
 
 impl Composer {
+    /// Saves what is typed for `conv` now, without waiting for the typing to pause.
+    pub(crate) fn save_now(&mut self, conv: &ConvId, state: &mut State) -> Option<Command> {
+        let mut out = Vec::new();
+        self.persist.flush_now(&self.drafts, conv, &mut out);
+        match out.pop()? {
+            ComposerOutput::Draft { conv, draft } => {
+                let now = crate::time_fmt::now();
+                state.save_draft(&conv, draft, now)
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_text(&mut self, conv: &ConvId, text: &str) {
+        let draft = Draft::from_rich(&zalor_model::RichText::plain(text), None);
+        self.drafts.insert(conv.clone(), draft);
+    }
+
+    pub(crate) fn typed(&self, conv: &ConvId) -> &str {
+        self.drafts.get(conv).map_or("", |d| d.text.as_str())
+    }
+
+    /// Moves `conv`'s unsent input (text, reply, pictures) into `to`, the composer of the
+    /// window that shows the conversation from now on.
+    pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
+        if let Some(draft) = self.drafts.remove(conv) {
+            to.drafts.insert(conv.clone(), draft);
+        }
+        self.persist.move_to(&mut to.persist, conv);
+    }
+}
+
+impl Composer {
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
         self.drafts.entry(conv.clone()).or_default().quote = Some(quote);

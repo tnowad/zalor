@@ -481,6 +481,9 @@ fn perf_heavy_account() {
         }
     });
 
+    measure("status(), the first after a change", || {
+        model.lock().status()
+    });
     measure("status(), which the UI asks for on every frame", || {
         model.lock().status()
     });

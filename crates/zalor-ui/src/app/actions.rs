@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::calls::pop_out::PopOut;
+use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
 impl UiApp {
@@ -22,6 +24,10 @@ impl UiApp {
             return false;
         }
         self.dialog = None;
+        self.palette.close();
+        self.popouts.close_all(&mut self.conversation, core);
+        self.announcer.clear();
+        core.set_watched(None);
         self.lock_screen(ui, core);
         true
     }
@@ -81,6 +87,7 @@ impl UiApp {
         self.prefs.zoom = layout::user_zoom(ui.ctx());
         self.prefs.info_open = self.info_open;
         self.after_recording_bar(ui.ctx());
+        crate::modal::restore_focus(ui.ctx());
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
@@ -117,6 +124,16 @@ impl UiApp {
     #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
         self.dialog
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_dialog(&mut self, dialog: Option<Dialog>) {
+        self.dialog = dialog;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn toggle_palette(&mut self) {
+        self.palette.toggle();
     }
 
     /// Opens the "Create Poll" dialog for `conv`, as the composer's "more" menu does (snapshot
@@ -229,6 +246,13 @@ impl UiApp {
                 Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
+            DialogAction::MediaBox(on) => {
+                core.state_mut().organize(|o| {
+                    o.media_box_off = !*on;
+                    true
+                });
+                None
+            }
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
             DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
             DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
@@ -243,6 +267,7 @@ impl UiApp {
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
+            | DialogAction::Export
             | DialogAction::Storage(_)
             | DialogAction::EditProfile
             | DialogAction::ChangeAvatar => None,
@@ -262,10 +287,16 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => {
-                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
-            }
+            None => call_bar::ongoing(ui, core.state())
+                .or_else(|| call_bar::redial(ui, core.state()))
+                .or_else(|| call_bar::outcomes(ui, core.state())),
         };
+        let action = action.or_else(|| {
+            core.state()
+                .volume_offer()
+                .then(|| call_bar::volume_offer(ui))
+                .flatten()
+        });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -285,6 +316,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::PopOut {
+            if let Some(call) = core.state().call() {
+                self.video.pop_out(call);
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -301,8 +338,14 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
+            CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),
+            CallAction::DismissOutcomes => {
+                state.dismiss_member_outcomes();
+                None
+            }
             CallAction::CallAgain => state.call_again(),
             CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
                 state.dismiss_redial();
@@ -329,6 +372,67 @@ impl UiApp {
             self.call_action(core, action);
         }
         true
+    }
+
+    /// In picture in picture a running call is all there is to draw.
+    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        if !crate::calls::picture_in_picture() {
+            return false;
+        }
+        let Some(call) = core.state().call().cloned() else {
+            // The call ended and the window is about to go: chats never float over other apps.
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
+                .show(ui, |_| {});
+            return true;
+        };
+        self.video.sync(ui.ctx(), Some(&call), core.video());
+        let private = self.picture_private(core.state(), &call.conv);
+        let call = call_bar::shown(core.state(), call);
+        self.video
+            .show_picture_in_picture(ui, &call, time_fmt::now(), private);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+        true
+    }
+
+    /// Whether picture in picture, which opens by itself, keeps the call's picture to itself.
+    pub(super) fn picture_private(&self, state: &State, conv: &ConvId) -> bool {
+        self.lock.is_locked() || crate::app_lock_ui::is_locked() || state.is_hidden(conv)
+    }
+
+    /// The call's own small window, while it is popped out.
+    pub(super) fn call_window(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let Some(call) = core.state().call().cloned() else {
+            return;
+        };
+        let hidden = core.state().is_hidden(&call.conv);
+        let call = call_bar::shown(core.state(), call);
+        match self.video.show_pop_out(ctx, &call, time_fmt::now(), hidden) {
+            PopOut::Stay => {}
+            PopOut::Do(action) => self.call_action(core, action),
+            PopOut::Close => {
+                let (effects, _) = self.lifecycle.request(ShellRequest::Show);
+                self.apply_effects(ctx, effects);
+            }
+        }
+    }
+
+    /// The small window outlives a main window closed to the tray: nothing else would show the
+    /// call. A locked app shows none, as with a window.
+    pub(super) fn call_window_from_tray(&mut self, ctx: &egui::Context) {
+        if !self.video.popped() || self.lock.is_locked() {
+            return;
+        }
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let call = core.state().call().cloned();
+        self.video.sync(ctx, call.as_ref(), core.video());
+        if self.video.popped() {
+            self.call_window(ctx, &mut core);
+            // The duration counts on.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     /// What the image viewer's buttons ask for.
@@ -409,7 +513,9 @@ impl UiApp {
             return;
         };
         let expired = time_fmt::now().millis() - asked.millis() > 15_000;
-        if expired || state.active() != Some(conv) {
+        if !expired && self.popouts.has(conv) {
+            // Its own window makes the jump.
+        } else if expired || state.active() != Some(conv) {
             self.pending_jump = None;
         } else if self.conversation.jump_to_message(state, conv, msg) {
             self.pending_jump = None;
@@ -450,6 +556,32 @@ impl UiApp {
         }
     }
 
+    /// Draws the command palette and goes where it was told to.
+    pub(super) fn command_palette(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        use crate::palette::Pick;
+        let Some(pick) = self.palette.show(ctx, core.state()) else {
+            return;
+        };
+        ctx.request_repaint();
+        match pick {
+            Pick::Chat(conv) => {
+                self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+            }
+            Pick::Person { user, name, avatar } => {
+                let opened = core
+                    .state_mut()
+                    .open_direct(&user, Some(&name), avatar.as_deref());
+                if let Some((conv, commands)) = opened {
+                    core.dispatch_all(commands);
+                    self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+                }
+            }
+            Pick::Action(action) => self.run_shortcut(ctx, core, action),
+            Pick::Section(section) => self.leave(core, Leave::Section(section)),
+            Pick::Settings(page) => self.dialog = Some(Dialog::Settings(page)),
+        }
+    }
+
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     pub(super) fn run_shortcut(
         &mut self,
@@ -461,7 +593,10 @@ impl UiApp {
         if self.dialog.is_some()
             && !matches!(
                 action,
-                Action::ShowShortcuts | Action::OpenSettings | Action::LockApp
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
             )
         {
             return;
@@ -475,6 +610,13 @@ impl UiApp {
             return;
         }
         match action {
+            Action::ToggleSidebar => self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed,
+            Action::CommandPalette => self.palette.toggle(),
+            Action::OpenWindow => {
+                if let Some(conv) = core.state().active().cloned() {
+                    self.pop_out(core, &conv);
+                }
+            }
             Action::ShowShortcuts => {
                 self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
                     None

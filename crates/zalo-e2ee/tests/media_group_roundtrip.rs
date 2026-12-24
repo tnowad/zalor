@@ -10,7 +10,7 @@ use rand_core::OsRng;
 use serde_json::{Value, json};
 use zalo_e2ee::content::{self, number_bytes};
 use zalo_e2ee::media::{self, MediaKey};
-use zalo_e2ee::outgoing::{self, FileFields, PhotoFields, QuoteFields};
+use zalo_e2ee::outgoing::{self, FileFields, PhotoFields, QuoteFields, Tail};
 use zalo_e2ee::protocol::E2eeExt;
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity};
 
@@ -51,7 +51,18 @@ fn photo_reaches_the_phone_and_downloads() {
     };
     let to = Address::new(PEER, 0);
     let mut enc = |p: &[u8]| pc.encrypt(&to, p).map(|e| e.envelope);
-    let e = entry_json(&outgoing::photo(&mut enc, &fields, &E2eeExt::default(), PEER, 0).unwrap());
+    let e = entry_json(
+        &outgoing::photo(
+            &mut enc,
+            &fields,
+            Tail::Device {
+                ext: &E2eeExt::default(),
+                to: PEER,
+                device: 0,
+            },
+        )
+        .unwrap(),
+    );
     // The server keeps the key ciphertext in the URL; nothing in the entry is the key.
     assert!(!e.to_string().contains(&key.to_base64()));
     // What the phone receives.
@@ -89,7 +100,18 @@ fn file_sticker_and_reply_reach_the_phone() {
     let ext = E2eeExt::default();
     let f = {
         let mut enc = |p: &[u8]| pc.encrypt(&to, p).map(|e| e.envelope);
-        entry_json(&outgoing::file(&mut enc, &fields, &ext, PEER, 0).unwrap())
+        entry_json(
+            &outgoing::file(
+                &mut enc,
+                &fields,
+                Tail::Device {
+                    ext: &ext,
+                    to: PEER,
+                    device: 0,
+                },
+            )
+            .unwrap(),
+        )
     };
     let mut msg = json!({"msgType": "share.file", "content": {
         "href": f["fileUrl"], "params": f["prmE2EE"], "title": f["fileName"], "thumb": f["thumb"]}});

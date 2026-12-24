@@ -59,11 +59,17 @@ impl Table {
     }
 }
 
+/// Whether a terminal acts on `c` or lets it reorder the line: DEL, the C1 controls and the
+/// bidirectional marks.
+pub fn steers(c: char) -> bool {
+    matches!(c, '\u{7f}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 /// One line, control characters replaced by spaces, at most `max` chars.
 pub fn clean(s: &str, max: usize) -> String {
     let flat: String = s
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if c.is_control() || steers(c) { ' ' } else { c })
         .collect();
     let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > max {
@@ -86,5 +92,6 @@ mod tests {
         t.row(vec!["12345".into(), "B".into()]);
         assert_eq!(t.render(), "ID     NAME\n1      Nguyễn Văn A\n12345  B\n");
         assert_eq!(clean("abcdef", 4), "abc…");
+        assert_eq!(clean("a\u{1b}[2J\u{9b}b\u{202e}c", 40), "a [2J b c");
     }
 }

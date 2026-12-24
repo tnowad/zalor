@@ -10,7 +10,9 @@ mod desktop;
 use desktop::{counted_unread, counted_unread_with, left_out};
 use desktop::{discard_copies, send_snapshot};
 mod actions;
+mod announce;
 pub(crate) mod frame_stats;
+pub mod keymap;
 pub(crate) mod lifecycle;
 pub(crate) mod model;
 mod screens;
@@ -51,7 +53,7 @@ use crate::noti_center::{NotiAction, NotiCenter};
 use crate::rail::{self, RailAction, Section};
 use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
-use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
+use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus};
 use crate::shortcuts::Action;
 use crate::starred_list::{StarAction, StarredList};
 use crate::video_view::VideoView;
@@ -114,6 +116,7 @@ impl WindowSpec {
 
 mod back;
 mod leave;
+mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
@@ -147,10 +150,11 @@ pub struct UiApp {
     auto_reply: crate::autoreply_ui::AutoReplyUi,
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
+    call_history: crate::calls::history::CallHistory,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
-    /// Said once when a click copies text out of an encrypted chat.
-    copy_toast: crate::components::toast::Toast,
+    /// The collections dialog ([`crate::collections_ui`]).
+    collections: crate::collections_ui::CollectionsUi,
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
@@ -168,6 +172,8 @@ pub struct UiApp {
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
     catalog_ui: crate::catalog_ui::CatalogUi,
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::export_ui::ExportUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -199,8 +205,8 @@ pub struct UiApp {
     mutes_known: crate::mute::MuteList,
     /// What of the preferences the egui context shows now, so a change is applied once.
     applied_theme: Option<(ThemeChoice, Option<bool>)>,
-    /// The accent colour the visuals carry now (`None` accent: the default one).
-    applied_accent: Option<SystemAppearance>,
+    /// The accent colour, contrast and motion the visuals carry now.
+    applied_look: Option<(Option<[u8; 3]>, bool, bool)>,
     /// The app supplied preferences (or the user changed them): apply them to the process.
     prefs_live: bool,
     applied_language: Option<Lang>,
@@ -235,7 +241,15 @@ pub struct UiApp {
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
+    /// What screen readers are told.
+    announcer: announce::Announcer,
+    /// Conversations in windows of their own.
+    popouts: popout::Popouts,
+    /// The command palette (Ctrl+K).
+    palette: crate::palette::Palette,
     last_status: Option<ShellStatus>,
+    /// The tray's unread figures, kept until the model or the mutes change.
+    counted: Option<desktop::Counted>,
     /// Effects decided outside a pass (a failed window open), applied by the next `logic`.
     pending: Vec<Effect>,
     /// The pictures of a video call.
@@ -303,8 +317,9 @@ impl UiApp {
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
+            call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
-            copy_toast: crate::components::toast::Toast::default(),
+            collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
@@ -323,6 +338,8 @@ impl UiApp {
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
             catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -338,7 +355,7 @@ impl UiApp {
             reported_app_prefs: AppPrefs::default(),
             mutes_known: crate::mute::MuteList::default(),
             applied_theme: None,
-            applied_accent: None,
+            applied_look: None,
             prefs_live: false,
             applied_language: None,
             settings_page: SettingsState::default(),
@@ -370,7 +387,11 @@ impl UiApp {
             settings_asked: false,
             desktop: None,
             started: false,
+            announcer: announce::Announcer::default(),
+            popouts: popout::Popouts::default(),
+            palette: crate::palette::Palette::default(),
             last_status: None,
+            counted: None,
             pending: Vec::new(),
             video: VideoView::default(),
             add_members: AddPicker::default(),
@@ -522,9 +543,16 @@ impl UiApp {
             self.applied_theme = Some(theme);
             ctx.set_theme(theme.0.preference_with(theme.1));
         }
-        if self.applied_accent.map(|a| a.accent) != Some(system.accent) {
-            self.applied_accent = Some(system);
-            crate::theme::apply_accent(ctx, system.accent);
+        let access = &self.app_prefs.access;
+        let look = (
+            system.accent,
+            access.high_contrast || system.high_contrast == Some(true),
+            access.reduce_motion || system.reduced_motion == Some(true),
+        );
+        if self.applied_look != Some(look) {
+            self.applied_look = Some(look);
+            crate::theme::apply_accent(ctx, look.0);
+            crate::look::set_access(ctx, look.1, look.2);
         }
         let lang = self.app_prefs.effective_language();
         if self.applied_language != Some(lang) {
@@ -626,6 +654,14 @@ impl UiApp {
             self.app_prefs.quick_reaction = emoji;
         }
         crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+        crate::msg_menu::set_double_click_reply(ctx, self.app_prefs.double_click_reply);
+        crate::composer::set_suggest_mentions(ctx, self.app_prefs.suggest_mentions);
+        crate::chat_prefs::set(ctx, self.app_prefs.chat);
+        crate::screenshot_keys::set(ctx, self.app_prefs.screenshot_keys);
+        crate::keymap::set(ctx, &self.app_prefs.access.keys);
+        crate::chat_bg::set(ctx, self.app_prefs.avatar_background);
+        crate::look::set(ctx, &self.app_prefs.look, &self.app_prefs.chat_backdrops);
+        crate::theme::use_accent(ctx, self.app_prefs.look.accent);
     }
 
     /// Draws the whole window.
@@ -642,17 +678,33 @@ impl UiApp {
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
+        if self.picture_in_picture(ui, &mut core) {
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.lock();
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
+            self.keep_popouts_apart(&mut core);
             self.main_screen(ui, &mut core);
+            let now = time_fmt::now().millis();
+            self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
+            // What the main window just opened may be a chat that has its own.
+            self.keep_popouts_apart(&mut core);
+            self.show_popouts(ui.ctx(), &mut core);
         } else {
+            self.popouts = popout::Popouts::default();
+            self.announcer.clear();
+            core.set_watched(None);
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
@@ -693,11 +745,6 @@ impl UiApp {
         self.push_chat_prefs(ui.ctx());
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
-        crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
-        crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
-        crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
-        crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
-        crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
             self.app_prefs.sheet_paste = mode;
         }
@@ -718,6 +765,7 @@ impl UiApp {
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
             crate::emoji_art::install(ui.ctx(), sheet);
         }
+        self.popouts.show_main_for_dialogs(ui.ctx());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
@@ -807,6 +855,7 @@ impl UiApp {
     /// What is drawn without an account.
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
+        self.call_history.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -836,6 +885,8 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.reset();
             discard_copies(&crate::platform::drop_shares());
             self.drop_send_to();
             self.drop_send_files();
@@ -864,6 +915,8 @@ impl UiApp {
     fn forget_previous_account(&mut self) {
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
+        self.palette = crate::palette::Palette::default();
+        self.popouts = popout::Popouts::default();
         self.contacts = ContactsView::default();
         self.info = InfoPanel::default();
         self.starred = StarredList::default();
@@ -873,7 +926,7 @@ impl UiApp {
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
         self.tools_ui = crate::rail::ToolsUi::default();
         self.translate_ui = crate::translate_ui::TranslateUi::default();
-        self.copy_toast = crate::components::toast::Toast::default();
+        self.collections = crate::collections_ui::CollectionsUi::default();
         self.tools = GroupToolsUi::default();
         self.admin = GroupAdminUi::default();
         self.invite = GroupInviteUi::default();
@@ -888,6 +941,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.call_history.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
@@ -952,6 +1006,10 @@ impl eframe::App for UiApp {
                 }
             }
         }
+        if !self.lifecycle.is_open() {
+            let ctx = ui.ctx().clone();
+            self.call_window_from_tray(&ctx);
+        }
         self.note_window_frame();
     }
 
@@ -994,7 +1052,10 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }
-        self.model.lock().dispatch(Command::Shutdown);
+        let mut core = self.model.lock();
+        // What a conversation window had typed since its last pause.
+        self.popouts.close_all(&mut self.conversation, &mut core);
+        core.dispatch(Command::Shutdown);
     }
 }
 

@@ -47,6 +47,7 @@ impl Harness {
         let ctx = self.ctx.clone();
         let mut output = ctx.run_ui(input, |ui| {
             let mut extra = DialogContext {
+                video: &zalor_model::VideoFeed::new(),
                 prefs: &mut self.prefs,
                 backup: &self.status,
                 storage: &self.storage,

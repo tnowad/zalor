@@ -12,7 +12,7 @@ use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
-use zalor_model::{CallPhase, ConvId, State};
+use zalor_model::{CallCommand, CallPhase, Command, ConvId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
@@ -58,6 +58,8 @@ struct Hub {
     call_live: bool,
     /// What the call service was last told.
     call_service: bool,
+    /// What the picture-in-picture window was last told: muted, video, camera on.
+    call_shown: Option<(bool, bool, bool)>,
 }
 
 impl Hub {
@@ -132,8 +134,24 @@ fn sync_call() {
         return;
     };
     let _order = CALL.lock().unwrap_or_else(PoisonError::into_inner);
-    let call = model.lock().state().call().map(|c| (c.call_id, c.phase));
-    let live = call.is_some_and(|(_, p)| !matches!(p, CallPhase::Incoming | CallPhase::Ending));
+    let (call, shown) = {
+        let core = model.lock();
+        let c = core.state().call();
+        (
+            c.map(|c| (c.call_id, c.phase)),
+            c.filter(|c| !matches!(c.phase, CallPhase::Incoming | CallPhase::Ending))
+                .map(|c| (c.muted, c.video, c.camera_on)),
+        )
+    };
+    let live = shown.is_some();
+    let shown_changed = hub(|h| {
+        let changed = h.call_shown != shown;
+        h.call_shown = shown;
+        changed
+    });
+    if shown_changed {
+        set_call_state(shown);
+    }
     let (picked_up, change) = hub(|h| {
         h.call_live = live;
         let picked_up = h.ringing.take_if(|(id, _)| {
@@ -640,6 +658,68 @@ fn call_over(title: &str, missed: &str) {
     });
 }
 
+fn set_call_state(shown: Option<(bool, bool, bool)>) {
+    let (muted, video, camera_on) = shown.unwrap_or_default();
+    call_java("callState", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("callState"),
+            jni_sig!("(ZZZZ)V"),
+            &[
+                JValue::Bool(shown.is_some()),
+                JValue::Bool(muted),
+                JValue::Bool(video),
+                JValue::Bool(camera_on),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+/// A button of the picture-in-picture window: 0 mute, 1 camera, 2 hang up.
+fn call_button(button: i32) {
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    // The lock screen never turns the camera on; neither does this window behind it.
+    let locked = zalor_ui::app_lock_ui::is_locked();
+    model.lock().call_intent(|state| {
+        let call = state.call()?;
+        let (muted, camera_on) = (call.muted, call.camera_on);
+        match button {
+            0 => state.set_call_muted(!muted),
+            1 if camera_on || !locked => state.set_call_camera(!camera_on),
+            2 => state.hang_up(),
+            _ => None,
+        }
+    });
+    sync_call();
+    waker.wake();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallPip_nativeCallButton<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    button: i32,
+) {
+    call_button(button);
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_CallPip_nativePictureInPicture<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    on: bool,
+) {
+    zalor_ui::set_picture_in_picture(on);
+    if let Some((.., waker)) = model() {
+        waker.wake();
+    }
+}
+
 fn set_call_service(wanted: bool) {
     call_java("callService", |env, object| {
         env.call_method(
@@ -721,7 +801,7 @@ pub fn on_pause(save: Option<CacheFlush>) {
 
 fn reconnect(wanted: bool) {
     if wanted && let Some((model, ..)) = model() {
-        model.lock().dispatch(zalor_model::Command::NetworkChanged);
+        model.lock().dispatch(Command::NetworkChanged);
     }
 }
 
@@ -759,6 +839,12 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         // Here, not on the next frame, which may only come when the user returns. The UI then
         // keeps the recording as a preview. Calls record through `CallAudio`, not this.
         zalor_audio::release_microphones();
+        // The camera check of Settings > Calls, for the same reason.
+        if let Some((model, ..)) = model() {
+            model
+                .lock()
+                .dispatch(Command::Call(CallCommand::TestCamera { on: false }));
+        }
         let save = SAVE_ON_PAUSE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

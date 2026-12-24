@@ -327,6 +327,9 @@ impl Backend for FakeBackend {
                         reason: "no files in the demo backend".into(),
                     });
                 }
+                Command::KeepFile { url, .. } => {
+                    shared.emit(ClientEvent::FileKept { url, path: None });
+                }
                 Command::CancelDownload { url } => {
                     // Nothing downloads in the demo; the answer keeps the model's marks right.
                     shared.emit(ClientEvent::FileCancelled { url });

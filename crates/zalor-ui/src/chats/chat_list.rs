@@ -19,7 +19,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, Response, Role, ScrollArea, Sense,
     TextFormat, Ui, WidgetInfo, vec2,
 };
-use zalor_model::search::search_filtered;
+use zalor_model::search::SearchJob;
 use zalor_model::{
     ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
 };
@@ -48,13 +48,43 @@ fn tab_height(ui: &Ui) -> f32 {
 /// The people the global search's sender chip offers for a query and model revision.
 type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
 
+/// How long results stand after the model changed under an unchanged search: the search walks
+/// every loaded message, far too much to repeat for every message arriving.
+const SEARCH_REFRESH: f64 = 1.0;
+
+/// Messages a search looks through in one frame (a few milliseconds); the rest waits for the
+/// next ones.
+const SEARCH_SLICE: usize = 4_000;
+
+/// A search under way.
+struct Searching {
+    query: String,
+    filter: zalor_model::search_filter::Filter,
+    /// [`State::changes`] and [`State::data_epoch`] when it began.
+    revision: (u64, u64),
+    job: SearchJob,
+    /// The results asked for, while `job` is the unfiltered one the sender chip needs too.
+    results: Option<zalor_model::search::SearchResults>,
+}
+
+/// A search and its results.
+struct SearchCache {
+    query: String,
+    filter: zalor_model::search_filter::Filter,
+    /// [`State::changes`] and [`State::data_epoch`] when it ran.
+    revision: (u64, u64),
+    /// The frame time it ran at.
+    at: f64,
+    results: zalor_model::search::SearchResults,
+}
+
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent one-frame flags")]
 pub struct ChatList {
     search: String,
     tab: ChatTab,
-    /// Showing the conversations behind the "Strangers" line.
-    strangers: bool,
+    /// Showing the conversations behind the "Strangers" or "Media Box" line.
+    folder: Option<Folder>,
     /// The "Create group" dialog, while open.
     new_group: Option<crate::new_group::NewGroupDialog>,
     /// The global search results, while the search field has text.
@@ -76,11 +106,11 @@ pub struct ChatList {
     labels: LabelManager,
     /// The synced-history search asked for the current query.
     stored_for: String,
-    /// The last search: its query and the model's change count, and what it found.
-    cached: Option<(
-        (String, u64, zalor_model::search_filter::Filter),
-        zalor_model::search::SearchResults,
-    )>,
+    /// The last search: what was asked, of which model, and what it found.
+    cached: Option<SearchCache>,
+    searching: Option<Searching>,
+    /// How many searches have run.
+    searches: u32,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
     focus_search: bool,
     /// The search field's id, to take the focus from it.
@@ -101,6 +131,8 @@ pub struct ChatList {
     pub(crate) favorites: Arc<std::collections::BTreeSet<String>>,
     /// The conversation to mark or unmark, until the window takes it.
     favorite_toggle: Option<ConvId>,
+    /// The conversation to give a window of its own, until the window takes it.
+    window_wanted: Option<ConvId>,
     /// The settings page picked from the search, until the window takes it.
     open_settings: Option<crate::dialogs::Page>,
     /// The number "Find friend via phone number" was clicked for, until the window takes it.
@@ -129,6 +161,9 @@ struct ListOutput {
     /// The keyword of a search whose result was opened, and a change to the history.
     word: Option<String>,
     history: Option<HistoryChange>,
+    /// The Media Box line pinned or unpinned, and the folder switched off.
+    media_box_pin: Option<bool>,
+    media_box_off: bool,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
 }
@@ -138,10 +173,11 @@ enum HistoryChange {
     Clear,
 }
 
-/// What a list line is: a conversation, or the folded strangers.
+/// What a list line is: a conversation, or a folder of them.
 enum Line<'a> {
     Conv(&'a Conversation),
-    Strangers {
+    Folder {
+        folder: Folder,
         count: usize,
         unread: u32,
         newest: &'a Conversation,
@@ -292,7 +328,7 @@ impl ChatList {
         let (picked, tab_rect) = tabs(ui, state, self.tab);
         if let Some(tab) = picked {
             self.tab = tab;
-            self.strangers = false;
+            self.folder = None;
         }
         match label_filter(
             ui,
@@ -318,22 +354,7 @@ impl ChatList {
             }
             None => {}
         }
-        if self.strangers {
-            match strangers_header(ui) {
-                Some(StrangersAction::Back) => self.strangers = false,
-                Some(StrangersAction::MarkAllRead) => self.out.intents.extend(
-                    state
-                        .strangers(self.tab)
-                        .filter(|c| c.has_unread())
-                        .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
-                ),
-                // Asks first, as "Delete" of a selection does.
-                Some(StrangersAction::DeleteAll) => self
-                    .select
-                    .ask_delete(state.strangers(self.tab).map(|c| c.id.clone()).collect()),
-                None => {}
-            }
-        }
+        self.folder_header(ui, state);
 
         self.select.bar(ui, state, self.tab, &mut self.out.intents);
         self.undo.bar(ui);
@@ -343,15 +364,16 @@ impl ChatList {
         let wanted = |c: &Conversation| {
             passes(state, filter, unread_only, c) && mentioned_in(state, mentions, c)
         };
-        let rows: Vec<Line<'_>> = if self.strangers {
-            state
-                .strangers(self.tab)
+        let fold = filter.is_none() && mentions.is_none() && !unread_only;
+        let rows: Vec<Line<'_>> = if let Some(folder) = self.folder {
+            folder
+                .members(state, self.tab)
                 .filter(|c| wanted(c))
                 .map(Line::Conv)
                 .collect()
         } else {
             state
-                .chat_list(self.tab)
+                .chat_list_folding(self.tab, fold)
                 .into_iter()
                 .filter_map(|e| match e {
                     ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
@@ -361,7 +383,18 @@ impl ChatList {
                         count,
                         unread,
                         newest,
-                    } => Some(Line::Strangers {
+                    } => Some(Line::Folder {
+                        folder: Folder::Strangers,
+                        count,
+                        unread,
+                        newest,
+                    }),
+                    ListEntry::MediaBox {
+                        count,
+                        unread,
+                        newest,
+                    } => Some(Line::Folder {
+                        folder: Folder::MediaBox,
                         count,
                         unread,
                         newest,
@@ -411,6 +444,9 @@ impl ChatList {
                             if menu.favorite.is_some() {
                                 self.favorite_toggle = menu.favorite.take();
                             }
+                            if menu.window.is_some() {
+                                self.window_wanted = menu.window.take();
+                            }
                             if let Some(first) = menu.select.take() {
                                 self.select.start(first);
                             }
@@ -426,14 +462,13 @@ impl ChatList {
                                 self.dialogs.open(extra, &conv, state);
                             }
                         }
-                        Line::Strangers {
+                        Line::Folder {
+                            folder,
                             count,
                             unread,
                             newest,
                         } => {
-                            if strangers_row(ui, *count, *unread, newest, now) {
-                                self.strangers = true;
-                            }
+                            self.folder_line(ui, state, *folder, (*count, *unread, newest), now);
                         }
                     }
                 }
@@ -498,6 +533,10 @@ impl ChatList {
 
     pub(crate) fn take_favorite_toggle(&mut self) -> Option<ConvId> {
         self.favorite_toggle.take()
+    }
+
+    pub(crate) fn take_window_wanted(&mut self) -> Option<ConvId> {
+        self.window_wanted.take()
     }
 
     pub(crate) fn take_open_settings(&mut self) -> Option<crate::dialogs::Page> {
@@ -583,22 +622,19 @@ impl ChatList {
                 .map(|c| c.id.clone())
                 .collect();
         }
-        if self.strangers {
-            return state
-                .strangers(self.tab)
-                .filter(|c| passes(state, self.filter, self.unread_only, c))
-                .filter(|c| mentioned_in(state, self.mention_days, c))
-                .map(|c| c.id.clone())
-                .collect();
+        if let Some(folder) = self.folder {
+            return self.folder_shown(state, folder);
         }
+        // As the rows are drawn: a filtered list shows Official Accounts as ordinary rows.
+        let fold = self.filter.is_none() && self.mention_days.is_none() && !self.unread_only;
         state
-            .chat_list(self.tab)
+            .chat_list_folding(self.tab, fold)
             .into_iter()
             .filter_map(|e| match e {
                 ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)
                     && mentioned_in(state, self.mention_days, c))
                 .then(|| c.id.clone()),
-                ListEntry::Strangers { .. } => None,
+                ListEntry::Strangers { .. } | ListEntry::MediaBox { .. } => None,
             })
             .collect()
     }
@@ -681,31 +717,12 @@ impl ChatList {
         } else {
             filter.file_type = None;
         }
-        let key = (query.clone(), state.changes(), filter.clone());
-        if self.cached.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.cached = Some((key, search_filtered(state, &query, &filter)));
-        }
+        self.search_again(ui.ctx(), state, &query, filter);
         let chips = if self.panel.files {
             crate::search_filter_ui::Chips::FileType
         } else {
             crate::search_filter_ui::Chips::Sender
         };
-        // The people the sender chip offers: those of the query's unfiltered hits, so picking
-        // one does not shrink the list.
-        let sender_key = (query.clone(), state.changes());
-        if self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key) {
-            let all = search_filtered(
-                state,
-                &query,
-                &zalor_model::search_filter::Filter::default(),
-            );
-            let list = crate::search_filter_ui::senders_of(
-                all.messages.iter().map(|m| &m.sender),
-                state.account().map(|a| &a.user_id),
-                |id| state.display_name(id).to_owned(),
-            );
-            self.senders = Some((sender_key, list));
-        }
         let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
         let mut people = senders.to_vec();
         if let Some(me) = state.account().map(|a| &a.user_id)
@@ -715,7 +732,11 @@ impl ChatList {
         }
         self.search_filter_row
             .show(ui, &mut self.search_filter, chips, &people);
-        let results = &self.cached.as_ref()?.1;
+        let Some(cached) = &self.cached else {
+            crate::components::loading::compact(ui, None);
+            return None;
+        };
+        let results = &cached.results;
         let pick = self.panel.show(ui, state, results)?;
         if let SearchPick::Narrow(conv) = pick {
             self.panel.only = conv;
@@ -739,6 +760,114 @@ impl ChatList {
                 None
             }
         }
+    }
+
+    /// Searches anew when this query and filter were not searched yet, or the model has
+    /// changed and the results are [`SEARCH_REFRESH`] old, a slice per frame. A new query or
+    /// filter drops the old results at once; a refresh shows them until it is done. Meanwhile a
+    /// chat hidden since is taken out of what is shown.
+    fn search_again(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        query: &str,
+        filter: zalor_model::search_filter::Filter,
+    ) {
+        let now = ctx.input(|i| i.time);
+        let revision = (state.changes(), state.data_epoch());
+        let asked = |q: &str, f: &zalor_model::search_filter::Filter, at: (u64, u64)| {
+            q == query && *f == filter && at.1 == revision.1
+        };
+        if self
+            .searching
+            .as_ref()
+            .is_some_and(|s| !asked(&s.query, &s.filter, s.revision))
+        {
+            self.searching = None;
+        }
+        if self
+            .cached
+            .as_ref()
+            .is_some_and(|c| !asked(&c.query, &c.filter, c.revision))
+        {
+            self.cached = None;
+        }
+        if self.senders.as_ref().is_some_and(|(k, _)| k.0 != query) {
+            self.senders = None;
+        }
+        if let Some(c) = &mut self.cached
+            && c.revision.0 != revision.0
+        {
+            let shown = |conv: &ConvId| !state.is_hidden(conv);
+            let results = &mut c.results;
+            results.messages.retain(|h| shown(&h.conv));
+            results.per_conv.retain(|h| shown(&h.conv));
+            for hits in [&mut results.contacts, &mut results.groups] {
+                hits.retain(|h| h.conv.as_ref().is_none_or(shown));
+            }
+        }
+        if self.searching.is_none() {
+            if let Some(c) = &self.cached {
+                if c.revision.0 == revision.0 {
+                    return;
+                }
+                let wait = c.at + SEARCH_REFRESH - now;
+                if wait > 0.0 {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                    return;
+                }
+            }
+            self.searching = Some(Searching {
+                query: query.to_owned(),
+                filter: filter.clone(),
+                revision,
+                job: SearchJob::new(state, query, filter),
+                results: None,
+            });
+        }
+        self.search_slice(ctx, state, now);
+    }
+
+    /// One frame's share of the search under way.
+    fn search_slice(&mut self, ctx: &egui::Context, state: &State, now: f64) {
+        let Some(mut run) = self.searching.take() else {
+            return;
+        };
+        let Some(found) = run.job.step(state, SEARCH_SLICE) else {
+            self.searching = Some(run);
+            ctx.request_repaint();
+            return;
+        };
+        self.searches += 1;
+        // The people the sender chip offers: those of the query's unfiltered hits, so picking
+        // one does not shrink the list. With no filter the results already are those.
+        let sender_key = (run.query.clone(), run.revision.0);
+        let outdated = self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key);
+        let unfiltered = zalor_model::search_filter::Filter::default();
+        if outdated && run.results.is_none() && run.filter != unfiltered {
+            run.job = SearchJob::new(state, &run.query, unfiltered);
+            run.results = Some(found);
+            self.searching = Some(run);
+            ctx.request_repaint();
+            return;
+        }
+        if outdated {
+            let list = crate::search_filter_ui::senders_of(
+                found.messages.iter().map(|m| &m.sender),
+                state.account().map(|a| &a.user_id),
+                |id| state.display_name(id).to_owned(),
+            );
+            self.senders = Some((sender_key, list));
+        }
+        self.cached = Some(SearchCache {
+            query: run.query,
+            filter: run.filter,
+            revision: run.revision,
+            at: now,
+            results: run.results.unwrap_or(found),
+        });
+        // Show them: what was drawn this frame came before.
+        ctx.request_repaint();
     }
 
     /// Hands what the user did this frame to the model: the row-menu and label intents (applied
@@ -788,6 +917,18 @@ impl ChatList {
             }
         }
         self.undo.drive(ctx, core);
+        if let Some(pinned) = self.out.media_box_pin.take() {
+            core.state_mut().organize(|o| {
+                o.media_box_pinned = pinned;
+                true
+            });
+        }
+        if std::mem::take(&mut self.out.media_box_off) {
+            core.state_mut().organize(|o| {
+                o.media_box_off = true;
+                true
+            });
+        }
         core.dispatch_all(std::mem::take(&mut self.out.commands));
         if let Some((user, name, avatar)) = self.out.person.take()
             && let Some((_, commands)) =
@@ -856,11 +997,12 @@ impl ChatList {
     }
 }
 
+mod folder;
+use folder::Folder;
 mod rows;
 pub(crate) use rows::preview_parts;
 use rows::{
-    FilterPick, StrangersAction, find_phone_row, label_filter, looks_like_phone, mentioned_in,
-    passes, row, strangers_header, strangers_row, tabs,
+    FilterPick, find_phone_row, label_filter, looks_like_phone, mentioned_in, passes, row, tabs,
 };
 #[cfg(test)]
 mod tests;

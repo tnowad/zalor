@@ -139,6 +139,13 @@ pub(crate) fn storage_page(
         files(ui, &mut prefs.files, page);
         overview(ui, status, page, actions);
         history_limits(ui, &mut prefs.files, status, page, actions);
+        #[cfg(not(target_arch = "wasm32"))]
+        card(ui, t("export.title"), |ui| {
+            muted(ui, t("export.open_hint"));
+            if Button::secondary(t("export.open")).show(ui).clicked() {
+                actions.push(DialogAction::Export);
+            }
+        });
     }
     history_dialog(ui.ctx(), &mut prefs.files, status, page, actions);
     confirm_dialog(ui.ctx(), status, page, actions);

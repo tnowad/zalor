@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use zalor_model::storage::HistoryKeep;
 use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, vanish};
 
+use super::Pause;
 use super::store::{self, private_dir, read_file, remove_path, sync_dir, write_file};
 use segment::{Info, Line, Seg, id_key};
 
@@ -84,6 +85,12 @@ pub(super) mod fault {
             }
         }
     }
+}
+
+/// A [`Pause`] for work that keeps the files to itself.
+#[expect(clippy::unnecessary_wraps)]
+fn no_pause() -> io::Result<()> {
+    Ok(())
 }
 
 /// A place where a write can be interrupted.
@@ -349,11 +356,20 @@ impl Conv {
     fn visit(
         &mut self,
         now: i64,
+        pause: Pause,
         f: &mut impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
         for at in 0..self.segments.len() {
+            if at > 0 {
+                pause()?;
+            }
             let conv = self.meta.conv.clone();
-            for line in self.lines(at)?.iter() {
+            let lines = match self.lines(at) {
+                // Emptied by a write that had the files meanwhile.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                lines => lines?,
+            };
+            for line in lines.iter() {
                 if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
@@ -684,19 +700,33 @@ impl History {
         Conv::read(dir, Some(conv))
     }
 
-    fn each_conv(&self, mut f: impl FnMut(Conv) -> io::Result<()>) -> io::Result<()> {
+    /// Calls `f` with every conversation, pausing between two. `locked` for an `f` that writes.
+    fn each_conv(
+        &self,
+        locked: bool,
+        pause: Pause,
+        mut f: impl FnMut(Conv, Pause) -> io::Result<()>,
+    ) -> io::Result<()> {
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
+        let mut dirs = Vec::new();
         for entry in entries {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
+            if entry.file_type()?.is_dir() {
+                dirs.push(entry.path());
             }
-            if let Some(conv) = Conv::read(entry.path(), None)? {
-                f(conv)?;
+        }
+        for (n, dir) in dirs.into_iter().enumerate() {
+            if n > 0 {
+                pause()?;
+            }
+            // Released before the next pause: whoever is let in may want it.
+            let _lock = locked.then(|| self.lock()).transpose()?;
+            if let Some(conv) = Conv::read(dir, None)? {
+                f(conv, pause)?;
             }
         }
         Ok(())
@@ -705,12 +735,17 @@ impl History {
     /// Applies `ops` in order. What they add or change is on the disk when this returns `Ok`;
     /// applying them again changes nothing. Returns about how many bytes were added.
     pub fn apply(&self, ops: &[HistoryOp]) -> io::Result<u64> {
+        self.apply_pausing(ops, &mut no_pause)
+    }
+
+    /// [`Self::apply`], letting others in between two conversations.
+    pub(crate) fn apply_pausing(&self, ops: &[HistoryOp], pause: Pause) -> io::Result<u64> {
         if ops.is_empty() {
             return Ok(0);
         }
         let unsynced = || UNSYNCED.lock().unwrap_or_else(PoisonError::into_inner);
         let again = unsynced().contains(&self.dir);
-        let written = self.write_ops(ops, again);
+        let written = self.write_ops(ops, again, pause);
         match &written {
             Ok(_) => unsynced().remove(&self.dir),
             Err(_) => unsynced().insert(self.dir.clone()),
@@ -719,9 +754,11 @@ impl History {
     }
 
     /// [`Self::apply`]; `again` after a failure, when every name touched is synced anew.
-    fn write_ops(&self, ops: &[HistoryOp], again: bool) -> io::Result<u64> {
-        let _lock = self.lock()?;
-        let salt = self.salt()?;
+    fn write_ops(&self, ops: &[HistoryOp], again: bool, pause: Pause) -> io::Result<u64> {
+        let salt = {
+            let _lock = self.lock()?;
+            self.salt()?
+        };
         // By conversation, each in its own order.
         let mut order: Vec<&ConvId> = Vec::new();
         let mut by_conv: HashMap<&ConvId, Vec<&HistoryOp>> = HashMap::default();
@@ -737,7 +774,11 @@ impl History {
         }
         let mut added = 0;
         let mut new_folder = false;
-        for conv in order {
+        for (n, conv) in order.into_iter().enumerate() {
+            if n > 0 {
+                pause()?;
+            }
+            let _lock = self.lock()?;
             let dir = self.folder(&salt, conv);
             new_folder |= !store::is_real_dir(&dir);
             let Some(mut open) = Conv::read(dir, Some(conv))? else {
@@ -926,12 +967,20 @@ impl History {
     }
 
     /// Calls `f` with every stored message.
-    pub fn scan(
+    pub fn scan(&self, now: i64, f: impl FnMut(&ConvId, &IncomingMessage, bool)) -> io::Result<()> {
+        self.scan_pausing(now, &mut no_pause, f)
+    }
+
+    /// [`Self::scan`], letting others in between two segments.
+    pub(crate) fn scan_pausing(
         &self,
         now: i64,
+        pause: Pause,
         mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
-        self.each_conv(|mut open| open.visit(now, &mut f))
+        self.each_conv(false, pause, |mut open, pause| {
+            open.visit(now, pause, &mut f)
+        })
     }
 
     /// Calls `f` with every stored message of `conv`.
@@ -942,7 +991,7 @@ impl History {
         mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
         match self.conv(conv)? {
-            Some(mut open) => open.visit(now, &mut f),
+            Some(mut open) => open.visit(now, &mut no_pause, &mut f),
             None => Ok(()),
         }
     }
@@ -1014,9 +1063,9 @@ impl History {
     }
 
     /// The conversations something was removed from.
-    pub fn removed_from(&self) -> io::Result<Vec<ConvId>> {
+    pub(crate) fn removed_from(&self, pause: Pause) -> io::Result<Vec<ConvId>> {
         let mut found = Vec::new();
-        self.each_conv(|open| {
+        self.each_conv(false, pause, |open, _| {
             if open.meta.deleted_before != 0
                 || open.segments.iter().any(|s| !s.info.gone.is_empty())
             {
@@ -1081,10 +1130,14 @@ impl History {
     /// Removes what has disappeared and what is over the limits, oldest first. What a limit
     /// removed is not stored again; ids removed before are still remembered.
     pub fn enforce(&self, limits: Limits, now: i64) -> io::Result<()> {
+        self.enforce_pausing(limits, now, &mut no_pause)
+    }
+
+    /// [`Self::enforce`], letting others in between two conversations.
+    pub(crate) fn enforce_pausing(&self, limits: Limits, now: i64, pause: Pause) -> io::Result<()> {
         if !self.exists() {
             return Ok(());
         }
-        let _lock = self.lock()?;
         let cutoff = if limits.max_age_ms > 0 {
             now.saturating_sub(limits.max_age_ms)
         } else {
@@ -1093,7 +1146,7 @@ impl History {
         // (newest time, bytes, segment file) of everything with messages.
         let mut all: Vec<(i64, u64, PathBuf)> = Vec::new();
         let mut total = 0;
-        self.each_conv(|mut open| {
+        self.each_conv(true, pause, |mut open, _| {
             let due = open.segments.iter().any(|s| {
                 (s.info.messages > 0 && s.info.min_ts < cutoff)
                     || s.info.expires.is_some_and(|at| at <= now)
@@ -1137,6 +1190,8 @@ impl History {
             let Some(dir) = path.parent() else {
                 continue;
             };
+            pause()?;
+            let _lock = self.lock()?;
             let Some(mut open) = Conv::read(dir.to_path_buf(), None)? else {
                 continue;
             };

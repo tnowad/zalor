@@ -7,11 +7,11 @@
 //! Web/PC session of the account (one per account); when another one takes it
 //! back, the server sends cmd 3000 and tail stops.
 
+pub use crate::cli::TailArgs;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use chrono::{Local, TimeZone as _};
-use clap::Args;
 use serde_json::{Value, json};
 use zalo_client::api::{GroupMsg, from_value_lenient};
 use zalo_client::compose::{Names, fetch_names, is_self};
@@ -25,13 +25,6 @@ use crate::chat::Ctx;
 
 /// What `zalor tail` prints when another session took the connection.
 pub const TAKEN_OVER: &str = "another Zalo Web/PC session took over";
-
-#[derive(Args)]
-pub struct TailArgs {
-    /// Print every event as one JSON object per line (`{"event": .., ...raw}`)
-    #[arg(long)]
-    pub json: bool,
-}
 
 pub async fn run(ctx: &Ctx, args: &TailArgs) -> anyhow::Result<()> {
     let mut cfg = config_with_file_queues(&ctx.session, &ctx.device, None)

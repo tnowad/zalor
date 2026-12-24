@@ -16,12 +16,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::notices::Saved;
+use zalor_model::organizer::Organizer;
 use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
 use zalor_model::vanish::VanishSnapshot;
 use zalor_model::{
-    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile, Rejected,
-    SNAPSHOT_VERSION, Snapshot,
+    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MessageBody, MsgId, Profile,
+    Rejected, SNAPSHOT_VERSION, Snapshot,
 };
 
 /// Bumped when the folder's files change incompatibly.
@@ -29,6 +30,9 @@ const FORMAT: u32 = 1;
 pub(super) const INDEX: &str = "index";
 pub(super) const ROWS: &str = "rows";
 pub(super) const PEOPLE: &str = "people";
+/// [`Organizer`], in a file of its own and never in `index`: a version that does not know it
+/// rewrites `index` without what it cannot read, and leaves other files alone.
+pub(super) const ORGANIZER: &str = "organizer";
 const CHAT_EXT: &str = ".chat";
 /// What the stub says it is.
 const STUB_FORMAT: &str = "folder";
@@ -49,6 +53,9 @@ pub(super) struct Index {
     pub starred: Vec<StarredMessage>,
     #[serde(default, skip_serializing_if = "Saved::is_empty")]
     pub notices: Saved,
+    /// Lost under an older version, which costs one repeated notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshown: Vec<(ConvId, MsgId)>,
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
 }
@@ -63,6 +70,7 @@ impl Index {
             hidden: head.hidden,
             starred: head.starred,
             notices: head.notices,
+            unshown: head.unshown,
             vanish: head.vanish,
         }
     }
@@ -314,6 +322,8 @@ fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, fs::File)> {
 /// disk before they take the name; the name itself is once [`sync_dir`] has run.
 pub(super) fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (tmp, file) = write_beside(path, bytes)?;
+    #[cfg(test)]
+    synced(path);
     let done = file.sync_all().and_then(|()| fs::rename(&tmp, path));
     if done.is_err() {
         drop(fs::remove_file(&tmp));
@@ -337,6 +347,10 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
             Ok(())
         })
         .and_then(|()| {
+            #[cfg(test)]
+            for (_, path, _) in &written {
+                synced(path);
+            }
             thread::scope(|scope| {
                 let syncing: Vec<_> = written
                     .chunks(written.len().div_ceil(READERS).max(1))
@@ -368,6 +382,8 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
 /// call for a folder; NTFS journals its names.
 pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
+    #[cfg(test)]
+    synced(dir);
     fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;
@@ -539,6 +555,19 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
     let rows: Vec<Row> = read_part(dir, ROWS, &mut damaged).unwrap_or_default();
     let profiles: Vec<Profile> = read_part(dir, PEOPLE, &mut damaged).unwrap_or_default();
     let chats = read_chats(dir, &mut damaged);
+    let mut organizer: Organizer = read_part(dir, ORGANIZER, &mut damaged).unwrap_or_default();
+    // A version that knows no collections may have run and seen a message recalled.
+    for chat in &chats {
+        for message in chat
+            .messages
+            .iter()
+            .filter(|m| m.body == MessageBody::Recalled)
+        {
+            organizer
+                .collections
+                .drop_message(&chat.row.conversation.id, Some(&message.server_id));
+        }
+    }
 
     // A conversation's own file is never older than its row in `rows`.
     let mut all: HashMap<ConvId, Row> = rows
@@ -584,6 +613,8 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
             segments,
             starred: index.starred,
             notices: index.notices,
+            organizer,
+            unshown: index.unshown,
             vanish,
             hidden: index.hidden,
         },
@@ -652,5 +683,35 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     write_file(&dir.join(ROWS), &encode(&rows)?)?;
     write_file(&dir.join(PEOPLE), &encode(&snapshot.profiles)?)?;
     write_file(&dir.join(INDEX), &encode(&head)?)?;
+    if !snapshot.organizer.is_empty() {
+        write_file(&dir.join(ORGANIZER), &encode(&snapshot.organizer)?)?;
+    }
     sync_dir(dir)
+}
+
+/// What a test runs at each file sync below a folder of its own: a slow disk, or something
+/// that happens in the middle of a write.
+#[cfg(test)]
+pub(super) type OnSync = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+static ON_SYNC: std::sync::Mutex<Vec<(PathBuf, OnSync)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(super) fn on_sync(below: &Path, run: OnSync) {
+    ON_SYNC.lock().unwrap().push((below.to_owned(), run));
+}
+
+#[cfg(test)]
+pub(super) fn synced(path: &Path) {
+    let run: Vec<OnSync> = ON_SYNC
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(below, _)| path.starts_with(below))
+        .map(|(_, run)| run.clone())
+        .collect();
+    for run in run {
+        run();
+    }
 }

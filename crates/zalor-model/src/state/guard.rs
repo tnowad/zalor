@@ -51,12 +51,14 @@ impl Rejected {
     }
 }
 
-/// The messages that could not be shown, as far as the user has not been told.
+/// The messages that could not be shown.
 #[derive(Clone, Default)]
 pub(super) struct Unshown {
-    /// Each is counted once, however often it comes back.
+    /// Each is announced once, however often it comes back, in this session or a later one
+    /// (the cache keeps these).
     seen: HashSet<(ConvId, MsgId)>,
-    count: u32,
+    /// Those the user has not dismissed.
+    fresh: Vec<(ConvId, MsgId)>,
     /// Set aside and then dropped to stay within the limits.
     lost: u32,
 }
@@ -79,16 +81,38 @@ impl State {
         std::mem::take(&mut self.rejected)
     }
 
-    /// The messages that could not be shown since this was last dismissed, and how many set
-    /// aside were then dropped. `None` when there is nothing to say.
+    /// The messages that could not be shown since this was last dismissed, those of hidden
+    /// chats left out, and how many set aside were then dropped. `None` when there is nothing
+    /// to say.
     pub fn unshown(&self) -> Option<(u32, u32)> {
-        let Unshown { count, lost, .. } = self.unshown;
+        let shown = self
+            .unshown
+            .fresh
+            .iter()
+            .filter(|(c, _)| !self.is_hidden(c));
+        let count = u32::try_from(shown.count()).unwrap_or(u32::MAX);
+        let lost = self.unshown.lost;
         (count > 0 || lost > 0).then_some((count, lost))
     }
 
+    /// Dismisses what the banner counted: a hidden chat's was not shown.
     pub fn dismiss_unshown(&mut self) {
-        self.unshown.count = 0;
+        let mut fresh = std::mem::take(&mut self.unshown.fresh);
+        fresh.retain(|(c, _)| self.is_hidden(c));
+        self.unshown.fresh = fresh;
         self.unshown.lost = 0;
+    }
+
+    /// The messages already announced, for the cache.
+    pub(super) fn announced(&self) -> Vec<(ConvId, MsgId)> {
+        let mut seen: Vec<_> = self.unshown.seen.iter().cloned().collect();
+        seen.sort();
+        seen
+    }
+
+    /// Takes back what a cache says was announced before.
+    pub(super) fn restore_announced(&mut self, seen: Vec<(ConvId, MsgId)>) {
+        self.unshown.seen.extend(seen.into_iter().take(MAX_SEEN));
     }
 
     /// `dropped` set-aside messages were thrown away to stay within the limits.
@@ -101,7 +125,8 @@ impl State {
             self.unshown.seen.clear();
         }
         if self.unshown.seen.insert((conv.clone(), id.clone())) {
-            self.unshown.count = self.unshown.count.saturating_add(1);
+            self.unshown.fresh.push((conv.clone(), id.clone()));
+            self.mark_changed();
         }
     }
 
@@ -202,7 +227,7 @@ impl State {
 mod tests {
     use super::*;
     use crate::tests::{conv, incoming, signed_in};
-    use crate::{ClientEvent, MessageBody, PANIC_SEAM};
+    use crate::{ClientEvent, MessageBody, PANIC_SEAM, Timestamp};
 
     fn receive(s: &mut State, message: IncomingMessage) {
         s.apply(ClientEvent::MessageReceived {
@@ -269,20 +294,75 @@ mod tests {
         assert_eq!(held.len(), 3, "{}", held.len());
     }
 
+    /// Applying a redelivery or an echo panics after it has replaced the row that was there:
+    /// `ingest` has no seam that late (a repeated id returns first), so the undo is called on
+    /// a window changed as a half-done apply would leave it.
     #[test]
     fn a_panic_on_a_redelivery_or_an_echo_keeps_the_copy_that_was_there() {
         let mut s = signed_in();
         receive(&mut s, incoming("1", "alice", 100, "hi"));
-        let before = state_of_a(&s);
-        // The same id again, and this time applying it panics.
-        receive(&mut s, incoming("1", "alice", 100, PANIC_SEAM));
-        assert_eq!(state_of_a(&s), before);
-        s.apply(ClientEvent::HistoryLoaded {
-            conv: conv("a"),
-            messages: vec![incoming("1", "alice", 100, PANIC_SEAM)],
-            has_older: false,
-        });
-        assert_eq!(state_of_a(&s).1, before.1);
+        let kept = state_of_a(&s).1;
+        let redelivered = incoming("1", "alice", 100, "changed");
+        let before = s.before(&conv("a"), &redelivered);
+        let window = s.windows.get_mut(&conv("a")).expect("a window");
+        let uid = window.uid_for_server(&redelivered.server_id).expect("held");
+        window.remove(uid);
+        s.drop_half_added(&conv("a"), &redelivered.server_id, before);
+        assert_eq!(state_of_a(&s).1, kept);
+
+        s.open_conversation(&conv("a"));
+        let sent = s.send_text(&conv("a"), "mine", Timestamp(200));
+        let Some(crate::Command::SendText { local_id, .. }) = sent else {
+            panic!("not sent: {sent:?}");
+        };
+        let mine = |s: &State| {
+            let window = &s.windows[&conv("a")];
+            let uid = window.uid_for_local(local_id).expect("the pending row");
+            window.by_uid(uid).cloned().expect("held")
+        };
+        let pending = mine(&s);
+        let mut echo = incoming("9", "me", 210, "mine");
+        echo.local_id = Some(local_id);
+        let before = s.before(&conv("a"), &echo);
+        receive(&mut s, echo.clone());
+        assert_ne!(mine(&s), pending, "the echo changed the row");
+        s.drop_half_added(&conv("a"), &echo.server_id, before);
+        assert_eq!(mine(&s), pending);
+    }
+
+    /// What cannot be shown in a hidden chat is not counted, and what was announced once is
+    /// not announced again after a restart.
+    #[test]
+    fn the_banner_leaves_out_hidden_chats_and_what_an_earlier_session_said() {
+        let mut s = signed_in();
+        receive(&mut s, incoming("1", "alice", 100, "hi"));
+        let page = |s: &mut State| {
+            s.apply(ClientEvent::HistoryLoaded {
+                conv: conv("a"),
+                messages: vec![incoming("8", "alice", 80, PANIC_SEAM)],
+                has_older: false,
+            });
+        };
+        page(&mut s);
+        assert_eq!(s.unshown(), Some((1, 0)));
+        let hide = |s: &mut State, ids: Vec<ConvId>| {
+            s.apply(ClientEvent::List(crate::ListEvent::HiddenSet(ids)));
+        };
+        hide(&mut s, vec![conv("a")]);
+        assert_eq!(s.unshown(), None, "its chat is hidden");
+        s.dismiss_unshown();
+        hide(&mut s, Vec::new());
+        assert_eq!(
+            s.unshown(),
+            Some((1, 0)),
+            "dismissed while it was not shown"
+        );
+
+        let snapshot = s.snapshot(10).expect("signed in");
+        let mut next = State::new();
+        next.apply(ClientEvent::Restored(Box::new(snapshot)));
+        page(&mut next);
+        assert_eq!(next.unshown(), None, "announced in the session before");
     }
 
     #[test]

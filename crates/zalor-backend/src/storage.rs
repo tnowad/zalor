@@ -427,7 +427,8 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
         return Err(io::Error::other("no account is signed in"));
     }
     // Not under a cache write that is still of an account signed in a moment ago.
-    let _files = crate::cache::files();
+    let mut files = crate::cache::files(&dirs.data);
+    files.removing();
     let mut paths: Vec<PathBuf> = known_accounts(dirs)
         .iter()
         .filter(|uid| *uid != account)
@@ -453,7 +454,7 @@ fn record_limits(data: &Path, keep: HistoryKeep) {
     let Ok(entries) = fs::read_dir(data.join(crate::cache::history::DIR_NAME)) else {
         return;
     };
-    let _files = crate::cache::files();
+    let _files = crate::cache::files(data);
     for entry in entries.flatten() {
         let uid = entry.file_name().into_string().unwrap_or_default();
         if let Some(history) = History::open(data, &uid)

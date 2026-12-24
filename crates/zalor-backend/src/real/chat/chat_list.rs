@@ -109,6 +109,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
             settle(&live, ticket, r);
         }
         ListCommand::Delete { ticket, conv, last } => {
+            // "Delete all" of a folder or a selection asks for many at once. The permit
+            // cannot fail: the semaphore is never closed.
+            let _permit = DELETES.acquire().await;
             let r = delete_conv(&live, &conv, last).await;
             settle(&live, ticket, r);
         }
@@ -167,6 +170,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
         },
     }
 }
+
+/// How many conversations are deleted on the server at a time.
+static DELETES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 fn thread(conv: &ConvId) -> Result<(ThreadKind, &str), String> {
     map::parse_conv(conv).ok_or_else(|| format!("{conv:?} is not a Zalo conversation"))
@@ -578,12 +584,11 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
         if let Some(root) = root.as_deref() {
             crate::real::scrub::at_start(root, &uid);
         }
-        fence.write(|| {
-            let hits = stored_hits(root.as_deref(), &uid, &stored, &q);
-            let mut marked = Vec::new();
-            let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
-            (hits, marked)
-        })
+        // Only the index is written; reading the history holds up no sign-out.
+        let hits = fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q))?;
+        let mut marked = Vec::new();
+        let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
+        Some((hits, marked))
     };
     let (hits, marked) = super::blocking(move || Ok(search().unwrap_or_default()))
         .await
@@ -599,16 +604,30 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
 fn with_local_hits(
     root: Option<&Path>,
     uid: &str,
-    mut hits: Vec<StoredHit>,
+    hits: Vec<StoredHit>,
     q: &Query,
     unencrypted: &mut Vec<MsgId>,
 ) -> Vec<StoredHit> {
-    let Some(history) = root.and_then(|root| History::open(root, uid)) else {
+    let Some((root, history)) = root.and_then(|root| Some((root, History::open(root, uid)?)))
+    else {
         return hits;
     };
+    let files = crate::cache::files(root);
+    let (hits, removed) =
+        files.with_pauses(|pause| local_hits(&history, hits, q, unencrypted, pause));
+    // The account's data is going: nothing of it is shown.
+    if removed { Vec::new() } else { hits }
+}
+
+fn local_hits(
+    history: &History,
+    mut hits: Vec<StoredHit>,
+    q: &Query,
+    unencrypted: &mut Vec<MsgId>,
+    pause: crate::cache::Pause,
+) -> Vec<StoredHit> {
     let now = map::now().millis();
-    let _files = crate::cache::files();
-    let (found, marked) = local_history::matching(&history, now, STORED_LIMIT, |m| {
+    let (found, marked) = local_history::matching(history, now, STORED_LIMIT, pause, |m| {
         searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
     })
     .unwrap_or_else(|e| {

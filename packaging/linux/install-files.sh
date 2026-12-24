@@ -3,6 +3,7 @@
 # recipe, the Flatpak manifest, the Arch PKGBUILD and the release tarballs, so they all install
 # the same layout:
 #   PREFIX/bin/zalor-desktop, PREFIX/bin/zalor (CLI, unless --no-cli)
+#   PREFIX/share/man/man1/zalor*.1 and shell completions (CLI)
 #   PREFIX/share/applications/io.github.tnowad.Zalor.desktop (and .OpenWith.desktop)
 #   PREFIX/share/metainfo/io.github.tnowad.Zalor.metainfo.xml
 #   PREFIX/share/krunner/dbusplugins/io.github.tnowad.Zalor.runner.desktop (KDE KRunner)
@@ -21,7 +22,7 @@ if [[ ${1:-} == --no-cli ]]; then
     shift
 fi
 if [[ $# -ne 2 ]]; then
-    sed -n '2,15p' "$0" >&2
+    sed -n '2,16p' "$0" >&2
     exit 2
 fi
 bin_dir=$1
@@ -31,6 +32,16 @@ pkg=$(cd "$(dirname "$0")/.." && pwd) # packaging/
 install -Dm755 "$bin_dir/zalor-desktop" "$prefix/bin/zalor-desktop"
 if [[ $with_cli == 1 ]]; then
     install -Dm755 "$bin_dir/zalor" "$prefix/bin/zalor"
+    # Man pages and completions written by the CLI's build script.
+    if [[ -d "$bin_dir/share" ]]; then
+        for page in "$bin_dir"/share/man/man1/zalor*.1; do
+            install -Dm644 "$page" "$prefix/share/man/man1/$(basename "$page")"
+        done
+        completions=$bin_dir/share/completions
+        install -Dm644 "$completions/zalor.bash" "$prefix/share/bash-completion/completions/zalor"
+        install -Dm644 "$completions/_zalor" "$prefix/share/zsh/site-functions/_zalor"
+        install -Dm644 "$completions/zalor.fish" "$prefix/share/fish/vendor_completions.d/zalor.fish"
+    fi
 fi
 install -Dm644 "$pkg/linux/$app_id.desktop" "$prefix/share/applications/$app_id.desktop"
 install -Dm644 "$pkg/linux/$app_id.OpenWith.desktop" "$prefix/share/applications/$app_id.OpenWith.desktop"

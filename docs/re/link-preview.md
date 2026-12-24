@@ -28,7 +28,8 @@ Nothing here was captured live: every request shape is read from the bundle (**u
    `error_maps[3]` (document) is 2 (download error), or when there is neither a thumbnail nor both title and
    description; `error_maps[2]` in 0..2 blanks the thumbnail. A failure closes the card (`_closePreviewLink`), the draft
    is then sent as text. The card's href is `getUrlWithHttpProtocol(url)` (`https://` added when there is no scheme).
-   (`.pdf` links get the file name as title and the size as description via a HEAD request; not implemented.)
+   (`.pdf` links get the file name as title and the size as description via a HEAD request; zalor does
+   not send it, see below.)
 4. **Card above the composer** (PC@7070900, CSS `.chat-input-link-preview`): 64 px thumbnail (4 px corners, spinner
    while loading), title (14 px, 500), description (14 px, only when non-empty), site `src` (14 px, information colour),
    close X top-right (`closeLinkPreview`, 24 px icon, 8 px inset). The card has a subtle surface fill, 4 px corners, 8 px
@@ -46,7 +47,7 @@ Nothing here was captured live: every request shape is read from the bundle (**u
      toId, clientId, mentionInfo ("")`.
    - group: `POST {group}/api/group/sendlink` (11193): same base keys then `grid, clientId, mentionInfo (JSON of the
      text's mentions), imei`.
-   - E2EE 1-1 uses `/api/e2ee/pc/message/link` (16002, signal-encrypted); not implemented (zalor sends the text).
+   - Encrypted chats use `/api/e2ee/pc/{message,group}/link` (16002 / 16102) with the card's fields encrypted (docs/re/e2ee.md §5.6), unverified.
 7. **How a sent link looks**: the server's message is `chat.recommended` / `recommened.link` with
    `{title: <the msg text>, description: <desc>, href, thumb, params: JSON {mediaTitle: <title>, src, type, ...}}`
    (seen in the cached history, `~/.local/share/zalor/history`). PC's card shows `params.mediaTitle` as title,
@@ -63,6 +64,13 @@ Nothing here was captured live: every request shape is read from the bundle (**u
   `params.src` (before, the content's `title` - the sender's text, often the URL itself - was the title and the media
   title was the site).
 
-Not done: the text typed with the link is not shown above the card (neither for a pending nor for a received link
-message); the `.pdf` special case; the delayed conversion at send time; E2EE link messages; the "link preview"
-settings toggles (STR_LINK_PREVIEW_CONFIG, STR_SETTING_MSG_PREVIEW).
+- The text typed with a link stands above its card, pending and received: `LinkPreview::text`, from the content's
+  `title` when the card has a media title of its own.
+- A `.pdf` link gets its preview from `parselink` like every other link; when the preview has no title, the card
+  takes the file name from the address. PC's `HEAD` request (file name and size) is left out on purpose: it would
+  show this computer's address to the site for a link in a draft.
+- Composing makes no request to the linked host. The draft's card therefore loads no picture whose host is the
+  link's own (`OutLink::draft_thumb`); the sent message still carries it, and the log loads it like any picture.
+
+Not done: the delayed conversion at send time; E2EE link messages; the "link preview" settings toggles
+(STR_LINK_PREVIEW_CONFIG, STR_SETTING_MSG_PREVIEW).

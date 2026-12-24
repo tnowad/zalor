@@ -277,6 +277,9 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         reason = "clamped at 0"
     )]
     let elapsed = ((now - anim.started).max(0.0) * 1000.0) as u64;
+    // With reduced motion a GIF is its first frame.
+    let still = crate::look::reduced_motion(ctx);
+    let elapsed = if still { 0 } else { elapsed };
     let index = anim.frames.index_at(elapsed);
     if anim.texture.is_none() || anim.shown != index {
         let image = anim.frames.images[index].clone();
@@ -302,7 +305,9 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         .corner_radius(radius)
         .paint_at(ui, rect);
     let wait = anim.frames.until_next(elapsed);
-    ctx.request_repaint_after(Duration::from_millis(wait));
+    if !still {
+        ctx.request_repaint_after(Duration::from_millis(wait));
+    }
     true
 }
 

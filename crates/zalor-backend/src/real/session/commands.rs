@@ -168,6 +168,10 @@ impl<P: Platform> Runner<P> {
             }
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
+            Command::KeepFile { url, name } => match live {
+                Some(live) => files::autodl::keep(&live, url, name),
+                None => self.emit(ClientEvent::FileKept { url, path: None }),
+            },
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }
@@ -472,6 +476,12 @@ impl<P: Platform> Runner<P> {
             }
             CallCommand::Hold { on } => {
                 self.call_input(call::CallInput::Hold(on));
+            }
+            CallCommand::BoostVolume => {
+                self.call_input(call::CallInput::BoostVolume);
+            }
+            CallCommand::TestCamera { on } => {
+                self.call_input(call::CallInput::TestCamera(on));
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));

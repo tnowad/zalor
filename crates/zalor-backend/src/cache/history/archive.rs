@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use zalor_model::{ConvId, HistoryOp, IncomingMessage};
 
 use super::segment::Line;
-use super::{History, vanish};
+use super::{History, Pause, vanish};
 
 /// Records applied under one hold of the files' lock.
 const BATCH: usize = 2_000;
@@ -39,12 +39,22 @@ pub struct Exported {
 }
 
 /// Calls `f` with the record of every stored message of the account.
-fn each_record(history: &History, now: i64, mut f: impl FnMut(i64, &[u8])) -> io::Result<()> {
+fn each_record(
+    history: &History,
+    now: i64,
+    pause: Pause,
+    mut f: impl FnMut(i64, &[u8]),
+) -> io::Result<()> {
     let mut record = Vec::new();
-    history.each_conv(|mut open| {
+    history.each_conv(false, pause, |mut open, pause| {
         for at in 0..open.segments.len() {
+            pause()?;
             let conv = open.meta.conv.clone();
-            for line in open.lines(at)?.iter() {
+            let lines = match open.lines(at) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                lines => lines?,
+            };
+            for line in lines.iter() {
                 if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
@@ -71,10 +81,18 @@ pub fn export(data_dir: &Path, uid: &str, budget: usize) -> io::Result<Option<Ex
     let Some(history) = History::open(data_dir, uid) else {
         return Ok(None);
     };
-    let _files = crate::cache::files();
+    let files = crate::cache::files(data_dir);
+    // Nothing is exported of what is being removed.
+    let (done, removed) = files.with_pauses(|pause| newest(&history, budget, pause));
+    if removed { Ok(None) } else { done }
+}
+
+fn newest(history: &History, budget: usize, pause: Pause) -> io::Result<Option<Exported>> {
     let now = crate::cache::now_ms();
     let mut sizes: Vec<(i64, usize)> = Vec::new();
-    each_record(&history, now, |ts, record| sizes.push((ts, record.len())))?;
+    each_record(history, now, pause, |ts, record| {
+        sizes.push((ts, record.len()));
+    })?;
     sizes.sort_unstable_by_key(|&(ts, _)| std::cmp::Reverse(ts));
     let mut total = 0;
     let fits = sizes
@@ -89,7 +107,7 @@ pub fn export(data_dir: &Path, uid: &str, budget: usize) -> io::Result<Option<Ex
         return Ok(None);
     };
     let mut data = Vec::new();
-    each_record(&history, now, |ts, record| {
+    each_record(history, now, pause, |ts, record| {
         if ts >= oldest {
             data.extend_from_slice(record);
         }
@@ -127,12 +145,16 @@ pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
                 plain: r.plain,
             })
             .collect();
-        let files = crate::cache::files();
+        let files = crate::cache::files(data_dir);
         // The account is being removed.
-        if files.contains(&folder) {
+        if files.signed_out(&folder) {
             break;
         }
-        history.apply(&ops)?;
+        let (done, removed) = files.with_pauses(|pause| history.apply_pausing(&ops, pause));
+        if removed {
+            break;
+        }
+        done?;
     }
     Ok(count)
 }

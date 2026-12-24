@@ -134,7 +134,7 @@ pub(super) fn label_filter(
 }
 
 /// The "…" button, its right edge at `right`.
-fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
+pub(super) fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
     let side = input_mode::target(ui.ctx(), 24.0);
     let rect = Rect::from_min_size(
         Pos2::new(right - side, centre_y - side / 2.0),
@@ -290,59 +290,8 @@ pub(super) fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<Chat
     (clicked, rect.with_min_x(x))
 }
 
-pub(super) enum StrangersAction {
-    Back,
-    MarkAllRead,
-    DeleteAll,
-}
-
-/// "< Strangers" above the stranger conversations, with the folder's "…" menu.
-pub(super) fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
-    let p = theme::palette(ui);
-    let height = tab_height(ui);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("chats.strangers")));
-    focus_ring(ui, &response, rect, radius::SMALL, p.primary);
-    let mut job = LayoutJob::default();
-    job.append(
-        icons::CARET_LEFT,
-        0.0,
-        format(FontId::proportional(size::ICON_SMALL), p.text),
-    );
-    job.append(
-        &format!("  {}", t("chats.strangers")),
-        0.0,
-        format(theme::semibold(text::BODY), p.text),
-    );
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
-        Pos2::new(rect.min.x + 12.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        Color32::PLACEHOLDER,
-    );
-    let mut action = response.clicked().then_some(StrangersAction::Back);
-    let more = more_button(ui, rect.max.x - HEADER_INSET, rect.center().y);
-    egui::Popup::menu(&more).show(|ui| {
-        ui.set_min_width(170.0);
-        menu_body(ui, |ui| {
-            if ui.button(t("list.mark_all_read")).clicked() {
-                action = Some(StrangersAction::MarkAllRead);
-                ui.close();
-            }
-            let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
-            if ui.button(delete).clicked() {
-                action = Some(StrangersAction::DeleteAll);
-                ui.close();
-            }
-        });
-    });
-    action
-}
-
 /// One line of text cut with an ellipsis to `max_width`.
-fn elided(ui: &Ui, job: LayoutJob, max_width: f32) -> Arc<Galley> {
+pub(super) fn elided(ui: &Ui, job: LayoutJob, max_width: f32) -> Arc<Galley> {
     let mut job = job;
     job.wrap = TextWrapping {
         max_width,
@@ -642,115 +591,13 @@ pub(super) fn row(
     response.clicked()
 }
 
-/// The line that stands for the folded stranger conversations: "Strangers (n)", the newest
-/// one's sender and preview, its time and the unread total. Returns whether it was clicked.
-pub(super) fn strangers_row(
-    ui: &mut Ui,
-    count: usize,
-    unread: u32,
-    newest: &Conversation,
-    now: Timestamp,
-) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return false;
-    }
-    let p = theme::palette(ui);
-    response.widget_info(|| {
-        let label = tf("chats.strangers_n", &[("count", &count.to_string())]);
-        WidgetInfo::labeled(Role::Button, true, label)
-    });
-    focus_ring(
-        ui,
-        &response,
-        row_geometry(rect).fill,
-        radius::CARD,
-        p.primary,
-    );
-    let painter = ui.painter();
-    let RowGeometry {
-        fill: fill_rect,
-        avatar_center: center,
-        text_left,
-        right,
-        line1,
-        line2,
-    } = row_geometry(rect);
-    if response.hovered() {
-        painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);
-    }
-    painter.circle_filled(center, AVATAR / 2.0, p.input_bg);
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        icons::USER_PLUS,
-        FontId::proportional(size::ICON_LARGE),
-        p.text_secondary,
-    );
-    let has_unread = unread > 0;
-    let mut view = newest.clone();
-    view.pin_ts = None;
-    let x = paint_time_and_pin(
-        painter, p, &view, has_unread, false, now, right, line1, false,
-    );
-    let name_font = if has_unread {
-        theme::semibold(text::TITLE)
-    } else {
-        theme::regular(text::TITLE)
-    };
-    let mut job = LayoutJob::default();
-    job.append(
-        &tf("chats.strangers_n", &[("count", &count.to_string())]),
-        0.0,
-        format(name_font, p.text),
-    );
-    let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
-    painter.galley(
-        Pos2::new(text_left, line1 - name.size().y / 2.0),
-        name,
-        Color32::PLACEHOLDER,
-    );
-    let mut preview_right = right;
-    if has_unread {
-        let badge_rect =
-            Badge::new(unread)
-                .cap(badge::CAP_CHAT_LIST)
-                .paint(painter, p, Pos2::new(right, line2));
-        preview_right = badge_rect.min.x - 8.0;
-    }
-    let color = if has_unread { p.text } else { p.text_secondary };
-    let text = newest.last_message.as_ref().map_or_else(String::new, |m| {
-        let (_, text) = preview_parts(&m.text);
-        text
-    });
-    let line = if text.is_empty() {
-        newest.name.clone()
-    } else {
-        format!("{}: {text}", newest.name)
-    };
-    let mut job = LayoutJob::default();
-    crate::emoji_art::append_text(
-        &mut job,
-        &line,
-        0.0,
-        &format(theme::regular(text::BODY), color),
-    );
-    let galley = elided(ui, job, (preview_right - text_left).max(20.0));
-    let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
-    crate::emoji_art::paint_galley(painter, at, &galley, color);
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line
 /// centred at `line1`. Returns the left edge of what it painted.
 #[expect(
     clippy::too_many_arguments,
     reason = "the row's time, pin and mute state"
 )]
-fn paint_time_and_pin(
+pub(super) fn paint_time_and_pin(
     painter: &egui::Painter,
     p: &Palette,
     conv: &Conversation,

@@ -90,7 +90,7 @@ limit asks first and says what it will remove. The history keeps the limits the 
 either cannot be read, the app says so and Settings asks which to keep. Disappeared messages go
 whatever the limits say. The oldest segments go first (a segment holds up to 500 messages in the
 order they arrived, so the order is by segment), the deleted ids stay, and what a limit removed
-is not stored again. Starred messages have their own copy and stay; a pin keeps only its preview.
+is not stored again. Starred messages and collections have their own copies and stay; a pin keeps only its preview.
 The limits are applied when the writer starts, after 4 MiB were added and when a new limit is
 first seen. The page shows the size. Sign-out and "Remove other accounts' data" remove the
 folder.
@@ -134,8 +134,11 @@ in the background.
 
 The first run writes what the cache holds: 7 to 9 s for 1 000 conversations of 68 messages on
 the loaded machine (3 to 4.5 s measured before on a quieter one), in the background, three
-syncs a conversation. It can be interrupted and is then made again. While it runs, a chat that
-needs the history waits for it, and so does quitting.
+syncs a conversation. It can be interrupted and is then made again. Quitting waits for it.
+
+The first write, a search of everything, an export and the limit check release the files between
+two conversations or segments, so sign-in and sign-out do not wait for them; a removal meanwhile
+stops them.
 
 ## Not done
 

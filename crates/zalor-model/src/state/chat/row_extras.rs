@@ -109,6 +109,8 @@ impl State {
         }
         if changed {
             self.resort();
+            // The unread list of the tray names the chat.
+            self.mark_changed();
         }
     }
 

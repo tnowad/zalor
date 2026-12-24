@@ -13,6 +13,7 @@ These notes are derived from WAT disassemblies and the (minified) JS glue; they 
 | [`libzproto_wasm.md`](./libzproto_wasm.md) | `libzproto_wasm_bg` | multi-device message/metadata crypto ("sync2") |
 | [`libzproto_backup_wasm.md`](./libzproto_backup_wasm.md) | `libzproto_backup_wasm_bg` | backup chunk encryption |
 | [`e2ee.md`](./e2ee.md) | (JS: `libs/libsignal-protocol.static.js`) | end-to-end encrypted chats: Signal protocol with Zalo's HKDF infos, ws 540–564, `/api/e2ee/pc/*` |
+| [`product-catalog.md`](./product-catalog.md) | (JS only) | product catalogs: create, edit, delete, photo upload |
 
 ### Getting the bundle
 

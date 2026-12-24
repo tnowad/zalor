@@ -17,6 +17,10 @@ use crate::cache::history::{History, Limits};
 /// The histories cleaned up since this process started.
 static STARTED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+/// Held while a file of the synced copy is read and written again: a sync must not write
+/// between the two.
+pub(super) static SYNCED: Mutex<()> = Mutex::new(());
+
 /// Once per start, and before anything stored is shown or searched: what disappeared while
 /// zalor was not running leaves the disk, and so does what an earlier run or version removed
 /// from the history only. Whoever calls this meanwhile waits for it. Not under the files' lock.
@@ -32,17 +36,13 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
         return;
     }
     let now = map::now().millis();
-    let expired = {
-        let _files = crate::cache::files();
-        history.enforce(Limits::default(), now)
-    };
+    let (past, _) = crate::cache::files(root).with_pauses(|pause| {
+        history.enforce_pausing(Limits::default(), now, pause)?;
+        history.removed_from(pause)
+    });
     let others = expire_synced(root, uid, u64::try_from(now).unwrap_or(0));
-    let past = {
-        let _files = crate::cache::files();
-        history.removed_from()
-    };
-    match (expired, others, past) {
-        (Ok(()), true, Ok(convs)) => {
+    match (others, past) {
+        (true, Ok(convs)) => {
             if removed(root, uid, &convs) {
                 started.insert(folder);
             }
@@ -54,12 +54,17 @@ pub(crate) fn at_start(root: &Path, uid: &str) {
 /// The disappeared messages of the synced copy. `false` when that could not be done.
 fn expire_synced(root: &Path, uid: &str, now: u64) -> bool {
     let store = HistoryStore::open(HistoryStore::dir_in(root, uid));
-    let _files = crate::cache::files();
     let Ok(stored) = store.list() else {
         return false;
     };
     let mut done = true;
     for c in stored {
+        // One conversation at a time: others get the files in between.
+        let _synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let files = crate::cache::files(root);
+        if crate::cache::path_for(root, uid).is_none_or(|folder| files.signed_out(&folder)) {
+            return true;
+        }
         match store.prune_vanished(c.group, &c.thread_id, &[], now) {
             Ok(0) => {}
             Ok(_) => forget_indexed(root, uid, c.group, &c.thread_id, |_, ts| {
@@ -104,8 +109,9 @@ pub(crate) fn removed(root: &Path, uid: &str, convs: &[ConvId]) -> bool {
         };
         let group = kind == ThreadKind::Group;
         // One conversation at a time: others get the files in between.
-        let files = crate::cache::files();
-        if crate::cache::path_for(root, uid).is_none_or(|folder| files.contains(&folder)) {
+        let _synced = SYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let files = crate::cache::files(root);
+        if crate::cache::path_for(root, uid).is_none_or(|folder| files.signed_out(&folder)) {
             return true;
         }
         let Ok(removal) = history.removal(conv) else {
@@ -131,8 +137,9 @@ pub(crate) fn removed(root: &Path, uid: &str, convs: &[ConvId]) -> bool {
 /// After a backup was put back: it may hold what was removed since it was made.
 pub fn restored(root: &Path, uid: &str) {
     let found = History::open(root, uid).map(|history| {
-        let _files = crate::cache::files();
-        history.removed_from()
+        crate::cache::files(root)
+            .with_pauses(|pause| history.removed_from(pause))
+            .0
     });
     match found {
         Some(Ok(convs)) => {

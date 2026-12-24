@@ -88,6 +88,20 @@ pub fn decode(text: &str) -> Option<SystemLine<'_>> {
     })
 }
 
+/// The line `text` with every `(slot, value)`, and the English fallback under an empty slot,
+/// replaced by what `change` says. `None` for a string that is just text.
+pub fn map_args(text: &str, change: impl Fn(&str, &str) -> String) -> Option<String> {
+    let line = decode(text)?;
+    let mut out = format!("{}{MARK}{}", change("", line.fallback), line.key);
+    for (name, value) in line.args {
+        out.push(FIELD);
+        out.push_str(name);
+        out.push(FIELD);
+        out.push_str(&change(name, value));
+    }
+    Some(out)
+}
+
 /// A word that is put in when the line is shown.
 pub fn token(name: &str) -> String {
     let [open, close] = &*GUARD;

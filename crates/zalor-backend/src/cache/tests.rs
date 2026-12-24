@@ -513,6 +513,44 @@ fn the_single_file_is_moved_into_the_folder() {
 /// A "Not encrypted" mark is kept over a restart, also one that arrives after its message was
 /// written (the mark does not change the window's stamp), and when the cache is written in one
 /// go.
+/// A message that opens after it was written as unreadable is written again, once, in its
+/// place; no unread count moves with it.
+#[test]
+fn a_revealed_message_replaces_the_placeholder_on_disk() {
+    let d = dir("revealed");
+    let model = populated();
+    let conv = ConvId::new("g:1");
+    let mut placeholder = message("late", 10_000);
+    placeholder.body = MessageBody::Text(zalor_model::e2ee::UNREADABLE_TEXT.into());
+    apply(
+        &model,
+        ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: placeholder,
+        },
+    );
+    let mut writer = save_model(&model, d.path());
+    let before = loaded(d.path());
+    let unread = |s: &Snapshot| s.conversations.iter().map(|c| c.unread).collect::<Vec<_>>();
+    apply(
+        &model,
+        ClientEvent::MessageRevealed {
+            conv: conv.clone(),
+            msg: MsgId::new("late"),
+            body: MessageBody::Text("opened".into()),
+        },
+    );
+    writer.tick(&model, d.path());
+    let after = loaded(d.path());
+    assert_eq!(after, snapshot_of(&model));
+    assert_eq!(unread(&after), unread(&before));
+    assert_eq!(messages_in(&after, "g:1"), messages_in(&before, "g:1"));
+    let held = after.messages.iter().find(|m| m.conv == conv).unwrap();
+    let last = held.messages.last().unwrap();
+    assert_eq!(last.server_id, MsgId::new("late"), "in its place");
+    assert_eq!(last.body, MessageBody::Text("opened".into()));
+}
+
 #[test]
 fn the_not_encrypted_mark_survives_a_restart() {
     let d = dir("unencrypted");
@@ -1648,4 +1686,204 @@ fn a_file_that_panics_the_parser_is_damaged() {
     let mut damaged = Vec::new();
     assert!(store::read_part::<Panics>(d.path(), "part", &mut damaged).is_none());
     assert_eq!(damaged, [d.path().join("part")]);
+}
+
+/// The populated model with a note and one message in a collection.
+fn organized() -> SharedModel {
+    let model = populated();
+    receive(&model, "g:2", "777");
+    let mut core = model.lock();
+    let state = core.state_mut();
+    let conv = ConvId::new("g:2");
+    let uid = state.messages(&conv).unwrap().iter().last().unwrap().uid;
+    assert!(state.organize(|o| {
+        o.collections.create("Trip").is_some() && o.set_note(&UserId::new("an"), "likes tea")
+    }));
+    let id = state.organizer().collections.all()[0].id;
+    assert!(state.collect_message(id, &conv, uid, Timestamp(1)));
+    drop(core);
+    model
+}
+
+/// An older version rewrites `index` without what it does not know, and leaves other files
+/// alone: the collections and notes must be in one of those.
+#[test]
+fn the_organizer_has_a_file_of_its_own() {
+    let d = dir("organizer");
+    let model = organized();
+    let mut writer = save_model(&model, d.path());
+    let file = folder(d.path()).join("organizer");
+    let own = fs::read_to_string(&file).unwrap();
+    assert!(own.contains("Trip") && own.contains("likes tea"), "{own}");
+    let index = fs::read_to_string(folder(d.path()).join("index")).unwrap();
+    assert!(
+        !index.contains("organizer") && !index.contains("likes tea"),
+        "{index}"
+    );
+    let kept = loaded(d.path()).organizer;
+    assert_eq!(kept, model.lock().state().organizer().clone());
+    // Emptied, the file goes.
+    model
+        .lock()
+        .state_mut()
+        .organize(|o| o.collections.delete(1) && o.set_note(&UserId::new("an"), ""));
+    writer.tick(&model, d.path());
+    assert!(!file.exists());
+    assert!(loaded(d.path()).organizer.is_empty());
+}
+
+#[test]
+fn a_message_recalled_under_an_older_version_leaves_its_collection() {
+    let d = dir("organizer-recall");
+    let model = organized();
+    let mut snapshot = snapshot_of(&model);
+    let chat = snapshot
+        .messages
+        .iter_mut()
+        .find(|c| c.conv == ConvId::new("g:2"))
+        .unwrap();
+    for m in &mut chat.messages {
+        m.body = MessageBody::Recalled;
+    }
+    save(&folder(d.path()), &snapshot).unwrap();
+    let kept = loaded(d.path()).organizer;
+    assert!(kept.collections.all()[0].items.is_empty());
+    assert_eq!(kept.note(&UserId::new("an")), Some("likes tea"));
+}
+
+/// An account with `chats` conversations of one message each: several batches of files.
+fn many(chats: usize) -> SharedModel {
+    let model = populated();
+    for n in 0..chats {
+        receive(&model, &format!("u:{n}"), &format!("m{n}"));
+    }
+    model
+}
+
+fn chat_files_in(data: &Path) -> usize {
+    store::chat_files(&folder(data)).map_or(0, |names| names.len())
+}
+
+/// Runs `other` on a thread of its own once a batch of chat files is on the disk and the next
+/// is being synced, and holds the write there until `other` waits for the files.
+fn in_the_middle_of_a_write(
+    data: &Path,
+    other: impl FnOnce(&Path) + Send + 'static,
+) -> Arc<Mutex<Option<thread::JoinHandle<()>>>> {
+    let started = Arc::new(Mutex::new(None));
+    let other = Mutex::new(Some(other));
+    let (handle, data_dir) = (Arc::clone(&started), data.to_owned());
+    store::on_sync(
+        data,
+        Arc::new(move || {
+            if chat_files_in(&data_dir) < store::BATCH {
+                return;
+            }
+            let Some(other) = other.lock().unwrap().take() else {
+                return;
+            };
+            let dir = data_dir.clone();
+            *handle.lock().unwrap() = Some(thread::spawn(move || other(&dir)));
+            while lock_of(&data_dir).waiting.load(Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+        }),
+    );
+    started
+}
+
+fn join(started: &Mutex<Option<thread::JoinHandle<()>>>) {
+    let handle = started.lock().unwrap().take();
+    handle.expect("the write got that far").join().unwrap();
+}
+
+#[test]
+fn a_sign_in_does_not_wait_for_the_whole_of_a_slow_write() {
+    let d = dir("fair");
+    let model = many(4 * store::BATCH);
+    let seen = Arc::new(AtomicUsize::new(0));
+    let at_sign_in = Arc::clone(&seen);
+    let started = in_the_middle_of_a_write(d.path(), move |data| {
+        signed_in(data, "someone");
+        at_sign_in.store(chat_files_in(data), Ordering::SeqCst);
+    });
+    save_model(&model, d.path());
+    join(&started);
+    let total = chat_files_in(d.path());
+    assert!(total > 3 * store::BATCH, "{total}");
+    let seen = seen.load(Ordering::SeqCst);
+    assert!(seen < total, "let in at {seen} of {total}");
+}
+
+#[test]
+fn a_removal_in_the_middle_of_a_write_leaves_nothing_of_it() {
+    let d = dir("removed");
+    let model = many(4 * store::BATCH);
+    let started = in_the_middle_of_a_write(d.path(), |data| {
+        let files = signing_out(data, "me");
+        fs::remove_dir_all(folder(data)).unwrap();
+        // There again, empty: writes into it would succeed.
+        fs::create_dir(folder(data)).unwrap();
+        drop(files);
+        // Signed in again at once: the write must not go on into the empty folder.
+        signed_in(data, "me");
+    });
+    let mut writer = save_model(&model, d.path());
+    join(&started);
+    let left = fs::read_dir(folder(d.path())).unwrap().count();
+    assert_eq!(left, 0, "nothing was written after it");
+    writer.tick(&model, d.path());
+    // Those, and the two chats of the sample account that have messages.
+    assert_eq!(chat_files_in(d.path()), 4 * store::BATCH + 2);
+}
+
+/// With every file sync 60 ms slow, signing in while the history is first written waits for one
+/// step of it, not for all of it.
+#[test]
+fn a_sign_in_does_not_wait_for_the_first_history_write() {
+    const CHATS: usize = 60;
+    let d = dir("fair-history");
+    let data = d.path().to_owned();
+    let model = many(CHATS);
+    let messages = data.join(history::DIR_NAME);
+    let asked = Arc::new(Mutex::new(None));
+    let waited = Arc::new(Mutex::new(None));
+    let (handle, result, at, hook_data) = (
+        Arc::clone(&asked),
+        Arc::clone(&waited),
+        messages.clone(),
+        data.clone(),
+    );
+    let syncs = AtomicUsize::new(0);
+    store::on_sync(
+        &data,
+        Arc::new(move || {
+            thread::sleep(Duration::from_millis(60));
+            let chats = |dir: &Path| {
+                fs::read_dir(dir.join("me"))
+                    .map_or(0, |e| e.flatten().filter(|e| e.path().is_dir()).count())
+            };
+            // A few conversations into the history.
+            if chats(&at) < 3 || syncs.fetch_add(1, Ordering::SeqCst) != 0 {
+                return;
+            }
+            let (result, at, data) = (Arc::clone(&result), at.clone(), hook_data.clone());
+            *handle.lock().unwrap() = Some(thread::spawn(move || {
+                let start = std::time::Instant::now();
+                signed_in(&data, "someone");
+                *result.lock().unwrap() = Some((start.elapsed(), chats(&at)));
+            }));
+        }),
+    );
+    save_model(&model, &data);
+    join(&asked);
+    let (waited, written) = waited.lock().unwrap().expect("asked");
+    let total = fs::read_dir(messages.join("me"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .count();
+    assert!(total >= CHATS, "{total}");
+    assert!(written < total, "let in only after {written} of {total}");
+    assert!(waited < Duration::from_secs(1), "{waited:?}");
 }

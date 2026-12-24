@@ -137,7 +137,9 @@ async fn save_synced<T: Transport + 'static>(
     blocking(move || {
         let done = fence
             .write(|| {
-                let _files = crate::cache::files();
+                let _synced = crate::real::scrub::SYNCED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 store.save(&result, now)
             })
             .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())));

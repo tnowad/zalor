@@ -27,10 +27,11 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
 ) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
     let (root, uid) = (live.sync_root.clone()?, live.uid.clone());
+    let at = root.clone();
     let (done, damaged) = tokio::task::spawn_blocking(move || {
         crate::real::scrub::at_start(&root, &uid);
         // A read can repair a damaged file.
-        let _files = crate::cache::files();
+        let _files = crate::cache::files(&at);
         (f(&history), history.take_damaged())
     })
     .await
@@ -128,13 +129,13 @@ fn write(
     ops: &[HistoryOp],
     synced_at: u64,
 ) -> std::io::Result<()> {
-    let files = crate::cache::files();
+    let files = crate::cache::files(root);
     let folder: Option<PathBuf> = crate::cache::path_for(root, uid);
     let Some(history) = History::open(root, uid) else {
         return Ok(());
     };
     // Signed out meanwhile.
-    if folder.is_none_or(|folder| files.contains(&folder)) {
+    if folder.is_none_or(|folder| files.signed_out(&folder)) {
         return Ok(());
     }
     history.apply(ops)?;
@@ -268,12 +269,13 @@ pub(in crate::real) fn matching(
     history: &History,
     now: i64,
     limit: usize,
+    pause: crate::cache::Pause,
     mut matches: impl FnMut(&IncomingMessage) -> bool,
 ) -> std::io::Result<Matches> {
     let mut found: Vec<(ConvId, IncomingMessage)> = Vec::new();
     let mut unencrypted = Vec::new();
     let mut floor = i64::MIN;
-    history.scan(now, |conv, m, plain| {
+    history.scan_pausing(now, pause, |conv, m, plain| {
         if m.ts.millis() < floor || !matches(m) {
             return;
         }

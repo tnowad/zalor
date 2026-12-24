@@ -173,6 +173,45 @@ fn videos_download_to_a_temp_file_for_the_player() {
     assert!(reason.contains("no longer on Zalo"), "{reason}");
 }
 
+/// Saving a file of an encrypted chat leaves the file in the user's folder and nothing of the
+/// work beside it, whether it is decrypted now or copied from a decrypted copy.
+#[test]
+fn saving_a_decrypted_file_leaves_no_working_copy() {
+    let (mut h, _conn) = restored();
+    let bare = "https://video.test/e2ee/doc";
+    let (sealed, key) = zalo_e2ee::media::encrypt(&mut rand_core::OsRng, b"%PDF private");
+    let url = zalo_e2ee::media::url_with_key(bare, &key);
+    h.http.serve_bytes(bare, 200, sealed.clone());
+    // Opened first, into zalor's folder: the save then copies that decrypted copy. The other
+    // key of the same bytes is downloaded and decrypted by the save itself.
+    let fresh = zalo_e2ee::media::url_with_key("https://video.test/e2ee/other", &key);
+    h.http
+        .serve_bytes("https://video.test/e2ee/other", 200, sealed);
+    let open = h.state.open_file(&url, "a.pdf").expect("an open command");
+    h.send(open);
+    h.run_until("opened", |s, _| !s.is_downloading(&url));
+    for (url, name) in [(&url, "a.pdf"), (&fresh, "b.pdf")] {
+        let command = h.state.save_file(url, name).expect("a save command");
+        h.send(command);
+        h.run_until("saved", |s, _| !s.is_downloading(url));
+    }
+    let downloads = h.dir.path().join("Downloads");
+    let mut names: Vec<String> = std::fs::read_dir(&downloads)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a.pdf", "b.pdf"]);
+    for name in names {
+        assert_eq!(
+            std::fs::read(downloads.join(name)).unwrap(),
+            b"%PDF private"
+        );
+    }
+    let notes = h.dir.path().join("partial-downloads");
+    assert_eq!(std::fs::read_dir(notes).unwrap().count(), 0);
+}
+
 #[test]
 fn e2ee_videos_are_fetched_without_their_key_and_decrypted() {
     let (mut h, _conn) = restored();
