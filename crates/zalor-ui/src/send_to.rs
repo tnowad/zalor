@@ -8,6 +8,7 @@ use zalor_model::{ConvId, State};
 
 use crate::forward_dialog::candidates;
 use crate::i18n::{t, tf};
+use crate::platform::Share;
 use crate::{modal, picker, theme};
 
 /// The most files one launch may carry; more are ignored (a file manager selection of thousands
@@ -17,6 +18,8 @@ pub const MAX_FILES: usize = 50;
 /// The dialog's state while it is open.
 pub struct SendToDialog {
     files: Vec<PathBuf>,
+    /// Text another app shared, sent after the files.
+    text: Option<String>,
     search: String,
     picked: Vec<String>,
 }
@@ -41,9 +44,34 @@ impl SendToDialog {
             .collect();
         (!files.is_empty()).then(|| Self {
             files,
+            text: None,
             search: String::new(),
             picked: Vec::new(),
         })
+    }
+
+    /// For another app's share: files, text or both. `None` when nothing is left to send.
+    pub fn shared(share: Share) -> Option<Self> {
+        let mut dialog = Self {
+            files: Vec::new(),
+            text: None,
+            search: String::new(),
+            picked: Vec::new(),
+        };
+        dialog.add_share(share);
+        (!dialog.files.is_empty() || dialog.text.is_some()).then_some(dialog)
+    }
+
+    /// Adds another share to the open dialog; its text takes the place of an earlier one.
+    pub fn add_share(&mut self, share: Share) {
+        self.add_files(share.files);
+        if let Some(text) = share.text {
+            self.text = Some(text);
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
     }
 
     pub fn files(&self) -> &[PathBuf] {
@@ -75,6 +103,14 @@ impl SendToDialog {
 
     fn summary(&self) -> String {
         match self.files.as_slice() {
+            [] => {
+                let text = self.text.as_deref().unwrap_or_default();
+                let mut preview: String = text.chars().take(120).collect();
+                if preview.len() < text.len() {
+                    preview.push('…');
+                }
+                preview
+            }
             [one] => one
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
@@ -152,5 +188,23 @@ mod tests {
         assert_eq!(d.files().len(), 2);
         assert_eq!(d.summary(), "2 files");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_share_of_text_or_files_opens_the_dialog() {
+        assert!(SendToDialog::shared(Share::default()).is_none());
+        let mut d = SendToDialog::shared(Share {
+            files: Vec::new(),
+            text: Some("hello".to_owned()),
+        })
+        .unwrap();
+        assert_eq!(d.text(), Some("hello"));
+        assert_eq!(d.summary(), "hello");
+        d.add_share(Share {
+            files: vec![std::env::current_exe().unwrap()],
+            text: None,
+        });
+        assert_eq!(d.files().len(), 1);
+        assert_eq!(d.text(), Some("hello"), "kept");
     }
 }

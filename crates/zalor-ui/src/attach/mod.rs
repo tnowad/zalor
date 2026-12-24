@@ -168,6 +168,12 @@ impl AttachUi {
     }
 
     fn open_dialog(&mut self, conv: &ConvId, kind: PickKind) {
+        // A phone's media picker offers videos next to the photos.
+        let kind = if kind == PickKind::Photos && crate::platform::get().is_some() {
+            PickKind::Media
+        } else {
+            kind
+        };
         if self.dialogs.is_empty() {
             self.dialogs
                 .push((conv.clone(), kind, pick::spawn_dialog(kind)));
@@ -363,7 +369,7 @@ impl AttachUi {
             };
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
-                PickKind::Photos | PickKind::Folder => {
+                PickKind::Photos | PickKind::Media | PickKind::Folder => {
                     Self::send_paths(core, &conv, paths, self.prefs.hd_photos);
                 }
                 PickKind::Files => {

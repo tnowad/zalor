@@ -103,6 +103,7 @@ mod perf_tests;
 mod picker;
 mod pin_banner;
 mod pin_limit;
+pub mod platform;
 mod presence;
 mod privacy_ui;
 #[cfg(test)]

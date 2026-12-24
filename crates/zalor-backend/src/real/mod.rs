@@ -128,6 +128,8 @@ use zalor_ui::EventSink;
 
 use crate::backend::Backend;
 
+#[cfg(target_os = "android")]
+pub use platform::set_file_opener;
 pub use platform::{Platform, SystemPlatform};
 
 /// Most messages `getrecentv2` is asked for (the web uses 50).

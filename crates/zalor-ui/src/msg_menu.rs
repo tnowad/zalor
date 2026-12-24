@@ -93,6 +93,8 @@ pub(crate) fn items(
     }
     #[cfg(not(target_arch = "wasm32"))]
     group_avatar_item(ui, state, conv, m, actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    platform_items(ui, m, actions);
     let Some(text) = text_of(m) else {
         return;
     };
@@ -109,6 +111,50 @@ pub(crate) fn items(
     {
         actions.push(LogAction::Remind(m.uid));
         ui.close();
+    }
+}
+
+/// "Share" and "Save to gallery" on an attachment, where there is a platform (a phone).
+#[cfg(not(target_arch = "wasm32"))]
+fn platform_items(ui: &mut egui::Ui, m: &Message, actions: &mut Vec<LogAction>) {
+    use crate::files::FileAction;
+    use zalor_model::AttachmentKind;
+    let MessageBody::Attachment(a) = &m.body else {
+        return;
+    };
+    let Some(url) = a.viewer_url() else {
+        return;
+    };
+    if crate::platform::get().is_none() {
+        return;
+    }
+    // A photo's `name` is its caption: the file is named as in the link.
+    let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
+        url.split(['?', '#'])
+            .next()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|n| n.contains('.'))
+            .unwrap_or("download")
+            .to_owned()
+    } else {
+        a.name.clone()
+    };
+    let mut items = vec![(FileAction::Share, "platform.share")];
+    if matches!(
+        a.kind,
+        AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } | AttachmentKind::Video { .. }
+    ) {
+        items.push((FileAction::SaveToGallery, "platform.save_gallery"));
+    }
+    for (action, key) in items {
+        if ui.button(t(key)).clicked() {
+            actions.push(LogAction::FileAction {
+                url: url.to_owned(),
+                name: name.clone(),
+                action,
+            });
+            ui.close();
+        }
     }
 }
 

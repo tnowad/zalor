@@ -61,6 +61,10 @@ pub fn launch_android(
             );
             cc.egui_ctx
                 .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
+            if let Some(platform) = crate::platform::get() {
+                cc.egui_ctx
+                    .add_plugin(crate::platform::RouteOutput(platform));
+            }
             android_ime::set_context(cc.egui_ctx.clone());
             Ok(Box::new(AndroidShell {
                 inner,
@@ -174,6 +178,7 @@ impl eframe::App for AndroidShell {
             self.ime.receive(message);
         }
         self.ime.before_frame(&mut events);
+        events.extend(crate::platform::take_paste_events());
         raw_input.events = events;
     }
 

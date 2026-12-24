@@ -997,17 +997,33 @@ impl UiApp {
                 },
             }
         }
+        for share in crate::platform::take_shares() {
+            match &mut self.send_to {
+                Some(dialog) => dialog.add_share(share),
+                None => self.send_to = SendToDialog::shared(share),
+            }
+        }
         let Some(dialog) = &mut self.send_to else {
             return;
         };
         match dialog.show(ctx, core.state()) {
             SendToOutcome::Open => {}
-            SendToOutcome::Cancelled => self.send_to = None,
+            SendToOutcome::Cancelled => {
+                if let Some(platform) = crate::platform::get() {
+                    platform.discard(dialog.files());
+                }
+                self.send_to = None;
+            }
             SendToOutcome::Send(targets) => {
                 let files = dialog.files().to_vec();
+                let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
                 for conv in &targets {
                     AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
+                    if let Some(text) = &text {
+                        let command = core.state_mut().send_text(conv, text, time_fmt::now());
+                        core.dispatch_all(command);
+                    }
                 }
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
@@ -1263,6 +1279,14 @@ impl UiApp {
         use image_viewer::ViewerAction;
         match action {
             ViewerAction::Save { url, name } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let command = if crate::platform::get().is_some() {
+                    let to = crate::files::FileAction::SaveToGallery;
+                    self.file_jobs.request(core.state_mut(), &url, &name, to)
+                } else {
+                    core.state_mut().save_file(&url, &name)
+                };
+                #[cfg(target_arch = "wasm32")]
                 let command = core.state_mut().save_file(&url, &name);
                 core.dispatch_all(command);
             }
@@ -2110,7 +2134,13 @@ impl UiApp {
                                 .request(core.state_mut(), &url, &name, action)
                         }
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
-                            core.state_mut().save_file(&url, &name)
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let command =
+                                self.file_jobs
+                                    .download_to_folder(core.state_mut(), &url, &name);
+                            #[cfg(target_arch = "wasm32")]
+                            let command = core.state_mut().save_file(&url, &name);
+                            command
                         }
                         ConversationAction::Log(LogAction::CancelDownload { url }) => {
                             core.state_mut().cancel_download(&url)
@@ -2194,7 +2224,13 @@ impl UiApp {
                 }
                 DocsAction::Download(files) => {
                     for (url, name) in files {
-                        if let Some(command) = core.state_mut().save_file(&url, &name) {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let command =
+                            self.file_jobs
+                                .download_to_folder(core.state_mut(), &url, &name);
+                        #[cfg(target_arch = "wasm32")]
+                        let command = core.state_mut().save_file(&url, &name);
+                        if let Some(command) = command {
                             core.dispatch(command);
                         }
                     }
