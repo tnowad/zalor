@@ -2,6 +2,12 @@
 //! stickers"): browse the packs by name, open one to try or add it, and reorder or remove the
 //! account's own.
 
+use crate::components::button::Button;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::{loading, tabs};
+use crate::input_mode;
+use crate::tokens::{size, space};
 use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerPack};
@@ -56,7 +62,8 @@ fn matching<'a>(packs: &'a [StickerPack], filter: &str) -> Vec<&'a StickerPack> 
         .collect()
 }
 
-const ROW: f32 = 44.0;
+/// Below this width the own packs' buttons go under the name.
+const NARROW: f32 = 420.0;
 
 impl StickerStoreDialog {
     pub fn show(&mut self, ctx: &Context, state: &State) -> Output {
@@ -73,15 +80,19 @@ impl StickerStoreDialog {
         out
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_own_packs(&mut self) {
+        self.page = Page::Mine;
+    }
+
     fn body(&mut self, ui: &mut Ui, state: &State, out: &mut Output) {
-        let p = theme::palette(ui);
         out.requests.push(Request::StickerPacks);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.selectable_value(&mut self.page, Page::Store, t("sticker.store_all"));
-            ui.selectable_value(&mut self.page, Page::Mine, t("sticker.store_mine"));
-        });
+        ui.add_space(space::M);
+        let pages = [
+            (Page::Store, t("sticker.store_all")),
+            (Page::Mine, t("sticker.store_mine")),
+        ];
+        tabs::show(ui, "sticker-store", &pages, &mut self.page);
         let composer = state.composer();
         let mine = composer.sticker_packs();
         let packs = match self.page {
@@ -92,20 +103,10 @@ impl StickerStoreDialog {
             Page::Mine => mine,
         };
         if self.page == Page::Store {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.filter)
-                        .hint_text(t("sticker.store_search"))
-                        .desired_width(380.0),
-                );
-                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
-            });
+            crate::picker::search_field(ui, &mut self.filter, t("sticker.store_search"));
         }
         let Some(packs) = packs else {
-            ui.add_space(24.0);
-            ui.vertical_centered(Ui::spinner);
-            ui.add_space(24.0);
+            loading::show(ui, None);
             return;
         };
         let shown = match self.page {
@@ -113,27 +114,31 @@ impl StickerStoreDialog {
             Page::Mine => packs.iter().collect(),
         };
         if shown.is_empty() {
-            ui.add_space(24.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(t("composer.stickers_none")).color(p.text_secondary));
-            });
-            ui.add_space(24.0);
+            EmptyState::new(t("composer.stickers_none")).show(ui);
             return;
         }
+        // The account's own packs have three buttons: on a phone they get a line of their own.
+        let target = input_mode::target(ui.ctx(), size::BUTTON);
+        let stacked = self.page == Page::Mine && ui.available_width() < NARROW;
+        let height = if stacked {
+            size::TOUCH_TARGET + target
+        } else {
+            size::TOUCH_TARGET
+        };
         let scrolled = ScrollArea::vertical()
             .id_salt(("zalor-sticker-store-list", self.page == Page::Mine))
             .max_height(380.0)
             .auto_shrink([false, true])
-            .show_rows(ui, ROW, shown.len(), |ui, range| {
+            .show_rows(ui, height, shown.len(), |ui, range| {
                 for i in range {
                     let pack = shown[i];
                     let owned = mine.is_some_and(|m| m.iter().any(|p| p.id == pack.id));
                     ui.allocate_ui_with_layout(
-                        vec2(ui.available_width(), ROW),
-                        egui::Layout::left_to_right(egui::Align::Center),
+                        vec2(ui.available_width(), height),
+                        egui::Layout::top_down(egui::Align::Min),
                         |ui| {
-                            ui.set_min_height(ROW);
-                            self.row(ui, state, pack, (i, shown.len()), owned, out);
+                            ui.set_min_height(height);
+                            self.row(ui, state, pack, (i, shown.len()), owned, stacked, out);
                         },
                     );
                 }
@@ -142,73 +147,114 @@ impl StickerStoreDialog {
         ui.add_space(8.0);
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one row of the list")]
     fn row(
         &self,
         ui: &mut Ui,
         state: &State,
+        pack: &StickerPack,
+        place: (usize, usize),
+        owned: bool,
+        stacked: bool,
+        out: &mut Output,
+    ) {
+        let line = vec2(ui.available_width(), size::TOUCH_TARGET);
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        if stacked {
+            ui.allocate_ui_with_layout(
+                line,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| name(ui, state, pack, out),
+            );
+            ui.allocate_ui_with_layout(line, right, |ui| {
+                ui.add_space(space::XL);
+                self.actions(ui, pack, place, owned, out);
+            });
+        } else {
+            ui.allocate_ui_with_layout(line, right, |ui| {
+                ui.add_space(space::XL);
+                self.actions(ui, pack, place, owned, out);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    name(ui, state, pack, out);
+                });
+            });
+        }
+    }
+
+    /// The row's buttons, right to left.
+    fn actions(
+        &self,
+        ui: &mut Ui,
         pack: &StickerPack,
         (at, len): (usize, usize),
         owned: bool,
         out: &mut Output,
     ) {
         let p = theme::palette(ui);
-        ui.add_space(16.0);
-        let (icon, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        if let Some(texture) = pack
-            .icon_url
-            .as_deref()
-            .filter(|_| ui.is_rect_visible(icon))
-            .and_then(|u| crate::media::texture(ui, state, u))
-        {
-            egui::Image::new(&texture).paint_at(&*ui, icon);
-        }
-        let name = tf(
-            "sticker.store_row",
-            &[("name", &pack.name), ("n", &pack.total.to_string())],
-        );
-        if ui
-            .add(egui::Label::new(name).truncate().sense(Sense::click()))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            out.open_pack = Some(pack.id);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(16.0);
-            match self.page {
-                Page::Store if owned => {
-                    ui.label(RichText::new(t("sticker.pack_added")).color(p.primary));
-                }
-                Page::Store => {
-                    if ui.button(t("sticker.add")).clicked() {
-                        out.requests
-                            .push(Request::EditPacks(PackEdit::Add(pack.id)));
-                    }
-                }
-                Page::Mine => {
-                    let id = pack.id;
-                    if ui.button(t("sticker.remove")).clicked() {
-                        out.requests.push(Request::EditPacks(PackEdit::Remove(id)));
-                    }
-                    if ui
-                        .add_enabled(at + 1 < len, egui::Button::new(crate::icons::CARET_DOWN))
-                        .on_hover_text(t("sticker.move_down"))
-                        .clicked()
-                    {
-                        out.requests
-                            .push(Request::EditPacks(PackEdit::Move { id, by: 1 }));
-                    }
-                    if ui
-                        .add_enabled(at > 0, egui::Button::new(crate::icons::CARET_UP))
-                        .on_hover_text(t("sticker.move_up"))
-                        .clicked()
-                    {
-                        out.requests
-                            .push(Request::EditPacks(PackEdit::Move { id, by: -1 }));
-                    }
+        let id = pack.id;
+        match self.page {
+            Page::Store if owned => {
+                ui.label(RichText::new(t("sticker.pack_added")).color(p.primary));
+            }
+            Page::Store => {
+                if Button::secondary(t("sticker.add")).show(ui).clicked() {
+                    out.requests.push(Request::EditPacks(PackEdit::Add(id)));
                 }
             }
-        });
+            Page::Mine => {
+                if Button::secondary(t("sticker.remove")).show(ui).clicked() {
+                    out.requests.push(Request::EditPacks(PackEdit::Remove(id)));
+                }
+                if IconButton::new(crate::icons::CARET_DOWN, t("sticker.move_down"))
+                    .enabled(at + 1 < len)
+                    .show(ui)
+                    .clicked()
+                {
+                    out.requests
+                        .push(Request::EditPacks(PackEdit::Move { id, by: 1 }));
+                }
+                if IconButton::new(crate::icons::CARET_UP, t("sticker.move_up"))
+                    .enabled(at > 0)
+                    .show(ui)
+                    .clicked()
+                {
+                    out.requests
+                        .push(Request::EditPacks(PackEdit::Move { id, by: -1 }));
+                }
+            }
+        }
+    }
+}
+
+/// The pack's picture and name; clicking the name opens it.
+fn name(ui: &mut Ui, state: &State, pack: &StickerPack, out: &mut Output) {
+    ui.add_space(space::XL);
+    let (icon, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+    if let Some(texture) = pack
+        .icon_url
+        .as_deref()
+        .filter(|_| ui.is_rect_visible(icon))
+        .and_then(|u| crate::media::texture(ui, state, u))
+    {
+        egui::Image::new(&texture).paint_at(&*ui, icon);
+    }
+    let name = tf(
+        "sticker.store_row",
+        &[("name", &pack.name), ("n", &pack.total.to_string())],
+    );
+    let label = egui::Label::new(name).truncate().sense(Sense::click());
+    // As tall as a finger and as wide as the room, with the words at the left.
+    let room = vec2(ui.available_width() - space::M, size::TOUCH_TARGET);
+    let layout = egui::Layout::left_to_right(egui::Align::Center)
+        .with_main_justify(true)
+        .with_main_align(egui::Align::Min);
+    if ui
+        .allocate_ui_with_layout(room, layout, |ui| ui.add(label))
+        .inner
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        out.open_pack = Some(pack.id);
     }
 }
 

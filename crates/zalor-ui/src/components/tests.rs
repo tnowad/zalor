@@ -115,7 +115,6 @@ fn sizes(bench: &mut Bench) -> Vec<Vec2> {
             ui.add(IconButton::new(crate::icons::X, "close"))
                 .rect
                 .size(),
-            Switch::new(Id::NULL.with("s"), true).show(ui).rect.size(),
             tab_strip(ui),
             ListRow::new(Id::NULL.with("r"), "Row").show(ui).rect.size(),
             TextField::search("q", &mut value).show(ui).rect.size(),
@@ -137,8 +136,7 @@ fn targets_are_compact_with_a_mouse_and_44_under_a_finger() {
     let mouse = sizes(&mut bench);
     assert!((mouse[0].y - 30.0).abs() < 0.5, "button {:?}", mouse[0]);
     assert_eq!(mouse[1], vec2(32.0, 32.0));
-    assert_eq!(mouse[2], vec2(34.0, 20.0));
-    assert!((mouse[3].y - 34.0).abs() < 0.5, "tabs {:?}", mouse[3]);
+    assert!((mouse[2].y - 34.0).abs() < 0.5, "tabs {:?}", mouse[2]);
 
     input_mode::set(&bench.ctx, InputMode::Touch);
     for size in sizes(&mut bench) {

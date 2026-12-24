@@ -98,6 +98,8 @@ pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
 #[cfg(test)]
 mod hidden_filter_tests;
+#[cfg(test)]
+mod leftover_size_tests;
 pub mod mobile_notify;
 mod multi_actions;
 pub mod mute;
@@ -166,6 +168,8 @@ mod tools_menu;
 mod transfer_tests;
 mod transfer_ui;
 mod translate_ui;
+#[cfg(test)]
+mod ui_guard_tests;
 mod undo_delete;
 mod urgency_ui;
 mod vanish_ui;

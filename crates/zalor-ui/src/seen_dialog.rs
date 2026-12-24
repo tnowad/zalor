@@ -1,6 +1,8 @@
 //! The "Seen by" dialog of a group message: tabs All, Seen and Received with the members.
 
-use egui::{Context, Pos2, RichText, ScrollArea, Sense, Ui, vec2};
+use crate::components::tabs;
+use crate::tokens::space;
+use egui::{Context, Pos2, ScrollArea, Sense, Ui, vec2};
 use zalor_model::group_admin::Action;
 use zalor_model::{ConvId, ReceiptRoster, State, UserId};
 
@@ -79,26 +81,14 @@ impl SeenDialog {
         };
         let roster = state.receipt_roster(&self.conv, message);
         let p = theme::palette(ui);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            for tab in Tab::ALL {
-                let count = tab_users(&roster, tab).len();
-                let label = tf(
-                    "chat.tab_count",
-                    &[("name", tab.name()), ("count", &count.to_string())],
-                );
-                let on = self.tab == tab;
-                let text = if on {
-                    RichText::new(label).color(p.primary).strong()
-                } else {
-                    RichText::new(label).color(p.text_secondary)
-                };
-                if ui.add(egui::Button::new(text).frame(false)).clicked() {
-                    self.tab = tab;
-                }
-            }
+        ui.add_space(space::M);
+        let labels = Tab::ALL.map(|tab| {
+            let count = tab_users(&roster, tab).len();
+            let args = [("name", tab.name()), ("count", &count.to_string())];
+            (tab, tf("chat.tab_count", &args))
         });
+        let choices = labels.each_ref().map(|(tab, label)| (*tab, label.as_str()));
+        tabs::show_wrapped(ui, "seen-tabs", &choices, &mut self.tab);
         ui.separator();
         // With the member list hidden, who saw the message is hidden too.
         if !state.may(&self.conv, Action::ViewMembers) {

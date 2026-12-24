@@ -1,6 +1,7 @@
 //! Picking a time for reminders and poll deadlines, the way PC's chips work: "In 15 minutes",
 //! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
 
+use crate::components::tabs;
 use crate::i18n::{t, tf};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use egui::{RichText, Ui};
@@ -114,13 +115,8 @@ impl TimeInput {
             Quick::TomorrowNine,
             Quick::Other,
         ];
-        ui.horizontal_wrapped(|ui| {
-            for q in chips {
-                if ui.selectable_label(self.quick == q, q.label()).clicked() {
-                    self.quick = q;
-                }
-            }
-        });
+        let chips = chips.map(|q| (q, q.label()));
+        tabs::show_wrapped(ui, &format!("{id}-quick"), &chips, &mut self.quick);
         if self.quick == Quick::Other {
             ui.horizontal_wrapped(|ui| {
                 let height = input_mode::target(ui.ctx(), size::CONTROL);

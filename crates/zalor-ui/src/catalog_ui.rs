@@ -1,6 +1,8 @@
 //! The account's own product catalogs, to look at: a tab per catalog, the products under it.
 //! Creating and editing them stays on the phone.
 
+use crate::components::empty_state::EmptyState;
+use crate::components::{loading, tabs};
 use egui::{Context, Id, ScrollArea, Ui};
 use zalor_model::{Fetched, Product, State};
 
@@ -82,29 +84,28 @@ impl CatalogUi {
             egui::Frame::new()
                 .inner_margin(16)
                 .show(ui, |ui| match state.catalogs().list() {
-                    None | Some(Fetched::Loading) => {
-                        ui.spinner();
-                    }
-                    Some(Fetched::Failed) => {
-                        ui.label(t("catalog.failed"));
-                    }
+                    None | Some(Fetched::Loading) => loading::show(ui, None),
+                    Some(Fetched::Failed) => EmptyState::new(t("catalog.failed")).show(ui),
                     Some(Fetched::Ready(list)) if list.is_empty() => {
-                        ui.label(t("catalog.empty"));
+                        EmptyState::new(t("catalog.empty")).show(ui);
                     }
                     Some(Fetched::Ready(list)) => {
-                        ui.horizontal_wrapped(|ui| {
-                            for c in list {
-                                let name = if c.name.is_empty() {
+                        let tabs: Vec<(usize, &str)> = list
+                            .iter()
+                            .map(|c| {
+                                if c.name.is_empty() {
                                     t("catalog.default")
                                 } else {
                                     &c.name
-                                };
-                                let on = selected.as_ref() == Some(&c.id);
-                                if ui.selectable_label(on, name).clicked() {
-                                    *selected = Some(c.id.clone());
                                 }
-                            }
-                        });
+                            })
+                            .enumerate()
+                            .collect();
+                        let at = |id: &str| list.iter().position(|c| c.id == id);
+                        let mut on = selected.as_deref().and_then(at).unwrap_or(usize::MAX);
+                        if tabs::show_wrapped(ui, "catalog-tabs", &tabs, &mut on) {
+                            *selected = list.get(on).map(|c| c.id.clone());
+                        }
                         ui.separator();
                         let items = selected
                             .as_deref()
@@ -113,14 +114,12 @@ impl CatalogUi {
                             ScrollArea::vertical()
                                 .max_height(360.0)
                                 .show(ui, |ui| match items {
-                                    None | Some(Fetched::Loading) => {
-                                        ui.spinner();
-                                    }
+                                    None | Some(Fetched::Loading) => loading::show(ui, None),
                                     Some(Fetched::Failed) => {
-                                        ui.label(t("catalog.failed"));
+                                        EmptyState::new(t("catalog.failed")).show(ui);
                                     }
                                     Some(Fetched::Ready(items)) if items.is_empty() => {
-                                        ui.label(t("catalog.no_products"));
+                                        EmptyState::new(t("catalog.no_products")).show(ui);
                                     }
                                     Some(Fetched::Ready(items)) => {
                                         for item in items {
@@ -164,5 +163,29 @@ mod tests {
             None,
         )));
         assert_eq!(state.catalogs().list(), Some(&Fetched::Failed));
+    }
+
+    #[test]
+    fn the_catalogs_fit_a_finger() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut core = model.lock();
+        let catalog = |id: &str, name: &str| zalor_model::Catalog {
+            id: id.into(),
+            name: name.into(),
+        };
+        core.state_mut()
+            .apply(ClientEvent::Catalog(zalor_model::CatalogEvent::Listed(
+                Some(vec![
+                    catalog("1", ""),
+                    catalog("2", "Winter clothes and accessories"),
+                ]),
+            )));
+        let mut ui_state = CatalogUi {
+            open: true,
+            selected: None,
+        };
+        crate::responsive_tests::fits_a_finger("catalogs", |ui| {
+            ui_state.show(ui.ctx(), &mut core);
+        });
     }
 }

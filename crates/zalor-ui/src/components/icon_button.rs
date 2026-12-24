@@ -20,7 +20,6 @@ pub struct IconButton<'a> {
     color: Option<Color32>,
     round: bool,
     overlay: bool,
-    fixed: bool,
     paint: Option<IconPaint<'a>>,
     thin: Option<f32>,
 }
@@ -37,7 +36,6 @@ impl<'a> IconButton<'a> {
             color: None,
             round: false,
             overlay: false,
-            fixed: false,
             paint: None,
             thin: None,
         }
@@ -93,13 +91,6 @@ impl<'a> IconButton<'a> {
         self
     }
 
-    /// Stays at its size under a finger too: for a strip that has no room for 44 pt targets
-    /// yet. Not for new screens.
-    pub fn fixed_size(mut self) -> Self {
-        self.fixed = true;
-        self
-    }
-
     pub fn show(self, ui: &mut Ui) -> Response {
         ui.add(self)
     }
@@ -113,11 +104,7 @@ impl Widget for IconButton<'_> {
         } else {
             Sense::hover()
         };
-        let side = if self.fixed {
-            self.size
-        } else {
-            input_mode::target(ui.ctx(), self.size)
-        };
+        let side = input_mode::target(ui.ctx(), self.size);
         let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), sense);
         let response = if self.enabled {
             response

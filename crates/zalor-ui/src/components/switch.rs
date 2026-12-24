@@ -83,16 +83,6 @@ impl<'a> Switch<'a> {
         response
     }
 
-    /// Allocates its own space.
-    pub fn show(self, ui: &mut Ui) -> Response {
-        let size = vec2(
-            input_mode::target(ui.ctx(), TRACK.x),
-            input_mode::target(ui.ctx(), TRACK.y),
-        );
-        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        self.show_at(ui, Rect::from_center_size(rect.center(), TRACK))
-    }
-
     /// Draws the track in `rect`, which a painted layout has already set aside. In touch mode
     /// the target reaches past it.
     pub fn show_at(self, ui: &mut Ui, rect: Rect) -> Response {

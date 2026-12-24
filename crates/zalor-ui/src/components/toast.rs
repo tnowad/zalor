@@ -19,6 +19,7 @@ impl Toast {
         self.shown = Some((text.into(), now + SECONDS));
     }
 
+    #[cfg(test)]
     pub fn is_showing(&self) -> bool {
         self.shown.is_some()
     }

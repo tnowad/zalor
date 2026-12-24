@@ -1,8 +1,15 @@
 //! The attachment dialogs: contact picker, bank accounts and the screenshot region selection
 //! with drawing tools.
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::empty_state::EmptyState;
+use crate::components::list_row::ListRow;
+use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
+use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
+use crate::tokens::space;
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
 
@@ -43,16 +50,8 @@ impl ContactPicker {
             420.0,
             true,
             |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .hint_text(t("common.search_friends"))
-                            .desired_width(380.0),
-                    );
-                    crate::keyboard::set(&field, crate::keyboard::Kind::Search);
-                });
+                ui.add_space(space::M);
+                crate::picker::search_field(ui, &mut self.query, t("common.search_friends"));
                 let q = self.query.to_lowercase();
                 let scrolled = egui::ScrollArea::vertical()
                     .max_height(360.0)
@@ -62,31 +61,33 @@ impl ContactPicker {
                             .iter()
                             .filter(|p| q.is_empty() || p.display_name.to_lowercase().contains(&q))
                         {
-                            let mut on = self.selected.contains(&p.user_id);
+                            let on = self.selected.contains(&p.user_id);
                             let full = self.selected.len() >= MAX_PER_SEND && !on;
                             ui.horizontal(|ui| {
-                                ui.add_space(16.0);
-                                let r = ui.add_enabled(
-                                    !full,
-                                    egui::Checkbox::new(&mut on, &p.display_name),
-                                );
-                                if r.changed() {
+                                ui.add_space(space::XL);
+                                let id = egui::Id::unique(("share-contact", &p.user_id));
+                                let r = Checkbox::new(id, on, &p.display_name)
+                                    .enabled(!full)
+                                    .show(ui);
+                                if r.clicked() {
                                     if on {
-                                        self.selected.push(p.user_id.clone());
-                                    } else {
                                         self.selected.retain(|u| u != &p.user_id);
+                                    } else {
+                                        self.selected.push(p.user_id.clone());
                                     }
                                 }
                             });
                         }
                         if people.is_empty() {
-                            ui.label(t("attach.no_friends"));
+                            EmptyState::new(t("attach.no_friends")).show(ui);
                         }
                     });
                 finger_scroll(ui, &scrolled);
                 footer(ui, |ui| {
                     let label = tf("attach.send_n", &[("n", &self.selected.len().to_string())]);
-                    ui.add_enabled(!self.selected.is_empty(), egui::Button::new(label))
+                    Button::primary(&label)
+                        .enabled(!self.selected.is_empty())
+                        .show(ui)
                         .clicked()
                 })
             },
@@ -102,20 +103,21 @@ impl ContactPicker {
 }
 
 fn footer<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     // `with_layout` hands the child the whole remaining height, which stretched every dialog that
     // has a footer to the bottom of the window; a zero-height child is sized by its content.
     let out = ui
         .allocate_ui_with_layout(
             vec2(ui.available_width(), 0.0),
-            egui::Layout::right_to_left(egui::Align::Center),
+            // Wraps: three buttons do not fit beside each other on a phone.
+            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
             |ui| {
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 body(ui)
             },
         )
         .inner;
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     out
 }
 
@@ -190,19 +192,19 @@ impl BankDialog {
                         };
                         ui.label(egui::RichText::new(title).strong());
                         self.bank_picker(ui, state);
-                        ui.horizontal(|ui| {
-                            ui.label(t("attach.account_number"));
-                            let field = ui.text_edit_singleline(&mut self.form.account_number);
+                        ui.label(t("attach.account_number"));
+                        TextField::new("bank-account-number", &mut self.form.account_number)
                             // Letters are allowed (`check_account`).
-                            crate::keyboard::set(&field, crate::keyboard::Kind::Code);
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(t("attach.account_holder"));
-                            if ui.text_edit_singleline(&mut self.form.holder).changed() {
-                                // The official form upper-cases as you type.
-                                self.form.holder = self.form.holder.to_uppercase();
-                            }
-                        });
+                            .kind(crate::keyboard::Kind::Code)
+                            .show(ui);
+                        ui.label(t("attach.account_holder"));
+                        if TextField::new("bank-account-holder", &mut self.form.holder)
+                            .show(ui)
+                            .changed()
+                        {
+                            // The official form upper-cases as you type.
+                            self.form.holder = self.form.holder.to_uppercase();
+                        }
                         if let Some(e) = &self.error {
                             ui.colored_label(p.error, e);
                         }
@@ -212,10 +214,12 @@ impl BankDialog {
                             } else {
                                 t("attach.save_account")
                             };
-                            if ui.button(save).clicked() {
+                            if Button::secondary(save).show(ui).clicked() {
                                 outcome = self.submit();
                             }
-                            if self.editing.is_some() && ui.button(t("common.cancel")).clicked() {
+                            if self.editing.is_some()
+                                && Button::secondary(t("common.cancel")).show(ui).clicked()
+                            {
                                 self.editing = None;
                                 self.form = SavedAccount::default();
                                 self.error = None;
@@ -223,11 +227,10 @@ impl BankDialog {
                         });
                     });
                 let send = footer(ui, |ui| {
-                    ui.add_enabled(
-                        self.chosen.is_some_and(|i| i < saved.len()),
-                        egui::Button::new(t("common.send")),
-                    )
-                    .clicked()
+                    Button::primary(t("common.send"))
+                        .enabled(self.chosen.is_some_and(|i| i < saved.len()))
+                        .show(ui)
+                        .clicked()
                 });
                 if send && let Some(a) = self.chosen.and_then(|i| saved.get(i)) {
                     outcome = Some(BankOutcome::Send(a.card()));
@@ -247,20 +250,24 @@ impl BankDialog {
         for (i, a) in saved.iter().enumerate() {
             ui.horizontal_wrapped(|ui| {
                 let text = format!("{} · {} · {}", a.bank_name, a.account_number, a.holder);
-                if ui.radio(self.chosen == Some(i), text).clicked() {
+                let id = egui::Id::unique(("bank-account", i));
+                if Radio::new(id, self.chosen == Some(i), &text)
+                    .show(ui)
+                    .clicked()
+                {
                     self.chosen = Some(i);
                 }
                 if a.is_default {
                     ui.weak(t("attach.default_account"));
-                } else if ui.small_button(t("attach.make_default")).clicked() {
+                } else if Button::text(t("attach.make_default")).show(ui).clicked() {
                     outcome = Some(BankOutcome::MakeDefault(i));
                 }
-                if ui.small_button(t("attach.edit")).clicked() {
+                if Button::text(t("attach.edit")).show(ui).clicked() {
                     self.editing = Some(i);
                     self.form = a.clone();
                     self.error = None;
                 }
-                if ui.small_button(t("common.delete")).clicked() {
+                if Button::text(t("common.delete")).show(ui).clicked() {
                     self.deleting = Some(i);
                 }
             });
@@ -276,7 +283,7 @@ impl BankDialog {
                 &[("number", &a.account_number)],
             ));
             ui.horizontal(|ui| {
-                if ui.button(t("common.delete")).clicked() {
+                if Button::danger(t("common.delete")).show(ui).clicked() {
                     outcome = Some(BankOutcome::Delete(i));
                     self.chosen = None;
                     self.deleting = None;
@@ -284,7 +291,7 @@ impl BankDialog {
                     self.editing = None;
                     self.form = SavedAccount::default();
                 }
-                if ui.button(t("common.cancel")).clicked() {
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
                     self.deleting = None;
                 }
             });
@@ -311,16 +318,13 @@ impl BankDialog {
     fn bank_picker(&mut self, ui: &mut Ui, state: &State) {
         let banks = state.banks();
         if banks.is_empty() {
-            ui.horizontal(|ui| {
-                ui.label(t("attach.bank_bin"));
-                let field = ui.text_edit_singleline(&mut self.form.bin);
-                crate::keyboard::set(&field, crate::keyboard::Kind::Number);
-                field.on_hover_text(t("attach.bank_loading"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(t("attach.bank_name"));
-                ui.text_edit_singleline(&mut self.form.bank_name);
-            });
+            ui.label(t("attach.bank_bin"));
+            TextField::new("bank-bin", &mut self.form.bin)
+                .kind(crate::keyboard::Kind::Number)
+                .show(ui)
+                .on_hover_text(t("attach.bank_loading"));
+            ui.label(t("attach.bank_name"));
+            TextField::new("bank-name", &mut self.form.bank_name).show(ui);
             return;
         }
         let current = if self.form.bank_name.is_empty() {
@@ -328,13 +332,16 @@ impl BankDialog {
         } else {
             self.form.bank_name.clone()
         };
+        // Not a `Dropdown`: the list is long and has a search of its own.
+        crate::components::touch_rows(ui);
         egui::ComboBox::from_id_salt("zalor-bank-list")
             .selected_text(current)
-            .width(300.0)
+            .width(300.0_f32.min(ui.available_width()))
             .height(300.0)
+            // A tap on the search field is not a choice; a row closes the list itself.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
-                let field = ui.text_edit_singleline(&mut self.bank_query);
-                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
+                TextField::search("bank-search", &mut self.bank_query).show(ui);
                 let q = self.bank_query.to_lowercase();
                 for b in banks.iter().filter(|b| {
                     q.is_empty()
@@ -347,13 +354,16 @@ impl BankDialog {
                     } else {
                         format!("{} ({})", b.short_name, b.name)
                     };
-                    if ui.selectable_label(self.form.bin == b.bin, label).clicked() {
+                    let id = egui::Id::unique(("bank", &b.bin, &label));
+                    let row = ListRow::new(id, &label).selected(self.form.bin == b.bin);
+                    if row.show(ui).clicked() {
                         self.form.bin.clone_from(&b.bin);
                         self.form.bank_name = if b.short_name.is_empty() {
                             b.name.clone()
                         } else {
                             b.short_name.clone()
                         };
+                        ui.close();
                     }
                 }
             });
@@ -441,20 +451,21 @@ impl CropDialog {
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(64.0));
                         ui.label(t("attach.drag_region"));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for (tool, key) in [
                                 (Tool::Select, "attach.tool_select"),
                                 (Tool::Pen, "attach.tool_pen"),
                                 (Tool::Box, "attach.tool_box"),
                                 (Tool::Arrow, "attach.tool_arrow"),
                             ] {
-                                ui.selectable_value(&mut self.tool, tool, t(key));
+                                let id = egui::Id::unique(("screenshot-tool", key));
+                                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
+                                    self.tool = tool;
+                                }
                             }
-                            if ui
-                                .add_enabled(
-                                    !self.marks.is_empty(),
-                                    egui::Button::new(t("attach.undo_mark")),
-                                )
+                            if Button::secondary(t("attach.undo_mark"))
+                                .enabled(!self.marks.is_empty())
+                                .show(ui)
                                 .clicked()
                             {
                                 self.marks.pop();
@@ -468,7 +479,7 @@ impl CropDialog {
                 // and footer, so the buttons never end up below the fold.
                 let max = vec2(
                     (width - 32.0).max(64.0),
-                    (screen.y * 0.7).min(screen.y - 200.0).max(120.0),
+                    (screen.y * 0.7).min(screen.y - 240.0).max(120.0),
                 );
                 let mut size = vec2(max.x, max.x * aspect);
                 if size.y > max.y {
@@ -550,21 +561,26 @@ impl CropDialog {
                 }
                 // On its own row: beside the buttons it made the card wider than a narrow window.
                 ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.checkbox(hide_window, t("attach.hide_while_capturing"));
+                    ui.add_space(space::XL);
+                    let id = egui::Id::unique("capture-hide-window");
+                    let text = t("attach.hide_while_capturing");
+                    if Checkbox::new(id, *hide_window, text).show(ui).clicked() {
+                        *hide_window = !*hide_window;
+                    }
                 });
                 footer(ui, |ui| {
                     let sel = self.selection();
-                    if ui
-                        .add_enabled(sel.is_some(), egui::Button::new(t("attach.send_selection")))
+                    if Button::primary(t("attach.send_selection"))
+                        .enabled(sel.is_some())
+                        .show(ui)
                         .clicked()
                     {
                         outcome = encode(&annotate::apply(&self.image, &self.marks), sel);
                     }
-                    if ui.button(t("attach.send_whole")).clicked() {
+                    if Button::secondary(t("attach.send_whole")).show(ui).clicked() {
                         outcome = encode(&annotate::apply(&self.image, &self.marks), None);
                     }
-                    if ui.button(t("attach.retake")).clicked() {
+                    if Button::secondary(t("attach.retake")).show(ui).clicked() {
                         outcome = CropOutcome::Retake;
                     }
                 });
@@ -632,6 +648,71 @@ mod tests {
         // An empty screenshot is an error, not an empty PNG.
         let empty = image::RgbaImage::new(0, 0);
         assert!(matches!(encode(&empty, None), CropOutcome::Failed(_)));
+    }
+
+    #[test]
+    fn a_tap_on_the_bank_search_keeps_the_bank_list_open() {
+        let mut state = crate::responsive_tests::signed_in_state();
+        state.apply(zalor_model::ClientEvent::Attach(
+            zalor_model::attach::AttachEvent::BanksLoaded(vec![zalor_model::attach::Bank {
+                bin: "970436".into(),
+                short_name: "Vietcombank".into(),
+                name: "Vietcombank".into(),
+                logo_url: None,
+            }]),
+        ));
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut dialog = BankDialog::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                dialog.show(ui.ctx(), &state, &[]);
+            });
+            out.textures_delta.clear();
+            painted(&out).1
+        };
+        let find = |texts: &[(String, Rect)], want: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == want)
+                .map(|(_, r)| r.center())
+        };
+        let mut tap = |at: Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(at), button(true)]);
+            frame(vec![button(false)]);
+            frame(Vec::new());
+            frame(Vec::new())
+        };
+        let texts = tap(Pos2::ZERO);
+        let combo = find(&texts, crate::i18n::t("attach.choose_bank"));
+        let combo = combo.unwrap_or_else(|| panic!("no bank box: {texts:?}"));
+        let texts = tap(combo);
+        let row = find(&texts, "Vietcombank").expect("the list is open");
+        // The search field is the line above the first bank.
+        let texts = tap(row - vec2(0.0, 40.0));
+        assert!(
+            find(&texts, "Vietcombank").is_some(),
+            "closed by the search"
+        );
+        let texts = tap(find(&texts, "Vietcombank").expect("open"));
+        assert!(
+            find(&texts, "Vietcombank").is_some(),
+            "the chosen bank is in the box"
+        );
+        let at = find(&texts, "Vietcombank").expect("shown");
+        assert!((at.y - combo.y).abs() < 4.0, "the list closed: {at:?}");
     }
 
     // ---- the screenshot dialog's layout ----

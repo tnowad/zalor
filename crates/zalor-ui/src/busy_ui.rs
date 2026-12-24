@@ -1,6 +1,7 @@
 //! The summary of what arrived while the account was busy (`BUSY_PREVIEW`: "When you are busy /
 //! Zalo helped you to collect:"), shown once the account is no longer busy.
 
+use crate::components::button::Button;
 use egui::{Context, RichText, ScrollArea, Sense};
 use zalor_model::busy::BusyChat;
 use zalor_model::{ConvId, State};
@@ -70,8 +71,8 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                     finger_scroll(ui, &scrolled);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        read = ui.button(t("busy.mark_read")).clicked();
-                        close = ui.button(t("busy.close")).clicked();
+                        read = Button::secondary(t("busy.mark_read")).show(ui).clicked();
+                        close = Button::secondary(t("busy.close")).show(ui).clicked();
                     });
                 });
         },

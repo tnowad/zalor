@@ -2,6 +2,7 @@
 //! before a planned upgrade, and a notice while it runs. Both can be closed (the local chats
 //! stay readable); each is shown once per window. The banner is in [`crate::banners`].
 
+use crate::components::button::Button;
 use egui::Context;
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{State, Timestamp};
@@ -77,7 +78,7 @@ impl MaintenanceUi {
                     .show(ui, |ui| {
                         ui.label(&lines);
                         ui.add_space(12.0);
-                        ui.button(t("maintenance.ok")).clicked()
+                        Button::primary(t("maintenance.ok")).show(ui).clicked()
                     })
                     .inner
             });

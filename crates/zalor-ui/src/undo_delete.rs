@@ -2,6 +2,7 @@
 //! conversation leaves the list at once but its delete is sent only after [`SECONDS`], and until
 //! then "Undo" puts it back. Closing the app in that time keeps the conversation.
 
+use crate::components::button::Button;
 use egui::{Context, Ui};
 use zalor_model::{Command, ListCommand, State, UserId};
 
@@ -57,7 +58,7 @@ impl Held {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             ui.label(egui::RichText::new(t("list.deleted")).color(p.text_secondary));
-            if ui.button(t("list.undo")).clicked() {
+            if Button::text(t("list.undo")).show(ui).clicked() {
                 self.undo = true;
             }
         });

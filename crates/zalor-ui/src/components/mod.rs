@@ -2,8 +2,6 @@
 //! Sizes come from [`crate::tokens`], colours from [`crate::theme::Palette`], and every
 //! interactive one grows to a 44 pt target in touch mode ([`crate::input_mode`]).
 
-#![allow(dead_code, reason = "screens move to the components one by one")]
-
 pub mod badge;
 pub mod button;
 pub mod checkbox;

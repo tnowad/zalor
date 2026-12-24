@@ -347,8 +347,8 @@ fn snapshot_renders_both_themes() {
     ] {
         let canvas = render(theme, [1157, 1300], None);
         let p = crate::theme::palette_of(theme == egui::Theme::Dark);
-        // The log's background shows between the bubbles.
-        let bg = canvas.pixel(canvas.size[0] / 2, canvas.size[1] / 2);
+        // The log's background shows between the bubbles (left of where the time pills are).
+        let bg = canvas.pixel(canvas.size[0] * 2 / 5, canvas.size[1] / 2);
         let distinct = |a: Color32, b: Color32| {
             (i16::from(a.r()) - i16::from(b.r())).abs()
                 + (i16::from(a.g()) - i16::from(b.g())).abs()
