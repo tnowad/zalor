@@ -322,6 +322,10 @@ pub enum ContactsEvent {
         user: UserId,
         code: i64,
     },
+    /// The friends that are business accounts (the whole set, with every friend list).
+    BusinessFriends(Vec<UserId>),
+    /// The groups the account owns (the whole set, with the chat list).
+    OwnedGroups(Vec<ConvId>),
     /// The "people you may know" suggestions (the whole list).
     SuggestionsLoaded(Vec<Suggestion>),
     /// A suggestion was dismissed; it leaves the list.
@@ -466,6 +470,8 @@ pub struct Contacts {
     lookup_relation: Relation,
     /// The lookup was by username, not by phone number.
     lookup_by_username: bool,
+    business: HashSet<UserId>,
+    owned_groups: HashSet<ConvId>,
     suggestions: Vec<Suggestion>,
     /// The last friend request the server refused, and its error code.
     request_error: Option<(UserId, i64)>,
@@ -662,6 +668,14 @@ impl Contacts {
         self.lookup_by_username = by_username;
     }
 
+    pub fn is_business(&self, user: &UserId) -> bool {
+        self.business.contains(user)
+    }
+
+    pub fn owns_group(&self, conv: &ConvId) -> bool {
+        self.owned_groups.contains(conv)
+    }
+
     pub fn suggestions(&self) -> &[Suggestion] {
         &self.suggestions
     }
@@ -753,6 +767,14 @@ impl Contacts {
                         Relation::Stranger
                     };
                 }
+                Notice::None
+            }
+            ContactsEvent::BusinessFriends(list) => {
+                self.business = list.into_iter().collect();
+                Notice::None
+            }
+            ContactsEvent::OwnedGroups(list) => {
+                self.owned_groups = list.into_iter().collect();
                 Notice::None
             }
             ContactsEvent::SuggestionsLoaded(list) => {

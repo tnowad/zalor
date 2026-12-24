@@ -21,7 +21,7 @@ pub(crate) mod strip;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, vec2};
 use zalor_model::text::{fold_vietnamese, matches_search};
-use zalor_model::{ConvId, Profile, State, UserId};
+use zalor_model::{ConvId, Profile, State, UserId, direct_conv_id};
 
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
@@ -104,6 +104,11 @@ pub enum ContactsAction {
     Decline(UserId),
     Undo(UserId),
     DismissSuggestion(UserId),
+    /// Put the chat with a friend under a label, or take it off (`None`).
+    Label {
+        conv: ConvId,
+        label: Option<i64>,
+    },
     Block(UserId),
     Unblock(UserId),
     FeedBlock {
@@ -124,12 +129,68 @@ pub enum ContactsAction {
 pub struct ContactsView {
     tab: ContactsTab,
     search: String,
+    friends_order: FriendOrder,
+    friends_filter: FriendFilter,
+    owned_only: bool,
     groups_search: String,
     groups_sort: pages::GroupSort,
     phone: String,
     greeting: Option<String>,
     loaded: bool,
     profile: Option<profile::ProfileDialog>,
+}
+
+/// How the friends page sorts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FriendOrder {
+    #[default]
+    NameAz,
+    NameZa,
+}
+
+impl FriendOrder {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NameAz => t("contacts.sort_name"),
+            Self::NameZa => t("contacts.sort_name_za"),
+        }
+    }
+}
+
+/// Which friends the friends page shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FriendFilter {
+    #[default]
+    All,
+    Business,
+    /// Those under the label with this id.
+    Label(i64),
+}
+
+impl FriendFilter {
+    /// Whether `user` passes. A label that is gone lets everybody through.
+    pub fn admits(self, state: &State, user: &UserId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Business => state.contacts().is_business(user),
+            Self::Label(id) => state
+                .labels()
+                .iter()
+                .find(|l| l.id == id)
+                .is_none_or(|l| l.conversations.contains(&direct_conv_id(user))),
+        }
+    }
+
+    fn label(self, state: &State) -> String {
+        match self {
+            Self::All => t("contacts.filter_all").to_owned(),
+            Self::Business => t("contacts.filter_business").to_owned(),
+            Self::Label(id) => state.labels().iter().find(|l| l.id == id).map_or_else(
+                || t("contacts.filter_all").to_owned(),
+                zalor_model::Label::display_name,
+            ),
+        }
+    }
 }
 
 /// The friends to show, sorted the Vietnamese way (accents folded, case ignored), with the
@@ -188,6 +249,7 @@ impl ContactsView {
                     state,
                     &mut self.groups_search,
                     &mut self.groups_sort,
+                    &mut self.owned_only,
                     &mut actions,
                 );
             }
@@ -210,9 +272,21 @@ impl ContactsView {
     /// The friends page.
     fn friends(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
         let search = &mut self.search;
+        let order = &mut self.friends_order;
+        let filter = &mut self.friends_filter;
         let title = t("contacts.friends_list");
         page(ui, icons::ADDRESS_BOOK, title, |ui, p| {
-            let groups = grouped(state, search);
+            let mut groups = grouped(state, search);
+            for (_, people) in &mut groups {
+                people.retain(|person| filter.admits(state, &person.user_id));
+                if *order == FriendOrder::NameZa {
+                    people.reverse();
+                }
+            }
+            groups.retain(|(_, people)| !people.is_empty());
+            if *order == FriendOrder::NameZa {
+                groups.reverse();
+            }
             let count: usize = groups.iter().map(|(_, g)| g.len()).sum();
             ui.label(
                 egui::RichText::new(tf("contacts.friends_n", &[("count", &count.to_string())]))
@@ -222,11 +296,28 @@ impl ContactsView {
             ui.add_space(20.0);
             card(ui, |ui| {
                 search_field(ui, "zalor-contacts-search", t("chats.search"), search);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    crate::settings_ui::dropdown(ui, "zalor-friends-sort", order.label(), |ui| {
+                        for option in [FriendOrder::NameAz, FriendOrder::NameZa] {
+                            ui.selectable_value(order, option, option.label());
+                        }
+                    });
+                    let shown = filter.label(state);
+                    crate::settings_ui::dropdown(ui, "zalor-friends-filter", &shown, |ui| {
+                        let all = [FriendFilter::All, FriendFilter::Business]
+                            .into_iter()
+                            .chain(state.labels().iter().map(|l| FriendFilter::Label(l.id)));
+                        for option in all {
+                            ui.selectable_value(filter, option, option.label(state));
+                        }
+                    });
+                });
                 ui.add_space(12.0);
                 if groups.is_empty() {
                     empty(
                         ui,
-                        if search.is_empty() {
+                        if search.is_empty() && *filter == FriendFilter::All {
                             t("contacts.none_loaded")
                         } else {
                             t("common.no_matches")
@@ -254,7 +345,21 @@ impl ContactsView {
                                 .then(|| t("contacts.blocked_tag").to_owned());
                             let blocked = state.contacts().is_blocked(&person.user_id);
                             let feed = state.contacts().is_feed_blocked(&person.user_id);
-                            let menu = [
+                            let conv = direct_conv_id(&person.user_id);
+                            let on = state.label_of(&conv).map(|l| l.id);
+                            let labels: Vec<String> = state
+                                .labels()
+                                .iter()
+                                .map(|l| {
+                                    let key = if on == Some(l.id) {
+                                        "contacts.label_remove"
+                                    } else {
+                                        "contacts.label_add"
+                                    };
+                                    tf(key, &[("name", &l.display_name())])
+                                })
+                                .collect();
+                            let mut menu = vec![
                                 MenuItem::new(t("contacts.profile")),
                                 MenuItem::new(if blocked {
                                     t("contacts.unblock")
@@ -268,6 +373,7 @@ impl ContactsView {
                                     t("profile.hide_diary")
                                 }),
                             ];
+                            menu.extend(labels.iter().map(|l| MenuItem::new(l)));
                             let event = Row {
                                 id: person.user_id.as_str(),
                                 name: &person.display_name,
@@ -294,10 +400,18 @@ impl ContactsView {
                                         ContactsAction::Block(user)
                                     });
                                 }
-                                RowEvent::Menu(_) => actions.push(ContactsAction::FeedBlock {
+                                RowEvent::Menu(2) => actions.push(ContactsAction::FeedBlock {
                                     user: person.user_id.clone(),
                                     blocked: !feed,
                                 }),
+                                RowEvent::Menu(i) => {
+                                    if let Some(l) = state.labels().get(i - 3) {
+                                        actions.push(ContactsAction::Label {
+                                            conv,
+                                            label: (on != Some(l.id)).then_some(l.id),
+                                        });
+                                    }
+                                }
                                 RowEvent::Button(_) | RowEvent::None => {}
                             }
                         }
@@ -336,7 +450,11 @@ impl ContactsView {
         for action in actions {
             let state = core.state_mut();
             let command = match action {
-                ContactsAction::Load => state.request_contacts(),
+                ContactsAction::Load => {
+                    let labels = state.account().map(|_| state.load_labels());
+                    core.dispatch_all(labels);
+                    core.state_mut().request_contacts()
+                }
                 ContactsAction::Open(conv) => {
                     let commands = state.open_conversation(&conv);
                     core.dispatch_all(commands);
@@ -365,6 +483,7 @@ impl ContactsView {
                 ContactsAction::Decline(user) => state.decline_friend_request(&user),
                 ContactsAction::Undo(user) => state.undo_friend_request(&user),
                 ContactsAction::DismissSuggestion(user) => state.dismiss_suggestion(&user),
+                ContactsAction::Label { conv, label } => state.assign_label(&conv, label),
                 ContactsAction::Block(user) => state.block_user(&user),
                 ContactsAction::Unblock(user) => state.unblock_user(&user),
                 ContactsAction::FeedBlock { user, blocked } => {

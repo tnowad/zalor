@@ -20,17 +20,20 @@ pub enum GroupSort {
     Activity,
     /// A to Z, accents folded.
     Name,
+    /// Z to A.
+    NameDesc,
     /// Most members first.
     Members,
 }
 
 impl GroupSort {
-    const ALL: [Self; 3] = [Self::Activity, Self::Name, Self::Members];
+    const ALL: [Self; 4] = [Self::Activity, Self::Name, Self::NameDesc, Self::Members];
 
     fn label(self) -> &'static str {
         match self {
             Self::Activity => t("contacts.sort_activity"),
             Self::Name => t("contacts.sort_name"),
+            Self::NameDesc => t("contacts.sort_name_za"),
             Self::Members => t("contacts.sort_members"),
         }
     }
@@ -49,12 +52,17 @@ pub fn group_list<'a>(state: &'a State, search: &str, sort: GroupSort) -> Vec<&'
     };
     match sort {
         GroupSort::Activity => list.sort_by_key(|c| std::cmp::Reverse(c.last_activity)),
-        GroupSort::Name => list.sort_by(|a, b| {
-            fold_vietnamese(&a.name)
-                .to_lowercase()
-                .cmp(&fold_vietnamese(&b.name).to_lowercase())
-                .then_with(|| a.name.cmp(&b.name))
-        }),
+        GroupSort::Name | GroupSort::NameDesc => {
+            list.sort_by(|a, b| {
+                fold_vietnamese(&a.name)
+                    .to_lowercase()
+                    .cmp(&fold_vietnamese(&b.name).to_lowercase())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            if sort == GroupSort::NameDesc {
+                list.reverse();
+            }
+        }
         GroupSort::Members => {
             list.sort_by(|a, b| {
                 members(b)
@@ -79,11 +87,15 @@ pub(super) fn groups(
     state: &State,
     search: &mut String,
     sort: &mut GroupSort,
+    owned_only: &mut bool,
     actions: &mut Vec<ContactsAction>,
 ) {
     let title = t("contacts.groups_list");
     page(ui, icons::USERS_THREE, title, |ui, p| {
-        let list = group_list(state, search, *sort);
+        let mut list = group_list(state, search, *sort);
+        if *owned_only {
+            list.retain(|c| state.contacts().owns_group(&c.id));
+        }
         ui.label(
             RichText::new(tf(
                 "contacts.groups_n",
@@ -105,11 +117,12 @@ pub(super) fn groups(
                     }
                 });
             });
+            ui.checkbox(owned_only, t("contacts.owned_groups"));
             ui.add_space(8.0);
             if list.is_empty() {
                 empty(
                     ui,
-                    if search.is_empty() {
+                    if search.is_empty() && !*owned_only {
                         t("contacts.no_groups")
                     } else {
                         t("common.no_matches")

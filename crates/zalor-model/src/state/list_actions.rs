@@ -287,7 +287,8 @@ impl State {
 
     /// Puts `conv` under label `label`, taking it off its current one; `None` takes it off.
     pub fn assign_label(&mut self, conv: &ConvId, label: Option<i64>) -> Option<Command> {
-        if !self.conversations.contains_key(conv) {
+        // A friend can be labelled before there is a chat with them.
+        if !self.conversations.contains_key(conv) && !conv.as_str().starts_with("u:") {
             return None;
         }
         let conv = conv.clone();

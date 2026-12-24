@@ -712,6 +712,12 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::Contacts(
         zalor_model::ContactsEvent::BirthdaysLoaded(contacts::birthdays(&list.friends)),
     ));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::BusinessFriends(contacts::business(&list.friends)),
+    ));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::OwnedGroups(contacts::owned_groups(&list.groups, &live.uid)),
+    ));
     live.emit(ClientEvent::LastOnline {
         users: presence::friend_activity(&list.friends),
     });

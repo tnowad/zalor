@@ -248,7 +248,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 7. Contacts and friends
 
 - [x] Friends list grouped by letter with search — ✅ — — — STR_CONTACT_TAB_FRIEND_LIST
-- [ ] Friends list filters and sort (labels, recently updated, A-Z / Z-A, business accounts, groups I own) — 🟡 — groups can be sorted; friends cannot be filtered — S — STR_CONTACT_TAB_FILTER_*
+- [x] Friends list filters and sort (labels, recently updated, A-Z / Z-A, business accounts, groups I own) — ✅ — friends: A-Z / Z-A, label, business; groups: activity, A-Z / Z-A, members, owned — — STR_CONTACT_TAB_FILTER_*
 - [x] Friend requests received and sent, accept, decline, undo — ✅ — — — STR_CONTACT_TAB_TITLE_RECEIVED_FRIEND; `/api/friend/*`
 - [x] Request badge and "seen" state — ✅ — — — `/api/friend/recommendsv2/read-requests`
 - [x] Friend suggestions ("people you may know") and dismiss — ✅ — on the Friend requests page; unverified on the wire — — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`, `recommendsv2/remove`
@@ -265,7 +265,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Profile dialog (avatar, name, status, phone, birthday, gender, mutual groups) — ✅ — — — Modal FRIEND_PROFILE
 - [x] Birthdays page and "today is X's birthday" — ✅ — PC itself has no list; this is a plus — — STR_ECARD_BIRTHDAY_TODAY
 - [ ] Close friends — ❌ — — S — `/api/friend/closefr/update`
-- [ ] Friend labels — ❌ — — S — Modal LABEL_INTRO; STR_LABEL_*
+- [x] Friend labels — ✅ — the conversation labels, set from the friend row menu (also before there is a chat) and filtered by — — Modal LABEL_INTRO; STR_LABEL_*
 - [ ] Clean up contacts (remove inactive, duplicate) — ❌ — — S — Modal CLEANUP_CONTACT @2310437
 - [x] Groups and communities list with sort — ✅ — — — STR_MY_GROUP
 - [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — ❌ — templates render; no OA profile actions — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`

@@ -28,12 +28,12 @@ use zalo_client::api::contacts::{
     RelatedGroups, RemoveFriend, SendFriendRequest, UnblockUser, UndoFriendRequest,
     normalize_phone,
 };
-use zalo_client::api::{GetFriends, Profile as ApiProfile};
+use zalo_client::api::{GetFriends, GroupInfo, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
-    Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution, Suggestion,
-    Timestamp, UserId,
+    Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, ConvId, Details,
+    FriendRequest, Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution,
+    Suggestion, Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -54,6 +54,29 @@ pub(super) fn birthdays(friends: &[ApiProfile]) -> Vec<(UserId, Birthday)> {
             let b = Birthday::parse(&p.sdob, p.dob.as_i64().unwrap_or(0))?;
             Some((UserId::new(p.user_id.as_str()), b))
         })
+        .collect()
+}
+
+/// The friends that are business accounts (a business package or an enterprise account).
+pub(super) fn business(friends: &[ApiProfile]) -> Vec<UserId> {
+    friends
+        .iter()
+        .filter(|p| {
+            p.is_enterprise_account == 1 || p.biz_pkg.as_ref().is_some_and(|b| b.pkg_id > 0)
+        })
+        .map(|p| UserId::new(p.user_id.as_str()))
+        .collect()
+}
+
+/// The groups `me` created.
+pub(super) fn owned_groups(
+    groups: &std::collections::BTreeMap<String, GroupInfo>,
+    me: &str,
+) -> Vec<ConvId> {
+    groups
+        .iter()
+        .filter(|(_, g)| g.creator_id.as_str() == me)
+        .map(|(id, _)| map::conv_id(ThreadKind::Group, id))
         .collect()
 }
 
@@ -601,6 +624,7 @@ async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
                 friends.iter().map(map::profile).collect(),
             ));
             live.contact(ContactsEvent::BirthdaysLoaded(birthdays(&friends)));
+            live.contact(ContactsEvent::BusinessFriends(business(&friends)));
         }
         Err(e) => log::warn!("cannot reload friends: {e}"),
     }

@@ -444,3 +444,26 @@ fn a_dismissed_suggestion_goes() {
     }));
     assert!(s.contacts().suggestions().is_empty());
 }
+
+#[test]
+fn a_friend_without_a_chat_can_be_labelled() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::List(
+        crate::list_actions::ListEvent::LabelsLoaded {
+            labels: vec![crate::Label {
+                id: 1,
+                text: "Work".into(),
+                text_key: String::new(),
+                color: "#ff0000".into(),
+                offset: 0,
+                conversations: Vec::new(),
+                emoji: String::new(),
+                create_time: 0,
+            }],
+            version: 1,
+        },
+    ));
+    let conv = direct_conv_id(&UserId::new("7"));
+    assert!(s.assign_label(&conv, Some(1)).is_some());
+    assert_eq!(s.label_of(&conv).map(|l| l.id), Some(1));
+}
