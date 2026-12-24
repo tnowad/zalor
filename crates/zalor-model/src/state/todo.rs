@@ -229,3 +229,16 @@ impl State {
             .then(|| Command::Todo(TodoCommand::Remind { id: id.to_owned() }))
     }
 }
+
+impl State {
+    pub fn auto_replies(&self) -> &crate::auto_reply::AutoReplies {
+        &self.auto_replies
+    }
+
+    /// Reads, saves or deletes auto-replies; `None` while another call is on its way or nobody
+    /// is signed in.
+    pub fn auto_reply(&mut self, command: crate::auto_reply::AutoReplyCommand) -> Option<Command> {
+        self.account()?;
+        self.auto_replies.begin(command).map(Command::AutoReply)
+    }
+}

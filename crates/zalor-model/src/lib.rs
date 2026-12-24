@@ -11,6 +11,7 @@
 
 pub mod app_lock;
 pub mod attach;
+pub mod auto_reply;
 pub mod call;
 pub mod compose;
 pub mod contacts;
@@ -55,6 +56,9 @@ pub mod viewer;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
+pub use auto_reply::{
+    AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
+};
 pub use call::{
     CallCommand, CallMember, CallMemberState, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource,
 };

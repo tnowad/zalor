@@ -254,16 +254,21 @@ fn repeat_on(setting: Option<&serde_json::Value>) -> bool {
         == Some(1)
 }
 
-/// Reads the board as `getAllTodos` does: nothing unless the feature is on; the stored tasks
-/// while the last read is younger than `verify_time`; else `todo/verify` from the stored cursor,
-/// again with each answer's `scrollId`, until nothing new comes (`__verifyTodoInternal`).
-async fn load<T: Transport + 'static>(live: &Live<T>) {
-    let setting = Setting::of(live.task_setting().as_ref());
+/// What `task_setting` lets the account do.
+fn announce_setting<T: Transport + 'static>(live: &Live<T>, setting: Setting) {
     emit(live, TodoEvent::Enabled(setting.enabled));
     emit(
         live,
         TodoEvent::Repeat(repeat_on(live.task_setting().as_ref())),
     );
+}
+
+/// Reads the board as `getAllTodos` does: nothing unless the feature is on; the stored tasks
+/// while the last read is younger than `verify_time`; else `todo/verify` from the stored cursor,
+/// again with each answer's `scrollId`, until nothing new comes (`__verifyTodoInternal`).
+async fn load<T: Transport + 'static>(live: &Live<T>) {
+    let setting = Setting::of(live.task_setting().as_ref());
+    announce_setting(live, setting);
     if !setting.enabled {
         log::info!("the to-do feature is off for this account (task_setting.enable_feature)");
         return emit(

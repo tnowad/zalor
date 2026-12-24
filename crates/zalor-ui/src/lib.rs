@@ -15,6 +15,7 @@ mod app;
 pub mod app_lock_ui;
 pub mod app_prefs;
 pub mod attach;
+mod autoreply_ui;
 mod avatar;
 mod backup_ui;
 mod banners;

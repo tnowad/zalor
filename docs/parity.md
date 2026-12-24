@@ -322,7 +322,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Task banners in a conversation ("N tasks assigned to you") — ⛔ — PC 26.12.10 has only the STR_TODO_BANNER_* texts, no code draws them — — STR_TODO_BANNER_*
 - [x] Todo notifications (due soon, overdue, accepted, reopened) — ✅ — a `chat.todo` line notifies with who did what (assigned, asked for an update, due, repeat reminder, accepted, completed, reopened, deleted, updated). As on the PC the due reminders are the server's lines (STR_TODO_DUE_TASK and STR_TODO_OVERDUE are unused there); no accept / complete buttons on the notification — — `todo/line.rs`
 - [ ] Todo onboarding and statistics popups — ⛔ — marketing UI — — STR_TODO_ONBOARDING_*
-- [ ] Auto-reply messages (busy-time auto replies with schedule) — ❌ — client has the calls — M — Modal AR_MANAGE @4849542, AR_EDITOR; `/api/autoreply/*`; STR_AR_*
+- [x] Auto-reply messages (busy-time auto replies with schedule) — ✅ — Settings > Notifications > "Auto reply: manage": list, switch, create, edit, delete; message, daily time window, everyone / strangers / friends except / only these (picked from the 1-1 chats); unverified calls, no preset windows or custom-date schedule (the server enforces the rule limits) — — `/api/autoreply/*`; STR_AR_*
 - [ ] Busy / away / online status and the busy-mode summary — ❌ — — M — STR_BUSY_MODE @13202177, Modal BUSY_PREVIEW @5709480; `/api/social/profile/mode`
 - [ ] Reminder from the Tools menu / global reminder list — ❌ — — S — STR_RMD_* (80 keys)
 

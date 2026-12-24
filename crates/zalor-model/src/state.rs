@@ -186,6 +186,8 @@ pub struct State {
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
     vanish: crate::vanish::Vanish,
+    /// Auto-reply rules ([`crate::auto_reply`]).
+    auto_replies: crate::auto_reply::AutoReplies,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -1410,6 +1412,7 @@ impl State {
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
             ClientEvent::Todo(event) => self.apply_todo(event),
+            ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
@@ -1864,6 +1867,7 @@ impl State {
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
                 | ClientEvent::Todo(_)
+                | ClientEvent::AutoReply(_)
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }

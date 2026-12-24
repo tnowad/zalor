@@ -66,6 +66,7 @@ mod tests {
 
     #[test]
     fn a_status_change_is_read_against_the_board() {
+        use TodoStatus::{Done, InProcess, Waiting};
         let kind = |action: &str, old: Option<TodoStatus>, new| {
             let card = TaskCard {
                 action: action.into(),
@@ -74,7 +75,6 @@ mod tests {
             };
             line_kind(&card, &UserId::new("bob"), old.map(task).as_ref())
         };
-        use TodoStatus::{Done, InProcess, Waiting};
         assert_eq!(kind("todo.create", None, Waiting), LineKind::Assigned);
         assert_eq!(
             kind("todo.update", Some(Waiting), InProcess),

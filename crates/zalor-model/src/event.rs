@@ -373,6 +373,8 @@ pub enum ClientEvent {
     Vanish(crate::vanish::VanishEvent),
     /// The account's own profile and online mode ([`crate::my_profile`]).
     MyProfile(MyProfileEvent),
+    /// Auto-reply rules.
+    AutoReply(crate::auto_reply::AutoReplyEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
     E2eeStatus {
         conv: ConvId,
@@ -633,6 +635,8 @@ pub enum Command {
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),
+    /// Auto-reply rules.
+    AutoReply(crate::auto_reply::AutoReplyCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),
