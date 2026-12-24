@@ -251,24 +251,34 @@ fn run(
             coalescer.clear();
             continue;
         }
-        let sounds: Vec<SoundChoice> = toasts.iter().map(|t| sound_for(&settings, t)).collect();
-        let sound = batch_sound(&sounds);
-        if sound != SoundChoice::Off {
-            toaster.sound(sound);
-        }
-        for (toast, sound) in toasts.iter().zip(sounds) {
-            let options = ShowOptions {
-                preview: preview_for(&settings, toast),
-                sound,
+        deliver(&toasts, &settings, &mut toaster, &mut on_screen);
+    }
+}
+
+/// Shows `toasts` with the batch's one sound, and notes which message each notification tells.
+fn deliver(
+    toasts: &[Toast],
+    settings: &Settings,
+    toaster: &mut impl Toaster,
+    on_screen: &mut BTreeMap<ConvId, MsgId>,
+) {
+    let sounds: Vec<SoundChoice> = toasts.iter().map(|t| sound_for(settings, t)).collect();
+    let sound = batch_sound(&sounds);
+    if sound != SoundChoice::Off {
+        toaster.sound(sound);
+    }
+    for (toast, sound) in toasts.iter().zip(sounds) {
+        let options = ShowOptions {
+            preview: preview_for(settings, toast),
+            sound,
+        };
+        if let Toast::Conversation { latest, .. } = toast {
+            match &latest.msg {
+                Some(msg) => on_screen.insert(latest.conv.clone(), msg.clone()),
+                None => on_screen.remove(&latest.conv),
             };
-            if let Toast::Conversation { latest, .. } = toast {
-                match &latest.msg {
-                    Some(msg) => on_screen.insert(latest.conv.clone(), msg.clone()),
-                    None => on_screen.remove(&latest.conv),
-                };
-            }
-            toaster.show(toast, options);
         }
+        toaster.show(toast, options);
     }
 }
 
