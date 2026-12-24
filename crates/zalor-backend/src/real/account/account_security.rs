@@ -14,7 +14,10 @@ use zalor_model::{ClientEvent, SecurityCommand, SecurityEvent};
 use super::Live;
 
 /// Runs one [`SecurityCommand`] in its own task.
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: SecurityCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    command: SecurityCommand,
+) {
     tokio::spawn(async move {
         let event = run(&live, command).await;
         live.emit(ClientEvent::Security(event));

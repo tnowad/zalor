@@ -16,7 +16,7 @@ use zalor_model::{ClientEvent, PrivacyCommand, PrivacyEvent, PrivacyKey};
 use super::Live;
 
 /// What `setting/me` answered, as model values (names the page does not use are dropped).
-pub(super) fn loaded(data: &serde_json::Map<String, serde_json::Value>) -> PrivacyEvent {
+pub(in crate::real) fn loaded(data: &serde_json::Map<String, serde_json::Value>) -> PrivacyEvent {
     PrivacyEvent::Loaded(
         privacy_values(data)
             .into_iter()
@@ -26,7 +26,10 @@ pub(super) fn loaded(data: &serde_json::Map<String, serde_json::Value>) -> Priva
 }
 
 /// Runs one [`PrivacyCommand`] in its own task.
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: PrivacyCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    command: PrivacyCommand,
+) {
     tokio::spawn(run(live, command));
 }
 

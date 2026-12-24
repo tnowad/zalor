@@ -48,7 +48,10 @@ fn wire_of(r: ReplyRule) -> AutoReplyRule {
     }
 }
 
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: AutoReplyCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    command: AutoReplyCommand,
+) {
     tokio::spawn(run(live, command));
 }
 

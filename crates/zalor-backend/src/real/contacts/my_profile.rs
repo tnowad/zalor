@@ -30,7 +30,7 @@ use super::{Live, map, photo};
 const RELOAD_AFTER_AVATAR: Duration = Duration::from_secs(3);
 
 /// The profile fields of a `me-v2` answer.
-pub(super) fn loaded(me: &MeResp) -> MyProfile {
+pub(in crate::real) fn loaded(me: &MeResp) -> MyProfile {
     let p = &me.profile;
     MyProfile {
         gender: match p.gender {
@@ -48,7 +48,7 @@ pub(super) fn loaded(me: &MeResp) -> MyProfile {
 
 /// How the profile modal words a failed save (`handleUpdateProfileError`). `avatar` is a picture
 /// upload, whose other failures are `STR_TOAST_UPLOAD_FAILED`.
-pub(super) fn failure(e: &Error, avatar: bool) -> EditFailure {
+pub(in crate::real) fn failure(e: &Error, avatar: bool) -> EditFailure {
     match e.api_code().map(zalo_client::ApiCode::code) {
         Some(codes::INVALID_NAME) => EditFailure::Name,
         Some(codes::INVALID_DOB) => EditFailure::Birthday,
@@ -62,11 +62,14 @@ pub(super) fn failure(e: &Error, avatar: bool) -> EditFailure {
 }
 
 /// Emits the profile read at sign-in.
-pub(super) fn announce<T: Transport + 'static>(live: &Live<T>, me: &MeResp) {
+pub(in crate::real) fn announce<T: Transport + 'static>(live: &Live<T>, me: &MeResp) {
     live.emit(ClientEvent::MyProfile(MyProfileEvent::Loaded(loaded(me))));
 }
 
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: MyProfileCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    command: MyProfileCommand,
+) {
     tokio::spawn(run(live, command));
 }
 
@@ -179,7 +182,10 @@ async fn update<T: Transport + 'static>(live: &Live<T>, edit: &ProfileEdit) {
 /// What a picture becomes before upload: the chosen square, cut down to
 /// [`avatar::MAX_SIDE`] and encoded under [`avatar::MAX_UPLOAD_BYTES`]. Returns the upload and
 /// the chosen picture's size.
-pub(super) fn prepare(file: &[u8], crop: Crop) -> Result<(UploadAvatar, (u32, u32)), String> {
+pub(in crate::real) fn prepare(
+    file: &[u8],
+    crop: Crop,
+) -> Result<(UploadAvatar, (u32, u32)), String> {
     let img = image::load_from_memory(file).map_err(|e| e.to_string())?;
     let origin = (img.width(), img.height());
     if img.width() < avatar::MIN_SIDE || img.height() < avatar::MIN_SIDE {

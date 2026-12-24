@@ -16,7 +16,7 @@ use zalor_model::{Activity, ClientEvent, ConvId, MsgId, Timestamp, UserId};
 use super::{Live, map};
 
 /// Model events for a receipt, typing or online-status event; empty for any other event.
-pub(super) fn realtime_events(
+pub(in crate::real) fn realtime_events(
     event: &RealtimeEvent,
     self_uid: &str,
     now: Timestamp,
@@ -138,7 +138,7 @@ fn seen_events(
 
 /// The friends' last action times (ms), for the header's "Active 5 minutes ago". A zero or
 /// missing time (the friend hides it) is left out.
-pub(super) fn friend_activity(friends: &[ApiProfile]) -> Vec<(UserId, Timestamp)> {
+pub(in crate::real) fn friend_activity(friends: &[ApiProfile]) -> Vec<(UserId, Timestamp)> {
     friends
         .iter()
         .filter_map(|p| {
@@ -149,7 +149,7 @@ pub(super) fn friend_activity(friends: &[ApiProfile]) -> Vec<(UserId, Timestamp)
 }
 
 /// `POST message/typing` or `group/typing`. Failures only matter for the log.
-pub(super) async fn send_typing<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId) {
+pub(in crate::real) async fn send_typing<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId) {
     let result = match map::parse_conv(&conv) {
         Some((ThreadKind::Group, grid)) => {
             let call = GroupTyping { grid: grid.into() };
@@ -167,7 +167,10 @@ pub(super) async fn send_typing<T: Transport + 'static>(live: Arc<Live<T>>, conv
 }
 
 /// Reads the peer's last-online time (`GET profile/lastOnline`) and reports it.
-pub(super) async fn load_last_online<T: Transport + 'static>(live: Arc<Live<T>>, user: UserId) {
+pub(in crate::real) async fn load_last_online<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    user: UserId,
+) {
     match live
         .api
         .call_api(&GetLastOnline::user(user.as_str()), &live.codec)
@@ -184,7 +187,10 @@ pub(super) async fn load_last_online<T: Transport + 'static>(live: Arc<Live<T>>,
 }
 
 /// `deliveredv2` for 1-1 messages that arrived (`seen` 0, no `imei`).
-pub(super) async fn send_user_delivered<T: Transport + 'static>(live: &Live<T>, msgs: &[GroupMsg]) {
+pub(in crate::real) async fn send_user_delivered<T: Transport + 'static>(
+    live: &Live<T>,
+    msgs: &[GroupMsg],
+) {
     if msgs.is_empty() {
         return;
     }
@@ -195,7 +201,7 @@ pub(super) async fn send_user_delivered<T: Transport + 'static>(live: &Live<T>, 
 }
 
 /// `seenv2` for the 1-1 messages `peer` sent up to `up_to`, in requests of at most `MAX_SEEN_ITEMS`.
-pub(super) async fn mark_user_read<T: Transport + 'static>(
+pub(in crate::real) async fn mark_user_read<T: Transport + 'static>(
     live: Arc<Live<T>>,
     peer: String,
     up_to: MsgId,

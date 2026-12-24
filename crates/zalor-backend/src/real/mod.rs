@@ -33,13 +33,10 @@
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
-mod account_security;
+mod account;
 mod actions;
 mod attach;
-mod auto_reply;
-mod avatar_renew;
 mod call;
-mod catalog;
 mod chat_list;
 mod cloud_segments;
 mod composer;
@@ -55,13 +52,10 @@ mod known;
 mod link;
 mod maintenance;
 mod map;
-mod my_profile;
 mod password_login;
 mod photo;
 mod phrases;
 mod platform;
-mod presence;
-mod privacy;
 mod quick_manage;
 mod remote_delete;
 mod row_sync;
@@ -76,7 +70,9 @@ mod translate;
 mod vanish;
 mod voice_text;
 
+use account::{account_security, auto_reply, catalog, privacy};
 use call::group_cards;
+use contacts::{avatar_renew, my_profile, presence};
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};
