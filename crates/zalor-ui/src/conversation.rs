@@ -17,7 +17,7 @@ use crate::reactions::WhoReacted;
 use crate::search_bar::{Move, SearchBar};
 use crate::seen_dialog::SeenDialog;
 use crate::sticker_pack_dialog::StickerPackDialog;
-use crate::tokens::{size, space};
+use crate::tokens::{size, space, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -87,6 +87,8 @@ pub struct Chrome {
 pub const HEADER_HEIGHT: f32 = 69.0;
 /// The header divider's colour in the light theme (the dark theme keeps its own divider).
 const HEADER_DIVIDER_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xcc);
+/// The divider and tag icon after a group's member count.
+const TAG_ROOM: f32 = 24.0;
 /// The gap between the name and the subtitle under it.
 const NAME_GAP: f32 = 4.5;
 const HEADER_AVATAR: f32 = size::AVATAR;
@@ -143,13 +145,18 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
     let subtitle = match (&live, &c.kind) {
         // A group's typing line names people, maybe with emoji.
-        (Some((text, typing)), _) => Some(ui.painter().layout_job(crate::presence::text_job(
-            text,
-            &egui::TextFormat::simple(
-                crate::theme::regular(13.0),
-                if *typing { p.primary } else { p.text_secondary },
-            ),
-        ))),
+        (Some((line, typing)), _) => {
+            let mut job = crate::presence::text_job(
+                line,
+                &egui::TextFormat::simple(
+                    crate::theme::regular(text::SMALL),
+                    if *typing { p.primary } else { p.text_secondary },
+                ),
+            );
+            // The typing line must end before the header's buttons.
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+            Some(ui.painter().layout_job(job))
+        }
         (None, ConversationKind::Group { member_count }) => {
             let mut job = egui::text::LayoutJob::default();
             job.append(
@@ -175,11 +182,17 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                     ..egui::TextFormat::default()
                 },
             );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
             Some(ui.painter().layout_job(job))
         }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
-            ui.painter()
-                .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                s.to_owned(),
+                crate::theme::regular(text::SMALL),
+                p.text_secondary,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+            ui.painter().layout_job(job)
         }),
     };
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
@@ -196,7 +209,10 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     if let Some(subtitle) = subtitle {
         crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), &subtitle);
         // A group's subtitle ends with a divider and the label (tag) icon.
-        if live.is_none() && matches!(c.kind, ConversationKind::Group { .. }) {
+        if live.is_none()
+            && matches!(c.kind, ConversationKind::Group { .. })
+            && subtitle.size().x + TAG_ROOM <= text_width
+        {
             let x = text_left + subtitle.size().x + 9.0;
             let mid = y + subtitle.size().y / 2.0;
             ui.painter()

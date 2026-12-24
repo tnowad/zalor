@@ -366,7 +366,6 @@ fn snapshot_phone_conversation() {
     }
 }
 
-
 /// A group whose members are known, so "@" has someone to offer.
 fn with_members(screen: &mut Screen) {
     screen.state.apply(ClientEvent::GroupMembersLoaded {
@@ -549,6 +548,30 @@ fn the_size_menu_previews_each_size() {
         })
         .collect();
     assert!(heights.windows(2).all(|w| w[0] > w[1]), "{heights:?}");
+}
+
+/// A stranger with a long name: the warning, its buttons and the input all stay on screen.
+#[test]
+fn the_stranger_warning_leaves_room_for_the_input() {
+    for size in SIZES {
+        for touch in [false, true] {
+            let mut screen = Screen::new(size, touch, false);
+            let mut stranger = screen.state.conversation(&screen.conv).unwrap().clone();
+            stranger.stranger = true;
+            screen
+                .state
+                .apply(ClientEvent::ConversationsLoaded(vec![stranger]));
+            screen.frames(3);
+            screen.save("conv-stranger");
+            screen.on_screen(t("contacts.add_friend"));
+            // Where there is height for them, every button shows whole without scrolling.
+            if size.1 >= 800.0 {
+                screen.on_screen(t("contacts.stranger_report"));
+                screen.on_screen(t("contacts.stranger_block"));
+            }
+            screen.on_screen(icons::SMILEY);
+        }
+    }
 }
 
 /// Opening the bar, and its colour menu, take the focus: the selection they act on must stay.
