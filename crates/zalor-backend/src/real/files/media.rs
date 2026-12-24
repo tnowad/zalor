@@ -4,6 +4,7 @@ use crate::real::{
     Arc, ClientEvent, Duration, Live, Transport, e2ee, files, map, media_cache, resp_cache,
     sticker_store,
 };
+use files::Fence;
 
 /// The largest picture [`fetch_media`] passes on; avatars and thumbnails are far smaller.
 pub(in crate::real) const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
@@ -24,6 +25,16 @@ pub(in crate::real) async fn read_cached(
         .await
         .ok()
         .flatten()
+}
+
+/// Writes `body` to the picture cache, unless the sign-in has ended: sign-out empties it.
+pub(super) fn keep_picture(fence: &Fence, cache: &media_cache::MediaCache, key: &str, body: &[u8]) {
+    fence.write(|| cache.put(key, body));
+}
+
+/// Remembers that `url` answered 404, unless the sign-in has ended: sign-out forgets the list.
+pub(super) fn keep_missing(fence: &Fence, list: &resp_cache::RespCache, url: &str, now: u64) {
+    fence.write(|| list.add(url, now));
 }
 
 /// The body of `target`: from the disk cache, else downloaded (once for concurrent requests of
@@ -55,8 +66,7 @@ pub(in crate::real) async fn fetch_body<T: Transport + 'static>(
         body = download_guarded(live, url, target).await?;
     }
     let (stored, k, fence) = (body.clone(), key, live.fence.clone());
-    // Not after sign-out, which empties the cache.
-    let _ = tokio::task::spawn_blocking(move || fence.write(|| cache.put(&k, &stored))).await;
+    let _ = tokio::task::spawn_blocking(move || keep_picture(&fence, cache, &k, &stored)).await;
     Ok(body)
 }
 
@@ -81,7 +91,7 @@ pub(in crate::real) async fn download_guarded<T: Transport + 'static>(
     if let (Some(n), Err(e)) = (negative, &result)
         && e == HTTP_NOT_FOUND
     {
-        live.fence.write(|| n.add(url, now));
+        keep_missing(&live.fence, n, url, now);
     }
     result
 }

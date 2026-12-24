@@ -254,6 +254,15 @@ fn video_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("video-{:016x}.mp4", h.finish()))
 }
 
+/// Writes the decrypted video over the one as served, unless the sign-in has ended: it would
+/// stay when the folder has been emptied.
+fn write_decrypted(fence: &Fence, path: &Path, plain: &[u8]) -> Result<(), String> {
+    fence
+        .write(|| std::fs::write(path, plain))
+        .ok_or_else(|| "signed out".to_owned())?
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
 /// file with progress events, for the in-app player.
 pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
@@ -313,11 +322,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))
                 .and_then(|body| super::e2ee::media_plain(key.as_ref(), body))
                 .and_then(|plain| {
-                    // Not after sign-out: it would stay when the folder has been emptied.
-                    live.fence
-                        .write(|| std::fs::write(&path, plain))
-                        .ok_or_else(|| "signed out".to_owned())?
-                        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+                    write_decrypted(&live.fence, &path, &plain)
                 });
             if let Err(e) = decrypted {
                 let _ = std::fs::remove_file(&path);

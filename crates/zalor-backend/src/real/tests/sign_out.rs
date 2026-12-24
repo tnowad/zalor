@@ -325,6 +325,38 @@ fn a_save_folder_inside_zalors_own_folders_is_left() {
     }
 }
 
+/// A picture asked for before sign-out, whose "not found" arrives after it, is not noted.
+#[test]
+fn a_not_found_that_arrives_after_sign_out_is_not_noted() {
+    use crate::real::files::resp_cache::{RespCache, now_secs};
+    let list = RespCache::global().expect("in memory in tests");
+    let (mut h, _conn) = restored();
+    let (during, late) = (
+        "https://f.test/sign-out/404-during",
+        "https://f.test/sign-out/404-late",
+    );
+    h.http.serve_bytes(during, 404, Vec::new());
+    h.send(Command::FetchMedia { url: during.into() });
+    h.run_until("the first answer", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::MediaFailed { .. }))
+    });
+    assert!(list.has(during, now_secs()), "noted while signed in");
+
+    h.http.serve_bytes(late, 404, Vec::new());
+    let release = h.http.hold_bytes(late);
+    h.send(Command::FetchMedia { url: late.into() });
+    let deadline = Instant::now() + WAIT;
+    while !h.http.downloads().iter().any(|u| u == late) {
+        assert!(Instant::now() < deadline, "not asked");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    sign_out(&mut h);
+    release.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!list.has(late, now_secs()));
+}
+
 /// Links are removed or passed by, never followed.
 #[cfg(unix)]
 #[test]
