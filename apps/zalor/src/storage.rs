@@ -11,7 +11,7 @@
 //! | saved files | `Zalo Received Files` (ZARF) | files saved to the user's own folder; counted, never deleted |
 //! | cache | Chromium cache, `Zalo Temp`, stickers, the search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<cache>/tmp/<process>` (videos), `sticker-store/`, `search-index/` |
 //! | system data | databases, settings | `chat-cache/`, `list-cache/`, `settings-cache/`, drafts, to-dos, sessions, keys, settings |
-//! | other accounts | `<other uid>` folders | every per-account file of an account that is not signed in; its login and keys stay |
+//! | other accounts | `<other uid>` folders | every per-account file of an account that is not signed in (chats, synced history, imported history, drafts, saved bank accounts, preferences); its login and keys stay |
 //!
 //! Everything here is plain file work on a [`Dirs`], so the tests run on a temporary directory.
 
@@ -21,6 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use zalo_client::sync2::HistoryStore;
 use zalor_model::storage::{ConvKind, ConvUsage, DiskSpace, MediaItem, MediaType, StorageReport};
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
@@ -49,6 +50,8 @@ pub struct Dirs {
     pub cache: PathBuf,
     /// Where videos for the in-app player and files being opened go (`<cache>/tmp/<process>`).
     pub temp: PathBuf,
+    /// Where the accounts' preferences are (`settings.json`'s directory).
+    pub config: Option<PathBuf>,
 }
 
 impl Dirs {
@@ -59,6 +62,7 @@ impl Dirs {
             data: project.data_dir().to_path_buf(),
             cache: project.cache_dir().to_path_buf(),
             temp: crate::real::temp_dir(),
+            config: None,
         })
     }
 }
@@ -99,47 +103,72 @@ fn remove_counted(path: &Path) -> io::Result<u64> {
     result.map(|()| bytes)
 }
 
-/// The names (without `.json`) of the per-account files in `<data>/<dir>`.
-fn account_files(data: &Path, dir: &str) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = fs::read_dir(data.join(dir)) else {
+/// The per-account folders of `<data>` besides the ones above, whose files are also named for
+/// their account.
+const OTHER_PER_ACCOUNT: [&str; 4] = ["imported-history", "attachments", "queues", "history"];
+
+/// The ids the files and folders of `dir` are named for.
+fn named_in(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
     };
     entries
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let uid = name.strip_suffix(".json").unwrap_or(&name).to_owned();
-            plain(&uid).then(|| (uid, e.path()))
+            let uid = name.split('.').next().unwrap_or_default();
+            plain(uid).then(|| uid.to_owned())
         })
         .collect()
 }
 
-/// Every account that has data here: the ids of the per-account files and of `media/<uid>`.
-fn known_accounts(data: &Path) -> HashSet<String> {
+/// The imported history of earlier versions, when its messages show it is not `account`'s.
+fn others_old_history(data: &Path, account: &str) -> Option<(String, PathBuf)> {
+    let path = crate::backup::history_path(data);
+    let owner = crate::backup::load_history(&path).ok()?.owner()?;
+    (plain(&owner) && owner != account).then_some((owner, path))
+}
+
+/// Every account that has files here.
+fn known_accounts(dirs: &Dirs) -> HashSet<String> {
     let mut found: HashSet<String> = CACHE_PER_ACCOUNT
         .iter()
         .chain(&SYSTEM_PER_ACCOUNT)
-        .flat_map(|dir| account_files(data, dir))
-        .map(|(uid, _)| uid)
+        .chain(&OTHER_PER_ACCOUNT)
+        .chain(&["media"])
+        .flat_map(|dir| named_in(&dirs.data.join(dir)))
         .collect();
-    if let Ok(entries) = fs::read_dir(data.join("media")) {
-        found.extend(
-            entries
-                .flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| plain(n)),
-        );
+    if let Some(config) = &dirs.config {
+        found.extend(named_in(&config.join(zalor_ui::account_prefs::DIR)));
     }
     found
 }
 
 /// Everything `uid` has on disk besides its login and keys.
-fn account_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = CACHE_PER_ACCOUNT
+fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
+    let data = &dirs.data;
+    let mut files: Vec<PathBuf> = CACHE_PER_ACCOUNT
         .iter()
         .chain(&SYSTEM_PER_ACCOUNT)
+        .chain(&["imported-history", "attachments", "queues"])
         .map(|dir| data.join(dir).join(format!("{uid}.json")))
         .collect();
+    files.push(data.join("recent-search").join(format!("{uid}.words.json")));
+    if let Some(config) = &dirs.config {
+        let dir = config.join(zalor_ui::account_prefs::DIR);
+        files.push(dir.join(format!("{uid}.json")));
+    }
+    let mut paths = Vec::new();
+    for file in files {
+        // What a killed process left while writing it, and what was set aside as damaged.
+        for suffix in [".tmp", ".bad"] {
+            let mut beside = file.clone().into_os_string();
+            beside.push(suffix);
+            paths.push(PathBuf::from(beside));
+        }
+        paths.push(file);
+    }
+    paths.push(HistoryStore::dir_in(data, uid));
     paths.push(data.join("media").join(uid));
     paths
 }
@@ -211,15 +240,20 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         at_ms: now_ms,
         ..StorageReport::default()
     };
-    let others: Vec<String> = known_accounts(data)
-        .into_iter()
-        .filter(|u| u != account)
-        .collect();
+    let mut others: HashSet<String> = known_accounts(dirs);
+    others.remove(account);
+    let mut other_paths: Vec<PathBuf> =
+        others.iter().flat_map(|u| account_paths(dirs, u)).collect();
+    if let Some((owner, path)) = others_old_history(data, account) {
+        others.insert(owner);
+        other_paths.push(path);
+    }
     report.other_account_count = others.len();
-    report.other_accounts = others
+    report.other_accounts = other_paths.iter().map(|p| size_of(p)).sum();
+    let others_in_data: u64 = other_paths
         .iter()
-        .flat_map(|u| account_paths(data, u))
-        .map(|p| size_of(&p))
+        .filter(|p| p.starts_with(data))
+        .map(|p| size_of(p))
         .sum();
     report.chat_data = download_index::downloads_dir(data, account).map_or(0, |d| size_of(&d));
     let cache = cache_paths(dirs, account);
@@ -231,7 +265,7 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .sum();
     report.system = size_of(data)
         .saturating_sub(report.chat_data)
-        .saturating_sub(report.other_accounts)
+        .saturating_sub(others_in_data)
         .saturating_sub(cache_in_data);
 
     let index = download_index::load(data, account);
@@ -373,17 +407,22 @@ pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u
 /// Removes the data of every account but `account`. Their login and keys (`session.json`,
 /// `e2ee/`, trust links) stay, so signing in to one again still works.
 pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
+    // Without knowing who is signed in, every account would be another one.
+    if !plain(account) {
+        return Err(io::Error::other("no account is signed in"));
+    }
+    let mut paths: Vec<PathBuf> = known_accounts(dirs)
+        .iter()
+        .filter(|uid| *uid != account)
+        .flat_map(|uid| account_paths(dirs, uid))
+        .collect();
+    paths.extend(others_old_history(&dirs.data, account).map(|(_, path)| path));
     let mut freed = 0;
     let mut failure = None;
-    for uid in known_accounts(&dirs.data) {
-        if uid == account {
-            continue;
-        }
-        for path in account_paths(&dirs.data, &uid) {
-            match remove_counted(&path) {
-                Ok(n) => freed += n,
-                Err(e) => failure = Some(e),
-            }
+    for path in paths {
+        match remove_counted(&path) {
+            Ok(n) => freed += n,
+            Err(e) => failure = Some(e),
         }
     }
     failure.map_or(Ok(freed), Err)
@@ -500,6 +539,7 @@ mod tests {
             data: root.path().join("data"),
             cache: root.path().join("cache"),
             temp: root.path().join("tmp"),
+            config: Some(root.path().join("config")),
         }
     }
 
@@ -699,6 +739,43 @@ mod tests {
             "not the saved file"
         );
         assert_eq!(scan(&d, "me", 0).chat_data, 1000);
+    }
+
+    /// Everything the confirmation names goes, for the other accounts only.
+    #[test]
+    fn another_accounts_bank_accounts_preferences_and_history_go_too() {
+        let root = TempDir::new("storage-others");
+        let d = dirs(&root);
+        let config = d.config.clone().unwrap();
+        let files = |uid: &str| {
+            [
+                d.data.join("attachments").join(format!("{uid}.json")),
+                d.data.join("imported-history").join(format!("{uid}.json")),
+                d.data
+                    .join("recent-search")
+                    .join(format!("{uid}.words.json")),
+                d.data.join("history").join(uid).join("part"),
+                d.data.join("queues").join(format!("{uid}.json")),
+                config.join("accounts").join(format!("{uid}.json")),
+            ]
+        };
+        for file in files("me").iter().chain(&files("old")) {
+            put(file, 10);
+        }
+        let kept = [
+            d.data.join("attachments/unowned-data.json"),
+            config.join("accounts/unowned-data.json"),
+            d.data.join("e2ee/old.json"),
+        ];
+        for file in &kept {
+            put(file, 10);
+        }
+        let report = scan(&d, "me", 0);
+        assert_eq!((report.other_account_count, report.other_accounts), (1, 60));
+        assert!(clear_other_accounts(&d, "").is_err());
+        assert_eq!(clear_other_accounts(&d, "me").unwrap(), 60);
+        assert!(files("old").iter().all(|file| !file.exists()));
+        assert!(files("me").iter().chain(&kept).all(|file| file.exists()));
     }
 
     #[test]

@@ -344,6 +344,14 @@ impl AppPrefs {
         all
     }
 
+    /// Drops the preferences of every account but the signed-in one ("Remove other accounts'
+    /// data"). Whether a sync was suggested to them goes too; a passcode stays with its login.
+    pub fn forget_other_accounts(&mut self) {
+        self.accounts = Arc::default();
+        let account = self.account.clone();
+        Arc::make_mut(&mut self.sync_handled).retain(|uid| Some(uid) == account.as_ref());
+    }
+
     /// Replaces the preferences of `uid` (a restore).
     pub fn put_account(&mut self, uid: &str, prefs: AccountPrefs) {
         if self.account.as_deref() == Some(uid) {

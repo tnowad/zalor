@@ -373,6 +373,7 @@ fn main() -> ExitCode {
         });
     }
     let data_dir = zalo_client::session::data_dir().ok();
+    let storage_config = config_dir.clone();
     let backups = backup::BackupRunner::new(
         model.clone(),
         backup::Dirs {
@@ -406,7 +407,8 @@ fn main() -> ExitCode {
     if let Some(system) = system {
         integration = integration.with_system(system);
     }
-    if let Some(dirs) = storage::Dirs::system() {
+    if let Some(mut dirs) = storage::Dirs::system() {
+        dirs.config = storage_config;
         integration = integration.with_storage(storage::StorageRunner::new(dirs, waker.clone()));
     }
     if let Some(guard) = start_guard {

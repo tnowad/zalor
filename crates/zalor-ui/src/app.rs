@@ -1779,6 +1779,12 @@ impl UiApp {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned());
                 if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
+                    if job == crate::StorageJob::ClearOtherAccounts {
+                        // Out of the settings before the files go, so no save brings them back.
+                        self.app_prefs.forget_other_accounts();
+                        desktop.hooks.app_prefs_changed(&self.app_prefs);
+                        self.reported_app_prefs = self.app_prefs.clone();
+                    }
                     desktop
                         .hooks
                         .storage_request(crate::StorageRequest { account, job });
