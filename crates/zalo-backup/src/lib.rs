@@ -8,6 +8,7 @@
 //! ```
 //! The decompressed payload is the concatenation of all files in TOC order.
 
+mod bounded;
 mod crypto;
 pub mod messages;
 pub mod sqlite;
@@ -184,7 +185,9 @@ fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
         toc.push((sanitize(&String::from_utf8_lossy(raw))?, size));
     }
 
-    let payload = decompress(&pt[cur.pos..])?;
+    // The decoder panics on some damaged streams.
+    let payload = std::panic::catch_unwind(|| decompress(&pt[cur.pos..]))
+        .unwrap_or(Err(BackupError::Decompress))?;
     let mut off = 0usize;
     toc.into_iter()
         .map(|(name, size)| {
@@ -219,17 +222,17 @@ fn decompress(data: &[u8]) -> Result<Vec<u8>, BackupError> {
             .windows(2)
             .rposition(|w| w == XZ_FOOTER)
             .map_or(data.len(), |p| p + 2);
-        if lzma_rs::xz_decompress(&mut &data[..end], &mut out).is_ok() {
+        if bounded::xz(&data[..end], &mut out) {
             return Ok(out);
         }
         out.clear();
     }
     let unpadded = strip_pkcs7(data);
-    if lzma_rs::lzma_decompress(&mut &unpadded[..], &mut out).is_ok() {
+    if bounded::lzma(unpadded, &mut out) {
         return Ok(out);
     }
     out.clear();
-    if lzma_rs::xz_decompress(&mut &unpadded[..], &mut out).is_ok() {
+    if bounded::xz(unpadded, &mut out) {
         return Ok(out);
     }
     Err(BackupError::Decompress)
@@ -401,6 +404,35 @@ mod tests {
                     let _ = opened.rows(&table);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn damaged_containers_are_refused_without_a_panic() {
+        let entries = [Entry {
+            name: "msg.db".into(),
+            data: (0..3000_u32).map(|i| (i % 251) as u8).collect(),
+        }];
+        let ct = build(&entries, "k");
+        let pt = decrypt_container(&ct, &derive_key_v2("k")).unwrap();
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for round in 0..3000 {
+            let mut data = pt.clone();
+            for _ in 0..=next(6) {
+                // Past the magic, mostly near the table of contents and the stream headers.
+                let at = TOC_OFFSET + next(if round % 2 == 0 { 80 } else { data.len() - TOC_OFFSET });
+                data[at] = next(256) as u8;
+            }
+            if round % 5 == 0 {
+                data.truncate(TOC_OFFSET + next(data.len() - TOC_OFFSET));
+            }
+            let _ = unpack(&data);
         }
     }
 }
