@@ -3017,3 +3017,7 @@ maker.reset = Làm lại
 maker.save = Lưu sticker
 maker.empty = Không còn gì trong ảnh
 maker.full = Bạn đã có {n} sticker, là số tối đa.
+widget.load_from = Tải thẻ từ {host}
+widget.picture_from = Ảnh từ {host}, nhấn để tải
+editor.too_large = Ảnh quá lớn nên không sửa được: {size}
+widget.shortened = Thẻ này đã được rút ngắn

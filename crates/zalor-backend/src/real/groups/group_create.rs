@@ -152,9 +152,16 @@ pub(in crate::real) async fn upload_avatar<T: Transport + 'static>(
     group: &str,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let img = photo::fit(img, AVATAR_SIDE);
-    let jpeg = photo::encode_jpeg_under(&img, AVATAR_MAX_BYTES)?;
+    let bytes = bytes.to_vec();
+    // The picture can be a very large one: not on the backend's own thread.
+    let (img, jpeg) = tokio::task::spawn_blocking(move || {
+        let img = zalor_ui::picture::decode_own(&bytes).map_err(|e| e.to_string())?;
+        let img = photo::fit(img, AVATAR_SIDE);
+        let jpeg = photo::encode_jpeg_under(&img, AVATAR_MAX_BYTES)?;
+        Ok::<_, String>((img, jpeg))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let up = UploadGroupAvatar {
         group_id: group.to_owned(),
         self_uid: live.uid.clone(),

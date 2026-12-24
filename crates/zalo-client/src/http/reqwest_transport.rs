@@ -17,6 +17,9 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 const MAX_RESPONSE_BYTES: u64 = 64 << 20;
 /// Longest download held in memory when the caller names no limit (Sync V2 batch files).
 const MAX_DOWNLOAD_BYTES: u64 = 256 << 20;
+/// The URL fragment that keeps a download on Zalo's hosts, every redirect included (the same
+/// text as `zalor_model::links::ZALO_ONLY`).
+pub const ZALO_ONLY: &str = "zalor-zalo-only";
 /// Most redirects a download follows (reqwest's own default).
 const MAX_REDIRECTS: usize = 10;
 
@@ -93,18 +96,24 @@ impl ReqwestTransport {
     }
 
     /// `GET url`, checking the address of the request and of every redirect (see [`guard`]).
-    /// Cookies from the jar go to the hosts they belong to; answers cannot add to the jar.
+    /// The address may be one a message names, so cookies go only where [`download_cookie`]
+    /// allows, hop by hop; answers cannot add to the jar.
     async fn fetch(
         &self,
         mut url: Url,
         timeout: Duration,
     ) -> Result<reqwest::Response, TransportError> {
+        // Asked for without the user doing anything: it stays with Zalo, or is not fetched.
+        let zalo_only = url.fragment() == Some(ZALO_ONLY);
         for _ in 0..=MAX_REDIRECTS {
+            if zalo_only && !is_zalo_host(&url) {
+                return Err(TransportError::Other("refused: not a Zalo host".into()));
+            }
             guard::check(&url, self.loopback, self.behind_proxy)
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
             let mut rb = self.downloads.get(url.clone()).timeout(timeout);
-            if let Some(cookie) = self.jar.cookie_header(&url) {
+            if let Some(cookie) = download_cookie(&self.jar, &url) {
                 rb = rb.header(COOKIE, cookie);
             }
             let resp = rb.send().await.map_err(|e| download_error(&e))?;
@@ -329,6 +338,14 @@ fn message_without_query(e: &reqwest::Error) -> String {
         }
         _ => msg,
     }
+}
+
+/// The `Cookie` header of a download: only over https and only for Zalo's own hosts, whatever
+/// else the jar holds. Over plain http a cookie without `Secure` could be read on the way.
+fn download_cookie(jar: &CookieJar, url: &Url) -> Option<String> {
+    (url.scheme() == "https" && is_zalo_host(url))
+        .then(|| jar.cookie_header(url))
+        .flatten()
 }
 
 /// The domains Zalo serves its API, login and chat from.

@@ -5,6 +5,7 @@
 
 use std::io::Cursor;
 
+use image::codecs::gif::GifDecoder;
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, ImageResult, Limits};
 
 /// How large a picture may be before it is not decoded.
@@ -156,6 +157,17 @@ pub fn decoder_within(bytes: &[u8], bounds: Bounds) -> Result<impl ImageDecoder 
     if decoder.total_bytes() > bounds.alloc {
         return Err(Error::TooLarge { width, height });
     }
+    Ok(decoder)
+}
+
+/// A decoder of the frames of a received GIF with no side over `side`. A GIF names its canvas,
+/// and the decoder has no limits of its own.
+pub fn gif(bytes: &[u8], side: u32) -> Result<GifDecoder<Cursor<&[u8]>>, Error> {
+    let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+    let mut limits = limits();
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    decoder.set_limits(limits)?;
     Ok(decoder)
 }
 
