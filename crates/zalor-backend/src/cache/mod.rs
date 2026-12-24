@@ -26,7 +26,7 @@ mod store;
 mod tests;
 mod writer;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
-use zalor_model::{ClientEvent, Snapshot};
+use zalor_model::{ClientEvent, MessageBody, MsgId, Snapshot};
 use zalor_ui::SharedModel;
 
 use store::{Single, beside};
@@ -175,7 +175,10 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
     };
     let single = single_path(&folder);
     match store::read_single(&single) {
-        Single::Cache(snapshot) => return Ok(Some(*snapshot)),
+        Single::Cache(mut snapshot) => {
+            keep_stars(&folder, &mut snapshot);
+            return Ok(Some(*snapshot));
+        }
         Single::Unreadable => aside(&single)?,
         Single::Stub(_) | Single::Missing => {}
     }
@@ -192,6 +195,35 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
         Err(store::Unusable::Damaged) => aside(&folder).map(|()| None),
         Err(store::Unusable::Empty) => Ok(None),
     }
+}
+
+/// Stars are on this computer only, and an earlier version that ran since the folder was
+/// written started without them: they are taken over from the folder. Not those of a
+/// disappearing message, whose time may have passed meanwhile, or of one recalled since.
+fn keep_stars(folder: &Path, newer: &mut Snapshot) {
+    let Ok(older) = store::read_folder(folder) else {
+        return;
+    };
+    let older = older.snapshot;
+    let disappearing: HashSet<&MsgId> = [&older.vanish, &newer.vanish]
+        .into_iter()
+        .flat_map(|v| v.messages.iter().map(|(id, _)| id))
+        .collect();
+    let recalled: HashSet<&MsgId> = newer
+        .messages
+        .iter()
+        .flat_map(|chat| &chat.messages)
+        .filter(|m| m.body == MessageBody::Recalled)
+        .map(|m| &m.server_id)
+        .collect();
+    let stars: Vec<_> = older
+        .starred
+        .iter()
+        .filter(|s| !disappearing.contains(&s.server_id) && !recalled.contains(&s.server_id))
+        .cloned()
+        .collect();
+    // A star that is there already is not added twice.
+    newer.starred.extend(stars);
 }
 
 /// Replaces the account's cache with `snapshot`.

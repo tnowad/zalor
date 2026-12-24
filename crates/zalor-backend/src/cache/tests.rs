@@ -1152,3 +1152,49 @@ fn temporary_files_beside_the_folders_go_at_start() {
     restore(&quiet_model().0, d.path()).unwrap();
     assert!(left.iter().all(|file| !file.exists()));
 }
+
+/// Stars are on this computer only: an earlier version that ran in between started without
+/// them, and they are still there afterwards. A recalled one is not.
+#[test]
+fn stars_outlive_a_run_of_an_earlier_version() {
+    let d = dir("stars");
+    let model = populated();
+    receive(&model, "g:2", "777");
+    receive(&model, "g:2", "778");
+    let conv = ConvId::new("g:2");
+    for id in ["777", "778"] {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        let uid = state
+            .messages(&conv)
+            .and_then(|w| w.by_server_id(&MsgId::new(id)))
+            .map(|m| m.uid)
+            .unwrap();
+        assert!(state.set_starred(&conv, uid, true, Timestamp(20_000)));
+    }
+    save_model(&model, d.path());
+
+    // What it wrote: its own chats, no stars, and one of the messages recalled since.
+    let mut older = snapshot_of(&model);
+    older.starred.clear();
+    for message in older.messages.iter_mut().flat_map(|c| &mut c.messages) {
+        if message.server_id == MsgId::new("778") {
+            message.body = MessageBody::Recalled;
+        }
+    }
+    fs::write(
+        single_path(&folder(d.path())),
+        serde_json::to_vec(&older).unwrap(),
+    )
+    .unwrap();
+
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    save_model(&next, d.path());
+    let stars: Vec<String> = loaded(d.path())
+        .starred
+        .iter()
+        .map(|s| s.server_id.as_str().to_owned())
+        .collect();
+    assert_eq!(stars, ["777"]);
+}
