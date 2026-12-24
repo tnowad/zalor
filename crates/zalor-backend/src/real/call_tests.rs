@@ -683,6 +683,8 @@ async fn incoming_call_answered_then_peer_hangs_up() {
 
     rig.inputs.send(CallInput::Answer).unwrap();
     rig.until(phase_is(CallPhase::Connected)).await;
+    // The answer is queued before the phase changes, but a worker task sends it.
+    assert!(wait_for(&mut rig, 5, |rig| rig.signals.sent().len() > 1).await);
     let sent = rig.signals.sent();
     assert_eq!(sent[1].0, 11303);
     assert_eq!(sent[1].1["status"], 0);
