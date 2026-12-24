@@ -3,6 +3,7 @@
 
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
+use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
@@ -78,7 +79,7 @@ impl ContactPicker {
                             });
                         }
                         if people.is_empty() {
-                            ui.label(t("attach.no_friends"));
+                            EmptyState::new(t("attach.no_friends")).show(ui);
                         }
                     });
                 finger_scroll(ui, &scrolled);
@@ -337,6 +338,8 @@ impl BankDialog {
             .selected_text(current)
             .width(300.0_f32.min(ui.available_width()))
             .height(300.0)
+            // A tap on the search field is not a choice; a row closes the list itself.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
                 TextField::search("bank-search", &mut self.bank_query).show(ui);
                 let q = self.bank_query.to_lowercase();
@@ -645,6 +648,71 @@ mod tests {
         // An empty screenshot is an error, not an empty PNG.
         let empty = image::RgbaImage::new(0, 0);
         assert!(matches!(encode(&empty, None), CropOutcome::Failed(_)));
+    }
+
+    #[test]
+    fn a_tap_on_the_bank_search_keeps_the_bank_list_open() {
+        let mut state = crate::responsive_tests::signed_in_state();
+        state.apply(zalor_model::ClientEvent::Attach(
+            zalor_model::attach::AttachEvent::BanksLoaded(vec![zalor_model::attach::Bank {
+                bin: "970436".into(),
+                short_name: "Vietcombank".into(),
+                name: "Vietcombank".into(),
+                logo_url: None,
+            }]),
+        ));
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut dialog = BankDialog::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                dialog.show(ui.ctx(), &state, &[]);
+            });
+            out.textures_delta.clear();
+            painted(&out).1
+        };
+        let find = |texts: &[(String, Rect)], want: &str| {
+            texts
+                .iter()
+                .find(|(t, _)| t == want)
+                .map(|(_, r)| r.center())
+        };
+        let mut tap = |at: Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(at), button(true)]);
+            frame(vec![button(false)]);
+            frame(Vec::new());
+            frame(Vec::new())
+        };
+        let texts = tap(Pos2::ZERO);
+        let combo = find(&texts, crate::i18n::t("attach.choose_bank"));
+        let combo = combo.unwrap_or_else(|| panic!("no bank box: {texts:?}"));
+        let texts = tap(combo);
+        let row = find(&texts, "Vietcombank").expect("the list is open");
+        // The search field is the line above the first bank.
+        let texts = tap(row - vec2(0.0, 40.0));
+        assert!(
+            find(&texts, "Vietcombank").is_some(),
+            "closed by the search"
+        );
+        let texts = tap(find(&texts, "Vietcombank").expect("open"));
+        assert!(
+            find(&texts, "Vietcombank").is_some(),
+            "the chosen bank is in the box"
+        );
+        let at = find(&texts, "Vietcombank").expect("shown");
+        assert!((at.y - combo.y).abs() < 4.0, "the list closed: {at:?}");
     }
 
     // ---- the screenshot dialog's layout ----
