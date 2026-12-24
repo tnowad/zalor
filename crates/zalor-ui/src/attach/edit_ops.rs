@@ -141,16 +141,157 @@ pub fn text_height(width: u32, height: u32) -> u32 {
     (width.min(height) / 14).clamp(12, 160)
 }
 
-/// Paints `text` in `color` on `img`, its top left corner at `at`, with the UI's own fonts
-/// (colour emoji keep their colours).
-pub fn draw_text(ctx: &Context, img: &mut RgbaImage, text: &str, at: Point, color: Color32) {
+/// How the editor's text looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextStyle {
+    #[default]
+    Plain,
+    /// A dark or light edge around the letters, to read on any picture.
+    Outline,
+    /// On a filled label of the chosen colour.
+    Label,
+}
+
+impl TextStyle {
+    pub const ALL: [Self; 3] = [Self::Plain, Self::Outline, Self::Label];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Plain => "editor.style_plain",
+            Self::Outline => "editor.style_outline",
+            Self::Label => "editor.style_label",
+        }
+    }
+}
+
+/// Black or white, whichever reads on `color`.
+fn contrast(color: Color32) -> Color32 {
+    let luma = u32::from(color.r()) * 299 + u32::from(color.g()) * 587 + u32::from(color.b()) * 114;
+    if luma > 140_000 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// Text to put on a picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stamp {
+    pub text: String,
+    /// The height of a line in image pixels.
+    pub height: f32,
+    pub color: Color32,
+    pub style: TextStyle,
+    /// `at` is the middle of the text, not its top left corner.
+    pub centred: bool,
+}
+
+/// Paints `stamp` at `at` (fractions of the picture) with the UI's own fonts (colour emoji keep
+/// their colours).
+#[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
+pub fn draw_stamp(ctx: &Context, img: &mut RgbaImage, stamp: &Stamp, at: Point) {
+    let ppp = ctx.pixels_per_point();
+    let size = stamp.height / ppp;
+    let galley_size = ctx.fonts_mut(|f| {
+        f.layout_no_wrap(stamp.text.clone(), FontId::proportional(size), stamp.color)
+            .size()
+    }) * ppp;
+    let mut origin = (at.0 * img.width() as f32, at.1 * img.height() as f32);
+    if stamp.centred {
+        origin = (
+            origin.0 - galley_size.x / 2.0,
+            origin.1 - galley_size.y / 2.0,
+        );
+    }
+    let text = &stamp.text;
+    match stamp.style {
+        TextStyle::Plain => draw_glyphs(ctx, img, text, size, origin, stamp.color),
+        TextStyle::Outline => {
+            let edge = (stamp.height / 16.0).max(1.0);
+            for step in 0..8_u8 {
+                let (sin, cos) = (f32::from(step) * std::f32::consts::FRAC_PI_4).sin_cos();
+                let moved = (origin.0 + edge * cos, origin.1 + edge * sin);
+                draw_glyphs(ctx, img, text, size, moved, contrast(stamp.color));
+            }
+            draw_glyphs(ctx, img, text, size, origin, stamp.color);
+        }
+        TextStyle::Label => {
+            let pad = stamp.height / 4.0;
+            fill_rounded(
+                img,
+                (origin.0 - pad, origin.1 - pad / 2.0),
+                (
+                    origin.0 + galley_size.x + pad,
+                    origin.1 + galley_size.y + pad / 2.0,
+                ),
+                pad,
+                stamp.color,
+            );
+            draw_glyphs(ctx, img, text, size, origin, contrast(stamp.color));
+        }
+    }
+}
+
+/// A rectangle with round corners, from `min` to `max` in image pixels.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to the picture"
+)]
+fn fill_rounded(
+    img: &mut RgbaImage,
+    min: (f32, f32),
+    max: (f32, f32),
+    radius: f32,
+    color: Color32,
+) {
+    let (w, h) = img.dimensions();
+    let clamp = |v: f32, side: u32| v.clamp(0.0, side as f32) as u32;
+    for y in clamp(min.1, h)..clamp(max.1, h) {
+        for x in clamp(min.0, w)..clamp(max.0, w) {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (min.0 + radius - px).max(px - (max.0 - radius)).max(0.0);
+            let dy = (min.1 + radius - py).max(py - (max.1 - radius)).max(0.0);
+            if dx * dx + dy * dy <= radius * radius {
+                img.put_pixel(x, y, Rgba(color.to_array()));
+            }
+        }
+    }
+}
+
+/// Turns the part of `img` in `rect` into a soft blur that cannot be read back: the detail is
+/// thrown away before it is smoothed.
+pub fn blur(img: &RgbaImage, r: PixelRect) -> RgbaImage {
+    let mut out = img.clone();
+    let part = crop(img, r);
+    let block = (img.width().max(img.height()) / 60).max(8);
+    let small = imageops::thumbnail(
+        &part,
+        (part.width() / block).max(1),
+        (part.height() / block).max(1),
+    );
+    let soft = imageops::resize(
+        &imageops::blur(&small, 1.0),
+        part.width(),
+        part.height(),
+        imageops::FilterType::Triangle,
+    );
+    imageops::replace(&mut out, &soft, i64::from(r.x), i64::from(r.y));
+    out
+}
+
+/// Glyphs of one line with their top left corner at `origin` (image pixels).
+fn draw_glyphs(
+    ctx: &Context,
+    img: &mut RgbaImage,
+    text: &str,
+    size: f32,
+    origin: (f32, f32),
+    color: Color32,
+) {
     let (width, height) = img.dimensions();
     let ppp = ctx.pixels_per_point();
-    #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
-    let (size, origin) = (
-        text_height(width, height) as f32 / ppp,
-        (at.0 * width as f32, at.1 * height as f32),
-    );
     let (galley, atlas) = ctx.fonts_mut(|f| {
         let galley = f.layout_no_wrap(text.to_owned(), FontId::proportional(size), color);
         (galley, f.image())
@@ -269,12 +410,58 @@ mod tests {
     }
 
     #[test]
+    fn a_blur_covers_only_the_selection_and_loses_the_detail() {
+        let img = checker(64, 64);
+        let r = PixelRect {
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+        };
+        let out = blur(&img, r);
+        assert!(out.get_pixel(10, 10).0[0].abs_diff(out.get_pixel(11, 10).0[0]) < 8);
+        assert_eq!(out.get_pixel(40, 40), img.get_pixel(40, 40));
+    }
+
+    #[test]
+    fn a_label_is_filled_and_an_outline_has_an_edge() {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let stamp = |style| Stamp {
+                text: "MM".into(),
+                height: 40.0,
+                color: Color32::from_rgb(255, 0, 0),
+                style,
+                centred: true,
+            };
+            let grey = RgbaImage::from_pixel(400, 200, Rgba([128, 128, 128, 255]));
+            let mut label = grey.clone();
+            draw_stamp(ui.ctx(), &mut label, &stamp(TextStyle::Label), (0.5, 0.5));
+            let red = label.pixels().filter(|p| p.0 == [255, 0, 0, 255]).count();
+            assert!(red > 1000, "{red}");
+            assert_eq!(label.get_pixel(5, 5).0, [128, 128, 128, 255]);
+            let mut edged = grey;
+            draw_stamp(ui.ctx(), &mut edged, &stamp(TextStyle::Outline), (0.5, 0.5));
+            assert!(edged.pixels().any(|p| p.0[0] > 230 && p.0[1] > 230));
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
     fn text_is_painted_at_its_place() {
         let ctx = Context::default();
         crate::fonts::install(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let mut img = RgbaImage::from_pixel(400, 200, Rgba([0, 0, 0, 255]));
-            draw_text(ui.ctx(), &mut img, "MM", (0.5, 0.25), Color32::RED);
+            let stamp = Stamp {
+                text: "MM".into(),
+                height: 14.0,
+                color: Color32::RED,
+                style: TextStyle::Plain,
+                centred: false,
+            };
+            draw_stamp(ui.ctx(), &mut img, &stamp, (0.5, 0.25));
             let lit: Vec<(u32, u32)> = img
                 .enumerate_pixels()
                 .filter(|(_, _, p)| p.0[0] > 128)

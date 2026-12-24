@@ -42,7 +42,7 @@ const DATA: &[(&str, usize)] = &[
     ("app/mod.rs", 1),
     // The colour the drawing tools put into a picture, and the pixel arithmetic of editing one.
     ("attach/dialogs.rs", 1),
-    ("attach/edit_ops.rs", 1),
+    ("attach/edit_ops.rs", 3),
     ("attach/editor.rs", 5),
     // Chat label colours as the server sends them, and the grey for one it cannot read.
     ("chats/chat_list_menu.rs", 2),

@@ -16,6 +16,7 @@ pub(crate) mod dialogs;
 mod edit_ops;
 mod editing;
 pub mod editor;
+mod history;
 #[cfg(test)]
 mod layout_tests;
 pub mod pick;
