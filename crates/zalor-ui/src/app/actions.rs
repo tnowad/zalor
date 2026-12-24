@@ -220,6 +220,7 @@ impl UiApp {
             BannerAction::DismissError => core.state_mut().dismiss_error(),
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
             BannerAction::DismissInfo => core.state_mut().dismiss_info(),
+            BannerAction::DismissUnshown => core.state_mut().dismiss_unshown(),
             BannerAction::CancelSync => {
                 if let Some(c) = core.state_mut().cancel_sync() {
                     core.dispatch(c);
