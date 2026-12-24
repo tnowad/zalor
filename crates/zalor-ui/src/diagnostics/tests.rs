@@ -72,7 +72,7 @@ fn a_stored_line_holds_no_secret() {
 }
 
 /// The formatted log lines of calls, chat looks, contact tools, catalogs and the realtime
-/// events: whatever their value holds, the stored line has none of it.
+/// events, and of the chat export: whatever their value holds, the stored line has none of it.
 #[test]
 fn the_newer_log_lines_store_nothing_of_their_values() {
     let line = |args: std::fmt::Arguments<'_>| {
@@ -97,6 +97,13 @@ fn the_newer_log_lines_store_nothing_of_their_values() {
             line(format_args!("cannot write the vCard file: {secret}")),
             line(format_args!("cannot open the save dialog: {secret}")),
             line(format_args!("a thumbnail was not uploaded: {secret}")),
+            line(format_args!(
+                "cannot read the synced history of a conversation: {secret}"
+            )),
+            line(format_args!("a download for keeping failed: {secret}")),
+            line(format_args!(
+                "cannot take a message out of the synced history: {secret}"
+            )),
         ] {
             assert_clean(&stored);
             assert!(stored.contains("x.rs:7: [withheld]"), "{stored}");

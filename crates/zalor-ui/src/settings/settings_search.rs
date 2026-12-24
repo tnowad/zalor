@@ -117,6 +117,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("storage.auto_max", Page::Storage),
     ("storage.allowed_ext", Page::Storage),
     ("storage.data", Page::Storage),
+    ("export.title", Page::Storage),
     ("storage.chat_data", Page::Storage),
     ("ownerless.title", Page::Storage),
     ("settings.page_sync", Page::Sync),
@@ -152,7 +153,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
         "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
         "settings.background_delivery" => os == "android",
-        "settings.detect_qr" => !os.is_empty(),
+        "settings.detect_qr" | "export.title" => !os.is_empty(),
         _ => true,
     }
 }
