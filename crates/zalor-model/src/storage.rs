@@ -154,6 +154,60 @@ impl ConvFilter {
     }
 }
 
+/// The kinds of downloaded media the clean-up page tells apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaType {
+    /// Pictures and GIFs.
+    Photos,
+    Videos,
+    Files,
+    Voice,
+}
+
+impl MediaType {
+    pub const ALL: [Self; 4] = [Self::Photos, Self::Videos, Self::Files, Self::Voice];
+}
+
+impl From<AttachmentKind> for MediaType {
+    fn from(kind: AttachmentKind) -> Self {
+        match kind {
+            AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => Self::Photos,
+            AttachmentKind::Video { .. } => Self::Videos,
+            AttachmentKind::Voice => Self::Voice,
+            AttachmentKind::File => Self::Files,
+        }
+    }
+}
+
+/// The size limits of the "larger than" review list, in MiB; 0 lists everything.
+pub const ITEM_SIZES_MB: [u32; 4] = [0, 10, 30, 100];
+
+/// One downloaded file on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaItem {
+    /// What it was downloaded from; names it in a delete job.
+    pub url: String,
+    pub conv: ConvId,
+    pub media: MediaType,
+    /// Its file name on disk.
+    pub name: String,
+    pub size: u64,
+}
+
+/// The disk zalor's data is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskSpace {
+    pub free: u64,
+    pub total: u64,
+}
+
+impl DiskSpace {
+    /// Under 1 GiB or under a twentieth of the disk is left.
+    pub fn is_low(self) -> bool {
+        self.free < 1024 * 1024 * 1024 || self.free.saturating_mul(20) < self.total
+    }
+}
+
 /// The downloaded media of one conversation on this computer, in bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConvUsage {
@@ -168,6 +222,15 @@ pub struct ConvUsage {
 impl ConvUsage {
     pub fn total(&self) -> u64 {
         self.photos + self.videos + self.files + self.voice
+    }
+
+    pub fn bytes(&self, media: MediaType) -> u64 {
+        match media {
+            MediaType::Photos => self.photos,
+            MediaType::Videos => self.videos,
+            MediaType::Files => self.files,
+            MediaType::Voice => self.voice,
+        }
     }
 }
 
@@ -191,6 +254,10 @@ pub struct StorageReport {
     pub other_account_count: usize,
     /// Per conversation, the largest first.
     pub conversations: Vec<ConvUsage>,
+    /// The files those bytes are in, the largest first.
+    pub items: Vec<MediaItem>,
+    /// `None` where the system does not say.
+    pub disk: Option<DiskSpace>,
 }
 
 impl StorageReport {
@@ -206,6 +273,12 @@ pub struct CleanupView {
     pub filter: ConvFilter,
     pub query: String,
     selected: Vec<ConvId>,
+    /// The media types the user unticked.
+    skipped: Vec<MediaType>,
+    /// The "larger than" limit of the item list, in MiB.
+    pub min_mb: u32,
+    /// Ticked items of the item list, by URL.
+    ticked: Vec<String>,
 }
 
 impl CleanupView {
@@ -222,11 +295,15 @@ impl CleanupView {
         let mut shown: Vec<&ConvUsage> = report
             .conversations
             .iter()
-            .filter(|c| c.total() > 0 && !hidden(&c.conv))
+            .filter(|c| self.bytes_of(c) > 0 && !hidden(&c.conv))
             .filter(|c| self.filter.admits(c.kind.unwrap_or(ConvKind::Person)))
             .filter(|c| query.is_empty() || name(&c.conv).to_lowercase().contains(&query))
             .collect();
-        shown.sort_by(|a, b| b.total().cmp(&a.total()).then_with(|| a.conv.cmp(&b.conv)));
+        shown.sort_by(|a, b| {
+            self.bytes_of(b)
+                .cmp(&self.bytes_of(a))
+                .then_with(|| a.conv.cmp(&b.conv))
+        });
         shown
     }
 
@@ -266,8 +343,74 @@ impl CleanupView {
             .conversations
             .iter()
             .filter(|c| self.is_selected(&c.conv))
-            .map(ConvUsage::total)
+            .map(|c| self.bytes_of(c))
             .sum()
+    }
+
+    pub fn includes(&self, media: MediaType) -> bool {
+        !self.skipped.contains(&media)
+    }
+
+    pub fn set_includes(&mut self, media: MediaType, on: bool) {
+        self.skipped.retain(|m| *m != media);
+        if !on {
+            self.skipped.push(media);
+        }
+    }
+
+    /// The chosen media types.
+    pub fn types(&self) -> Vec<MediaType> {
+        MediaType::ALL
+            .into_iter()
+            .filter(|m| self.includes(*m))
+            .collect()
+    }
+
+    /// What `usage` holds of the chosen types.
+    pub fn bytes_of(&self, usage: &ConvUsage) -> u64 {
+        self.types().into_iter().map(|m| usage.bytes(m)).sum()
+    }
+
+    /// The item list: chosen types, at least `min_mb`, file or chat name matching the search.
+    pub fn items<'a>(
+        &self,
+        report: &'a StorageReport,
+        name: impl Fn(&ConvId) -> String,
+        hidden: impl Fn(&ConvId) -> bool,
+    ) -> Vec<&'a MediaItem> {
+        let query = self.query.trim().to_lowercase();
+        let min = u64::from(self.min_mb) * 1024 * 1024;
+        report
+            .items
+            .iter()
+            .filter(|i| self.includes(i.media) && i.size >= min && !hidden(&i.conv))
+            .filter(|i| {
+                query.is_empty()
+                    || i.name.to_lowercase().contains(&query)
+                    || name(&i.conv).to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+
+    pub fn is_ticked(&self, url: &str) -> bool {
+        self.ticked.iter().any(|t| t == url)
+    }
+
+    pub fn tick(&mut self, url: &str, on: bool) {
+        self.ticked.retain(|t| t != url);
+        if on {
+            self.ticked.push(url.to_owned());
+        }
+    }
+
+    /// The ticked items that `shown` lists: what a delete covers, so nothing filtered out of
+    /// sight is deleted.
+    pub fn ticked_in(&self, shown: &[&MediaItem]) -> (Vec<String>, u64) {
+        let picked = shown.iter().filter(|i| self.is_ticked(&i.url));
+        (
+            picked.clone().map(|i| i.url.clone()).collect(),
+            picked.map(|i| i.size).sum(),
+        )
     }
 
     /// Forgets ticks of conversations that are gone from `report` (after a clean-up or a rescan).
@@ -278,6 +421,8 @@ impl CleanupView {
                 .iter()
                 .any(|c| &c.conv == s && c.total() > 0)
         });
+        self.ticked
+            .retain(|t| report.items.iter().any(|i| &i.url == t));
     }
 }
 
@@ -468,6 +613,50 @@ mod tests {
         v.toggle(&ConvId::new("gone"));
         v.retain_known(&r);
         assert!(v.selected().is_empty());
+    }
+
+    #[test]
+    fn types_and_sizes_narrow_the_clean_up() {
+        let mut r = report();
+        let item = |url: &str, media, size| MediaItem {
+            url: url.into(),
+            conv: ConvId::new("u:4"),
+            media,
+            name: url.into(),
+            size,
+        };
+        r.items = vec![
+            item("big.pdf", MediaType::Files, 40 * 1024 * 1024),
+            item("a.jpg", MediaType::Photos, 7),
+        ];
+        let mut v = CleanupView::default();
+        v.set_includes(MediaType::Photos, false);
+        let shown = v.visible(&r, names, |_| false);
+        assert_eq!(shown.len(), 2, "only chats with files are left");
+        assert_eq!(v.bytes_of(shown[0]), 100);
+        v.set_includes(MediaType::Photos, true);
+        v.min_mb = 30;
+        let items = v.items(&r, names, |_| false);
+        assert_eq!(items.len(), 1);
+        v.tick("big.pdf", true);
+        v.tick("a.jpg", true);
+        let (urls, bytes) = v.ticked_in(&items);
+        assert_eq!(urls, ["big.pdf"], "a hidden tick is not deleted");
+        assert_eq!(bytes, 40 * 1024 * 1024);
+        assert!(
+            DiskSpace {
+                free: 5,
+                total: 100
+            }
+            .is_low()
+        );
+        assert!(
+            !DiskSpace {
+                free: 50 << 30,
+                total: 100 << 30
+            }
+            .is_low()
+        );
     }
 
     #[test]

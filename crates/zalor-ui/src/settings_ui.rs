@@ -1109,6 +1109,7 @@ mod tests {
                 files: 3 * 1024 * 1024,
                 ..ConvUsage::default()
             }],
+            ..StorageReport::default()
         }
     }
 
@@ -1184,9 +1185,10 @@ mod tests {
             h.click("Delete");
             assert_eq!(
                 storage_jobs(&h),
-                [crate::StorageJob::ClearConversations(vec![
-                    zalor_model::ConvId::new("g:7")
-                ])]
+                [crate::StorageJob::ClearConversations {
+                    convs: vec![zalor_model::ConvId::new("g:7")],
+                    types: zalor_model::storage::MediaType::ALL.to_vec(),
+                }]
             );
         });
     }

@@ -21,7 +21,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use zalor_model::storage::{ConvKind, ConvUsage, StorageReport};
+use zalor_model::storage::{ConvKind, ConvUsage, DiskSpace, MediaItem, MediaType, StorageReport};
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
@@ -236,6 +236,7 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
     let index = download_index::load(data, account);
     let chats = Chats::load(data, account);
     let mut per_conv: BTreeMap<ConvId, ConvUsage> = BTreeMap::new();
+    let mut items = Vec::new();
     for (url, entry) in index.entries() {
         let present = fs::metadata(&entry.path).is_ok_and(|m| m.is_file());
         if !present {
@@ -253,18 +254,41 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
             kind: chats.kinds.get(conv).copied(),
             ..ConvUsage::default()
         });
-        let slot = match kind {
-            AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => &mut usage.photos,
-            AttachmentKind::Video { .. } => &mut usage.videos,
-            AttachmentKind::Voice => &mut usage.voice,
-            AttachmentKind::File => &mut usage.files,
+        let media = MediaType::from(*kind);
+        let slot = match media {
+            MediaType::Photos => &mut usage.photos,
+            MediaType::Videos => &mut usage.videos,
+            MediaType::Voice => &mut usage.voice,
+            MediaType::Files => &mut usage.files,
         };
         *slot += entry.size;
+        items.push(MediaItem {
+            url: url.to_owned(),
+            conv: conv.clone(),
+            media,
+            name: Path::new(&entry.path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            size: entry.size,
+        });
     }
+    items.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.url.cmp(&b.url)));
+    report.items = items;
+    report.disk = disk_space(data);
     let mut conversations: Vec<ConvUsage> = per_conv.into_values().collect();
     conversations.sort_by(|a, b| b.total().cmp(&a.total()).then_with(|| a.conv.cmp(&b.conv)));
     report.conversations = conversations;
     report
+}
+
+/// The free and total bytes of the disk `path` (or its closest existing parent) is on.
+fn disk_space(path: &Path) -> Option<DiskSpace> {
+    let existing = path.ancestors().find(|p| p.exists())?;
+    Some(DiskSpace {
+        free: fs4::available_space(existing).ok()?,
+        total: fs4::total_space(existing).ok()?,
+    })
 }
 
 // ---- deleting --------------------------------------------------------------------------------
@@ -293,10 +317,16 @@ pub fn clear_cache(dirs: &Dirs, account: &str) -> io::Result<u64> {
     failure.map_or(Ok(freed), Err)
 }
 
-/// Deletes the downloaded media of `convs` for `account`. Messages stay. Returns the bytes freed.
-pub fn clear_conversations(dirs: &Dirs, account: &str, convs: &[ConvId]) -> io::Result<u64> {
+/// Deletes the downloaded media of `types` of `convs` for `account`. Messages stay. Returns the
+/// bytes freed.
+pub fn clear_conversations(
+    dirs: &Dirs,
+    account: &str,
+    convs: &[ConvId],
+    types: &[MediaType],
+) -> io::Result<u64> {
     let chats = Chats::load(&dirs.data, account);
-    let mut index = download_index::load(&dirs.data, account);
+    let index = download_index::load(&dirs.data, account);
     let wanted: HashSet<&ConvId> = convs.iter().collect();
     let urls: Vec<String> = index
         .entries()
@@ -305,8 +335,22 @@ pub fn clear_conversations(dirs: &Dirs, account: &str, convs: &[ConvId]) -> io::
                 && chats
                     .urls
                     .get(*url)
-                    .is_some_and(|(conv, _)| wanted.contains(conv))
+                    .is_some_and(|(conv, kind)| {
+                        wanted.contains(conv) && types.contains(&MediaType::from(*kind))
+                    })
         })
+        .map(|(url, _)| url.to_owned())
+        .collect();
+    delete_items(dirs, account, &urls)
+}
+
+/// Deletes these downloaded files of `account`; a file the user saved is left. Returns the bytes
+/// freed.
+pub fn delete_items(dirs: &Dirs, account: &str, urls: &[String]) -> io::Result<u64> {
+    let mut index = download_index::load(&dirs.data, account);
+    let urls: Vec<String> = index
+        .entries()
+        .filter(|(url, e)| !e.saved && urls.iter().any(|u| u == url))
         .map(|(url, _)| url.to_owned())
         .collect();
     let mut freed = 0;
@@ -411,9 +455,13 @@ impl StorageRunner {
         let cleared = match &request.job {
             StorageJob::Scan => None,
             StorageJob::ClearCache => Some((StorageJobKind::Cache, clear_cache(dirs, account))),
-            StorageJob::ClearConversations(convs) => Some((
+            StorageJob::ClearConversations { convs, types } => Some((
                 StorageJobKind::Conversations,
-                clear_conversations(dirs, account, convs),
+                clear_conversations(dirs, account, convs, types),
+            )),
+            StorageJob::DeleteItems(urls) => Some((
+                StorageJobKind::Conversations,
+                delete_items(dirs, account, urls),
             )),
             StorageJob::ClearOtherAccounts => Some((
                 StorageJobKind::OtherAccounts,
@@ -600,7 +648,7 @@ mod tests {
         let root = TempDir::new("zalor-storage-convs");
         let d = dirs(&root);
         setup(&d);
-        let freed = clear_conversations(&d, "me", &[ConvId::new("u:2")]).unwrap();
+        let freed = clear_conversations(&d, "me", &[ConvId::new("u:2")], &MediaType::ALL).unwrap();
         assert_eq!(freed, 5300);
         let kept = download_index::downloads_dir(&d.data, "me").unwrap();
         assert!(kept.join("doc.pdf").exists());
@@ -625,6 +673,22 @@ mod tests {
                 .join("mine.zip")
                 .exists()
         );
+    }
+
+    #[test]
+    fn single_types_and_items_can_be_deleted() {
+        let root = TempDir::new("zalor-storage-items");
+        let d = dirs(&root);
+        setup(&d);
+        let r = scan(&d, "me", 0);
+        assert_eq!(r.items[0].name, "big.pdf");
+        assert!(r.disk.is_some());
+        let conv = [ConvId::new("u:2")];
+        let freed = clear_conversations(&d, "me", &conv, &[MediaType::Voice]).unwrap();
+        assert_eq!(freed, 300);
+        let urls = ["https://x/big.pdf".to_owned(), "https://x/mine.zip".to_owned()];
+        assert_eq!(delete_items(&d, "me", &urls).unwrap(), 5000, "not the saved file");
+        assert_eq!(scan(&d, "me", 0).chat_data, 1000);
     }
 
     #[test]

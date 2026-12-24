@@ -37,9 +37,9 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 
 ## Storage management
 
-- [ ] Clean up by media type and per conversation by type (photo, voice, other), single items — 🟡 — zalor deletes a conversation's media as a whole, no type tabs — M — yes — str_tool_storage_detail_*, str_cloud_media_clean_by_media_type
-- [ ] "Media larger than X" review list — ❌ — lists big items to delete; zalor cleans by conversation only — S — yes — str_tool_storage_overview_media_larger_than
-- [ ] Free-space overview, % of disk used by Zalo, low-storage warning and free-up prompt — ❌ — Android shows free space and warns when low; zalor shows its own usage only — S — yes (Android StatFs) — str_tool_storage_overview_using_size_of_phone_storage, str_err_storage
+- [x] ✅ Clean up by media type and per conversation by type (photo, voice, other), single items — 🟡 — zalor deletes a conversation's media as a whole, no type tabs — M — yes — str_tool_storage_detail_*, str_cloud_media_clean_by_media_type — **Done:** type boxes on the clean-up page and a single-files list (tick, delete).
+- [x] ✅ "Media larger than X" review list — ❌ — lists big items to delete; zalor cleans by conversation only — S — yes — str_tool_storage_overview_media_larger_than — **Done:** single-files list with 10/30/100 MB limits.
+- [x] ✅ Free-space overview, % of disk used by Zalo, low-storage warning and free-up prompt — ❌ — Android shows free space and warns when low; zalor shows its own usage only — S — yes (Android StatFs) — str_tool_storage_overview_using_size_of_phone_storage, str_err_storage — **Done:** free/total disk and zalor's share on Data & storage, low-space warning with a free-up button (on that page; no startup prompt).
 
 ## Backup and restore
 

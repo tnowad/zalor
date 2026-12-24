@@ -14,8 +14,8 @@ use egui::{RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
-    AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, OpenCheck, StorageReport,
-    format_bytes,
+    AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, ITEM_SIZES_MB, MediaType,
+    OpenCheck, StorageReport, format_bytes,
 };
 
 use crate::app_prefs::AppPrefs;
@@ -30,6 +30,7 @@ enum Confirm {
     Cache,
     OtherAccounts,
     Conversations,
+    Items,
 }
 
 /// What the page remembers between frames.
@@ -39,6 +40,11 @@ pub(crate) struct PageState {
     cleanup: bool,
     view: CleanupView,
     confirm: Option<Confirm>,
+    /// The clean-up page lists single files instead of conversations.
+    by_item: bool,
+    /// What [`Confirm::Items`] would delete.
+    items: Vec<String>,
+    items_bytes: u64,
     /// The first scan of this run was asked for.
     asked: bool,
     /// A folder dialog that is open.
@@ -225,6 +231,28 @@ fn overview(
         });
         outcome_line(ui, status);
         let Some(report) = &status.report else { return };
+        if let Some(disk) = report.disk {
+            muted(
+                ui,
+                &tf(
+                    "storage.disk",
+                    &[
+                        ("free", &format_bytes(disk.free)),
+                        ("total", &format_bytes(disk.total)),
+                        ("used", &percent(report.total(), disk.total)),
+                    ],
+                ),
+            );
+            if disk.is_low() {
+                let p = theme::palette(ui);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(t("storage.disk_low")).color(p.error));
+                    if ui.button(t("storage.free_up")).clicked() {
+                        page.cleanup = true;
+                    }
+                });
+            }
+        }
         ui.add_space(6.0);
         row(
             ui,
@@ -299,6 +327,13 @@ fn row(
     ui.add_space(4.0);
 }
 
+/// `part` of `whole` as "3.2%".
+fn percent(part: u64, whole: u64) -> String {
+    #[expect(clippy::cast_precision_loss, reason = "a display figure")]
+    let share = part as f64 * 100.0 / whole.max(1) as f64;
+    format!("{share:.1}%")
+}
+
 fn clock(at_ms: u64) -> String {
     i64::try_from(at_ms)
         .ok()
@@ -351,6 +386,22 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
     card(ui, t("storage.chat_data"), |ui| {
         muted(ui, t("storage.chatdata_desc"));
         ui.horizontal(|ui| {
+            ui.selectable_value(&mut page.by_item, false, t("storage.by_chat"));
+            ui.selectable_value(&mut page.by_item, true, t("storage.by_item"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            for media in MediaType::ALL {
+                let mut on = page.view.includes(media);
+                if ui.checkbox(&mut on, media_label(media)).changed() {
+                    page.view.set_includes(media, on);
+                }
+            }
+        });
+        if page.by_item {
+            item_list(ui, status, state, page, report);
+            return;
+        }
+        ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("zalor-storage-filter")
                 .selected_text(filter_label(page.view.filter))
                 .show_ui(ui, |ui| {
@@ -392,12 +443,15 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
                             page.view.toggle(&usage.conv);
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(format_bytes(usage.total()))
+                            ui.label(format_bytes(page.view.bytes_of(usage)))
                         });
                     });
                 }
             });
     });
+    if page.by_item {
+        return;
+    }
     let picked = page.view.selected_bytes(report);
     let any = !page.view.selected().is_empty();
     ui.horizontal(|ui| {
@@ -411,6 +465,85 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
             .clicked()
         {
             page.confirm = Some(Confirm::Conversations);
+        }
+        muted(ui, t("storage.delete_note"));
+    });
+}
+
+fn media_label(media: MediaType) -> &'static str {
+    t(match media {
+        MediaType::Photos => "storage.photos",
+        MediaType::Videos => "storage.videos",
+        MediaType::Files => "storage.files",
+        MediaType::Voice => "storage.voice",
+    })
+}
+
+/// The most rows the item list draws.
+const ITEM_ROWS: usize = 200;
+
+/// Single files, largest first: "larger than" limit, search, tick, delete.
+fn item_list(
+    ui: &mut Ui,
+    status: &StorageStatus,
+    state: &State,
+    page: &mut PageState,
+    report: &StorageReport,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("storage.larger_than"));
+        for mb in ITEM_SIZES_MB {
+            let label = if mb == 0 {
+                t("storage.filter_all").to_owned()
+            } else {
+                format!("{mb} MB")
+            };
+            ui.selectable_value(&mut page.view.min_mb, mb, label);
+        }
+    });
+    ui.add(
+        egui::TextEdit::singleline(&mut page.view.query)
+            .hint_text(t("storage.search"))
+            .desired_width(ui.available_width()),
+    );
+    let mut shown = page
+        .view
+        .items(report, |c| conv_name(state, c), |c| state.is_hidden(c));
+    shown.truncate(ITEM_ROWS);
+    if shown.is_empty() {
+        muted(ui, t("storage.cleanup_empty"));
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("zalor-storage-items")
+        .max_height(320.0)
+        .show(ui, |ui| {
+            for item in &shown {
+                let mut on = page.view.is_ticked(&item.url);
+                ui.horizontal(|ui| {
+                    if ui.checkbox(&mut on, shorten(&item.name)).changed() {
+                        page.view.tick(&item.url, on);
+                    }
+                    muted(ui, &conv_name(state, &item.conv));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(format_bytes(item.size));
+                    });
+                });
+            }
+        });
+    let (urls, bytes) = page.view.ticked_in(&shown);
+    ui.horizontal(|ui| {
+        let label = if urls.is_empty() {
+            t("storage.delete_data").to_owned()
+        } else {
+            format!("{} ({})", t("storage.delete_data"), format_bytes(bytes))
+        };
+        if ui
+            .add_enabled(!urls.is_empty() && !status.busy, egui::Button::new(label))
+            .clicked()
+        {
+            page.items = urls;
+            page.items_bytes = bytes;
+            page.confirm = Some(Confirm::Items);
         }
         muted(ui, t("storage.delete_note"));
     });
@@ -438,7 +571,23 @@ fn confirm_dialog(
         page.confirm = None;
         return;
     };
-    let (title, button, body) = confirm_text(which, report, &page.view);
+    let (title, button, body) = match which {
+        Confirm::Items => (
+            t("storage.delete_data"),
+            t("common.delete"),
+            vec![
+                tf(
+                    "storage.items_confirm",
+                    &[
+                        ("size", &format_bytes(page.items_bytes)),
+                        ("n", &page.items.len().to_string()),
+                    ],
+                ),
+                t("storage.delete_note").to_owned(),
+            ],
+        ),
+        _ => confirm_text(which, report, &page.view),
+    };
     let (decision, closed) =
         crate::modal::show(ctx, "zalor-storage-confirm", title, 420.0, true, |ui| {
             ui.add_space(8.0);
@@ -470,9 +619,11 @@ fn confirm_dialog(
             let job = match which {
                 Confirm::Cache => StorageJob::ClearCache,
                 Confirm::OtherAccounts => StorageJob::ClearOtherAccounts,
-                Confirm::Conversations => {
-                    StorageJob::ClearConversations(page.view.selected().to_vec())
-                }
+                Confirm::Conversations => StorageJob::ClearConversations {
+                    convs: page.view.selected().to_vec(),
+                    types: page.view.types(),
+                },
+                Confirm::Items => StorageJob::DeleteItems(std::mem::take(&mut page.items)),
             };
             actions.push(DialogAction::Storage(job));
         }
@@ -515,7 +666,7 @@ fn confirm_text(
                 t("storage.others_caution").to_owned(),
             ],
         ),
-        Confirm::Conversations => (
+        Confirm::Conversations | Confirm::Items => (
             t("storage.delete_data"),
             t("common.delete"),
             vec![
