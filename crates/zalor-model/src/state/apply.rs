@@ -51,25 +51,21 @@ impl State {
                     self.clear_account_data();
                 }
                 self.kept_account = None;
+                if self.signed_out.as_ref() == Some(&account.user_id) {
+                    self.signed_out = None;
+                }
                 self.session_expired = false;
                 self.session = Session::SignedIn(account);
                 self.terminated = None;
                 follow_ups.push(Command::LoadConversations);
             }
             ClientEvent::LoggedOut { reason } => {
-                self.clear_account_data();
-                self.sync = None;
-                self.call = None;
-                self.call_problem = None;
-                self.redial = None;
-                self.session = Session::SignedOut;
-                self.password_form = None;
-                self.connection = ConnectionState::Offline;
-                self.terminated = None;
-                self.session_expired = false;
-                self.kept_account = None;
-                self.last_error = reason;
+                if let Some(account) = self.account().or(self.kept_account.as_ref()) {
+                    self.signed_out = Some(account.user_id.clone());
+                }
+                self.end_sign_in(reason);
             }
+            ClientEvent::SessionUnavailable { reason } => self.end_sign_in(reason),
             ClientEvent::SessionExpired => {
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;
@@ -266,7 +262,25 @@ impl State {
         }
     }
 
+    /// Back to signed out, with nothing of the account left in the model (its files are not
+    /// this function's business).
+    fn end_sign_in(&mut self, reason: Option<String>) {
+        self.clear_account_data();
+        self.sync = None;
+        self.call = None;
+        self.call_problem = None;
+        self.redial = None;
+        self.session = Session::SignedOut;
+        self.password_form = None;
+        self.connection = ConnectionState::Offline;
+        self.terminated = None;
+        self.session_expired = false;
+        self.kept_account = None;
+        self.last_error = reason;
+    }
+
     pub(super) fn clear_account_data(&mut self) {
+        self.data_epoch += 1;
         self.pins.clear();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();

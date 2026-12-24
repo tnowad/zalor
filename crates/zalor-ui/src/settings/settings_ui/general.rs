@@ -28,6 +28,20 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
+/// The line under the login's storage: where it is, in the words of the device.
+fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
+    t(match storage {
+        LoginStorage::None => "settings.keyring_status_none",
+        LoginStorage::Keyring if phone => "settings.phone_status_protected",
+        LoginStorage::Keyring => "settings.keyring_status_keyring",
+        LoginStorage::File | LoginStorage::FileKeyringUnavailable if phone => {
+            "settings.phone_status_unprotected"
+        }
+        LoginStorage::File => "settings.keyring_status_file",
+        LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
+    })
+}
+
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -98,22 +112,18 @@ pub(crate) fn general(
         );
     });
     card(ui, t("settings.security"), |ui| {
-        switch::setting(
-            ui,
-            &mut prefs.keyring,
-            t("settings.keyring"),
-            Some(t("settings.keyring_hint")),
-            true,
-        );
-        note(
-            ui,
-            t(match prefs.login_storage {
-                LoginStorage::None => "settings.keyring_status_none",
-                LoginStorage::Keyring => "settings.keyring_status_keyring",
-                LoginStorage::File => "settings.keyring_status_file",
-                LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
-            }),
-        );
+        // A phone always seals the login: there is no keyring to choose or to name.
+        let phone = cfg!(target_os = "android");
+        if !phone {
+            switch::setting(
+                ui,
+                &mut prefs.keyring,
+                t("settings.keyring"),
+                Some(t("settings.keyring_hint")),
+                true,
+            );
+        }
+        note(ui, login_status(prefs.login_storage, phone));
         zalo_lock_row(ui, prefs, state);
         lock_with_screen_row(ui, prefs);
     });

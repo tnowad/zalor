@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+- A sign-in that could not be used no longer deletes the account's chats on this computer or
+  phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
+  missing now shows the sign-in screen with the reason, and the chats come back on signing in to the
+  same account. Only signing out removes them.
+- Switching back to an account used earlier keeps its cached chats instead of starting over them.
+- A chat cache that cannot be read is kept aside instead of being written over or deleted.
+- Chats of an account signed out with `zalor logout` are not shown at the next start.
+- Android: the end-to-end key stores of accounts that are not signed in are sealed at start-up too,
+  and plain leftovers of interrupted saves of key files are removed.
+- Android: a sealed key file that cannot be opened for the moment is not counted as nobody's:
+  signing out leaves another account's sync key.
+- Android: Settings, the encrypted-chat notice and the sync error say "protected by this phone"
+  instead of naming a system keyring.
+
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out

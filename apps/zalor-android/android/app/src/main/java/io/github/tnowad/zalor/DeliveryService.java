@@ -17,7 +17,8 @@ public final class DeliveryService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notify notify = Notify.get();
         if (notify == null) {
-            stopSelf();
+            // A new process: the activity that held the connection is gone.
+            Services.giveUp(this, Notify.ID_SERVICE);
             return START_NOT_STICKY;
         }
         Notification notification = new Notification.Builder(this, Notify.CHANNEL_SERVICE)

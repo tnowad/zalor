@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use zalo_sync::keys::{KeyPair, PrivateKey, PublicKey};
 
 use crate::error::{Error, Result};
-use crate::session::{data_dir, write_private};
+use crate::seal::{peek_private, read_private, write_secret};
+use crate::session::data_dir;
 
 /// File name inside the data directory.
 pub const IDENTITY_FILE: &str = "sync2.json";
@@ -77,8 +78,13 @@ impl SyncIdentity {
     /// dropped: its sessions cannot be disposed with this login anyway).
     pub fn load_or_create(path: impl Into<PathBuf>, uid: &str) -> Result<Self> {
         let path = path.into();
-        let loaded = fs::read(&path)
-            .ok()
+        // A key store that does not answer is an error: the file must not be written over.
+        let bytes = match read_private(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if path.exists() => return Err(e),
+            Err(_) => None,
+        };
+        let loaded = bytes
             .and_then(|b| serde_json::from_slice::<IdentityFile>(&b).ok())
             .filter(|f| f.version == FILE_VERSION && f.uid == uid)
             .and_then(|f| {
@@ -112,7 +118,7 @@ impl SyncIdentity {
 
     /// The account the key at `path` belongs to; `None` when the file does not say.
     pub fn owner(path: &Path) -> Option<String> {
-        let bytes = fs::read(path).ok()?;
+        let bytes = peek_private(path)?;
         Some(serde_json::from_slice::<IdentityFile>(&bytes).ok()?.uid)
     }
 
@@ -174,6 +180,6 @@ impl SyncIdentity {
             pending: self.pending.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&file).map_err(Error::from)?;
-        write_private(path, &bytes)
+        write_secret(path, &bytes)
     }
 }
