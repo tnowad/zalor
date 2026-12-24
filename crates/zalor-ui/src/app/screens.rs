@@ -94,6 +94,7 @@ impl UiApp {
         {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
+            self.desktop_info = desktop.hooks.desktop_info();
         }
         if let Some(desktop) = &mut self.desktop {
             crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
@@ -107,6 +108,7 @@ impl UiApp {
             storage: &self.storage_status,
             page: &mut self.settings_page,
             video: core.video(),
+            desktop: &self.desktop_info,
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
             if matches!(action, DialogAction::Export) {
@@ -118,6 +120,10 @@ impl UiApp {
                     desktop.hooks.backup_request(request);
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
+                }
+            } else if action == DialogAction::CheckUpdates {
+                if let Some(desktop) = &mut self.desktop {
+                    desktop.hooks.check_for_updates();
                 }
             } else if let DialogAction::Storage(job) = action {
                 let account = core

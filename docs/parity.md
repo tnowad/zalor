@@ -333,13 +333,15 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 ## 12. Notifications and desktop integration
 
-- [x] Desktop notifications (title, avatar, preview, mark as read, inline reply) — ✅ — Linux freedesktop actions — — STR_SETTINGS_NOTICATIONS_SHOW
-- [x] Notification sound toggle, DND hours, follow system DND — ✅ — — — STR_SETTINGS_NOTICATIONS_SOUND
+- [ ] Global shortcuts (show, mute in a call) — 🟡 — portal on Linux, hot keys on Windows / macOS; off by default; not tried on a real desktop — — global_keys/
+- [x] Check for updates — ✅ — zalor's own: GitHub releases, on the button or daily if switched on; installs nothing — — update/
+- [x] Desktop notifications (title, avatar, preview, mark as read, inline reply) — ✅ — Linux freedesktop actions; withdrawn when read elsewhere or when the app lock engages — — STR_SETTINGS_NOTICATIONS_SHOW
+- [x] Notification sound toggle, DND hours, follow system DND — ✅ — a sound per kind (chime, knock, off) — STR_SETTINGS_NOTICATIONS_SOUND
 - [x] Mentions notify in muted groups — ✅ — — — isGroupMentionMeMuted
-- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — Linux only for the richer menu — — tray/
+- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — the count is drawn on the icon (1 to 9, 9+), also on the macOS Dock and in the window title — — tray/
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy dot on the tray icon (off by default), not on the taskbar window icon — S — STR_SETTING_STATUS_TASKBAR_TITLE
-- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — startup/launch.rs
+- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — Linux, and the Windows installer for `zalo:` (untried there); not macOS. A phone link is looked up only on the button — startup/launch.rs
 - [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `chats/noti_center.rs`; STR_MENTION_ME_FILTER
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them; the NOTI_GUIDE modal is the browser permission guide of Zalo Web, not needed here — S — Modal NOTI_GUIDE
 - [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray/

@@ -280,7 +280,7 @@ jobs:
       - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop packaging/linux/io.github.tnowad.Zalor.OpenWith.desktop
       - run: appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
       - run: xmllint --noout packaging/macos/Info.plist packaging/macos/entitlements.plist packaging/icons/io.github.tnowad.Zalor.svg
-      - run: shellcheck packaging/*/*.sh .github/scripts/*.sh
+      - run: shellcheck packaging/*.sh packaging/*/*.sh .github/scripts/*.sh
       # PKGBUILD variables are read by makepkg, and its functions run in $srcdir.
       - run: shellcheck --shell=bash --exclude=SC2034,SC2154,SC2164 packaging/arch/PKGBUILD
       - name: PKGBUILD has the workspace version

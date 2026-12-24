@@ -10,15 +10,18 @@ use zalor_ui::{
 };
 
 use crate::backup::BackupRunner;
+use crate::global_keys::GlobalKeys;
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
 use crate::startup::StartGuard;
 use crate::startup::autostart;
 use crate::tray::{self, Tray, TrayActions, TrayModel, TrayPresence};
+use crate::update::Updates;
 
 /// At most one window-placement write per this interval while the user drags or resizes.
 const WINDOW_SAVE_INTERVAL: Duration = Duration::from_millis(750);
 
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct DesktopIntegration {
     settings: SharedSettings,
     shell: ShellSender,
@@ -48,6 +51,10 @@ pub struct DesktopIntegration {
     unread_convs: std::sync::Arc<[zalor_model::ConvId]>,
     /// The portal's colour scheme and accent, if watched.
     system: Option<crate::system::SystemWatch>,
+    global_keys: Option<Box<dyn GlobalKeys>>,
+    updates: Option<Updates>,
+    /// The app lock was on at the last status.
+    locked: bool,
 }
 
 impl DesktopIntegration {
@@ -72,6 +79,9 @@ impl DesktopIntegration {
             badge_count: None,
             unread_convs: std::sync::Arc::from([]),
             system: None,
+            global_keys: None,
+            updates: None,
+            locked: false,
         }
     }
 
@@ -87,6 +97,31 @@ impl DesktopIntegration {
     pub fn with_launcher_badge(mut self) -> Self {
         self.badge = crate::notify::dbus::Badge::spawn(crate::notify::DESKTOP_ENTRY);
         self
+    }
+
+    /// The platform's global shortcuts ([`crate::global_keys`]).
+    #[must_use]
+    pub fn with_global_keys(mut self, keys: Box<dyn GlobalKeys>) -> Self {
+        self.global_keys = Some(keys);
+        self
+    }
+
+    /// The check for new versions ([`crate::update`]).
+    #[must_use]
+    pub fn with_updates(mut self, updates: Updates) -> Self {
+        self.updates = Some(updates);
+        self
+    }
+
+    /// Puts the global shortcuts and the automatic check where the settings say.
+    fn apply_desktop_prefs(&mut self) {
+        let prefs = self.settings.get().desktop;
+        if let Some(keys) = &mut self.global_keys {
+            keys.set(prefs.global_shortcuts);
+        }
+        if let Some(updates) = &self.updates {
+            updates.set_auto(prefs.check_updates);
+        }
     }
 
     /// Wires the Data & storage jobs.
@@ -133,6 +168,8 @@ impl DesktopHooks for DesktopIntegration {
             settings: self.settings.clone(),
         };
         self.tray = tray::start(actions, &self.presence);
+        // Also the main thread: hot keys are registered on it.
+        self.apply_desktop_prefs();
         // Without a tray there would be no way back to a hidden window.
         if self.start_hidden && self.presence.get() {
             // The window will not paint while it starts hidden: the start itself succeeded.
@@ -149,6 +186,13 @@ impl DesktopHooks for DesktopIntegration {
         if let Some(tray) = &mut self.tray {
             tray.update(&self.last_model);
         }
+        if status.locked
+            && !self.locked
+            && let Some(notifier) = &self.notifier
+        {
+            notifier.locked();
+        }
+        self.locked = status.locked;
         let attended = status.attended();
         if attended
             && !self.attended
@@ -169,6 +213,7 @@ impl DesktopHooks for DesktopIntegration {
             if let Some(b) = &self.badge {
                 b.set(badge);
             }
+            crate::notify::dock::set_badge(badge);
         }
     }
 
@@ -216,11 +261,27 @@ impl DesktopHooks for DesktopIntegration {
             });
         }
         crate::real::file_prefs::set(&now.files);
+        if before.desktop != now.desktop {
+            self.apply_desktop_prefs();
+        }
         // The tray's labels and ticks follow the language and the switches.
         zalor_ui::i18n::set_language(prefs.effective_language());
         self.last_model.show_status = now.status_on_taskbar;
         if let Some(tray) = &mut self.tray {
             tray.update(&self.last_model);
+        }
+    }
+
+    fn desktop_info(&mut self) -> zalor_ui::desktop_prefs::DesktopInfo {
+        zalor_ui::desktop_prefs::DesktopInfo {
+            update: self.updates.as_ref().map(Updates::status),
+            shortcuts: self.global_keys.as_ref().map(|k| k.status()),
+        }
+    }
+
+    fn check_for_updates(&mut self) {
+        if let Some(updates) = &self.updates {
+            updates.check();
         }
     }
 
@@ -303,6 +364,36 @@ mod tests {
         assert!(desktop.close_to_tray());
         settings.update(|s| s.close_to_tray = false);
         assert!(!desktop.close_to_tray());
+    }
+
+    #[test]
+    fn global_shortcuts_follow_the_setting_and_are_off_at_first() {
+        use std::sync::{Arc, Mutex};
+
+        use zalor_ui::desktop_prefs::ShortcutStatus;
+
+        struct Fake(Arc<Mutex<Vec<bool>>>);
+        impl GlobalKeys for Fake {
+            fn set(&mut self, on: bool) {
+                self.0.lock().unwrap().push(on);
+            }
+            fn status(&self) -> ShortcutStatus {
+                ShortcutStatus::Off
+            }
+        }
+        let set = Arc::new(Mutex::new(Vec::new()));
+        let (shell, _rx) = shell_channel(&Waker::new());
+        let settings = SharedSettings::new(Settings::default(), None);
+        let mut desktop = DesktopIntegration::new(settings.clone(), shell, None)
+            .with_global_keys(Box::new(Fake(set.clone())));
+        desktop.apply_desktop_prefs();
+        let mut prefs = settings.get().app_prefs();
+        prefs.desktop.global_shortcuts = true;
+        desktop.app_prefs_changed(&prefs);
+        assert_eq!(*set.lock().unwrap(), [false, true]);
+        let info = desktop.desktop_info();
+        assert_eq!(info.shortcuts, Some(ShortcutStatus::Off));
+        assert_eq!(info.update, None);
     }
 
     /// With no UI at all (the window closed to the tray), the model thread applies the fake

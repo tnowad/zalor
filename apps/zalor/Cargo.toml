@@ -59,13 +59,17 @@ directories.workspace = true
 # zbus 6 and would build a second D-Bus stack.
 notify-rust = "~4.18"
 chrono = { workspace = true, features = ["clock", "std"] }
+# "Check for updates" (src/update/): the same client zalo-client uses, and the versions.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+semver = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
 # Start at login inside Flatpak (docs/settings.md): the freedesktop Background portal. Only a
 # sandbox can use it, so it is a Linux dependency. `async-io` (not `tokio`) matches the zbus
 # flavour xcap already pulls in; ashpd refuses to build with both features enabled.
-ashpd = { version = "0.14", default-features = false, features = ["background", "async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["background", "global_shortcuts", "async-io"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Blocks the portal request thread on ashpd's async API (already used by xcap).
 pollster = "1.0"
 
@@ -75,6 +79,15 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
+# Global shortcuts where there is no portal (src/global_keys/native.rs): RegisterHotKey on
+# Windows, Carbon hot keys on macOS. By the tray-icon authors.
+global-hotkey = "0.7"
+
+# The unread count on the Dock icon (src/notify/dock.rs). Already built by winit.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 
 # build.rs embeds packaging/icons/zalor.ico into the Windows exe (MIT).
 [target.'cfg(windows)'.build-dependencies]
@@ -109,6 +122,9 @@ icons = [
     "../../packaging/icons/png/256x256.png",
 ]
 binaries = [{ path = "zalor-desktop", main = true }]
+# `zalo:` links. Used by the Windows installer; macOS delivers links as Apple events, which
+# zalor does not read, so it does not claim them there (packaging/macos/Info.plist).
+deep-link-protocols = [{ schemes = ["zalo"] }]
 
 [package.metadata.packager.macos]
 minimum-system-version = "11.0"
@@ -117,6 +133,30 @@ info-plist-path = "../../packaging/macos/Info.plist"
 [package.metadata.packager.nsis]
 installer-icon = "../../packaging/icons/zalor.ico"
 installer-mode = "currentUser"
+# "Send to > zalor" in Explorer, and what the installer's uninstaller has to take away.
+preinstall-section = """
+Section "-zalorSendTo"
+  CreateShortcut "$SENDTO\\zalor.lnk" "$INSTDIR\\zalor-desktop.exe"
+SectionEnd
+; Only once the uninstaller has succeeded: a section of ours runs before its "the app is
+; running" question, and cancelling there must leave everything in place.
+Function un.onUninstSuccess
+  Delete "$SENDTO\\zalor.lnk"
+  ; "Start zalor when I log in" (src/startup/autostart.rs), only while it starts this copy.
+  ; Not when a newer installer runs this to replace the version (/P): the setting stays on.
+  ${If} $PassiveMode != 1
+    ReadRegStr $R7 HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "zalor"
+    ${If} $R7 == '"$INSTDIR\\zalor-desktop.exe"'
+    ${OrIf} $R7 == '"$INSTDIR\\zalor-desktop.exe" --minimized'
+      DeleteRegValue HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "zalor"
+    ${EndIf}
+  ${EndIf}
+  ; The zalo: scheme, only while it still opens this copy.
+  ReadRegStr $R7 HKCU "Software\\Classes\\zalo\\shell\\open\\command" ""
+  StrCmp $R7 '"$INSTDIR\\zalor-desktop.exe" "%1"' 0 +2
+    DeleteRegKey HKCU "Software\\Classes\\zalo"
+FunctionEnd
+"""
 
 # Linux .deb (cargo-deb, https://github.com/kornelski/cargo-deb) and .rpm
 # (cargo-generate-rpm, https://github.com/cat-in-136/cargo-generate-rpm). Both are Cargo
@@ -155,6 +195,15 @@ assets = [
     ["../../packaging/icons/png/256x256.png", "usr/share/icons/hicolor/256x256/apps/io.github.tnowad.Zalor.png", "644"],
     ["../../packaging/icons/png/512x512.png", "usr/share/icons/hicolor/512x512/apps/io.github.tnowad.Zalor.png", "644"],
     ["../../packaging/icons/io.github.tnowad.Zalor.svg", "usr/share/icons/hicolor/scalable/apps/io.github.tnowad.Zalor.svg", "644"],
+    ["../../packaging/linux/man/zalor-desktop.1", "usr/share/man/man1/zalor-desktop.1", "644"],
+    ["../../packaging/linux/completions/zalor-desktop.bash", "usr/share/bash-completion/completions/zalor-desktop", "644"],
+    ["../../packaging/linux/completions/_zalor-desktop", "usr/share/zsh/vendor-completions/_zalor-desktop", "644"],
+    ["../../packaging/linux/completions/zalor-desktop.fish", "usr/share/fish/vendor_completions.d/zalor-desktop.fish", "644"],
+    # The CLI's, written by its build script (apps/zalor-cli/build.rs).
+    ["target/release/share/man/man1/zalor*.1", "usr/share/man/man1/", "644"],
+    ["target/release/share/completions/zalor.bash", "usr/share/bash-completion/completions/zalor", "644"],
+    ["target/release/share/completions/_zalor", "usr/share/zsh/vendor-completions/_zalor", "644"],
+    ["target/release/share/completions/zalor.fish", "usr/share/fish/vendor_completions.d/zalor.fish", "644"],
     ["../../README.md", "usr/share/doc/zalor/README.md", "644"],
 ]
 
@@ -184,6 +233,15 @@ assets = [
     { source = "packaging/icons/png/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.tnowad.Zalor.png", mode = "644" },
     { source = "packaging/icons/png/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.tnowad.Zalor.png", mode = "644" },
     { source = "packaging/icons/io.github.tnowad.Zalor.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.tnowad.Zalor.svg", mode = "644" },
+    { source = "packaging/linux/man/zalor-desktop.1", dest = "/usr/share/man/man1/zalor-desktop.1", mode = "644" },
+    { source = "packaging/linux/completions/zalor-desktop.bash", dest = "/usr/share/bash-completion/completions/zalor-desktop", mode = "644" },
+    { source = "packaging/linux/completions/_zalor-desktop", dest = "/usr/share/zsh/site-functions/_zalor-desktop", mode = "644" },
+    { source = "packaging/linux/completions/zalor-desktop.fish", dest = "/usr/share/fish/vendor_completions.d/zalor-desktop.fish", mode = "644" },
+    # The CLI's, written by its build script.
+    { source = "target/release/share/man/man1/zalor*.1", dest = "/usr/share/man/man1/", mode = "644" },
+    { source = "target/release/share/completions/zalor.bash", dest = "/usr/share/bash-completion/completions/zalor", mode = "644" },
+    { source = "target/release/share/completions/_zalor", dest = "/usr/share/zsh/site-functions/_zalor", mode = "644" },
+    { source = "target/release/share/completions/zalor.fish", dest = "/usr/share/fish/vendor_completions.d/zalor.fish", mode = "644" },
     { source = "LICENSE", dest = "/usr/share/licenses/zalor/LICENSE", mode = "644", doc = true },
     { source = "README.md", dest = "/usr/share/doc/zalor/README.md", mode = "644", doc = true },
 ]

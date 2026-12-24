@@ -362,6 +362,10 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
             &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
         ),
     );
+    // Linux closes its notifications when zalor locks; these systems give no way to.
+    if cfg!(any(windows, target_os = "macos")) {
+        note(ui, t("applock.notices_stay"));
+    }
     if on {
         phone_lock_rows(ui, account.user_id.as_str());
     }

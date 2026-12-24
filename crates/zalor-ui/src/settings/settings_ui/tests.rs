@@ -48,6 +48,7 @@ impl Harness {
         let mut output = ctx.run_ui(input, |ui| {
             let mut extra = DialogContext {
                 video: &zalor_model::VideoFeed::new(),
+                desktop: &crate::desktop_prefs::DesktopInfo::default(),
                 prefs: &mut self.prefs,
                 backup: &self.status,
                 storage: &self.storage,

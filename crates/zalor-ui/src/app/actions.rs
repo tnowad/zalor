@@ -274,6 +274,7 @@ impl UiApp {
             DialogAction::Backup(_)
             | DialogAction::Export
             | DialogAction::Storage(_)
+            | DialogAction::CheckUpdates
             | DialogAction::EditProfile
             | DialogAction::ChangeAvatar => None,
         };

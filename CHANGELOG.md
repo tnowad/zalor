@@ -8,6 +8,15 @@
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
   be read, the last known one is used, you are asked, or the chat says it could not be checked.
 
+### Desktop
+- A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
+  window title; the app lock takes notifications off the screen (Linux).
+- Global shortcuts to show zalor and to mute in a call (Settings > General, off by default).
+- Check for updates (Settings > About), by hand or daily; nothing is downloaded or installed.
+- The window comes back on a screen after one was removed.
+- A phone number or username from a `zalo:` link is sent to Zalo only after you confirm it.
+- Windows installer: `zalo:` links, "Send to > zalor", and a cleaner uninstall. Linux packages:
+  man pages and shell completions.
 ### Added
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
   with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
