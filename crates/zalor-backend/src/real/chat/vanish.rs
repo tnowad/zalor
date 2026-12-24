@@ -45,9 +45,15 @@ impl Ttls {
         }
     }
 
-    /// Whether the server's list has been read.
-    pub(in crate::real) fn is_loaded(&self) -> bool {
+    /// Whether `conv`'s time is known: the server's list has been read, or this conversation's
+    /// was told since.
+    pub(in crate::real) fn is_known(&self, conv: &ConvId) -> bool {
         self.1.load(Ordering::Relaxed)
+            || self
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(conv)
     }
 
     fn replace(&self, list: &[(ConvId, i64)]) {

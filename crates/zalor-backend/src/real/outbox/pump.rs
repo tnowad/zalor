@@ -472,8 +472,9 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
                 sooner(at);
             }
             blocked.push(conv);
-            // What waited keeps its order across chats too.
-            if backlog {
+            // What waited keeps its order across chats too. One that waits for its chat's
+            // timer does not hold the others up.
+            if backlog && !inner.put_off.contains(&key) {
                 break;
             }
             continue;
@@ -506,6 +507,9 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     };
     inner.items[at].state = Saved::Sending;
     let item = inner.items[at].clone();
+    if let Some(key) = item.ids.first() {
+        inner.put_off.remove(key);
+    }
     for id in &item.ids {
         inner.noted.remove(id);
     }
@@ -688,8 +692,13 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
         return fail(WAS_ENCRYPTED);
     }
     // What waited may go before the disappearing-message times of this sign-in are read.
-    if item.backlog && !live.vanish.is_loaded() {
+    // Without them it waits: a message never goes without the timer its chat may have.
+    if item.backlog && !live.vanish.is_known(&conv) {
         crate::real::vanish::load(&live).await;
+        if !live.vanish.is_known(&conv) {
+            live.outbox.put_off(key, &live.events, &live.fence);
+            return;
+        }
     }
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");

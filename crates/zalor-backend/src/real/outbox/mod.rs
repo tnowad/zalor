@@ -92,6 +92,8 @@ struct Inner {
     preparing: HashSet<u64>,
     /// Tries that did not reach the server, and when the next may be made.
     tries: HashMap<u64, (usize, Instant)>,
+    /// Items waiting for their chat's disappearing-message time.
+    put_off: HashSet<u64>,
     last_backlog: Option<Instant>,
     /// Lost answers of group texts to look for, and when.
     check: HashMap<u64, Instant>,
@@ -391,6 +393,20 @@ impl Outbox {
         drop(inner);
         self.wake.notify_one();
         forward
+    }
+
+    /// The send of the item `key` was not made, for a reason that concerns its chat alone:
+    /// it waits and is tried again.
+    fn put_off(&self, key: u64, events: &EventSink, fence: &Fence) {
+        let mut inner = self.lock();
+        inner.put_off.insert(key);
+        if inner.running.remove(&key).is_some() {
+            self.apply(&mut inner, key, Outcome::NotSent);
+            drop(self.save(&inner));
+            announce(&inner, events, fence);
+        }
+        drop(inner);
+        self.wake.notify_one();
     }
 
     /// Puts the item `key` where `outcome` of its send leaves it.
