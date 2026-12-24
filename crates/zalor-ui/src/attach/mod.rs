@@ -19,6 +19,8 @@ pub mod editor;
 pub mod pick;
 pub mod store;
 
+use crate::components::button::Button;
+use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
 use crate::my_docs_picker::{MyDocsPicker, PickOutcome};
 use crate::platform::SentCopies;
@@ -442,7 +444,7 @@ impl AttachUi {
                     let mut dismiss = false;
                     ui.horizontal(|ui| {
                         ui.colored_label(p.error, n);
-                        dismiss = ui.small_button("OK").clicked();
+                        dismiss = Button::text("OK").show(ui).clicked();
                     });
                     if dismiss {
                         self.notice = None;
@@ -473,12 +475,12 @@ impl AttachUi {
                                 AttachRequest::Screenshot,
                             ),
                         ] {
-                            if widgets::icon_button(ui, icon, 28.0, hint, true, false).clicked() {
+                            if IconButton::new(icon, hint).size(28.0).show(ui).clicked() {
                                 request = Some(r);
                             }
                         }
-                        if ui
-                            .small_button("STK")
+                        if Button::text("STK")
+                            .show(ui)
                             .on_hover_text(t("attach.send_bank"))
                             .clicked()
                         {
@@ -641,15 +643,10 @@ pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
                                     .desired_width(80.0)
                                     .show_percentage(),
                             );
-                            if widgets::icon_button(
-                                ui,
-                                icons::X,
-                                20.0,
-                                t("common.cancel"),
-                                true,
-                                false,
-                            )
-                            .clicked()
+                            if IconButton::new(icons::X, t("common.cancel"))
+                                .size(20.0)
+                                .show(ui)
+                                .clicked()
                             {
                                 cancel = state.cancel_upload(u.local_id);
                             }
