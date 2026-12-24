@@ -35,7 +35,7 @@ impl Photo {
             return;
         };
         self.pick = None;
-        let Some(path) = paths.into_iter().next() else {
+        let Some(path) = paths.first() else {
             return;
         };
         let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_PHOTO_BYTES);
@@ -48,6 +48,8 @@ impl Photo {
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             self.chosen = Some((name, data));
         }
+        // Android hands out a copy of what was picked.
+        crate::platform::get().inspect(|p| p.discard(&paths));
     }
 }
 
@@ -175,7 +177,7 @@ impl Form {
 
 /// Whether the user said yes, once they answered.
 fn confirm(ctx: &Context, title: &str, body: &str) -> Option<bool> {
-    let (choice, ()) = ConfirmDialog::new("zalor-catalog-delete", title, t("list.delete"))
+    let (choice, ()) = ConfirmDialog::new("zalor-catalog-delete", title, t("common.delete"))
         .danger()
         .show(ctx, |ui| {
             ui.label(body);

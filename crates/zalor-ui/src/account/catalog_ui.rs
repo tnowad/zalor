@@ -320,7 +320,12 @@ impl CatalogUi {
             {
                 *act = Some(Act::Pick(true));
             }
-            if Button::text(t("catalog.rename")).show(ui).clicked() {
+            // Sends the first product's photo as the cover, so the products are needed.
+            if Button::text(t("catalog.rename"))
+                .enabled(loaded)
+                .show(ui)
+                .clicked()
+            {
                 *act = Some(Act::Open(Form::name(Some((catalog, items)), &catalog.name)));
             }
             if Button::text(t("catalog.duplicate_catalog"))

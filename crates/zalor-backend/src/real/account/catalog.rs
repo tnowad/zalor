@@ -11,6 +11,16 @@ use zalor_model::{Catalog, CatalogCommand, CatalogEvent, ClientEvent, Product, P
 use super::Live;
 use crate::real::attach::photo;
 
+/// Between two writes of one change: a move or a copy of a whole catalog is up to 200 of them,
+/// and they are not to arrive all at once.
+const WRITE_GAP: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Waits before the next write; `None` when this sign-in has ended meanwhile.
+async fn pace<T: Transport + 'static>(live: &Live<T>) -> Option<()> {
+    tokio::time::sleep(WRITE_GAP).await;
+    live.fence.write(|| ())
+}
+
 /// A runaway `has_more` stops here.
 const MAX_PAGES: u32 = 10;
 
@@ -122,10 +132,14 @@ async fn apply<T: Transport + 'static>(live: &Live<T>, change: CatalogCommand) -
         }
         CatalogCommand::DeleteProducts { catalog, ids } => delete(live, catalog, ids).await?,
         CatalogCommand::Copy { items, from, to } => {
-            for item in &items {
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    pace(live).await?;
+                }
                 create(live, &to, copy_of(item)).await?;
                 // A move: the original goes only once its copy is there.
                 if let Some(from) = &from {
+                    pace(live).await?;
                     delete(live, from.clone(), vec![item.id.clone()]).await?;
                 }
             }
@@ -137,6 +151,7 @@ async fn apply<T: Transport + 'static>(live: &Live<T>, change: CatalogCommand) -
             }
             let id = created_id(&answer)?;
             for item in &items {
+                pace(live).await?;
                 create(live, &id, copy_of(item)).await?;
             }
         }

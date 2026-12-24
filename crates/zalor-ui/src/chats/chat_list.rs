@@ -591,8 +591,10 @@ impl ChatList {
                 .map(|c| c.id.clone())
                 .collect();
         }
+        // As the rows are drawn: a filtered list shows Official Accounts as ordinary rows.
+        let fold = self.filter.is_none() && self.mention_days.is_none() && !self.unread_only;
         state
-            .chat_list(self.tab)
+            .chat_list_folding(self.tab, fold)
             .into_iter()
             .filter_map(|e| match e {
                 ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)

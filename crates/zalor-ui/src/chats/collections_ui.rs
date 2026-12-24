@@ -52,6 +52,18 @@ enum Act {
     Jump(ConvId, MsgId),
 }
 
+/// Whether the message of `item` may still be copied: it is in its chat and not recalled, or
+/// it is starred (a star goes with its message).
+fn still_there(state: &State, item: &StarredMessage) -> bool {
+    state
+        .messages(&item.conv)
+        .and_then(|w| w.by_server_id(&item.server_id))
+        .map_or_else(
+            || state.is_starred(&item.conv, &item.server_id),
+            |m| m.body != zalor_model::MessageBody::Recalled,
+        )
+}
+
 /// The messages of `collection` that may be shown and match `query` (text or sender). A hidden
 /// chat's messages stay with it.
 fn matching<'a>(
@@ -145,7 +157,10 @@ impl CollectionsUi {
                     return None;
                 };
                 let item = (**item).clone();
-                if core.state_mut().organize(|o| o.collections.add(id, item)) {
+                if !still_there(core.state(), &item) {
+                    // Recalled or deleted while the dialog was open.
+                    self.view = None;
+                } else if core.state_mut().organize(|o| o.collections.add(id, item)) {
                     self.view = None;
                 } else {
                     self.already = true;
@@ -177,7 +192,7 @@ impl CollectionsUi {
         let (choice, ()) = ConfirmDialog::new(
             "zalor-collection-delete",
             t("collections.delete"),
-            t("list.delete"),
+            t("common.delete"),
         )
         .danger()
         .show(ctx, |ui| {
