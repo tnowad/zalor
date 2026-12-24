@@ -62,6 +62,12 @@ struct Chain {
     message_keys: BTreeMap<u32, StoredSeed>,
 }
 
+impl Drop for Chain {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 struct StoredSeed(#[serde(with = "b64::key32")] [u8; 32]);
@@ -141,6 +147,14 @@ fn key_id(public: &[u8]) -> String {
     b64::encode(public)
 }
 
+/// The X3DH master secret before its DH outputs: wiped when dropped, and large enough for all
+/// four so that growing it leaves no copy behind.
+fn master_secret() -> zeroize::Zeroizing<Vec<u8>> {
+    let mut master = zeroize::Zeroizing::new(Vec::with_capacity(5 * 32));
+    master.resize(32, 0xFF);
+    master
+}
+
 impl SessionState {
     /// X3DH as the initiator, from a peer's bundle. Draws the base key, then
     /// the first ratchet key, from `rng` (the order libsignal uses).
@@ -154,7 +168,7 @@ impl SessionState {
         }
         let base = KeyPair::generate(rng);
         let spk = bundle.signed_prekey.to_bytes();
-        let mut master = vec![0xFF; 32];
+        let mut master = master_secret();
         master.extend(our_identity.private.agree(&bundle.signed_prekey));
         master.extend(base.private.agree(&bundle.identity_key));
         master.extend(base.private.agree(&bundle.signed_prekey));
@@ -162,7 +176,6 @@ impl SessionState {
             master.extend(base.private.agree(opk));
         }
         let [root_key, _, _] = kdf::derive_secrets(&master, &[0; 32], INFO_TEXT);
-        zeroize::Zeroize::zeroize(&mut master);
 
         let ratchet = KeyPair::generate(rng);
         let mut s = Self {
@@ -200,7 +213,7 @@ impl SessionState {
     ) -> Result<Self> {
         let their_identity_key = PublicKey::from_bytes(their_identity)?;
         let base = PublicKey::from_bytes(their_base_key)?;
-        let mut master = vec![0xFF; 32];
+        let mut master = master_secret();
         master.extend(signed_prekey.private.agree(&their_identity_key));
         master.extend(our_identity.private.agree(&base));
         master.extend(signed_prekey.private.agree(&base));
@@ -208,7 +221,6 @@ impl SessionState {
             master.extend(opk.private.agree(&base));
         }
         let [root_key, _, _] = kdf::derive_secrets(&master, &[0; 32], INFO_TEXT);
-        zeroize::Zeroize::zeroize(&mut master);
         Ok(Self {
             remote_registration_id: their_registration_id,
             remote_identity: their_identity_key.to_bytes().to_vec(),
@@ -285,7 +297,8 @@ impl SessionState {
         }
         if let Some(i) = self.chain_index(&self.last_remote_ratchet.clone()) {
             fill(&mut self.chains[i], previous_counter, max_keys)?;
-            self.chains[i].key = None;
+            // Wipes the chain key and leaves `None`: the chain is closed.
+            zeroize::Zeroize::zeroize(&mut self.chains[i].key);
             self.old_chains.push(key_id(&self.last_remote_ratchet));
         }
         self.add_chain(their, ChainKind::Receiving)?;
