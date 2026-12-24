@@ -118,15 +118,21 @@ impl ReqwestTransport {
             else {
                 return Ok(resp);
             };
-            if url.scheme() == "https" && next.scheme() != "https" {
-                return Err(TransportError::Other(
-                    "refused: redirect from https to plain http".into(),
-                ));
-            }
+            check_redirect(&url, &next)?;
             url = next;
         }
         Err(TransportError::Other("too many redirects".into()))
     }
+}
+
+/// What was asked for over https is not fetched over plain http because a server says so.
+fn check_redirect(from: &Url, to: &Url) -> Result<(), TransportError> {
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return Err(TransportError::Other(
+            "refused: redirect from https to plain http".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl Transport for ReqwestTransport {
@@ -193,14 +199,23 @@ impl Transport for ReqwestTransport {
         let mut body = Vec::with_capacity(
             usize::try_from(total.unwrap_or(0).min(max_bytes).min(1 << 24)).unwrap_or(0),
         );
+        // An error page is kept too (the caller reports its status), within the same bounds.
+        let limit = match resp.status().is_success() {
+            true => max_bytes,
+            false => max_bytes.min(MAX_RESPONSE_BYTES),
+        };
         while let Some(chunk) = resp.chunk().await.map_err(|e| download_error(&e))? {
             body.extend_from_slice(&chunk);
-            if resp.status().is_success() {
-                if body.len() as u64 > max_bytes {
-                    return Err(TransportError::Other(format!(
-                        "too large (over {max_bytes} bytes)"
-                    )));
+            if body.len() as u64 > limit {
+                if !resp.status().is_success() {
+                    body.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+                    break;
                 }
+                return Err(TransportError::Other(format!(
+                    "too large (over {max_bytes} bytes)"
+                )));
+            }
+            if resp.status().is_success() {
                 progress(body.len() as u64, total);
             }
         }

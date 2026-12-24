@@ -159,3 +159,58 @@ async fn a_body_past_the_limit_is_refused() {
         assert!(err.to_string().contains("too large"), "{err}");
     }
 }
+
+/// No `content-length` to refuse early: the body must be cut off while it arrives.
+fn chunked(status: &str, chunks: usize) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n{}0\r\n\r\n",
+        "a\r\n0123456789\r\n".repeat(chunks)
+    )
+}
+
+#[tokio::test]
+async fn a_chunked_body_past_the_limit_is_refused() {
+    let (url, _requests) = serve(vec![chunked("200 OK", 100); 3]);
+    let t = local();
+    let err = t
+        .get_bytes_progress(url.clone(), TIMEOUT, 100, &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("too large"), "{err}");
+
+    let dir = std::env::temp_dir().join(format!("zalor-chunked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dest = dir.join("file");
+    let err = t
+        .download(url.clone(), TIMEOUT, &dest, 100, &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("too large"), "{err}");
+    assert!(!dest.exists(), "the partial file stayed");
+    std::fs::remove_dir(&dir).unwrap();
+
+    // The limit of the API answers and unbounded downloads, on a small scale.
+    let resp = t.downloads.get(url).send().await.unwrap();
+    assert!(read_limited(resp, 100).await.is_err());
+}
+
+/// An error page cannot be used to fill the memory either; its status still arrives.
+#[tokio::test]
+async fn an_endless_error_page_is_cut_off() {
+    let (url, _requests) = serve(vec![chunked("404 Not Found", 100)]);
+    let (status, body) = local()
+        .get_bytes_progress(url, TIMEOUT, 100, &|_, _| {})
+        .await
+        .unwrap();
+    assert_eq!((status, body.len()), (404, 100));
+}
+
+#[test]
+fn a_redirect_from_https_to_plain_http_is_refused() {
+    let url = |s: &str| Url::parse(s).unwrap();
+    let secure = url("https://a.test/");
+    assert!(check_redirect(&secure, &url("http://a.test/")).is_err());
+    assert!(check_redirect(&secure, &url("https://b.test/")).is_ok());
+    assert!(check_redirect(&url("http://a.test/"), &url("http://b.test/")).is_ok());
+    assert!(check_redirect(&url("http://a.test/"), &secure).is_ok());
+}
