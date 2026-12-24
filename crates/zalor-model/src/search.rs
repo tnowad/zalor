@@ -293,7 +293,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> Vec<MessageHit> {
     let mut hits: Vec<MessageHit> = Vec::new();
     let mut push =
         |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
-            if body.is_notice() || !filter.allows(sender, ts) {
+            if body.is_notice() || !filter.allows(sender, ts) || !filter.allows_mentions(body) {
                 return;
             }
             let file_name = match body {

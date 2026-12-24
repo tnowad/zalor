@@ -568,6 +568,7 @@ impl ChatList {
         let mut filter = self.search_filter.clone();
         if self.panel.files {
             filter.sender = None;
+            filter.mention = None;
         } else {
             filter.file_type = None;
         }
@@ -597,8 +598,14 @@ impl ChatList {
             self.senders = Some((sender_key, list));
         }
         let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let mut people = senders.to_vec();
+        if let Some(me) = state.account().map(|a| &a.user_id)
+            && !people.iter().any(|(id, _)| id == me)
+        {
+            people.insert(0, (me.clone(), t("search.you").to_owned()));
+        }
         self.search_filter_row
-            .show(ui, &mut self.search_filter, chips, senders);
+            .show(ui, &mut self.search_filter, chips, &people);
         let results = &self.cached.as_ref()?.1;
         let pick = self.panel.show(ui, state, results)?;
         self.search.clear();

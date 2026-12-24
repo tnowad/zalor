@@ -1900,3 +1900,4 @@ list.delete_all = Xóa tất cả
 search.yesterday = Hôm qua
 search.last_7_days = 7 ngày qua
 search.last_30_days = 30 ngày qua
+search.mention = Nhắc đến…

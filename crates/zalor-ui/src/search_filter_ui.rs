@@ -57,7 +57,10 @@ impl FilterRow {
             ui.add_space(12.0);
             ui.label(RichText::new(t("search.filter")).color(p.text_secondary));
             match chips {
-                Chips::Sender => sender_chip(ui, filter, senders),
+                Chips::Sender => {
+                    sender_chip(ui, filter, senders);
+                    mention_chip(ui, filter, senders);
+                }
                 Chips::FileType => type_chip(ui, filter),
                 Chips::None => {}
             }
@@ -148,6 +151,24 @@ fn sender_chip(ui: &mut Ui, filter: &mut Filter, senders: &[(UserId, String)]) {
             ui.selectable_value(&mut filter.sender, None, t("search.sender"));
             for (id, name) in senders {
                 ui.selectable_value(&mut filter.sender, Some(id.clone()), name);
+            }
+        });
+}
+
+/// "Mention…": the same people as the sender chip, the account's own entry first.
+fn mention_chip(ui: &mut Ui, filter: &mut Filter, people: &[(UserId, String)]) {
+    let shown = filter
+        .mention
+        .as_ref()
+        .and_then(|s| people.iter().find(|(id, _)| id == s))
+        .map_or_else(|| t("search.mention").to_owned(), |(_, name)| name.clone());
+    egui::ComboBox::from_id_salt("zalor-search-filter-mention")
+        .selected_text(shown)
+        .width(120.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut filter.mention, None, t("search.mention"));
+            for (id, name) in people {
+                ui.selectable_value(&mut filter.mention, Some(id.clone()), name);
             }
         });
 }
