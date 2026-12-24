@@ -240,7 +240,8 @@ zalor does what PC does: it builds the view from the messages it has loaded or s
 once, at its newest message), newest first, grouped by local day (`by_day`), filtered by
 sender and by range (any time, 7, 30, 90 days). Photos open in the browser (the same as the
 info panel's tiles) or save with the context menu; files open and save with `OpenFile` and
-`SaveFile`; links open or copy.
+`SaveFile`; links open or copy. "Load older messages" pages further back through the history,
+and an item's menu has "Delete for me" (the message behind it).
 
 ## 7. Live checks
 

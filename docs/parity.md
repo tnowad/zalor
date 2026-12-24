@@ -231,7 +231,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Photos/videos, files, links galleries with "View all" and date ranges — ✅ — from loaded messages — — `/api/mediastore/list`
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
-- [ ] Galleries from the server (full history, filters by sender and date, delete from store) — 🟡 — shows only what is loaded in the chat — M — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP, STR_COMMUNITY_DEL_ITEM_IN_MEDIA_STORE_IN_GR
+- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
 - [ ] Pin Media Box to the top / media box for a conversation — ❌ — — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — join and leave only — M — STR_TITLE_GROUP_CALL_ADD_MEMBERS

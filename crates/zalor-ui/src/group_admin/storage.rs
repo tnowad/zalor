@@ -83,6 +83,8 @@ impl Range {
 /// One shared item.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
+    /// The message's row in the window, to delete it by.
+    pub uid: u64,
     pub tab: Tab,
     pub ts: Timestamp,
     pub sender: UserId,
@@ -104,6 +106,7 @@ pub fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Ve
     for m in messages.rev() {
         let mut item = |tab, name: String, size, url: Option<String>, thumb, video| {
             items.push(Item {
+                uid: m.uid,
                 tab,
                 ts: m.ts,
                 sender: m.sender.clone(),
@@ -318,6 +321,7 @@ impl StorageView {
         if shown.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| ui.weak(self.tab.empty()));
+            self.older(ui, state, out);
             ui.add_space(24.0);
             return;
         }
@@ -337,20 +341,47 @@ impl StorageView {
                 );
             });
             match self.tab {
-                Tab::Media => media_grid(ui, state, &list, out),
+                Tab::Media => media_grid(ui, state, &self.conv, &list, out),
                 Tab::Files => {
                     for item in list {
-                        file_row(ui, state, item, out);
+                        file_row(ui, state, &self.conv, item, out);
                     }
                 }
                 Tab::Links => {
                     for item in list {
-                        link_row(ui, state, item);
+                        link_row(ui, state, &self.conv, item, out);
                     }
                 }
             }
         }
+        self.older(ui, state, out);
         ui.add_space(12.0);
+    }
+
+    /// The view covers what is loaded: a way to load further back.
+    fn older(&self, ui: &mut Ui, state: &State, out: &mut Out) {
+        let Some(window) = state.messages(&self.conv) else {
+            return;
+        };
+        if !window.has_older() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.vertical_centered(|ui| {
+            if window.is_loading_older() {
+                ui.spinner();
+            } else if ui.button(t("gadmin.load_older")).clicked() {
+                out.older = Some(self.conv.clone());
+            }
+        });
+    }
+}
+
+/// "Delete for me", as the PC's storage view deletes the message behind an item.
+fn delete_entry(ui: &mut Ui, conv: &ConvId, item: &Item, out: &mut Out) {
+    if ui.button(t("gadmin.delete_for_me")).clicked() {
+        out.delete.push((conv.clone(), item.uid));
+        ui.close();
     }
 }
 
@@ -359,7 +390,7 @@ impl StorageView {
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )] // a handful of tiles per row; the count is at least 1
-fn media_grid(ui: &mut Ui, state: &State, items: &[&Item], out: &mut Out) {
+fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &mut Out) {
     let p = theme::palette(ui);
     let gap = 6.0;
     let per_row = (((ui.available_width() - 32.0) + gap) / (TILE + gap))
@@ -429,6 +460,7 @@ fn media_grid(ui: &mut Ui, state: &State, items: &[&Item], out: &mut Out) {
                         });
                         ui.close();
                     }
+                    delete_entry(ui, conv, item, out);
                 });
             }
         }
@@ -451,9 +483,10 @@ fn file_name(item: &Item) -> String {
     }
 }
 
-fn file_row(ui: &mut Ui, state: &State, item: &Item, out: &mut Out) {
+fn file_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Out) {
     let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+    response.context_menu(|ui| delete_entry(ui, conv, item, out));
     if response.hovered() {
         ui.painter().rect_filled(rect, 0.0, p.row_hover);
     }
@@ -507,7 +540,7 @@ fn file_row(ui: &mut Ui, state: &State, item: &Item, out: &mut Out) {
     }
 }
 
-fn link_row(ui: &mut Ui, state: &State, item: &Item) {
+fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Out) {
     let p = theme::palette(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
     if response.hovered() {
@@ -555,5 +588,6 @@ fn link_row(ui: &mut Ui, state: &State, item: &Item) {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }
+        delete_entry(ui, conv, item, out);
     });
 }

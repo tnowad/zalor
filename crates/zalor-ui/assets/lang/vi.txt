@@ -1491,3 +1491,5 @@ ginvite.why_stranger = Không nhận lời thêm từ người lạ
 ginvite.why_phonebook = Không có trong danh bạ
 ginvite.why_link_off = Link nhóm đang tắt
 ginvite.why_other = Không thể thêm (lỗi {code})
+gadmin.load_older = Tải tin nhắn cũ hơn
+gadmin.delete_for_me = Xóa chỉ ở phía tôi

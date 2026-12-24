@@ -109,6 +109,10 @@ pub(crate) struct Out {
     pub open: Option<Dialog>,
     /// The settings dialog wants a photo.
     pub pick_photo: bool,
+    /// The storage view wants the page before the oldest loaded message.
+    pub older: Option<ConvId>,
+    /// Messages (conversation, row) the storage view deletes for the account only.
+    pub delete: Vec<(ConvId, u64)>,
 }
 
 /// A red error line, when there is one.
@@ -247,6 +251,16 @@ impl GroupAdminUi {
             Self::send(core, command);
         }
         core.dispatch_all(out.raw);
+        if let Some(conv) = out.older {
+            let older = core
+                .state_mut()
+                .request_older_at(&conv, crate::time_fmt::now());
+            core.dispatch_all(older);
+        }
+        for (conv, uid) in out.delete {
+            let delete = core.state_mut().delete_for_me(&conv, uid);
+            core.dispatch_all(delete);
+        }
         if let Some(next) = out.open {
             self.dialog = Some(next);
         } else if out.close {

@@ -1491,3 +1491,5 @@ ginvite.why_stranger = Does not accept being added by strangers
 ginvite.why_phonebook = Not in the phone book
 ginvite.why_link_off = The group link is off
 ginvite.why_other = Could not be added (error {code})
+gadmin.load_older = Load older messages
+gadmin.delete_for_me = Delete for me
