@@ -2460,3 +2460,7 @@ live.app_lock.do = Set a passcode (Zalo Lock), close zalor and open it.
 live.app_lock.expect = It asks for the passcode before showing anything.
 live.sign_out.do = Make your report first. Then sign out and sign in again.
 live.sign_out.expect = Signing out removes the chats here; signing in works again.
+permission.continue = Continue
+permission.notifications = zalor asks to send notifications so it can tell you about new messages and calls.
+permission.microphone = zalor asks for the microphone to record voice messages and to talk in calls.
+permission.camera = zalor asks for the camera to show your video in calls.

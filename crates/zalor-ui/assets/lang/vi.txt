@@ -2460,3 +2460,7 @@ live.app_lock.do = Đặt mã khóa (Khóa Zalo), đóng zalor rồi mở lại.
 live.app_lock.expect = Ứng dụng hỏi mã trước khi hiện bất cứ gì.
 live.sign_out.do = Tạo báo cáo trước. Sau đó đăng xuất rồi đăng nhập lại.
 live.sign_out.expect = Đăng xuất xóa các trò chuyện trên máy này; đăng nhập lại được.
+permission.continue = Tiếp tục
+permission.notifications = zalor xin quyền gửi thông báo để báo cho bạn khi có tin nhắn và cuộc gọi mới.
+permission.microphone = zalor xin dùng micrô để ghi tin nhắn thoại và để bạn nói trong cuộc gọi.
+permission.camera = zalor xin dùng máy ảnh để hiện video của bạn trong cuộc gọi.
