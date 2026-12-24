@@ -18,4 +18,12 @@ android {
         versionCode = 1
         versionName = providers.gradleProperty("zalorVersion").getOrElse("dev")
     }
+
+    // The debug key signs the APK, but it is not debuggable: `adb run-as` on a debuggable build
+    // reads the app's private files, the login session among them.
+    buildTypes {
+        getByName("debug") {
+            isDebuggable = false
+        }
+    }
 }
