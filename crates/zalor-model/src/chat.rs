@@ -5,6 +5,7 @@ pub mod drafts;
 pub mod list_actions;
 pub mod my_docs;
 pub mod notices;
+pub mod outbox;
 pub mod recent_search;
 pub mod search;
 pub mod search_filter;

@@ -429,6 +429,7 @@ presence.minutes_ago = Hoạt động {n} phút trước
 presence.hour_ago = Hoạt động 1 giờ trước
 presence.hours_ago = Hoạt động {n} giờ trước
 presence.on_date = Hoạt động ngày {date}
+receipt.waiting = Đang chờ gửi
 receipt.sending = Đang gửi
 receipt.sent = Đã gửi
 receipt.received = Đã nhận

@@ -82,6 +82,9 @@ pub enum ClientEvent {
         reason: Option<String>,
     },
     Connection(ConnectionState),
+    /// The whole queue of messages not yet at the server, in sending order
+    /// ([`crate::outbox`]).
+    Outbox(Vec<crate::outbox::OutboxEntry>),
     ProfilesLoaded(Vec<Profile>),
     /// The conversation list (or a page of it). Existing conversations are updated in place.
     ConversationsLoaded(Vec<Conversation>),
@@ -531,6 +534,7 @@ zalo_redact::redacted_debug!(
         LoggedOut,
         SessionUnavailable,
         Connection,
+        Outbox,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,

@@ -8,6 +8,7 @@ pub(super) mod list_actions;
 mod notices;
 #[cfg(test)]
 mod notices_tests;
+mod outbox;
 mod row_extras;
 #[cfg(test)]
 mod row_extras_tests;

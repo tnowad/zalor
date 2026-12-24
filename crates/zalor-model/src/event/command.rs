@@ -26,6 +26,8 @@ pub enum Command {
         before: Option<MsgId>,
         limit: u32,
     },
+    /// What the user did with a queued message ([`crate::outbox`]).
+    Outbox(crate::outbox::OutboxCommand),
     SendText {
         conv: ConvId,
         local_id: LocalId,
@@ -378,6 +380,7 @@ zalo_redact::redacted_debug!(
         Recall,
         DeleteMessage,
         AddMembers,
+        Outbox,
         Shutdown,
     },
     nested {

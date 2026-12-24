@@ -260,6 +260,10 @@ impl State {
 
     /// Re-sends a failed text or sticker message with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
+        // A queued message is retried by whoever keeps the queue.
+        if self.outbox_entry(local_id).is_some() {
+            return self.retry_queued(local_id);
+        }
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
         let message = window.by_uid(uid)?;

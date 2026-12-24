@@ -71,6 +71,7 @@ pub use chat::drafts;
 pub use chat::list_actions;
 pub use chat::my_docs;
 pub use chat::notices;
+pub use chat::outbox;
 pub use chat::recent_search;
 pub use chat::search;
 pub use chat::search_filter;
@@ -145,6 +146,7 @@ pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use link_preview::{LinkCommand, LinkEvent, LinkPreviews, OutLink};
+pub use outbox::{OutboxCommand, OutboxEntry, OutboxRow, OutboxState};
 pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,

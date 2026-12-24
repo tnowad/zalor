@@ -429,6 +429,7 @@ presence.minutes_ago = Active {n} minutes ago
 presence.hour_ago = Active 1 hour ago
 presence.hours_ago = Active {n} hours ago
 presence.on_date = Active on {date}
+receipt.waiting = Waiting
 receipt.sending = Sending
 receipt.sent = Sent
 receipt.received = Received

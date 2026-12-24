@@ -1,0 +1,213 @@
+//! [`State`]'s handling of the queue of unsent messages ([`crate::outbox`]).
+
+use super::State;
+use crate::domain::{Message, Preview};
+use crate::outbox::{OutboxCommand, OutboxEntry, OutboxState, Progress};
+use crate::reactions::Reactions;
+use crate::{Command, ConvId, LocalId, Quote, RichText};
+
+impl State {
+    /// The queued messages, in the order they go.
+    pub fn outbox(&self) -> &[OutboxEntry] {
+        &self.outbox.entries
+    }
+
+    pub fn outbox_entry(&self, local_id: LocalId) -> Option<&OutboxEntry> {
+        self.outbox.entries.iter().find(|e| e.has(local_id))
+    }
+
+    /// Whether `local_id` is waiting for its turn (rather than on its way).
+    pub fn outbox_waiting(&self, local_id: LocalId) -> bool {
+        self.outbox_entry(local_id)
+            .is_some_and(|e| matches!(e.state, OutboxState::Waiting | OutboxState::Phone))
+    }
+
+    /// How many messages go by themselves once they can.
+    pub fn outbox_queued(&self) -> usize {
+        self.outbox_count(OutboxState::is_automatic)
+    }
+
+    /// How many need the user: failed, unconfirmed or held.
+    pub fn outbox_stuck(&self) -> usize {
+        self.outbox_count(|s| !s.is_automatic())
+    }
+
+    fn outbox_count(&self, wanted: impl Fn(&OutboxState) -> bool) -> usize {
+        self.outbox
+            .entries
+            .iter()
+            .filter(|e| wanted(&e.state))
+            .count()
+    }
+
+    /// Progress through a queue of two or more, while one of them is on its way.
+    pub fn outbox_progress(&self) -> Option<Progress> {
+        let sending = self
+            .outbox
+            .entries
+            .iter()
+            .any(|e| e.state == OutboxState::Sending);
+        let left = self.outbox_queued();
+        let of = self.outbox.done + left;
+        (sending && of > 1).then(|| Progress {
+            at: self.outbox.done + 1,
+            of,
+        })
+    }
+
+    /// The retry waiting for the user's yes ([`Self::retry_send`] of an unconfirmed message).
+    pub fn outbox_question(&self) -> Option<&OutboxEntry> {
+        self.outbox_entry(self.outbox.ask?)
+    }
+
+    /// The user's answer to [`Self::outbox_question`].
+    pub fn answer_outbox_question(&mut self, send: bool) -> Option<Command> {
+        let local_id = self.outbox.ask.take()?;
+        (send && self.outbox_entry(local_id).is_some())
+            .then_some(Command::Outbox(OutboxCommand::Retry { local_id }))
+    }
+
+    /// Retries a queued message: an unconfirmed one only after [`Self::answer_outbox_question`].
+    pub(crate) fn retry_queued(&mut self, local_id: LocalId) -> Option<Command> {
+        let entry = self.outbox_entry(local_id)?;
+        let id = entry.id()?;
+        match entry.state {
+            OutboxState::Sending => None,
+            OutboxState::Unconfirmed => {
+                self.outbox.ask = Some(id);
+                None
+            }
+            _ => Some(Command::Outbox(OutboxCommand::Retry { local_id: id })),
+        }
+    }
+
+    /// Takes a queued message out of the queue and its conversation. Not while it is being sent.
+    pub fn delete_queued(&mut self, local_id: LocalId) -> Option<Command> {
+        let at = self
+            .outbox
+            .entries
+            .iter()
+            .position(|e| e.has(local_id) && e.state != OutboxState::Sending)?;
+        let entry = self.outbox.entries.remove(at);
+        let id = entry.id()?;
+        for row in &entry.rows {
+            self.remove_unsent(&entry.conv, row.local_id);
+        }
+        self.mark_changed();
+        Some(Command::Outbox(OutboxCommand::Delete { local_id: id }))
+    }
+
+    /// Takes a queued text back for editing: its conversation, text and reply, and the command
+    /// that drops it from the queue.
+    pub fn edit_queued(
+        &mut self,
+        local_id: LocalId,
+    ) -> Option<(ConvId, RichText, Option<Quote>, Command)> {
+        let entry = self.outbox_entry(local_id)?;
+        let conv = entry.conv.clone();
+        let (text, quote) = *entry.editable.clone()?;
+        let command = self.delete_queued(local_id)?;
+        Some((conv, text, quote, command))
+    }
+
+    /// Sends everything held for having waited too long.
+    pub fn send_held(&self) -> Option<Command> {
+        self.outbox
+            .entries
+            .iter()
+            .any(|e| e.state == OutboxState::Held)
+            .then_some(Command::Outbox(OutboxCommand::SendHeld))
+    }
+
+    fn remove_unsent(&mut self, conv: &ConvId, local_id: LocalId) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_local(local_id) else {
+            return;
+        };
+        if window.by_uid(uid).is_none_or(|m| m.server_id.is_some()) {
+            return;
+        }
+        window.remove(uid);
+        let newest = window.iter().last().map(|m| Preview {
+            sender: m.sender.clone(),
+            text: m.body.preview_text(),
+            ts: m.ts,
+        });
+        if let Some(c) = self.conversations.get_mut(conv) {
+            c.last_message = newest;
+            c.rev += 1;
+        }
+    }
+
+    /// The client's queue, whole.
+    pub(crate) fn outbox_changed(&mut self, entries: Vec<OutboxEntry>) {
+        let gone = self
+            .outbox
+            .entries
+            .iter()
+            .filter(|old| old.state.is_automatic())
+            .filter(|old| {
+                !entries
+                    .iter()
+                    .any(|new| old.id().is_some_and(|id| new.has(id)))
+            })
+            .count();
+        self.outbox.done += gone;
+        self.outbox.entries = entries;
+        if self.outbox_queued() == 0 {
+            self.outbox.done = 0;
+        }
+        if self.outbox.ask.is_some() && self.outbox_question().is_none() {
+            self.outbox.ask = None;
+        }
+        self.show_outbox();
+    }
+
+    /// Gives every queued message its row. Run again when conversations arrive.
+    pub(crate) fn show_outbox(&mut self) {
+        if self.outbox.entries.is_empty() {
+            return;
+        }
+        let Some(me) = self.my_id().cloned() else {
+            return;
+        };
+        for entry in self.outbox.entries.clone() {
+            if !self.conversations.contains_key(&entry.conv) {
+                continue;
+            }
+            let status = entry.state.delivery();
+            for row in entry.rows {
+                let window = self.windows.entry(entry.conv.clone()).or_default();
+                if let Some(uid) = window.uid_for_local(row.local_id) {
+                    // A row the server already has keeps what the server said.
+                    if window
+                        .by_uid(uid)
+                        .is_some_and(|m| m.server_id.is_none() && m.status != status)
+                    {
+                        window.update(uid, |m| m.status = status.clone());
+                    }
+                    continue;
+                }
+                let message = Message {
+                    uid: self.next_uid(),
+                    local_id: Some(row.local_id),
+                    server_id: None,
+                    sender: me.clone(),
+                    outgoing: true,
+                    ts: entry.queued_at,
+                    body: row.body,
+                    status: status.clone(),
+                    reactions: Reactions::default(),
+                    rev: 0,
+                };
+                self.touch_preview(&entry.conv, &message);
+                self.windows
+                    .entry(entry.conv.clone())
+                    .or_default()
+                    .insert(message);
+            }
+        }
+    }
+}

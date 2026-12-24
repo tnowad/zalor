@@ -89,6 +89,7 @@ impl State {
                 }
                 self.connection = state;
             }
+            ClientEvent::Outbox(entries) => self.outbox_changed(entries),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -97,6 +98,7 @@ impl State {
             ClientEvent::ConversationsLoaded(list) => {
                 self.verify_restored_windows(&list);
                 self.merge_conversations(list);
+                self.show_outbox();
             }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => {
@@ -305,6 +307,7 @@ impl State {
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
+        self.outbox = crate::outbox::Outbox::default();
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
@@ -382,6 +385,7 @@ impl State {
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
+                | ClientEvent::Outbox(_)
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)
