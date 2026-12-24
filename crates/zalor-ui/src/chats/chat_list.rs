@@ -584,12 +584,7 @@ impl ChatList {
                 .collect();
         }
         if let Some(folder) = self.folder {
-            return folder
-                .members(state, self.tab)
-                .filter(|c| passes(state, self.filter, self.unread_only, c))
-                .filter(|c| mentioned_in(state, self.mention_days, c))
-                .map(|c| c.id.clone())
-                .collect();
+            return self.folder_shown(state, folder);
         }
         // As the rows are drawn: a filtered list shows Official Accounts as ordinary rows.
         let fold = self.filter.is_none() && self.mention_days.is_none() && !self.unread_only;

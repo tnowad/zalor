@@ -5,11 +5,12 @@ use egui::text::LayoutJob;
 use egui::{
     Align2, Color32, CornerRadius, FontId, Pos2, Response, Role, Sense, Ui, WidgetInfo, vec2,
 };
-use zalor_model::{ChatTab, Conversation, State, Timestamp};
+use zalor_model::{ChatTab, ConvId, Conversation, State, Timestamp};
 
 use super::rows::{elided, format, more_button, paint_time_and_pin};
 use super::{
-    ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, preview_parts, t, tab_height, tf,
+    ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, mentioned_in, passes, preview_parts, t,
+    tab_height, tf,
 };
 use crate::components::badge::Badge;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
@@ -138,7 +139,17 @@ impl ChatList {
         }
     }
 
-    fn folder_action(&mut self, state: &State, folder: Folder, action: FolderAction) {
+    /// The conversations of `folder` the list shows: those the filters let through.
+    pub(super) fn folder_shown(&self, state: &State, folder: Folder) -> Vec<ConvId> {
+        folder
+            .members(state, self.tab)
+            .filter(|c| passes(state, self.filter, self.unread_only, c))
+            .filter(|c| mentioned_in(state, self.mention_days, c))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    pub(super) fn folder_action(&mut self, state: &State, folder: Folder, action: FolderAction) {
         match action {
             FolderAction::Back => self.folder = None,
             FolderAction::MarkAllRead => self.out.intents.extend(
@@ -148,12 +159,11 @@ impl ChatList {
                     .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
             ),
             // Asks first, as "Delete" of a selection does.
-            FolderAction::DeleteAll => self.select.ask_delete(
-                folder
-                    .members(state, self.tab)
-                    .map(|c| c.id.clone())
-                    .collect(),
-            ),
+            // What a filter hides stays.
+            FolderAction::DeleteAll => {
+                let shown = self.folder_shown(state, folder);
+                self.select.ask_delete(shown);
+            }
             FolderAction::Pin(on) => self.out.media_box_pin = Some(on),
             FolderAction::TurnOff => {
                 self.out.media_box_off = true;

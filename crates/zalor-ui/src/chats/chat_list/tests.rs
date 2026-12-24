@@ -182,3 +182,64 @@ fn rows_draw_headless() {
     });
     out.textures_delta.clear();
 }
+
+#[test]
+fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
+    use zalor_model::{ClientEvent, ConversationKind, State, UserId};
+    let official = |id: &str, unread: u32| {
+        let mut c = zalor_model::Conversation::new(
+            ConvId::new(id),
+            ConversationKind::Direct {
+                peer: UserId::new(id),
+            },
+            id,
+        );
+        c.special = zalor_model::SpecialChat::Official { verified: true };
+        c.unread = unread;
+        c
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::ConversationsLoaded(vec![
+        official("seen", 0),
+        official("new", 2),
+    ]));
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    theme::apply(&ctx);
+    let mut list = ChatList {
+        unread_only: true,
+        folder: Some(folder::Folder::MediaBox),
+        ..ChatList::default()
+    };
+    list.folder_action(
+        &state,
+        folder::Folder::MediaBox,
+        folder::FolderAction::DeleteAll,
+    );
+    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+    let mut shown = Vec::new();
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.select.dialogs(ui.ctx(), &state);
+        });
+        out.textures_delta.clear();
+        shown.clear();
+        for s in &out.shapes {
+            texts(&s.shape, &mut shown);
+        }
+    }
+    let want = crate::i18n::tf("select.delete_confirm", &[("n", "1")]);
+    assert!(shown.contains(&want), "{shown:?}");
+}
