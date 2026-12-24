@@ -24,6 +24,8 @@ pub enum ListIntent {
     Hide(ConvId, bool),
     Delete(ConvId),
     Assign(ConvId, Option<i64>),
+    /// One label (or none) for several conversations.
+    AssignMany(Vec<ConvId>, Option<i64>),
     CreateLabel {
         text: String,
         color: String,
@@ -45,6 +47,7 @@ pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Co
         ListIntent::Hide(c, hide) => state.hide_conversation(&c, hide),
         ListIntent::Delete(c) => state.delete_conversation(&c),
         ListIntent::Assign(c, label) => state.assign_label(&c, label),
+        ListIntent::AssignMany(c, label) => state.assign_label_many(&c, label),
         ListIntent::CreateLabel { text, color } => state.create_label(&text, &color, now),
         ListIntent::EditLabel { id, text, color } => {
             state.edit_label(id, Some(&text), Some(&color))
@@ -166,6 +169,8 @@ pub struct MenuOutput {
     pub mutes: Vec<MuteRequest>,
     pub confirm_delete: Option<ConvId>,
     pub manage_labels: bool,
+    /// "Select conversations", starting with this one.
+    pub select: Option<ConvId>,
     /// A dialog entry that was clicked, with its conversation.
     pub extra: Option<(Extra, ConvId)>,
 }
@@ -173,6 +178,10 @@ pub struct MenuOutput {
 /// Draws the row menu into the context-menu `ui`.
 pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &mut MenuOutput) {
     ui.set_min_width(190.0);
+    if ui.button(t("select.menu")).clicked() {
+        out.select = Some(conv.clone());
+        ui.close();
+    }
     for item in menu_items(state, conv, muted) {
         match item {
             MenuItem::Separator => {

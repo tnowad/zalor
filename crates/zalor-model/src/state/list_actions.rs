@@ -313,7 +313,21 @@ impl State {
         if !self.conversations.contains_key(conv) && !conv.as_str().starts_with("u:") {
             return None;
         }
-        let conv = conv.clone();
+        self.assign_label_to(std::slice::from_ref(conv), label)
+    }
+
+    /// [`Self::assign_label`] for several conversations in one save: the server takes the whole
+    /// label list with its version, so one save per conversation would conflict.
+    pub fn assign_label_many(&mut self, convs: &[ConvId], label: Option<i64>) -> Option<Command> {
+        let known: Vec<ConvId> = convs
+            .iter()
+            .filter(|c| self.conversations.contains_key(c))
+            .cloned()
+            .collect();
+        self.assign_label_to(&known, label)
+    }
+
+    fn assign_label_to(&mut self, convs: &[ConvId], label: Option<i64>) -> Option<Command> {
         let cmd = self.edit_labels(|labels| {
             if label.is_some_and(|id| !labels.iter().any(|l| l.id == id)) {
                 return false;
@@ -321,18 +335,22 @@ impl State {
             let mut changed = false;
             for l in labels.iter_mut() {
                 let wanted = Some(l.id) == label;
-                let has = l.conversations.contains(&conv);
-                if has && !wanted {
-                    l.conversations.retain(|c| *c != conv);
-                    changed = true;
-                } else if wanted && !has {
-                    l.conversations.push(conv.clone());
-                    changed = true;
+                for conv in convs {
+                    let has = l.conversations.contains(conv);
+                    if has && !wanted {
+                        l.conversations.retain(|c| c != conv);
+                        changed = true;
+                    } else if wanted && !has {
+                        l.conversations.push(conv.clone());
+                        changed = true;
+                    }
                 }
             }
             changed
         });
-        self.bump(&conv);
+        for conv in convs {
+            self.bump(conv);
+        }
         cmd
     }
 

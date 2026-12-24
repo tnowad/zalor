@@ -572,3 +572,49 @@ fn a_search_result_is_remembered_and_listed_under_the_empty_search_box() {
     rig.list.drive(&ctx, &mut rig.model.lock());
     assert!(rig.model.lock().state().recent_searches().is_empty());
 }
+
+#[test]
+fn several_picked_conversations_are_labelled_in_one_save_and_marked_read() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.apply(ClientEvent::List(ListEvent::LabelsLoaded {
+        labels: vec![Label {
+            id: 1,
+            text: "Work".into(),
+            text_key: String::new(),
+            color: "#d91b1b".into(),
+            emoji: String::new(),
+            conversations: Vec::new(),
+            offset: 0,
+            create_time: 0,
+        }],
+        version: 3,
+    }));
+    rig.list.select.start(conv("a"));
+    rig.list.select.toggle(&conv("b"));
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    assert!(all.iter().any(|t| t == "2 selected"), "{all:?}");
+    assert!(all.iter().any(|t| t == "Delete conversation"), "{all:?}");
+
+    rig.commands.try_iter().for_each(drop);
+    rig.list
+        .out
+        .intents
+        .push(ListIntent::AssignMany(vec![conv("a"), conv("b")], Some(1)));
+    let ctx = rig.ctx.clone();
+    {
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+        assert_eq!(core.state().label_of(&conv("a")).map(|l| l.id), Some(1));
+        assert_eq!(core.state().label_of(&conv("b")).map(|l| l.id), Some(1));
+    }
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [Command::List(ListCommand::SaveLabels { version: 3, .. })]
+        ),
+        "{sent:?}"
+    );
+}
