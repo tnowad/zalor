@@ -51,7 +51,7 @@ impl Scope {
 /// Something a shortcut does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
-    /// The command palette ([`crate::palette`]).
+    /// The command palette (`search/palette.rs`).
     CommandPalette,
     /// The open conversation in a window of its own.
     OpenWindow,

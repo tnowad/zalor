@@ -845,16 +845,16 @@ impl ChatList {
         // The people the sender chip offers: those of the query's unfiltered hits, so picking
         // one does not shrink the list. With no filter the results already are those.
         let sender_key = (run.query.clone(), run.revision.0);
-        let stale = self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key);
+        let outdated = self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key);
         let unfiltered = zalor_model::search_filter::Filter::default();
-        if stale && run.results.is_none() && run.filter != unfiltered {
+        if outdated && run.results.is_none() && run.filter != unfiltered {
             run.job = SearchJob::new(state, &run.query, unfiltered);
             run.results = Some(found);
             self.searching = Some(run);
             ctx.request_repaint();
             return;
         }
-        if stale {
+        if outdated {
             let list = crate::search_filter_ui::senders_of(
                 found.messages.iter().map(|m| &m.sender),
                 state.account().map(|a| &a.user_id),
