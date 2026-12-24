@@ -88,6 +88,7 @@ impl State {
                     self.terminated = None;
                 }
                 self.connection = state;
+                self.connection_reported = true;
             }
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {

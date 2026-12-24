@@ -87,6 +87,8 @@
   says so.
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
+- Signing in no longer waits for a large chat cache being written to a slow disk, and the line
+  over the chats says "Connecting" meanwhile instead of "No internet connection".
 - A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.
 - A recall that arrives before its message is applied, an expired disappearing message no longer
   comes back, and an old group call invitation no longer rings.

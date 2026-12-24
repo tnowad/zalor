@@ -93,6 +93,7 @@ impl<P: Platform> Runner<P> {
     /// A stored session (`restored`) could not be used: show `shown` and fall back to the QR
     /// login, deleting nothing. A fresh login that cannot be used fails the QR screen.
     pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, why: String, shown: String) {
+        self.set_connection(zalor_model::ConnectionState::Offline);
         if restored {
             log::warn!("the stored session cannot be used: {why}");
             self.emit(ClientEvent::SessionUnavailable {
@@ -112,6 +113,9 @@ impl<P: Platform> Runner<P> {
         restored: bool,
     ) {
         self.end_session();
+        // Said first: what follows waits on the disk and the network, and the cached chats
+        // are on screen meanwhile.
+        self.set_connection(zalor_model::ConnectionState::Connecting);
         self.account = Some(session.uid.clone());
         // Kept past sign-out: what an earlier version stored for every account together is
         // given to one only if it was the only one ever here.
