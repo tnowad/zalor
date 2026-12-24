@@ -115,6 +115,7 @@ fn stored_session(device: &DeviceId) -> Session {
         extra_ver: None,
         task_setting: Some(serde_json::json!({"enable_feature": 1})),
         important_msg_config: None,
+        pin_limits: None,
     }
 }
 
@@ -286,6 +287,10 @@ impl Harness {
         http.route(&url::<zalo_client::api::ListAliases>(), |_| {
             Ok(reply(encrypted(&json!({"items": []}))))
         });
+        http.route(
+            &url::<zalo_client::api::vanish::GetAutoDeleteConvers>(),
+            |_| Ok(reply(encrypted(&json!({"convers": []})))),
+        );
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
         let dir = TempDir::new("zalor-desktop");

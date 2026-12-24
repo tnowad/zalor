@@ -52,7 +52,7 @@ use crate::codec::{EncodedParams, LoginCodecs, Params, RequestCodec};
 use crate::error::{ApiCode, Error, Result};
 use crate::hosts::DomainType;
 use crate::http::{ApiClient, ApiRequest, Transport, TransportError, parse_envelope};
-use crate::session::Session;
+use crate::session::{PinLimits, Session};
 
 use super::trust::{ConfirmProof, LinkingState, TrustConfig, TrustStore};
 
@@ -797,6 +797,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
                 &data,
                 &self.server_info,
             ),
+            pin_limits: pin_limits(&data, &self.server_info),
         };
         let result = LoginResult {
             session,
@@ -866,6 +867,37 @@ fn feature_settings(name: &str, login_info: &Value, server_info: &Value) -> Opti
     .find_map(|(v, k)| v.get(k)?.get("features")?.get(name))
     .filter(|v| v.is_object())
     .cloned()
+}
+
+/// The pinned-conversation limits of the sign-in answers; `None` when neither carries settings.
+fn pin_limits(login_info: &Value, server_info: &Value) -> Option<PinLimits> {
+    let settings: Vec<&Value> = [
+        (login_info, "settings"),
+        (server_info, "setttings"),
+        (server_info, "settings"),
+    ]
+    .into_iter()
+    .filter_map(|(v, k)| v.get(k).filter(|s| s.is_object()))
+    .collect();
+    if settings.is_empty() {
+        return None;
+    }
+    let limit = |path: [&str; 3]| {
+        settings
+            .iter()
+            .find_map(|s| {
+                let v = path
+                    .iter()
+                    .filter(|k| !k.is_empty())
+                    .try_fold(*s, |v, k| v.get(k))?;
+                u32::try_from(v.as_u64()?).ok().filter(|n| *n > 0)
+            })
+            .unwrap_or(5)
+    };
+    Some(PinLimits {
+        focused: limit(["common", "limit_pin_messages", ""]),
+        other: limit(["features", "pin_setting", "maxPinOther"]),
+    })
 }
 
 /// `send2me_id` of the `getLoginInfo` answer (a number or a string), if set.
@@ -1423,5 +1455,28 @@ mod tests {
         assert_eq!(t.code.image_base64.as_deref(), Some("abc"));
         assert_eq!(t.code.expires_in, Duration::from_mins(3));
         assert_eq!(t.qr_retry, 3);
+    }
+
+    #[test]
+    fn pin_limits_read_the_settings_and_default_to_five() {
+        use serde_json::json;
+        let none = json!({});
+        assert_eq!(pin_limits(&none, &none), None);
+        let login = json!({"settings": {"common": {"limit_pin_messages": 100}}});
+        let server = json!({"setttings": {"features": {"pin_setting": {"maxPinOther": 7}}}});
+        assert_eq!(
+            pin_limits(&login, &server),
+            Some(PinLimits {
+                focused: 100,
+                other: 7
+            })
+        );
+        assert_eq!(
+            pin_limits(&json!({"settings": {}}), &none),
+            Some(PinLimits {
+                focused: 5,
+                other: 5
+            })
+        );
     }
 }

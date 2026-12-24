@@ -348,6 +348,8 @@ pub enum ClientEvent {
     },
     /// The drafts stored for this account, when it signs in.
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
+    /// The stored recent searches ([`crate::recent_search`]).
+    RecentSearchesLoaded(Vec<ConvId>),
     /// A composer load failed; it is asked for again on the next request.
     ComposerLoadFailed {
         what: ComposerLoad,
@@ -517,6 +519,8 @@ pub enum Command {
     DeleteQuickMessage {
         id: u64,
     },
+    /// Persist the recent searches, newest first; no answer.
+    SaveRecentSearches(Vec<ConvId>),
     /// Persist (or with `None` delete) the unsent text of `conv`; no answer.
     SaveDraft {
         conv: ConvId,

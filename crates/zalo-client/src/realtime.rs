@@ -296,6 +296,7 @@ mod tests {
             extra_ver: None,
             task_setting: None,
             important_msg_config: None,
+            pin_limits: None,
         }
     }
 
