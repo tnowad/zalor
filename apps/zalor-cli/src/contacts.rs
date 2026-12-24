@@ -2,7 +2,7 @@
 //! counts and the key names of each response, never names, numbers or ids. Nothing here sends,
 //! accepts, blocks or changes anything; `--phone` looks up the number you give (use your own).
 
-use clap::Args;
+pub use crate::cli::ContactsArgs;
 use serde_json::Value;
 use zalo_client::api::contacts::{
     FindUser, GetRequestStatus, ListBlocked, ListRecommendations, ListSentRequests, RelatedGroups,
@@ -11,16 +11,6 @@ use zalo_client::api::contacts::{
 use zalo_client::api::{ApiCall, GetFriends, GetMe, MeResp, from_value_lenient};
 
 use crate::chat::Ctx;
-
-#[derive(Args)]
-pub struct ContactsArgs {
-    /// Also look up this phone number with `friend/profile/get` (your own, to confirm the shape)
-    #[arg(long, value_name = "PHONE")]
-    pub phone: Option<String>,
-    /// Look up your own number (read from your profile, never printed)
-    #[arg(long, conflicts_with = "phone")]
-    pub own: bool,
-}
 
 fn keys(v: &Value) -> String {
     match v {
