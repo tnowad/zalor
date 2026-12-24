@@ -2409,6 +2409,7 @@ outbox.waiting = {n} tin đang chờ gửi
 outbox.stuck = {n} tin chưa gửi được
 outbox.view = Xem
 outbox.title = Tin nhắn chưa gửi
+outbox.gone_chat = Cuộc trò chuyện không còn trong danh sách
 outbox.send = Gửi
 outbox.retry = Gửi lại
 outbox.edit = Sửa

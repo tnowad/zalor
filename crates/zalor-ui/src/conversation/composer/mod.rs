@@ -55,6 +55,7 @@ pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
 pub use outbox::OutboxAction;
+pub(crate) use outbox::{connection_said, open_alone, waiting_words};
 pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
@@ -223,18 +224,11 @@ pub fn apply(
             draft,
             images,
         } => core.state_mut().save_draft_with(&conv, draft, images, now),
-        ComposerOutput::Outbox(action) => match action {
-            OutboxAction::Retry(id) => core.state_mut().retry_send(conv, id),
-            OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
-            OutboxAction::Edit(id) => core.state().edit_queued(id),
-            OutboxAction::SendHeld => core.state().send_held(),
-            OutboxAction::Hold => core.state().hold_queued(),
-            OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
-            OutboxAction::Took => {
-                core.state_mut().taken_back_done(conv);
-                None
-            }
-        },
+        ComposerOutput::Outbox(OutboxAction::Took) => {
+            core.state_mut().taken_back_done(conv);
+            None
+        }
+        ComposerOutput::Outbox(action) => outbox_command(core, action),
         ComposerOutput::Voice(r) => {
             let ms = u32::try_from(r.duration_ms).unwrap_or(u32::MAX);
             core.state_mut().send_voice(conv, r.mp3, ms, now)
@@ -407,6 +401,31 @@ fn prefill_id() -> egui::Id {
 pub fn request_prefill(ctx: &egui::Context, conv: ConvId, text: String) {
     ctx.data_mut(|d| d.insert_temp(prefill_id(), (conv, text)));
     ctx.memory_mut(|m| m.request_focus(input_id()));
+}
+
+/// What the user asked of the queue, from a composer or from the sheet without a chat.
+fn outbox_command(core: &mut ModelCore, action: OutboxAction) -> Option<Command> {
+    match action {
+        OutboxAction::Retry(id) => {
+            let conv = core.state().outbox_entry(id)?.conv.clone();
+            core.state_mut().retry_send(&conv, id)
+        }
+        OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
+        OutboxAction::Edit(id) => core.state().edit_queued(id),
+        OutboxAction::SendHeld => core.state().send_held(),
+        OutboxAction::Hold => core.state().hold_queued(),
+        OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
+        // Only a composer takes text in.
+        OutboxAction::Took => None,
+    }
+}
+
+/// The unsent messages while no chat is open ([`open_alone`]).
+pub(crate) fn outbox_without_chat(ui: &mut Ui, core: &mut ModelCore) {
+    for action in outbox::show_alone(ui, core.state()) {
+        let command = outbox_command(core, action);
+        core.dispatch_all(command);
+    }
 }
 
 fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {

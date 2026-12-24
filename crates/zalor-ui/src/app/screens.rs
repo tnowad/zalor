@@ -483,6 +483,7 @@ impl UiApp {
                 self.tools.handle(core, intent);
             }
         }
+        crate::composer::outbox_without_chat(ui, core);
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
         if self.info.take_add_members()

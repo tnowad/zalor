@@ -94,6 +94,21 @@ impl Manager {
         };
     }
 
+    /// The editor of a new message, without the click on "Create".
+    #[cfg(test)]
+    pub(super) fn create_for_test(&mut self, state: &State) {
+        self.open(state);
+        self.form = Some(Form {
+            id: None,
+            keyword: "chao".into(),
+            content: "Chào {name}, mình là {me}".into(),
+            media: false,
+            tip: false,
+            error: None,
+            focus: false,
+        });
+    }
+
     #[allow(clippy::too_many_lines)] // the list, with its buttons, in one pass
     pub(crate) fn show(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<ComposerOutput>) {
         if !self.open {

@@ -25,6 +25,8 @@ pub enum BannerAction {
     DismissInfo,
     /// [`State::dismiss_unshown`].
     DismissUnshown,
+    /// The unsent messages, while no chat is open. [`show`] opens them itself.
+    ViewOutbox,
     /// The sync suggestion's "Sync now" and close ([`crate::sync_suggest`]).
     SyncNow,
     DismissSyncSuggestion,
@@ -211,6 +213,20 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             }),
         }
     }
+    if state.active().is_none()
+        && state.account().is_some()
+        && let Some(words) = crate::composer::waiting_words(state)
+    {
+        out.push(Banner {
+            icon: Some(icons::WARNING_CIRCLE),
+            text: words,
+            hover: None,
+            tone: Tone::Normal,
+            button: Some((BannerAction::ViewOutbox, t("outbox.view"))),
+            close: None,
+            whole: false,
+        });
+    }
     out.extend(maintenance_banner(state, now));
     if let Some(error) = state.last_error()
         && state.terminated() != Some(error)
@@ -256,9 +272,22 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
         // The countdown.
         ui.ctx().request_repaint_after(Duration::from_secs(1));
     }
+    // The composer's line then leaves the connection to this one.
+    let connection = match state.connection() {
+        ConnectionState::Online => false,
+        ConnectionState::Offline => state.connection_reported(),
+        ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => true,
+    };
+    if connection && state.account().is_some() && !state.session_expired() {
+        crate::composer::connection_said(ui.ctx());
+    }
     for banner in banners(state, client_gone, now()) {
         if let Some(a) = draw(ui, &banner) {
-            action = Some(a);
+            if a == BannerAction::ViewOutbox {
+                crate::composer::open_alone(ui.ctx());
+            } else {
+                action = Some(a);
+            }
         }
         ui.add_space(space::S);
     }

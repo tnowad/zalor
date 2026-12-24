@@ -9,7 +9,6 @@ use egui::{Id, Ui};
 use zalor_model::outbox::{OutboxEntry, OutboxState};
 use zalor_model::{ConnectionState, ConvId, E2eeStatus, LocalId, State};
 
-use super::Draft;
 use crate::components::button::Button;
 use crate::i18n::{t, t_dyn, tf};
 use crate::modal;
@@ -45,35 +44,98 @@ pub(super) struct Panel {
 }
 
 /// Whether the queue may show `entry` here: a hidden chat's is shown only in that chat.
-fn listed<'a>(state: &'a State, conv: &'a ConvId) -> impl Iterator<Item = &'a OutboxEntry> {
+fn listed<'a>(state: &'a State, conv: Option<&'a ConvId>) -> impl Iterator<Item = &'a OutboxEntry> {
     state
         .outbox()
         .iter()
-        .filter(move |e| e.conv == *conv || !state.is_hidden(&e.conv))
+        .filter(move |e| Some(&e.conv) == conv || !state.is_hidden(&e.conv))
+}
+
+/// Where the window's connection line notes the pass it was last drawn in.
+fn connection_said_id(ctx: &egui::Context) -> Id {
+    Id::unique(("zalor-connection-said", ctx.viewport_id()))
+}
+
+/// The window says where the connection stands (its banner): the composer's line leaves that
+/// out, so that there is one connection line.
+pub(crate) fn connection_said(ctx: &egui::Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(connection_said_id(ctx), pass));
+}
+
+/// Whether the queue has something for the user while no chat is open: the words for it.
+pub(crate) fn waiting_words(state: &State) -> Option<String> {
+    let queued = listed(state, None)
+        .filter(|e| e.state.is_automatic())
+        .count();
+    let stuck = listed(state, None)
+        .filter(|e| !e.state.is_automatic())
+        .count();
+    let mut parts = Vec::new();
+    if queued > 0 && state.connection() != ConnectionState::Online {
+        parts.push(tf("outbox.waiting", &[("n", &queued.to_string())]));
+    }
+    if stuck > 0 {
+        parts.push(tf("outbox.stuck", &[("n", &stuck.to_string())]));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn alone_id() -> Id {
+    Id::unique("zalor-outbox-without-chat")
+}
+
+/// Opens the sheet while no chat is open.
+pub(crate) fn open_alone(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(alone_id(), true));
+}
+
+/// The sheet and the "send it again?" question while no chat is open: what the user asked.
+pub(crate) fn show_alone(ui: &mut Ui, state: &State) -> Vec<OutboxAction> {
+    let mut actions = Vec::new();
+    if state.active().is_some() {
+        ui.ctx().data_mut(|d| d.remove_temp::<bool>(alone_id()));
+        return actions;
+    }
+    let mut panel = Panel {
+        open: ui.ctx().data(|d| d.get_temp(alone_id())).unwrap_or(false),
+        offline_since: None,
+    };
+    if panel.open {
+        panel.sheet(ui, state, None, false, &mut actions);
+        if !panel.open {
+            ui.ctx().data_mut(|d| d.remove_temp::<bool>(alone_id()));
+        }
+    }
+    Panel::question(ui, state, &mut actions);
+    actions
 }
 
 fn waits_for_phone(state: &State, conv: &ConvId) -> bool {
     matches!(state.e2ee(conv), Some(E2eeStatus::NotReady(why)) if why == WAITING_FOR_PHONE)
-        || listed(state, conv)
+        || listed(state, Some(conv))
             .any(|e| matches!(&e.state, OutboxState::Failed(why) if why == WAITING_FOR_PHONE))
 }
 
 /// The words of the line for `conv`, if there is anything to say. `patient`: a connection that
 /// has only just gone is not worth a line yet.
-fn line(state: &State, conv: &ConvId, patient: bool) -> Option<String> {
+fn line(state: &State, conv: &ConvId, patient: bool, said: bool) -> Option<String> {
     state.account()?;
     if state.session_expired() {
         return None;
     }
-    let queued = listed(state, conv)
+    let queued = listed(state, Some(conv))
         .filter(|e| e.state.is_automatic())
         .count();
-    let stuck = listed(state, conv)
+    let stuck = listed(state, Some(conv))
         .filter(|e| !e.state.is_automatic())
         .count();
     let connection = match state.connection() {
         ConnectionState::Online => None,
-        ConnectionState::Offline => Some(t("outbox.state_offline")),
+        // Nothing is said before a connection was ever tried, as in the banner.
+        ConnectionState::Offline => state
+            .connection_reported()
+            .then(|| t("outbox.state_offline")),
         ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
             Some(t("common.connecting"))
         }
@@ -81,7 +143,9 @@ fn line(state: &State, conv: &ConvId, patient: bool) -> Option<String> {
     let mut parts = Vec::new();
     let waiting = match connection {
         Some(words) if queued > 0 || stuck > 0 || !patient => {
-            parts.push(words.to_owned());
+            if !said {
+                parts.push(words.to_owned());
+            }
             queued > 0
         }
         Some(_) => false,
@@ -139,14 +203,14 @@ fn preview(entry: &OutboxEntry) -> String {
 }
 
 impl Panel {
-    /// The line, and the sheet and the question when open. A queued text can be taken back into
-    /// `draft` (this chat's) when that is empty.
+    /// The line, and the sheet and the question when open. A queued text of this chat can be
+    /// taken back when `input_empty`.
     pub(super) fn show(
         &mut self,
         ui: &mut Ui,
         state: &State,
         conv: &ConvId,
-        draft: &mut Draft,
+        input_empty: bool,
         actions: &mut Vec<OutboxAction>,
     ) {
         let now = ui.input(|i| i.time);
@@ -162,9 +226,11 @@ impl Panel {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(CALM));
         }
-        if let Some(words) = line(state, conv, patient) {
+        let pass = ui.ctx().cumulative_pass_nr();
+        let said = ui.data(|d| d.get_temp(connection_said_id(ui.ctx()))) == Some(pass);
+        if let Some(words) = line(state, conv, patient, said) {
             let p = crate::theme::palette(ui);
-            let view = listed(state, conv).next().is_some();
+            let view = listed(state, Some(conv)).next().is_some();
             // The button takes its place first, from the right: the words wrap in what is left.
             let row = egui::vec2(ui.available_width(), crate::tokens::size::CONTROL);
             let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -186,7 +252,7 @@ impl Panel {
             });
         }
         if self.open {
-            self.sheet(ui, state, conv, draft, actions);
+            self.sheet(ui, state, Some(conv), input_empty, actions);
         }
         Self::question(ui, state, actions);
     }
@@ -195,8 +261,8 @@ impl Panel {
         &mut self,
         ui: &mut Ui,
         state: &State,
-        conv: &ConvId,
-        draft: &mut Draft,
+        conv: Option<&ConvId>,
+        input_empty: bool,
         actions: &mut Vec<OutboxAction>,
     ) {
         let entries: Vec<&OutboxEntry> = listed(state, conv).collect();
@@ -227,7 +293,7 @@ impl Panel {
                         if n > 0 {
                             ui.separator();
                         }
-                        entry_row(ui, state, conv, entry, draft.is_empty(), actions, &mut edit);
+                        entry_row(ui, state, conv, entry, input_empty, actions, &mut edit);
                     }
                 });
             },
@@ -271,7 +337,7 @@ impl Panel {
 fn entry_row(
     ui: &mut Ui,
     state: &State,
-    conv: &ConvId,
+    conv: Option<&ConvId>,
     entry: &OutboxEntry,
     draft_empty: bool,
     actions: &mut Vec<OutboxAction>,
@@ -281,9 +347,10 @@ fn entry_row(
         return;
     };
     let p = crate::theme::palette(ui);
+    // A chat that was left or deleted has no name any more.
     let chat = state
         .conversation(&entry.conv)
-        .map_or("", |c| c.name.as_str());
+        .map_or_else(|| t("outbox.gone_chat"), |c| c.name.as_str());
     ui.push_id(Id::unique(("zalor-outbox-row", id.0)), |ui| {
         ui.add(
             egui::Label::new(
@@ -319,7 +386,7 @@ fn entry_row(
                 }
             }
             // The text goes back into the input of its own chat.
-            if entry.editable.is_some() && entry.conv == *conv {
+            if entry.editable.is_some() && Some(&entry.conv) == conv {
                 let button = Button::secondary(t("outbox.edit")).enabled(draft_empty);
                 if button.show(ui).clicked() {
                     *edit = Some(id);

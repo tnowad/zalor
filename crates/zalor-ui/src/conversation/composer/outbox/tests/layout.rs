@@ -159,3 +159,51 @@ fn look_at_the_emoji_favourites_menu() {
         crate::emoji_picker::picker(ui, &mut picker);
     });
 }
+
+/// A chat that was left has no screen of its own: its messages are reached from the chat list.
+#[test]
+fn the_sheet_without_a_chat_fits_a_finger() {
+    let mut state = busy();
+    state.apply(ClientEvent::ConversationsLoaded(Vec::new()));
+    let mut shown = 0;
+    fits_a_finger("outbox without a chat", |ui| {
+        crate::conversation::composer::open_alone(ui.ctx());
+        shown += show_alone(ui, &state).len() + 1;
+    });
+    assert!(shown > 0);
+}
+
+#[test]
+fn look_at_the_sheet_without_a_chat() {
+    let mut entries = vec![entry(1, OutboxState::Failed("outbox.reason_left".into()))];
+    entries[0].conv = ConvId::new("g:gone");
+    let state = state(ConnectionState::Online, entries);
+    let none = |_: usize, _: (f32, f32)| Vec::new();
+    look_at("alone", &none, &mut |ui| {
+        crate::conversation::composer::open_alone(ui.ctx());
+        show_alone(ui, &state);
+    });
+}
+
+#[test]
+fn look_at_the_emoji_names_and_the_quick_message_placeholders() {
+    let calm = state(ConnectionState::Online, Vec::new());
+    let mut composer = Composer::default();
+    let type_name = |frame: usize, _: (f32, f32)| match frame {
+        2 => vec![egui::Event::Text(":smi".into())],
+        _ => Vec::new(),
+    };
+    look_at("names", &type_name, &mut |ui| {
+        if ui.input(|i| i.time) < 0.05 {
+            composer = Composer::default();
+            ui.memory_mut(|m| m.request_focus(crate::conversation::composer::input_id()));
+        }
+        at_bottom(ui, &mut composer, &calm);
+    });
+    let mut composer = Composer::default();
+    composer.quick_manager.create_for_test(&calm);
+    let none = |_: usize, _: (f32, f32)| Vec::new();
+    look_at("quick", &none, &mut |ui| {
+        at_bottom(ui, &mut composer, &calm);
+    });
+}

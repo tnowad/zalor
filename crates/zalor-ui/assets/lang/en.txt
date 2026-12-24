@@ -2409,6 +2409,7 @@ outbox.waiting = {n} waiting to be sent
 outbox.stuck = {n} not sent
 outbox.view = View
 outbox.title = Messages not sent yet
+outbox.gone_chat = A chat no longer in your list
 outbox.send = Send
 outbox.retry = Send again
 outbox.edit = Edit

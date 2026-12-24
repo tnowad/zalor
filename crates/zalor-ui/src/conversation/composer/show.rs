@@ -16,6 +16,10 @@ impl Composer {
         if group {
             out.push(ComposerOutput::Request(Request::Members(conv.clone())));
             if !state.may(conv, Action::SendMessage) {
+                // What waited for this chat can still be seen and dropped.
+                let mut queued = Vec::new();
+                self.outbox.show(ui, state, conv, false, &mut queued);
+                out.extend(queued.into_iter().map(ComposerOutput::Outbox));
                 // Only the owner and admins send here: the official composer gives way to a
                 // notice (`STR_LOCK_SEND_MESSAGE_MESSAGE_FULL`).
                 send_locked(ui);
@@ -267,7 +271,8 @@ impl Composer {
 
         let p = crate::theme::palette(ui);
         let mut queued = Vec::new();
-        self.outbox.show(ui, state, conv, draft, &mut queued);
+        self.outbox
+            .show(ui, state, conv, draft.is_empty(), &mut queued);
         out.extend(queued.into_iter().map(ComposerOutput::Outbox));
         quote_chip(ui, state, draft);
         urgency::chip(ui, state, conv, &mut out);
