@@ -9,6 +9,7 @@ use std::time::Duration;
 use zalor_model::{ClientEvent, UserId};
 use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, SharedModel, Waker};
 
+use super::HISTORY_DIR;
 use super::archive::{ArchiveError, Dirs, collect_files, read_archive, write_archive, write_files};
 use super::history::{
     History, account_history_path, adopt_unowned, delete_unowned_history, history_of, history_path,
@@ -292,10 +293,22 @@ impl BackupRunner {
         let Some(uid) = self.account() else {
             return Ok(BackupOutcome::Failed("not signed in".into()));
         };
-        let scoped = super::scope::scope(files, &uid);
+        let mut scoped = super::scope::scope(files, &uid);
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            // Imported messages are added to those here, never written over them. A file
+            // here that cannot be read stops the restore before anything is written.
+            if let Some(data_dir) = &self.dirs.data
+                && let Some(path) = account_history_path(data_dir, &uid)
+            {
+                let own = format!("{HISTORY_DIR}/{uid}.json");
+                for (_, data) in scoped.files.iter_mut().filter(|(name, _)| *name == own) {
+                    let mut history = load_history(&path)?;
+                    history.absorb(&serde_json::from_slice(data)?);
+                    *data = serde_json::to_vec(&history)?;
+                }
+            }
             write_files(&self.dirs, &scoped.files)?;
             if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
                 // Added to what already waits there, never written over it.

@@ -624,3 +624,36 @@ fn a_restore_takes_the_signed_in_accounts_part_and_touches_no_other() {
     assert!(mine.get().sync_handled.is_empty());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// An archive is a snapshot of an earlier day: restoring it adds its messages back and keeps
+/// those imported since.
+#[test]
+fn restoring_keeps_messages_imported_after_the_backup() {
+    let root = temp("restore-merge");
+    let (runner, _model, data) = runner_in(&root);
+    let path = account_history_path(&data, "me").unwrap();
+    save_history(&path, &history(&[("1", &["1", "me"])])).unwrap();
+    let file = root.join("old.zalorbackup");
+    runner.start(BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+    });
+    assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
+
+    save_history(&path, &history(&[("2", &["2", "me"])])).unwrap();
+    runner.start(BackupRequest::Restore {
+        path: file,
+        password: zalor_ui::Password::default(),
+    });
+    assert!(matches!(
+        wait(&runner).outcome,
+        Some(BackupOutcome::Restored(_))
+    ));
+    let chats: Vec<String> = load_history(&path)
+        .unwrap()
+        .conversations
+        .into_keys()
+        .collect();
+    assert_eq!(chats, ["1", "2"]);
+    let _ = fs::remove_dir_all(&root);
+}
