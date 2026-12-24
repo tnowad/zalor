@@ -554,6 +554,10 @@ fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one exchange with a member, end to end"
+)]
 fn group_sender_keys_messages_and_sends() {
     use zalo_client::api::GetGroupInfo;
     use zalo_client::api::e2ee::SendE2eeGroup;

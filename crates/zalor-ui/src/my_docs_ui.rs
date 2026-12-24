@@ -690,9 +690,8 @@ fn paint_thumb(ui: &Ui, state: &State, item: &DocItem, rect: Rect, radius: f32) 
     let glyph = match item.kind {
         DocKind::Photo => crate::icons::IMAGE,
         DocKind::Video => crate::icons::VIDEO,
-        DocKind::File => crate::icons::FILE,
+        DocKind::File | DocKind::Text => crate::icons::FILE,
         DocKind::Voice => crate::icons::MICROPHONE,
-        DocKind::Text => crate::icons::FILE,
         DocKind::Link => crate::icons::LINK,
     };
     ui.painter().text(
