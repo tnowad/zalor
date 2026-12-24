@@ -232,7 +232,8 @@ fn run(
             continue;
         }
         let sounds: Vec<SoundChoice> = toasts.iter().map(|t| sound_for(&settings, t)).collect();
-        if let Some(sound) = sounds.iter().copied().find(|s| *s != SoundChoice::Off) {
+        let sound = batch_sound(&sounds);
+        if sound != SoundChoice::Off {
             toaster.sound(sound);
         }
         for (toast, sound) in toasts.iter().zip(sounds) {
@@ -243,6 +244,15 @@ fn run(
             toaster.show(toast, options);
         }
     }
+}
+
+/// The one sound zalor plays for a batch. The chime goes first: where the notification server
+/// plays it, zalor then adds nothing to it.
+fn batch_sound(sounds: &[SoundChoice]) -> SoundChoice {
+    [SoundChoice::Chime, SoundChoice::Knock]
+        .into_iter()
+        .find(|s| sounds.contains(s))
+        .unwrap_or(SoundChoice::Off)
 }
 
 fn call_id(notice: &CallNotice) -> u32 {
@@ -744,6 +754,15 @@ mod tests {
         );
         settings.notify_sound = false;
         assert_eq!(of(&settings, &toast(&|_| {}, "d1")), SoundChoice::Off);
+    }
+
+    #[test]
+    fn a_batch_has_one_sound() {
+        use SoundChoice::{Chime, Knock, Off};
+        assert_eq!(batch_sound(&[Knock, Chime]), Chime);
+        assert_eq!(batch_sound(&[Off, Knock]), Knock);
+        assert_eq!(batch_sound(&[Off]), Off);
+        assert_eq!(batch_sound(&[]), Off);
     }
 
     #[test]

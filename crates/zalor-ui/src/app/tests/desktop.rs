@@ -881,3 +881,29 @@ fn links_from_outside_ask_before_anything_is_sent() {
     assert!(asked(&mut h, &mut rig));
     assert_eq!(looked_up(&rig), Vec::<String>::new());
 }
+
+/// The root window keeps its title while it is hidden in the tray, so a count that changes
+/// then has to reach it: nothing sends it again when the window is shown.
+#[test]
+fn a_hidden_window_gets_the_new_count_too() {
+    let mut h = Headless::new();
+    let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    rig.signed_in();
+    h.frame(&mut rig, vec![]);
+    let plain = rig.app.title();
+    assert!(shell.send(ShellRequest::Hide));
+    rig.app.shell_logic(&h.ctx);
+    assert!(!rig.app.lifecycle.is_open());
+    let _ = h.ctx.run_ui(egui::RawInput::default(), |_| {});
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 3)]));
+    rig.pump();
+    rig.app.shell_logic(&h.ctx);
+    let mut output = h.ctx.run_ui(egui::RawInput::default(), |_| {});
+    output.textures_delta.clear();
+    let sent = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+    assert!(
+        sent.contains(&egui::ViewportCommand::Title(format!("(3) {plain}"))),
+        "{sent:?}"
+    );
+}

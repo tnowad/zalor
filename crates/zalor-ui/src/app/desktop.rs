@@ -269,13 +269,13 @@ impl UiApp {
             return;
         }
         self.titled_unread = unread;
-        if self.lifecycle.is_open() {
-            let target = match self.lifecycle.surface() {
-                Surface::Document => document_id(),
-                Surface::Root { .. } => ViewportId::ROOT,
-            };
-            ctx.send_viewport_cmd_to(target, ViewportCommand::Title(self.title()));
-        }
+        // A hidden root window stays, with its title. A closed document is built anew with it.
+        let target = match self.lifecycle.surface() {
+            Surface::Document if !self.lifecycle.is_open() => return,
+            Surface::Document => document_id(),
+            Surface::Root { .. } => ViewportId::ROOT,
+        };
+        ctx.send_viewport_cmd_to(target, ViewportCommand::Title(self.title()));
     }
 
     /// The window's title now.
