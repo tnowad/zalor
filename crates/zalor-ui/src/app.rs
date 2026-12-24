@@ -1684,6 +1684,10 @@ impl UiApp {
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
     fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+        if let Some(phone) = self.chat_list.take_find_phone() {
+            self.contacts.find_phone(core, &phone);
+            self.section = Section::Contacts;
+        }
         if self.chat_list.take_add_friend() {
             self.contacts.open_find();
             self.section = Section::Contacts;

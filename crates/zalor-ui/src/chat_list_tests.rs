@@ -638,3 +638,11 @@ fn delete_all_strangers_asks_about_every_one() {
     assert!(texts_seen.iter().any(|t| t.contains('2')), "{texts_seen:?}");
     assert!(rig.list.select.active());
 }
+
+#[test]
+fn only_phone_numbers_offer_the_phone_search() {
+    assert!(looks_like_phone("0912 345 678"));
+    assert!(looks_like_phone("+84 912-345-678"));
+    assert!(!looks_like_phone("2024"));
+    assert!(!looks_like_phone("0912345678 An"));
+}

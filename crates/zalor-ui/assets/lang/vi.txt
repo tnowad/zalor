@@ -1905,3 +1905,4 @@ search.in = Tìm trong
 search.in_count = {name} ({n})
 search.in_one = Trong {name}
 search.in_all = Tất cả trò chuyện
+search.find_phone = Tìm bạn qua số điện thoại {phone}

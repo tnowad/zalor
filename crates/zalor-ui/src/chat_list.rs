@@ -115,6 +115,8 @@ pub struct ChatList {
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
     chips_held: bool,
+    /// The number "Find friend via phone number" was clicked for, until the window takes it.
+    find_phone: Option<String>,
     /// The chip clicked; the window takes it and opens the notification center.
     noti_open: Option<crate::noti_center::NotiTab>,
     /// The dialogs of the row menu's extras and the hidden-chat PIN.
@@ -438,6 +440,11 @@ impl ChatList {
         }
     }
 
+    /// The phone number the search asked to look up, once.
+    pub(crate) fn take_find_phone(&mut self) -> Option<String> {
+        self.find_phone.take()
+    }
+
     /// The chip the user clicked, once.
     pub fn take_noti_open(&mut self) -> Option<crate::noti_center::NotiTab> {
         self.noti_open.take()
@@ -563,6 +570,11 @@ impl ChatList {
         if self.stored_for != query {
             self.stored_for.clone_from(&query);
             self.out.commands.extend(state.search_stored(&query));
+        }
+        if looks_like_phone(&query) && find_phone_row(ui, &query) {
+            self.find_phone = Some(query.clone());
+            self.search.clear();
+            return None;
         }
         self.search_filter.conv = self.panel.only.clone();
         // The sender filters the "All results" tab, the type the "Files" tab; the date both.
@@ -728,6 +740,25 @@ impl ChatList {
 fn passes(state: &State, label: Option<i64>, unread_only: bool, conv: &Conversation) -> bool {
     label.is_none_or(|id| state.label_of(&conv.id).is_some_and(|l| l.id == id))
         && (!unread_only || conv.has_unread() || state.active() == Some(&conv.id))
+}
+
+/// Whether the search text is a phone number: 9 to 15 digits, with the usual separators.
+fn looks_like_phone(query: &str) -> bool {
+    let digits = query.chars().filter(char::is_ascii_digit).count();
+    (9..=15).contains(&digits)
+        && query
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +.-()".contains(c))
+}
+
+/// "Find friend via phone number": the server is asked only on the click.
+fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.button(tf("search.find_phone", &[("phone", phone)]))
+            .clicked()
+    })
+    .inner
 }
 
 /// Whether the "Mentions me" filter lets `conv` through; the open conversation stays.

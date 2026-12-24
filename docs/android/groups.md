@@ -27,7 +27,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 
 ## 2. Search
 
-- [ ] Find a stranger by phone number from the main search box — 🟡 — Android shows "Find friend via phone number" in global search; zalor only on the Find friend page and member pickers. Server rate-limits this [BAN] — S — yes — `global_search_tab_contact_section_new_friend`, `str_searching_phone_numbers_too_many_times_in`
+- [x] Find a stranger by phone number from the main search box — ✅ — a phone number in the search box offers "Find friend via phone number", which opens Find friend with it; one lookup per click, nothing while typing — `global_search_tab_contact_section_new_friend`, `str_searching_phone_numbers_too_many_times_in`
 - [ ] Search history: searched keywords, delete all, pause saving — 🟡 — zalor keeps opened conversations only, removable one by one (`recent_search.rs`) — S — yes — `str_search_global_pre_state_searched_queries`, `str_search_global_ask_pause_search_history`
 - [x] Filter search by "mentions" — ✅ — "Mention…" beside the sender filter, in global and in-chat search (@All counts) — `str_prefix_search_filter_by_mention_full`
 - [x] Date presets (yesterday, last 7 / 30 days) — ✅ — Yesterday, last 7 days, last 30 days in the date filter — `str_chat_filter_date_last_7_days`

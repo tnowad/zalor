@@ -1905,3 +1905,4 @@ search.in = Search in
 search.in_count = {name} ({n})
 search.in_one = In {name}
 search.in_all = All chats
+search.find_phone = Find friend via phone number {phone}
