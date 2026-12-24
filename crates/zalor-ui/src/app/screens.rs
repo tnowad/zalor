@@ -473,6 +473,7 @@ impl UiApp {
         mode: LayoutMode,
         popout: bool,
     ) {
+        crate::voice::set_drawing(ui.ctx(), conv);
         // A window of its own has the conversation alone: no info panel, nowhere to go back to.
         let docked = !popout && mode.info_docked() && self.info_open;
         if docked {

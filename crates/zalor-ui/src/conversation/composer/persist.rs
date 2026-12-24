@@ -134,6 +134,19 @@ impl Persist {
         }
     }
 
+    /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An
+    /// input that was never used does not clear a saved draft it has not been filled with.
+    pub(super) fn flush_now(
+        &mut self,
+        drafts: &HashMap<ConvId, Draft>,
+        conv: &ConvId,
+        out: &mut Vec<ComposerOutput>,
+    ) {
+        if self.saved.contains_key(conv) || drafts.get(conv).is_some_and(|d| !is_blank(d)) {
+            self.flush(drafts, conv, out);
+        }
+    }
+
     /// Hands the model `conv`'s draft if it differs from what was handed over.
     fn flush(
         &mut self,

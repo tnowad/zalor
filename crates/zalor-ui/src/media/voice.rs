@@ -60,6 +60,9 @@ pub struct Deck {
     player: Player,
     /// The voice message the player holds.
     active: Option<String>,
+    /// The chat whose card was last pressed: what plays in turn follows it, whichever window
+    /// it is in.
+    origin: Option<zalor_model::ConvId>,
     /// Called when a decode finishes (the UI wakes up).
     wake: Box<dyn Fn()>,
     /// The voice message seen playing last frame, to notice that it ended.
@@ -78,6 +81,7 @@ impl Deck {
             done: Done::default(),
             player: Player::new(output),
             active: None,
+            origin: None,
             wake,
             was_playing: None,
             senders: HashMap::new(),
@@ -381,9 +385,27 @@ pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
     })
 }
 
-/// The URL of the voice message after the one at `url` in the open conversation.
-fn next_voice(state: &zalor_model::State, url: &str) -> Option<String> {
-    let log = state.messages(state.active()?)?;
+fn drawing_id() -> egui::Id {
+    egui::Id::unique("zalor-voice-drawing")
+}
+
+/// Says whose messages are painted from here on (each window paints its own chat).
+pub fn set_drawing(ctx: &egui::Context, conv: &zalor_model::ConvId) {
+    ctx.data_mut(|d| d.insert_temp(drawing_id(), conv.clone()));
+}
+
+/// The URL of the voice message after the one at `url` in the chat it was started from (else
+/// the open one). A chat hidden since and no longer open does not go on by itself.
+fn next_voice(
+    state: &zalor_model::State,
+    origin: Option<&zalor_model::ConvId>,
+    url: &str,
+) -> Option<String> {
+    let conv = origin.or_else(|| state.active())?;
+    if state.is_hidden(conv) && state.active() != Some(conv) {
+        return None;
+    }
+    let log = state.messages(conv)?;
     let mut voices = log.iter().filter_map(|m| match &m.body {
         zalor_model::MessageBody::Attachment(a) if a.kind == zalor_model::AttachmentKind::Voice => {
             a.url.as_deref()
@@ -432,7 +454,7 @@ pub fn after_frame(
         }
         if let Some(ended) = deck.take_ended()
             && crate::chat_prefs::get(ctx).play_voices_in_sequence
-            && let Some(next) = next_voice(state, &ended)
+            && let Some(next) = next_voice(state, deck.origin.as_ref(), &ended)
         {
             deck.click(&next);
             ctx.request_repaint();
@@ -572,6 +594,10 @@ pub fn paint(
         Click::OpenExternally => open = true,
         Click::Handled | Click::Fetch => {}
     };
+    if button.clicked() || wave_response.clicked() {
+        let from = ui.ctx().data(|d| d.get_temp(drawing_id()));
+        with_deck(ui.ctx(), |d| d.origin = from);
+    }
     if button.clicked() {
         clicked(with_deck(ui.ctx(), |d| d.click(url)));
     } else if wave_response.clicked()
@@ -839,5 +865,48 @@ mod tests {
         settle(&mut d);
         assert!(matches!(d.entry("u"), Some(Entry::Failed(_))));
         assert!(!d.is_playing("u"));
+    }
+
+    #[test]
+    fn what_plays_next_follows_the_chat_it_was_started_from() {
+        use zalor_model::{ClientEvent, ConvId, IncomingMessage, MessageBody, MsgId};
+        let mut state = zalor_model::State::new();
+        state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        for (n, (conv, url)) in [("a", "a1"), ("a", "a2"), ("b", "b1"), ("b", "b2")]
+            .into_iter()
+            .enumerate()
+        {
+            state.apply(ClientEvent::MessageReceived {
+                conv: ConvId::new(conv),
+                message: IncomingMessage {
+                    server_id: MsgId::new(url),
+                    local_id: None,
+                    sender: zalor_model::UserId::new("bob"),
+                    ts: zalor_model::Timestamp(1_700_000_000_000 + i64::try_from(n).unwrap()),
+                    body: MessageBody::Attachment(zalor_model::Attachment {
+                        kind: zalor_model::AttachmentKind::Voice,
+                        url: Some(url.into()),
+                        ..zalor_model::Attachment::default()
+                    }),
+                    reactions: zalor_model::Reactions::default(),
+                },
+            });
+        }
+        let commands = state.open_conversation(&ConvId::new("a"));
+        drop(commands);
+        let next = |state: &zalor_model::State, from: Option<&str>, url: &str| {
+            next_voice(state, from.map(ConvId::new).as_ref(), url)
+        };
+        assert_eq!(next(&state, Some("b"), "b1").as_deref(), Some("b2"));
+        assert_eq!(next(&state, None, "a1").as_deref(), Some("a2"));
+        state.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+            ConvId::new("b"),
+        ])));
+        assert_eq!(next(&state, Some("b"), "b1"), None);
     }
 }

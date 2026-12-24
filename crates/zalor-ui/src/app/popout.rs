@@ -59,13 +59,10 @@ impl Popouts {
         self.windows.iter().any(|w| w.conv == *conv)
     }
 
-    /// Closes every window; what was typed in them goes back to `main`.
-    pub fn close_all(&mut self, main: &mut ConversationView) {
+    /// Closes every window; what was typed in them is saved and goes back to `main`.
+    pub fn close_all(&mut self, main: &mut ConversationView, core: &mut ModelCore) {
         for mut window in self.windows.drain(..) {
-            window
-                .view
-                .composer_mut()
-                .move_draft(main.composer_mut(), &window.conv);
+            hand_back(&mut window, main, core);
         }
     }
 
@@ -103,6 +100,29 @@ impl Popouts {
     pub fn open_convs(&self) -> Vec<&ConvId> {
         self.windows.iter().map(|w| &w.conv).collect()
     }
+}
+
+/// What a window that goes away had typed: saved at once, since `main` only saves the input of
+/// the chat it shows, and kept there. Nothing is kept of a chat that is gone.
+fn hand_back(window: &mut Popout, main: &mut ConversationView, core: &mut ModelCore) {
+    if core.state().conversation(&window.conv).is_none() {
+        return;
+    }
+    let composer = window.view.composer_mut();
+    let command = composer.save_now(&window.conv, core.state_mut());
+    composer.move_draft(main.composer_mut(), &window.conv);
+    core.dispatch_all(command);
+}
+
+/// Whether the keys of this frame ask to close the window. While `typing`, Ctrl+W is left to
+/// the input, which deletes a word with it.
+fn close_key(input: &mut egui::InputState, typing: bool) -> bool {
+    let deletes_word = typing
+        && input.events.iter().any(|e| {
+            matches!(e, egui::Event::Key { key: Key::W, pressed: true, modifiers, .. }
+                if modifiers.ctrl)
+        });
+    !deletes_word && input.consume_key(Modifiers::COMMAND, Key::W)
 }
 
 /// Closing a window whose message box is recording would throw the recording away: it asks
@@ -161,9 +181,13 @@ impl UiApp {
     /// Draws the windows. The one with the keyboard is the conversation being read.
     pub(super) fn show_popouts(&mut self, ctx: &Context, core: &mut ModelCore) {
         // A chat that was hidden or removed loses its window.
-        self.popouts
-            .windows
-            .retain(|w| Self::may_pop_out(core.state(), &w.conv));
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.popouts.windows)
+            .into_iter()
+            .partition(|w| Self::may_pop_out(core.state(), &w.conv));
+        self.popouts.windows = kept;
+        for mut window in gone {
+            hand_back(&mut window, &mut self.conversation, core);
+        }
         let mut watched = None;
         let mut windows = std::mem::take(&mut self.popouts.windows);
         windows.retain_mut(|window| {
@@ -190,12 +214,14 @@ impl UiApp {
             std::mem::swap(&mut self.attach, &mut window.attach);
             let mut keep = true;
             ctx.show_viewport_immediate(id, builder, |ui, class| {
+                let typing = ui.memory(|m| m.has_focus(input))
+                    && !self.conversation.composer().typed(&conv).is_empty();
                 let (close, focused) = ui.input_mut(|i| {
                     let viewport = i.viewport();
                     let (asked, focused) = (viewport.close_requested(), viewport.focused);
                     // Embedded, the input is the main window's: its keys are not ours.
                     let own = class != egui::ViewportClass::EmbeddedWindow;
-                    let close = own && (asked || i.consume_key(Modifiers::COMMAND, Key::W));
+                    let close = own && (asked || close_key(i, typing));
                     (close, own && focused == Some(true))
                 });
                 keep = !close;
@@ -214,10 +240,7 @@ impl UiApp {
             main_edit.unwrap_or_default().store(ctx, input);
             let keep = keep || holds_recording(&mut window.view);
             if !keep {
-                window
-                    .view
-                    .composer_mut()
-                    .move_draft(self.conversation.composer_mut(), &conv);
+                hand_back(window, &mut self.conversation, core);
             }
             keep
         });

@@ -113,7 +113,11 @@ fn what_was_typed_moves_with_the_conversation_and_comes_back() {
     assert_eq!(typed(&bench.app.conversation), "chưa gửi");
     pop_out(&mut bench, &big_conv());
     assert_eq!(typed(&bench.app.conversation), "");
-    bench.app.popouts.close_all(&mut bench.app.conversation);
+    let model = bench.app.model().clone();
+    bench
+        .app
+        .popouts
+        .close_all(&mut bench.app.conversation, &mut model.lock());
     assert_eq!(typed(&bench.app.conversation), "chưa gửi");
 }
 
@@ -292,4 +296,54 @@ fn the_main_window_comes_forward_for_its_dialogs() {
     let came = pass(&mut popouts, true) | pass(&mut popouts, true);
     assert!(came);
     assert!(!pass(&mut popouts, true), "once");
+}
+
+#[test]
+fn what_was_typed_just_before_a_window_closes_is_saved() {
+    let mut bench = bench();
+    pop_out(&mut bench, &big_conv());
+    let model = bench.app.model().clone();
+    let window = &mut bench.app.popouts.windows[0];
+    window
+        .view
+        .composer_mut()
+        .type_text(&big_conv(), "chưa kịp lưu");
+    hand_back(window, &mut bench.app.conversation, &mut model.lock());
+    let core = model.lock();
+    let saved = core.state().draft(&big_conv()).expect("saved on close");
+    assert_eq!(saved.text.text, "chưa kịp lưu");
+    assert_eq!(
+        bench.app.conversation.composer().typed(&big_conv()),
+        "chưa kịp lưu"
+    );
+}
+
+#[test]
+fn ctrl_w_deletes_a_word_while_typing_and_closes_otherwise() {
+    let ctx = egui::Context::default();
+    let modifiers = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    for (typing, closes) in [(true, false), (false, true)] {
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::W,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            ui.input_mut(|i| {
+                assert_eq!(close_key(i, typing), closes);
+                // Left for the input when it does not close.
+                assert_eq!(i.key_pressed(Key::W), !closes);
+            });
+        });
+        out.textures_delta.clear();
+    }
 }

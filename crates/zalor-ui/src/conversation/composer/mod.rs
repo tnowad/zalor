@@ -395,7 +395,25 @@ fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
 }
 
 impl Composer {
+    /// Saves what is typed for `conv` now, without waiting for the typing to pause.
+    pub(crate) fn save_now(&mut self, conv: &ConvId, state: &mut State) -> Option<Command> {
+        let mut out = Vec::new();
+        self.persist.flush_now(&self.drafts, conv, &mut out);
+        match out.pop()? {
+            ComposerOutput::Draft { conv, draft } => {
+                let now = crate::time_fmt::now();
+                state.save_draft(&conv, draft, now)
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
+    pub(crate) fn type_text(&mut self, conv: &ConvId, text: &str) {
+        let draft = Draft::from_rich(&zalor_model::RichText::plain(text), None);
+        self.drafts.insert(conv.clone(), draft);
+    }
+
     pub(crate) fn typed(&self, conv: &ConvId) -> &str {
         self.drafts.get(conv).map_or("", |d| d.text.as_str())
     }

@@ -1032,7 +1032,10 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }
-        self.model.lock().dispatch(Command::Shutdown);
+        let mut core = self.model.lock();
+        // What a conversation window had typed since its last pause.
+        self.popouts.close_all(&mut self.conversation, &mut core);
+        core.dispatch(Command::Shutdown);
     }
 }
 
