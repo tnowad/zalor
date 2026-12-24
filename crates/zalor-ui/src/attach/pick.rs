@@ -109,26 +109,31 @@ pub fn photo_from_png(name: &str, png: Vec<u8>, dimensions: (u32, u32)) -> Picke
     }
 }
 
-/// A pasted image (egui's `Event::PasteImage`) as PNG.
+/// A pasted image (egui's `Event::PasteImage`) as PNG. The error says why in the window's
+/// language; the library's own words go to the log.
 pub fn color_image_png(img: &egui::ColorImage) -> Result<(Vec<u8>, (u32, u32)), String> {
     let [w, h] = img.size;
     log::debug!("pasted image: {w}x{h}, {} pixels", img.pixels.len());
+    let bad_size = || t("composer.paste_size").to_owned();
     let (w, h) = (
-        u32::try_from(w).map_err(|e| e.to_string())?,
-        u32::try_from(h).map_err(|e| e.to_string())?,
+        u32::try_from(w).map_err(|_| bad_size())?,
+        u32::try_from(h).map_err(|_| bad_size())?,
     );
     if w == 0 || h == 0 {
-        return Err("the pasted image is empty".into());
+        return Err(t("composer.paste_empty").to_owned());
     }
     let raw: Vec<u8> = img
         .pixels
         .iter()
         .flat_map(egui::Color32::to_srgba_unmultiplied)
         .collect();
-    let rgba = image::RgbaImage::from_raw(w, h, raw).ok_or("bad pasted image size")?;
+    let rgba = image::RgbaImage::from_raw(w, h, raw).ok_or_else(bad_size)?;
     let mut out = Vec::new();
     rgba.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            log::warn!("cannot encode a picture as PNG: {e}");
+            t("composer.paste_encode").to_owned()
+        })?;
     Ok((out, (w, h)))
 }
 
@@ -191,6 +196,15 @@ pub fn split_paths(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_cannot_be_pasted_says_why_in_the_window_language() {
+        use crate::i18n::{Lang, with_lang};
+        let empty = egui::ColorImage::filled([0, 0], egui::Color32::BLACK);
+        let why = |lang| with_lang(lang, || color_image_png(&empty).unwrap_err());
+        assert_eq!(why(Lang::En), "the picture is empty");
+        assert_eq!(why(Lang::Vi), "hình ảnh trống");
+    }
 
     #[test]
     fn photos_are_told_apart_by_extension() {
