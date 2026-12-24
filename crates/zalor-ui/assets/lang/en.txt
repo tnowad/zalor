@@ -1462,3 +1462,5 @@ viewer.older = Older photo
 viewer.newer = Newer photo
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+msg.quote_selected = Quote
+msg.quote_too_large = This quote is too long. Try again.

@@ -178,8 +178,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
 - [ ] Translate while typing (suggestion bar) — ❌ — Zalo AI translation, plan-gated (zCloud) — L — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
 - [x] Reply bar with cancel — ✅ — — — STR_QUOTE_*
-- [ ] Reply to a selected part of a message ("quote selected content") — ❌ — only whole-message replies — S — PC@12409180 (QuoteSelectedContent)
-- [ ] Double-click a message to reply (setting) — ❌ — — S — STR_DOUBLE_CLICK_REPLY @8641961
+- [x] Reply to a selected part of a message ("quote selected content") — ✅ — select text, right-click, Quote; text messages in unencrypted chats; no floating button or highlight on jump; unverified on the wire — — PC@12409180 (QuoteSelectedContent)
+- [x] Double-click a message to reply (setting) — ✅ — on by default as the PC; the Settings toggle is separate (`set_double_click_reply`) — — STR_DOUBLE_CLICK_REPLY @8641961
 - [x] Like button (send a thumbs-up) — ✅ — — — STR_COMPOSE_*
 - [x] Typing indicator sent and shown — ✅ — — — `/api/message/typing`
 - [x] Failed-send pill with retry — ✅ — — — PC@12409965 (ResendMessage)

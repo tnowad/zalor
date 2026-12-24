@@ -456,6 +456,7 @@ fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
         msg_type: 1,
         text: "hi".into(),
         preview: "hi".into(),
+        partial: None,
     };
     h.send(Command::SendRich {
         conv: u3(),

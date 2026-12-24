@@ -60,6 +60,7 @@ mod modal;
 mod model;
 mod msg_select;
 mod msg_menu;
+pub use msg_menu::set_double_click_reply;
 mod multi_actions;
 pub mod mute;
 mod my_docs_ui;

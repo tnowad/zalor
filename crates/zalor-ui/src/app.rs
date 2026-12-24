@@ -1652,6 +1652,7 @@ impl UiApp {
                         ConversationAction::Log(
                             LogAction::ShowReactions(_)
                             | LogAction::Reply(_)
+                            | LogAction::ReplyToSelection { .. }
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
                             | LogAction::Recall(_)

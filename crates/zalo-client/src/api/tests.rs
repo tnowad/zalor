@@ -1258,6 +1258,7 @@ mod composer_shapes {
             ts: 1_700_000_000_000,
             text: "gốc".into(),
             attach: None,
+            partial: None,
         };
         let (_, sent) = roundtrip(
             &SendGroupQuote {
@@ -1286,6 +1287,39 @@ mod composer_shapes {
                 "visibility",
                 "textProperties",
                 "mentionInfo",
+                "ttl",
+            ],
+        );
+        // A reply to a selected part adds its range before `ttl`.
+        let (_, sent) = roundtrip(
+            &SendUserQuote {
+                toid: "u1".into(),
+                message: "ok".into(),
+                client_id: 5,
+                quote: QuoteWire {
+                    partial: Some((0, 2)),
+                    ..quote.clone()
+                },
+                extras: RichExtras::default(),
+            },
+            json!({"msgId": 1}),
+        )
+        .await;
+        expect::<SendUserQuote>(
+            &sent,
+            NRETRY_Q,
+            &[
+                "toid",
+                "message",
+                "clientId",
+                "qmsgOwner",
+                "qmsgId",
+                "qmsgCliId",
+                "qmsgType",
+                "qmsgTs",
+                "qmsg",
+                "imei",
+                "qmsgPartialQuote",
                 "ttl",
             ],
         );

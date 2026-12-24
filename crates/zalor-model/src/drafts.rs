@@ -148,6 +148,7 @@ mod tests {
             msg_type: 1,
             text: "hi".into(),
             preview: "hi".into(),
+            partial: None,
         }
     }
 

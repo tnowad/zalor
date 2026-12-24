@@ -334,3 +334,24 @@ card works before the server's copy exists. The microphone is the default input 
 cpal (ALSA, served by PipeWire), with no picker (`zalor_audio::input_devices` is there for one).
 No device, a refused or busy device and a stream that dies are reported in the bar or under the
 composer.
+
+## 12. Reminder and task from a message
+
+Menu entries `CreateReminder` and `AssignTask` (`STR_CREATE_REMINDER`, `STR_CREATE_TODO`). The PC
+offers the reminder on text messages (not in a group whose members may not create posts) and fills
+the content with the message; it also reads a time out of the text, which zalor does not. The task
+editor gets the selected text, else the message, with the mentioned members as assignees. zalor
+offers both on messages with text; the PC also needs the person of a 1-1 chat to be a friend before
+it offers a task.
+
+## 13. Quoting a selected part, double-click to reply
+
+PC: with text selected, `QuoteSelectedContent` replaces Reply. The reply is an ordinary quote
+(`qmsg` = the whole quoted text) plus `qmsgPartialQuote` = JSON `{"pos","len"}`, UTF-16 units in
+that text, widened to whole mentions. At most 3000 bytes may be selected
+(`max_quote_size_bytes`, `STR_QUOTE_TOO_LARGE_TO_SEND`). Received quotes carry `partialQuote` (or
+`attach.partialQuote`). The PC ships the feature off and turns it on by remote config. zalor does
+not offer it in end-to-end encrypted chats, and has no floating "Quote" button.
+
+Double-click (`double_click_reply`, on by default): replies when the double click is beside the
+message or off its text.

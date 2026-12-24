@@ -1,10 +1,25 @@
 //! The message menu's "View details", "Create reminder" and "Assign task" items and what they
 //! open (`docs/re/message-actions.md` section 12).
 
-use zalor_model::{ConvId, Message, MessageBody, Mention, MentionKind, State, UserId};
+use zalor_model::partial_quote::{self, QuoteRefusal};
+use zalor_model::{ConvId, Mention, MentionKind, Message, MessageBody, Quote, State, UserId};
 
 use crate::i18n::t;
 use crate::message_log::LogAction;
+
+fn double_click_id() -> egui::Id {
+    egui::Id::unique("zalor-double-click-reply")
+}
+
+/// "Double click near a message to reply" (`double_click_reply`): on unless turned off, as on
+/// the PC.
+pub fn set_double_click_reply(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
+}
+
+pub(crate) fn double_click_reply(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(double_click_id())).unwrap_or(true)
+}
 
 /// The message's text, when it has one a reminder or task can be made from.
 fn text_of(m: &Message) -> Option<&str> {
@@ -24,6 +39,35 @@ pub fn mentioned(m: &Message) -> Vec<UserId> {
         }
     }
     out
+}
+
+/// The reply to the selected part of message `m` (`selected`, starting near `at`): `None`
+/// when the message or chat does not allow it, so the plain "Reply" stays. Text messages only,
+/// and not in end-to-end encrypted chats (their reply form for a part is not known).
+pub(crate) fn partial_quote_of(
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    selected: &str,
+    at: u32,
+) -> Option<Result<Quote, QuoteRefusal>> {
+    if state.e2ee(conv).is_some() {
+        return None;
+    }
+    let mentions = match &m.body {
+        MessageBody::RichText(r) => r.mentions.as_slice(),
+        _ => &[],
+    };
+    let text = text_of(m)?;
+    let range = partial_quote::locate(text, selected, at, mentions)?;
+    let part = partial_quote::slice(text, range)?;
+    if part.len() > partial_quote::MAX_QUOTE_BYTES {
+        return Some(Err(QuoteRefusal::TooLarge));
+    }
+    let mut quote = crate::composer::quote_of(m)?;
+    quote.preview = part.to_owned();
+    quote.partial = Some(range);
+    Some(Ok(quote))
 }
 
 /// "Create reminder" needs a text message and, in a group, the right to create posts
@@ -121,6 +165,26 @@ mod tests {
             .unwrap()
             .uid;
         (s, conv, uid)
+    }
+
+    #[test]
+    fn a_selection_becomes_a_partial_quote() {
+        let (s, conv, uid) = state_with(MessageBody::Text("see you at five".into()));
+        let m = s.messages(&conv).unwrap().by_uid(uid).unwrap();
+        let quote = partial_quote_of(&s, &conv, m, "at five", 8)
+            .unwrap()
+            .unwrap();
+        assert_eq!(quote.preview, "at five");
+        assert_eq!(quote.text, "see you at five");
+        assert_eq!(quote.partial.map(|p| (p.pos, p.len)), Some((8, 7)));
+        assert!(partial_quote_of(&s, &conv, m, "not there", 0).is_none());
+        let long = "x".repeat(partial_quote::MAX_QUOTE_BYTES + 1);
+        let (s, conv, uid) = state_with(MessageBody::Text(long.clone()));
+        let m = s.messages(&conv).unwrap().by_uid(uid).unwrap();
+        assert_eq!(
+            partial_quote_of(&s, &conv, m, &long, 0),
+            Some(Err(QuoteRefusal::TooLarge))
+        );
     }
 
     #[test]

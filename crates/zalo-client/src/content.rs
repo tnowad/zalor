@@ -417,6 +417,10 @@ fn quote(m: &GroupMsg) -> Option<Quote> {
         };
         placeholder.clone_into(&mut text);
     }
+    // A reply to a selected part shows that part.
+    if let Some(part) = partial_quote(&q, &attach, &text) {
+        text = part;
+    }
     let msg_id = s(&q, "globalMsgId");
     Some(Quote {
         owner: s(&q, "ownerId"),
@@ -424,6 +428,19 @@ fn quote(m: &GroupMsg) -> Option<Quote> {
         text,
         thumb,
     })
+}
+
+/// The selected part of `text` named by `quote.partialQuote` or `quote.attach.partialQuote`
+/// (`{pos, len}` in UTF-16 units, as an object or a JSON string; the numbers may be strings).
+fn partial_quote(q: &Value, attach: &Value, text: &str) -> Option<String> {
+    let range = [q, attach]
+        .into_iter()
+        .map(|v| object(v.get("partialQuote")))
+        .find(|v| !v.is_null())?;
+    let pos = usize::try_from(n(&range, "pos")?).ok()?;
+    let len = usize::try_from(n(&range, "len")?).ok()?;
+    let units: Vec<u16> = text.encode_utf16().skip(pos).take(len).collect();
+    (!units.is_empty()).then(|| String::from_utf16_lossy(&units))
 }
 
 // ---- attachments ---------------------------------------------------------------------------------

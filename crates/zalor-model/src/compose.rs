@@ -205,6 +205,10 @@ pub struct Quote {
     pub text: String,
     /// What the chip above the input shows (`"[Sticker]"`, the text, ...).
     pub preview: String,
+    /// The selected part of `text` this reply quotes ("quote selected content"); `preview` is
+    /// then that part.
+    #[serde(default)]
+    pub partial: Option<crate::partial_quote::PartialQuote>,
 }
 
 // ---- stickers and quick messages ---------------------------------------------------------------
@@ -583,6 +587,7 @@ mod tests {
             msg_type: 1,
             text: "gốc".into(),
             preview: "gốc".into(),
+            partial: None,
         }
     }
 

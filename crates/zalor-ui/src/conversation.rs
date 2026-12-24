@@ -510,6 +510,24 @@ impl ConversationView {
                                 self.composer.set_quote(ui.ctx(), conv, q);
                             }
                         }
+                        LogAction::ReplyToSelection { uid, selected, at } => {
+                            let quote =
+                                state
+                                    .messages(conv)
+                                    .and_then(|w| w.by_uid(uid))
+                                    .and_then(|m| {
+                                        crate::msg_menu::partial_quote_of(
+                                            state, conv, m, &selected, at,
+                                        )
+                                    });
+                            match quote {
+                                Some(Ok(q)) => self.composer.set_quote(ui.ctx(), conv, q),
+                                Some(Err(_)) => self
+                                    .composer
+                                    .set_notice(t("msg.quote_too_large").to_owned()),
+                                None => {}
+                            }
+                        }
                         other => actions.push(ConversationAction::Log(other)),
                     }
                 }
