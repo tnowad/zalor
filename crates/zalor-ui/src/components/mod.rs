@@ -20,6 +20,12 @@ pub mod tabs;
 pub mod text_field;
 pub mod toast;
 
+/// Makes egui's own buttons in a menu or popup finger-sized in touch mode.
+pub(crate) fn menu_targets(ui: &mut egui::Ui) {
+    let height = ui.spacing().interact_size.y;
+    ui.spacing_mut().interact_size.y = crate::input_mode::target(ui.ctx(), height);
+}
+
 /// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
 pub(crate) fn focus_ring(
     ui: &egui::Ui,

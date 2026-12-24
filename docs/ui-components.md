@@ -11,7 +11,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | Any other text action | `Button::secondary(label)` |
 | Remove, block, delete | `Button::danger(label)` |
 | A minor action in a header or line of text | `Button::text(label)` |
-| An icon on its own | `IconButton::new(glyph, hint)`; `.round()`; `.overlay()` on pictures and video |
+| An icon on its own | `IconButton::new(glyph, hint)`; `.round()`; `.overlay()` on pictures and video; `.thin(size)` in headers and toolbars; `IconButton::painted(hint, paint)` for a drawn picture |
 | A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons |
 | "Are you sure?" and other one-action dialogs | `ConfirmDialog::new(id, title, confirm)`, `.danger()`, `.busy()` |
 | The Cancel / OK row of a longer modal | `Footer::new(confirm)` inside `modal::show` |

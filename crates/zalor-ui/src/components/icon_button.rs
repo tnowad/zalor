@@ -1,9 +1,9 @@
-//! Square or round buttons showing one icon glyph.
+//! Square or round buttons showing one icon glyph (or a picture painted by the caller).
 
 use egui::{Color32, CornerRadius, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo};
 
 use crate::tokens::{overlay, radius, size};
-use crate::widgets::{icon_glyph_size, paint_icon};
+use crate::widgets::{IconPaint, icon_glyph_size, paint_icon, thin_glyph};
 use crate::{input_mode, theme};
 
 #[must_use = "a button does nothing until shown"]
@@ -21,6 +21,15 @@ pub struct IconButton<'a> {
     round: bool,
     overlay: bool,
     fixed: bool,
+    face: Face<'a>,
+}
+
+/// How the button's picture is drawn.
+#[derive(Clone, Copy)]
+enum Face<'a> {
+    Bold,
+    Thin(f32),
+    Painted(IconPaint<'a>),
 }
 
 impl<'a> IconButton<'a> {
@@ -36,7 +45,22 @@ impl<'a> IconButton<'a> {
             round: false,
             overlay: false,
             fixed: false,
+            face: Face::Bold,
         }
+    }
+
+    /// A button whose picture `paint` draws, given the centre and the colour.
+    pub fn painted(hint: &'a str, paint: IconPaint<'a>) -> Self {
+        Self {
+            face: Face::Painted(paint),
+            ..Self::new("", hint)
+        }
+    }
+
+    /// The glyph in a single light stroke, `glyph` points tall (headers and toolbars).
+    pub fn thin(mut self, glyph: f32) -> Self {
+        self.face = Face::Thin(glyph);
+        self
     }
 
     /// The side with a mouse; touch mode makes it at least 44. The glyph follows this size, not
@@ -141,13 +165,12 @@ impl Widget for IconButton<'_> {
             } else {
                 self.color.unwrap_or(base)
             };
-            paint_icon(
-                painter,
-                rect.center(),
-                self.icon,
-                icon_glyph_size(self.size),
-                fg,
-            );
+            let at = rect.center();
+            match self.face {
+                Face::Bold => paint_icon(painter, at, self.icon, icon_glyph_size(self.size), fg),
+                Face::Thin(glyph) => thin_glyph(painter, at, self.icon, glyph, fg),
+                Face::Painted(paint) => paint(painter, at, fg),
+            }
             let ring = if self.overlay { overlay::FG } else { p.primary };
             crate::components::focus_ring(ui, &response, rect, corner, ring);
         }
