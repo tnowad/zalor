@@ -162,6 +162,10 @@ impl Source for AppSource<'_> {
         self.loaded.names.get(user).cloned()
     }
 
+    fn people(&self) -> Vec<String> {
+        self.loaded.names.values().cloned().collect()
+    }
+
     fn local_file(&self, url: &str) -> Option<PathBuf> {
         self.loaded
             .files

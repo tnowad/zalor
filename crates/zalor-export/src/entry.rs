@@ -121,8 +121,7 @@ impl Names {
             Some(full) if options.initials => {
                 let short = initials(&full);
                 self.full.push((full, short.clone()));
-                // Longest first, so that "An Bình" is not cut at "An".
-                self.full.sort_by_key(|(f, _)| std::cmp::Reverse(f.len()));
+                self.sort();
                 short
             }
             Some(full) => full,
@@ -133,13 +132,66 @@ impl Names {
         name
     }
 
-    /// `line` with the names looked up so far replaced by initials.
+    fn learn(&mut self, names: Vec<String>) {
+        for name in names {
+            let full = one_line(&name);
+            if !full.trim().is_empty() {
+                let short = initials(&full);
+                self.full.push((full, short));
+            }
+        }
+        self.sort();
+    }
+
+    /// Longest first, so that "An Bình" is not cut at "An".
+    fn sort(&mut self) {
+        self.full.sort_by_key(|(f, _)| std::cmp::Reverse(f.len()));
+    }
+
+    /// `line` with the names that stand as words in it replaced by initials.
     fn shorten(&self, mut line: String) -> String {
         for (full, short) in &self.full {
-            line = line.replace(full.as_str(), short);
+            line = replace_words(&line, full, short);
         }
         line
     }
+}
+
+/// `text` with `word` replaced by `with` where it is not part of a longer word.
+fn replace_words(text: &str, word: &str, with: &str) -> String {
+    let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, found) in text.match_indices(word) {
+        let end = at + found.len();
+        if inside(text[..at].chars().next_back()) || inside(text[end..].chars().next()) {
+            continue;
+        }
+        out.push_str(&text[done..at]);
+        out.push_str(with);
+        done = end;
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
+/// The slots of a kept system line that hold names of people or of the group.
+const NAME_SLOTS: [&str; 6] = ["actor", "by", "members", "name", "names", "group"];
+
+/// The initials of each name of a slot's `value`; the app's own words ("You") stay.
+fn initials_list(value: &str) -> String {
+    value
+        .split(", ")
+        // `\u{1f}` surrounds a word the app puts in, which no name can hold.
+        .map(|n| {
+            if n.contains('\u{1f}') {
+                n.to_owned()
+            } else {
+                initials(n)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `text` with each mention of a person replaced by `@initials`.
@@ -174,7 +226,43 @@ pub(crate) struct Builder<'a> {
     pub media: Plan,
 }
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    pub(crate) fn new(
+        source: &dyn Source,
+        chat: &'a Chat,
+        words: &'a dyn Words,
+        options: &'a Options,
+        media: Plan,
+    ) -> Self {
+        let mut names = Names::default();
+        if options.initials {
+            names.learn(source.people());
+        }
+        Self {
+            chat,
+            words,
+            options,
+            names,
+            media,
+        }
+    }
+
+    /// [`Words::system`], with the names in the line as initials when those were asked for.
+    fn system(&self, raw: &str) -> String {
+        if !self.options.initials {
+            return self.words.system(raw);
+        }
+        let short = system_line::map_args(raw, |slot, value| {
+            if NAME_SLOTS.contains(&slot) {
+                initials_list(value)
+            } else {
+                self.names.shorten(value.to_owned())
+            }
+        });
+        let text = self.words.system(short.as_deref().unwrap_or(raw));
+        self.names.shorten(text)
+    }
+
     pub(crate) fn name(&mut self, source: &dyn Source, user: &UserId) -> String {
         self.names.get(source, self.words, self.options, user)
     }
@@ -236,7 +324,7 @@ impl Builder<'_> {
                         || self.words.word("export.someone"),
                         |u| self.name(source, u),
                     );
-                    let what = self.words.system(&q.text);
+                    let what = self.system(&q.text);
                     entry.reply = Some((who, system_line::plain(&what)));
                 }
             }
@@ -294,7 +382,7 @@ impl Builder<'_> {
                 entry.kind = "poll";
                 if let Some(event) = &p.event {
                     entry.system = true;
-                    entry.text = self.words.system(event);
+                    entry.text = self.system(event);
                 } else {
                     entry.text = self.words.line(&m.body);
                 }
@@ -302,7 +390,7 @@ impl Builder<'_> {
             MessageBody::Notice(t) => {
                 entry.kind = "notice";
                 entry.system = true;
-                entry.text = self.words.system(t);
+                entry.text = self.system(t);
             }
             MessageBody::Recalled => {
                 entry.kind = "recalled";
@@ -353,9 +441,6 @@ impl Builder<'_> {
             let users: Vec<UserId> = m.reactions.users(icon).map(|(u, _)| u.clone()).collect();
             let who = users.iter().map(|u| self.name(source, u)).collect();
             entry.reactions.push((one_line(icon), count, who));
-        }
-        if initials_only && entry.system {
-            entry.text = self.names.shorten(entry.text);
         }
         entry.text = clean(&entry.text);
         if let Some((who, what)) = &mut entry.reply {

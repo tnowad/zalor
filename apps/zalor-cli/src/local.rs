@@ -267,6 +267,10 @@ impl Source for Local {
         self.names.get(user).cloned()
     }
 
+    fn people(&self) -> Vec<String> {
+        self.names.values().cloned().collect()
+    }
+
     fn local_file(&self, url: &str) -> Option<PathBuf> {
         self.fetched
             .get(url)

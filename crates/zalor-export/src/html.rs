@@ -21,6 +21,7 @@ body{margin:0;background:var(--bg);color:var(--text);\
 font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans',sans-serif,\
 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji'}\
 main{max-width:46rem;margin:0 auto;padding:1rem}\
+h1,.who,blockquote b,li a,.react span{unicode-bidi:isolate}\
 h1{font-size:1.3rem;margin:.2rem 0;overflow-wrap:anywhere}\
 h2{font-size:.85rem;text-align:center;color:var(--dim);margin:1.2rem 0 .6rem}\
 a{color:var(--link)}\
@@ -32,7 +33,7 @@ padding:.4rem .7rem;margin:.35rem 3rem .35rem 0;overflow:hidden;overflow-wrap:an
 .who{font-weight:600;font-size:.85rem;margin-right:.5rem}\
 .text{white-space:pre-wrap;unicode-bidi:plaintext}\
 .sys{text-align:center;color:var(--dim);font-size:.85rem;margin:.5rem 1rem;\
-white-space:pre-wrap;overflow-wrap:anywhere}\
+white-space:pre-wrap;overflow:hidden;overflow-wrap:anywhere}\
 blockquote{margin:.2rem 0;padding:.1rem .6rem;border-left:3px solid var(--line);\
 color:var(--dim);font-size:.9rem;white-space:pre-wrap}\
 img,video{display:block;max-width:100%;max-height:24rem;border-radius:.4rem;margin:.3rem 0}\

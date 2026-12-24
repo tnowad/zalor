@@ -4,10 +4,14 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use zip::write::SimpleFileOptions;
+use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{AesMode, CompressionMethod, ZipWriter};
 
 use crate::Target;
+
+/// Written as a stream: the zip crate then keeps encrypted files in the AE-2 form, which stores
+/// no checksum of what they hold.
+type Zip = ZipWriter<StreamWriter<BufWriter<File>>>;
 
 /// One export being written: [`Sink::start`] begins a file, [`Write`] fills it.
 pub(crate) enum Sink {
@@ -16,13 +20,17 @@ pub(crate) enum Sink {
         /// The folder was made by this export, so it goes when the export fails.
         made: bool,
         file: Option<BufWriter<File>>,
+        /// The files written, under [`partial`] names until the export is finished.
+        files: Vec<PathBuf>,
+        /// The folders made below `root`, outermost first.
+        dirs: Vec<PathBuf>,
     },
     Zip {
         path: PathBuf,
         part: PathBuf,
         password: Option<String>,
         /// `None` once the file is finished.
-        writer: Option<Box<ZipWriter<BufWriter<File>>>>,
+        writer: Option<Box<Zip>>,
     },
 }
 
@@ -46,13 +54,21 @@ fn make_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+/// The name a file has until all of the export is written, so that what a crash leaves does not
+/// pass for an export.
+fn partial(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 fn closed() -> io::Error {
     io::Error::other("the zip file is closed")
 }
 
 fn open(
-    writer: &mut Option<Box<ZipWriter<BufWriter<File>>>>,
-) -> io::Result<&mut ZipWriter<BufWriter<File>>> {
+    writer: &mut Option<Box<Zip>>,
+) -> io::Result<&mut Zip> {
     writer.as_deref_mut().ok_or_else(closed)
 }
 
@@ -80,17 +96,18 @@ impl Sink {
                     root: root.clone(),
                     made,
                     file: None,
+                    files: Vec::new(),
+                    dirs: Vec::new(),
                 })
             }
             Target::Zip { path, password } => {
-                let mut part = path.as_os_str().to_owned();
-                part.push(".part");
-                let part = PathBuf::from(part);
+                // Not plain ".part": a browser's partial download may be there.
+                let part = partial(path, ".zalor-part");
                 match fs::remove_file(&part) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
                     _ => {}
                 }
-                let writer = Some(Box::new(ZipWriter::new(create(&part)?)));
+                let writer = Some(Box::new(ZipWriter::new_stream(create(&part)?)));
                 Ok(Self::Zip {
                     path: path.clone(),
                     part,
@@ -104,15 +121,30 @@ impl Sink {
     /// Begins the file `name` (`/` between folders). `packed` is data that does not compress.
     pub(crate) fn start(&mut self, name: &str, packed: bool) -> io::Result<()> {
         match self {
-            Self::Folder { root, file, .. } => {
+            Self::Folder {
+                root,
+                file,
+                files,
+                dirs,
+                ..
+            } => {
                 if let Some(mut old) = file.take() {
                     old.flush()?;
                 }
                 let path = root.join(name);
+                let mut missing: Vec<PathBuf> = path
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|d| *d != root.as_path() && !d.exists())
+                    .map(Path::to_path_buf)
+                    .collect();
+                missing.reverse();
                 if let Some(parent) = path.parent() {
                     make_dir(parent)?;
                 }
-                *file = Some(create(&path)?);
+                dirs.append(&mut missing);
+                *file = Some(create(&partial(&path, ".part"))?);
+                files.push(path);
                 Ok(())
             }
             Self::Zip {
@@ -140,9 +172,13 @@ impl Sink {
 
     pub(crate) fn finish(&mut self) -> io::Result<()> {
         match self {
-            Self::Folder { file, .. } => {
+            Self::Folder { file, files, .. } => {
                 if let Some(mut file) = file.take() {
                     file.flush()?;
+                }
+                // The first page, written first, gets its name last.
+                for path in files.iter().rev() {
+                    fs::rename(partial(path, ".part"), path)?;
                 }
                 Ok(())
             }
@@ -150,8 +186,9 @@ impl Sink {
                 path, part, writer, ..
             } => {
                 let done = writer.take().ok_or_else(closed)?;
-                let mut file = done.finish().map_err(io::Error::other)?;
+                let mut file = done.finish().map_err(io::Error::other)?.into_inner();
                 file.flush()?;
+                file.get_ref().sync_all()?;
                 fs::rename(part, path)
             }
         }
@@ -160,20 +197,24 @@ impl Sink {
     /// Removes what a failed or cancelled export wrote.
     pub(crate) fn discard(self) {
         match self {
-            Self::Folder { root, made, file } => {
+            Self::Folder {
+                root,
+                made,
+                file,
+                files,
+                dirs,
+            } => {
                 drop(file);
+                // Only what this export wrote: something else may have been put there since.
+                for path in &files {
+                    drop(fs::remove_file(partial(path, ".part")));
+                    drop(fs::remove_file(path));
+                }
+                for dir in dirs.iter().rev() {
+                    drop(fs::remove_dir(dir));
+                }
                 if made {
-                    drop(fs::remove_dir_all(root));
-                } else if let Ok(entries) = fs::read_dir(&root) {
-                    // It was empty before.
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.is_dir() {
-                            drop(fs::remove_dir_all(path));
-                        } else {
-                            drop(fs::remove_file(path));
-                        }
-                    }
+                    drop(fs::remove_dir(root));
                 }
             }
             Self::Zip { part, writer, .. } => {

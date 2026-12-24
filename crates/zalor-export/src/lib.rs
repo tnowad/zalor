@@ -53,6 +53,11 @@ pub trait Source {
     /// The name to show for `user`, if known.
     fn name(&self, user: &UserId) -> Option<String>;
 
+    /// Every name known, so that initials can replace those in lines that only spell a name.
+    fn people(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The file on this device that holds what is at `url`, if there is one.
     fn local_file(&self, url: &str) -> Option<PathBuf>;
 }

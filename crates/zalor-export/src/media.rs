@@ -53,6 +53,7 @@ pub fn safe_name(name: &str) -> String {
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            '\u{2028}' | '\u{2029}' => '_',
             c if c.is_control() || crate::entry::is_bidi(c) => '_',
             c => c,
         })
@@ -100,6 +101,8 @@ fn picture_extension(path: &Path) -> Option<&'static str> {
 /// The files of one chat's export. A URL gets one name, the same in every format.
 #[derive(Default)]
 pub(crate) struct Plan {
+    /// Files are numbered only: the name a sender gave one is not on the disk.
+    neutral: bool,
     /// URL to the name below `media/`, `None` when the file is not on this device.
     seen: HashMap<String, Option<String>>,
     /// `(name below media/, file on this device)`, in the order first seen.
@@ -108,6 +111,13 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(crate) fn new(neutral: bool) -> Self {
+        Self {
+            neutral,
+            ..Self::default()
+        }
+    }
+
     /// The path of the file in the export for a message that holds `url`; `None` when it is
     /// left out by the options or is not on this device.
     pub(crate) fn take(
@@ -134,6 +144,10 @@ impl Plan {
                 },
                 Class::Voice => format!("{n:05}-voice.m4a"),
                 Class::Video => format!("{n:05}-video.mp4"),
+                Class::File if self.neutral => match safe_name(name).rsplit_once('.') {
+                    Some((_, ext)) => format!("{n:05}.{ext}"),
+                    None => format!("{n:05}"),
+                },
                 Class::File => format!("{n:05}-{}", safe_name(name)),
             };
             self.copy.push((name.clone(), path));

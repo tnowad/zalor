@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use zalor_model::IncomingMessage;
 
-use crate::entry::{Builder, Names, initials, one_line};
+use crate::entry::{Builder, initials, one_line};
 use crate::html::{self, Html};
 use crate::media::Plan;
 use crate::sink::Sink;
@@ -24,13 +24,7 @@ pub fn write_json(
     options: &Options,
     out: &mut dyn io::Write,
 ) -> io::Result<()> {
-    let mut builder = Builder {
-        chat,
-        words,
-        options,
-        names: Names::default(),
-        media: Plan::default(),
-    };
+    let mut builder = Builder::new(source, chat, words, options, Plan::default());
     let ids = !options.initials;
     let title = if ids {
         one_line(&chat.name)
@@ -77,6 +71,7 @@ pub fn run(
         options,
         watch,
         sink: Sink::new(target)?,
+        target,
         progress: Progress::default(),
         summary: Summary::default(),
     };
@@ -95,6 +90,7 @@ struct Run<'a, 'w> {
     options: &'a Options,
     watch: Watch<'w>,
     sink: Sink,
+    target: &'a Target,
     progress: Progress,
     summary: Summary,
 }
@@ -112,12 +108,12 @@ impl Run<'_, '_> {
         let mut listed = Vec::new();
         for (n, chat) in chats.iter().enumerate() {
             let title = self.title(chat);
-            let dir = if many {
-                format!(
-                    "chats/{:03}-{}/",
-                    n + 1,
-                    safe_name(&title).replace('.', "_")
-                )
+            let dir = if many && self.neutral() {
+                format!("chats/{:03}/", n + 1)
+            } else if many {
+                let name = safe_name(&title).replace('.', "_");
+                // Windows drops a space at the end of a folder's name.
+                format!("chats/{:03}-{}/", n + 1, name.trim_end())
             } else {
                 String::new()
             };
@@ -127,9 +123,17 @@ impl Run<'_, '_> {
         if many && self.options.formats.html {
             self.index(&listed)?;
         }
+        self.check()?;
         self.sink.finish()?;
         (self.watch.progress)(self.progress);
         Ok(())
+    }
+
+    /// Whether file names say nothing of the chats: a zip with a password shows them, and
+    /// initials were asked for so that names are not spread.
+    fn neutral(&self) -> bool {
+        self.options.initials
+            || matches!(&self.target, Target::Zip { password: Some(p), .. } if !p.is_empty())
     }
 
     /// The chat's name as the export shows it.
@@ -203,13 +207,8 @@ impl Run<'_, '_> {
     fn chat(&mut self, chat: &Chat, title: &str, dir: &str, many: bool) -> io::Result<()> {
         let options = self.options;
         let words = self.words;
-        let mut builder = Builder {
-            chat,
-            words,
-            options,
-            names: Names::default(),
-            media: Plan::default(),
-        };
+        let media = Plan::new(self.neutral());
+        let mut builder = Builder::new(self.source, chat, words, options, media);
         let formats = options.formats;
         let offset = options.offset;
         let ids = !options.initials;

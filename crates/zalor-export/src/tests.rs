@@ -38,6 +38,10 @@ impl Source for Fake {
         self.names.get(user).cloned()
     }
 
+    fn people(&self) -> Vec<String> {
+        self.names.values().cloned().collect()
+    }
+
     fn local_file(&self, url: &str) -> Option<PathBuf> {
         self.files.get(url).cloned()
     }
@@ -56,7 +60,10 @@ impl Words for English {
         body.preview_text()
     }
     fn system(&self, text: &str) -> String {
-        text.to_owned()
+        match zalor_model::system_line::decode(text) {
+            Some(line) => line.args.iter().map(|(_, v)| *v).collect::<Vec<_>>().join(" / "),
+            None => text.to_owned(),
+        }
     }
 }
 
@@ -184,6 +191,7 @@ fn a_message_cannot_run_load_or_forge() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     assert_eq!(media, ["00001-_..__b_.html.txt"]);
+    assert!(out.join("chat.json").exists() && !out.join("chat.json.part").exists());
     let txt = read(&out, "chat.txt");
     for line in txt.lines().skip(2) {
         assert!(
@@ -411,7 +419,7 @@ fn several_chats_and_a_zip_with_a_password() {
             password: Some("correct horse".into()),
         },
     );
-    assert!(!dir.path().join("a.zip.part").exists());
+    assert!(!dir.path().join("a.zip.zalor-part").exists());
     let raw = fs::read(&path).unwrap();
     assert!(!String::from_utf8_lossy(&raw).contains("secret words"));
     let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
@@ -421,7 +429,7 @@ fn several_chats_and_a_zip_with_a_password() {
     assert!(zip.by_name_decrypt("index.html", b"wrong").is_err());
     let second = names
         .iter()
-        .find(|n| n.starts_with("chats/002-") && n.ends_with("chat.txt"))
+        .find(|n| n.as_str() == "chats/002/chat.txt")
         .unwrap();
     let mut content = String::new();
     zip.by_name_decrypt(second, b"correct horse")
@@ -470,4 +478,117 @@ fn file_names_are_made_safe() {
         assert_eq!(safe_name(given), safe, "{given}");
     }
     assert!(safe_name(&"é".repeat(200)).len() <= 80);
+}
+
+/// The names a password zip shows say nothing, and its files keep no checksum of what they hold.
+#[test]
+fn a_password_zip_names_no_chat_and_no_file() {
+    let mut source = Fake::default();
+    names(&mut source);
+    source.messages = vec![
+        text(1, "2", "secret words, long enough to have a checksum"),
+        attachment(2, AttachmentKind::File, "salary of An.pdf", "https://f/a"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cached");
+    fs::write(&file, "twenty bytes or more of a file").unwrap();
+    source.files.insert("https://f/a".into(), file);
+    let path = dir.path().join("a.zip");
+    let target = Target::Zip {
+        path: path.clone(),
+        password: Some("correct horse".into()),
+    };
+    export(&source, &[chat("Hội An"), chat("B")], &options(), &target);
+    let mut zip = zip::ZipArchive::new(fs::File::open(&path).unwrap()).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().into_owned()).collect();
+    assert!(
+        names.contains(&"chats/001/media/00001.pdf".to_owned()),
+        "{names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.contains("salary") || n.contains("Hội")),
+        "{names:?}"
+    );
+    for i in 0..zip.len() {
+        let entry = zip.by_index_raw(i).unwrap();
+        assert!(entry.encrypted());
+        assert_eq!(entry.crc32(), 0);
+    }
+}
+
+/// A crash leaves only partial names, and a failed export removes only what it wrote.
+#[test]
+fn a_folder_is_named_at_the_end_and_cleaned_of_its_own_files_only() {
+    let source = Fake {
+        messages: (0..2000).map(|n| text(n, "2", "hello")).collect(),
+        ..Fake::default()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    fs::create_dir(&out).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let error = run(
+        &source,
+        &English,
+        &[chat("a"), chat("b")],
+        &options(),
+        &Target::Folder(out.clone()),
+        Watch {
+            cancel: &cancel,
+            progress: &mut |_| {
+                seen.push(out.join("chats/001-a/index.html").exists());
+                // Put there by someone else while the export runs.
+                fs::write(out.join("theirs"), "keep").unwrap();
+                cancel.store(true, Ordering::Relaxed);
+            },
+        },
+    )
+    .unwrap_err();
+    assert!(is_cancelled(&error));
+    assert_eq!(seen.first(), Some(&false));
+    let left: Vec<_> = fs::read_dir(&out)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["theirs"]);
+}
+
+/// Initials also stand for people who never wrote, and in a quoted card.
+#[test]
+fn initials_reach_system_lines_and_quotes() {
+    let mut source = Fake::default();
+    names(&mut source);
+    source
+        .names
+        .insert(UserId::new("9"), "Lê Thị Quiet".into());
+    let line = zalor_model::system_line::encode(
+        "Phạm Stranger removed Lê Thị Quiet",
+        "event.removed",
+        &[("actor", "Phạm Stranger"), ("members", "Lê Thị Quiet")],
+    );
+    let mut reply = RichText::plain("ok");
+    reply.quote = Some(ReplyQuote {
+        sender: None,
+        msg: None,
+        text: "[Contact] Lê Thị Quiet".into(),
+        thumb_url: None,
+    });
+    source.messages = vec![
+        message(1, "2", MessageBody::Notice(line)),
+        message(2, "2", MessageBody::Notice("Lê Thị Quiet joined".into())),
+        message(3, "2", MessageBody::RichText(reply)),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let mut o = options();
+    o.initials = true;
+    export(&source, &[chat("Team")], &o, &Target::Folder(out.clone()));
+    for name in ["index.html", "chat.txt", "chat.json"] {
+        let file = read(&out, name);
+        for full in ["Quiet", "Stranger", "Lê Thị"] {
+            assert!(!file.contains(full), "{name}: {file}");
+        }
+        assert!(file.contains("L.T.Q."), "{name}");
+    }
 }
