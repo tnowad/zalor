@@ -603,3 +603,17 @@ fn outcomes_are_worded_in_the_current_language() {
         );
     }
 }
+
+#[test]
+fn the_login_status_uses_the_words_of_the_device() {
+    use crate::app_prefs::LoginStorage as At;
+    for at in [At::Keyring, At::File, At::FileKeyringUnavailable] {
+        let phone = general::login_status(at, true);
+        assert!(!phone.contains("keyring"), "{phone}");
+        assert_ne!(phone, general::login_status(at, false));
+    }
+    assert_eq!(
+        general::login_status(At::None, true),
+        general::login_status(At::None, false)
+    );
+}

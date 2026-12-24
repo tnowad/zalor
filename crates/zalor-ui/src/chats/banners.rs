@@ -8,7 +8,7 @@ use crate::time_fmt::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
-use zalor_model::{ConnectionState, State, SyncPhase, Timestamp};
+use zalor_model::{ConnectionState, State, SyncPhase, SyncStatus, Timestamp};
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
@@ -46,7 +46,13 @@ struct Banner {
     /// A text button (action, label) before the close button.
     button: Option<(BannerAction, &'static str)>,
     close: Option<(BannerAction, &'static str)>,
+    /// The text says what to do and cannot be read anywhere else: up to [`WHOLE_ROWS`] rows
+    /// instead of [`ROWS`], as a finger has no hover text.
+    whole: bool,
 }
+
+const ROWS: usize = 3;
+const WHOLE_ROWS: usize = 12;
 
 /// "Reconnecting in 5s…", counting down to `retry_at`.
 fn reconnecting_text(retry_at: Timestamp, now: Timestamp) -> String {
@@ -89,7 +95,34 @@ fn maintenance_banner(state: &State, now: Timestamp) -> Option<Banner> {
         tone: Tone::Warn,
         button: None,
         close: None,
+        whole: false,
     })
+}
+
+fn sync_banner(sync: &SyncStatus) -> Banner {
+    let active = sync.is_active();
+    Banner {
+        icon: if active {
+            None
+        } else if sync.phase == SyncPhase::Failed {
+            Some(icons::WARNING_CIRCLE)
+        } else {
+            Some(icons::CHECK)
+        },
+        text: sync.text.clone(),
+        hover: Some(sync.text.clone()),
+        tone: match sync.phase {
+            SyncPhase::NeedsPhone | SyncPhase::Failed => Tone::Warn,
+            _ => Tone::Normal,
+        },
+        button: None,
+        close: Some(if active {
+            (BannerAction::CancelSync, t("banners.cancel_sync"))
+        } else {
+            (BannerAction::DismissSync, t("common.dismiss"))
+        }),
+        whole: sync.phase == SyncPhase::Failed,
+    }
 }
 
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
@@ -102,6 +135,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             tone: Tone::Error,
             button: None,
             close: None,
+            whole: false,
         });
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
@@ -111,6 +145,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             tone: Tone::Error,
             button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
             close: None,
+            whole: false,
         });
     } else if state.account().is_some() && !state.session_expired() {
         match state.connection() {
@@ -122,6 +157,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
                 tone: Tone::Normal,
                 button: None,
                 close: None,
+                whole: false,
             }),
             ConnectionState::Reconnecting { attempt, retry_at } => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
@@ -133,6 +169,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
                 tone: Tone::Warn,
                 button: Some((BannerAction::Reconnect, t("banners.reconnect_now"))),
                 close: None,
+                whole: false,
             }),
             ConnectionState::Offline => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
@@ -141,6 +178,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
                 tone: Tone::Warn,
                 button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
                 close: None,
+                whole: false,
             }),
         }
     }
@@ -155,6 +193,8 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             tone: Tone::Warn,
             button: None,
             close: Some((BannerAction::DismissError, t("common.dismiss"))),
+            // Why a stored sign-in was not used is shown on the sign-in screen.
+            whole: state.account().is_none(),
         });
     }
     if let Some(info) = state.info() {
@@ -165,32 +205,10 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             tone: Tone::Normal,
             button: None,
             close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
+            whole: false,
         });
     }
-    if let Some(sync) = state.sync_status() {
-        let active = sync.is_active();
-        out.push(Banner {
-            icon: if active {
-                None
-            } else if sync.phase == SyncPhase::Failed {
-                Some(icons::WARNING_CIRCLE)
-            } else {
-                Some(icons::CHECK)
-            },
-            text: sync.text.clone(),
-            hover: Some(sync.text.clone()),
-            tone: match sync.phase {
-                SyncPhase::NeedsPhone | SyncPhase::Failed => Tone::Warn,
-                _ => Tone::Normal,
-            },
-            button: None,
-            close: Some(if active {
-                (BannerAction::CancelSync, t("banners.cancel_sync"))
-            } else {
-                (BannerAction::DismissSync, t("common.dismiss"))
-            }),
-        });
-    }
+    out.extend(state.sync_status().map(sync_banner));
     out
 }
 
@@ -250,6 +268,7 @@ pub(crate) fn notifications_off(
         tone: Tone::Warn,
         button: Some((BannerAction::TurnOnNotifications, t("banners.turn_on"))),
         close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
+        whole: false,
     };
     let action = draw(ui, &banner);
     ui.add_space(space::S);
@@ -269,6 +288,7 @@ pub(crate) fn sync_suggestion(ui: &mut Ui) -> Option<BannerAction> {
         tone: Tone::Normal,
         button: Some((BannerAction::SyncNow, t("banners.sync_now"))),
         close: Some((BannerAction::DismissSyncSuggestion, t("common.dismiss"))),
+        whole: false,
     };
     let action = draw(ui, &banner);
     ui.add_space(space::S);
@@ -324,7 +344,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
         fg,
         (width - TEXT_LEFT - close_room - beside).max(20.0),
     );
-    job.wrap.max_rows = 3;
+    job.wrap.max_rows = if banner.whole { WHOLE_ROWS } else { ROWS };
     let galley = ui.painter().layout_job(job);
     let line = row.max(galley.size().y + space::L);
     let extra = if below && banner.button.is_some() {

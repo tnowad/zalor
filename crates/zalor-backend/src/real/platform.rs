@@ -303,3 +303,33 @@ impl Platform for SystemPlatform {
         }
     }
 }
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use zalo_client::http::Transport;
+
+    /// Pictures, files and videos on desktop and Android are fetched through this transport,
+    /// whose downloads keep away from this machine and its network.
+    #[tokio::test]
+    async fn the_apps_downloads_refuse_local_addresses() {
+        let transport = SystemPlatform
+            .transport("zalor test", CookieJar::new())
+            .expect("a transport");
+        let url = url::Url::parse("http://127.0.0.1:9/picture.jpg").expect("a URL");
+        let dest = std::env::temp_dir().join(format!("zalor-guard-{}", std::process::id()));
+        let secs = std::time::Duration::from_secs(5);
+        let picture = transport
+            .get_bytes_progress(url.clone(), secs, 100, &|_, _| {})
+            .await
+            .expect_err("refused");
+        let video = transport
+            .download(url, secs, &dest, 100, &|_, _| {})
+            .await
+            .expect_err("refused");
+        for error in [picture, video] {
+            assert!(error.to_string().contains("refused"), "{error}");
+        }
+        assert!(!dest.exists());
+    }
+}

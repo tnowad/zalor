@@ -16,6 +16,8 @@
   signing out leaves another account's sync key.
 - Android: Settings, the encrypted-chat notice and the sync error say "protected by this phone"
   instead of naming a system keyring.
+- The reason a saved sign-in or a sync key could not be used is shown whole on small screens
+  instead of being cut after three lines.
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
