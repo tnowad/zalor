@@ -438,6 +438,10 @@ fn fill(chain: &mut Chain, target: u32, max_keys: u32) -> Result<()> {
     }
     chain.key = Some(key);
     zeroize::Zeroize::zeroize(&mut key);
+    // A peer can skip `max_keys` again with every message: the oldest keys go (libsignal).
+    while chain.message_keys.len() > max_keys as usize {
+        chain.message_keys.pop_first();
+    }
     Ok(())
 }
 
@@ -650,5 +654,23 @@ mod tests {
             .decrypt_prekey(&mut OsRng, &wrong, &m.encode(), MAX_MESSAGE_KEYS, 0)
             .unwrap_err();
         assert_eq!(err, Error::BadMac);
+    }
+    /// A peer that skips counters over and over must not grow the stored keys without end.
+    #[test]
+    fn skipped_message_keys_are_capped() {
+        let mut chain = Chain {
+            ratchet: Vec::new(),
+            kind: ChainKind::Receiving,
+            counter: -1,
+            key: Some([3; 32]),
+            message_keys: BTreeMap::new(),
+        };
+        for target in [1_999, 3_999, 5_999] {
+            fill(&mut chain, target, MAX_MESSAGE_KEYS).unwrap();
+        }
+        assert_eq!(chain.message_keys.len(), MAX_MESSAGE_KEYS as usize);
+        // The newest are the ones kept.
+        assert!(chain.message_keys.contains_key(&5_999));
+        assert!(!chain.message_keys.contains_key(&3_999));
     }
 }
