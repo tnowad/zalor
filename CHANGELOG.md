@@ -19,7 +19,7 @@ Limits to know before you rely on it:
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
-  be read, the last known one is used, you are asked (once per chat), or the chat says it could
+  be read, the last known one is used, you are asked (the answer is kept: "without a limit" for a day at most), or the chat says it could
   not be checked. While it waits it can still be cancelled.
 
 ### Desktop

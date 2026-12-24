@@ -27,6 +27,10 @@ use crate::real::stores::outbox_store::{self as store, Choices};
 /// The longest pause between two reads of a list that keeps failing.
 const PAUSE_MAX: Duration = Duration::from_mins(5);
 
+/// How long the choice to send without a limit stands, in milliseconds. It also ends with the
+/// run (it is not written) and with anything that shows a timer in the chat.
+const NO_LIMIT_STANDS_MS: i64 = 24 * 3_600_000;
+
 /// How long the client waits, and pauses.
 #[derive(Clone, Copy, Debug)]
 pub struct Waits {
@@ -139,6 +143,13 @@ impl Known {
         }
     }
 
+    /// The choice for `conv` that still stands.
+    fn standing(&self, conv: &ConvId) -> Option<i64> {
+        let &(ttl, at) = self.chosen.get(conv)?;
+        let age = map::now().millis().saturating_sub(at);
+        (ttl > 0 || (0..NO_LIMIT_STANDS_MS).contains(&age)).then_some(ttl)
+    }
+
     fn time(&self, conv: &ConvId) -> i64 {
         self.times.get(conv).copied().unwrap_or(0)
     }
@@ -165,7 +176,8 @@ impl Ttls {
     ) -> Self {
         let mut ttls = Self::default();
         ttls.waits = waits;
-        ttls.lock().chosen = chosen;
+        // One to send without a limit is of the run that made it.
+        ttls.lock().chosen = chosen.into_iter().filter(|(_, c)| c.0 > 0).collect();
         ttls.keep = root.map(|root| Keep {
             root,
             uid: uid.to_owned(),
@@ -177,8 +189,14 @@ impl Ttls {
     /// Writes the choices. Called with `known` locked, so writes keep their order.
     fn persist(&self, known: &Known) {
         if let Some(keep) = &self.keep {
+            let lasting: Choices = known
+                .chosen
+                .iter()
+                .filter(|(_, c)| c.0 > 0)
+                .map(|(conv, c)| (conv.clone(), *c))
+                .collect();
             keep.fence
-                .write(|| store::save_choices(&keep.root, &keep.uid, &known.chosen));
+                .write(|| store::save_choices(&keep.root, &keep.uid, &lasting));
         }
     }
 
@@ -205,7 +223,7 @@ impl Ttls {
     pub(in crate::real) fn is_settled(&self, conv: &ConvId) -> bool {
         let chose = {
             let known = self.lock();
-            !known.changing.contains_key(conv) && known.chosen.contains_key(conv)
+            !known.changing.contains_key(conv) && known.standing(conv).is_some()
         };
         chose || self.is_known(conv)
     }
@@ -354,17 +372,17 @@ impl Ttls {
     /// Takes note of the texts of an arriving event: whether the chat's newest one disappears.
     /// `ttl` says the time of a message (0 for none).
     pub(super) fn observe(&self, conv: &ConvId, ts: i64, body: &MessageBody, ttl: i64) {
-        if !matches!(body, MessageBody::Text(_) | MessageBody::RichText(_)) {
-            return;
-        }
+        let text = matches!(body, MessageBody::Text(_) | MessageBody::RichText(_));
         let mut known = self.lock();
-        // A newer text that says otherwise: the time changed since the user chose.
-        if known
-            .chosen
-            .get(conv)
-            .is_some_and(|&(chosen, at)| ts > at && chosen != ttl)
-        {
+        // A newer text that says otherwise, or anything newer with a timer where the user chose
+        // none: the time changed since the choice.
+        if known.chosen.get(conv).is_some_and(|&(chosen, at)| {
+            ts > at && ((text && chosen != ttl) || (chosen == 0 && ttl > 0))
+        }) {
             self.unchoose(&mut known, conv);
+        }
+        if !text {
+            return;
         }
         let newest = known.recent.entry(conv.clone()).or_insert((ts, ttl));
         if ts >= newest.0 {
@@ -386,7 +404,7 @@ impl Ttls {
                 return (Time::Ask(offer), 0);
             }
         }
-        if let Some(&(ttl, _)) = known.chosen.get(conv) {
+        if let Some(ttl) = known.standing(conv) {
             known.put(conv.clone(), ttl);
             return (Time::Send, ttl);
         }
@@ -582,4 +600,48 @@ pub(super) async fn refresh<T: Transport + 'static>(live: &Live<T>) {
     let mut changes = live.vanish.changed.subscribe();
     live.vanish.want_now();
     let _ = tokio::time::timeout(live.vanish.waits.bound, changes.changed()).await;
+}
+
+#[cfg(test)]
+mod choice_tests {
+    use super::*;
+
+    fn chose(ttl: i64) -> (Ttls, ConvId) {
+        let ttls = Ttls::default();
+        let conv = ConvId::new("u:3");
+        ttls.choose(&conv, ttl);
+        (ttls, conv)
+    }
+
+    fn age(ttls: &Ttls, conv: &ConvId, by: i64) {
+        if let Some(choice) = ttls.lock().chosen.get_mut(conv) {
+            choice.1 -= by;
+        }
+    }
+
+    #[test]
+    fn no_limit_stands_for_a_day_and_a_time_for_as_long_as_nothing_says_otherwise() {
+        for (ttl, stands) in [(0, false), (3_600_000, true)] {
+            let (ttls, conv) = chose(ttl);
+            age(&ttls, &conv, NO_LIMIT_STANDS_MS - 60_000);
+            assert!(ttls.is_settled(&conv), "{ttl}");
+            age(&ttls, &conv, 120_000);
+            assert_eq!(ttls.is_settled(&conv), stands, "{ttl}");
+        }
+    }
+
+    #[test]
+    fn anything_newer_with_a_timer_ends_the_choice_of_no_limit() {
+        let photo = MessageBody::Unsupported {
+            msg_type: "chat.photo".into(),
+        };
+        let (ttls, conv) = chose(0);
+        let now = map::now().millis();
+        // Older than the choice, or without a timer: nothing new.
+        ttls.observe(&conv, now - 60_000, &photo, 1000);
+        ttls.observe(&conv, now + 60_000, &photo, 0);
+        assert!(ttls.is_settled(&conv));
+        ttls.observe(&conv, now + 60_000, &photo, 1000);
+        assert!(!ttls.is_settled(&conv));
+    }
 }

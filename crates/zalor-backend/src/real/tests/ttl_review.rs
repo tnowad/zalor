@@ -221,13 +221,13 @@ fn a_message_that_asks_is_stopped_with_the_backlog() {
 }
 
 #[test]
-fn the_choice_outlives_a_restart_and_covers_tasks_and_later_messages() {
+fn a_chosen_time_outlives_a_restart() {
     let (mut h, _conn, id) = asked();
-    let command = h.state.send_with_time(id, 0).unwrap();
+    let command = h.state.send_with_time(id, HOUR).unwrap();
     h.send(command);
     h.run_until("gone", |s, _| s.outbox().is_empty());
     let kept = crate::real::stores::outbox_store::read_choices(h.dir.path(), UID);
-    assert_eq!(kept.get(&u3()).map(|c| c.0), Some(0));
+    assert_eq!(kept.get(&u3()).map(|c| c.0), Some(HOUR));
     let file = crate::real::stores::outbox_store::choices_path(h.dir.path(), UID).unwrap();
     let bytes = std::fs::read(file).unwrap();
     drop(h);
@@ -246,5 +246,19 @@ fn the_choice_outlives_a_restart_and_covers_tasks_and_later_messages() {
     let _conn = online(&mut h);
     say(&mut h, &u3(), "hai");
     let ttl = h.requests_to(&url::<zalo_client::api::unverified::SendText>(), 1);
-    assert_eq!(params(&ttl[0])["ttl"].as_i64().unwrap_or(0), 0);
+    assert_eq!(params(&ttl[0])["ttl"].as_i64().unwrap_or(0), HOUR);
+}
+
+/// Sending without a limit is not kept beyond the run: after a restart zalor asks again.
+#[test]
+fn the_choice_of_no_limit_ends_with_the_run() {
+    let (mut h, _conn, id) = asked();
+    let command = h.state.send_with_time(id, 0).unwrap();
+    h.send(command);
+    h.run_until("gone", |s, _| s.outbox().is_empty());
+    let file = crate::real::stores::outbox_store::choices_path(h.dir.path(), UID).unwrap();
+    assert!(!file.exists());
+    // And the next message of the same run goes without a question.
+    say(&mut h, &u3(), "hai");
+    h.requests_to(&url::<zalo_client::api::unverified::SendText>(), 2);
 }

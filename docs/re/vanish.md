@@ -94,9 +94,11 @@ time told in this session or kept in the chat cache, and whether its newest text
 - A sign of a timer: sent with it, and the chat says so once.
 - The signs disagree, or a change got no answer: the message is held, with "Send with <time>"
   and "Send without a time limit", and the later ones of the chat wait behind it. It goes by
-  itself once the list is read. The answer is kept for the chat, also over a restart
-  (`outbox/<uid>.times.json`), until the list is read, a time is told or changed, or a newer text
-  says otherwise; a task's message and a forward use it, and fail while there is none.
+  itself once the list is read. A chosen time is kept for the chat, also over a restart (`outbox/<uid>.times.json`), until
+  the list is read, a time is told or changed, or a newer text says otherwise. "Without a time
+  limit" is not written: it ends with the run or after 24 hours, and as soon as anything newer
+  in the chat shows a timer. A task's message and a forward use the answer, and fail while
+  there is none.
 - No sign: sent without a time limit, and the chat says once that it could not be checked. A
   timer set elsewhere, with nothing here to show it, is missed this way.
 
