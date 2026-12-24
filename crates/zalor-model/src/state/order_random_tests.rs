@@ -51,10 +51,7 @@ fn full_sort(s: &State) -> Vec<&str> {
             .get(&c.id)
             .map(|l| l.bumped)
             .unwrap_or_default();
-        let time = c
-            .last_activity
-            .max(s.drafts.sort_time(&c.id))
-            .max(reacted);
+        let time = c.last_activity.max(s.drafts.sort_time(&c.id)).max(reacted);
         (Reverse(c.pin_ts), Reverse(time), &c.id)
     });
     all.into_iter().map(|c| c.id.as_str()).collect()
@@ -146,6 +143,7 @@ const KINDS: usize = 30;
 
 /// One random change. `tickets` are the list actions waiting for an answer, `saved` a cache
 /// written earlier.
+#[allow(clippy::too_many_lines)] // one arm per kind of change
 fn step(
     s: &mut State,
     r: &mut Rng,
@@ -314,7 +312,10 @@ fn step(
             s.apply(ClientEvent::Vanish(VanishEvent::Changed(change)));
         }
         27 => {
-            let ids = server_ids(s, &conv).into_iter().map(|id| (id, 50)).collect();
+            let ids = server_ids(s, &conv)
+                .into_iter()
+                .map(|id| (id, 50))
+                .collect();
             s.apply(ClientEvent::Vanish(VanishEvent::MessageTtls(ids)));
         }
         28 => drop(s.sweep_vanished(r.time().millis())),

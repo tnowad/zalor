@@ -27,8 +27,8 @@ use std::time::SystemTime;
 
 /// The directory is trimmed to about this many bytes.
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
-/// What is known of the directory's size before it was first looked at.
-const UNKNOWN: u64 = u64::MAX;
+/// The directory's size before it was first looked at: over any limit, with room to add to.
+const UNKNOWN: u64 = u64::MAX / 2;
 
 /// The extension of `url` the way the original derives it: Node's `path.extname` of the URL
 /// (so it may include a query), cut at the first character that is not `.`, a letter or a digit
@@ -154,12 +154,7 @@ impl MediaCache {
             return;
         }
         let added = body.len() as u64;
-        let before = self
-            .size
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |size| {
-                Some(size.saturating_add(added))
-            })
-            .unwrap_or(UNKNOWN);
+        let before = self.size.fetch_add(added, Ordering::Relaxed);
         if before.saturating_add(added) > self.max_bytes {
             self.trim();
         }

@@ -617,6 +617,7 @@ mod tests {
     /// full snapshot gives, so no conversation's kept text is stale; signed out, nothing is kept
     /// and the file is gone. Now and then another process removes or truncates the file.
     #[test]
+    #[allow(clippy::too_many_lines)] // one arm per kind of change
     fn the_written_file_is_always_the_full_snapshot() {
         let d = dir("random");
         let (model, _) = quiet_model();

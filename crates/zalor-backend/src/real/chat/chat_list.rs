@@ -1001,7 +1001,7 @@ mod stored_search_tests {
                 .collect();
             let now = below(30);
             let new = hits_of(&stored, &found, "me", now);
-            assert!(new == old_hits_of(&stored, &found, "me", now));
+            assert_eq!(new, old_hits_of(&stored, &found, "me", now));
             total += new.len();
         }
         assert!(total > 500, "{total} hits");
