@@ -222,6 +222,13 @@ impl ProfileDialog {
                 );
                 close = true;
             }
+            if button(ui, t("ginvite.create_with"), false, !blocked_now).clicked() {
+                crate::group_invite::request(
+                    ui.ctx(),
+                    crate::group_invite::Request::CreateWith(user.clone()),
+                );
+                close = true;
+            }
             match relation {
                 Relation::Stranger if self.greeting.is_none() => {
                     if button(ui, t("contacts.add_friend"), false, !busy).clicked() {

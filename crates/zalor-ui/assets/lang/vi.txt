@@ -1922,3 +1922,4 @@ gadmin.leave_new_owner = Trưởng nhóm mới:
 gadmin.leave_owner_random = Một thành viên ngẫu nhiên
 gadmin.leave_mute_instead = Tắt thông báo thay vì rời nhóm
 gadmin.leave_mute_hint = Bạn vẫn ở trong nhóm và không nhận thông báo cho đến khi bật lại.
+ginvite.create_with = Tạo nhóm với người này

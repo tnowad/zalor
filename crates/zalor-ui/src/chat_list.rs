@@ -654,6 +654,10 @@ impl ChatList {
     }
 
     /// "Copy group": the dialog with the members of `conv` picked.
+    pub(crate) fn open_group_with(&mut self, user: zalor_model::UserId, name: String) {
+        self.new_group = Some(crate::new_group::NewGroupDialog::with_member(user, name));
+    }
+
     pub fn open_copy_group(&mut self, conv: ConvId) {
         self.new_group = Some(crate::new_group::NewGroupDialog::copy_of(conv));
     }

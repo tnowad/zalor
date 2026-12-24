@@ -1922,3 +1922,4 @@ gadmin.leave_new_owner = New owner:
 gadmin.leave_owner_random = A member chosen at random
 gadmin.leave_mute_instead = Mute the group instead
 gadmin.leave_mute_hint = You stay in the group and get no notifications until you turn them back on.
+ginvite.create_with = Create group with this person

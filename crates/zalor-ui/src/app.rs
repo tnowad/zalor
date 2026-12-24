@@ -1528,6 +1528,10 @@ impl UiApp {
         if let Some(conv) = self.invite.take_copy() {
             self.chat_list.open_copy_group(conv);
         }
+        if let Some(user) = self.invite.take_create_with() {
+            let name = core.state().display_name(&user).to_owned();
+            self.chat_list.open_group_with(user, name);
+        }
         match self.card_actions.show(&ctx, core, &mut self.contacts) {
             Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
             Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,

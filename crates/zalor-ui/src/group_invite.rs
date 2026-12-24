@@ -25,6 +25,8 @@ pub enum Request {
     ShareLink { conv: ConvId, to: Vec<UserId> },
     /// A new group with this group's members.
     CopyGroup(ConvId),
+    /// A new group with this person picked already.
+    CreateWith(UserId),
 }
 
 fn bus() -> Id {
@@ -118,6 +120,8 @@ pub struct GroupInviteUi {
     dialog: Option<Dialog>,
     /// A "Copy group" waiting for the app to open the new-group dialog.
     copy: Option<ConvId>,
+    /// A "Create group with" waiting the same way.
+    create_with: Option<UserId>,
 }
 
 impl GroupInviteUi {
@@ -126,8 +130,14 @@ impl GroupInviteUi {
         self.copy.take()
     }
 
+    /// The person to create a group with, once.
+    pub fn take_create_with(&mut self) -> Option<UserId> {
+        self.create_with.take()
+    }
+
     fn open(&mut self, core: &mut ModelCore, request: Request) {
         match request {
+            Request::CreateWith(user) => self.create_with = Some(user),
             Request::AddToGroups(user) => {
                 self.dialog = Some(Dialog::Groups {
                     user,
