@@ -320,9 +320,6 @@ fn main() -> ExitCode {
     // Before the model thread starts: nothing the backend reports can come first.
     let cache_saver = if fake { None } else { start_cache(&model) };
     let data_dir = zalo_client::session::data_dir().ok();
-    if !fake && let Some(data_dir) = &data_dir {
-        backup::restore_history(&model, data_dir);
-    }
     let backups = backup::BackupRunner::new(
         model.clone(),
         backup::Dirs {
@@ -332,6 +329,11 @@ fn main() -> ExitCode {
         settings.clone(),
         waker.clone(),
     );
+    if !fake {
+        // Before the window: the cached account's imported history is there from the start.
+        backups.follow_account();
+        backups.follow();
+    }
     // Contacts and conversations in KRunner and GNOME Shell; gated by a setting read per call.
     let _desktop_search =
         launcher_search::Service::spawn(std::sync::Arc::new(launcher_search::ModelBackend {

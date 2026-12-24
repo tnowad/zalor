@@ -42,6 +42,8 @@ pub(crate) struct SettingsState {
     key: String,
     /// An archive the user picked to restore, until confirmed.
     restore_path: Option<PathBuf>,
+    /// "Add to this account" was pressed and is being asked about.
+    claiming: bool,
     /// The password for the next export, typed twice; empty for none.
     export_password: String,
     export_again: String,
@@ -847,6 +849,34 @@ pub(crate) fn backup(
         note(ui, t("backup.import_scope"));
     });
 
+    if status.unowned_history {
+        card(ui, t("backup.unowned_title"), |ui| {
+            note(ui, t("backup.unowned_hint"));
+            if page.claiming {
+                ui.label(RichText::new(t("backup.unowned_confirm")).color(p.warn));
+                ui.horizontal_wrapped(|ui| {
+                    if Button::primary(t("backup.unowned_yes"))
+                        .enabled(idle)
+                        .show(ui)
+                        .clicked()
+                    {
+                        page.claiming = false;
+                        actions.push(DialogAction::Backup(BackupRequest::ClaimHistory));
+                    }
+                    if Button::secondary(t("common.cancel")).show(ui).clicked() {
+                        page.claiming = false;
+                    }
+                });
+            } else if Button::secondary(t("backup.unowned_add"))
+                .enabled(idle)
+                .show(ui)
+                .clicked()
+            {
+                page.claiming = true;
+            }
+        });
+    }
+
     card(ui, t("backup.own_title"), |ui| {
         note(ui, t("backup.own_hint"));
         password_field(
@@ -1475,6 +1505,7 @@ mod tests {
             fraction: Some(0.5),
             step: Some("backup.step_read"),
             outcome: None,
+            unowned_history: false,
         };
         with_lang(Lang::En, || {
             let shapes = h.settle();
@@ -1488,6 +1519,45 @@ mod tests {
         });
         assert!(h.actions.is_empty());
         assert!(h.page.pending.is_none(), "no file dialog while busy");
+    }
+
+    #[test]
+    fn imported_history_without_an_owner_is_claimed_only_after_asking() {
+        let mut h = Harness::new(Page::Sync);
+        with_lang(Lang::En, || {
+            let shapes = h.settle();
+            assert!(!painted(&shapes, "Add to this account"));
+            h.status.unowned_history = true;
+            h.click("Add to this account");
+            let shapes = h.settle();
+            assert!(h.actions.is_empty(), "asked first");
+            assert!(painted(&shapes, "Yes, it is mine"), "{:?}", texts(&shapes));
+            h.click("Yes, it is mine");
+        });
+        assert_eq!(
+            h.actions,
+            [DialogAction::Backup(BackupRequest::ClaimHistory)]
+        );
+    }
+
+    #[test]
+    fn the_offer_to_claim_imported_history_fits_a_finger() {
+        let status = BackupStatus {
+            unowned_history: true,
+            ..BackupStatus::default()
+        };
+        for claiming in [false, true] {
+            let mut page = SettingsState {
+                claiming,
+                ..SettingsState::default()
+            };
+            crate::responsive_tests::fits_a_finger("unowned history", |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| backup(ui, &status, &mut page, &mut Vec::new()));
+                });
+            });
+        }
     }
 
     #[test]

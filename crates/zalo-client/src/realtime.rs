@@ -194,13 +194,14 @@ impl FileQueueStore {
         Ok(Self::open(Self::path_for(uid)?, uid))
     }
 
-    /// Deletes every stored cursor, of every account (logout): the legacy file and the
-    /// per-account directory. Nothing stored is fine.
-    pub fn remove_all() -> Result<()> {
-        Self::remove(&Self::default_path()?)?;
-        match fs::remove_dir_all(data_dir()?.join(QUEUE_DIR)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
+    /// Deletes the cursors of account `uid` below the data directory `root` (logout): its own
+    /// file, and the single file of earlier versions, which names no account. Other accounts
+    /// keep theirs. Nothing stored is fine; a `uid` that is not a plain id names no file.
+    pub fn remove_account(root: &Path, uid: Option<&str>) -> Result<()> {
+        Self::remove(&root.join(QUEUE_FILE))?;
+        match uid.filter(|uid| crate::session::is_account_id(uid)) {
+            Some(uid) => Self::remove(&root.join(QUEUE_DIR).join(format!("{uid}.json"))),
+            None => Ok(()),
         }
     }
 

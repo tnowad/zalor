@@ -167,6 +167,23 @@ pub fn data_dir() -> Result<PathBuf> {
         .ok_or_else(|| Error::Storage("no home directory".into()))
 }
 
+/// `<data_dir>/signed-out/<uid>`: files of a signed-out account still to be removed.
+pub const SIGNED_OUT_DIR: &str = "signed-out";
+
+/// A plain account id: letters, digits and `_`, so it can name a file but never a path.
+pub fn is_account_id(uid: &str) -> bool {
+    !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Notes below the data directory `root` that the files of `uid` are to be removed: the app
+/// does it (at once on its own sign-out, else when it next starts) and takes the note away.
+pub fn note_signed_out(root: &Path, uid: &str) -> Result<()> {
+    if !is_account_id(uid) {
+        return Ok(());
+    }
+    write_private_with(&root.join(SIGNED_OUT_DIR).join(uid), b"", false)
+}
+
 /// Writes `bytes` to `path` atomically, readable only by the owner on Unix.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     write_private_with(path, bytes, true)

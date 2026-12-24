@@ -14,6 +14,13 @@
 - Accepting a call from its notification while zalor is locked answers only after unlocking.
 - A reply typed on a desktop notification while zalor is locked now says that it was not sent.
 - Android: a voice recording releases the microphone as soon as the app goes to the background.
+- Locking zalor while its window is in the tray pauses a voice preview that is playing.
+- Signing out, also after the session has expired, removes the account's files, the picture cache
+  and temporary copies of videos and files. The encryption key store is kept.
+- An expired session can be logged out from its prompt.
+- Imported history is shown only to the account that imported it.
+- Temporary copies of videos and files are private to the running app, not in the shared temporary
+  directory.
 
 ## 0.1.1-nightly.20261224.1
 

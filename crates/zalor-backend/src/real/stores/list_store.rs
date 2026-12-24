@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use zalo_client::list_cache::ListCache;
 
 /// `<root>/list-cache/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join("list-cache").join(format!("{uid}.json")))
 }
@@ -123,15 +123,6 @@ impl Writer {
     }
 }
 
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
-    if let Some(path) = path(root, uid)
-        && let Err(e) = fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the list cache {}: {e}", path.display());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,7 +149,7 @@ mod tests {
         fs::write(path(&dir, "1").unwrap(), b"{broken").unwrap();
         assert_eq!(load(&dir, "1"), ListCache::new());
         save(&dir, "1", &cache);
-        remove(&dir, "1");
+        std::fs::remove_file(path(&dir, "1").unwrap()).unwrap();
         assert_eq!(load(&dir, "1"), ListCache::new());
         assert!(path(&dir, "../x").is_none());
         fs::remove_dir_all(dir).unwrap();
@@ -179,7 +170,7 @@ mod tests {
         // Sign-out: close, remove; the write still in flight must not bring the file back.
         w.close();
         assert!(w.is_closed());
-        remove(&dir, "1");
+        std::fs::remove_file(path(&dir, "1").unwrap()).unwrap();
         w.save(&dir, "1", &cache, w.ticket());
         assert!(!path(&dir, "1").unwrap().exists());
         let _ = fs::remove_dir_all(dir);

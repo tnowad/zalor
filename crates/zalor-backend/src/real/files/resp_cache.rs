@@ -134,6 +134,13 @@ impl RespCache {
         }
     }
 
+    /// Forgets every URL (sign-out: the file goes with the cache folder).
+    pub fn clear(&self) {
+        let mut inner = self.lock();
+        inner.entries.clear();
+        inner.dirty = false;
+    }
+
     /// Writes the set now if it changed since the last write.
     #[cfg(test)]
     pub fn flush(&self) {

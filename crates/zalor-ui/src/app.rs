@@ -197,6 +197,8 @@ pub struct UiApp {
     stats: FrameStats,
     section: Section,
     dialog: Option<Dialog>,
+    /// The expired-session prompt is asking whether to log out.
+    expired_logout: bool,
     lifecycle: Lifecycle,
     /// Hands focus to the window with an activation token (Wayland).
     activator: Box<dyn crate::activation::Activator>,
@@ -317,6 +319,7 @@ impl UiApp {
             settings_page: SettingsState::default(),
             backup_status: BackupStatus::default(),
             storage_status: crate::StorageStatus::default(),
+            expired_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
             section: Section::default(),
@@ -906,6 +909,8 @@ impl UiApp {
         let lock_wait = started.elapsed();
         self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
+            // A question left open behind the lock is not asked again after it.
+            self.expired_logout = false;
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -916,12 +921,7 @@ impl UiApp {
         } else {
             self.signed_out_screen(ui, &mut core);
         }
-        if core.state().session_expired()
-            && dialogs::session_expired(ui.ctx())
-            && let Some(command) = core.state_mut().log_in_again()
-        {
-            core.dispatch(command);
-        }
+        self.expired_prompt(ui.ctx(), &mut core);
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
@@ -986,6 +986,34 @@ impl UiApp {
         }
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// Over everything once the server has ended the session: log in again, or log out, which
+    /// removes the account's files.
+    fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !core.state().session_expired() {
+            self.expired_logout = false;
+            return;
+        }
+        match dialogs::session_expired(ctx) {
+            Some(dialogs::Expired::LogIn) => {
+                if let Some(command) = core.state_mut().log_in_again() {
+                    core.dispatch(command);
+                }
+            }
+            Some(dialogs::Expired::LogOut) => self.expired_logout = true,
+            None => {}
+        }
+        if self.expired_logout {
+            match crate::app_lock_ui::confirm_logout(ctx, "zalor-expired-logout-confirm") {
+                Some(crate::components::dialog::Choice::Confirm) => {
+                    self.expired_logout = false;
+                    core.dispatch(Command::Logout);
+                }
+                Some(crate::components::dialog::Choice::Cancel) => self.expired_logout = false,
+                None => {}
+            }
+        }
     }
 
     /// What is drawn without an account.
@@ -2900,6 +2928,99 @@ mod tests {
             rig.app.model().lock().state().session(),
             Session::QrLogin(_)
         ));
+    }
+
+    /// "Log out" on the prompt asks first; Back (an Escape) and "No" close the
+    /// question only, and "Logout" signs out. With a mouse, and with a finger on a small phone.
+    #[test]
+    fn expired_session_prompt_logs_out_after_asking() {
+        use crate::i18n::t;
+        for (size, touch) in [
+            (egui::vec2(320.0, 568.0), true),
+            (egui::vec2(1000.0, 700.0), false),
+        ] {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            crate::theme::apply(&ctx);
+            if touch {
+                crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+            }
+            let mut rig = Rig::new();
+            let mut time = 0.0;
+            let mut frame = |rig: &mut Rig, events: Vec<egui::Event>| {
+                rig.pump();
+                time += 0.05;
+                let input = egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| rig.app.draw(ui));
+                output.textures_delta.clear();
+                output.shapes
+            };
+            // Presses the button painted as `label`, which must be on the screen.
+            let mut press = |rig: &mut Rig, label: &str| {
+                frame(rig, Vec::new());
+                let shapes = frame(rig, Vec::new());
+                let at = text_center(&shapes, label)
+                    .unwrap_or_else(|| panic!("{label:?}: {:?}", painted_texts(&shapes)));
+                assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains(at));
+                let button = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(rig, vec![egui::Event::PointerMoved(at), button(true)]);
+                frame(rig, vec![button(false)]);
+                frame(rig, Vec::new())
+            };
+            rig.signed_in();
+            rig.events.send(ClientEvent::SessionExpired);
+            rig.pump();
+            while rig.commands.try_recv().is_ok() {}
+
+            press(&mut rig, t("account.log_out"));
+            assert!(rig.app.expired_logout, "asked");
+            assert_eq!(rig.app.back(&ctx), Back::Escape);
+            press(&mut rig, t("applock.logout_no"));
+            assert!(!rig.app.expired_logout);
+
+            // The prompt and the question over it take a Back each.
+            press(&mut rig, t("account.log_out"));
+            assert_eq!(rig.app.back_depth(&ctx), 2);
+            let mut time = 100.0;
+            frame_shapes(&ctx, &mut rig, time, vec![crate::app::escape_key(true)]);
+            time += 0.05;
+            frame_shapes(&ctx, &mut rig, time, Vec::new());
+            assert!(!rig.app.expired_logout, "Back closes the question");
+            assert_eq!(rig.app.back_depth(&ctx), 1);
+            assert!(rig.app.model().lock().state().session_expired());
+            assert!(rig.commands.try_iter().all(|c| c != Command::Logout));
+        }
+    }
+
+    /// The confirmation's "Logout" sends the command that removes the account's files.
+    #[test]
+    fn expired_session_prompt_confirmed_sends_logout() {
+        use crate::i18n::t;
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events.send(ClientEvent::SessionExpired);
+        rig.pump();
+        while rig.commands.try_recv().is_ok() {}
+        let mut time = 0.0;
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        click(&ctx, &mut rig, &mut time, t("account.log_out"));
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
+        click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+        assert!(rig.commands.try_iter().any(|c| c == Command::Logout));
+        assert!(!rig.app.expired_logout);
     }
 
     /// Draws the chat list and a long conversation, then scrolls the log to the top.
