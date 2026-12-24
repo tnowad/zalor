@@ -228,3 +228,28 @@ fn a_share_waits_only_so_long_for_a_sign_in() {
     shares.push(share("e"), 1_000);
     assert_eq!(shares.clear(), [PathBuf::from("e")]);
 }
+
+#[test]
+fn native_methods_do_not_use_the_logging_policies_of_the_jni_crate() {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>, needles: &[String]) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found, needles);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                if needles.iter().any(|n| source.contains(n)) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    // Put together here, so that this file does not match itself.
+    let needles = ["Log", "LogContext"].map(|prefix| format!("{prefix}ErrorAndDefault"));
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for dir in [ui.join("src"), ui.join("../../apps/zalor-android/src")] {
+        walk(&dir, &mut found, &needles);
+    }
+    assert!(found.is_empty(), "{found:?}");
+}

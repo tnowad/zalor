@@ -138,7 +138,7 @@ extern "system" fn Java_io_github_tnowad_zalor_CameraFeed_nativeFrame<'local>(
         }
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -156,5 +156,5 @@ extern "system" fn Java_io_github_tnowad_zalor_CameraFeed_nativeError<'local>(
         }
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
