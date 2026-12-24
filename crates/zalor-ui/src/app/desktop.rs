@@ -456,19 +456,31 @@ impl UiApp {
                 let files = dialog.files().to_vec();
                 let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
-                for conv in &targets {
-                    self.attach.send_paths(core, conv, files.clone());
-                    self.attach.sent.add(conv, &files);
-                    if let Some(text) = &text {
-                        let command = core.state_mut().send_text(conv, text, time_fmt::now());
-                        core.dispatch_all(command);
-                    }
-                }
+                self.send_to_chats(core, &targets, &files, text.as_deref());
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
                     let commands = core.state_mut().open_conversation(conv);
                     core.dispatch_all(commands);
                 }
+            }
+        }
+    }
+
+    /// What "Send to..." sends: the files and then the text, to each chat once. The commands
+    /// are the composer's own, so they wait in the queue like any other.
+    pub(super) fn send_to_chats(
+        &mut self,
+        core: &mut ModelCore,
+        targets: &[zalor_model::ConvId],
+        files: &[std::path::PathBuf],
+        text: Option<&str>,
+    ) {
+        for conv in targets {
+            self.attach.send_paths(core, conv, files.to_vec());
+            self.attach.sent.add(conv, files);
+            if let Some(text) = text {
+                let command = core.state_mut().send_text(conv, text, time_fmt::now());
+                core.dispatch_all(command);
             }
         }
     }
