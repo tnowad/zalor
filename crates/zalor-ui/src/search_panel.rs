@@ -5,15 +5,22 @@
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextWrapping};
-use egui::{Color32, CornerRadius, Pos2, Rect, ScrollArea, Sense, TextFormat, Ui, vec2};
+use egui::{
+    Color32, CornerRadius, Pos2, Rect, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, vec2,
+};
 use zalor_model::search::{MessageHit, NameHit, SearchResults};
 use zalor_model::{ConvId, MsgId, State, UserId};
 
 use crate::i18n::{t, tf};
 
 use crate::avatar::Avatar;
+use crate::components::button::Button;
+use crate::components::empty_state::EmptyState;
+use crate::components::list_row::ListRow;
+use crate::components::{focus_ring, tabs};
 use crate::theme::{self, Palette};
-use crate::time_fmt;
+use crate::tokens::{radius, space, text};
+use crate::{input_mode, time_fmt};
 
 const ROW_HEIGHT: f32 = 56.0;
 const AVATAR: f32 = 36.0;
@@ -72,8 +79,7 @@ impl SearchPanel {
             return Self::show_files(ui, state, results);
         }
         if results.is_empty() && self.only.is_none() {
-            ui.add_space(16.0);
-            ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
+            EmptyState::new(t("search.no_results")).show(ui);
             return None;
         }
         let mut picked = None;
@@ -133,10 +139,10 @@ impl SearchPanel {
                 .find(|c| &c.conv == only)
                 .map_or("", |c| c.name.as_str());
             let back = ui
-                .horizontal(|ui| {
-                    ui.add_space(12.0);
+                .horizontal_wrapped(|ui| {
+                    ui.add_space(space::L);
                     ui.label(tf("search.in_one", &[("name", name)]));
-                    ui.button(t("search.in_all")).clicked()
+                    Button::secondary(t("search.in_all")).show(ui).clicked()
                 })
                 .inner;
             return back.then_some(SearchPick::Narrow(None));
@@ -164,12 +170,10 @@ impl SearchPanel {
                 "search.in_count",
                 &[("name", &place.name), ("n", &place.count.to_string())],
             );
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                if ui.selectable_label(false, text).clicked() {
-                    picked = Some(SearchPick::Narrow(Some(place.conv.clone())));
-                }
-            });
+            let id = ui.scope_id().with(("search-place", &place.conv));
+            if ListRow::new(id, &text).show(ui).clicked() {
+                picked = Some(SearchPick::Narrow(Some(place.conv.clone())));
+            }
         }
         picked
     }
@@ -181,15 +185,9 @@ impl SearchPanel {
             .iter()
             .filter(|m| m.file_name.is_some())
             .count();
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            ui.selectable_value(&mut self.files, false, t("search.tab_all"));
-            ui.selectable_value(
-                &mut self.files,
-                true,
-                tf("search.tab_files", &[("count", &files.to_string())]),
-            );
-        });
+        let count = tf("search.tab_files", &[("count", &files.to_string())]);
+        let both = [(false, t("search.tab_all")), (true, count.as_str())];
+        tabs::show(ui, "search-tabs", &both, &mut self.files);
     }
 
     fn show_files(ui: &mut Ui, state: &State, results: &SearchResults) -> Option<SearchPick> {
@@ -199,8 +197,7 @@ impl SearchPanel {
             .filter(|m| m.file_name.is_some())
             .collect();
         if hits.is_empty() {
-            ui.add_space(16.0);
-            ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
+            EmptyState::new(t("search.no_results")).show(ui);
             return None;
         }
         let mut picked = None;
@@ -225,8 +222,12 @@ impl SearchPanel {
 /// state when the toggle was clicked.
 fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Option<bool> {
     let p = theme::palette(ui);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::hover());
+    let height = if expanded.is_some() {
+        input_mode::target(ui.ctx(), HEADER_HEIGHT)
+    } else {
+        HEADER_HEIGHT
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().text(
         Pos2::new(rect.min.x + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -234,7 +235,7 @@ fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Opt
             "search.section_count",
             &[("title", title), ("count", &count.to_string())],
         ),
-        theme::semibold(13.0),
+        theme::semibold(text::SMALL),
         p.text_secondary,
     );
     let open = expanded?;
@@ -254,6 +255,8 @@ fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Opt
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    focus_ring(ui, &response, hit, radius::SMALL, p.primary);
     ui.painter().text(
         Pos2::new(rect.max.x - 12.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
@@ -306,16 +309,18 @@ fn elide(ui: &Ui, mut job: LayoutJob, width: f32) -> std::sync::Arc<egui::Galley
     ui.painter().layout_job(job)
 }
 
-fn row_frame(ui: &mut Ui) -> (Rect, egui::Response) {
+/// A result row, read aloud as `name`.
+fn row_frame(ui: &mut Ui, name: &str) -> (Rect, egui::Response) {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    let p = theme::palette(ui);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let fill = rect.shrink2(vec2(4.0, 2.0));
     if response.hovered() {
-        ui.painter().rect_filled(
-            rect.shrink2(vec2(4.0, 2.0)),
-            CornerRadius::same(8),
-            theme::palette(ui).row_hover,
-        );
+        ui.painter()
+            .rect_filled(fill, CornerRadius::same(radius::CARD), p.row_hover);
     }
+    focus_ring(ui, &response, fill, radius::CARD, p.primary);
     (
         rect,
         response.on_hover_cursor(egui::CursorIcon::PointingHand),
@@ -323,7 +328,7 @@ fn row_frame(ui: &mut Ui) -> (Rect, egui::Response) {
 }
 
 fn name_row(ui: &mut Ui, state: &State, hit: &NameHit) -> Option<SearchPick> {
-    let (rect, response) = row_frame(ui);
+    let (rect, response) = row_frame(ui, &hit.name);
     if !ui.is_rect_visible(rect) {
         return None;
     }
@@ -361,7 +366,7 @@ fn name_row(ui: &mut Ui, state: &State, hit: &NameHit) -> Option<SearchPick> {
 }
 
 fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
-    let (rect, response) = row_frame(ui);
+    let (rect, response) = row_frame(ui, &format!("{}, {}", hit.conv_name, hit.snippet));
     if !ui.is_rect_visible(rect) {
         return false;
     }
