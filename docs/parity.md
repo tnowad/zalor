@@ -112,6 +112,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Text styles (bold, italic, underline, strike, colour, size, list, indent) — ✅ — `textProperties`; `docs/re/rich-text.md` — — STR_FORMAT_*
 - [x] Mentions (@user, @All) — ✅ — highlighted, click opens profile — — STR_MENTION_*
 - [x] Quote / reply card — ✅ — click jumps to the original — — msgType `webchat` + `quote`
+- [x] "Pick up where you left off" on reopening a chat left far up — ✅ — more than two screens above the newest message: the chat reopens at the bottom with the button for 15 s, the place kept 15 min; off by default in the PC bundle (`conv_nav.enable_jump_last_pos` 0, a server switch) — — STR_LAST_POS_JUMP
 - [x] Photos, albums (grouped photos with caption) — ✅ — viewer with zoom and prev/next — — `chat.photo`; STR_ALBUM_MSG_NO_BRACKET
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
 - [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md

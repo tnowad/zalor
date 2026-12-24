@@ -47,6 +47,7 @@ pub mod i18n;
 pub mod icons;
 mod image_viewer;
 mod info_panel;
+mod last_pos;
 mod layout;
 mod lifecycle;
 mod log_extras;

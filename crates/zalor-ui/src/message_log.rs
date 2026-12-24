@@ -662,6 +662,8 @@ struct View {
     /// The scroll offset of the last frame, and when it last changed (the sticky day pill shows
     /// only while the user scrolls, like the official client's floating date).
     last_offset: f32,
+    /// The last frame was more than two screens above the newest message.
+    far_up: bool,
     scrolled_at: Option<f64>,
 }
 
@@ -688,6 +690,10 @@ pub struct MessageLog {
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
+    /// The places left far up, offered again when their conversation is reopened, and the
+    /// conversation shown last.
+    last_pos: crate::last_pos::LastPos,
+    shown: Option<ConvId>,
     /// What the last frame painted, for tests.
     #[cfg(test)]
     pub(crate) frame: FrameInfo,
@@ -697,6 +703,8 @@ pub struct MessageLog {
     jump: Option<u64>,
     /// The row jumped to and when (seconds, egui time), highlighted for [`FLASH_SECS`].
     flash: Option<(u64, f64)>,
+    /// "Pick up where you left off" was clicked: go there on the next frame.
+    to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
     /// The open search's matches, painted over the message text.
@@ -798,6 +806,23 @@ impl MessageLog {
             return actions;
         };
         let viewport_height = ui.available_height();
+        if self.shown.as_ref() != Some(conv) {
+            // The conversation being left opens at its newest message next time, and offers
+            // the place it was at.
+            if let Some(old) = self.shown.replace(conv.clone())
+                && let Some(v) = self.views.get_mut(&old)
+                && std::mem::take(&mut v.far_up)
+                && let Some(anchor) = v.anchor.take()
+            {
+                v.at_bottom = true;
+                v.placed = false;
+                let now = ui.input(|i| i.time);
+                self.last_pos.leave(old, anchor, now);
+            }
+        }
+        let restore = std::mem::take(&mut self.to_last_pos)
+            .then(|| self.last_pos.take_offset(conv, &rows.geometry, &rows.uids))
+            .flatten();
         let view = self.views.entry(conv.clone()).or_default();
         // The rows at the bottom are what a view at the bottom shows: measure them whatever the
         // budget, so their heights are exact before the first paint and nothing visible moves
@@ -852,6 +877,10 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if let Some(offset) = restore {
+            area = area
+                .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
         } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
         } else if let Some(anchor) = &view.anchor
@@ -971,10 +1000,24 @@ impl MessageLog {
             view.scrolled_at = Some(now);
         }
         view.last_offset = offset;
+        view.far_up = crate::last_pos::is_far(max_offset - offset, viewport_height);
         view.anchor = Anchor::take(geometry, &rows.uids, offset);
         view.placed |= !geometry.is_empty();
         if view.at_bottom {
             view.seen_newest = messages.last().map(|m| m.uid);
+        }
+        if sent {
+            self.last_pos.forget(conv);
+        } else if self.last_pos.offer(conv, now) {
+            if crate::last_pos::button(ui, output.inner_rect) {
+                self.to_last_pos = true;
+            }
+            // Draws the jump, or the button's removal once its time is up.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+            if self.to_last_pos {
+                ui.ctx().request_repaint();
+            }
         }
         #[cfg(test)]
         let mut button = None;
@@ -5102,6 +5145,29 @@ mod tests {
             "not at the bottom"
         );
         assert_eq!(log.frame.painted[0], a_top, "the same row is on top");
+    }
+
+    #[test]
+    fn a_place_far_up_opens_at_the_bottom_and_is_offered_again() {
+        let ctx = harness();
+        let state = chat_state(0..120);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        scroll_up(&ctx, &mut log, &state);
+        let a_top = log.frame.painted[0];
+        assert!(log.frame.max_offset - log.frame.offset > 1200.0);
+
+        frame(&ctx, &mut log, &state, "b");
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        // What the button does.
+        log.to_last_pos = true;
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert_eq!(log.frame.painted[0], a_top);
     }
 
     // ---- divider, scroll button, sticky day, album caption ---------------------------------
