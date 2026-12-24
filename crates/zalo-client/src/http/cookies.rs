@@ -445,4 +445,42 @@ mod tests {
             assert_eq!(parse_http_date(s), None, "{s}");
         }
     }
+
+    #[test]
+    fn mangled_set_cookie_headers_never_panic() {
+        const PIECES: [&str; 18] = [
+            "a",
+            "=",
+            ";",
+            " ",
+            "Domain",
+            ".",
+            "Path",
+            "/",
+            "Expires",
+            "Max-Age",
+            "Jan",
+            "-",
+            ":",
+            "0",
+            "99999999999999999999",
+            "é",
+            ",",
+            "\"",
+        ];
+        let url = u("https://chat.zalo.me/a/b");
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..20_000 {
+            let header: String = (0..24)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    PIECES[usize::from(x.to_le_bytes()[0]) % PIECES.len()]
+                })
+                .collect();
+            let _ = parse_set_cookie(&url, &header, u64::MAX);
+            let _ = parse_http_date(&header);
+        }
+    }
 }

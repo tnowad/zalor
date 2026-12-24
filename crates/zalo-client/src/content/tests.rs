@@ -932,3 +932,75 @@ fn placeholders_cannot_blow_up_the_text() {
     let one = template::substitute("hi %1$s", Some(&highlights), &|uid| uid.to_owned());
     assert_eq!(one.len(), 3 + 10_000);
 }
+
+/// Deterministic pseudo-random bytes (xorshift with a fixed seed).
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+/// Message types with odd and cut off content and parameters must parse to something.
+#[test]
+fn random_content_never_panics() {
+    const TYPES: [&str; 20] = [
+        "webchat",
+        "chat.photo",
+        "chat.video.msg",
+        "chat.gif",
+        "chat.voice",
+        "share.file",
+        "chat.sticker",
+        "chat.location.new",
+        "chat.video.memo",
+        "chat.video.live.msg",
+        "chat.todo",
+        "group.poll",
+        "chat.ecard",
+        "chat.webcontent",
+        "chat.recommended",
+        "chat.system",
+        "group.event",
+        "chat.delete",
+        "chat.undo",
+        "chat.list.action",
+    ];
+    const PIECES: [&str; 16] = [
+        "{",
+        "}",
+        "[",
+        "]",
+        ":",
+        ",",
+        "\"",
+        "title",
+        "params",
+        "msg",
+        "%1$s",
+        "é",
+        "\\",
+        "-1",
+        "99999999999999999999",
+        "http://",
+    ];
+    for seed in 0..4000u64 {
+        let text: String = noise(seed, 40)
+            .into_iter()
+            .map(|b| PIECES[usize::from(b) % PIECES.len()])
+            .collect();
+        let shaped = json!({
+            "title": text, "description": text, "href": text, "thumb": text, "action": text,
+            "params": text, "id": u64::MAX, "catId": -1, "type": seed,
+        });
+        let kind = TYPES[usize::try_from(seed).unwrap() % TYPES.len()];
+        for body in [shaped, json!(text), json!(format!("{{\"params\":{text}}}"))] {
+            let _ = content(&web(kind, body));
+        }
+    }
+}
