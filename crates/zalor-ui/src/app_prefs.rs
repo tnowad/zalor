@@ -207,6 +207,8 @@ pub struct AppPrefs {
     pub mutes: Arc<MuteList>,
     /// What still notifies from muted conversations.
     pub mute_exceptions: Arc<crate::mute::ExceptionList>,
+    /// Conversation ids of people whose calls make no ringtone and no notification.
+    pub muted_callers: Arc<std::collections::BTreeSet<String>>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
@@ -262,6 +264,7 @@ impl Default for AppPrefs {
             desktop_search: true,
             mutes: Arc::default(),
             mute_exceptions: Arc::default(),
+            muted_callers: Arc::default(),
             mutes_synced: false,
             sync_suggest: true,
             sync_handled: Arc::default(),

@@ -113,7 +113,8 @@ pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> b
         CallNotice::Incoming {
             conv, group: true, ..
         } => !settings.mutes.is_muted(conv.as_str(), clock.now_ms),
-        CallNotice::Incoming { .. } | CallNotice::Over { .. } => true,
+        CallNotice::Incoming { conv, .. } => !settings.muted_callers.contains(conv.as_str()),
+        CallNotice::Over { .. } => true,
     }
 }
 
@@ -123,7 +124,11 @@ pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Optio
     match tone {
         CallTone::Ringback => Some(Tone::Ringback),
         CallTone::Ringtone { conv, group } => {
-            let muted = *group && settings.mutes.is_muted(conv.as_str(), clock.now_ms);
+            let muted = if *group {
+                settings.mutes.is_muted(conv.as_str(), clock.now_ms)
+            } else {
+                settings.muted_callers.contains(conv.as_str())
+            };
             (settings.notifications && settings.notify_calls && settings.notify_sound && !muted)
                 .then_some(Tone::Ringtone)
         }
@@ -1592,6 +1597,26 @@ mod tests {
         thread::sleep(Duration::from_secs(3));
         toaster.close_read(&[ConvId::new("g1")]);
         thread::sleep(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_muted_caller_neither_rings_nor_notifies() {
+        let clock = Clock::now();
+        let mut settings = Settings::default();
+        settings.muted_callers.insert("u:7".to_owned());
+        for (conv, allowed) in [("u:7", false), ("u:8", true)] {
+            let conv = ConvId::new(conv);
+            let notice = CallNotice::Incoming {
+                call_id: 1,
+                conv: conv.clone(),
+                peer_name: "A".to_owned(),
+                video: false,
+                group: false,
+            };
+            assert_eq!(call_allowed(&settings, &notice, clock), allowed);
+            let tone = CallTone::Ringtone { conv, group: false };
+            assert_eq!(tone_allowed(&settings, &tone, clock).is_some(), allowed);
+        }
     }
 
     #[test]

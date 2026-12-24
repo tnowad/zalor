@@ -629,6 +629,9 @@ pub(crate) fn notifications(
         }
         note(ui, t("settings.muted_hint"));
     });
+    card(ui, t("callmute.title"), |ui| {
+        crate::muted_callers_ui::show(ui, prefs, state);
+    });
 }
 
 /// "until 08:00 07/12" or "until turned on".
