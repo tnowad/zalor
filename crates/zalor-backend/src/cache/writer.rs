@@ -405,10 +405,11 @@ impl Disk {
         rejected: &mut Vec<Rejected>,
         dropped: &mut u32,
     ) -> io::Result<()> {
-        while let Some(Rejected::Live { conv, message }) = rejected.first() {
+        while let Some(next) = rejected.first() {
             store::private_dir(&self.dir)?;
-            *dropped += store::keep_aside(&self.dir, conv, message)?;
+            *dropped += store::keep_aside(&self.dir, next)?;
             // A copy that a recall or a deletion has to take away again.
+            let (Rejected::Live { conv, .. } | Rejected::Unparsed { conv, .. }) = next;
             self.forgotten.remove(conv);
             self.unsynced = true;
             rejected.remove(0);
@@ -580,6 +581,8 @@ impl Writer {
             return true;
         }
         self.disk = None;
+        // What could not be put away belongs to the account before.
+        self.rejected.clear();
         let Ok(snapshot) = open_account(data_dir, &signed_in.0) else {
             return false;
         };

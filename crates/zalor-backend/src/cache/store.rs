@@ -20,7 +20,7 @@ use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
 use zalor_model::vanish::VanishSnapshot;
 use zalor_model::{
-    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile,
+    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile, Rejected,
     SNAPSHOT_VERSION, Snapshot,
 };
 
@@ -109,12 +109,24 @@ const MAX_ASIDE_BYTES: u64 = 16 << 20;
 
 /// Writes one set-aside message into `dir`, the account's folder, drops the oldest beyond
 /// the limits and says how many those were.
-pub(super) fn keep_aside(dir: &Path, conv: &ConvId, message: &IncomingMessage) -> io::Result<u32> {
+pub(super) fn keep_aside(dir: &Path, rejected: &Rejected) -> io::Result<u32> {
     #[derive(Serialize)]
-    struct Kept<'a> {
-        conv: &'a ConvId,
-        message: &'a IncomingMessage,
+    #[serde(untagged)]
+    enum Kept<'a> {
+        Live {
+            conv: &'a ConvId,
+            message: &'a IncomingMessage,
+        },
+        Unparsed {
+            conv: &'a ConvId,
+            msg: &'a MsgId,
+            raw: &'a str,
+        },
     }
+    let kept = match rejected {
+        Rejected::Live { conv, message } => Kept::Live { conv, message },
+        Rejected::Unparsed { conv, msg, raw } => Kept::Unparsed { conv, msg, raw },
+    };
     let aside = dir.join(ASIDE);
     private_dir(&aside)?;
     let mut numbers: Vec<u64> = fs::read_dir(&aside)?
@@ -123,10 +135,7 @@ pub(super) fn keep_aside(dir: &Path, conv: &ConvId, message: &IncomingMessage) -
         .collect();
     numbers.sort_unstable();
     let next = numbers.last().map_or(0, |n| n + 1);
-    write_file(
-        &aside.join(format!("{next}.json")),
-        &encode(&Kept { conv, message })?,
-    )?;
+    write_file(&aside.join(format!("{next}.json")), &encode(&kept)?)?;
     numbers.push(next);
     let dropped = trim_aside(&aside, &numbers, MAX_ASIDE, MAX_ASIDE_BYTES);
     sync_dir(&aside)?;
