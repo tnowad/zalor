@@ -351,11 +351,12 @@ impl TodoUi {
         }
         ui.add_space(6.0);
         self.tabs(ui, core.state(), now);
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(t("todo.search"))
                 .desired_width(f32::INFINITY),
         );
+        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
         ui.add_space(6.0);
         open = self.list(ui, core, now).or(open);
         open
@@ -755,18 +756,20 @@ impl TodoUi {
                             }
                         });
                         if ed.due == DueChoice::Custom {
-                            ui.add(
+                            let field = ui.add(
                                 egui::TextEdit::singleline(&mut ed.custom)
                                     .hint_text(t("todo.due.format")),
                             );
+                            crate::keyboard::set(&field, crate::keyboard::Kind::Code);
                         }
                         if state.todo().can_repeat() || !ed.remind.is_empty() {
                             ui.add_space(4.0);
                             ui.label(RichText::new(t("todo.field.remind")).small());
-                            ui.add(
+                            let field = ui.add(
                                 egui::TextEdit::singleline(&mut ed.remind)
                                     .hint_text(t("todo.remind.hint")),
                             );
+                            crate::keyboard::set(&field, crate::keyboard::Kind::Code);
                             ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for (repeat, label) in [

@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Build the debug-signed APK (docs/android-build.md, "Building the APK").
+# Build the APK (docs/android-build.md, "Building the APK").
 #
 # Usage: apps/zalor-android/build-apk.sh [ABI...]     (default: arm64-v8a)
 #
 # DEMO=1 builds the app on the scripted fake backend instead of the live one.
+# RELEASE=1 builds the release variant, unsigned (the release workflow signs it with apksigner);
+# the default is the debug variant, signed with the local debug key.
+# VERSION_CODE overrides versionCode (default: the commit time of HEAD in minutes since 1970).
 #
 # Needs: ANDROID_HOME (SDK with platforms;android-36, build-tools;36.0.0 and
 # ndk;28.2.13676358), a JDK 17 or newer (JAVA_HOME), gradle 9.x (GRADLE or PATH), cargo-ndk and
@@ -29,7 +32,15 @@ cargo ndk "${targets[@]}" --platform 26 --link-libcxx-shared -o "$jni" \
     build --locked --release -p zalor-android "${features[@]}"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -n1)
-"$gradle" -p "$here/android" --no-daemon -PzalorVersion="$version" clean assembleDebug
+code=${VERSION_CODE:-$(($(git -C "$root" log -1 --format=%ct) / 60))}
+if [[ ${RELEASE:-} == 1 ]]; then
+    task=assembleRelease
+    apk=$here/android/app/build/outputs/apk/release/app-release-unsigned.apk
+else
+    task=assembleDebug
+    apk=$here/android/app/build/outputs/apk/debug/app-debug.apk
+fi
+"$gradle" -p "$here/android" --no-daemon \
+    -PzalorVersion="$version" -PzalorVersionCode="$code" clean "$task"
 
-apk=$here/android/app/build/outputs/apk/debug/app-debug.apk
 echo "APK: $apk"

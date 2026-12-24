@@ -226,9 +226,11 @@ impl AutoReplyUi {
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut ed.from).desired_width(56.0));
+            let field = ui.add(egui::TextEdit::singleline(&mut ed.from).desired_width(56.0));
+            crate::keyboard::set(&field, crate::keyboard::Kind::Time);
             ui.label("-");
-            ui.add(egui::TextEdit::singleline(&mut ed.to).desired_width(56.0));
+            let field = ui.add(egui::TextEdit::singleline(&mut ed.to).desired_width(56.0));
+            crate::keyboard::set(&field, crate::keyboard::Kind::Time);
         });
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.send_to")).small());

@@ -33,8 +33,9 @@ public class ZalorActivity extends NativeActivity {
         Notify.open(intent);
     }
 
-    public void imeStart(int epoch, String text, int start, int end, boolean password) {
-        runOnUiThread(() -> ime.start(epoch, text, start, end, password));
+    public void imeStart(
+            int epoch, String text, int start, int end, boolean password, int kind) {
+        runOnUiThread(() -> ime.start(epoch, text, start, end, password, kind));
     }
 
     public void imeSelect(int epoch, int start, int end) {

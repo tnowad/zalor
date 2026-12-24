@@ -429,13 +429,15 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
             ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
             ui.add_space(6.0);
             let pin_field = |ui: &mut Ui, text: &mut String, hint: &'static str| {
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(text)
                         .password(true)
                         .char_limit(4)
                         .hint_text(t(hint))
                         .desired_width(160.0),
-                )
+                );
+                crate::keyboard::set(&field, crate::keyboard::Kind::Number);
+                field
             };
             pin_field(ui, &mut d.first, "hidden.pin_new");
             let again = pin_field(ui, &mut d.second, "hidden.pin_again");
