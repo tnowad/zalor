@@ -10,14 +10,14 @@
          release LLVM build is already optimized, so this only forgoes a small extra size win. -->
     
 <script type="module">
-import init, * as bindings from '/zalor/zalor-web-9cf6a6e8dd526a5d.js';
+import init, * as bindings from '/zalor/zalor-web-da8daf007133425c.js';
 
 window.wasmBindings = bindings;
 
 let wasm;
 try {
 
-    wasm = await init({ module_or_path: '/zalor/zalor-web-b375cd5dc0524048_bg.wasm' });
+    wasm = await init({ module_or_path: '/zalor/zalor-web-bc323babc066d048_bg.wasm' });
 } catch (error) {
     dispatchEvent(new CustomEvent("TrunkApplicationStartupFailed", {detail: {error}}));
     throw error;
@@ -65,7 +65,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
             height: 100%;
         }
     </style>
-<link rel="modulepreload" href="/zalor/zalor-web-9cf6a6e8dd526a5d.js" crossorigin="anonymous" integrity="sha384-w1Z57v2tF0Y/xEk3VqJDLvwbP/c5o7gLp3F58YLMOnkXPVcwLYbbNTVSTY3pFjIY"><link rel="modulepreload" href="/zalor/snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous" integrity="sha384-uPZQ72BwgZ4v7Km6+UIFbkDDlt7ShGEsAVEHVN/+wZSGFhItJZB83iKMFQXauTSs"><link rel="preload" href="/zalor/zalor-web-b375cd5dc0524048_bg.wasm" crossorigin="anonymous" integrity="sha384-QfVolyNmdG/SJeI5FUPkCKsjYMrKE03o4958ospz863A9qm0TioO5l7Q3m3tV1tH" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/zalor/zalor-web-da8daf007133425c.js" crossorigin="anonymous" integrity="sha384-FwyPzfuAVNb2gtyN2plqOz5s9TzcePW34u5cWVK5xFdQQblCccWvx/NyI1gXs/EJ"><link rel="modulepreload" href="/zalor/snippets/eframe-d31a8450ea12dfc1/inline0.js" crossorigin="anonymous" integrity="sha384-uPZQ72BwgZ4v7Km6+UIFbkDDlt7ShGEsAVEHVN/+wZSGFhItJZB83iKMFQXauTSs"><link rel="preload" href="/zalor/zalor-web-bc323babc066d048_bg.wasm" crossorigin="anonymous" integrity="sha384-BzixAww8C946sYqh+3+NdTWCz6bapSj4z4lPUpzIPI3aHxwv60Uty+vxWgbTUzVC" as="fetch" type="application/wasm"></head>
 <body>
     <canvas id="zalor"></canvas>
 </body>
