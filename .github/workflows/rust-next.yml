@@ -1,0 +1,37 @@
+name: Newest Rust
+
+# Tries the newest stable Rust and only reports: the checks use a pinned version
+# (.github/actions/rust), so a new release cannot fail them. The job summary lists what clippy and
+# rustdoc would say.
+
+on:
+  schedule:
+    - cron: "23 3 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  stable:
+    name: clippy and rustdoc on the newest stable
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Install Linux build dependencies
+        run: .github/scripts/apt-install.sh --build-deps
+      - run: .github/scripts/rust-next.sh

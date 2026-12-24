@@ -5,50 +5,62 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      save_cache:
+        description: Save build caches from this branch (otherwise only main saves them)
+        type: boolean
+        default: false
 
-permissions:
-  contents: read
+# Each job asks for what it needs.
+permissions: {}
 
+# A newer run of a branch or pull request cancels the older one. Runs on main are never
+# cancelled, running or waiting: each gets a group of its own, so every commit gets a result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
 
 jobs:
   fmt:
     name: rustfmt
+    permissions:
+      contents: read
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           components: rustfmt
       - run: cargo fmt --all --check
 
   clippy:
     name: clippy
+    permissions:
+      contents: read
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           components: clippy
       - name: Install Linux build dependencies
-        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
-        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
-        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
-        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
-        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
-          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
-      - uses: Swatinem/rust-cache@v2
+        run: .github/scripts/apt-install.sh --build-deps
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Non-default feature sets of the library crates.
       - run: cargo clippy -p zalo-client --all-targets --locked --features unverified-api -- -D warnings
@@ -57,61 +69,72 @@ jobs:
 
   doc:
     name: rustdoc
+    permissions:
+      contents: read
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
       - name: Install Linux build dependencies
-        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
-        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
-        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
-        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
-        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
-          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
-      - uses: Swatinem/rust-cache@v2
+        run: .github/scripts/apt-install.sh --build-deps
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo doc --workspace --no-deps --locked
 
   test:
     name: test (${{ matrix.os }})
+    permissions:
+      contents: read
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
-        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
-        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
-        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
-        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
-          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
-      - uses: Swatinem/rust-cache@v2
+        run: .github/scripts/apt-install.sh --build-deps
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
       # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/ui_tests/perf_tests.rs).
-      - run: cargo test -p zalor-ui --locked perf_ -- --ignored
+      # --workspace --all-targets as above, so that nothing is built a second time (`-p zalor-ui`
+      # selects other features and rebuilds).
+      - run: cargo test --workspace --all-targets --locked perf_ -- --ignored
+      # The D-Bus tests of apps/zalor are #[ignore]d: they need a session bus of their own, with
+      # its socket under /tmp/dbus- (dbus-run-session's default), or they refuse to run. One
+      # thread, because they take well-known names on it. live_ tests need a desktop.
+      - name: D-Bus tests
+        if: runner.os == 'Linux'
+        run: |
+          .github/scripts/apt-install.sh dbus
+          dbus-run-session -- cargo test -p zalor --locked -- --ignored --test-threads=1 --skip live_
 
   # Builds on the workspace `rust-version` (root Cargo.toml, currently 1.95, required by the
   # storytold egui/winit fork). The version is read from Cargo.toml, so bumping it there is enough.
   msrv:
     name: msrv
+    permissions:
+      contents: read
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Read workspace rust-version
         id: msrv
         shell: bash
@@ -122,46 +145,53 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
       - name: Install Linux build dependencies
-        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
-        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
-        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
-        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
-        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
-          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
-      - uses: Swatinem/rust-cache@v2
+        run: .github/scripts/apt-install.sh --build-deps
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo check --workspace --all-targets --locked
 
   # The web build (docs/web.md) has its own cfg(target_arch = "wasm32") code paths.
   wasm:
     name: wasm check
+    permissions:
+      contents: read
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo check -p zalor-web --target wasm32-unknown-unknown --locked
 
   # Type check only (docs/android-build.md): no APK, no Gradle. The NDK preinstalled on the
   # runner compiles the C and C++ parts (ring, openh264).
   android:
     name: android check
+    permissions:
+      contents: read
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - name: cargo check
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
@@ -173,25 +203,35 @@ jobs:
 
   deny:
     name: cargo-deny
+    permissions:
+      contents: read
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
           arguments: --all-features
 
   capture-tools:
     name: capture tools (node, python)
+    permissions:
+      contents: read
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: tools/capture/web/package-lock.json
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.x"
       - name: node --check
@@ -223,17 +263,20 @@ jobs:
   # Desktop file, AppStream metainfo, plists and packaging scripts (docs/packaging.md).
   packaging:
     name: packaging lint
+    permissions:
+      contents: read
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Install linters
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils libxml2-utils shellcheck
+        run: .github/scripts/apt-install.sh appstream desktop-file-utils libxml2-utils shellcheck
       - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop packaging/linux/io.github.tnowad.Zalor.OpenWith.desktop
       - run: appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
       - run: xmllint --noout packaging/macos/Info.plist packaging/macos/entitlements.plist packaging/icons/io.github.tnowad.Zalor.svg
-      - run: shellcheck packaging/*/*.sh
+      - run: shellcheck packaging/*/*.sh .github/scripts/*.sh
       # PKGBUILD variables are read by makepkg, and its functions run in $srcdir.
       - run: shellcheck --shell=bash --exclude=SC2034,SC2154,SC2164 packaging/arch/PKGBUILD
       - name: Rendered icons are present
