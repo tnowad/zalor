@@ -9,7 +9,7 @@ use zalor_model::group_tools::{
     DraftError, POLL_MAX_OPTION, POLL_MAX_OPTIONS, POLL_MAX_QUESTION, POLL_MIN_OPTIONS,
     TOPIC_MAX_TEXT,
 };
-use zalor_model::{CallRecord, RECALLED_TEXT, VANISHED_TEXT, system_line as line};
+use zalor_model::{CallOutcome, CallRecord, RECALLED_TEXT, VANISHED_TEXT, system_line as line};
 
 use crate::i18n::{Lang, t, t_dyn, tf, with_lang};
 
@@ -53,6 +53,13 @@ fn words(text: &str) -> String {
 }
 
 fn by_key(key: &str, args: &[(&str, &str)]) -> String {
+    // "You was added": the reader alone takes the plural sentence.
+    let you = line::token("event.you");
+    let key = if key == "event.added_one" && args.contains(&("members", you.as_str())) {
+        "event.added_many"
+    } else {
+        key
+    };
     let mut text = t_dyn(key).to_owned();
     for (name, value) in args {
         text = text.replace(&format!("{{{name}}}"), &words(value));
@@ -162,6 +169,39 @@ const LEADING: [(&str, &str); 12] = [
     ("[Important]", "preview.important_tag"),
 ];
 
+/// The call behind an English call line: a chat-list row from the server, or one cached
+/// before calls were markers.
+fn english_call(text: &str) -> Option<CallRecord> {
+    let duration_s = text.rsplit_once(" · ").and_then(|(_, time)| {
+        time.split(':').try_fold(0u32, |sum, part| {
+            Some(sum.checked_mul(60)? + part.parse::<u32>().ok()?)
+        })
+    });
+    let mut outcomes = vec![
+        CallOutcome::Missed,
+        CallOutcome::Declined,
+        CallOutcome::PeerDeclined,
+        CallOutcome::NoAnswer,
+        CallOutcome::Cancelled,
+        CallOutcome::Busy,
+    ];
+    if duration_s.is_some() {
+        outcomes.push(CallOutcome::Completed);
+    }
+    let sides = [(true, false), (false, false), (true, true), (false, true)];
+    outcomes.into_iter().find_map(|outcome| {
+        sides.into_iter().find_map(|(outgoing, video)| {
+            let record = CallRecord {
+                outgoing,
+                video,
+                outcome: outcome.clone(),
+                duration_s: duration_s.unwrap_or(0),
+            };
+            (record.describe() == text).then_some(record)
+        })
+    })
+}
+
 /// A preview (a chat-list line, a notification, a row of a list of messages) as text.
 pub fn localize(preview: &str) -> String {
     if line::decode(preview).is_some() {
@@ -172,6 +212,9 @@ pub fn localize(preview: &str) -> String {
     }
     if let Some(text) = whole(preview) {
         return text.to_owned();
+    }
+    if let Some(record) = english_call(preview) {
+        return crate::call_text::describe(&record);
     }
     for (marker, key) in LEADING {
         if let Some(rest) = preview.strip_prefix(marker)
@@ -257,5 +300,26 @@ mod tests {
         assert_eq!(both(RECALLED_TEXT)[1], "Tin nhắn đã được thu hồi");
         assert!(both("Unsupported message (type x)")[1].contains('x'));
         assert_eq!(both("[Linked] text")[1], "[Linked] text");
+    }
+
+    #[test]
+    fn english_call_lines_follow_the_language() {
+        with_lang(Lang::Vi, || {
+            assert_eq!(localize("Missed video call"), t("callline.missed_video"));
+            assert!(localize("Outgoing call · 1:05").ends_with("1:05"));
+            assert_ne!(localize("Outgoing call · 1:05"), "Outgoing call · 1:05");
+            assert_eq!(localize("Missed the call"), "Missed the call");
+            assert_eq!(localize("Lunch · 12:30"), "Lunch · 12:30");
+        });
+    }
+
+    #[test]
+    fn the_reader_alone_was_not_added() {
+        let you = line::token("event.you");
+        let added = phrase("event.added_one", &[("members", &you), ("by", "Lan")]);
+        assert_eq!(
+            with_lang(Lang::En, || resolve(&added).into_owned()),
+            "You were added to the group by Lan"
+        );
     }
 }
