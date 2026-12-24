@@ -266,6 +266,8 @@ pub struct UiApp {
     recording_visible: bool,
     /// The account whose removal from this device is being confirmed.
     removing_account: Option<zalor_model::UserId>,
+    /// The warning before a second account is being asked.
+    adding_account: bool,
     /// Whoever signs in next has not been asked for the passcode yet ([`accounts`]).
     lock_due: bool,
     /// A sign-in screen that listed accounts has been up since [`Self::lock_due`].
@@ -366,6 +368,7 @@ impl UiApp {
             gated: None,
             recording_visible: false,
             removing_account: None,
+            adding_account: false,
             lock_due: true,
             lock_listed: false,
             logging_out: None,
@@ -896,6 +899,7 @@ impl UiApp {
         self.open_gate = crate::storage_ui::OpenGate::default();
         self.expired_logout = false;
         self.removing_account = None;
+        self.adding_account = false;
     }
 
     /// What the views hold in memory is the previous account's: unsent text and recent emoji

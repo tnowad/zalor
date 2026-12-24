@@ -5,6 +5,7 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
+use zalo_client::accounts;
 use zalo_client::realtime::FileQueueStore;
 use zalo_client::roster::Roster;
 use zalo_client::session::{
@@ -65,7 +66,7 @@ pub fn whoami() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn logout() -> anyhow::Result<()> {
+pub fn logout(remove: bool) -> anyhow::Result<()> {
     let roster = Roster::new(data_dir()?);
     // Whether this is the account `session.json` holds (or nobody else is).
     let active = SELECTED
@@ -88,15 +89,64 @@ pub fn logout() -> anyhow::Result<()> {
         (uid, had)
     };
     remove_account_files(&data_dir()?, uid.as_deref(), active)?;
-    if had {
+    if !had {
+        println!("No stored session.");
+        return Ok(());
+    }
+    println!(
+        "Stored session, queue cursors, sync key and synced history removed. The server-side \
+         session is not revoked."
+    );
+    if remove && let Some(uid) = &uid {
+        remove_everything(&data_dir()?, uid)?;
         println!(
-            "Stored session, queue cursors, sync key and synced history removed. The server-side \
-             session is not revoked. The account's other files are removed when the desktop app \
-             next starts."
+            "The account's chats, files, imported history, saved bank accounts and settings \
+             are removed; its passcode entry goes when the desktop app next starts. \
+             Encrypted-chat keys and the files you saved stay."
         );
     } else {
-        println!("No stored session.");
+        println!(
+            "Its chats and downloaded files are removed when the desktop app next starts. \
+             Kept: imported history, saved bank accounts, its settings and passcode, and \
+             encrypted-chat keys (`logout --remove` deletes all but the keys)."
+        );
     }
+    Ok(())
+}
+
+/// Removes a file or a folder, links not followed.
+fn remove_path(path: &Path) -> std::io::Result<()> {
+    let removed = match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// What "Remove from this device" deletes besides the login.
+fn remove_everything(data: &Path, uid: &str) -> anyhow::Result<()> {
+    let config = accounts::config_dir();
+    for path in accounts::account_files(data, config.as_deref(), uid) {
+        remove_path(&path).context("removing the account's files")?;
+    }
+    // Pictures are kept by address, so whose they are is not known: they are fetched again.
+    if let Some(cache) = accounts::cache_dir() {
+        for folder in ["media", "resp_cache"] {
+            let Ok(entries) = std::fs::read_dir(cache.join(folder)) else {
+                continue;
+            };
+            for file in entries.flatten() {
+                if file.file_type().is_ok_and(|t| !t.is_dir()) {
+                    remove_path(&file.path()).context("removing the picture cache")?;
+                }
+            }
+        }
+    }
+    accounts::note_removed(data, uid).context("noting what the app has to forget")?;
     Ok(())
 }
 
@@ -105,7 +155,7 @@ pub fn logout() -> anyhow::Result<()> {
 /// `active`: a sync key that names no account is taken to be this one's.
 fn remove_account_files(root: &Path, uid: Option<&str>, active: bool) -> anyhow::Result<()> {
     if let Some(uid) = uid {
-        zalo_client::accounts::remember_accounts(root, [uid]).context("noting the account")?;
+        accounts::remember_accounts(root, [uid]).context("noting the account")?;
         note_signed_out(root, uid).context("noting what the app has to remove")?;
     }
     FileQueueStore::remove_account(root, uid).context("removing the realtime queue cursors")?;

@@ -33,7 +33,7 @@ enum Command {
     /// Log in by scanning a QR code with the Zalo app, and save the session
     Login(LoginArgs),
     /// Delete the stored session (local only; the server session is not revoked)
-    Logout,
+    Logout(LogoutArgs),
     /// Show the stored session's account id and age (no network)
     Whoami,
     /// List the accounts remembered on this computer (no network)
@@ -80,6 +80,14 @@ enum Command {
     /// Work with Zalo PC backup files
     #[command(subcommand)]
     Backup(BackupCmd),
+}
+
+#[derive(Args)]
+pub struct LogoutArgs {
+    /// Also delete everything else of the account on this computer, as the app's "Remove from
+    /// this device" does (docs/accounts.md). Encrypted-chat keys and files you saved stay.
+    #[arg(long)]
+    pub remove: bool,
 }
 
 #[derive(Args)]
@@ -161,7 +169,7 @@ fn run() -> anyhow::Result<()> {
     account::select(cli.account);
     match cli.command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,
-        Command::Logout => account::logout()?,
+        Command::Logout(args) => account::logout(args.remove)?,
         Command::Whoami => account::whoami()?,
         Command::Accounts => account::list()?,
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,

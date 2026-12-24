@@ -20,6 +20,9 @@ impl UiApp {
         }
         match command {
             AccountsCommand::Remove(uid) => self.removing_account = Some(uid),
+            AccountsCommand::Add if !self.app_prefs.accounts_warned => {
+                self.adding_account = true;
+            }
             // A message on its way is this account's too: the rows say to wait for it.
             command if !core.state().sending() => {
                 // Asks first about a recording in the chat that goes away.
@@ -76,6 +79,34 @@ impl UiApp {
             if choice == Choice::Confirm {
                 self.forget_account_here(uid.as_str());
                 core.dispatch(Command::Accounts(AccountsCommand::Remove(uid)));
+            }
+        }
+    }
+
+    /// Asked once, before the first account is added to the one there is.
+    pub(super) fn add_account_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !self.adding_account {
+            return;
+        }
+        let choice = ConfirmDialog::new(
+            "zalor-add-account",
+            t("accounts.add"),
+            t("accounts.warning_yes"),
+        )
+        .width(360.0)
+        .show(ctx, |ui| {
+            ui.label(t("accounts.warning"));
+        })
+        .0;
+        if let Some(choice) = choice {
+            self.adding_account = false;
+            if choice == Choice::Confirm {
+                self.app_prefs.accounts_warned = true;
+                if let Some(desktop) = &mut self.desktop {
+                    desktop.hooks.app_prefs_changed(&self.app_prefs);
+                    self.reported_app_prefs = self.app_prefs.clone();
+                }
+                self.account_command(core, AccountsCommand::Add);
             }
         }
     }
@@ -346,6 +377,20 @@ mod tests {
             cache: None,
         });
         s.settle();
+    }
+
+    #[test]
+    fn a_second_account_is_added_after_a_warning_and_only_the_first_time() {
+        let mut s = screen(1000.0);
+        do_(&mut s, AccountsCommand::Add);
+        s.settle();
+        assert!(s.rig.app.adding_account);
+        assert!(asked(&s).is_empty());
+        s.rig.app.app_prefs.accounts_warned = true;
+        s.rig.app.adding_account = false;
+        do_(&mut s, AccountsCommand::Add);
+        assert!(!s.rig.app.adding_account);
+        assert_eq!(asked(&s), [AccountsCommand::Add]);
     }
 
     #[test]

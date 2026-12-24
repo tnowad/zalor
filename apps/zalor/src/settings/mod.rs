@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 pub use store::save;
-pub use store::{AppDirs, SharedSettings, load};
+pub use store::{AppDirs, SharedSettings, forget_removed, load};
 
 pub(crate) const FILE_NAME: &str = "settings.json";
 
@@ -96,6 +96,8 @@ pub struct Settings {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (`crate::system::session`).
     pub lock_with_screen: bool,
+    /// The warning before a second account was accepted.
+    pub accounts_warned: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
     /// Friends' typing indicators are shown.
@@ -188,6 +190,7 @@ impl Settings {
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
+            accounts_warned: self.accounts_warned,
             sticker_suggest: self.sticker_suggest,
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
@@ -244,6 +247,7 @@ impl Settings {
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
+        self.accounts_warned = prefs.accounts_warned;
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
@@ -343,6 +347,7 @@ impl Default for Settings {
             desktop_search: true,
             pause_media_in_calls: true,
             lock_with_screen: true,
+            accounts_warned: false,
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,

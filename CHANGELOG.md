@@ -6,7 +6,9 @@
 - Several accounts: "Add account" in the account dialog keeps the current one; switch without
   restarting, and remove accounts from the device. Only the active account receives messages and
   notifications. The app lock covers all of them. CLI: `zalor accounts`, `--account <uid>`,
-  `zalor login --add` ([docs/accounts.md](docs/accounts.md)).
+  `zalor login --add` ([docs/accounts.md](docs/accounts.md)). Before the second account is added
+  the app and the CLI say once that Zalo sees the same device id for all of them. `zalor logout`
+  says what stays; `logout --remove` deletes it.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

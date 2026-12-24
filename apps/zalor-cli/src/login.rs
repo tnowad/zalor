@@ -20,7 +20,21 @@ use zalo_client::{
 use crate::LoginArgs;
 use crate::qr::{self, Shown};
 
+/// Said before a second account is added (the app's `accounts.warning`, in both languages).
+const ADD_WARNING: &str = "\
+Warning: zalor is not an official Zalo app. All accounts on this device show Zalo the same \
+device ID. Nobody has tested how Zalo treats that, and an account could be restricted.
+Lưu ý: zalor không phải ứng dụng chính thức của Zalo. Mọi tài khoản trên thiết bị này đều \
+gửi cho Zalo cùng một mã thiết bị. Chưa ai thử xem Zalo xử lý việc đó thế nào, và tài khoản \
+có thể bị hạn chế.
+Press Ctrl+C to cancel, or scan the code to continue. / Nhấn Ctrl+C để hủy, hoặc quét mã để \
+tiếp tục.";
+
 pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
+    // Before anything is asked of the server.
+    if args.add && data_dir().is_ok_and(|root| Roster::new(root).list().is_empty()) {
+        println!("{ADD_WARNING}");
+    }
     let device = device(args)?;
     let mut info = ClientInfo::new(&device.imei, &device.computer_name);
     info.zpw_type = args.zpw_type;

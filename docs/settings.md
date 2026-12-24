@@ -123,7 +123,8 @@ With several accounts remembered ([accounts.md](accounts.md)), signing out remov
 account's files only and keeps the others' logins.
 
 `zalor logout` (CLI) removes the login, this account's queue cursors, sync key and synced history,
-and notes the account in `signed-out/`: the desktop app removes the rest the next time it starts.
+and notes the account in `signed-out/`: the desktop app removes the rest the next time it starts. It says what stays until then;
+`logout --remove` deletes the account's files at once ([accounts.md](accounts.md)).
 
 ## Accounts sharing a computer
 

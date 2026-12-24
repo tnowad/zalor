@@ -263,6 +263,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         autostart: _,
         start_minimized: _,
         store_in_keyring: _,
+        accounts_warned: _,
         window: _,
         dnd_until_ms: _,
         muted_until_ms: _,

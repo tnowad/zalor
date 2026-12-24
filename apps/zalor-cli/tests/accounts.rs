@@ -123,3 +123,40 @@ fn login_takes_no_account_and_a_dry_run_changes_nothing() {
     assert_eq!(std::fs::read(home.data("session.json")).unwrap(), before);
     assert!(home.data("sessions/222.json").exists());
 }
+
+/// Files the app keeps for account `uid`.
+fn app_files(home: &Home, uid: &str) -> Vec<PathBuf> {
+    let files = [
+        home.data(&format!("imported-history/{uid}.json")),
+        home.data(&format!("attachments/{uid}.json")),
+        home.data(&format!("chat-cache/{uid}/index")),
+        home.data(&format!("media/{uid}/ZaloDownloads/a.pdf")),
+        home.data(&format!("e2ee/{uid}.json")),
+        home.0.join(format!("config/zalor/accounts/{uid}.json")),
+    ];
+    for file in &files {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"{}").unwrap();
+    }
+    files.into()
+}
+
+#[test]
+fn logout_says_what_stays_and_remove_deletes_it() {
+    let home = Home::two("remove");
+    let kept = app_files(&home, "100");
+    let theirs = app_files(&home, "222");
+    let said = home.says(&["--account", "222", "logout"]);
+    assert!(said.contains("Kept: imported history"), "{said}");
+    assert!(theirs.iter().all(|f| f.exists()));
+
+    home.login("sessions/222.json", "222");
+    home.says(&["--account", "222", "logout", "--remove"]);
+    for file in &theirs {
+        // The keys stay.
+        let keys = file.parent().unwrap().ends_with("e2ee");
+        assert_eq!(file.exists(), keys, "{}", file.display());
+    }
+    assert!(kept.iter().all(|f| f.exists()));
+    assert!(home.data("removed/222").exists());
+}
