@@ -185,7 +185,13 @@ pub(crate) fn start(
     // Before the settings: reading a damaged file replaces it.
     let app_lock = stored::load_lock(dir, &file);
     let mut stored: StoredPrefs = stored::load(&file);
-    stored.app_lock = app_lock;
+    if stored.app_lock != app_lock {
+        // The settings' copy was lost or is behind: it is written again at once.
+        stored.app_lock = app_lock;
+        if let Err(e) = stored::save(&file, &stored) {
+            log::warn!("the notification settings are not saved: {e}");
+        }
+    }
     (stored.accounts, stored.unowned) = account_prefs::load(dir);
     let mut prefs = stored.to_prefs();
     // The account of the last run's chat list, so its mutes hold before the first frame.

@@ -179,7 +179,14 @@ pub fn load_lock(dir: &Path, settings: &Path) -> LockStore {
             .ok()
             .and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok())
         {
-            Some(file) => entries(&file, copy.as_ref()),
+            Some(file) => {
+                let mut lock = entries(&file, copy.as_ref());
+                // One that only the copy has was set by an earlier version since.
+                for (uid, entry) in copy.map(|c| c.0).unwrap_or_default() {
+                    lock.0.entry(uid).or_insert(entry);
+                }
+                lock
+            }
             None => copy.unwrap_or_else(unknown),
         },
     };
@@ -334,6 +341,12 @@ mod tests {
         fs::write(&settings, serde_json::to_vec(&copy).unwrap()).unwrap();
         fs::write(dir.join(LOCK_FILE), "{half").unwrap();
         assert!(opens(&load_lock(&dir, &settings), "1"));
+        // A passcode an earlier version set since, which only its settings hold.
+        let both = serde_json::json!({ "app_lock": locked("9") });
+        fs::write(&settings, serde_json::to_vec(&both).unwrap()).unwrap();
+        let lock = load_lock(&dir, &settings);
+        assert!(opens(&lock, "1") && opens(&lock, "9"));
+        save_lock(&dir, &locked("1")).unwrap();
         // One bad entry is still a lock.
         fs::write(&settings, "{half").unwrap();
         fs::write(dir.join(LOCK_FILE), r#"{"1":{"salt":1}}"#).unwrap();

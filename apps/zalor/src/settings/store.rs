@@ -43,7 +43,13 @@ pub fn load(dir: &Path) -> Settings {
     // Before the settings: reading a damaged file replaces it.
     let app_lock = stored::load_lock(dir, &path);
     let mut settings: Settings = stored::load(&path);
-    settings.app_lock = app_lock;
+    if settings.app_lock != app_lock {
+        // The settings' copy was lost or is behind: it is written again at once.
+        settings.app_lock = app_lock;
+        if let Err(e) = stored::save(&path, &settings) {
+            log::warn!("cannot save settings to {}: {e}", dir.display());
+        }
+    }
     (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
     settings
 }
@@ -414,6 +420,9 @@ mod tests {
         );
 
         fs::write(&path, b"{ not json").unwrap();
+        assert_eq!(load(&dir).app_lock.get("1"), Some(&entry));
+        // The settings written in their place carry the lock again.
+        fs::write(dir.join("app_lock.json"), b"{ not json").unwrap();
         assert_eq!(load(&dir).app_lock.get("1"), Some(&entry));
 
         // Taking the passcode off holds through a later damage too.
