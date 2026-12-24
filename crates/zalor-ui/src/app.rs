@@ -965,6 +965,12 @@ impl UiApp {
             .as_deref()
             .and_then(|u| self.app_prefs.app_lock.get(u))
             .cloned();
+        // A call goes on behind the lock: it can be ended here, without showing with whom.
+        if let Some(call) = core.state().call().cloned()
+            && let Some(action) = call_bar::locked(ui, &call, time_fmt::now())
+        {
+            self.call_action(core, action);
+        }
         if let Some(crate::app_lock_ui::LockAction::Logout) =
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
@@ -2612,6 +2618,48 @@ mod tests {
             // No renderer here; the fork asserts that texture deltas are consumed.
             output.textures_delta.clear();
         }
+
+        /// The texts of one more frame, with the middle of each.
+        fn painted(&mut self, rig: &mut Rig) -> std::collections::HashMap<String, egui::Pos2> {
+            fn walk(shape: &egui::Shape, out: &mut std::collections::HashMap<String, egui::Pos2>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let rect = t.galley.rect.translate(t.pos.to_vec2());
+                        out.insert(t.galley.text().to_owned(), rect.center());
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            rig.pump();
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| rig.app.draw(ui));
+            output.textures_delta.clear();
+            let mut out = std::collections::HashMap::new();
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        }
+
+        fn click(&mut self, rig: &mut Rig, pos: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(rig, vec![egui::Event::PointerMoved(pos), button(true)]);
+            self.frame(rig, vec![button(false)]);
+        }
     }
 
     #[test]
@@ -3334,6 +3382,54 @@ mod tests {
         rig.app.lock.sync(who, &LockStore::default(), 1.0);
         rig.app.shell_logic(&h.ctx);
         assert_eq!(model.lock().state().active(), Some(&ConvId::new("a")));
+    }
+
+    /// A call can be ended from the lock screen, which shows neither who it is nor any chat.
+    #[test]
+    fn a_call_can_be_hung_up_from_the_lock_screen() {
+        use crate::i18n::t;
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("Quyên", 1)]));
+        rig.pump();
+        rig.app
+            .model()
+            .lock()
+            .call_intent(|state| state.start_call(&ConvId::new("Quyên")));
+        let call = rig
+            .app
+            .model()
+            .lock()
+            .state()
+            .call()
+            .cloned()
+            .expect("call");
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+        assert!(rig.app.lock.lock_now("me", &store));
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+
+        let painted = h.painted(&mut rig);
+        assert!(painted.contains_key(t("call.hang_up")), "{painted:?}");
+        assert!(painted.contains_key(t("call.mute")));
+        assert_eq!(call.peer_name, "Quyên");
+        assert!(
+            !painted.keys().any(|text| text.contains(&call.peer_name)),
+            "no name: {painted:?}"
+        );
+        let at = painted[t("call.hang_up")];
+        h.click(&mut rig, at);
+        assert!(rig.app.lock.is_locked(), "still locked");
+        let ended = rig.app.model().lock().state().call().map(|c| c.phase);
+        assert!(
+            matches!(ended, None | Some(zalor_model::CallPhase::Ending)),
+            "{ended:?}"
+        );
     }
 
     #[test]

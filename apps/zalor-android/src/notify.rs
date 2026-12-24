@@ -145,7 +145,7 @@ fn sync_call() {
 }
 
 /// Answers the call accepted from its notification, once the app is in front (Android gives the
-/// microphone only then) and unlocked (the lock screen has no call controls).
+/// microphone only then) and unlocked (the lock screen cannot answer a call).
 fn answer_if_ready() {
     if !FOREGROUND.load(Ordering::SeqCst) || zalor_ui::app_lock_ui::is_locked() {
         return;

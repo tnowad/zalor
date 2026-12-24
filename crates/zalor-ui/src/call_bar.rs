@@ -181,16 +181,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
                     action = Some(CallAction::HangUp);
                 }
-                let (label, fill) = if call.muted {
-                    (t("call.unmute"), Color32::from_black_alpha(90))
-                } else {
-                    (t("call.mute"), Color32::from_white_alpha(40))
-                };
-                if ui
-                    .add(call_button(ui, label, fill))
-                    .on_hover_text(t("call.mute_tip"))
-                    .clicked()
-                {
+                if mute_button(ui, call) {
                     action = Some(CallAction::Mute(!call.muted));
                 }
                 if !call.video && call.phase == CallPhase::Connected {
@@ -244,6 +235,65 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
         );
     });
     action
+}
+
+/// The bar of a call on the lock screen: the state or duration, hang up (decline while it rings),
+/// mute and the loudspeaker. It takes no [`State`] and draws neither a name nor a picture: what
+/// is locked stays hidden, and a call that rings is answered after unlocking.
+pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-lock-call-bar", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let icon = if call.video {
+                    icons::VIDEO_CAMERA
+                } else {
+                    icons::PHONE
+                };
+                ui.label(RichText::new(icon).size(18.0).color(p.on_primary));
+                ui.label(RichText::new(status_text(call, now)).color(p.on_primary));
+            },
+            |ui| {
+                if call.phase == CallPhase::Ending {
+                    ui.spinner();
+                    return;
+                }
+                if call.phase == CallPhase::Incoming {
+                    if ui.add(call_button(ui, t("call.decline"), RED)).clicked() {
+                        action = Some(CallAction::Decline);
+                    }
+                    return;
+                }
+                if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
+                    action = Some(CallAction::HangUp);
+                }
+                if mute_button(ui, call) {
+                    action = Some(CallAction::Mute(!call.muted));
+                }
+                if !call.video && call.phase == CallPhase::Connected {
+                    speaker_button(ui);
+                }
+            },
+        );
+    });
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(500));
+    action
+}
+
+/// Mute or unmute our microphone. Returns whether it was clicked.
+fn mute_button(ui: &mut Ui, call: &Call) -> bool {
+    let (label, fill) = if call.muted {
+        (t("call.unmute"), Color32::from_black_alpha(90))
+    } else {
+        (t("call.mute"), Color32::from_white_alpha(40))
+    };
+    ui.add(call_button(ui, label, fill))
+        .on_hover_text(t("call.mute_tip"))
+        .clicked()
 }
 
 /// The loudspeaker switch of a voice call, on platforms that have one.
