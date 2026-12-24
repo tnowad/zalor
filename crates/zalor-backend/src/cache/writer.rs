@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, Profile, Snapshot,
-    State, UserId,
+    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, Profile, Rejected,
+    Snapshot, State, UserId,
 };
 use zalor_ui::SharedModel;
 
@@ -294,6 +294,11 @@ impl Disk {
                 remove_naming(&store::beside(&file, suffix), &ids);
             }
         }
+        // The messages that could not be applied.
+        let kept = fs::read_dir(self.dir.join(store::ASIDE));
+        for entry in kept.into_iter().flatten().flatten() {
+            remove_naming(&entry.path(), &ids);
+        }
         // The whole folders that were set aside.
         for suffix in ASIDE_SUFFIXES {
             let copy = store::beside(&self.dir, suffix);
@@ -392,6 +397,33 @@ impl Disk {
                 Ok(())
             }
         }
+    }
+
+    /// Puts away what the model could not apply: a message is written to the folder's
+    /// set-aside files, a conversation's cached file is renamed. Each leaves `rejected` once
+    /// that is done.
+    fn set_aside_rejected(&mut self, rejected: &mut Vec<Rejected>) -> io::Result<()> {
+        while let Some(next) = rejected.first() {
+            store::private_dir(&self.dir)?;
+            match next {
+                Rejected::Live { conv, message } => {
+                    store::keep_aside(&self.dir, conv, message)?;
+                    // A copy that a recall or a deletion has to take away again.
+                    self.forgotten.remove(conv);
+                }
+                Rejected::Cached { conv } => {
+                    let name = self.name(conv);
+                    let file = self.dir.join(&name);
+                    if fs::symlink_metadata(&file).is_ok() && !store::set_aside(&file) {
+                        return Err(io::Error::other("a chat cache file is in the way"));
+                    }
+                    self.chats.remove(&name);
+                }
+            }
+            self.unsynced = true;
+            rejected.remove(0);
+        }
+        Ok(())
     }
 
     /// Writes what differs, in an order in which every step leaves a readable folder.
@@ -581,6 +613,8 @@ pub(super) struct Writer {
     disk: Option<Disk>,
     marks: Unacknowledged,
     history: Unstored,
+    /// Taken from the model and not yet put away.
+    rejected: Vec<Rejected>,
 }
 
 impl Writer {
@@ -592,6 +626,7 @@ impl Writer {
             disk: None,
             marks: Unacknowledged::default(),
             history: Unstored::default(),
+            rejected: Vec::new(),
         }
     }
 
@@ -715,7 +750,9 @@ impl Writer {
             let Some(head) = head else {
                 return false;
             };
-            // With the look, under one lock: what a mark covers is in it.
+            // With the look, under one lock: what a mark covers is in it, or in what is to be
+            // set aside.
+            self.rejected.extend(state.take_rejected());
             self.marks
                 .take(self.account.as_ref(), state.take_save_marks());
             if let Some(history) = &history {
@@ -723,12 +760,16 @@ impl Writer {
             }
             (state.changes(), disk.look(state, head))
         };
-        // The history before anything counts as written: the cursors pass what it holds too.
-        let written = disk.write(look).and_then(|()| {
-            history
-                .as_ref()
-                .map_or(Ok(()), |history| self.history.write(history))
-        });
+        // Before the look's files: nothing is acknowledged while one of these fails. The history
+        // too: the cursors pass what it holds.
+        let written = disk
+            .set_aside_rejected(&mut self.rejected)
+            .and_then(|()| disk.write(look))
+            .and_then(|()| {
+                history
+                    .as_ref()
+                    .map_or(Ok(()), |history| self.history.write(history))
+            });
         drop(files);
         match written {
             Ok(()) => {
@@ -756,6 +797,8 @@ impl Writer {
         }
         self.history.ops.clear();
         self.marks.clear();
+        self.rejected.clear();
+        drop(model.lock().state_mut().take_rejected());
         self.written = Some(changes);
         self.durable = None;
         true

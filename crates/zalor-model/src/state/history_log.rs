@@ -131,6 +131,15 @@ impl State {
         out
     }
 
+    pub(super) fn history_logged(&self) -> usize {
+        self.history_log.ops.len()
+    }
+
+    /// What a message that could not be applied logged.
+    pub(super) fn drop_history_since(&mut self, logged: usize) {
+        self.history_log.ops.truncate(logged);
+    }
+
     pub(super) fn clear_history_log(&mut self) {
         self.history_log.ops.clear();
     }

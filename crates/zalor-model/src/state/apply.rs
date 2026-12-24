@@ -309,6 +309,7 @@ impl State {
         self.save_marks.clear();
         self.clear_history_log();
         self.recalled_early.clear();
+        self.rejected.clear();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();

@@ -130,3 +130,23 @@ into the signed-in account goes into the running app, which saves it.
   folder; upgrading again shows that account's cache.
 - Start-up with 1000 cached conversations (18 MiB) takes about 0.2 s on a desktop with two
   cores, and reads about 1000 files (measured: `perf_heavy_account`).
+
+## A message that panics
+
+A panic while a message is applied would otherwise come back at every start: the queue sends the
+message again, or the cache hands it back. It is caught where it happens
+(`zalor-model/src/state/guard.rs`): what the message changed is undone and the other messages go
+on as usual, so their queue cursor is saved.
+
+- A message that arrived is written to `set-aside/<n>.json` in the account's folder (the newest
+  32 are kept) before anything is acknowledged. Nothing reads it back yet. It goes away with the
+  account, and when a message of its conversation is recalled, deleted or disappears.
+- A cached conversation that panics while it is restored, or a file that panics the parser, is
+  renamed (`.unreadable`), like any damaged file.
+- A row that panics while the chat is drawn says "This message can't be shown". The chat list,
+  search results, pinned and starred messages and notifications have no such guard.
+
+A panic in another kind of event is logged and that event is skipped. The guard needs
+`panic = "unwind"`: the build fails with `abort`, except for the web, which has no queue that
+sends a message again. Aborts are not caught: a stack overflow (the nesting of what is parsed
+from a message is bounded) or running out of memory.

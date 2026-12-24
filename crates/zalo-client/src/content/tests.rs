@@ -1020,3 +1020,21 @@ fn system_lines_come_in_the_language_asked_for() {
     assert!(matches!(content(&m), Content::Notice(t) if t == "Pinned"));
     assert!(matches!(read("fr"), Content::Notice(t) if t == "Pinned"));
 }
+
+/// Nesting from a message is bounded before anything walks it: the JSON parser stops at 128
+/// levels, and a body that is JSON in a string is opened once.
+#[test]
+fn deeply_nested_content_does_not_overflow_the_stack() {
+    let deep = format!("{}{}", "{\"a\":".repeat(100_000), "}".repeat(100_000));
+    let list = "[".repeat(100_000);
+    for kind in ["webchat", "chat.photo", "chat.recommended", "chat.undo"] {
+        for body in [
+            json!(deep),
+            json!({"params": deep, "description": list}),
+            json!({"title": "t", "params": format!("{{\"x\":{list}")}),
+        ] {
+            let _ = content(&web(kind, body));
+        }
+    }
+    assert!(serde_json::from_str::<Value>(&deep).is_err());
+}
