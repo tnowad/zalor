@@ -35,7 +35,9 @@ impl State {
     pub fn collectable(&self, conv: &ConvId, uid: u64, now: Timestamp) -> Option<StarredMessage> {
         let m = self.windows.get(conv)?.by_uid(uid)?;
         let server_id = m.server_id.clone()?;
+        let encrypted = self.e2ee(conv).is_some() && !self.unencrypted.contains(&server_id);
         (starrable(m) && self.message_ttl(m) == 0).then(|| StarredMessage {
+            encrypted,
             conv: conv.clone(),
             server_id,
             sender: m.sender.clone(),

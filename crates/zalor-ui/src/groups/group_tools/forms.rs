@@ -324,7 +324,7 @@ fn reminder_form(
     });
 }
 
-fn note_form(ui: &mut Ui, form: &mut NoteForm) {
+fn note_form(ui: &mut Ui, state: &State, form: &mut NoteForm, conv: &ConvId) {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
         TextArea::new("note-text", t("tools.content"), &mut form.text)
@@ -332,6 +332,7 @@ fn note_form(ui: &mut Ui, form: &mut NoteForm) {
             .char_limit(TOPIC_MAX_TEXT)
             .rows(6)
             .show(ui);
+        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_note");
         let id = egui::Id::unique("note-pin");
         if Checkbox::new(id, form.pin, t("tools.pin_top"))
             .show(ui)
@@ -536,7 +537,12 @@ fn reminder_dialog(
 }
 
 /// The note form over its buttons.
-fn note_dialog(ctx: &Context, form: &mut NoteForm, conv: &ConvId) -> (Outcome, bool) {
+fn note_dialog(
+    ctx: &Context,
+    state: &State,
+    form: &mut NoteForm,
+    conv: &ConvId,
+) -> (Outcome, bool) {
     let (title, label) = if form.editing.is_some() {
         (t("tools.edit_note"), t("common.save"))
     } else {
@@ -549,7 +555,7 @@ fn note_dialog(ctx: &Context, form: &mut NoteForm, conv: &ConvId) -> (Outcome, b
         440.0,
         true,
         &mut *form,
-        note_form,
+        |ui, form| note_form(ui, state, form, conv),
         |ui, _| footer(ui, label),
     );
     let mut error = form.error.take();
@@ -602,7 +608,10 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             poll_form::width(form.settings_open),
             true,
             form,
-            |ui, form| poll_form::show(ui, form, now),
+            |ui, form| {
+                poll_form::show(ui, form, now);
+                crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_poll");
+            },
             |ui, form| poll_form::buttons(ui, form, conv, now),
         ),
         ToolDialog::Poll {
@@ -644,7 +653,7 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             true,
             |ui| confirm_delete(ui, conv, id),
         ),
-        ToolDialog::Note { conv, form } => note_dialog(ctx, form, conv),
+        ToolDialog::Note { conv, form } => note_dialog(ctx, state, form, conv),
     };
     if closed && matches!(outcome, Outcome::Open) {
         Outcome::Close

@@ -29,6 +29,10 @@ pub struct StarredMessage {
     pub body: MessageBody,
     /// When it was starred (`staredDttm`): the list's order, newest first.
     pub starred_at: Timestamp,
+    /// Copied out of an end-to-end encrypted chat. Kept with the copy, which stays when the
+    /// chat's encryption is turned off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub encrypted: bool,
 }
 
 zalo_redact::redacted_debug!(struct StarredMessage { conv, server_id, sender, outgoing, ts, starred_at });
@@ -113,6 +117,7 @@ mod tests {
 
     fn item(conv: &str, id: &str, at: i64) -> StarredMessage {
         StarredMessage {
+            encrypted: false,
             conv: ConvId::new(conv),
             server_id: MsgId::new(id),
             sender: UserId::new("u"),
