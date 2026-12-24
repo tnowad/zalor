@@ -8,7 +8,7 @@ use zalor_model::{
     RequestSource, State,
 };
 
-use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
+use super::{Button, ContactsAction, MenuItem, Row, RowEvent, card, empty, page, section_title};
 use crate::i18n::{t, tf};
 use crate::{avatar, icons, theme};
 

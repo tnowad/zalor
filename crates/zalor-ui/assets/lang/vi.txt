@@ -1916,3 +1916,5 @@ tools.in_60 = Sau 1 giờ
 tools.later_today = Cuối ngày hôm nay
 tools.zone_note = Thời gian theo múi giờ của bạn ({zone}).
 contacts.decline_block = Từ chối và chặn lời mời từ nhóm này
+tools.send_again = Gửi lại vào nhóm
+tools.not_voted = Chưa bình chọn ({n})

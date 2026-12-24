@@ -77,8 +77,8 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Lunar-calendar reminders — ❌ — repeats by lunisolar date — M — yes — `str_title_lunisolar`, `str_lunisolar_calendar_postfix`
 - [x] Reminder icon picker and timezone conversion note — ✅ — eight icons in the reminder form; a time-zone note when the computer is not on UTC+7 — S — yes — `str_group_reminder_emoji_picker_title`, `str_timezone_info_msg_convert`
 - [ ] "Remind to vote" / "Remind to respond" — ❌ — nudges members who have not answered — S — yes — `str_remind_vote_poll_btn`, `str_remind_response_event_btn`
-- [ ] Send an existing poll or reminder into the chat again — ❌ — "shared the poll" line — S — yes — `str_poll_send_to_group_v2`, `str_msg_info_share_poll`, `str_msg_sb_share_time_reminder`
-- [ ] Poll: list of who has not voted — 🟡 — zalor shows voters and counts — S — yes — `str_poll_num_not_yet_vote_text`, `str_poll_option_not_yet_vote`
+- [ ] Send an existing poll or reminder into the chat again — 🟡 — polls: "Send to group again" in the poll's details (`poll/share`, not tried live). Reminders are left: no share request for a reminder was found in the PC bundle — S — yes — `str_poll_send_to_group_v2`, `str_msg_info_share_poll`, `str_msg_sb_share_time_reminder`
+- [x] Poll: list of who has not voted — ✅ — "Not voted yet (n)" in the poll's details, when the voters are known (not anonymous) — S — yes — `str_poll_num_not_yet_vote_text`, `str_poll_option_not_yet_vote`
 - [ ] Poll that forbids changing the vote — ❌ — not in `PollDraft`; show it and confirm before voting — S — yes — `str_msg_poll_lock_change_vote`, `str_poll_confirm_cannot_change_votes`
 - [ ] Board screen with tabs (all, pinned, polls, notes and reminders) — 🟡 — zalor has separate info-panel sections — M — yes — `str_board_tab_all_title`, `str_group_board`
 - [ ] Calendar: month view of reminders across chats and per group — ❌ — Zalo Calendar (not in Zalo PC, so `parity.md` excludes it) — L — yes — `str_calendar_titlebar`, `str_group_board_tab_calendar`; layout `group_calendar_overview_layout` — left: not reached (large)

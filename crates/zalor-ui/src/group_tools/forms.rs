@@ -6,7 +6,7 @@
 //!   other), repeat.
 //! - "Create note" / "Edit note": content (3000 characters) and "Pin to the top of the chat".
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
     PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note, weekday,
@@ -400,6 +400,23 @@ fn poll_details(
                 } else {
                     ui.weak(t("tools.vote_to_see"));
                 }
+                let members = state
+                    .composer()
+                    .members(conv)
+                    .filter(|_| state.may(conv, zalor_model::group_admin::Action::ViewMembers));
+                if let Some(missing) = members.and_then(|m| p.not_voted(&m.members))
+                    && !missing.is_empty()
+                {
+                    ui.add_space(6.0);
+                    let title = tf("tools.not_voted", &[("n", &missing.len().to_string())]);
+                    egui::CollapsingHeader::new(title)
+                        .id_salt("poll-not-voted")
+                        .show(ui, |ui| {
+                            for v in missing {
+                                ui.label(state.display_name(v));
+                            }
+                        });
+                }
             });
         if p.allow_add && p.is_open(now) {
             ui.horizontal(|ui| {
@@ -428,6 +445,12 @@ fn poll_details(
             }
             if p.joined && p.is_open(now) && ui.button(t("tools.unvote")).clicked() {
                 outcome = Outcome::Then(super::cards::poll_intent(conv, poll, PollAction::Unvote));
+            }
+            if !p.closed && ui.button(t("tools.send_again")).clicked() {
+                outcome = Outcome::Then(Intent::Share {
+                    conv: conv.clone(),
+                    poll,
+                });
             }
             // The server checks who may lock (creator or admin); zalor offers it to the creator.
             if !p.closed

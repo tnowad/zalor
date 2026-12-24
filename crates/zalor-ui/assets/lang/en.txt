@@ -1916,3 +1916,5 @@ tools.in_60 = In 1 hour
 tools.later_today = Later today
 tools.zone_note = Times are in your time zone ({zone}).
 contacts.decline_block = Decline and block invitations from this group
+tools.send_again = Send to group again
+tools.not_voted = Not voted yet ({n})

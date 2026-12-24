@@ -9,6 +9,7 @@
 //! | `AddPollOption` | `poll/option/add` |
 //! | `RefreshPoll` | `poll/detail` |
 //! | `LockPoll` | `poll/end` |
+//! | `SharePoll` | `poll/share` |
 //! | `CreateReminder` / `EditReminder` / `RemoveReminder` (group) | `board/topic/createv2` / `updatev2` / `remove` |
 //! | `CreateReminder` / `EditReminder` / `RemoveReminder` (1-1) | `board/oneone/create` / `update` / `remove` |
 //! | `RespondReminder` | `board/topic/updateEventResponse` |
@@ -412,6 +413,13 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ToolCommand) {
             {
                 Ok(_) => live.tool(ToolEvent::PollClosed { conv, poll: id }),
                 Err(e) => live.tool_error("lock the poll", &e),
+            }
+        }
+        ToolCommand::SharePoll { conv: _, poll: id } => {
+            let call = api::SharePoll { poll_id: id };
+            // The chat gets the poll's message from the server.
+            if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
+                live.tool_error("send the poll to the group", &e);
             }
         }
         ToolCommand::CreateReminder { conv, draft } => match map::parse_conv(&conv) {

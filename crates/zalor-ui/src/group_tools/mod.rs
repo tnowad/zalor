@@ -167,6 +167,10 @@ pub enum Intent {
         conv: ConvId,
         poll: PollId,
     },
+    Share {
+        conv: ConvId,
+        poll: PollId,
+    },
     Respond {
         conv: ConvId,
         id: String,
@@ -266,6 +270,11 @@ impl GroupToolsUi {
                     ),
                     _ => None,
                 };
+                // Who has not voted needs the member list.
+                if let ToolDialog::Poll { conv, .. } = &dialog {
+                    let command = core.state_mut().request_group_members(conv);
+                    core.dispatch_all(command);
+                }
                 self.dialog = Some(dialog);
                 follow
             }
@@ -291,6 +300,12 @@ impl GroupToolsUi {
             }
             Intent::Lock { conv, poll } => {
                 Some(zalor_model::Command::GroupTools(ToolCommand::LockPoll {
+                    conv,
+                    poll,
+                }))
+            }
+            Intent::Share { conv, poll } => {
+                Some(zalor_model::Command::GroupTools(ToolCommand::SharePoll {
                     conv,
                     poll,
                 }))

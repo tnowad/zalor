@@ -87,6 +87,19 @@ pub struct PollResults {
 }
 
 impl Poll {
+    /// Who of `members` has not voted. `None` when the voters are not known (anonymous polls,
+    /// results still hidden, or a poll listing fewer voters than the server counts).
+    pub fn not_voted<'a>(&self, members: &'a [UserId]) -> Option<Vec<&'a UserId>> {
+        if self.anonymous || !self.results().visible {
+            return None;
+        }
+        let voted: HashSet<&UserId> = self.options.iter().flat_map(|o| &o.voters).collect();
+        if voted.len() < usize::try_from(self.voter_count).unwrap_or(usize::MAX) {
+            return None;
+        }
+        Some(members.iter().filter(|m| !voted.contains(m)).collect())
+    }
+
     /// Open for votes at `now`: not locked and before the deadline.
     pub fn is_open(&self, now: Timestamp) -> bool {
         !self.closed && self.deadline.is_none_or(|d| now < d)
@@ -656,6 +669,11 @@ pub enum ToolCommand {
         poll: PollId,
     },
     LockPoll {
+        conv: ConvId,
+        poll: PollId,
+    },
+    /// Post the poll into its group's chat again.
+    SharePoll {
         conv: ConvId,
         poll: PollId,
     },
@@ -1420,5 +1438,30 @@ mod repeat_tests {
             next_occurrence(start, Repeat::Yearly, after(1), 0),
             Some(after(365))
         );
+    }
+}
+
+#[cfg(test)]
+mod not_voted_tests {
+    use super::*;
+
+    #[test]
+    fn lists_members_without_a_vote_only_when_voters_are_known() {
+        let members = [UserId::new("a"), UserId::new("b")];
+        let mut poll = Poll {
+            options: vec![PollOption {
+                votes: 1,
+                voters: vec![UserId::new("a")],
+                ..PollOption::default()
+            }],
+            voter_count: 1,
+            ..Poll::default()
+        };
+        assert_eq!(poll.not_voted(&members), Some(vec![&members[1]]));
+        poll.voter_count = 2;
+        assert_eq!(poll.not_voted(&members), None);
+        poll.voter_count = 1;
+        poll.anonymous = true;
+        assert_eq!(poll.not_voted(&members), None);
     }
 }
