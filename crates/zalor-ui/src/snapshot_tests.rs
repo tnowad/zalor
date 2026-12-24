@@ -900,6 +900,18 @@ mod shell {
         shell
     }
 
+    #[test]
+    fn the_tools_tile_opens_its_menu_and_the_quick_message_manager() {
+        let mut shell = cloud();
+        // The tile above Settings: 15 px of margin, one 48 px tile and the 8 px gap below it.
+        let tile = Pos2::new(crate::rail::WIDTH / 2.0, SIZE[1] as f32 - 15.0 - 48.0 - 8.0 - 24.0);
+        shell.press_at(tile);
+        assert!(shell.text_at("Quick messages").is_some());
+        assert!(shell.text_at("Manage labels…").is_some());
+        shell.click_text("Quick messages");
+        assert!(shell.text_at("Quick messages (0/50)").is_some());
+    }
+
     pub(super) fn settings() -> Shell {
         let mut shell = cloud();
         shell.click_text(icons::GEAR_SIX);

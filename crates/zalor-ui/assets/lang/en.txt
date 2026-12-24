@@ -1462,3 +1462,4 @@ viewer.older = Older photo
 viewer.newer = Newer photo
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+tools.quick_messages = Quick messages

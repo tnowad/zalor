@@ -112,6 +112,8 @@ pub struct UiApp {
     noti_open: bool,
     /// The To-do board ([`Section::Todo`]).
     todo: crate::todo_ui::TodoUi,
+    /// The Tools menu's dialogs ([`crate::tools_menu`]).
+    tools_ui: crate::tools_menu::ToolsUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -225,6 +227,7 @@ impl UiApp {
             noti: NotiCenter::default(),
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
+            tools_ui: crate::tools_menu::ToolsUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1292,6 +1295,7 @@ impl UiApp {
             Some(RailAction::ToggleSidebar) => {
                 self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
             }
+            Some(RailAction::Tool(tool)) => self.open_tool(core, tool),
             None => {}
         }
         self.call_bar(ui, core);
@@ -1364,6 +1368,7 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
+        self.tools_ui.show(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -1371,6 +1376,18 @@ impl UiApp {
         egui::Frame::new()
             .fill(theme::palette(ui).list_bg)
             .inner_margin(egui::Margin::symmetric(8, 12))
+    }
+
+    fn open_tool(&mut self, core: &mut ModelCore, tool: crate::tools_menu::Tool) {
+        match tool {
+            crate::tools_menu::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
+            crate::tools_menu::Tool::Labels => {
+                // The label dialog is drawn with the chat list.
+                self.section = Section::Messages;
+                self.noti_open = false;
+                self.chat_list.open_labels();
+            }
+        }
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).

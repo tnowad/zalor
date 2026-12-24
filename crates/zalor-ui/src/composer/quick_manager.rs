@@ -43,7 +43,7 @@ struct Form {
 
 /// The manager's state.
 #[derive(Default)]
-pub(super) struct Manager {
+pub(crate) struct Manager {
     open: bool,
     form: Option<Form>,
     /// The item awaiting the delete confirmation.
@@ -68,7 +68,7 @@ fn first_line(text: &str) -> &str {
 
 impl Manager {
     /// Opens the dialog (the list is requested by the caller's output).
-    pub(super) fn open(&mut self, state: &State) {
+    pub(crate) fn open(&mut self, state: &State) {
         *self = Self {
             open: true,
             seen: state.quick_outcome().map_or(0, |(s, _)| s),
@@ -77,7 +77,7 @@ impl Manager {
     }
 
     #[allow(clippy::too_many_lines)] // the list, with its buttons, in one pass
-    pub(super) fn show(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<ComposerOutput>) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<ComposerOutput>) {
         if !self.open {
             return;
         }

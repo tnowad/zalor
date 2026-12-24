@@ -23,7 +23,7 @@ pub mod icons;
 mod link_preview;
 mod panel;
 mod persist;
-mod quick_manager;
+pub(crate) mod quick_manager;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
