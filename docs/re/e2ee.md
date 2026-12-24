@@ -631,7 +631,12 @@ has arrived.
   as plain until the 563 list or an encrypted message says otherwise. Nothing is delayed.
 - With a key store that cannot be opened, what it remembers (E2EE groups, chats turned off and
   not confirmed) is missing for that run.
-- An unregistered computer does not learn E2EE groups (`getlg` is asked only when registered).
+- A computer without keys does not ask which groups are encrypted: `getlg/e2ee` is called only
+  when registered (and when the key store cannot be opened). These notes record the endpoint
+  (§9) but not when the official client calls it, nor that it answers a client that has not
+  registered, so zalor does not try. Such a computer counts a group as encrypted once it has
+  seen a 561 or a 552/514 message of it (stored with the account, so known at the next start),
+  and as plain otherwise. A 582 takes it out again.
 - A group left (or removed from) is forgotten; added again, it counts as encrypted only once
   the list, a 561 or a 552 says so.
 - Creating a task, reminders, polls, notes, pins, reports and the link preview lookup send
