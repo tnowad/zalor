@@ -62,7 +62,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 - [x] Auto-play voice messages in sequence — ✅ — switch in Settings > General, off by default, kept on this device — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
 - [x] Enter sends vs newline toggle — ✅ — switch in Settings > General; off, Ctrl+Enter or the send button sends — yes — setting_enter_send_msg_title
 - [x] Send photos in HD by default — ✅ — switch in Settings > General — S — yes — setting_photo_hd_title
-- [ ] Detect QR codes in photos (with a switch) — ❌ — S/M — yes — setting_privacy_auto_qr_photo — Left: needs a QR decoder, not built
+- [x] Detect QR codes in photos (with a switch) — ✅ — a photo opened in the viewer is searched on this device and a 'QR code in this photo' button shows what it says (desktop only); switch in Settings > General, on by default — S/M — yes — setting_privacy_auto_qr_photo
 - [ ] Settings synced with the account — 🟡 — zalor syncs privacy keys and mutes; Android writes generic numeric settings (stickers suggest 19, suggestions 20, theme 31, labels 38, font 54, 2FA 43, ...) — M — yes — `j820.s(id, value)`, gfv.s3 cmd 271 — Left: the numeric settings go over Android's own socket
 - [ ] Bank-card / payment-card suggestions when typing account or invoice info — ❌ — S — yes — str_setting_opt_in_out_bank_card_csc, setting_privacy_parse_invoice_card. FLAG money — Needs user decision (money)
 - [ ] AI data consent page (voice-to-text, captions) — ❌ — S — yes — str_hint_setting_consent, SettingConsentView — Left: the consent is recorded by the server and its wire is not traced

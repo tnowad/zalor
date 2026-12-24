@@ -1901,3 +1901,5 @@ callmute.add = Add people
 callmute.done = Done
 callmute.remove = Remove
 callmute.limit = Call notifications can be turned off for at most {max} people.
+settings.detect_qr = Autodetect QR codes in photos
+viewer.qr_found = QR code in this photo

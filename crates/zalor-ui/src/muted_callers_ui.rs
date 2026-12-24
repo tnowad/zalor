@@ -50,7 +50,7 @@ fn name(state: &State, conv: &str) -> String {
 }
 
 pub(crate) fn show(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
-    let id = Id::new("zalor-muted-callers");
+    let id = Id::unique("zalor-muted-callers");
     let mut adding: Adding = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     ui.weak(t("callmute.hint"));
     if prefs.muted_callers.is_empty() {

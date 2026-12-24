@@ -1901,3 +1901,5 @@ callmute.add = Thêm người
 callmute.done = Xong
 callmute.remove = Xóa
 callmute.limit = Chỉ tắt được thông báo cuộc gọi của tối đa {max} người.
+settings.detect_qr = Tự động nhận diện mã QR trong ảnh
+viewer.qr_found = Ảnh này có mã QR

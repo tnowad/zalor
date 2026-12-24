@@ -48,6 +48,32 @@ pub(crate) fn decode(img: &image::DynamicImage) -> Vec<String> {
     found
 }
 
+/// Where the codes found in the viewer's picture of `url` are kept.
+#[cfg(not(target_arch = "wasm32"))]
+fn found_id(url: &str) -> Id {
+    Id::unique(("zalor-qr-found", url))
+}
+
+/// Looks for codes in the bytes of the picture at `url` (on a decoder thread) and remembers
+/// them for [`found`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn detect(ctx: &Context, url: &str, bytes: &[u8]) {
+    // A picture is someone else's data: a failure inside the reader only loses this search.
+    let codes = std::panic::catch_unwind(|| image::load_from_memory(bytes).map(|img| decode(&img)));
+    if let Ok(Ok(codes)) = codes
+        && !codes.is_empty()
+    {
+        ctx.data_mut(|d| d.insert_temp(found_id(url), codes));
+        ctx.request_repaint();
+    }
+}
+
+/// The codes [`detect`] read in the picture at `url`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn found(ctx: &Context, url: &str) -> Vec<String> {
+    ctx.data(|d| d.get_temp(found_id(url))).unwrap_or_default()
+}
+
 /// What the dialog shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ScanResult {

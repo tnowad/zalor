@@ -413,6 +413,14 @@ fn messages_card(
             Some(t("settings.open_at_last_seen_hint")),
             true,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch(
+            ui,
+            &mut prefs.chat.detect_qr,
+            t("settings.detect_qr"),
+            None,
+            true,
+        );
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(
