@@ -122,11 +122,6 @@ impl PageState {
     }
 }
 
-/// The listed device saved as `want`; `None` is the default one.
-fn selected(want: Option<&str>, available: &[String]) -> Option<String> {
-    devices::resolve(want, available).map(str::to_owned)
-}
-
 /// One picker: "Default device" and every listed device. Returns the new choice when it changed.
 #[allow(clippy::option_option, reason = "unchanged, the default, or a device")]
 fn picker(
@@ -143,11 +138,18 @@ fn picker(
         options.push((None, t("calls.default_device")));
         options.extend(available.iter().map(|n| (Some(n.clone()), n.as_str())));
     }
-    let mut chosen = selected(want, available);
+    // A saved device that is not listed stays chosen, under the default's name, so that picking
+    // "Default device" forgets it.
+    let mut chosen = want.map(str::to_owned);
+    let placeholder = if enabled {
+        "calls.default_device"
+    } else {
+        empty_text
+    };
     Dropdown::new(id, name)
         .width(PICKER_WIDTH)
         .enabled(enabled)
-        .placeholder(t(empty_text))
+        .placeholder(t(placeholder))
         .show(ui, &options, &mut chosen)
         .then_some(chosen)
 }
@@ -219,13 +221,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_saved_device_that_is_gone_shows_as_the_default() {
+    fn a_saved_device_that_is_gone_shows_as_the_default_and_can_be_forgotten() {
         let have = vec!["Built-in".to_owned()];
-        assert_eq!(
-            selected(Some("Built-in"), &have).as_deref(),
-            Some("Built-in")
-        );
-        assert_eq!(selected(Some("Gone"), &have), None);
-        assert_eq!(selected(None, &have), None);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut picked = None;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut found = Vec::new();
+            let mut output = ctx.run_ui(input, |ui| {
+                let ids = ("mic", "Microphone");
+                let choice = picker(
+                    ui,
+                    ids,
+                    Some("Gone"),
+                    &have,
+                    true,
+                    "calls.default_device",
+                );
+                picked = choice.or(picked.take());
+            });
+            output.textures_delta.clear();
+            for s in &output.shapes {
+                if let egui::Shape::Text(text) = &s.shape
+                    && text.galley.text() == t("calls.default_device")
+                {
+                    found.push(text.pos + text.galley.rect.center().to_vec2());
+                }
+            }
+            (found, picked.clone())
+        };
+        let click = |at, pressed| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(Vec::new());
+        let (shown, _) = frame(Vec::new());
+        assert_eq!(shown.len(), 1, "the field says Default device");
+        frame(click(shown[0], true));
+        frame(click(shown[0], false));
+        frame(Vec::new());
+        let (shown, choice) = frame(Vec::new());
+        assert_eq!(choice, None, "nothing is changed by itself");
+        let item = shown[shown.len() - 1];
+        frame(click(item, true));
+        let (_, choice) = frame(click(item, false));
+        assert_eq!(choice, Some(None));
     }
 }

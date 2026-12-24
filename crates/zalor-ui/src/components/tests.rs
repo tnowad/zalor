@@ -573,6 +573,13 @@ fn a_dropdown_picks_by_pointer_and_by_keyboard() {
     bench.run(Vec::new(), &mut body);
     bench.run(vec![key(egui::Key::Enter)], &mut body);
     bench.run(Vec::new(), &mut body);
+    let output = bench.run(Vec::new(), &mut body);
+    assert!(at(&output, "Light").is_none(), "closed by the key too");
+    // The keyboard is back on the button: Enter opens the list again.
+    bench.run(vec![key(egui::Key::Enter)], &mut body);
+    bench.run(Vec::new(), &mut body);
+    let output = bench.run(Vec::new(), &mut body);
+    assert!(at(&output, "Light").is_some(), "open again");
     assert_eq!(current, 3);
 }
 

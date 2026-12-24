@@ -196,15 +196,25 @@ fn list<T: Clone + PartialEq, L: AsRef<str>>(
                 for (i, (option, label)) in options.iter().enumerate() {
                     let selected = *current == *option;
                     let item = item(ui, button.id.with(i), label.as_ref(), selected);
-                    if selected && let Some(keyboard) = opened {
+                    // With nothing chosen the keyboard starts on the first option.
+                    let start = selected || (i == 0 && !options.iter().any(|(v, _)| v == current));
+                    if start && let Some(keyboard) = opened {
                         item.scroll_to_me(Some(egui::Align::Center));
                         if keyboard {
                             item.request_focus();
                         }
                     }
-                    if item.clicked() && !selected {
-                        *current = option.clone();
-                        changed = true;
+                    if item.clicked() {
+                        // The keyboard goes back to the button, not to nowhere.
+                        if item.has_focus() {
+                            button.request_focus();
+                        }
+                        if !selected {
+                            *current = option.clone();
+                            changed = true;
+                        }
+                        // The popup closes itself for a pointer, not for a key.
+                        ui.close();
                     }
                 }
             });
