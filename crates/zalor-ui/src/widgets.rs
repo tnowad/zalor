@@ -3,6 +3,7 @@
 use egui::{Align2, FontId, Response, Sense, Ui, Vec2};
 use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
+use crate::components::icon_button::IconButton;
 use crate::theme;
 
 /// The glyph size of an icon button of `size`: the official client's 24 px icons in a 32 px or
@@ -43,6 +44,8 @@ pub fn paint_icon(
     }
 }
 
+/// [`IconButton`] as a function, for the screens not yet on the component.
+///
 /// A square, frameless icon button: `row_hover` fill on hover, `row_selected` fill and the accent
 /// colour when `active`. The glyph is 24 px (see [`icon_glyph_size`]) in the primary text colour;
 /// disabled buttons are dimmed and show `hint` as their disabled hover text.
@@ -67,37 +70,14 @@ pub fn icon_button_colored(
     active: bool,
     color: Option<egui::Color32>,
 ) -> Response {
-    let p = theme::palette(ui);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
-    let response = if enabled {
-        response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(hint)
-    } else {
-        response.on_hover_text(hint)
-    };
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        if active {
-            painter.rect_filled(rect, 6.0, p.row_selected);
-        } else if enabled && response.hovered() {
-            painter.rect_filled(rect, 6.0, p.row_hover);
-        }
-        let fg = if !enabled {
-            p.text.gamma_multiply(0.3)
-        } else if active {
-            p.primary
-        } else {
-            color.unwrap_or(p.text)
-        };
-        paint_icon(painter, rect.center(), icon, icon_glyph_size(size), fg);
-    }
-    response
+    IconButton::new(icon, hint)
+        .size(size)
+        .enabled(enabled)
+        .active(active)
+        .color(color)
+        // These callers sit in strips too tight to grow; migrating one drops this.
+        .fixed_size()
+        .show(ui)
 }
 
 /// How an icon is drawn into a button: centre, colour.

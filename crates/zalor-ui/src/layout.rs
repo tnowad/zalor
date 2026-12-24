@@ -18,6 +18,11 @@ use crate::{info_panel, rail};
 pub const NARROW_BELOW: f32 = 720.0;
 /// From this width the info panel docks beside the conversation.
 pub const WIDE_FROM: f32 = 1180.0;
+/// Below this window width a modal is a full-screen sheet.
+pub const PHONE_DIALOG_BELOW: f32 = 600.0;
+/// Below this window height there is little vertical room (a phone on its side): drop
+/// decoration and let bodies scroll.
+pub const SHORT_BELOW: f32 = 500.0;
 /// The smallest window: a phone-sized column still works.
 pub const MIN_WINDOW: [f32; 2] = [360.0, 420.0];
 /// The narrowest the conversation gets beside the chat list.
@@ -61,6 +66,30 @@ impl LayoutMode {
     pub fn info_docked(self) -> bool {
         self == Self::Wide
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "screens move to it one by one")]
+pub enum HeightClass {
+    Short,
+    Regular,
+}
+
+impl HeightClass {
+    /// The class for a window `height` points high.
+    #[allow(dead_code, reason = "screens move to it one by one")]
+    pub fn for_height(height: f32) -> Self {
+        if height < SHORT_BELOW {
+            Self::Short
+        } else {
+            Self::Regular
+        }
+    }
+}
+
+/// Whether modals are full-screen sheets in a window `width` points wide.
+pub fn is_phone_dialog(width: f32) -> bool {
+    width < PHONE_DIALOG_BELOW
 }
 
 /// The chat list's width range in a window `width` points wide: it never squeezes the
@@ -179,6 +208,14 @@ mod tests {
         assert!(LayoutMode::Narrow.single_pane());
         assert!(!LayoutMode::Medium.single_pane() && !LayoutMode::Medium.info_docked());
         assert!(LayoutMode::Wide.info_docked());
+    }
+
+    #[test]
+    fn phone_and_short_thresholds() {
+        assert!(is_phone_dialog(320.0) && is_phone_dialog(599.0));
+        assert!(!is_phone_dialog(600.0));
+        assert_eq!(HeightClass::for_height(499.0), HeightClass::Short);
+        assert_eq!(HeightClass::for_height(500.0), HeightClass::Regular);
     }
 
     #[test]

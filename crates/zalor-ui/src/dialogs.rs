@@ -1,6 +1,7 @@
 //! The account and settings dialogs (docs/ui-reference.md §2 S5/S6, §5 step 11), in the shared
 //! [`modal`] frame.
 
+use crate::components::section;
 use crate::i18n::{t, tf};
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2,
@@ -393,7 +394,13 @@ fn settings(
 ) {
     let p = theme::palette(ui);
     // Room for most of the window, within limits; the page scrolls inside it.
-    let height = (ui.ctx().content_rect().height() - 24.0).clamp(320.0, SETTINGS_HEIGHT);
+    let screen = ui.ctx().content_rect();
+    let margins = if crate::layout::is_phone_dialog(screen.width()) {
+        0.0
+    } else {
+        24.0
+    };
+    let height = (screen.height() - margins).clamp(320.0, SETTINGS_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let stacked = rect.width() < STACKED_SETTINGS;
     // The title sits at the top of the sidebar; in the stacked layout it has its own row and the
@@ -578,24 +585,9 @@ fn settings(
         });
 }
 
-/// A white card of rows on the settings page.
+/// [`section::card`] under its old name, for the pages not yet on the component.
 pub(crate) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    let p = theme::palette(ui);
-    ui.label(
-        RichText::new(title)
-            .font(theme::semibold(15.0))
-            .color(p.text),
-    );
-    ui.add_space(5.0);
-    egui::Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            body(ui);
-        });
-    ui.add_space(8.0);
+    section::card(ui, title, body);
 }
 
 /// The UI zoom: smaller, the percentage (click resets), larger. Ctrl +, Ctrl - and Ctrl 0 do

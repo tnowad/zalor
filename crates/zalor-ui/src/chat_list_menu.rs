@@ -399,7 +399,7 @@ pub fn delete_dialog(ctx: &Context, state: &State, pending: &mut Option<ConvId>)
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             ui.vertical(|ui| {
-                ui.set_max_width(340.0);
+                crate::modal::max_width(ui, 340.0);
                 ui.label(egui::RichText::new(name).strong());
                 ui.label(t("list.delete_body"));
             });
