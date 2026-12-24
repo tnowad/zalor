@@ -163,9 +163,44 @@ struct Unacknowledged {
     unsaved: Vec<SaveMark>,
     /// Saved, but waiting for something else ([`zalor_model::AfterSave::saved`]).
     saved: VecDeque<SaveMark>,
+    /// The account whose snapshot the marks belong to.
+    owner: Option<String>,
+    /// The last write failed, and the user was told.
+    failing: bool,
 }
 
 impl Unacknowledged {
+    /// Takes the marks that go with a snapshot of `uid` (`None`: nothing new to write).
+    fn take(&mut self, uid: Option<&str>, marks: Vec<SaveMark>) {
+        if let Some(uid) = uid
+            && self.owner.as_deref() != Some(uid)
+        {
+            // Another account signed in: what is still held is not in its file, so it is never
+            // acknowledged.
+            if self.owner.replace(uid.to_owned()).is_some() {
+                self.unsaved.clear();
+                self.saved.clear();
+            }
+        }
+        self.unsaved.extend(marks);
+    }
+
+    /// Tells the user once when the writes start failing, and takes it back when they work.
+    fn report(&mut self, model: &SharedModel, failed: bool) {
+        if std::mem::replace(&mut self.failing, failed) == failed {
+            return;
+        }
+        let text = zalor_ui::i18n::t("cache.not_saved");
+        let mut core = model.lock();
+        if failed {
+            core.state_mut().apply(ClientEvent::Error {
+                message: text.into(),
+            });
+        } else if core.state().last_error() == Some(text) {
+            core.state_mut().dismiss_error();
+        }
+    }
+
     fn on_disk(&mut self) {
         for mark in self.unsaved.drain(..) {
             mark.0.on_disk();
@@ -224,11 +259,16 @@ impl CacheSaver {
         let (changes, snapshot) = {
             let mut core = model.lock();
             // With the snapshot, under one lock: what a mark covers is in it.
-            marks.unsaved.extend(core.state_mut().take_save_marks());
+            let taken = core.state_mut().take_save_marks();
             let state = core.state();
             let changes = state.changes();
             let snapshot =
                 (*written != Some(changes)).then(|| state.snapshot(MESSAGES_PER_CONVERSATION));
+            let uid = snapshot
+                .as_ref()
+                .and_then(|s| s.as_ref())
+                .map(|s| s.account.user_id.as_str());
+            marks.take(uid, taken);
             (changes, snapshot)
         };
         match snapshot {
@@ -255,10 +295,14 @@ impl CacheSaver {
                     Ok(()) => {
                         *written = Some(changes);
                         *account = Some(uid);
+                        marks.report(model, false);
                         marks.on_disk();
                     }
                     // Nothing is acknowledged, and the client stops reading at its bound.
-                    Err(e) => log::warn!("cannot save the chat cache: {e}"),
+                    Err(e) => {
+                        log::warn!("cannot save the chat cache: {e}");
+                        marks.report(model, true);
+                    }
                 }
             }
             Some(None) => {
@@ -595,6 +639,53 @@ mod tests {
         CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
         assert_eq!(model.lock().state().conversations().count(), count);
         assert_eq!(load(&path).unwrap().conversations.len(), count);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The user is told while nothing can be saved, and the marks of an account that is no
+    /// longer signed in are never called, even once writing works again.
+    #[test]
+    fn a_failed_write_is_shown_and_another_accounts_marks_are_dropped() {
+        let d = dir("unwritable");
+        let path = path_for(&d, "me").unwrap();
+        let model = populated();
+        model.lock().state_mut().keep_save_marks();
+        let calls: Arc<Mutex<Vec<(u32, bool)>>> = Arc::default();
+        let mark = |id| {
+            Arc::new(Mark {
+                path: path.clone(),
+                ready: true.into(),
+                calls: calls.clone(),
+                id,
+            })
+        };
+        let (mut written, mut account) = (None, None);
+        let mut marks = Unacknowledged::default();
+        let mut tick = || CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
+        let shown = || model.lock().state().last_error().map(str::to_owned);
+
+        fs::create_dir_all(&path).unwrap();
+        receive(&model, &mark(1));
+        tick();
+        assert!(shown().is_some());
+        model.lock().state_mut().dismiss_error();
+        tick();
+        assert_eq!(shown(), None, "said once");
+
+        {
+            let mut core = model.lock();
+            let s = core.state_mut();
+            s.apply(ClientEvent::LoggedIn(Account {
+                user_id: UserId::new("other"),
+                display_name: "Other".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+            s.apply(ClientEvent::SaveMark(SaveMark(mark(2))));
+        }
+        tick();
+        assert!(calls.lock().unwrap().iter().all(|(id, _)| *id == 2));
+        assert_eq!(calls.lock().unwrap().len(), 1);
         fs::remove_dir_all(d).unwrap();
     }
 }
