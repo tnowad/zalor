@@ -6,7 +6,7 @@ use crate::icons;
 use crate::media;
 use crate::message_parts as parts;
 use crate::theme;
-use crate::tokens::text;
+use crate::tokens::{space, text};
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -98,6 +98,16 @@ pub(super) fn paint_picture(
             FontId::proportional(text::HERO),
             p.text_secondary,
         );
+        // Why a picture too large to decode is not shown.
+        if let Some((w, h)) = url.and_then(|u| media::oversized(ui.ctx(), u)) {
+            ui.painter().text(
+                rect.center_bottom() - egui::vec2(0.0, space::M),
+                Align2::CENTER_BOTTOM,
+                format!("{w} \u{d7} {h}"),
+                FontId::proportional(text::CAPTION),
+                p.text_secondary,
+            );
+        }
         // A big picture on its way shows how much has come.
         if let Some(transfer) = url.and_then(|u| state.transfer(u)) {
             crate::transfer_ui::ring(ui, rect.center(), 24.0, Some(transfer), p.primary);

@@ -574,7 +574,7 @@ fn inspect(bytes: Vec<u8>) -> Result<Loaded, LoadError> {
     if let Some(p) = check_avatar(size, u32::MAX, u32::MAX) {
         return Err(LoadError::Problem(p));
     }
-    let img = image::load_from_memory(&bytes).map_err(|_| LoadError::Unreadable)?;
+    let img = crate::picture::decode(&bytes).map_err(|_| LoadError::Unreadable)?;
     let (width, height) = (img.width(), img.height());
     if let Some(p) = check_avatar(size, width, height) {
         return Err(LoadError::Problem(p));

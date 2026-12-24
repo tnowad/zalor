@@ -60,7 +60,7 @@ fn found_id(url: &str) -> Id {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn detect(ctx: &Context, url: &str, bytes: &[u8]) {
     // A picture is someone else's data: a failure inside the reader only loses this search.
-    let codes = std::panic::catch_unwind(|| image::load_from_memory(bytes).map(|img| decode(&img)));
+    let codes = std::panic::catch_unwind(|| crate::picture::decode(bytes).map(|img| decode(&img)));
     if let Ok(Ok(codes)) = codes
         && !codes.is_empty()
     {
@@ -86,10 +86,9 @@ impl ScanResult {
     /// The codes of a decoded picture file.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn of_file(path: &std::path::Path) -> Self {
-        match image::ImageReader::open(path)
-            .and_then(image::ImageReader::with_guessed_format)
+        match std::fs::read(path)
             .map_err(|e| e.to_string())
-            .and_then(|r| r.decode().map_err(|e| e.to_string()))
+            .and_then(|b| crate::picture::decode(&b).map_err(|e| e.to_string()))
         {
             Ok(img) => Self::Codes(decode(&img)),
             Err(e) => Self::Failed(e),

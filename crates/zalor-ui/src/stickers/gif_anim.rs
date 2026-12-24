@@ -22,7 +22,7 @@ use egui::{ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use image::codecs::gif::GifDecoder;
 #[cfg(any(not(target_arch = "wasm32"), test))]
-use image::{AnimationDecoder, DynamicImage};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder};
 
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frames are scaled to fit this many pixels on their longer side (the bubble is at most 368 pt).
@@ -30,6 +30,15 @@ pub const MAX_SIDE: u32 = 400;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frame bytes kept per GIF (RGBA).
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// The largest side of an animation's canvas; a larger GIF stays a still. Every frame is
+/// composed at this size before it is scaled down.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const MAX_CANVAS_SIDE: u32 = 4096;
+/// Frames read from one GIF, however small they are.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+const MAX_FRAMES: usize = 1000;
+/// Frame bytes kept over all animations.
+const MAX_TOTAL_BYTES: usize = 128 * 1024 * 1024;
 /// Animations kept at most; the least recently shown go first.
 const MAX_ANIMATIONS: usize = 24;
 #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -102,6 +111,11 @@ pub struct Frames {
 }
 
 impl Frames {
+    /// The memory the frames take.
+    pub fn bytes(&self) -> usize {
+        self.images.iter().map(|i| i.pixels.len() * 4).sum()
+    }
+
     /// Total play time in ms.
     pub fn duration(&self) -> u64 {
         self.delays.iter().map(|d| u64::from(*d)).sum()
@@ -152,13 +166,18 @@ pub fn decode(bytes: &[u8], max_side: u32) -> Option<Frames> {
     if !is_gif(bytes) {
         return None;
     }
-    let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    // The decoder has no limits of its own, and the file names the canvas size.
+    let mut limits = crate::picture::limits();
+    limits.max_image_width = Some(MAX_CANVAS_SIDE);
+    limits.max_image_height = Some(MAX_CANVAS_SIDE);
+    decoder.set_limits(limits).ok()?;
     let mut frames = Frames {
         images: Vec::new(),
         delays: Vec::new(),
     };
     let mut total = 0usize;
-    for frame in decoder.into_frames() {
+    for frame in decoder.into_frames().take(MAX_FRAMES) {
         let Ok(frame) = frame else { break };
         let (numer, denom) = frame.delay().numer_denom_ms();
         let delay = delay_ms(numer, denom);
@@ -316,16 +335,26 @@ pub fn after_frame(ctx: &Context) {
     let shared = shared(ctx);
     let mut store = shared.lock().unwrap_or_else(PoisonError::into_inner);
     store.frame += 1;
-    if store.anims.len() > MAX_ANIMATIONS {
-        let mut by_use: Vec<(u64, String)> = store
-            .anims
-            .iter()
-            .map(|(u, a)| (a.used, u.clone()))
-            .collect();
-        by_use.sort_unstable();
-        let extra = store.anims.len() - MAX_ANIMATIONS;
-        for (_, url) in by_use.into_iter().take(extra) {
-            store.anims.remove(&url);
+    evict(&mut store.anims);
+}
+
+/// Drops the animations shown least recently until their number and their frames are within
+/// bounds. The one shown last stays.
+fn evict(anims: &mut HashMap<String, Anim>) {
+    let size = |a: &Anim| a.frames.bytes();
+    let mut total: usize = anims.values().map(size).sum();
+    if anims.len() <= MAX_ANIMATIONS && total <= MAX_TOTAL_BYTES {
+        return;
+    }
+    let mut by_use: Vec<(u64, String)> = anims.iter().map(|(u, a)| (a.used, u.clone())).collect();
+    by_use.sort_unstable();
+    by_use.pop();
+    for (_, url) in by_use {
+        if anims.len() <= MAX_ANIMATIONS && total <= MAX_TOTAL_BYTES {
+            break;
+        }
+        if let Some(gone) = anims.remove(&url) {
+            total -= size(&gone);
         }
     }
 }
@@ -335,6 +364,19 @@ mod tests {
     use super::*;
     use image::codecs::gif::GifEncoder;
     use image::{Delay, Frame, RgbaImage};
+
+    /// Received from somebody else, these aborted the app: nothing limited what the animation
+    /// decoder allocated (17 GB for 35 bytes).
+    #[test]
+    fn a_tiny_file_that_claims_a_huge_canvas_or_frame_is_not_allocated() {
+        for bytes in [
+            crate::picture::tests::gif(u16::MAX, 1),
+            crate::picture::tests::gif(4097, 1),
+            crate::picture::tests::gif(8, u16::MAX),
+        ] {
+            assert!(decode(&bytes, MAX_SIDE).is_none());
+        }
+    }
 
     fn gif(frames: &[(u8, u32)]) -> Vec<u8> {
         let mut out = Vec::new();

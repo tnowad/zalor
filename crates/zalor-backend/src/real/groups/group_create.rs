@@ -152,7 +152,7 @@ pub(in crate::real) async fn upload_avatar<T: Transport + 'static>(
     group: &str,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let img = zalor_ui::picture::decode(bytes).map_err(|e| e.to_string())?;
     let img = photo::fit(img, AVATAR_SIDE);
     let jpeg = photo::encode_jpeg_under(&img, AVATAR_MAX_BYTES)?;
     let up = UploadGroupAvatar {
