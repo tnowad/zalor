@@ -12,6 +12,7 @@ mod messaging;
 #[cfg(test)]
 mod order_random_tests;
 mod settings;
+mod switch;
 #[cfg(test)]
 mod top_members_tests;
 
@@ -25,6 +26,7 @@ mod todo;
 mod todo_tests;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
+pub use switch::{AccountsCommand, RememberedAccount};
 pub use snapshot::{
     CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
 };
@@ -259,6 +261,10 @@ pub struct State {
     data_epoch: u64,
     /// See [`State::signed_out_by_user`].
     signed_out: Option<UserId>,
+    /// See [`State::other_accounts`].
+    pub(crate) other_accounts: Vec<crate::RememberedAccount>,
+    /// See [`State::on_leave`].
+    pub(crate) leave_listener: Option<Arc<dyn Fn(Snapshot) + Send + Sync>>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
     /// See [`State::on_change`].

@@ -72,6 +72,15 @@ pub enum ClientEvent {
     /// the network brings later. Ignored once signed in as another account.
     Restored(Box<crate::state::Snapshot>),
     LoggedIn(Account),
+    /// The accounts other than the signed-in one ([`State::other_accounts`](crate::State::other_accounts)).
+    Accounts(Vec<crate::RememberedAccount>),
+    /// Another account takes over: nothing of the one before stays in the model, and nothing of
+    /// it is removed. `next` is the one being signed in (`None`: the sign-in screen), `cache`
+    /// what was saved of it.
+    AccountSwitched {
+        next: Option<Account>,
+        cache: Option<Box<crate::state::Snapshot>>,
+    },
     /// The user signed out: what the account left here is removed.
     LoggedOut {
         reason: Option<String>,
@@ -529,6 +538,8 @@ zalo_redact::redacted_debug!(
         LoginFailed,
         SaveMark,
         LoggedOut,
+        Accounts,
+        AccountSwitched,
         SessionUnavailable,
         Connection,
         ProfilesLoaded,

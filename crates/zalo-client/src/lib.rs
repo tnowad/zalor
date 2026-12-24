@@ -41,6 +41,7 @@ pub mod imei;
 pub mod list_cache;
 pub mod login;
 pub mod realtime;
+pub mod roster;
 pub mod seal;
 pub mod session;
 pub mod sync2;

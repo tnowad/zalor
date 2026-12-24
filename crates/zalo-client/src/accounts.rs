@@ -35,6 +35,7 @@ const PER_ACCOUNT: &[&str] = &[
     "queues",
     "recent-search",
     "search-index",
+    crate::roster::SESSIONS_DIR,
     "settings-cache",
     "sticker-store",
     "todo",

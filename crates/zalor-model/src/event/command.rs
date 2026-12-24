@@ -19,6 +19,8 @@ pub enum Command {
     /// After [`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired): forget the stored session (the chat cache stays
     /// until another account signs in) and show a login QR code.
     LogInAgain,
+    /// Switch between remembered accounts, add or remove one.
+    Accounts(crate::AccountsCommand),
     LoadConversations,
     /// Load a page of history older than `before` (the newest page when `None`).
     LoadHistory {
@@ -322,6 +324,7 @@ zalo_redact::redacted_debug!(
         CancelQrLogin,
         Logout,
         LogInAgain,
+        Accounts,
         LoadConversations,
         LoadHistory,
         SendText,
