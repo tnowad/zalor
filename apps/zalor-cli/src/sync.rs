@@ -10,7 +10,7 @@
 //! Set `RUST_LOG=zalo_client=debug` to see each step (commands, statuses, batch indices, sizes;
 //! never keys, URLs' queries or message text).
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context as _, bail};
 use chrono::{Local, TimeZone as _};
@@ -24,6 +24,7 @@ use zalo_client::sync2::{
 };
 use zalo_realtime::{RealtimeClient, RealtimeEvent, RealtimeHandle, TerminalReason};
 
+use crate::account::now_ms;
 use crate::chat::Ctx;
 use crate::table::Table;
 
@@ -50,12 +51,6 @@ pub struct SyncArgs {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long to listen after connecting for a `transfer_msg` control (login "sync messages").
 const SETTLE: Duration = Duration::from_secs(3);
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
 
 fn fmt_time(ms: u64) -> String {
     i64::try_from(ms)

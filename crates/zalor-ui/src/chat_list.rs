@@ -1,13 +1,17 @@
 //! The chat list: search, avatar, name, last message, time and unread badge
 //! (docs/ui-reference.md §3).
 
+use crate::components::badge::{self, Badge};
+use crate::components::list_row::{RowGeometry, geometry as row_geometry};
+use crate::components::text_field::{FieldStyle, TextField};
 use crate::i18n::{t, tf};
+use crate::tokens::size::AVATAR;
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Galley, Pos2, Rect, ScrollArea, Sense,
-    TextFormat, Ui, vec2,
+    Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, ScrollArea, Sense, TextFormat, Ui,
+    vec2,
 };
 use zalor_model::search::search_filtered;
 use zalor_model::{
@@ -22,38 +26,6 @@ use crate::{icons, time_fmt};
 
 /// Row pitch: the 70 px selection fill plus a 4 px gap above and below.
 const ROW_HEIGHT: f32 = 78.0;
-const AVATAR: f32 = 48.0;
-/// Horizontal inset of the selection / hover fill.
-const INSET: f32 = 8.0;
-/// Vertical inset of the selection / hover fill.
-const INSET_Y: f32 = 4.0;
-/// Right padding inside the fill.
-const PAD_RIGHT: f32 = 8.0;
-
-/// Where the parts of a row sit, from the row's full rectangle.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct RowGeometry {
-    fill: Rect,
-    avatar_center: Pos2,
-    text_left: f32,
-    right: f32,
-    /// Vertical centre of the name / time line and of the preview / badge line.
-    line1: f32,
-    line2: f32,
-}
-
-fn row_geometry(rect: Rect) -> RowGeometry {
-    let fill = rect.shrink2(vec2(INSET, INSET_Y));
-    let avatar_center = Pos2::new(fill.min.x + 8.0 + AVATAR / 2.0, fill.center().y);
-    RowGeometry {
-        fill,
-        avatar_center,
-        text_left: avatar_center.x + AVATAR / 2.0 + 13.0,
-        right: fill.max.x - PAD_RIGHT,
-        line1: fill.min.y + 25.0,
-        line2: fill.min.y + 50.0,
-    }
-}
 const SEARCH_HEIGHT: f32 = 32.0;
 /// The margin of the list's frame in `app.rs` (`list_frame`). The list bleeds over it so its
 /// rows and dividers run edge to edge like the reference; set both to 0 if that margin goes.
@@ -62,9 +34,6 @@ const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
 const HEADER_INSET: f32 = 16.0;
 /// Space above the search field: the reference puts it 16 px from the top.
 const HEADER_TOP: f32 = 16.0;
-/// The reference's search-field fill (light theme).
-const SEARCH_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
-
 const TAB_HEIGHT: f32 = 32.0;
 
 /// The people the global search's sender chip offers for a query and model revision.
@@ -1152,67 +1121,12 @@ fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
     action
 }
 
-/// A filled, frameless search field with a magnifier and a clear button.
+/// A filled search [`TextField`].
 pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) -> egui::Response {
-    let p = theme::palette(ui);
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_HEIGHT), Sense::hover());
-    let fill = if ui.visuals().dark_mode {
-        p.input_bg
-    } else {
-        SEARCH_FILL
-    };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    ui.painter().text(
-        Pos2::new(rect.min.x + 10.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        icons::MAGNIFYING_GLASS,
-        FontId::proportional(16.0),
-        p.text_secondary,
-    );
-    let clear = !search.is_empty();
-    let right_room = if clear { 28.0 } else { 8.0 };
-    let edit_rect = Rect::from_min_max(
-        Pos2::new(rect.min.x + 32.0, rect.min.y),
-        Pos2::new(rect.max.x - right_room, rect.max.y),
-    );
-    let field = ui.put(
-        edit_rect,
-        egui::TextEdit::singleline(search)
-            .id_salt(id)
-            .hint_text(t("chats.search"))
-            .frame(Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .min_size(edit_rect.size())
-            .align(Align2::LEFT_CENTER)
-            .font(theme::regular(14.0))
-            .desired_width(edit_rect.width()),
-    );
-    if clear {
-        let x_rect = Rect::from_center_size(
-            Pos2::new(rect.max.x - 16.0, rect.center().y),
-            vec2(20.0, 20.0),
-        );
-        let response = ui
-            .interact(x_rect, ui.scope_id().with((id, "clear")), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(t("chats.clear"));
-        ui.painter().text(
-            x_rect.center(),
-            Align2::CENTER_CENTER,
-            icons::X,
-            FontId::proportional(14.0),
-            if response.hovered() {
-                p.text
-            } else {
-                p.text_secondary
-            },
-        );
-        if response.clicked() {
-            search.clear();
-        }
-    }
-    field
+    TextField::search(id, search)
+        .hint(t("chats.search"))
+        .style(FieldStyle::Filled)
+        .show(ui)
 }
 
 /// One line of text cut with an ellipsis to `max_width`.
@@ -1233,15 +1147,6 @@ fn format(font: FontId, color: Color32) -> TextFormat {
         color,
         valign: egui::Align::Center,
         ..Default::default()
-    }
-}
-
-/// The unread badge text: the count, capped at "5+" like the official client's list.
-pub(crate) fn badge_label(unread: u32) -> String {
-    if unread > 5 {
-        "5+".to_owned()
-    } else {
-        unread.to_string()
     }
 }
 
@@ -1662,23 +1567,10 @@ pub(crate) fn paint_badge(
     right_center: Pos2,
     muted: bool,
 ) -> Rect {
-    let label = painter.layout_no_wrap(badge_label(unread), theme::semibold(11.0), Color32::WHITE);
-    let size = vec2((label.size().x + 10.0).max(16.0), 16.0);
-    let rect = Rect::from_min_size(
-        Pos2::new(right_center.x - size.x, right_center.y - size.y / 2.0),
-        size,
-    );
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(8),
-        if muted { p.badge_muted } else { p.badge },
-    );
-    painter.galley(
-        rect.center() - label.size() / 2.0,
-        label,
-        Color32::PLACEHOLDER,
-    );
-    rect
+    Badge::new(unread)
+        .cap(badge::CAP_CHAT_LIST)
+        .muted(muted)
+        .paint(painter, p, right_center)
 }
 
 #[cfg(test)]
@@ -1719,10 +1611,10 @@ mod tests {
 
     #[test]
     fn badge_labels_cap_at_five() {
-        assert_eq!(badge_label(1), "1");
-        assert_eq!(badge_label(5), "5");
-        assert_eq!(badge_label(6), "5+");
-        assert_eq!(badge_label(100), "5+");
+        assert_eq!(badge::label(1, badge::CAP_CHAT_LIST), "1");
+        assert_eq!(badge::label(5, badge::CAP_CHAT_LIST), "5");
+        assert_eq!(badge::label(6, badge::CAP_CHAT_LIST), "5+");
+        assert_eq!(badge::label(100, badge::CAP_CHAT_LIST), "5+");
     }
 
     #[test]

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use zalo_client::api::upload::md5_hex;
 
 /// `sticker_cate_cache_expired_time` (`864e5`).
 pub const DAY_MS: u64 = 86_400_000;
@@ -242,15 +243,6 @@ impl Checks {
 
 fn is_md5(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn md5_hex(body: &[u8]) -> String {
-    use md5::{Digest, Md5};
-    use std::fmt::Write as _;
-    Md5::digest(body).iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// The process-wide checks.

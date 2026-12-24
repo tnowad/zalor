@@ -7,6 +7,7 @@ use std::path::Path;
 use zalo_client::api::{GetFriends, GetGroupInfo, GetGroupList, GetGroupMembers, GetLastMsgs};
 
 use super::*;
+use crate::real::map::now_ms;
 
 pub(super) fn cache_file(dir: &Path) -> std::path::PathBuf {
     dir.join("list-cache").join(format!("{UID}.json"))
@@ -172,16 +173,6 @@ fn a_group_in_the_last_messages_that_the_cache_lacks_makes_the_list_be_read() {
 
 fn read_cache(dir: &Path) -> Value {
     serde_json::from_slice(&fs::read(cache_file(dir)).unwrap()).unwrap()
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_millis(),
-    )
-    .unwrap()
 }
 
 fn group_event(conn: &ServerConn, act: &str) {
