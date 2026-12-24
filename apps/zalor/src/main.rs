@@ -19,6 +19,7 @@
 mod autostart;
 mod backend;
 mod backup;
+mod backup_crypt;
 mod cache;
 mod call_media;
 mod dbus_extras;

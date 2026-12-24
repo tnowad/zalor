@@ -17,7 +17,7 @@ use zalor_model::{ConvId, PrivacyKey, State};
 use crate::app_prefs::{
     AppPrefs, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice, format_minute, parse_minute,
 };
-use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 use crate::dialogs::{DialogAction, card, zoom_row};
 use crate::i18n::{Lang, t, tf};
 use crate::screenshot_keys::{self, ShotKeys};
@@ -33,6 +33,11 @@ pub(crate) struct SettingsState {
     key: String,
     /// An archive the user picked to restore, until confirmed.
     restore_path: Option<PathBuf>,
+    /// The password for the next export, typed twice; empty for none.
+    export_password: String,
+    export_again: String,
+    /// The password typed for the archive being restored.
+    restore_password: String,
     /// A file dialog that is open.
     pending: Option<(Pick, Receiver<Option<PathBuf>>)>,
     /// The do-not-disturb fields as typed.
@@ -126,7 +131,13 @@ impl SettingsState {
                 self.restore_path = Some(path);
                 None
             }
-            Pick::ExportTo => Some(BackupRequest::Export { path }),
+            Pick::ExportTo => {
+                self.export_again.clear();
+                Some(BackupRequest::Export {
+                    path,
+                    password: Password(std::mem::take(&mut self.export_password)),
+                })
+            }
         }
     }
 }
@@ -844,9 +855,16 @@ pub(crate) fn backup(
 
     card(ui, t("backup.own_title"), |ui| {
         note(ui, t("backup.own_hint"));
+        password_field(ui, &mut page.export_password, t("backup.password"));
+        if !page.export_password.is_empty() {
+            password_field(ui, &mut page.export_again, t("backup.password_again"));
+            note(ui, t("backup.password_warning"));
+        }
+        let matching =
+            page.export_password.is_empty() || page.export_password == page.export_again;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(idle, egui::Button::new(t("backup.export")))
+                .add_enabled(idle && matching, egui::Button::new(t("backup.export")))
                 .clicked()
             {
                 page.pick(ui.ctx(), Pick::ExportTo);
@@ -872,22 +890,37 @@ pub(crate) fn backup(
                 ))
                 .color(p.warn),
             );
+            password_field(ui, &mut page.restore_password, t("backup.password_if_any"));
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(idle, egui::Button::new(t("backup.restore_now")))
                     .clicked()
                 {
                     page.restore_path = None;
-                    actions.push(DialogAction::Backup(BackupRequest::Restore { path }));
+                    let password = Password(std::mem::take(&mut page.restore_password));
+                    actions.push(DialogAction::Backup(BackupRequest::Restore {
+                        path,
+                        password,
+                    }));
                 }
                 if ui.button(t("common.cancel")).clicked() {
                     page.restore_path = None;
+                    page.restore_password.clear();
                 }
             });
         }
     });
 
     progress(ui, status);
+}
+
+fn password_field(ui: &mut Ui, value: &mut String, hint: &str) {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .password(true)
+            .hint_text(hint)
+            .desired_width(260.0),
+    );
 }
 
 /// The running job's progress, or how the last one ended.
@@ -927,6 +960,7 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
         BackupOutcome::Restored => (t("backup.done_restored").to_owned(), p.text),
+        BackupOutcome::WrongPassword => (t("backup.err_password").to_owned(), p.error),
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
         BackupOutcome::Failed(detail) => (tf("backup.err_failed", &[("detail", detail)]), p.error),
@@ -1405,7 +1439,8 @@ mod tests {
         assert_eq!(
             h.actions,
             [DialogAction::Backup(BackupRequest::Restore {
-                path: PathBuf::from("/tmp/mine.zalorbak")
+                path: PathBuf::from("/tmp/mine.zalorbak"),
+                password: Password::default(),
             })]
         );
         assert!(h.page.restore_path.is_none());
