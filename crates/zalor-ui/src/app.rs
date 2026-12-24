@@ -1054,6 +1054,8 @@ impl UiApp {
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
+            DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
+            DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)

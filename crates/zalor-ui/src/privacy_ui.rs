@@ -12,7 +12,7 @@
 //! refuses ([`zalor_model::Privacy`]). Until the settings load, the controls are disabled.
 
 use egui::{Align, Layout, RichText, Sense, Ui, vec2};
-use zalor_model::{PrivacyKey, State};
+use zalor_model::{ConversationKind, Lookup, PrivacyKey, SpecialChat, State, UserId};
 
 use crate::dialogs::{DialogAction, card};
 use crate::i18n::t;
@@ -24,6 +24,10 @@ use crate::{avatar, icons, theme};
 pub(crate) struct PrivacyView {
     /// The block list is open instead of the settings.
     pub(crate) blocked: bool,
+    /// The block list's "add" search box, `None` while it is closed.
+    adding: Option<String>,
+    /// The number last looked up, so an old answer is not offered for a new search.
+    searched: Option<String>,
 }
 
 /// One choice of a dropdown.
@@ -292,6 +296,7 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
         );
     });
     ui.add_space(6.0);
+    add_blocked(ui, state, view, actions);
     egui::Frame::new()
         .fill(p.surface)
         .corner_radius(egui::CornerRadius::same(6))
@@ -341,4 +346,100 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
                 }
             }
         });
+}
+
+/// The most friends the "add to block list" search shows.
+const ADD_MATCHES: usize = 6;
+
+/// "Add to block list" (Modal `ADD_BLOCK_LIST`): friends by name, or anyone by phone number.
+fn add_blocked(
+    ui: &mut Ui,
+    state: &State,
+    view: &mut PrivacyView,
+    actions: &mut Vec<DialogAction>,
+) {
+    let p = theme::palette(ui);
+    let Some(query) = view.adding.as_mut() else {
+        if ui.button(t("privacy.block_add")).clicked() {
+            view.adding = Some(String::new());
+            view.searched = None;
+        }
+        ui.add_space(6.0);
+        return;
+    };
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(query)
+                .hint_text(t("privacy.block_add_hint"))
+                .desired_width(ui.available_width() - 40.0),
+        );
+        close = ui.button(icons::X).clicked();
+    });
+    let typed = query.trim().to_owned();
+    let contacts = state.contacts();
+    let row = |ui: &mut Ui, actions: &mut Vec<DialogAction>, user: &UserId, name: &str| {
+        ui.horizontal(|ui| {
+            ui.label(name);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if contacts.is_blocked(user) {
+                    ui.label(RichText::new(t("privacy.block_already")).color(p.text_secondary));
+                } else if ui
+                    .add_enabled(
+                        !contacts.is_busy(user),
+                        egui::Button::new(t("privacy.block")),
+                    )
+                    .clicked()
+                {
+                    actions.push(DialogAction::PrivacyBlock(user.clone()));
+                }
+            });
+        });
+    };
+    if !typed.is_empty() {
+        let needle = typed.to_lowercase();
+        let friends = state.conversations().filter_map(|c| match &c.kind {
+            ConversationKind::Direct { peer }
+                if !c.stranger
+                    && c.special == SpecialChat::None
+                    && c.name.to_lowercase().contains(&needle) =>
+            {
+                Some((peer, c.name.as_str()))
+            }
+            _ => None,
+        });
+        for (user, name) in friends.take(ADD_MATCHES) {
+            row(ui, actions, user, name);
+        }
+    }
+    let digits = typed.chars().filter(char::is_ascii_digit).count();
+    let is_phone = digits >= 8
+        && typed
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +-.()".contains(c));
+    if is_phone {
+        if ui.button(t("privacy.block_find_phone")).clicked() {
+            view.searched = Some(typed.clone());
+            actions.push(DialogAction::PrivacyFind(typed.clone()));
+        }
+        if view.searched.as_deref() == Some(typed.as_str()) {
+            match contacts.lookup() {
+                Lookup::Found(card) => row(ui, actions, &card.user, &card.name),
+                Lookup::Searching { .. } => {
+                    ui.label(RichText::new(t("privacy.loading")).color(p.text_secondary));
+                }
+                Lookup::NotFound { .. } => {
+                    ui.label(RichText::new(t("privacy.block_none")).color(p.text_secondary));
+                }
+                Lookup::Failed { reason, .. } => {
+                    ui.colored_label(p.error, reason);
+                }
+                Lookup::Idle => {}
+            }
+        }
+    }
+    if close {
+        view.adding = None;
+    }
+    ui.add_space(6.0);
 }

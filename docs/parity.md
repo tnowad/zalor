@@ -358,7 +358,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Privacy: who can message me (everyone / friends and contacted strangers) and who can call me — ✅ — Settings > Privacy — — STR_PRIVACY_ALLOW_MESSAGE_FROM @8722126, STR_PRIVACY_ALLOW_CALL_FROM
 - [x] Privacy: how others find me (phone, QR, group, name card) and friend-request sources — ✅ — Settings > Privacy — — STR_PRIVACY_SEARCH_SOURCE_TITLE @8723611, STR_PRIVACY_ALLOW_FR_REQ_TITLE
 - [x] Privacy: "people you may know" suggestions on/off — ✅ — Settings > Privacy — — STR_PRIVACY_RECCOMEND
-- [ ] Privacy: blocked-messages list and add to block list — 🟡 — block list page exists; blocking by search and the block-messages-only list do not — S — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
+- [x] Privacy: blocked-messages list and add to block list — ✅ — Settings > Privacy > Block messages; add by a friend's name or by phone number — — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
 - [x] Typing indicator toggle, double-click reply, sticker suggestions — ✅ — Settings > General; mention suggestions and link previews have no switch in Zalo PC 26.12.10 either — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY
 - [x] "Separate Focused and Other tabs" setting — ✅ — Settings > General, stored on the account (`archived_chat_status`, unverified) — — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
 - [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*

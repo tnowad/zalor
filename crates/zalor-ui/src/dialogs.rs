@@ -57,6 +57,10 @@ pub enum DialogAction {
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
+    /// Put someone on the block list.
+    PrivacyBlock(zalor_model::UserId),
+    /// Look a phone number up, to block whoever has it.
+    PrivacyFind(String),
     /// Online or busy (the account dialog's status row).
     SetUserMode(zalor_model::UserMode),
     /// Closes the account dialog for the profile editor, which was asked for already.
