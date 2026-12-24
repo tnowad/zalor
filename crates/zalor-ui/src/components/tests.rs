@@ -5,9 +5,12 @@ use egui::{Context, Event, Id, Pos2, Rect, Ui, Vec2, pos2, vec2};
 
 use super::badge;
 use super::button::Button;
+use super::checkbox::Checkbox;
 use super::dialog::{Choice, ConfirmDialog};
+use super::dropdown::Dropdown;
 use super::icon_button::IconButton;
 use super::list_row::ListRow;
+use super::radio;
 use super::section;
 use super::switch::Switch;
 use super::tabs;
@@ -491,4 +494,124 @@ fn a_switch_row_wraps_and_toggles_from_its_text() {
     bench.click(text.center(), &mut body);
     assert_eq!(clicks, 1);
     assert!(height > 44.0, "{height}");
+}
+
+#[test]
+fn boxes_radios_and_dropdowns_are_finger_sized_and_named() {
+    let mut bench = Bench::new(320.0);
+    bench.ctx.enable_accesskit();
+    input_mode::set(&bench.ctx, InputMode::Touch);
+    let mut sizes = Vec::new();
+    let mut choice = 1;
+    let update = bench
+        .run(Vec::new(), |ui| {
+            let id = Id::NULL.with("c");
+            let boxed = Checkbox::new(id, true, "Box").hide_label().show(ui);
+            let row = Checkbox::new(id.with(1), false, "Row box").show_row(ui, Some("hint"));
+            let top = ui.cursor().min.y;
+            radio::show(ui, "r", &[(1, "First"), (2, "Second")], &mut choice);
+            let group = ui.cursor().min.y - top;
+            let top = ui.cursor().min.y;
+            Dropdown::new("d", "Theme").show(ui, &[(1, "Light")], &mut choice);
+            let drop = ui.cursor().min.y - top;
+            sizes = vec![
+                boxed.rect.width(),
+                boxed.rect.height(),
+                row.rect.height(),
+                group / 2.0,
+                drop,
+            ];
+        })
+        .platform_output
+        .accesskit_update;
+    assert!(sizes.iter().all(|s| *s >= 43.5), "{sizes:?}");
+    let names: Vec<String> = update
+        .unwrap()
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect();
+    for name in ["Box", "Row box", "First", "Second", "Theme"] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+}
+
+#[test]
+fn a_dropdown_picks_by_pointer_and_by_keyboard() {
+    let mut bench = Bench::new(320.0);
+    let mut current = 1;
+    let mut body = |ui: &mut Ui| {
+        let options = [(1, "Light"), (2, "Dark"), (3, "System")];
+        Dropdown::new("d", "Theme").show(ui, &options, &mut current);
+    };
+    let at = |output: &egui::FullOutput, want: &str| {
+        texts(output)
+            .into_iter()
+            .find(|(t, _)| t == want)
+            .map(|(_, r)| r.center())
+    };
+    let closed = at(&bench.run(Vec::new(), &mut body), "Light").unwrap();
+    bench.click(closed, &mut body);
+    bench.run(Vec::new(), &mut body);
+    let dark = at(&bench.run(Vec::new(), &mut body), "Dark").unwrap();
+    bench.click(dark, &mut body);
+    let output = bench.run(Vec::new(), &mut body);
+    assert!(at(&output, "System").is_none(), "closed again");
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Focus it, open it, step down and take it.
+    bench.run(vec![key(egui::Key::Tab)], &mut body);
+    bench.run(vec![key(egui::Key::Enter)], &mut body);
+    bench.run(Vec::new(), &mut body);
+    bench.run(Vec::new(), &mut body);
+    bench.run(vec![key(egui::Key::ArrowDown)], &mut body);
+    bench.run(Vec::new(), &mut body);
+    bench.run(vec![key(egui::Key::Enter)], &mut body);
+    bench.run(Vec::new(), &mut body);
+    let output = bench.run(Vec::new(), &mut body);
+    assert!(at(&output, "Light").is_none(), "closed by the key too");
+    // The keyboard is back on the button: Enter opens the list again.
+    bench.run(vec![key(egui::Key::Enter)], &mut body);
+    bench.run(Vec::new(), &mut body);
+    let output = bench.run(Vec::new(), &mut body);
+    assert!(at(&output, "Light").is_some(), "open again");
+    assert_eq!(current, 3);
+}
+
+#[test]
+fn a_radio_click_and_a_checkbox_click_are_reported() {
+    let mut bench = Bench::new(400.0);
+    let (mut current, mut ticks) = (1, 0);
+    let mut body = |ui: &mut Ui| {
+        radio::show(ui, "r", &[(1, "One"), (2, "Two")], &mut current);
+        let id = Id::NULL.with("c");
+        ticks += i32::from(Checkbox::new(id, false, "Tick").show(ui).clicked());
+    };
+    let output = bench.run(Vec::new(), &mut body);
+    let texts = texts(&output);
+    let find = |want: &str| texts.iter().find(|(t, _)| t == want).unwrap().1.center();
+    bench.click(find("Two"), &mut body);
+    bench.click(find("Tick"), &mut body);
+    assert_eq!((current, ticks), (2, 1));
+}
+
+#[test]
+fn what_follows_a_field_in_a_row_starts_after_its_box() {
+    let mut bench = Bench::new(320.0);
+    let mut value = String::new();
+    let mut next = Rect::NOTHING;
+    bench.run(Vec::new(), |ui| {
+        ui.horizontal(|ui| {
+            let left = ui.cursor().min.x;
+            TextField::new("a", &mut value).width(60.0).show(ui);
+            next = ui.button("b").rect;
+            assert!(next.min.x >= left + 60.0, "{next:?}");
+        });
+    });
+    assert!(next.is_positive());
 }
