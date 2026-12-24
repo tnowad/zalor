@@ -53,7 +53,6 @@ mod gif;
 mod group_admin;
 mod group_avatars;
 mod group_cache;
-mod group_cards;
 mod group_create;
 mod group_invite;
 mod group_tools;
@@ -82,6 +81,7 @@ mod translate;
 mod vanish;
 mod voice_text;
 
+use call::group_cards;
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};

@@ -12,14 +12,19 @@ use zalo_client::api::GroupMsg;
 use super::call::{CallInput, GroupInput};
 
 /// The call task, held weakly so that signing out still closes its channel.
-pub(super) type CallTask = OnceLock<WeakUnboundedSender<CallInput>>;
+pub(in crate::real) type CallTask = OnceLock<WeakUnboundedSender<CallInput>>;
 
 /// A call whose chat line is older than this is not offered.
 const MAX_AGE_MS: i64 = 2 * 60 * 60 * 1000;
 
 /// What the call lines among `msgs` of group `group_id` say now: the newest line of each call
 /// wins, and old lines say nothing.
-pub(super) fn inputs(me: &str, group_id: &str, msgs: &[GroupMsg], now_ms: i64) -> Vec<GroupInput> {
+pub(in crate::real) fn inputs(
+    me: &str,
+    group_id: &str,
+    msgs: &[GroupMsg],
+    now_ms: i64,
+) -> Vec<GroupInput> {
     let mut newest = HashMap::new();
     for g in msgs {
         if g.msg_type != "chat.recommended" {
