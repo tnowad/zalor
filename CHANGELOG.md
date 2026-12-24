@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Calls
+- Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
+  blocked, lost connection) on their tile, with "Ring again", and in the conversation when nobody
+  joined. The server codes are read from the Android app and are unverified.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

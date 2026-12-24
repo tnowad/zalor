@@ -880,6 +880,25 @@ Android transport, and nothing shows what the PC session sends or receives for t
   rtcpAddressIPv6, data:"{hostCall, maxUsers, groupName, groupAvatar, groupId}"}` (the shape
   zalor's 12435 already sends).
 
+### 10.12 Why a member did not join
+
+Read from Zalo Android 26.12.01 (`hat.t` / `hat.u`, `o9t`, `aat`, `wma`, `b630`), **[V-android]**,
+never seen on the PC session; that the PC `voip` controls carry the same `status` is **[I]**.
+
+- **`group_answer` `status`** (Android cmd 454): 0 joined, 1 busy, 3 declined (what 12436 sends to
+  decline), 5 their connection failed.
+- **`group_end_call` `status`** (cmd 455): 1 their connection failed, anything else: left.
+- **`failedId`** in the answers of 12433 / 12434 / 12435: an object `{zalo id: code}`: -1000
+  unreachable, -102 their app has no group calls, -101 blocked. Which of the three texts goes with
+  which code is read from decompiled branches whose order jadx can invert; -1000 also marks every
+  invitee of an add request that failed, so it is the generic one.
+- **Ring time out** (`aat`): a member never rung (`callState` 1) is unreachable, a rung one did
+  not answer.
+
+zalor (`MemberOutcome`): the tile says why, with "Ring again" (12435); when nobody at all joined,
+the reasons stay in the conversation until closed. zalor does not send `status` 1 itself while
+busy (what Android sends then was not read).
+
 ## 11. Parts not implemented
 
 - **Call history.** The bundle has no call history page. Calls are chat messages.

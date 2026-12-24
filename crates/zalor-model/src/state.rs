@@ -155,6 +155,8 @@ pub struct State {
     call: Option<Call>,
     /// The last call that did not get through ([`State::redial`]).
     pub(crate) redial: Option<crate::call::Redial>,
+    /// Why nobody joined the last group call we made ([`State::member_outcomes`]).
+    pub(crate) member_outcomes: Option<crate::call::MemberOutcomes>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).

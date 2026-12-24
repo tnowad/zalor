@@ -16,7 +16,33 @@ pub enum CallMemberState {
     Ringing,
     InCall,
     Left,
+    /// Asked to join and did not, or lost.
+    Failed(CallMemberOutcome),
 }
+
+/// Why a member of a group call did not join, or dropped out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallMemberOutcome {
+    Busy,
+    Declined,
+    NoAnswer,
+    Unreachable,
+    Unsupported,
+    Blocked,
+    LostConnection,
+}
+
+/// A group call we made that ended with nobody joining: why, per person.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MemberOutcomes {
+    pub conv: ConvId,
+    /// Name (may be empty) and why.
+    pub members: Vec<(String, CallMemberOutcome)>,
+}
+
+zalo_redact::redacted_debug!(
+    struct MemberOutcomes { conv }
+);
 
 /// One member of a group call (never us).
 #[derive(Clone, PartialEq, Eq)]
@@ -59,7 +85,13 @@ impl GroupCall {
             .filter(|m| m.state == CallMemberState::InCall)
     }
 
-    /// The members shown as tiles: everyone not gone.
+    /// The members who are in the call or being asked into it.
+    pub fn present(&self) -> impl Iterator<Item = &CallMember> {
+        self.tiles()
+            .filter(|m| !matches!(m.state, CallMemberState::Failed(_)))
+    }
+
+    /// The members shown as tiles: everyone not gone, and those who did not make it.
     pub fn tiles(&self) -> impl Iterator<Item = &CallMember> {
         self.members
             .iter()

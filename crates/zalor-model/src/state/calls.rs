@@ -267,6 +267,7 @@ impl State {
             None => c.call_id.is_none(),
         });
         if ours {
+            self.member_outcomes = self.call.as_ref().and_then(nobody_joined);
             self.call = None;
             // Not for group calls (no single peer).
             self.redial = (record.outgoing
@@ -327,4 +328,22 @@ impl State {
             .insert(message);
         self.prune_window(conv);
     }
+}
+
+/// The outcomes of a group call we made that nobody joined.
+fn nobody_joined(call: &Call) -> Option<crate::call::MemberOutcomes> {
+    use crate::call::CallMemberState as S;
+    let group = call.group.as_ref().filter(|_| call.outgoing)?;
+    let mut members = Vec::new();
+    for m in &group.members {
+        match m.state {
+            S::InCall | S::Left => return None,
+            S::Failed(why) => members.push((m.name.clone(), why)),
+            S::Calling | S::Ringing => {}
+        }
+    }
+    (!members.is_empty()).then(|| crate::call::MemberOutcomes {
+        conv: call.conv.clone(),
+        members,
+    })
 }

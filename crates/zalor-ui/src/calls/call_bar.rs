@@ -11,8 +11,8 @@ use crate::tokens::{overlay, status};
 use crate::tokens::{pad, radius, size, space, text};
 use egui::{Button, Color32, Context, RichText, TextureHandle, Ui, vec2};
 use zalor_model::{
-    Call, CallLink, CallPhase, CallProblem, ConvId, ScreenSource, State, Timestamp, UserId,
-    format_duration,
+    Call, CallLink, CallMemberOutcome, CallPhase, CallProblem, ConvId, ScreenSource, State,
+    Timestamp, UserId, format_duration,
 };
 
 use crate::{avatar, icons, input_mode, modal, theme};
@@ -44,6 +44,9 @@ pub enum CallAction {
     /// Close the "call again" bar and record a voice message instead.
     LeaveVoiceMessage,
     DismissCallAgain,
+    /// Ring a member of the group call who did not join once more.
+    RingAgain(UserId),
+    DismissOutcomes,
     /// Mute a group member here, or stop.
     Silence {
         uid: u32,
@@ -700,6 +703,59 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
                 });
             });
         }
+    });
+    action
+}
+
+/// "An is busy": why `name` did not join.
+pub(crate) fn outcome_text(name: &str, why: CallMemberOutcome) -> String {
+    let key = match why {
+        CallMemberOutcome::Busy => "group_call.outcome_busy",
+        CallMemberOutcome::Declined => "group_call.outcome_declined",
+        CallMemberOutcome::NoAnswer => "group_call.outcome_no_answer",
+        CallMemberOutcome::Unreachable => "group_call.outcome_unreachable",
+        CallMemberOutcome::Unsupported => "group_call.outcome_unsupported",
+        CallMemberOutcome::Blocked => "group_call.outcome_blocked",
+        CallMemberOutcome::LostConnection => "group_call.outcome_lost",
+    };
+    let name = if name.is_empty() {
+        t("group_call.member")
+    } else {
+        name
+    };
+    tf(key, &[("name", name)])
+}
+
+/// Why nobody joined the group call we made, in its conversation.
+pub fn outcomes(ui: &mut Ui, state: &State) -> Option<CallAction> {
+    let o = state
+        .member_outcomes()
+        .filter(|o| state.active() == Some(&o.conv))?;
+    let lines: Vec<String> = o
+        .members
+        .iter()
+        .map(|(name, why)| outcome_text(name, *why))
+        .collect();
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-group-call-outcomes", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(lines.join(" · ")).color(p.on_primary)).wrap(),
+                );
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("common.close"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::DismissOutcomes);
+                }
+            },
+        );
     });
     action
 }

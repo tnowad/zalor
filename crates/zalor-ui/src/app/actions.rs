@@ -261,9 +261,9 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => {
-                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
-            }
+            None => call_bar::ongoing(ui, core.state())
+                .or_else(|| call_bar::redial(ui, core.state()))
+                .or_else(|| call_bar::outcomes(ui, core.state())),
         };
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
@@ -302,6 +302,11 @@ impl UiApp {
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers | CallAction::Snapshot => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
+            CallAction::DismissOutcomes => {
+                state.dismiss_member_outcomes();
+                None
+            }
             CallAction::CallAgain => state.call_again(),
             CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
                 state.dismiss_redial();

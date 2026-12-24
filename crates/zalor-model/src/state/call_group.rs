@@ -3,7 +3,7 @@
 use super::State;
 use crate::call::{
     CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
+    MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
@@ -133,7 +133,7 @@ impl State {
         self.composer.members(&c.conv).map_or_else(Vec::new, |m| {
             m.members
                 .iter()
-                .filter(|u| Some(*u) != me && !g.tiles().any(|t| t.user.as_ref() == Some(*u)))
+                .filter(|u| Some(*u) != me && !g.present().any(|t| t.user.as_ref() == Some(*u)))
                 .cloned()
                 .collect()
         })
@@ -150,7 +150,7 @@ impl State {
             .cloned()
             .collect();
         let call = self.call.as_ref()?;
-        let tiles = call.group.as_ref()?.tiles().count();
+        let tiles = call.group.as_ref()?.present().count();
         if call.phase != CallPhase::Connected
             || invitees.is_empty()
             || tiles + 1 + invitees.len() > MAX_GROUP_CALL_USERS
@@ -179,6 +179,17 @@ impl State {
             .retain(|m| m.user.as_ref().is_none_or(|u| !invitees.contains(u)));
         group.members.extend(new);
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
+    }
+
+    /// Why nobody joined the group call we just made, while no other call runs.
+    pub fn member_outcomes(&self) -> Option<&MemberOutcomes> {
+        self.member_outcomes
+            .as_ref()
+            .filter(|_| self.call.is_none())
+    }
+
+    pub fn dismiss_member_outcomes(&mut self) {
+        self.member_outcomes = None;
     }
 
     /// The call to offer again in its conversation, while no other call runs.

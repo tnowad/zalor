@@ -350,7 +350,7 @@ impl VideoView {
                 });
             });
         }
-        let painter = ui.painter();
+        let painter = ui.painter().clone();
         let me = model.account();
         for (i, rect) in rects.iter().enumerate() {
             painter.rect_filled(*rect, radius::CARD, overlay::TILE);
@@ -417,6 +417,7 @@ impl VideoView {
                 CallMemberState::Ringing => {
                     label = tf("group_call.member_ringing", &[("name", &label)]);
                 }
+                CallMemberState::Failed(why) => label = call_bar::outcome_text(&label, why),
                 _ => {}
             }
             painter.text(
@@ -433,6 +434,21 @@ impl VideoView {
                     egui::Stroke::new(3.0, status::ACCEPT),
                     egui::StrokeKind::Inside,
                 );
+            }
+        }
+        // Someone who did not make it can be rung again.
+        for (m, rect) in members.iter().zip(rects.iter().skip(1)) {
+            let (CallMemberState::Failed(_), Some(user)) = (m.state, &m.user) else {
+                continue;
+            };
+            let height = input_mode::target(ui.ctx(), 28.0);
+            let at = Rect::from_center_size(
+                rect.center_top() + vec2(0.0, height / 2.0 + 8.0),
+                vec2((rect.width() - 16.0).min(140.0), height),
+            );
+            let button = call_bar::filled(t("group_call.ring_again"), overlay::FILL);
+            if ui.put(at, button).clicked() {
+                action = Some(CallAction::RingAgain(user.clone()));
             }
         }
         // The state line on top: the group and how long, in the room beside the buttons.

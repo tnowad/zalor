@@ -15,7 +15,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use zalo_call::group::{GroupCommand, GroupControl, GroupInfo, GroupSignal};
 use zalo_call::group_call::{
     GroupCard, GroupEndReason, GroupEvent, GroupMediaCommand, GroupMediaParams, GroupOutput,
-    GroupPhase, Invitee, Member, MemberState,
+    GroupPhase, Invitee, Member, MemberOutcome, MemberState,
 };
 use zalo_call::group_media::{GroupMediaConfig, GroupMediaEvent, GroupSession, pcm_level};
 use zalo_call::group_share::{ShareEvent, ShareSession};
@@ -25,8 +25,8 @@ use zalo_call_media::video::EncodedFrame;
 use zalo_call_media::video::pipeline::SenderConfig;
 use zalo_call_media::{AudioReceiver, FRAME_SAMPLES, Frame};
 use zalor_model::{
-    CallMember, CallMemberState, CallOutcome, CallPhase, CallUpdate, ClientEvent, ConvId,
-    OngoingGroupCall, ScreenSource, UserId, VideoSource,
+    CallMember, CallMemberOutcome, CallMemberState, CallOutcome, CallPhase, CallUpdate,
+    ClientEvent, ConvId, OngoingGroupCall, ScreenSource, UserId, VideoSource,
 };
 
 use super::{AudioIo, CallDriver, bind_udp, random_u32, start_audio, wall_ms};
@@ -215,6 +215,7 @@ fn to_model(m: &Member, users: &HashMap<u32, UserId>) -> CallMember {
             MemberState::Ringing => CallMemberState::Ringing,
             MemberState::InCall => CallMemberState::InCall,
             MemberState::Left => CallMemberState::Left,
+            MemberState::Failed(why) => CallMemberState::Failed(member_outcome(why)),
         },
         muted: m.muted,
         camera_on: m.camera_on,
@@ -285,7 +286,7 @@ impl<A: AudioIo> CallDriver<A> {
                     avatar: String::new(),
                 })
                 .collect();
-            if let Err(e) = self.group.invite(invitees) {
+            if let Err(e) = self.group.invite(invitees, Instant::now()) {
                 log::info!("call: cannot add members: {e}");
             }
             return;
@@ -757,4 +758,16 @@ pub async fn prepare_group_dial<T: zalo_client::Transport + 'static>(
         video,
     };
     let _ = calls.send(super::CallInput::Group(input));
+}
+
+fn member_outcome(why: MemberOutcome) -> CallMemberOutcome {
+    match why {
+        MemberOutcome::Busy => CallMemberOutcome::Busy,
+        MemberOutcome::Declined => CallMemberOutcome::Declined,
+        MemberOutcome::NoAnswer => CallMemberOutcome::NoAnswer,
+        MemberOutcome::Unreachable => CallMemberOutcome::Unreachable,
+        MemberOutcome::Unsupported => CallMemberOutcome::Unsupported,
+        MemberOutcome::Blocked => CallMemberOutcome::Blocked,
+        MemberOutcome::LostConnection => CallMemberOutcome::LostConnection,
+    }
 }

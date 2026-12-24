@@ -87,6 +87,54 @@ pub enum MemberState {
     Ringing,
     InCall,
     Left,
+    /// Asked to join and did not, or lost.
+    Failed(MemberOutcome),
+}
+
+impl MemberState {
+    /// Not in the call and no longer being rung.
+    pub fn is_gone(self) -> bool {
+        matches!(self, Self::Left | Self::Failed(_))
+    }
+}
+
+/// Why a member did not join, or dropped out. The server's codes are Android's
+/// (`docs/re/calls.md` §10.12), unverified on the PC session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberOutcome {
+    Busy,
+    Declined,
+    /// Rung, did not answer.
+    NoAnswer,
+    /// Never rung.
+    Unreachable,
+    /// Their app has no group calls.
+    Unsupported,
+    /// They blocked us.
+    Blocked,
+    /// Their connection failed.
+    LostConnection,
+}
+
+impl MemberOutcome {
+    /// A `failedId` value of 12433 / 12434 / 12435.
+    pub fn from_failed_code(code: i64) -> Self {
+        match code {
+            -101 => Self::Blocked,
+            -102 => Self::Unsupported,
+            _ => Self::Unreachable,
+        }
+    }
+
+    /// The `status` of a `group_answer` that is not 0; `None` for codes that are not known.
+    pub fn from_answer_status(status: i64) -> Option<Self> {
+        match status {
+            1 => Some(Self::Busy),
+            3 => Some(Self::Declined),
+            5 => Some(Self::LostConnection),
+            _ => None,
+        }
+    }
 }
 
 /// One member of the call (never ourselves).
@@ -101,6 +149,8 @@ pub struct Member {
     pub state: MemberState,
     pub muted: bool,
     pub camera_on: bool,
+    /// Since when we are waiting for them to answer (only people we invited).
+    pub(crate) rung_at: Option<Instant>,
 }
 
 zalo_redact::redacted_debug!(struct Member { uid, muted, camera_on });
@@ -426,6 +476,13 @@ impl GroupCallEngine {
         if let Some(c) = &self.current {
             take(c.next_ping);
             take(c.ring_deadline);
+            take(
+                c.members
+                    .iter()
+                    .filter_map(|m| m.rung_at)
+                    .min()
+                    .map(|t| t + self.config.ring_timeout),
+            );
             take(c.greet.iter().map(|g| g.1).min());
         }
         take(

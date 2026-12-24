@@ -104,8 +104,8 @@ pub use auto_reply::{
     AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
 };
 pub use call::{
-    CallCommand, CallLink, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
+    CallCommand, CallLink, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
+    GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
