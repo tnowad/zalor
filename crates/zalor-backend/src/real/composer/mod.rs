@@ -185,6 +185,7 @@ pub(super) async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
 }
 
 /// Runs a composer command (the composer arm of `Runner::command`).
+#[expect(clippy::too_many_lines, reason = "one arm per command")]
 pub fn command<T: Transport + 'static>(
     live: Option<Arc<Live<T>>>,
     emit: impl Fn(ClientEvent),

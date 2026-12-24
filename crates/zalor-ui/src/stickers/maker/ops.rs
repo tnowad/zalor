@@ -46,9 +46,9 @@ pub fn remove_colour(image: &mut RgbaImage, at: (u32, u32), tolerance: u8) -> bo
     if seed[3] == 0 {
         return false;
     }
-    let mut seen = vec![false; (w * h) as usize];
+    let mut visited = vec![false; (w * h) as usize];
     let mut stack = vec![at];
-    seen[(at.1 * w + at.0) as usize] = true;
+    visited[(at.1 * w + at.0) as usize] = true;
     while let Some((x, y)) = stack.pop() {
         image.get_pixel_mut(x, y)[3] = 0;
         let next = [
@@ -58,7 +58,7 @@ pub fn remove_colour(image: &mut RgbaImage, at: (u32, u32), tolerance: u8) -> bo
             (x, y + 1),
         ];
         for (nx, ny) in next {
-            if nx >= w || ny >= h || std::mem::replace(&mut seen[(ny * w + nx) as usize], true) {
+            if nx >= w || ny >= h || std::mem::replace(&mut visited[(ny * w + nx) as usize], true) {
                 continue;
             }
             let p = *image.get_pixel(nx, ny);

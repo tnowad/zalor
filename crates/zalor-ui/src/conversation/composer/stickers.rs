@@ -195,7 +195,7 @@ impl StickerPanel {
         let results = self.search_row(ui, state, &mut requests);
         crate::e2ee::search_line(ui);
         let picked = match results {
-            Some(results) => self.results(ui, state, results, &mut requests),
+            Some(results) => self.results(ui, state, &results, &mut requests),
             None => self.list(ui, state, &mut requests),
         };
         if self.search.trim().is_empty() {
@@ -314,7 +314,7 @@ impl StickerPanel {
         &mut self,
         ui: &mut Ui,
         state: &State,
-        results: Results,
+        results: &Results,
         requests: &mut Vec<Request>,
     ) -> Option<StickerInfo> {
         let mut picked = None;
@@ -500,46 +500,8 @@ impl StickerPanel {
                     crate::theme::semibold(text::SMALL),
                     p.text_secondary,
                 );
-                match &section.stickers {
-                    Items::Server(list) => {
-                        let salt = format!("{:?}", section.tab);
-                        for (i, s) in list.iter().enumerate() {
-                            let cell = cell_rect(origin, width, i, top + LABEL);
-                            if !ui.is_rect_visible(cell) {
-                                continue;
-                            }
-                            let r = draw_cell(ui, state, cell, s, false, &salt);
-                            if r.clicked() {
-                                picked = Some(((*s).clone(), section.tab == Tab::Recent));
-                            }
-                            favorite_on_right_click(&r, state, s, requests);
-                        }
-                    }
-                    Items::Own(list) => {
-                        for (i, s) in list.iter().enumerate() {
-                            let cell = cell_rect(origin, width, i, top + LABEL);
-                            if ui.is_rect_visible(cell)
-                                && crate::own_stickers::cell(ui, cell, PANEL_SIDE, s, "panel")
-                                    .clicked()
-                            {
-                                requests.push(Request::SendOwn(Box::new(s.clone())));
-                                ui.close();
-                            }
-                        }
-                    }
-                    Items::Loading => {
-                        for i in 0..section.count {
-                            let cell = cell_rect(origin, width, i, top + LABEL);
-                            if ui.is_rect_visible(cell) {
-                                let inner = Rect::from_center_size(
-                                    cell.center(),
-                                    vec2(PANEL_SIDE, PANEL_SIDE) * 0.8,
-                                );
-                                ui.painter().rect_filled(inner, radius::CARD, p.page_bg);
-                            }
-                        }
-                    }
-                }
+                let origin = origin + vec2(0.0, top + LABEL);
+                section_body(ui, state, section, origin, width, &mut picked, requests);
             }
         });
         crate::components::scroll::finger_scroll(ui, &out);
@@ -705,6 +667,57 @@ impl StickerPanel {
             if r.clicked() {
                 self.tab = section.tab;
                 self.jump = Some(tops[i]);
+            }
+        }
+    }
+}
+
+/// The rows of one section, their top at `origin`.
+fn section_body(
+    ui: &mut Ui,
+    state: &State,
+    section: &Section<'_>,
+    origin: egui::Pos2,
+    width: f32,
+    picked: &mut Option<(StickerInfo, bool)>,
+    requests: &mut Vec<Request>,
+) {
+    let cells = |i| cell_rect(origin, width, i, 0.0);
+    match &section.stickers {
+        Items::Server(list) => {
+            let salt = format!("{:?}", section.tab);
+            for (i, s) in list.iter().enumerate() {
+                let cell = cells(i);
+                if !ui.is_rect_visible(cell) {
+                    continue;
+                }
+                let r = draw_cell(ui, state, cell, s, false, &salt);
+                if r.clicked() {
+                    *picked = Some(((*s).clone(), section.tab == Tab::Recent));
+                }
+                favorite_on_right_click(&r, state, s, requests);
+            }
+        }
+        Items::Own(list) => {
+            for (i, s) in list.iter().enumerate() {
+                let cell = cells(i);
+                if ui.is_rect_visible(cell)
+                    && crate::own_stickers::cell(ui, cell, PANEL_SIDE, s, "panel").clicked()
+                {
+                    requests.push(Request::SendOwn(Box::new(s.clone())));
+                    ui.close();
+                }
+            }
+        }
+        Items::Loading => {
+            let page = crate::theme::palette(ui).page_bg;
+            for i in 0..section.count {
+                let cell = cells(i);
+                if ui.is_rect_visible(cell) {
+                    let inner =
+                        Rect::from_center_size(cell.center(), vec2(PANEL_SIDE, PANEL_SIDE) * 0.8);
+                    ui.painter().rect_filled(inner, radius::CARD, page);
+                }
             }
         }
     }

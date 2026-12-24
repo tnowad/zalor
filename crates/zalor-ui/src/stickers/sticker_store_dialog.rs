@@ -197,7 +197,6 @@ impl StickerStoreDialog {
         ui.add_space(space::M);
     }
 
-    #[allow(clippy::too_many_arguments, reason = "one row of the list")]
     /// The stickers the person made: make another, or remove one.
     fn made(&mut self, ui: &mut Ui, kept: Option<&MyStickers>, out: &mut Output) {
         let p = theme::palette(ui);
@@ -292,6 +291,7 @@ impl StickerStoreDialog {
         }
     }
 
+    #[allow(clippy::too_many_arguments, reason = "one row of the list")]
     fn row(
         &self,
         ui: &mut Ui,

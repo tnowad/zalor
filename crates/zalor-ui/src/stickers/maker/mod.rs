@@ -2,6 +2,8 @@
 //! hand, with a white edge or without. What is made stays on this device ([`ops`] does the
 //! pixel work). Zalo documents no form for one's own stickers, so it is sent as a picture.
 
+#![allow(clippy::cast_precision_loss, reason = "sides of a small picture")]
+
 mod ops;
 
 use std::path::PathBuf;
@@ -51,6 +53,10 @@ enum Tool {
     Erase,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent states of one picture"
+)]
 struct Editing {
     original: RgbaImage,
     image: RgbaImage,
@@ -509,15 +515,12 @@ fn preview(ui: &mut Ui, e: &mut Editing) {
     // Worked out when the pointer lets go: it looks at every pixel.
     if e.preview_stale && e.drag.is_none() {
         e.preview_stale = false;
-        match ops::render(&e.image, e.crop, e.outline, ops::OUT_SIDE) {
-            Some(picture) => {
-                e.empty = false;
-                upload(ui.ctx(), &mut e.preview, "sticker-maker-preview", &picture);
-            }
-            None => {
-                e.empty = true;
-                e.preview = None;
-            }
+        let picture = ops::render(&e.image, e.crop, e.outline, ops::OUT_SIDE);
+        e.empty = picture.is_none();
+        if let Some(picture) = picture {
+            upload(ui.ctx(), &mut e.preview, "sticker-maker-preview", &picture);
+        } else {
+            e.preview = None;
         }
     }
     let p = theme::palette(ui);
