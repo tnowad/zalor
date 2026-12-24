@@ -104,7 +104,7 @@ pub const GLYPHS: &[(&str, char, &str)] = &[
     ("CALENDAR_BLANK", '\u{E10A}', "outline-calendar"),
     ("QUESTION", '\u{E3E8}', "icon-outline-ask"),
     ("CLOCK", '\u{E19A}', "Clock_24_Line"),
-    ("STOPWATCH", '\u{E46E}', "Stopwatch_24_Line"),
+    ("STOPWATCH", '\u{E492}', "Stopwatch_24_Line"),
     ("CLOUD_CHECK", '\u{E1B0}', "CloudSuccess_24_Line"),
     ("VIDEO", '\u{E740}', "Video_24_Line"),
     ("WAVEFORM", '\u{E802}', "Wavesound"),
