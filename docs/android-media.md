@@ -72,5 +72,5 @@ None of the Java has run on a device or emulator. To check: both permission ques
 refusals; playback and recording; echo on a loudspeaker call; each route and plugging a headset
 in mid-call (Android 12 and older versions differ); the screen at the ear; music resuming after
 a call; camera orientation for front and back in each rotation; pausing and resuming with the
-camera on. Also: a headset unplugged during voice message playback probably stalls it (AAudio
-disconnects the stream and `zalor-audio` does not reopen it).
+camera on; a headset plugged or unplugged during voice or video message playback (it should pause,
+and resume on the next tap).
