@@ -1,0 +1,237 @@
+//! Reading QR codes from a chat picture or from the screen (`rqrr`, pure Rust). Nothing is
+//! opened by itself: the dialog shows what each code says, and the user chooses. A `zalo.me`
+//! link opened from it is handled like one clicked in a chat.
+
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+use egui::{Context, Id, ViewportCommand};
+use image::GrayImage;
+
+use crate::contacts::button;
+use crate::i18n::t;
+use crate::modal;
+
+const BUS: &str = "zalor-qr-scan";
+/// Longer pictures are scaled down first: enough for a code on a 4K screen, and quick.
+const MAX_SIDE: u32 = 2400;
+/// How long the window stays out of the way before the screen is captured.
+const HIDE_DELAY: Duration = Duration::from_millis(600);
+
+/// Every code `rqrr` can read in `img`.
+pub(crate) fn decode(img: &image::DynamicImage) -> Vec<String> {
+    let img = if img.width().max(img.height()) > MAX_SIDE {
+        img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
+    } else {
+        img.clone()
+    };
+    let gray: GrayImage = img.to_luma8();
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    if w == 0 || h == 0 {
+        return Vec::new();
+    }
+    let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| {
+        // Both are below the dimensions, which are `u32`.
+        #[allow(clippy::cast_possible_truncation)]
+        let p = gray.get_pixel(x as u32, y as u32);
+        p.0[0]
+    });
+    let mut found: Vec<String> = Vec::new();
+    for grid in prepared.detect_grids() {
+        if let Ok((_, content)) = grid.decode()
+            && !content.is_empty()
+            && !found.contains(&content)
+        {
+            found.push(content);
+        }
+    }
+    found
+}
+
+/// What the dialog shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScanResult {
+    Codes(Vec<String>),
+    Failed(String),
+}
+
+impl ScanResult {
+    /// The codes of a decoded picture file.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn of_file(path: &std::path::Path) -> Self {
+        match image::ImageReader::open(path)
+            .and_then(image::ImageReader::with_guessed_format)
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.decode().map_err(|e| e.to_string()))
+        {
+            Ok(img) => Self::Codes(decode(&img)),
+            Err(e) => Self::Failed(e),
+        }
+    }
+}
+
+/// Shows `result` in the dialog.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn report(ctx: &Context, result: ScanResult) {
+    ctx.data_mut(|d| d.insert_temp(Id::NULL.with(BUS), Some(result)));
+    ctx.request_repaint();
+}
+
+/// Asks for the screen to be captured and searched.
+pub(crate) fn request_screen(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::NULL.with(BUS).with("screen"), true));
+    ctx.request_repaint();
+}
+
+/// Whether this build can capture the screen.
+pub(crate) const SCREEN: bool = cfg!(all(feature = "screenshot", not(target_arch = "wasm32")));
+
+fn openable(code: &str) -> bool {
+    code.starts_with("https://") || code.starts_with("http://")
+}
+
+#[derive(Default)]
+pub(crate) struct QrScan {
+    capturing: Option<Receiver<ScanResult>>,
+    result: Option<ScanResult>,
+}
+
+impl QrScan {
+    /// Call every frame.
+    pub(crate) fn show(&mut self, ctx: &Context) {
+        let asked = ctx
+            .data_mut(|d| d.remove_temp::<bool>(Id::NULL.with(BUS).with("screen")))
+            .is_some();
+        if asked && self.capturing.is_none() {
+            self.capture(ctx);
+        }
+        if let Some(rx) = &self.capturing {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.result = Some(result);
+                    self.capturing = None;
+                }
+                Err(TryRecvError::Disconnected) => self.capturing = None,
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        if let Some(result) = ctx
+            .data_mut(|d| d.remove_temp::<Option<ScanResult>>(Id::NULL.with(BUS)))
+            .flatten()
+        {
+            self.result = Some(result);
+        }
+        self.dialog(ctx);
+    }
+
+    /// Minimises the window, captures every monitor on a thread and searches the picture.
+    fn capture(&mut self, ctx: &Context) {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-qr-scan".into())
+            .spawn(move || {
+                let capture = crate::attach::capture::default_capture();
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                ctx.request_repaint();
+                std::thread::sleep(HIDE_DELAY);
+                let shot = capture.capture();
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+                let result = match shot {
+                    Ok(img) => ScanResult::Codes(decode(&img.into())),
+                    Err(e) => ScanResult::Failed(e),
+                };
+                let _ = tx.send(result);
+                ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => self.capturing = Some(rx),
+            Err(e) => self.result = Some(ScanResult::Failed(e.to_string())),
+        }
+    }
+
+    fn dialog(&mut self, ctx: &Context) {
+        let Some(result) = &self.result else {
+            return;
+        };
+        let mut done = false;
+        let ((), closed) = modal::show(ctx, "qr-scan", t("qr.title"), 420.0, true, |ui| {
+            egui::Frame::new()
+                .inner_margin(16)
+                .show(ui, |ui| match result {
+                    ScanResult::Failed(e) => {
+                        ui.label(e);
+                    }
+                    ScanResult::Codes(codes) if codes.is_empty() => {
+                        ui.label(t("qr.none"));
+                    }
+                    ScanResult::Codes(codes) => {
+                        for (i, code) in codes.iter().enumerate() {
+                            if i > 0 {
+                                ui.separator();
+                            }
+                            ui.add(egui::Label::new(code).wrap().selectable(true));
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if openable(code)
+                                    && button(ui, t("card.open"), true, true).clicked()
+                                {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(code));
+                                    done = true;
+                                }
+                                if button(ui, t("qr.copy"), false, true).clicked() {
+                                    ui.ctx().copy_text(code.clone());
+                                }
+                            });
+                        }
+                    }
+                });
+        });
+        if done || closed {
+            self.result = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A code drawn by `qrcode`, as a picture.
+    fn picture(text: &str) -> image::DynamicImage {
+        let code = qrcode::QrCode::new(text).unwrap();
+        let width = code.width();
+        let colors = code.to_colors();
+        let (scale, quiet) = (6, 4);
+        let side = u32::try_from((width + 2 * quiet) * scale).unwrap();
+        image::GrayImage::from_fn(side, side, |x, y| {
+            let cell = |v: u32| {
+                (v as usize / scale)
+                    .checked_sub(quiet)
+                    .filter(|c| *c < width)
+            };
+            let dark = cell(x)
+                .zip(cell(y))
+                .is_some_and(|(x, y)| colors[y * width + x] == qrcode::Color::Dark);
+            image::Luma([if dark { 0 } else { 255 }])
+        })
+        .into()
+    }
+
+    #[test]
+    fn reads_a_code_and_finds_none_in_a_blank_picture() {
+        assert_eq!(
+            decode(&picture("https://zalo.me/tiki.vn")),
+            ["https://zalo.me/tiki.vn"]
+        );
+        assert!(decode(&image::GrayImage::new(64, 64).into()).is_empty());
+    }
+
+    #[test]
+    fn only_web_links_can_be_opened() {
+        assert!(openable("https://a.vn"));
+        assert!(!openable("file:///etc/passwd"));
+        assert!(!openable("WIFI:S:x;;"));
+    }
+}

@@ -129,6 +129,11 @@ pub use state::{
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
+pub mod card_action;
+pub mod catalog;
+pub mod links;
+pub use card_action::{CardAction, QuickReply};
+pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
 pub use todo::{
     Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
     TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,

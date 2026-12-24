@@ -30,6 +30,8 @@ pub enum FileAction {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    /// Read the QR codes in the picture.
+    ScanQr,
 }
 
 /// What to do with the file once it is on disk.
@@ -40,6 +42,7 @@ enum Job {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    ScanQr,
 }
 
 struct Pending {
@@ -79,6 +82,7 @@ impl FileJobs {
             FileAction::OpenWith => Job::OpenWith,
             FileAction::ShowInFolder => Job::ShowInFolder,
             FileAction::CopyImage => Job::CopyImage,
+            FileAction::ScanQr => Job::ScanQr,
         };
         self.begin(state, url, name, job)
     }
@@ -164,6 +168,10 @@ fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))
+        }
+        Job::ScanQr => {
+            crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::of_file(path));
+            Ok(None)
         }
     }
 }

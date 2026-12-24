@@ -201,13 +201,26 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         thumb_url: opt(q.thumb),
     });
     let urgency = urgency_of(m);
+    let quick_replies: Vec<zalor_model::QuickReply> = parsed
+        .quick_replies
+        .into_iter()
+        .map(|r| zalor_model::QuickReply {
+            title: r.title,
+            action: card_action(r.action),
+        })
+        .collect();
     let mut body = match parsed.content {
         // Styles and mentions come from the composer's parser (it keeps list and indent lines
         // and UTF-16 offsets, as message_job draws them); the quote from content::parse.
         Content::Text { text, .. } => {
             let mut rich = super::composer::rich_text(m).unwrap_or_else(|| RichText::plain(text));
             rich.quote = quote;
-            if rich.is_plain() && rich.quote.is_none() && urgency.is_none() {
+            rich.quick_replies.clone_from(&quick_replies);
+            if rich.is_plain()
+                && rich.quote.is_none()
+                && urgency.is_none()
+                && quick_replies.is_empty()
+            {
                 MessageBody::Text(rich.text)
             } else {
                 MessageBody::RichText(rich)
@@ -296,6 +309,9 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
     };
     mark(&mut body, urgency);
+    if let MessageBody::Template(t) = &mut body {
+        t.quick_replies = quick_replies;
+    }
     body
 }
 
@@ -323,6 +339,7 @@ fn birthday(
     t.buttons = vec![zalo_client::content::TemplateButton {
         label: translate("birthday.send").to_owned(),
         url: zalor_ui::GREET_URL.to_owned(),
+        action: None,
     }];
     t
 }
@@ -336,6 +353,7 @@ fn template(t: zalo_client::content::Template) -> zalor_model::Template {
         description: i.description,
         thumb_url: opt(i.thumb),
         url: opt(i.url),
+        action: i.action.map(card_action),
     };
     zalor_model::Template {
         kind: match t.kind {
@@ -352,11 +370,27 @@ fn template(t: zalo_client::content::Template) -> zalor_model::Template {
             .map(|b| TemplateButton {
                 label: b.label,
                 url: opt(b.url),
+                action: b.action.map(card_action),
             })
             .collect(),
         avatar_url: opt(t.avatar),
         preview: t.preview,
         data_url: opt(t.data_url),
+        quick_replies: Vec::new(),
+    }
+}
+
+fn card_action(a: zalo_client::content::CardAction) -> zalor_model::CardAction {
+    use zalo_client::content::CardAction as C;
+    use zalor_model::CardAction as M;
+    match a {
+        C::Open(url) => M::Open(url),
+        C::Send(texts) => M::Send(texts),
+        C::Copy(text) => M::Copy(text),
+        C::Profile(id) => M::Profile(UserId::new(id)),
+        C::Chat(id) => M::Chat(UserId::new(id)),
+        C::Call(number) => M::Call(number),
+        C::Sms { number, body } => M::Sms { number, body },
     }
 }
 
@@ -920,5 +954,55 @@ mod birthday_tests {
         };
         assert!(t.header.is_some_and(|h| h.title.contains("Lan")));
         assert_eq!(t.buttons[0].url.as_deref(), Some(zalor_ui::GREET_URL));
+    }
+}
+
+#[cfg(test)]
+mod card_action_tests {
+    use super::*;
+
+    #[test]
+    fn a_text_with_quick_replies_keeps_its_chips() {
+        let m: GroupMsg = from_value_lenient(serde_json::json!({
+            "msgType": "webchat",
+            "content": "Chào bạn",
+            "quickReply": [
+                {"title": "Giá", "actionType": "action.query.show", "actionData": "#gia"}
+            ],
+        }))
+        .unwrap();
+        let body = body(&m, false);
+        assert_eq!(
+            body.quick_replies(),
+            [zalor_model::QuickReply {
+                title: "Giá".into(),
+                action: zalor_model::CardAction::Send(vec!["#gia".into()]),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_oa_row_and_button_carry_their_actions() {
+        let m: GroupMsg = from_value_lenient(serde_json::json!({
+            "msgType": "chat.list.action",
+            "content": [
+                {"type": "l.a.header.only", "title": "T", "action": "action.query.show",
+                 "params": "{\"data\":\"#a\"}"},
+                {"type": "l.a.child.full", "title": "C", "action": "action.open.phone",
+                 "params": "{\"data\":{\"phoneNumber\":\"19001000\"}}"},
+            ],
+        }))
+        .unwrap();
+        let MessageBody::Template(t) = body(&m, false) else {
+            panic!("a card");
+        };
+        assert_eq!(
+            t.header.unwrap().action,
+            Some(zalor_model::CardAction::Send(vec!["#a".into()]))
+        );
+        assert_eq!(
+            t.rows[0].action,
+            Some(zalor_model::CardAction::Call("19001000".into()))
+        );
     }
 }

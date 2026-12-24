@@ -72,6 +72,8 @@ impl State {
     pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {
         self.account()?;
         let phone = phone.trim();
+        // Usernames are often written with a leading `@`.
+        let phone = phone.strip_prefix('@').unwrap_or(phone);
         let username =
             phone.chars().any(char::is_alphabetic) && !phone.contains(char::is_whitespace);
         self.contacts.set_lookup_by_username(username);

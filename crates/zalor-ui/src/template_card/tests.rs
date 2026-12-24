@@ -5,6 +5,7 @@ use zalor_model::{TemplateButton, TemplateItem};
 
 fn item(title: &str, thumb: Option<&str>, url: Option<&str>) -> TemplateItem {
     TemplateItem {
+        action: None,
         title: title.into(),
         description: String::new(),
         thumb_url: thumb.map(Into::into),
@@ -14,6 +15,7 @@ fn item(title: &str, thumb: Option<&str>, url: Option<&str>) -> TemplateItem {
 
 fn oa() -> Template {
     Template {
+        quick_replies: Vec::new(),
         kind: TemplateKind::OaList,
         header: Some(TemplateItem {
             description: "Có thiết bị mới đăng nhập 😀".into(),
@@ -73,7 +75,7 @@ fn oa_list_has_banner_text_rows_and_row_links() {
     assert!((rect.height() - (300.0 * BANNER_MAX / MAX_WIDTH).round()).abs() < 0.5);
     // Only the row with a web link is clickable.
     assert_eq!(l.links.len(), 1);
-    assert_eq!(l.links[0].1, "https://zalo.test/r");
+    assert_eq!(l.links[0].1, Target::Url("https://zalo.test/r".into()));
     assert!(l.links[0].0.min.y > rect.max.y);
     assert!(l.size.y > rect.height() + ROW_THUMB);
 }
@@ -86,10 +88,12 @@ fn ecard_widget_and_generic_layouts() {
         avatar_url: Some("https://p.test/a.jpg".into()),
         buttons: vec![
             TemplateButton {
+                action: None,
                 label: "Gửi lời chúc".into(),
                 url: Some("https://zalo.test/w".into()),
             },
             TemplateButton {
+                action: None,
                 label: "Phone only".into(),
                 url: None,
             },
@@ -103,6 +107,7 @@ fn ecard_widget_and_generic_layouts() {
             ..TemplateItem::default()
         }),
         buttons: vec![TemplateButton {
+            action: None,
             label: "View".into(),
             url: Some("https://zalo.test/g".into()),
         }],
@@ -132,7 +137,7 @@ fn ecard_widget_and_generic_layouts() {
     assert_eq!(e.links.len(), 1, "phone-only buttons do not open anything");
     assert_eq!(
         w.links,
-        vec![(w.links[0].0, "https://zalo.test/g".to_owned())]
+        vec![(w.links[0].0, Target::Url("https://zalo.test/g".into()))]
     );
     // The generic card shows the link's host and opens the link.
     assert_eq!(g.links.len(), 1);

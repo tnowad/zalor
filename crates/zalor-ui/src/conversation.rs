@@ -440,6 +440,7 @@ impl ConversationView {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 crate::presence::typing_bar(ui, state, conv);
+                crate::card_actions::quick_reply_bar(ui, state, conv);
                 if crate::presence::composing(ui) {
                     actions.push(ConversationAction::Typing);
                 }

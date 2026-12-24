@@ -4,6 +4,7 @@ mod attach;
 #[cfg(test)]
 mod busy_tests;
 mod call_group;
+mod catalog;
 pub(crate) mod contacts;
 mod expired;
 mod gif;
@@ -189,6 +190,7 @@ pub struct State {
     link_previews: crate::link_preview::LinkPreviews,
     /// The GIF tab's lists and what a retry of a GIF message needs.
     gifs: crate::gif::Gifs,
+    catalogs: crate::catalog::Catalogs,
     next_uid: u64,
     last_local_id: u64,
     /// Photo and file uploads in flight (`crate::attach`).
@@ -1455,6 +1457,7 @@ impl State {
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
             ClientEvent::Gif(event) => self.gifs.apply(event),
+            ClientEvent::Catalog(event) => self.catalogs.apply(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
@@ -1892,6 +1895,7 @@ impl State {
         self.pending_stickers.clear();
         self.link_previews.clear();
         self.gifs.clear();
+        self.catalogs.clear();
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();

@@ -9,7 +9,9 @@ use serde_json::{Map, Value};
 
 use crate::api::GroupMsg;
 
+pub mod action;
 mod template;
+pub use action::{CardAction, QuickReply};
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 
 /// What a message shows.
@@ -60,6 +62,8 @@ pub enum Content {
 pub struct Parsed {
     pub content: Content,
     pub quote: Option<Quote>,
+    /// Chips an Official Account offers with the message.
+    pub quick_replies: Vec<QuickReply>,
 }
 
 /// A styled or mentioned range of a text, in `char`s (converted from Zalo's UTF-16 units).
@@ -937,7 +941,15 @@ fn known_name(names: Names<'_>, uid: &str) -> String {
 pub fn parse_named(m: &GroupMsg, names: Names<'_>) -> Parsed {
     let quote = quote(m);
     let content = parse_content(m, names);
-    Parsed { content, quote }
+    let quick_replies = action::quick_replies(m.extra.get("quickReply").or_else(|| {
+        // Some shapes keep it with the content's params.
+        m.content.get("quickReply")
+    }));
+    Parsed {
+        content,
+        quote,
+        quick_replies,
+    }
 }
 
 /// The uids a system line of `m` mentions without a name in the message itself

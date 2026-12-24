@@ -367,6 +367,8 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The account's own product catalogs ([`crate::catalog`]).
+    Catalog(crate::catalog::CatalogEvent),
     /// The server's settings for important and urgent messages.
     UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
@@ -655,6 +657,8 @@ pub enum Command {
     Link(crate::link_preview::LinkCommand),
     /// Load a page of GIFs or send one ([`crate::gif`]).
     Gif(crate::gif::GifCommand),
+    /// Read the account's own product catalogs ([`crate::catalog`]).
+    Catalog(crate::catalog::CatalogCommand),
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),

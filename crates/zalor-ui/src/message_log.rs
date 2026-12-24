@@ -3806,6 +3806,7 @@ fn file_items(
     let mut items = vec![(FileAction::SaveAs, "files.save_as")];
     if copyable {
         items.push((FileAction::CopyImage, "files.copy_image"));
+        items.push((FileAction::ScanQr, "qr.scan"));
     }
     items.push((FileAction::ShowInFolder, "files.show_in_folder"));
     items.push((FileAction::OpenWith, "files.open_with"));
@@ -4179,6 +4180,7 @@ mod tests {
                 ..Attachment::default()
             }),
             MessageBody::RichText(RichText {
+                quick_replies: Vec::new(),
                 text: "Chào @Lan, xem https://ví.dụ".into(),
                 styles: vec![TextStyle {
                     start: 0,

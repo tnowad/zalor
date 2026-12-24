@@ -584,6 +584,9 @@ pub(super) fn find(
             if *show_qr {
                 my_qr(ui, state);
             }
+            if crate::qr_scan::SCREEN && button(ui, t("qr.scan_screen"), false, true).clicked() {
+                crate::qr_scan::request_screen(ui.ctx());
+            }
             ui.add_space(12.0);
             match state.contacts().lookup() {
                 Lookup::Idle => {
