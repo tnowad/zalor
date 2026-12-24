@@ -1,0 +1,25 @@
+//! Call controls only some platforms have (Android's loudspeaker and camera switches). The app
+//! installs them; a call view shows a control only when they are there.
+
+use std::sync::OnceLock;
+
+/// What the platform can do during a call.
+#[derive(Clone, Copy, Debug)]
+pub struct CallControls {
+    /// Whether the call plays through the loudspeaker.
+    pub speaker_on: fn() -> bool,
+    /// Loudspeaker, or the headset or earpiece.
+    pub set_speaker: fn(bool),
+}
+
+static CONTROLS: OnceLock<CallControls> = OnceLock::new();
+
+/// Installs the controls; later calls are ignored.
+pub fn set_call_controls(controls: CallControls) {
+    let _ = CONTROLS.set(controls);
+}
+
+/// The installed controls, `None` on the desktop and the web.
+pub fn call_controls() -> Option<&'static CallControls> {
+    CONTROLS.get()
+}

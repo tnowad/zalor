@@ -17,6 +17,7 @@ demo = []
 # This crate is Android-only. Its dependencies and code are gated on the target so a desktop
 # `cargo check --workspace` still compiles an empty crate here.
 [target.'cfg(target_os = "android")'.dependencies]
+zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalo-client.workspace = true
 zalo-redact.workspace = true
 # Voice message playback and recording (cpal, AAudio). Calls and the camera do not use the

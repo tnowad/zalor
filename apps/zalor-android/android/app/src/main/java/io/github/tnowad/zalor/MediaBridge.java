@@ -15,6 +15,9 @@ public final class MediaBridge {
 
     private final Activity activity;
 
+    /** The running call's audio; guarded by {@code this}. */
+    private CallAudio call;
+
     public MediaBridge(Activity activity) {
         this.activity = activity;
     }
@@ -29,5 +32,32 @@ public final class MediaBridge {
         }
         Permissions.request(activity, Manifest.permission.RECORD_AUDIO, granted -> {});
         return ASKING;
+    }
+
+    /** Opens the call's audio. {@code session} names it in what comes back to Rust. */
+    public synchronized void startCall(long session) {
+        if (call != null) {
+            call.stop();
+        }
+        call = new CallAudio(activity, session);
+        call.start();
+    }
+
+    /** Closes the audio of {@code session} and puts the phone's audio back as it was. */
+    public synchronized void stopCall(long session) {
+        if (call != null && call.session == session) {
+            call.stop();
+            call = null;
+        }
+    }
+
+    public synchronized boolean speakerOn() {
+        return call != null && call.speakerOn();
+    }
+
+    public synchronized void setSpeaker(boolean on) {
+        if (call != null) {
+            call.setSpeaker(on);
+        }
     }
 }
