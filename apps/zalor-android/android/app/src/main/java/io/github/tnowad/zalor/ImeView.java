@@ -220,7 +220,15 @@ final class ImeView extends View {
 
         @Override
         public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-            return !stale() && changed(super.deleteSurroundingTextInCodePoints(before, after));
+            if (stale()) {
+                return false;
+            }
+            if (before > 0 && Selection.getSelectionStart(editable) == 0
+                    && Selection.getSelectionEnd(editable) == 0) {
+                key(KEY_BACKSPACE);
+                return true;
+            }
+            return changed(super.deleteSurroundingTextInCodePoints(before, after));
         }
 
         @Override
@@ -235,6 +243,9 @@ final class ImeView extends View {
 
         @Override
         public boolean performEditorAction(int action) {
+            if (stale()) {
+                return false;
+            }
             finishComposingText();
             key(KEY_ENTER);
             return true;

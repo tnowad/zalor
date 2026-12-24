@@ -336,7 +336,11 @@ impl Bridge {
         let Some(egui) = egui else {
             // Nor does the `Editable` learn of a selection made in it, and it would delete next
             // to one. Start it over empty: backspace then arrives as a key.
-            if !session.java.text.is_empty() && has_selection(ctx, session.owner) {
+            // A selection the keyboard made itself is as long in the `Editable`: leave it.
+            let java = &session.java;
+            let known = java.text[java.start..java.end].chars().count();
+            let selected = selected_chars(ctx, session.owner);
+            if !java.text.is_empty() && selected > 0 && selected != known {
                 session.java = Snapshot::default();
                 return Some(self.start(Snapshot::default(), password));
             }
@@ -367,10 +371,12 @@ impl Bridge {
     }
 }
 
-fn has_selection(ctx: &egui::Context, id: Id) -> bool {
+fn selected_chars(ctx: &egui::Context, id: Id) -> usize {
     TextEditState::load(ctx, id)
         .and_then(|state| state.cursor.char_range())
-        .is_some_and(|range| range.primary.index != range.secondary.index)
+        .map_or(0, |range| {
+            range.primary.index.0.abs_diff(range.secondary.index.0)
+        })
 }
 
 /// Moves the selection of the `TextEdit` `id`, in characters from its cursor.

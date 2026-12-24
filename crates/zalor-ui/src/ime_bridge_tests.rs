@@ -367,3 +367,17 @@ fn a_selection_in_a_password_is_what_the_keyboard_deletes() {
     field.frame();
     assert_eq!(field.text, "ad");
 }
+
+#[test]
+fn a_selection_the_keyboard_made_in_a_password_does_not_restart_it() {
+    let mut field = Field::new("", false, true);
+    field.keyboard.replace(0, "abcd");
+    field.settle();
+    // Swiping on backspace: select, then delete the selection.
+    field.keyboard.selection = (2, 4);
+    field.settle();
+    assert_eq!(field.keyboard.restarts, 1);
+    field.keyboard.replace(0, "");
+    field.settle();
+    assert_eq!(field.text, "ab");
+}
