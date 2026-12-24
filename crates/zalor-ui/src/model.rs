@@ -66,6 +66,10 @@ pub trait NoticeSink: Send {
 
     /// The call's tone changed (`None`: silence).
     fn call_tone(&mut self, _tone: Option<CallTone>) {}
+
+    /// A batch of events has been applied: `status` is the state after it. Runs whether or not
+    /// a window draws.
+    fn batch_applied(&mut self, _status: &ShellStatus) {}
 }
 
 /// What should be heard about the call: a ringtone while one rings us, a ringback tone while
@@ -95,6 +99,7 @@ impl CallTone {
 }
 
 /// The model plus what the model and UI threads share around it.
+#[expect(clippy::struct_excessive_bools, reason = "independent window flags")]
 pub struct ModelCore {
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
@@ -106,6 +111,8 @@ pub struct ModelCore {
     visible: bool,
     /// The window has keyboard focus. Set by the UI.
     focused: bool,
+    /// The platform said the app is in the background ([`Self::set_background`]).
+    background: bool,
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
@@ -162,12 +169,23 @@ impl ModelCore {
     /// The UI reports the window: whether it is shown and whether it has focus. Only while both
     /// hold does the open conversation count as read ([`State::set_attended`]).
     pub fn set_presence(&mut self, visible: bool, focused: bool) {
+        let visible = visible && !self.background;
         self.visible = visible;
         self.focused = visible && focused;
         let attended = self.visible && self.focused;
         if attended != self.state.is_attended() {
             let commands = self.state.set_attended(attended);
             self.dispatch_all(commands);
+        }
+    }
+
+    /// For a platform whose window cannot be trusted to report that it left the screen
+    /// (Android stops drawing instead): while set, nobody is reading, whatever the last frame
+    /// said, so no read receipt goes out and messages in the open chat notify.
+    pub fn set_background(&mut self, background: bool) {
+        self.background = background;
+        if background {
+            self.set_presence(false, false);
         }
     }
 
@@ -476,6 +494,7 @@ impl SharedModel {
             client_gone: false,
             visible: false,
             focused: false,
+            background: false,
             call_notices: Vec::new(),
             video: options.video.clone(),
         };
@@ -542,6 +561,7 @@ impl ModelThread {
                         for notice in calls {
                             sink.call(notice, &status);
                         }
+                        sink.batch_applied(&status);
                         // A call placed or answered in the window changes the state before
                         // the client says anything; its next event brings us here.
                         if now_tone != tone {
