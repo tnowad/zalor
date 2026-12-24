@@ -9,6 +9,12 @@
   can still be saved.
 - Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
   closing zalor, hanging it or using up memory.
+- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
+  download from Zalo that fails says so and can be tried again. A web card shows at most 16
+  different pictures.
+- Direction characters are removed from window titles and notifications, so a name cannot
+  reorder the words around it, and a very long joined emoji no longer slows the chat down.
+- Damaged history files and ids at the edge of their range are read without crashing.
 - On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
 ### Fixed
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right

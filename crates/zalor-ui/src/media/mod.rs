@@ -280,25 +280,54 @@ pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
     if !held(ui.ctx(), url) {
         return false;
     }
-    crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, radius);
     let id = ui
         .scope_id()
         .with(("held-picture", url, rect.min.y.to_bits()));
-    let response = ui.interact(rect, id, egui::Sense::click());
+    let response = ui
+        .interact(rect, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let host = zalor_model::links::plain_host(url)
         .map_or_else(|| "?".to_owned(), |h| h.chars().take(60).collect());
     let text = crate::i18n::tf("widget.picture_from", &[("host", &host)]);
-    let color = ui.visuals().text_color();
-    let galley = ui.painter().layout(
-        text,
-        crate::theme::regular(crate::tokens::text::CAPTION),
-        color,
-        (rect.width() - 8.0).max(20.0),
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &text));
+    let p = crate::theme::palette(ui);
+    // Outlined: its fill is that of the chat behind it in the light theme.
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(radius),
+        p.input_bg,
+        egui::Stroke::new(1.0, p.divider),
+        egui::StrokeKind::Inside,
     );
-    let at = rect.center() - galley.size() / 2.0;
-    ui.painter()
-        .with_clip_rect(rect.intersect(ui.clip_rect()))
-        .galley(at, galley, color);
+    let galley = ui.painter().layout(
+        text.clone(),
+        crate::theme::regular(crate::tokens::text::CAPTION),
+        p.text,
+        (rect.width() - 2.0 * crate::tokens::space::S).max(20.0),
+    );
+    let icon = ui.painter().layout_no_wrap(
+        crate::icons::IMAGE.to_owned(),
+        egui::FontId::proportional(crate::tokens::text::HERO),
+        p.text_secondary,
+    );
+    // The words under the icon; where they do not fit (a small thumbnail), the icon alone,
+    // with the words on hover.
+    let block = icon.size().y + crate::tokens::space::XS + galley.size().y;
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    // (A very narrow picture would break them a few letters to a line.)
+    if block <= rect.height() && rect.width() >= 96.0 && galley.size().x <= rect.width() {
+        let top = rect.center().y - block / 2.0;
+        let icon_at = egui::pos2(rect.center().x - icon.size().x / 2.0, top);
+        let text_at = egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            top + icon.size().y + crate::tokens::space::XS,
+        );
+        painter.galley(icon_at, icon, p.text_secondary);
+        painter.galley(text_at, galley, p.text);
+    } else {
+        painter.galley(rect.center() - icon.size() / 2.0, icon, p.text_secondary);
+    }
+    let response = response.on_hover_text(text);
     if response.clicked() {
         allow(ui.ctx(), url);
     }
