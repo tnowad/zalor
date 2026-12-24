@@ -487,21 +487,12 @@ impl State {
         }
     }
 
-    pub(super) fn caption_failed(
-        &mut self,
-        conv: &ConvId,
-        text: String,
-        reason: String,
-        at: Timestamp,
-    ) {
+    pub(super) fn caption_failed(&mut self, reason: &str) {
         self.set_error(encode(
             &format!("The caption was not sent: {reason}"),
             "err.forward_caption",
-            &[("e", &reason)],
+            &[("e", reason)],
         ));
-        if let Some(local_id) = self.insert_pending(conv, MessageBody::Text(text), at) {
-            self.send_failed(conv, local_id, reason);
-        }
     }
 
     // ---- internals ---------------------------------------------------------------------------

@@ -33,7 +33,7 @@ use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId, MsgId};
 use zalor_ui::EventSink;
 
 use classify::{Kind, Noted, Outcome};
-pub(super) use pump::{intercept, start};
+pub(super) use pump::{intercept, send_caption, start};
 
 use super::files::Fence;
 use super::stores::list_store::Writer;

@@ -516,13 +516,10 @@ pub enum ClientEvent {
         sent: Vec<ConvId>,
         failed: Vec<(ConvId, String)>,
     },
-    /// A forwarded photo or video arrived in `conv` but its caption `text` did not: the chat
-    /// shows it as a failed message of its own, so that a retry sends the caption alone.
+    /// A forwarded photo or video arrived but its caption did not and will not go by itself:
+    /// it is in the queue, so that a retry, also after a restart, sends the caption alone.
     CaptionFailed {
-        conv: ConvId,
-        text: String,
         reason: String,
-        at: Timestamp,
     },
     /// A [`Command::Recall`] failed; `code` is Zalo's `error_code` when it sent one (211: the
     /// recipient's Zalo cannot recall).

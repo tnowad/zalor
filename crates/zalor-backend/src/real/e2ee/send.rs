@@ -252,7 +252,7 @@ pub(super) fn text_entry(
     Ok(e)
 }
 
-pub(super) async fn send_encrypted<T: Transport + 'static>(
+pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     live: &Live<T>,
     peer: &str,
     local_id: LocalId,

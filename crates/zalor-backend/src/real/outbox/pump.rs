@@ -531,6 +531,91 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     }
 }
 
+/// Sends the caption of a forward into an encrypted chat whose media has arrived, at once, so that it follows it. It
+/// is in the queue before it leaves: what does not arrive stays, and goes alone when sent again.
+pub(in crate::real) async fn send_caption<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    text: &str,
+) {
+    let outbox = live.outbox.clone();
+    let now = map::now().millis();
+    let mut id = u64::try_from(now).unwrap_or_default();
+    let written = {
+        let mut inner = outbox.lock();
+        while inner.find(id).is_some() {
+            id += 1;
+        }
+        inner.items.push(Item {
+            conv: conv.as_str().to_owned(),
+            ids: vec![id],
+            queued_at: now,
+            waiting_since: now,
+            encrypted: true,
+            backlog: false,
+            state: Saved::Sending,
+            payload: Payload::Text(text.to_owned()),
+        });
+        let written = outbox.save(&inner);
+        announce(&inner, &live.events, &live.fence);
+        written
+    };
+    if let Some(written) = written {
+        let _ = written.await;
+    }
+    if !outbox.is_written() {
+        // As in [`deliver`]: nothing leaves that the disk does not know of.
+        outbox.put_off(id, &live.events, &live.fence);
+        return;
+    }
+    let local_id = LocalId(id);
+    let sent = send_caption_text(live, conv, local_id, text).await;
+    match sent {
+        Ok(server_id) => live.emit(ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id,
+            server_id,
+            ts: map::now(),
+        }),
+        Err(reason) => {
+            live.emit(ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id,
+                reason: reason.clone(),
+            });
+            // Said aloud only when it needs the user: otherwise it goes by itself.
+            let inner = outbox.lock();
+            let stuck = inner
+                .find(id)
+                .is_some_and(|at| inner.items[at].state != Saved::Waiting);
+            drop(inner);
+            if stuck {
+                live.emit(ClientEvent::CaptionFailed { reason });
+            }
+        }
+    }
+}
+
+async fn send_caption_text<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    local_id: LocalId,
+    text: &str,
+) -> Result<MsgId, String> {
+    if let Some(why) = e2ee::trust::held(live, conv) {
+        live.outbox.note_unsent(local_id.0);
+        return Err(why.to_owned());
+    }
+    match map::parse_conv(conv) {
+        Some((ThreadKind::User, peer)) => e2ee::send_encrypted(live, peer, local_id, text).await,
+        Some((ThreadKind::Group, group)) => {
+            let client_id = i64::try_from(local_id.0).unwrap_or(i64::MAX);
+            e2ee::group::send_encrypted(live, group, client_id, text).await
+        }
+        None => Err(zalor_ui::i18n::t("err.no_such_conv").to_owned()),
+    }
+}
+
 fn own((kind, id): (ThreadKind, &str)) -> (ThreadKind, String) {
     (kind, id.to_owned())
 }

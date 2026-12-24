@@ -90,7 +90,8 @@
 - Forwarding text or a card out of an encrypted chat, saving it to My Documents and pinning a
   message now ask first: the copy won't be encrypted.
 - Encrypted messages carry the chat's disappearing time (not checked against Zalo).
-- A forwarded caption that fails is retried on its own, without sending the photo or video again.
+- A forwarded caption that fails is retried on its own, without sending the photo or video again, also
+  after a restart.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
 ### Export

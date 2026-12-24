@@ -89,10 +89,11 @@ What goes through the queue, and what does not:
 | Send | Queue |
 |---|---|
 | Text, styled text, reply, mention, urgent; quick messages and invite links sent as text | yes |
-| A link card, and the styled text that follows it; the retry of a failed forward caption | yes |
+| A link card, and the styled text that follows it | yes |
+| The caption of a forwarded photo or video into an encrypted chat, sent after the media arrived | yes, as an entry of its own: written before it leaves, encrypted when sent, and sent again alone, also after a restart |
 | Sticker, GIF | yes |
 | Photos, files, videos, voice, contact card, bank card; pasted and dropped files | yes |
-| Forwards (one or many, plain or encrypted), their note and caption | **no**: not repeated by itself; what fails is told |
+| Forwards (one or many, plain or encrypted), their note, and the caption inside them | **no**: not repeated by itself; what fails is told |
 | Tasks, reminders, polls, notes, call invitations | **no**: not messages written in the composer |
 
 In an encrypted chat the queue keeps what was written, unencrypted on disk (see below), and it
