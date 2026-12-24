@@ -38,7 +38,7 @@ fn group_conv(group: &str) -> ConvId {
 }
 
 /// Marks `group` as E2EE (and tells the model) when it was not.
-fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
+pub(super) fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
     let new = {
         let mut store = live.e2ee.store();
         let new = store.learn_group(group);
