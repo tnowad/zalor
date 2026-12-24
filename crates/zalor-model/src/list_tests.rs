@@ -664,3 +664,21 @@ fn stored_hits_join_the_results_without_duplicates() {
         Some(Command::List(ListCommand::SearchStored { .. }))
     ));
 }
+
+#[test]
+fn mentioned_since_looks_back_over_loaded_messages() {
+    let mut s = state();
+    // A message of the history, not live: no row marker, but the filter finds it.
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("g"),
+        messages: vec![mention_message(
+            "m1",
+            vec![mention("me", MentionKind::User)],
+        )],
+        has_older: false,
+    });
+    assert!(!s.has_mention(&conv("g")));
+    let ts = s.messages(&conv("g")).unwrap().last().unwrap().ts;
+    assert!(s.mentioned_since(&conv("g"), ts));
+    assert!(!s.mentioned_since(&conv("g"), Timestamp(ts.millis() + 1)));
+}

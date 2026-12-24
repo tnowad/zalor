@@ -89,6 +89,8 @@ pub struct ChatList {
     filter: Option<i64>,
     /// Only the unread conversations (the dropdown's "Unread"), on top of the label.
     unread_only: bool,
+    /// Only the groups that mentioned the account in the last so many days ("Mentions me").
+    mention_days: Option<i64>,
     /// The delete confirmation, while open.
     delete: Option<ConvId>,
     /// The "you can pin at most N" dialog.
@@ -252,8 +254,18 @@ impl ChatList {
             self.tab = tab;
             self.strangers = false;
         }
-        match label_filter(ui, state, self.filter, self.unread_only, tab_rect) {
-            Some(FilterPick::All) => (self.filter, self.unread_only) = (None, false),
+        match label_filter(
+            ui,
+            state,
+            self.filter,
+            self.unread_only,
+            self.mention_days,
+            tab_rect,
+        ) {
+            Some(FilterPick::All) => {
+                (self.filter, self.unread_only, self.mention_days) = (None, false, None);
+            }
+            Some(FilterPick::Mentions(days)) => self.mention_days = days,
             Some(FilterPick::Unread) => self.unread_only = !self.unread_only,
             Some(FilterPick::Label(id)) => self.filter = Some(id),
             Some(FilterPick::Manage) => self.labels.open(),
@@ -273,7 +285,10 @@ impl ChatList {
         self.select.bar(ui, state, self.tab, &mut self.out.intents);
 
         let (filter, unread_only) = (self.filter, self.unread_only);
-        let wanted = |c: &Conversation| passes(state, filter, unread_only, c);
+        let mentions = self.mention_days;
+        let wanted = |c: &Conversation| {
+            passes(state, filter, unread_only, c) && mentioned_in(state, mentions, c)
+        };
         let rows: Vec<Line<'_>> = if self.strangers {
             state
                 .strangers(self.tab)
@@ -286,7 +301,7 @@ impl ChatList {
                 .into_iter()
                 .filter_map(|e| match e {
                     ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
-                    ListEntry::Strangers { .. } if filter.is_some() => None,
+                    ListEntry::Strangers { .. } if filter.is_some() || mentions.is_some() => None,
                     ListEntry::Strangers { unread: 0, .. } if unread_only => None,
                     ListEntry::Strangers {
                         count,
@@ -303,7 +318,9 @@ impl ChatList {
         if rows.is_empty() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if unread_only {
+                ui.weak(if mentions.is_some() {
+                    t("list.no_mention_conversations")
+                } else if unread_only {
                     t("list.no_unread_conversations")
                 } else if filter.is_some() {
                     t("list.no_label_conversations")
@@ -464,6 +481,7 @@ impl ChatList {
             return state
                 .strangers(self.tab)
                 .filter(|c| passes(state, self.filter, self.unread_only, c))
+                .filter(|c| mentioned_in(state, self.mention_days, c))
                 .map(|c| c.id.clone())
                 .collect();
         }
@@ -471,9 +489,9 @@ impl ChatList {
             .chat_list(self.tab)
             .into_iter()
             .filter_map(|e| match e {
-                ListEntry::Conversation(c) => {
-                    passes(state, self.filter, self.unread_only, c).then(|| c.id.clone())
-                }
+                ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)
+                    && mentioned_in(state, self.mention_days, c))
+                .then(|| c.id.clone()),
                 ListEntry::Strangers { .. } => None,
             })
             .collect()
@@ -685,10 +703,23 @@ fn passes(state: &State, label: Option<i64>, unread_only: bool, conv: &Conversat
         && (!unread_only || conv.has_unread() || state.active() == Some(&conv.id))
 }
 
+/// Whether the "Mentions me" filter lets `conv` through; the open conversation stays.
+fn mentioned_in(state: &State, days: Option<i64>, conv: &Conversation) -> bool {
+    days.is_none_or(|days| {
+        let since = Timestamp(time_fmt::now().millis() - days * 86_400_000);
+        state.active() == Some(&conv.id) || state.mentioned_since(&conv.id, since)
+    })
+}
+
+/// The look-back choices of "Mentions me", in days; the first one is the default.
+const MENTION_DAYS: [i64; 3] = [7, 1, 30];
+
 /// What the label filter dropdown or the "…" menu picked.
 enum FilterPick {
     All,
     Unread,
+    /// "Mentions me" over this many days, or off.
+    Mentions(Option<i64>),
     Label(i64),
     Manage,
     MarkAllRead,
@@ -701,6 +732,7 @@ fn label_filter(
     state: &State,
     current: Option<i64>,
     unread_only: bool,
+    mention_days: Option<i64>,
     tab_row: Rect,
 ) -> Option<FilterPick> {
     let p = theme::palette(ui);
@@ -709,6 +741,7 @@ fn label_filter(
     let title = match selected {
         Some(l) => l.display_name(),
         None if unread_only => t("list.filter_unread").to_owned(),
+        None if mention_days.is_some() => t("list.filter_mentions").to_owned(),
         None => t("list.filter_title").to_owned(),
     };
     let centre_y = tab_row.center().y - 1.0;
@@ -767,7 +800,7 @@ fn label_filter(
         Color32::PLACEHOLDER,
     );
     egui::Popup::menu(&response)
-        .show(|ui| filter_menu(ui, state, current, unread_only, &mut picked));
+        .show(|ui| filter_menu(ui, state, current, unread_only, mention_days, &mut picked));
     picked
 }
 
@@ -777,11 +810,15 @@ fn filter_menu(
     state: &State,
     current: Option<i64>,
     unread_only: bool,
+    mention_days: Option<i64>,
     picked: &mut Option<FilterPick>,
 ) {
     ui.set_min_width(170.0);
     if ui
-        .selectable_label(current.is_none() && !unread_only, t("list.filter_all"))
+        .selectable_label(
+            current.is_none() && !unread_only && mention_days.is_none(),
+            t("list.filter_all"),
+        )
         .clicked()
     {
         *picked = Some(FilterPick::All);
@@ -793,6 +830,26 @@ fn filter_menu(
     {
         *picked = Some(FilterPick::Unread);
         ui.close();
+    }
+    if ui
+        .selectable_label(mention_days.is_some(), t("list.filter_mentions"))
+        .clicked()
+    {
+        *picked = Some(FilterPick::Mentions(
+            mention_days.is_none().then_some(MENTION_DAYS[0]),
+        ));
+        ui.close();
+    }
+    if let Some(current) = mention_days {
+        ui.horizontal(|ui| {
+            for days in MENTION_DAYS {
+                let label = tf("list.mention_days", &[("n", &days.to_string())]);
+                if ui.selectable_label(current == days, label).clicked() {
+                    *picked = Some(FilterPick::Mentions(Some(days)));
+                    ui.close();
+                }
+            }
+        });
     }
     ui.separator();
     for l in state.labels() {

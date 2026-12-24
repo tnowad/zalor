@@ -18,9 +18,9 @@ mod notices;
 #[cfg(test)]
 mod notices_tests;
 mod privacy;
+mod reaction_line;
 mod recall;
 mod report;
-mod reaction_line;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -2005,9 +2005,7 @@ impl State {
             // `max(messageTime, draftTime)`).
             let key = |c: &Conversation| {
                 let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
-                c.last_activity
-                    .max(drafts_at.sort_time(&c.id))
-                    .max(reacted)
+                c.last_activity.max(drafts_at.sort_time(&c.id)).max(reacted)
             };
             b.pin_ts
                 .cmp(&a.pin_ts)
