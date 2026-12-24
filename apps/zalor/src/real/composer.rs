@@ -40,6 +40,9 @@ use zalor_model::{
 
 use super::{Live, map, sticker_store};
 
+/// `getmg-v2`'s `type` of a community (PC `GroupType.COMMUNITY`).
+const GROUP_TYPE_COMMUNITY: i64 = 2;
+
 /// Sticker packs whose names and icons are fetched (the panel shows the first ones).
 const MAX_PACKS: usize = 40;
 /// Stickers asked for per search.
@@ -479,6 +482,10 @@ async fn load_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, 
             settings: super::group_admin::from_api_setting(setting),
         }));
     }
+    live.emit(ClientEvent::GroupAdmin(AdminEvent::Community {
+        conv: conv.clone(),
+        community: info.kind == GROUP_TYPE_COMMUNITY,
+    }));
     let owner = Some(info.creator_id.as_str())
         .filter(|c| !c.is_empty())
         .map(UserId::new);

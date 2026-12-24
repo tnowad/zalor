@@ -239,8 +239,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Mute participants on entry; "new members can read recent messages" — ✅ — the read-recent switch is in settings; STR_MUTE_PARTICIPANT is a string no PC 26.12.10 code uses, so there is nothing to mirror — — STR_MUTE_PARTICIPANT
 - [x] Mutual groups with a person — ✅ — in the profile dialog — — STR_MUTUAL_GROUP
 - [ ] Upgrade a group to a community (limits, quotas, KYC verification) — ❌ — — L — Modal COMMUNITY_UPGRADE @722462, COMMUNITY_ACCOUNT_VERIFY; `/api/group/upgrade/community`
-- [ ] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — 🟡 — communities show as groups with no special rules — M — STR_COMMUNITY_GROUP_PRIVACY_*
-- [ ] Community analyzer (statistics) — ❌ — — M — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
+- [ ] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — 🟡 — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. "Can only call owner/admins" is not enforced (group calls ring the whole group) — S — STR_COMMUNITY_GROUP_PRIVACY_*
+- [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
 - [ ] Block sharing (no screenshot, no save, no forward) — ❌ — Zalo gates it as a premium feature; a client can only honour the cover notice — M — STR_BLOCK_SHARING_* @263988

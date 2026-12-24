@@ -280,3 +280,16 @@ All **B** (read in the 26.12.10 bundle), none seen on the wire.
 - **Share the link.** As PC's `SHARE_MSG_COMPOSE`: the link as a text message to each picked
   chat, then the optional note.
 - **Copy group.** PC's `STR_COPY_GROUP`: "Create group" with this group's members picked.
+
+## 9. Communities
+
+A community is `getmg-v2` `type` 2 (`GroupType {NORMAL: 1, COMMUNITY: 2}`, **B**).
+
+- **Mentions.** PC's `isAllowMentionAll` is false in a community; zalor keeps `@All` for the
+  owner and deputies only.
+- **Hidden member list** (`lockViewMember`, PC's `GroupPrivacy` notes): only the owner and
+  deputies are offered as mentions and senders, and "Seen by" says it is private.
+- **Analyzer.** `GET /api/group/analyse` (12407) `{grid}` answers a JSON string `{data: [{time,
+  txtmsg, totalmsg, photomsg, stickermsg, filemsg, useractive, usernew, userleft}]}` (**B**).
+  The figures are per day for the current week (from Monday); the percentage compares the
+  week's sum so far with the whole week before, as PC does.

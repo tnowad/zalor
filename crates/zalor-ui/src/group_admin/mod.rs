@@ -7,6 +7,7 @@
 //! need no plumbing); the app calls [`GroupAdminUi::show`] once per frame, after everything else.
 //! Links to `zalo.me/g/...` that a click would open in the browser open the join dialog instead.
 
+mod analyzer;
 mod confirm;
 pub mod glyphs;
 mod link;
@@ -44,6 +45,8 @@ pub enum Request {
     JoinLink(Option<String>),
     Leave(ConvId),
     Disband(ConvId),
+    /// The community analyzer.
+    Analyzer(ConvId),
     Storage(ConvId, StorageTab),
 }
 
@@ -84,6 +87,7 @@ pub(crate) enum Dialog {
     Join(link::JoinDialog),
     Confirm(confirm::Confirm),
     Storage(storage::StorageView),
+    Analyzer(analyzer::AnalyzerDialog),
 }
 
 impl Dialog {
@@ -95,6 +99,7 @@ impl Dialog {
             Self::Join(_) => None,
             Self::Confirm(c) => Some(c.conv()),
             Self::Storage(v) => Some(&v.conv),
+            Self::Analyzer(d) => Some(&d.conv),
         }
     }
 }
@@ -178,6 +183,11 @@ impl GroupAdminUi {
                 Self::load(core, &conv);
                 Dialog::Settings(settings::SettingsDialog::new(conv, core.state()))
             }
+            Request::Analyzer(conv) => {
+                Self::load(core, &conv);
+                Self::send(core, AdminCommand::Analyze { conv: conv.clone() });
+                Dialog::Analyzer(analyzer::AnalyzerDialog::new(conv))
+            }
             Request::Link(conv) => {
                 Self::load(core, &conv);
                 Dialog::Link(link::LinkDialog::new(conv))
@@ -238,6 +248,7 @@ impl GroupAdminUi {
             Dialog::Settings(d) => d.show(ctx, state, error),
             Dialog::Link(d) => d.show(ctx, state, error),
             Dialog::Join(d) => d.show(ctx, state, error),
+            Dialog::Analyzer(d) => d.show(ctx, state, error),
             Dialog::Confirm(c) => c.show(ctx, state, error),
             Dialog::Storage(v) => v.show(ctx, state),
         };

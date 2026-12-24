@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use chrono::NaiveDate;
 use egui::{Align2, Context, CornerRadius, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
+use zalor_model::group_admin::Action;
 use zalor_model::{
     AttachmentKind, Command, ConvId, Message, MessageBody, MessageWindow, State, Timestamp, UserId,
 };
@@ -291,7 +292,11 @@ impl StorageView {
                 .selected_text(who)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut self.sender, None, t("gadmin.all_senders"));
-                    for u in senders(&items, tab) {
+                    let all = state.may(&self.conv, Action::ViewMembers);
+                    for u in senders(&items, tab)
+                        .into_iter()
+                        .filter(|u| all || state.role_of(&self.conv, u).is_admin())
+                    {
                         let name = state.display_name(&u).to_owned();
                         ui.selectable_value(&mut self.sender, Some(u), name);
                     }

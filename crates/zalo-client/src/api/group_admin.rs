@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::ApiCall;
+use super::IntOrStr;
 use super::models::GroupInfo;
 use super::types::NumStr;
 use crate::codec::Params;
@@ -615,3 +616,51 @@ impl ApiCall for DisperseGroup {
 
 #[cfg(test)]
 mod tests;
+
+/// `GET {group}/api/group/analyse` (12407, PC `getGroupAnalyze`): `{grid}`. The answer is a
+/// JSON string `{data: [day, ...]}`. Read-only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnalyzeGroup {
+    pub grid: String,
+}
+
+impl ApiCall for AnalyzeGroup {
+    const COMMAND_ID: u32 = 12407;
+    const DOMAIN: DomainType = DomainType::Group;
+    const PATH: &'static str = "/api/group/analyse";
+    const METHOD: Method = Method::Get;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("grid", self.grid.as_str()))
+    }
+}
+
+/// One entry of [`AnalyzeGroup`]'s `data[]`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct AnalyzeDay {
+    pub time: IntOrStr,
+    pub txtmsg: IntOrStr,
+    pub totalmsg: IntOrStr,
+    pub photomsg: IntOrStr,
+    pub stickermsg: IntOrStr,
+    pub filemsg: IntOrStr,
+    pub useractive: IntOrStr,
+    pub usernew: IntOrStr,
+    pub userleft: IntOrStr,
+}
+
+/// The days in [`AnalyzeGroup`]'s answer, whether it comes as the JSON string or an object.
+/// `None` when it is neither.
+pub fn analyze_days(answer: &Value) -> Option<Vec<AnalyzeDay>> {
+    let parsed;
+    let answer = match answer {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s).ok()?;
+            &parsed
+        }
+        other => other,
+    };
+    serde_json::from_value(answer.get("data")?.clone()).ok()
+}

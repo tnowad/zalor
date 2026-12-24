@@ -2,10 +2,12 @@
 //! (docs/re/group-admin.md §8).
 
 use zalo_client::api::contacts::FindUser;
+use zalo_client::api::group_admin::AnalyzeGroup;
 use zalo_client::api::group_invite::InviteMulti;
 use zalo_client::api::message_actions::InviteMembers;
 use zalo_client::http::Method;
 use zalor_model::group_invite::{InviteProblem, ReportLine};
+use zalor_model::{AdminCommand, AdminEvent, GroupMembers};
 
 use super::*;
 
@@ -70,5 +72,59 @@ fn adding_to_several_groups_reports_each_refusal() {
     assert_eq!(
         h.state.invites().report.clone().unwrap().lines,
         [ReportLine::Group(g1(), InviteProblem::AlreadyMember)]
+    );
+}
+
+#[test]
+fn the_community_analyzer_reads_the_days() {
+    let (mut h, _conn) = restored();
+    h.state.apply(ClientEvent::GroupMembersLoaded {
+        conv: g1(),
+        members: GroupMembers {
+            members: vec![UserId::new(UID)],
+            admins: vec![],
+            owner: Some(UserId::new(UID)),
+        },
+        profiles: vec![],
+    });
+    // Not a community: the command does not leave.
+    assert!(
+        h.state
+            .admin_command(AdminCommand::Analyze { conv: g1() })
+            .is_none()
+    );
+    h.state
+        .apply(ClientEvent::GroupAdmin(AdminEvent::Community {
+            conv: g1(),
+            community: true,
+        }));
+    let answer = json!({"data": [{"time": 1_797_786_000_000_i64, "totalmsg": 7,
+                                  "useractive": "2", "userleft": 1}]})
+    .to_string();
+    h.http
+        .push_ok(&url::<AnalyzeGroup>(), 200, &encrypted(&json!(answer)));
+    let command = h
+        .state
+        .admin_command(AdminCommand::Analyze { conv: g1() })
+        .unwrap();
+    h.send(command);
+    let sent = h.requests_to(&url::<AnalyzeGroup>(), 1);
+    assert_eq!(params(&sent[0])["grid"], "g1");
+    h.run_until("the figures", |s, _| {
+        s.group_admin()
+            .info(&g1())
+            .is_some_and(|i| i.stats.is_some())
+    });
+    let days = h
+        .state
+        .group_admin()
+        .info(&g1())
+        .unwrap()
+        .stats
+        .clone()
+        .unwrap();
+    assert_eq!(
+        (days[0].total, days[0].active_users, days[0].left_users),
+        (7, 2, 1)
     );
 }

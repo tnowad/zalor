@@ -87,6 +87,12 @@ pub fn rows(ui: &mut Ui, state: &State, conv: &ConvId) {
     if row(ui, icons::GEAR_SIX, t("gadmin.row_settings"), None, None) {
         request(&ctx, Request::Settings(conv.clone()));
     }
+    if role.is_admin()
+        && state.is_community(conv)
+        && row(ui, icons::USERS, t("gadmin.analyzer"), None, None)
+    {
+        request(&ctx, Request::Analyzer(conv.clone()));
+    }
     if row(ui, icons::LINK, t("gadmin.row_link"), None, None) {
         request(&ctx, Request::Link(conv.clone()));
     }
