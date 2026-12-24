@@ -1,0 +1,152 @@
+//! An on/off switch: a 34 x 20 track, with a 44 pt target in touch mode. [`Switch::show_row`] is
+//! a whole settings line: a label, an explanation and the switch.
+
+use egui::{
+    Color32, CornerRadius, Id, Pos2, Rect, Response, Role, Sense, Ui, Vec2, WidgetInfo, vec2,
+};
+
+use crate::tokens::{radius, space, text};
+
+use crate::{input_mode, theme};
+
+const TRACK: Vec2 = vec2(34.0, 20.0);
+const TRACK_RADIUS: u8 = 10;
+
+#[must_use = "a switch does nothing until shown"]
+pub struct Switch<'a> {
+    id: Id,
+    on: bool,
+    enabled: bool,
+    label: &'a str,
+}
+
+impl<'a> Switch<'a> {
+    /// `id` must be unique among the switches on screen. The caller flips its value when the
+    /// response was clicked.
+    pub fn new(id: Id, on: bool) -> Self {
+        Self {
+            id,
+            on,
+            enabled: true,
+            label: "",
+        }
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// The switch's accessible name, when the text beside it is drawn by the caller.
+    /// [`Self::show_row`] names it itself.
+    pub fn label(mut self, label: &'a str) -> Self {
+        self.label = label;
+        self
+    }
+
+    /// A line across the width: `label`, `hint` under it (both wrap) and the switch at the
+    /// right. The whole line is the target.
+    pub fn show_row(mut self, ui: &mut Ui, label: &'a str, hint: Option<&str>) -> Response {
+        self.label = label;
+        let p = theme::palette(ui);
+        let width = ui.available_width();
+        let room = (width - TRACK.x - space::L).max(20.0);
+        let color = if self.enabled {
+            p.text
+        } else {
+            p.text_secondary
+        };
+        let galley = |value: &str, size, color| {
+            ui.painter()
+                .layout(value.to_owned(), theme::regular(size), color, room)
+        };
+        let title = galley(label, text::BODY, color);
+        let hint = hint.map(|h| galley(h, text::CAPTION, p.text_secondary));
+        let text_height = title.size().y + hint.as_ref().map_or(0.0, |h| h.size().y + 2.0);
+        let height = (text_height + 2.0 * space::S).max(input_mode::target(ui.ctx(), TRACK.y));
+        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let response = self.interact(ui, rect);
+        let top = rect.center().y - text_height / 2.0;
+        let second = top + title.size().y + 2.0;
+        ui.painter()
+            .galley(Pos2::new(rect.min.x, top), title, color);
+        if let Some(hint) = hint {
+            ui.painter()
+                .galley(Pos2::new(rect.min.x, second), hint, p.text_secondary);
+        }
+        let track = Rect::from_center_size(
+            Pos2::new(rect.max.x - TRACK.x / 2.0, rect.center().y),
+            TRACK,
+        );
+        self.paint(ui, track);
+        crate::components::focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+        response
+    }
+
+    /// Allocates its own space.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let size = vec2(
+            input_mode::target(ui.ctx(), TRACK.x),
+            input_mode::target(ui.ctx(), TRACK.y),
+        );
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        self.show_at(ui, Rect::from_center_size(rect.center(), TRACK))
+    }
+
+    /// Draws the track in `rect`, which a painted layout has already set aside. In touch mode
+    /// the target reaches past it.
+    pub fn show_at(self, ui: &mut Ui, rect: Rect) -> Response {
+        let p = theme::palette(ui);
+        let hit = Rect::from_center_size(
+            rect.center(),
+            vec2(
+                input_mode::target(ui.ctx(), rect.width()),
+                input_mode::target(ui.ctx(), rect.height()),
+            ),
+        );
+        let response = self.interact(ui, hit);
+        self.paint(ui, rect);
+        crate::components::focus_ring(ui, &response, rect, TRACK_RADIUS, p.text);
+        response
+    }
+
+    fn interact(&self, ui: &mut Ui, hit: Rect) -> Response {
+        let sense = if self.enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let mut response = ui.interact(hit, self.id, sense);
+        if self.enabled {
+            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        response.widget_info(|| {
+            WidgetInfo::selected(Role::CheckBox, self.enabled, self.on, self.label)
+        });
+        response
+    }
+
+    fn paint(&self, ui: &Ui, rect: Rect) {
+        let p = theme::palette(ui);
+        let off = if ui.visuals().dark_mode {
+            p.text_secondary
+        } else {
+            Color32::from_gray(0xb5)
+        };
+        let mut track = if self.on { p.primary } else { off };
+        if !self.enabled {
+            track = track.lerp_to_gamma(p.surface, 0.62);
+        }
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(TRACK_RADIUS), track);
+        let knob = Pos2::new(
+            if self.on {
+                rect.max.x - 10.0
+            } else {
+                rect.min.x + 10.0
+            },
+            rect.center().y,
+        );
+        painter.circle_filled(knob, 6.5, Color32::WHITE);
+    }
+}

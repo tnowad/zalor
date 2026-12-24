@@ -5,9 +5,11 @@ use egui::{Context, RichText, Ui};
 use zalor_model::{AdminCommand, ConvId, State, UserId};
 
 use super::members::{MembersDialog, Tab};
-use super::{Dialog, Out, error_line};
+use super::{Dialog, Out};
+use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::i18n::{t, tf};
-use crate::{modal, theme};
+use crate::theme;
+use crate::tokens::space;
 
 /// An open confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,44 +170,39 @@ impl Confirm {
         let mut out = Out::default();
         let body = self.body(state);
         let (title, label) = (self.title(), self.confirm_label());
-        let mut confirmed = false;
-        let mut cancelled = false;
         let mut mute_instead = false;
         let busy = self.busy();
-        let ((), closed) = modal::show(ctx, "group-admin-confirm", title, 400.0, true, |ui| {
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.set_max_width(368.0);
-                    ui.label(body.as_str());
-                    if let Self::Leave {
-                        conv,
-                        silent,
-                        successor,
-                        ..
-                    } = self
-                    {
-                        if state.my_role(conv) == zalor_model::group_admin::Role::Owner {
-                            successor_picker(ui, state, conv, successor);
-                        }
-                        ui.add_space(8.0);
-                        ui.checkbox(silent, t("gadmin.leave_silent"));
-                        ui.weak(t("gadmin.leave_silent_note"));
-                        ui.add_space(8.0);
-                        mute_instead = ui
-                            .link(t("gadmin.leave_mute_instead"))
-                            .on_hover_text(t("gadmin.leave_mute_hint"))
-                            .clicked();
+        let (choice, ()) = ConfirmDialog::new("group-admin-confirm", title, label)
+            .danger()
+            .busy(busy)
+            .show(ctx, |ui| {
+                ui.label(body.as_str());
+                if let Self::Leave {
+                    conv,
+                    silent,
+                    successor,
+                    ..
+                } = self
+                {
+                    if state.my_role(conv) == zalor_model::group_admin::Role::Owner {
+                        successor_picker(ui, state, conv, successor);
                     }
-                });
+                    ui.add_space(space::M);
+                    ui.checkbox(silent, t("gadmin.leave_silent"));
+                    ui.weak(t("gadmin.leave_silent_note"));
+                    ui.add_space(space::M);
+                    mute_instead = ui
+                        .link(t("gadmin.leave_mute_instead"))
+                        .on_hover_text(t("gadmin.leave_mute_hint"))
+                        .clicked();
+                }
+                if let Some(error) = error {
+                    ui.add_space(space::M);
+                    let red = theme::palette(ui).error;
+                    ui.label(RichText::new(error).color(red));
+                }
             });
-            ui.add_space(8.0);
-            error_line(ui, error);
-            ui.add_space(8.0);
-            buttons(ui, label, busy, &mut confirmed, &mut cancelled);
-            ui.add_space(12.0);
-        });
+        let confirmed = choice == Some(Choice::Confirm);
         if mute_instead {
             out.mute = Some(self.conv().clone());
             out.close = true;
@@ -225,7 +222,7 @@ impl Confirm {
                     )));
                 }
             }
-        } else if cancelled || closed {
+        } else if choice == Some(Choice::Cancel) {
             out.close = true;
             if let Self::Remove { conv, .. }
             | Self::Block { conv, .. }
@@ -265,19 +262,5 @@ fn successor_picker(ui: &mut Ui, state: &State, conv: &ConvId, successor: &mut O
                     ui.selectable_value(successor, Some(u.clone()), state.display_name(u));
                 }
             });
-    });
-}
-
-fn buttons(ui: &mut Ui, label: &str, busy: bool, confirmed: &mut bool, cancelled: &mut bool) {
-    let red = theme::palette(ui).error;
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        *cancelled = ui.button(t("common.cancel")).clicked();
-        *confirmed = ui
-            .add_enabled(!busy, egui::Button::new(RichText::new(label).color(red)))
-            .clicked();
-        if busy {
-            ui.spinner();
-        }
     });
 }
