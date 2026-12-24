@@ -1988,6 +1988,7 @@ impl<P: Platform> Runner<P> {
             Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {
+                    tokio::spawn(files::announce_known(live.clone()));
                     tokio::spawn(load_conversations(live));
                 }
             }

@@ -22,11 +22,11 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 
 ## Files
 
-- [ ] File expiry: "Expires in N days / on date" on the card, explanation sheet, warning before expiry — ❌ — zalor only says "expired" after a 404 — S — yes — str_msg_file_expire_after_multi_days, str_msg_file_going_to_expire_bottom_sheet_*
-- [ ] Expired or missing media sheet with next steps (ask sender to resend, find on another device, turn on auto-download) — ❌ — zalor: plain "File is expired" — S — yes — str_bottom_sheet_rolled_*
+- [x] File expiry: "Expires in N days / on date" on the card, explanation sheet, warning before expiry ✅ (card line and tooltip; fixed 14 / 7 days over 100 MB as both clients default to; server overrides are not read) — ❌ — zalor only says "expired" after a 404 — S — yes — str_msg_file_expire_after_multi_days, str_msg_file_going_to_expire_bottom_sheet_*
+- [x] Expired or missing media sheet with next steps (ask sender to resend, find on another device, turn on auto-download) ✅ (adapted: the steps are in the placeholder's tooltip) — ❌ — zalor: plain "File is expired" — S — yes — str_bottom_sheet_rolled_*
 - [ ] Auto-download settings: choose photos/videos/files, size limits, off; applies to 1-1 and groups up to 20 members — 🟡 — zalor: one switch, files and voice up to 30 MB, no videos, no group-size rule — M — yes — str_desc_auto_download_*, str_desc_bottom_sheet_auto_download_2; docs/re/storage-management.md
 - [ ] Separate auto-download rules for Wi-Fi and mobile data — ❌ — Android keeps one rule set per network type; zalor has one global switch — S — android-only (ACCESS_NETWORK_STATE; desktop metered flag optional) — str_setting_auto_download_wifi, _mobile_data
-- [ ] "Available on device" / "Download for long-term access" status kept across runs — 🟡 — zalor only for files saved or opened this session — S — yes — str_msg_file_status_msg_available_on_device, _not_downloaded
+- [x] "Available on device" / "Download for long-term access" status kept across runs ✅ (reported from the download index at sign-in) — 🟡 — zalor only for files saved or opened this session — S — yes — str_msg_file_status_msg_available_on_device, _not_downloaded
 - [ ] Receive files shared from other apps and pick a chat — 🟡 — zalor desktop has "Open with" for files (launch.rs %F); no Android share target, no shared text/links — M — android-only for the share sheet (SEND/SEND_MULTIPLE intents) — TempShareViaActivity in AndroidManifest.xml
 
 ## Shared media (files of a conversation; may overlap the chat-info auditor)

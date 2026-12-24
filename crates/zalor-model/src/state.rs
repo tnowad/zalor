@@ -658,6 +658,7 @@ impl State {
                     self.info = Some(format!("Saved to {path}"));
                 }
             }
+            ClientEvent::FilesOnDevice { files } => self.downloaded.extend(files),
             ClientEvent::FileFailed { url, reason } => {
                 self.note_gone(&url, &reason);
                 self.downloads.remove(&url);
@@ -1416,6 +1417,7 @@ impl State {
             event @ (ClientEvent::MediaLoaded { .. }
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
+            | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }

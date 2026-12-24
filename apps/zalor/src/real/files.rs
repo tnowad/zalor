@@ -269,6 +269,30 @@ fn now_ms() -> u64 {
     u64::try_from(super::map::now().millis()).unwrap_or(0)
 }
 
+/// Tells the UI which downloads of earlier sessions are still there.
+pub(super) async fn announce_known<T: Transport + 'static>(live: Arc<Live<T>>) {
+    let Some(root) = live.sync_root.clone() else {
+        return;
+    };
+    let uid = live.uid.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let index = download_index::load(&root, &uid);
+        let now = now_ms();
+        index
+            .entries()
+            .filter_map(|(url, _)| {
+                let path = index.lookup(url, now)?;
+                Some((url.to_owned(), path.display().to_string()))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    if !found.is_empty() {
+        live.emit(ClientEvent::FilesOnDevice { files: found });
+    }
+}
+
 /// The file `url` was downloaded to before, if the index still has it. Expired kept files are
 /// deleted on the way ([`download_index::SHELF_LIFE_MS`]).
 pub(super) async fn known_file<T: Transport + 'static>(

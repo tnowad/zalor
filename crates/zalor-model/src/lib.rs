@@ -45,6 +45,7 @@ pub mod quick;
 mod reactions;
 pub mod recall;
 pub mod recent_search;
+pub mod retention;
 pub mod search;
 pub mod search_filter;
 pub mod segments;
