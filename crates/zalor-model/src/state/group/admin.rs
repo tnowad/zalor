@@ -136,7 +136,7 @@ impl State {
 
     /// Applies an [`AdminEvent`].
     #[allow(clippy::too_many_lines)] // one arm per event
-    pub(super) fn apply_group_admin(&mut self, event: AdminEvent) {
+    pub(in crate::state) fn apply_group_admin(&mut self, event: AdminEvent) {
         match event {
             AdminEvent::Community { conv, community } => {
                 self.group_admin.entry(&conv).community = community;

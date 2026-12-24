@@ -14,7 +14,7 @@ use crate::window::MessageWindow;
 /// Where the "new messages" divider goes in a conversation that was opened with unread
 /// messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct UnreadMark {
+pub(in crate::state) struct UnreadMark {
     /// Unread incoming messages when the conversation was opened.
     pub count: u32,
     /// The oldest of them (the divider sits above it), once enough history is loaded to know.
@@ -39,7 +39,7 @@ pub fn forwardable(body: &MessageBody) -> bool {
 /// The row id of the oldest of the `count` newest incoming messages: where the divider goes.
 /// `None` when there are none, or when more are unread than are loaded and older history may
 /// still be missing.
-pub(super) fn first_unread_in(window: &MessageWindow, count: u32) -> Option<u64> {
+pub(in crate::state) fn first_unread_in(window: &MessageWindow, count: u32) -> Option<u64> {
     if count == 0 {
         return None;
     }
@@ -269,7 +269,7 @@ impl State {
         })
     }
 
-    pub(super) fn message_deleted(&mut self, conv: &ConvId, msg: &MsgId) {
+    pub(in crate::state) fn message_deleted(&mut self, conv: &ConvId, msg: &MsgId) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
@@ -289,7 +289,7 @@ impl State {
         }
     }
 
-    pub(super) fn forwarded(&mut self, sent: &[ConvId], failed: &[(ConvId, String)]) {
+    pub(in crate::state) fn forwarded(&mut self, sent: &[ConvId], failed: &[(ConvId, String)]) {
         if let Some((_, reason)) = failed.first() {
             let lost = failed.len();
             self.set_error(format!(
@@ -307,7 +307,7 @@ impl State {
     }
 
     /// `users` are now in group `conv`: its roster and member count follow.
-    pub(super) fn members_joined(&mut self, conv: &ConvId, users: &[UserId]) {
+    pub(in crate::state) fn members_joined(&mut self, conv: &ConvId, users: &[UserId]) {
         if users.is_empty() {
             return;
         }
@@ -320,7 +320,12 @@ impl State {
         }
     }
 
-    pub(super) fn members_added(&mut self, conv: &ConvId, added: &[UserId], refused: &[Refusal]) {
+    pub(in crate::state) fn members_added(
+        &mut self,
+        conv: &ConvId,
+        added: &[UserId],
+        refused: &[Refusal],
+    ) {
         self.members_joined(conv, added);
         let n = added.len();
         if refused.is_empty() {
@@ -333,7 +338,7 @@ impl State {
     // ---- the "new messages" divider ----------------------------------------------------------
 
     /// Remembers how many messages were unread when `conv` was opened.
-    pub(super) fn note_unread_on_open(&mut self, conv: &ConvId, count: u32) {
+    pub(in crate::state) fn note_unread_on_open(&mut self, conv: &ConvId, count: u32) {
         self.unread_marks.retain(|c, _| c == conv);
         if count > 0 {
             let first = self
@@ -346,7 +351,7 @@ impl State {
     }
 
     /// Looks for the divider's place again after history arrived.
-    pub(super) fn resolve_unread_mark(&mut self, conv: &ConvId) {
+    pub(in crate::state) fn resolve_unread_mark(&mut self, conv: &ConvId) {
         let Some(mark) = self.unread_marks.get(conv).copied() else {
             return;
         };

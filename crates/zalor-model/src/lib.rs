@@ -161,13 +161,7 @@ pub use viewer::ViewerPicture;
 pub use window::MessageWindow;
 
 #[cfg(test)]
-mod msg_actions_tests;
-#[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
-mod row_extras_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod top_members_tests;
 pub use voice_text::VoiceText;

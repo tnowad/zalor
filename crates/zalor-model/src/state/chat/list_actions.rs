@@ -102,7 +102,7 @@ impl State {
 
     // ---- intents -----------------------------------------------------------------------------
 
-    pub(super) fn ticket(&mut self, undo: Undo) -> u64 {
+    pub(in crate::state) fn ticket(&mut self, undo: Undo) -> u64 {
         self.list.next_ticket += 1;
         let ticket = self.list.next_ticket;
         self.list.undo.insert(ticket, undo);
@@ -476,7 +476,7 @@ impl State {
 
     // ---- events ------------------------------------------------------------------------------
 
-    pub(super) fn apply_list(&mut self, event: ListEvent) {
+    pub(in crate::state) fn apply_list(&mut self, event: ListEvent) {
         match event {
             ListEvent::LabelsLoaded { labels, version } => {
                 // A save in flight wins over what the server had before it.
@@ -618,7 +618,7 @@ impl State {
         }
     }
 
-    pub(super) fn clear_list_meta(&mut self) {
+    pub(in crate::state) fn clear_list_meta(&mut self) {
         self.list = ListMeta::default();
     }
 }

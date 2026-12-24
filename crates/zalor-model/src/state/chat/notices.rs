@@ -61,7 +61,12 @@ impl State {
     }
 
     /// A received message came in (live or from history): a mention of the account is a notice.
-    pub(super) fn note_notice_message(&mut self, conv: &ConvId, message: &Message, live: bool) {
+    pub(in crate::state) fn note_notice_message(
+        &mut self,
+        conv: &ConvId,
+        message: &Message,
+        live: bool,
+    ) {
         if message.outgoing {
             return;
         }
@@ -133,7 +138,7 @@ impl State {
     }
 
     /// A message was recalled or deleted (`Some`), or its chat went (`None`).
-    pub(super) fn drop_notices(&mut self, conv: &ConvId, msg: Option<&MsgId>) {
+    pub(in crate::state) fn drop_notices(&mut self, conv: &ConvId, msg: Option<&MsgId>) {
         let changed = match msg {
             Some(msg) => self.notices.remove_msg(conv, msg),
             None => self.notices.remove_conv(conv),
@@ -143,7 +148,7 @@ impl State {
         }
     }
 
-    pub(super) fn restore_notices(&mut self, saved: Saved) {
+    pub(in crate::state) fn restore_notices(&mut self, saved: Saved) {
         self.notices.load(saved);
     }
 }

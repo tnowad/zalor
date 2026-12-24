@@ -67,7 +67,7 @@ impl State {
     }
 
     /// The retry `command` with the message's mark, when it was sent with one.
-    pub(super) fn retry_marked(&self, conv: &ConvId, command: Command) -> Command {
+    pub(in crate::state) fn retry_marked(&self, conv: &ConvId, command: Command) -> Command {
         let (local_id, text, quote) = match &command {
             Command::SendText { local_id, text, .. } => {
                 (*local_id, RichText::plain(text.clone()), None)

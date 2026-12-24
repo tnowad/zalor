@@ -122,7 +122,7 @@ impl State {
 
     /// A recall failed on the server: 211 is the original's `STR_ERR_UNDO_211`, anything else
     /// `STR_ERR_UNDO_UNSUCCESS` with the code.
-    pub(super) fn recall_failed(&mut self, code: Option<i64>, reason: &str) {
+    pub(in crate::state) fn recall_failed(&mut self, code: Option<i64>, reason: &str) {
         let text = match code {
             Some(211) => "The current Zalo version of the recipient hasn't supported recalling \
                           messages yet"

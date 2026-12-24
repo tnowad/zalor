@@ -1,8 +1,12 @@
 //! The row menu's account-side extras on [`State`]: server-side mutes, nicknames, the hidden-chat
 //! PIN and its list, and reports (`docs/re/chat-list-actions.md` §10 to §13).
+//!
+//! Reporting a message of the other person in a 1-1 chat (`docs/re/message-actions.md`
+//! section 14).
 
 use super::State;
-use crate::domain::{Conversation, ConversationKind, Profile};
+use crate::domain::{AttachmentKind, ConversationKind, Message, MessageBody};
+use crate::domain::{Conversation, Profile};
 use crate::event::Command;
 use crate::ids::{ConvId, Timestamp, UserId};
 use crate::list_actions::{
@@ -67,7 +71,7 @@ impl State {
 
     /// Records `nickname` for `user` (or forgets it) and rewrites the names it covers: the
     /// profile and the 1-1 conversation with them.
-    pub(super) fn apply_nickname(&mut self, user: &UserId, nickname: Option<&str>) {
+    pub(in crate::state) fn apply_nickname(&mut self, user: &UserId, nickname: Option<&str>) {
         if let Some(nick) = nickname {
             if let Some(p) = self.profiles.get_mut(user) {
                 if !self.list.real_names.contains_key(user) && p.display_name != nick {
@@ -104,7 +108,7 @@ impl State {
     }
 
     /// Puts `profile` in, under its nickname when it has one.
-    pub(super) fn put_profile(&mut self, mut profile: Profile, replace: bool) {
+    pub(in crate::state) fn put_profile(&mut self, mut profile: Profile, replace: bool) {
         let user = profile.user_id.clone();
         if !replace && self.profiles.contains_key(&user) {
             return;
@@ -121,7 +125,7 @@ impl State {
     }
 
     /// Puts the nicknames over conversation names that were loaded after them.
-    pub(super) fn reapply_nicknames(&mut self) {
+    pub(in crate::state) fn reapply_nicknames(&mut self) {
         let mut changed = false;
         for c in self.conversations.values_mut() {
             if let ConversationKind::Direct { peer } = &c.kind
@@ -226,7 +230,7 @@ impl State {
 
     // ---- events --------------------------------------------------------------------------------
 
-    pub(super) fn apply_row_event(&mut self, event: ListEvent) {
+    pub(in crate::state) fn apply_row_event(&mut self, event: ListEvent) {
         match event {
             ListEvent::MutesLoaded(entries) => {
                 self.list.mute_inbox.push(MuteUpdate::Replace(entries));
@@ -267,9 +271,71 @@ impl State {
 
     /// An error of an action without a state to restore: the error line, and for a report the
     /// dialog's own outcome.
-    pub(super) fn row_action_failed(&mut self, undo: &Undo, error: &str) {
+    pub(in crate::state) fn row_action_failed(&mut self, undo: &Undo, error: &str) {
         if matches!(undo, Undo::Report) {
             self.list.report = Some(ReportState::Failed(error.to_owned()));
         }
+    }
+}
+
+/// What a report says about `m` (PC `getContentMessageToReport`): its text, a link, or the
+/// address of its picture, video or voice. `None` for a message with none of these.
+fn reported_content(body: &MessageBody) -> Option<String> {
+    let content = match body {
+        MessageBody::Text(t) => t.clone(),
+        MessageBody::RichText(r) => r.text.clone(),
+        MessageBody::Link(l) if l.title.is_empty() => l.url.clone(),
+        MessageBody::Link(l) => l.title.clone(),
+        MessageBody::Attachment(a) if a.kind == AttachmentKind::File => a.name.clone(),
+        MessageBody::Attachment(a) => a.full_url.clone().or_else(|| a.url.clone())?,
+        _ => return None,
+    };
+    (!content.is_empty()).then_some(content)
+}
+
+impl State {
+    /// Whether message `m` of `conv` can be reported: a message of the other person of a 1-1
+    /// chat that is on the server and has something to show for itself.
+    pub fn may_report_message(&self, conv: &ConvId, m: &Message) -> bool {
+        !m.outgoing
+            && m.server_id.is_some()
+            && reported_content(&m.body).is_some()
+            && self.conversations.get(conv).is_some_and(
+                |c| matches!(&c.kind, ConversationKind::Direct { peer } if *peer == m.sender),
+            )
+    }
+
+    /// Reports the person of `conv` with their message `uid` attached. "Other" needs a text.
+    /// `None` when it cannot be reported or a report is still going out.
+    pub fn report_message(
+        &mut self,
+        conv: &ConvId,
+        uid: u64,
+        reason: ReportReason,
+        text: &str,
+    ) -> Option<Command> {
+        self.account()?;
+        let m = self.windows.get(conv)?.by_uid(uid)?;
+        if !self.may_report_message(conv, m) {
+            return None;
+        }
+        let msg = m.server_id.clone()?;
+        let quoted = reported_content(&m.body)?;
+        let text = text.trim();
+        if (reason == ReportReason::Other && text.is_empty())
+            || matches!(self.list.report, Some(ReportState::Sending(_)))
+        {
+            return None;
+        }
+        let ticket = self.ticket(Undo::Report);
+        self.list.report = Some(ReportState::Sending(ticket));
+        Some(Command::List(ListCommand::ReportMessage {
+            ticket,
+            conv: conv.clone(),
+            msg,
+            quoted,
+            reason: reason.code(),
+            text: text.to_owned(),
+        }))
     }
 }

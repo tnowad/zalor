@@ -13,7 +13,7 @@ pub struct ReactionLine {
     /// The preview's time when the reaction arrived: a newer message ends the line.
     over: Timestamp,
     /// The newest activity of the list then, which the row sorts at.
-    pub(super) bumped: Timestamp,
+    pub(in crate::state) bumped: Timestamp,
 }
 
 fn preview_ts(c: &crate::domain::Conversation) -> Timestamp {

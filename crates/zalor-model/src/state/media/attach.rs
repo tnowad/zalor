@@ -225,7 +225,7 @@ impl State {
     }
 
     /// The attachment events of [`State::apply`].
-    pub(super) fn apply_attach(&mut self, event: AttachEvent) {
+    pub(in crate::state) fn apply_attach(&mut self, event: AttachEvent) {
         match event {
             AttachEvent::Progress {
                 conv: _,
@@ -276,7 +276,7 @@ impl State {
     }
 
     /// An ack or failure ends the upload of that local id.
-    pub(super) fn end_upload(&mut self, event: &ClientEvent) {
+    pub(in crate::state) fn end_upload(&mut self, event: &ClientEvent) {
         if let ClientEvent::SendAcked { local_id, .. } | ClientEvent::SendFailed { local_id, .. } =
             event
         {

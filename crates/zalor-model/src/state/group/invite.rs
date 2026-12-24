@@ -63,7 +63,7 @@ impl State {
         })
     }
 
-    pub(super) fn apply_invite(&mut self, event: InviteEvent) {
+    pub(in crate::state) fn apply_invite(&mut self, event: InviteEvent) {
         match event {
             InviteEvent::PhonesFound {
                 asked,

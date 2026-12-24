@@ -53,7 +53,7 @@ impl State {
 
     /// [`ClientEvent::FileProgress`], [`ClientEvent::MediaProgress`] and
     /// [`ClientEvent::FileCancelled`]. Progress for a download nobody waits for is dropped.
-    pub(super) fn apply_transfer(&mut self, event: ClientEvent) {
+    pub(in crate::state) fn apply_transfer(&mut self, event: ClientEvent) {
         match event {
             ClientEvent::FileProgress { url, done, total } => {
                 if self.downloads.contains(&url) {

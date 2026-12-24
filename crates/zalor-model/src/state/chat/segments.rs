@@ -7,7 +7,7 @@ use crate::ids::{ConvId, MsgId, Timestamp};
 use crate::segments::numeric_id;
 
 impl State {
-    pub(super) fn cloud_page_loaded(
+    pub(in crate::state) fn cloud_page_loaded(
         &mut self,
         conv: &ConvId,
         before: Option<&MsgId>,
@@ -30,7 +30,7 @@ impl State {
 
     /// A live message continues the conversation's verified segment when the window's newest
     /// server message is the newest id the cloud gave.
-    pub(super) fn extend_segment(&mut self, conv: &ConvId, message: &IncomingMessage) {
+    pub(in crate::state) fn extend_segment(&mut self, conv: &ConvId, message: &IncomingMessage) {
         self.clock = self.clock.max(message.ts);
         let Some(id) = numeric_id(&message.server_id) else {
             return;
@@ -47,7 +47,7 @@ impl State {
     }
 
     /// Whether a restored window's cached messages lie inside one verified range.
-    pub(super) fn window_verified(&self, conv: &ConvId) -> bool {
+    pub(in crate::state) fn window_verified(&self, conv: &ConvId) -> bool {
         let Some(window) = self.windows.get(conv) else {
             return false;
         };

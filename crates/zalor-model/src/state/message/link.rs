@@ -35,7 +35,7 @@ impl State {
         self.link_previews.close(conv);
     }
 
-    pub(super) fn apply_link(&mut self, event: LinkEvent) {
+    pub(in crate::state) fn apply_link(&mut self, event: LinkEvent) {
         match event {
             LinkEvent::Loaded { conv, url, link } => self.link_previews.loaded(&conv, &url, link),
         }
