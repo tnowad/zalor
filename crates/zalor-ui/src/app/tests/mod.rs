@@ -926,3 +926,38 @@ fn rail_info_panel_and_dialogs_headless() {
     click(&ctx, &mut rig, &mut time, "Sync & backup");
     assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::Sync)));
 }
+
+#[test]
+fn the_sign_in_screen_has_the_saved_look_from_the_first_frame() {
+    use crate::look::Accent;
+
+    for (accent, high_contrast) in [(Accent::Rose, false), (Accent::Rose, true)] {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut rig = Rig::new();
+        let mut prefs = crate::app_prefs::AppPrefs::default();
+        prefs.look.accent = accent;
+        prefs.access.high_contrast = high_contrast;
+        let hooks = Box::new(Record {
+            seen: Rc::default(),
+            close_to_tray: false,
+        });
+        let (_sender, requests) = shell_channel(&Waker::default());
+        rig.app = std::mem::replace(&mut rig.app, Rig::new().app)
+            .with_app_prefs(prefs)
+            .with_desktop(crate::Desktop { hooks, requests });
+        rig.app.shell_logic(&ctx);
+        frame_shapes(&ctx, &mut rig, 0.0, Vec::new());
+        let style = ctx.global_style();
+        let dark = style.visuals.dark_mode;
+        // High contrast keeps its own colours, so the accent gives way to it.
+        let shown = if high_contrast { Accent::Blue } else { accent };
+        assert_eq!(
+            style.visuals.text_cursor.stroke.color,
+            crate::theme::palette_with(dark, shown).primary,
+            "high contrast {high_contrast}"
+        );
+        assert_eq!(crate::look::choices(&ctx).high_contrast, high_contrast);
+    }
+}
