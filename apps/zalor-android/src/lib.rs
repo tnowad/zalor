@@ -9,6 +9,7 @@
 mod gallery;
 mod live;
 mod media;
+mod platform;
 
 use std::time::Duration;
 
@@ -68,6 +69,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = media::install(&app) {
         log::error!("audio and camera are unavailable: {e}");
     }
+
+    platform::install(&app);
 
     let waker = Waker::new();
     let video = VideoFeed::new();

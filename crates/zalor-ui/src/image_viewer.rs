@@ -196,7 +196,7 @@ pub(crate) fn view(ctx: &Context) -> Option<(usize, f32, Vec2, bool)> {
 }
 
 /// Whether the viewer covers the screen.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 pub(crate) fn is_open(ctx: &Context) -> bool {
     viewer(ctx).is_some()
 }
@@ -721,7 +721,16 @@ fn menu_entries(has_msg: bool, has_conv: bool) -> Vec<(&'static str, &'static st
     #[cfg(not(target_arch = "wasm32"))]
     {
         entries.push((xicons::COPY, t("viewer.copy"), "copy"));
-        entries.push((xicons::FOLDER_OPEN, t("viewer.show_in_folder"), "folder"));
+        // A phone has no folder to show: the same action offers the file to other apps.
+        entries.push(if crate::platform::get().is_some() {
+            (
+                crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
+                t("platform.share"),
+                "folder",
+            )
+        } else {
+            (xicons::FOLDER_OPEN, t("viewer.show_in_folder"), "folder")
+        });
         entries.push((icons::MAGNIFYING_GLASS, t("qr.scan"), "scan-qr"));
         if has_conv {
             entries.push((icons::PENCIL_SIMPLE, t("viewer.edit"), "edit"));

@@ -25,12 +25,16 @@ pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
         .create_new(true)
         .open(&path)?
         .write_all(ics.as_bytes())?;
-    portal::open(&path);
+    match crate::platform::get() {
+        Some(platform) => platform.open_file(&path),
+        None => portal::open(&path),
+    }
     Ok(())
 }
 pub mod uri;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
@@ -38,6 +42,7 @@ use egui::Context;
 use zalor_model::{AdminCommand, Command, ConvId, State};
 
 use crate::i18n::{t, tf};
+use crate::platform::{ExportTo, Platform};
 
 /// What the context menu asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +55,10 @@ pub enum FileAction {
     ScanQr,
     /// Make the picture the open group's avatar.
     GroupAvatar,
+    /// The rest are offered where there is a [`Platform`] (a phone).
+    Share,
+    SaveToGallery,
+    SaveToDownloads,
 }
 
 /// What to do with the file once it is on disk.
@@ -62,6 +71,9 @@ enum Job {
     CopyImage,
     ScanQr,
     GroupAvatar(ConvId),
+    Share,
+    /// Hand the file to [`Platform::export`].
+    Export(ExportTo),
     /// Open the picture in the photo editor, to send it to this conversation.
     Edit(ConvId),
 }
@@ -77,13 +89,38 @@ struct Pending {
 type SaveAnswer = Option<PathBuf>;
 
 /// Context-menu file actions in progress.
-#[derive(Default)]
 pub struct FileJobs {
+    platform: Option<Arc<dyn Platform>>,
     dialogs: Vec<(String, String, Receiver<SaveAnswer>)>,
     pending: Vec<Pending>,
 }
 
+impl Default for FileJobs {
+    fn default() -> Self {
+        Self {
+            platform: crate::platform::get(),
+            dialogs: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+}
+
 impl FileJobs {
+    /// "Save to Downloads": the download itself, or on a phone (where the app's downloads are
+    /// private) a copy in the phone's Downloads folder.
+    pub(crate) fn download_to_folder(
+        &mut self,
+        state: &mut State,
+        url: &str,
+        name: &str,
+    ) -> Option<Command> {
+        if self.platform.is_some() {
+            self.request(state, url, name, FileAction::SaveToDownloads)
+        } else {
+            state.save_file(url, name)
+        }
+    }
+
     /// Starts `action` on the file at `url`; returns the download to dispatch when it is needed.
     pub fn request(
         &mut self,
@@ -93,6 +130,10 @@ impl FileJobs {
         action: FileAction,
     ) -> Option<Command> {
         let job = match action {
+            FileAction::SaveAs if self.platform.is_some() => Job::Export(ExportTo::Chosen),
+            FileAction::SaveToGallery => Job::Export(ExportTo::Gallery),
+            FileAction::SaveToDownloads => Job::Export(ExportTo::Downloads),
+            FileAction::Share => Job::Share,
             FileAction::SaveAs => {
                 if !self.dialogs.iter().any(|(u, ..)| u == url) {
                     self.dialogs
@@ -142,6 +183,11 @@ impl FileJobs {
     /// Runs every frame: answers from save dialogs, and jobs whose download finished.
     pub fn poll(&mut self, ctx: &Context, state: &mut State) -> Vec<Command> {
         let mut commands = Vec::new();
+        if self.platform.is_some()
+            && let Some(notice) = crate::platform::take_notices().pop()
+        {
+            state.set_info(notice.text().to_owned());
+        }
         let mut answered = Vec::new();
         for (i, (_, _, rx)) in self.dialogs.iter().enumerate() {
             match rx.try_recv() {
@@ -177,7 +223,7 @@ impl FileJobs {
                 }
                 continue;
             }
-            match run(ctx, &p, &path) {
+            match run(ctx, self.platform.as_deref(), &p, &path) {
                 Ok(Some(info)) => state.set_info(info),
                 Ok(None) => {}
                 Err(e) => state.set_info(tf("files.err", &[("e", e.as_str())])),
@@ -201,8 +247,32 @@ pub(crate) fn take_edit_request(ctx: &Context) -> Option<(ConvId, PathBuf)> {
 }
 
 /// Carries out `p.job` on the downloaded file; the banner text to show, if any.
-fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String> {
+fn run(
+    ctx: &Context,
+    platform: Option<&dyn Platform>,
+    p: &Pending,
+    path: &Path,
+) -> Result<Option<String>, String> {
     match &p.job {
+        Job::Export(to) => {
+            if let Some(platform) = platform {
+                platform.export(path, *to);
+            }
+            Ok(None)
+        }
+        // A phone has no folder to show: the file is offered to other apps instead.
+        Job::Share | Job::ShowInFolder if platform.is_some() => {
+            if let Some(platform) = platform {
+                platform.share_file(path);
+            }
+            Ok(None)
+        }
+        Job::OpenWith if platform.is_some() => {
+            if let Some(platform) = platform {
+                platform.open_file(path);
+            }
+            Ok(None)
+        }
         Job::SaveAs(dest) => {
             save_as(path, dest, p.fresh)?;
             Ok(Some(tf(
@@ -219,7 +289,8 @@ fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String
             Ok(None)
         }
         // Sent by [`FileJobs::poll`], which has the state.
-        Job::GroupAvatar(_) => Ok(None),
+        // `Share` is only asked for with a platform.
+        Job::GroupAvatar(_) | Job::Share => Ok(None),
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))
@@ -287,7 +358,7 @@ fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
     rx
 }
 
-/// No save dialog on Android yet: the receiver is disconnected, so the request is dropped.
+/// Android saves through [`Platform::export`]; without one the request is dropped.
 #[cfg(target_os = "android")]
 fn spawn_save(_name: &str) -> Receiver<SaveAnswer> {
     mpsc::channel().1
@@ -369,6 +440,51 @@ mod tests {
         jobs.poll(&ctx, &mut state);
         assert_eq!(std::fs::read(&dest).unwrap(), b"data");
         assert!(src.exists(), "the earlier download is kept");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn with_a_platform_the_actions_go_to_it() {
+        let dir = tmp("platform");
+        let src = dir.join("a.jpg");
+        std::fs::write(&src, "data").unwrap();
+        let ctx = Context::default();
+        let mut state = signed_in();
+        let url = "https://x/p";
+        state.apply(ClientEvent::FileDownloaded {
+            url: url.into(),
+            path: src.to_string_lossy().into_owned(),
+            opened: false,
+        });
+        let platform = Arc::new(crate::platform::tests::Recorder::default());
+        let mut jobs = FileJobs {
+            platform: Some(platform.clone()),
+            ..FileJobs::default()
+        };
+        for action in [
+            FileAction::SaveAs,
+            FileAction::SaveToGallery,
+            FileAction::OpenWith,
+            FileAction::Share,
+            FileAction::ShowInFolder,
+        ] {
+            assert!(jobs.request(&mut state, url, "a.jpg", action).is_none());
+        }
+        assert!(jobs.download_to_folder(&mut state, url, "a.jpg").is_none());
+        jobs.poll(&ctx, &mut state);
+        let p = src.display();
+        assert_eq!(
+            platform.calls(),
+            [
+                format!("export {p} Chosen"),
+                format!("export {p} Gallery"),
+                format!("open {p}"),
+                format!("share {p}"),
+                format!("share {p}"),
+                format!("export {p} Downloads"),
+            ]
+        );
+        assert!(jobs.dialogs.is_empty(), "no desktop save dialog");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

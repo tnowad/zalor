@@ -18,7 +18,8 @@ import java.util.function.Consumer;
  * fragment with no view, so the activity needs no code for it. Android shows one request at a
  * time, so the others wait here.
  *
- * <p>The framework fragment is deprecated in favour of androidx, which this app does not use.
+ * <p>The framework fragment is deprecated in favour of the androidx one, whose library this app
+ * does not pack.
  */
 @SuppressWarnings("deprecation")
 final class Permissions {

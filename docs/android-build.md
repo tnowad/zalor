@@ -252,6 +252,25 @@ winit or egui change, no GameActivity, no androidx.
   sends; elsewhere it is the Enter key. A hardware keyboard's Enter reaches egui through winit,
   so it still sends, unless the soft keyboard takes the key and types it itself.
 
+### Files, sharing and clipboard
+
+The screens ask `zalor_ui::platform::Platform` (set by `apps/zalor-android/src/platform.rs`,
+done by `FileActions.java`). No storage permission is used.
+
+- Attach: the system photo picker (Android 13; the document picker before), and the document
+  picker for files. Picks and shares are copied into `cacheDir/shared/in` (1 GiB a file, 50 a
+  time), which is emptied when the app starts. A copy also goes when its upload ends or the
+  share picker is cancelled.
+- "Save to Downloads" and "Save to gallery" add to MediaStore (`Download/zalor`,
+  `Pictures/zalor`, `Movies/zalor`; Android 10, a save dialog before); "Save as" asks where.
+- Open and share go through an `androidx.core` `FileProvider` that exposes only
+  `cacheDir/shared/out` (copies, deleted after a day).
+- Other apps can share text and files to zalor, which asks which chats get them. Only `content:`
+  URIs of other apps are read.
+- Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
+  composer). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
+- A message's menu and the picture viewer say "Share" where the desktop says "Show in folder".
+
 What the app does for the phone:
 
 - **Files.** `android_main` points `HOME`, the XDG directories and `TMPDIR` into the app's
@@ -273,7 +292,6 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - Logging in may end the account's desktop or web session (§4 item 6).
 - Calls, the camera and voice recording are described in `android-media.md`; screen sharing is
   not built.
-- No file, photo or folder pickers, no share sheet; opening a received file reports an error and
-  "Save to Downloads" writes inside the app's private directory, where no other app sees it.
+- No folder picker ("Send folder" does nothing).
 - Settings (theme, language, app lock) are not saved between runs.
 - The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
