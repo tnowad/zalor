@@ -247,6 +247,29 @@ impl ContactsView {
         }
     }
 
+    /// The nav column's entries as a row of icons, for windows that do not draw the column.
+    pub fn tabs(&mut self, ui: &mut Ui, state: &State) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for tab in ContactsTab::ALL {
+                let waiting = match tab {
+                    ContactsTab::Requests => state.contacts().unseen_count(),
+                    ContactsTab::Invitations => state.contacts().invites_count(),
+                    _ => 0,
+                };
+                let mut label = egui::RichText::new(tab.icon()).size(20.0);
+                if waiting > 0 {
+                    label = label.color(theme::palette(ui).badge);
+                }
+                let tile = egui::Button::selectable(tab == self.tab, label)
+                    .min_size(egui::vec2(40.0, 36.0));
+                if ui.add(tile).on_hover_text(tab.label()).clicked() {
+                    self.tab = tab;
+                }
+            }
+        });
+    }
+
     /// The page of the chosen entry.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<ContactsAction> {
         let mut actions = Vec::new();

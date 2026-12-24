@@ -297,7 +297,8 @@ fn draw_button(
     let response = ui
         .interact(
             button,
-            ui.scope_id().with(("banner-button", label)),
+            ui.scope_id()
+                .with(("banner-button", label, rect.min.y.to_bits())),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -371,7 +372,8 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
     let clicked = ui
         .interact(
             x,
-            ui.scope_id().with(("banner-close", hint)),
+            ui.scope_id()
+                .with(("banner-close", hint, rect.min.y.to_bits())),
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)

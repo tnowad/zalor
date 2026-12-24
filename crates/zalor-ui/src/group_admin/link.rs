@@ -53,9 +53,9 @@ impl LinkDialog {
         let conv = self.conv.clone();
         ui.add_space(12.0);
         error_line(ui, error);
-        pad(ui, |ui| {
-            ui.set_max_width(ui.available_width() - 16.0);
-            match (info.is_some_and(|i| i.loaded), link) {
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| match (info.is_some_and(|i| i.loaded), link) {
                 (false, None) => {
                     ui.weak(t("common.loading"));
                 }
@@ -69,8 +69,7 @@ impl LinkDialog {
                 _ => {
                     ui.label(RichText::new(t("gadmin.link_off")).color(p.text_secondary));
                 }
-            }
-        });
+            });
         ui.add_space(8.0);
         if let Some(url) = link.filter(|l| l.enabled).and_then(|l| l.url.as_deref()) {
             pad(ui, |ui| {

@@ -399,7 +399,7 @@ impl TodoUi {
             {
                 self.section = Section::Done;
             }
-            ui.menu_button("▾", |ui| {
+            ui.menu_button(crate::icons::CARET_DOWN, |ui| {
                 for (section, key, n) in [
                     (Section::Overdue, "todo.more.overdue", counts.overdue),
                     (Section::NotReceived, "todo.more.open", counts.not_received),
