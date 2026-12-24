@@ -4138,7 +4138,10 @@ fn file_items(
         items.push((FileAction::CopyImage, "files.copy_image"));
         items.push((FileAction::ScanQr, "qr.scan"));
     }
-    items.push((FileAction::ShowInFolder, "files.show_in_folder"));
+    // A phone has no folder to show; its menu has "Share" (`msg_menu`).
+    if crate::platform::get().is_none() {
+        items.push((FileAction::ShowInFolder, "files.show_in_folder"));
+    }
     items.push((FileAction::OpenWith, "files.open_with"));
     for (action, key) in items {
         if ui.button(t(key)).clicked() {

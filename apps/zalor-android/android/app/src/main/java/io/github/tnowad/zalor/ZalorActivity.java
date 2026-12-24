@@ -17,20 +17,37 @@ public class ZalorActivity extends NativeActivity {
     }
 
     private ImeView ime;
+    private FileActions files;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        ime = new ImeView(this);
+        files = new FileActions(this);
+        if (savedInstanceState == null) {
+            files.receive(getIntent());
+        }
+        ime = new ImeView(this, files);
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         Notify.attach(this);
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */
+    public FileActions files() {
+        return files;
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         Notify.open(intent);
+        files.receive(intent);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        files.onResult(requestCode, resultCode, data);
     }
 
     public void imeStart(
