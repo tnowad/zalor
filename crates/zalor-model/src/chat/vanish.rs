@@ -143,12 +143,21 @@ pub struct TtlChange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VanishCommand {
     /// Read the conversations that have a ttl.
+    /// Reads in which chats sharing is blocked again; answered by
+    /// [`crate::ClientEvent::Sharing`].
+    LoadSharing,
     Load,
     /// Set the ttl of `conv` (0 for off).
-    Set { conv: ConvId, ttl_ms: i64 },
+    Set {
+        conv: ConvId,
+        ttl_ms: i64,
+    },
     /// Messages of `conv` that expired and left the log: the client drops them from its own
     /// stores (the synced history and the search index built from it).
-    Purge { conv: ConvId, ids: Vec<MsgId> },
+    Purge {
+        conv: ConvId,
+        ids: Vec<MsgId>,
+    },
 }
 
 /// What the client tells the model ([`crate::ClientEvent::Vanish`]).
@@ -354,6 +363,8 @@ pub enum SharingEvent {
     Loaded(Vec<ConvId>),
     /// One conversation turned it on or off.
     Changed { conv: ConvId, blocked: bool },
+    /// The list could not be read.
+    Failed,
 }
 
 /// Whether block sharing keeps an attachment of this kind off the disk: photos and videos.

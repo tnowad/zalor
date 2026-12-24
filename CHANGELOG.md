@@ -119,6 +119,9 @@
   says so.
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
+- The export dialog says why its button is off, leaves pictures and videos out while it cannot
+  tell where sharing is blocked, and never copies a still encrypted picture. `zalor chats`
+  no longer shows a disappearing message as a chat's preview.
 - The poll and note forms of an encrypted chat say that what is typed there is not end-to-end
   encrypted, and collections mark what was added from an encrypted chat.
 - Signing in no longer waits for a large chat cache being written to a slow disk, and the line
