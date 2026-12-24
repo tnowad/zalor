@@ -2258,8 +2258,8 @@ impl UiApp {
     }
 }
 
-/// What the Android Back key does.
-#[cfg(any(target_os = "android", test))]
+/// What the Android Back key, or the browser's Back, does.
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Back {
     /// Something is open over the screen: it takes the key as Escape.
@@ -2270,15 +2270,35 @@ pub(crate) enum Back {
     Leave,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 impl UiApp {
-    /// One step back, for the Android Back key.
-    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
-        if egui::Popup::is_any_open(ctx)
+    /// Whether something is open over the screen.
+    fn overlay_open(ctx: &egui::Context) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::video_viewer::is_open() {
+            return true;
+        }
+        egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || image_viewer::is_open(ctx)
-            || crate::video_viewer::is_open()
-        {
+    }
+
+    /// How many times [`Self::back`] can act before it returns [`Back::Leave`]. Everything open
+    /// over the screen counts as one, the info drawer (itself a modal) included.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
+        let chat = self.model.lock().state().active().is_some();
+        u32::from(Self::overlay_open(ctx) || self.info_drawer)
+            + u32::from(self.noti_open)
+            + u32::from(self.section != Section::Messages)
+            + u32::from(chat)
+            // "Select text" is a level of its own above its conversation.
+            + u32::from(chat && crate::msg_select::text_mode(ctx).is_some())
+    }
+
+    /// One step back.
+    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        if Self::overlay_open(ctx) {
             return Back::Escape;
         }
         if std::mem::take(&mut self.info_drawer) || std::mem::take(&mut self.noti_open) {
@@ -2530,6 +2550,7 @@ mod tests {
         rig.pump();
         rig.app.section = Section::Contacts;
         rig.app.info_drawer = true;
+        assert_eq!(rig.app.back_depth(&ctx), 2);
         assert_eq!(rig.app.back(&ctx), Back::Done);
         assert!(!rig.app.info_drawer);
         assert_eq!(rig.app.back(&ctx), Back::Done);
@@ -2544,8 +2565,10 @@ mod tests {
         rig.pump();
         rig.app.model().lock().state_mut().open_conversation(&conv);
         assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back_depth(&ctx), 1);
         assert_eq!(rig.app.back(&ctx), Back::Done);
         assert!(rig.app.model().lock().state().active().is_none());
+        assert_eq!(rig.app.back_depth(&ctx), 0);
         assert_eq!(rig.app.back(&ctx), Back::Leave);
     }
 
@@ -2634,6 +2657,7 @@ mod tests {
             .expect("the message");
         crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
         ui.frame(&mut rig, Vec::new());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 2);
         assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
         // What `android.rs` then sends.
         let escape = |pressed| egui::Event::Key {
@@ -2647,6 +2671,7 @@ mod tests {
         ui.frame(&mut rig, Vec::new());
         assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
         assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 1);
         assert_eq!(rig.app.back(&ui.ctx), Back::Done);
         assert!(rig.app.model().lock().state().active().is_none());
     }
