@@ -5,7 +5,7 @@
 //! except on the web). Aborts, such as a stack overflow or running out of memory, are not caught.
 
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 
 use super::State;
 use crate::domain::{Conversation, IncomingMessage, Message, MessageBody};
@@ -171,7 +171,7 @@ impl State {
         apply: impl FnOnce(&mut Self) -> R,
     ) -> Option<R> {
         // What is half done is put right below.
-        let result = catch_unwind(AssertUnwindSafe(|| apply(self))).ok();
+        let result = zalo_redact::catching(AssertUnwindSafe(|| apply(self))).ok();
         if result.is_none() {
             match &before.row {
                 Some(row) => {

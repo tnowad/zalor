@@ -18,6 +18,7 @@ mod chats;
 mod components;
 mod contacts;
 mod conversation;
+pub mod diagnostics;
 pub mod export_ui;
 mod groups;
 pub mod i18n;

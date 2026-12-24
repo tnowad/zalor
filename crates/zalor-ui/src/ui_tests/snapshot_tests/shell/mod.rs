@@ -1,3 +1,4 @@
+mod diagnostics_flow;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
 mod scenes;

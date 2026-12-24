@@ -70,6 +70,10 @@ pub(crate) struct SettingsState {
     pub(crate) storage: crate::storage_ui::PageState,
     /// The Data & storage page's card for the data that names no owner.
     pub(crate) ownerless: crate::ownerless::Card,
+    /// The Help page.
+    pub(crate) help: crate::diagnostics::page::HelpState,
+    /// What is typed in the settings' own search.
+    pub(crate) query: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

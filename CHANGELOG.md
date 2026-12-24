@@ -95,6 +95,22 @@
   `chats --json` and `history --json` print zalor's own documented shape, no longer the
   server's answer.
 
+### Help and first start
+- Settings, Help, Diagnostics: self-checks (key protection, writable folders, notifications,
+  microphone, camera, background delivery, battery limits) and a report saved as one text file you
+  can read before sharing. It holds no message text, names, numbers, ids, addresses or file names
+  (your own notes on the live checks are included, with numbers and addresses masked), and zalor
+  never sends it.
+- A small log is kept on this device, also on Android, private to you and removed at sign-out. A
+  detailed level turns itself off after a day.
+- After a crash, the next start offers once to show where it happened.
+- The checks to do with a real account are a guided page under Diagnostics.
+- A welcome before the first sign-in, in Vietnamese or English, with the risks.
+- Search in Settings, in Vietnamese or English, with or without accents.
+- The start-up and tray settings are no longer shown on Android or the web, where they did
+  nothing.
+- "What's new" after an update.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

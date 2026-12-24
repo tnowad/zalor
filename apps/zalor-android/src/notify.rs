@@ -549,6 +549,11 @@ fn publish_labels() {
         t("notify.decline"),
         t("notify.accept"),
         t("notify.in_call"),
+        // These four stay last: `Notify.configure` counts them from the end.
+        t("permission.continue"),
+        t("permission.notifications"),
+        t("permission.microphone"),
+        t("permission.camera"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;
