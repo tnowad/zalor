@@ -26,6 +26,18 @@ pub enum Command {
         before: Option<MsgId>,
         limit: u32,
     },
+    /// Load what the history on this device holds from `target` up to `before` (a jump).
+    LoadHistoryUntil {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        before: Option<MsgId>,
+    },
+    /// Find the messages of `conv` in the history on this device that match.
+    SearchHistory {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+    },
     SendText {
         conv: ConvId,
         local_id: LocalId,
@@ -331,6 +343,8 @@ zalo_redact::redacted_debug!(
         LogInAgain,
         LoadConversations,
         LoadHistory,
+        LoadHistoryUntil,
+        SearchHistory,
         SendText,
         SendRich,
         SendUrgent,

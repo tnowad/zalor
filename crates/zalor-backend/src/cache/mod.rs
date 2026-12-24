@@ -21,6 +21,7 @@
 //! recently written one) is restored at start-up. The files of earlier versions,
 //! `chat-cache/<uid>.json` and `chat-cache.json`, are moved into the folder.
 
+pub mod history;
 mod marks;
 mod store;
 #[cfg(test)]
@@ -91,6 +92,7 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
+    paths.extend(history::path_for(data_dir, uid));
     // The folder before the stub: a folder without its stub is removed at the next start.
     paths.push(folder);
     paths.push(single);
@@ -151,6 +153,9 @@ fn lock_of(data_dir: &Path) -> &'static Lock {
     }
 }
 
+/// Called between two steps of long work on account files: fails when the work has to stop.
+pub(crate) type Pause<'a> = &'a mut dyn FnMut() -> io::Result<()>;
+
 /// Held while account files are written or removed.
 pub(crate) struct Files {
     lock: &'static Lock,
@@ -166,6 +171,22 @@ impl Files {
     /// stops instead of going on into what is left.
     pub(crate) fn removing(&mut self) {
         self.held.removals += 1;
+    }
+
+    /// Runs long work that lets others have the files wherever it calls its [`Pause`], which
+    /// fails once something was removed meanwhile. Returns also whether that happened.
+    pub(crate) fn with_pauses<R>(self, work: impl FnOnce(Pause) -> R) -> (R, bool) {
+        let mut files = Some(self);
+        let mut removed = false;
+        let done = work(&mut || {
+            let (held, same) = files.take().expect("held").yield_to_others();
+            files = Some(held);
+            removed |= !same;
+            (!removed)
+                .then_some(())
+                .ok_or_else(|| io::Error::other("account files were removed"))
+        });
+        (done, removed)
     }
 
     /// Lets whoever is waiting go first, between two steps of a long write. Returns the lock
@@ -301,9 +322,7 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         return;
     };
     let older = older.snapshot;
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let now = now_ms();
     let ttls: HashMap<&MsgId, i64> = [&older.vanish, &newer.vanish]
         .into_iter()
         .flat_map(|v| v.messages.iter().map(|(id, ttl)| (id, *ttl)))
@@ -391,6 +410,12 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
             None => newer.messages.push(CachedMessages { conv, messages }),
         }
     }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Replaces the account's cache with `snapshot`.
@@ -618,6 +643,7 @@ impl CacheSaver {
         let counted = Arc::clone(&ticks);
         // Before any event is applied: nothing is acknowledged that was not handed here.
         model.lock().state_mut().keep_save_marks();
+        model.lock().state_mut().keep_history();
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {

@@ -68,6 +68,8 @@ pub(super) struct Before {
     row: Option<Conversation>,
     segment: Option<CloudSegment>,
     mentioned: bool,
+    /// How much was logged for the history.
+    logged: usize,
     /// The row of the log the message would change: what a redelivery, the echo of an own
     /// message or the server's line of a call finds there.
     held: Option<Message>,
@@ -159,6 +161,7 @@ impl State {
             row: self.conversations.get(conv).cloned(),
             segment: self.segments.get(conv).cloned(),
             mentioned: self.list.mentions.contains(conv),
+            logged: self.history_logged(),
         }
     }
 
@@ -173,6 +176,7 @@ impl State {
         // What is half done is put right below.
         let result = zalo_redact::catching(AssertUnwindSafe(|| apply(self))).ok();
         if result.is_none() {
+            self.drop_history_since(before.logged);
             match &before.row {
                 Some(row) => {
                     let mut row = row.clone();

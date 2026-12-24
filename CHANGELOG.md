@@ -20,6 +20,18 @@
   and emoji stickers.
 - "Edit and send" also takes videos: trim them and choose the cover picture.
 - The video player has playback speeds and can shrink into a corner of the window.
+### Message history on this device
+- Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
+  search, and jump to old messages. Recalled, deleted and disappeared messages leave it too.
+- Settings, Data & storage: how much of it to keep (by size and by age), and its size
+  ([docs/history.md](docs/history.md)).
+- The search inside a chat covers all of it that is stored, pinned messages older than what is
+  loaded are jumped to, and "Go to date" (beside the search filters) scrolls to a day.
+- Groups: where messages may be missing, "Load missing messages" fetches them from the server,
+  or says that the server has none.
+- Choosing a smaller history limit first says what it will remove.
+- Backups can include the message history ("Include message history" when exporting).
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.

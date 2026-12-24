@@ -7,6 +7,8 @@ mod composer;
 mod conversations;
 mod group;
 mod guard;
+mod history_log;
+mod history_query;
 mod media;
 mod message;
 mod messaging;
@@ -47,6 +49,8 @@ use crate::window::MessageWindow;
 
 pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
+pub use history_log::HistoryOp;
+pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
@@ -209,6 +213,8 @@ pub struct State {
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
+    history_log: history_log::HistoryLog,
+    history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,

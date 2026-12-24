@@ -260,6 +260,24 @@ impl Backend for FakeBackend {
                         shared.emit(event);
                     });
                 }
+                // The fake account keeps no history on disk.
+                Command::LoadHistoryUntil { conv, target, .. } => {
+                    shared.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+                Command::SearchHistory {
+                    conv,
+                    query,
+                    filter,
+                } => shared.emit(ClientEvent::HistorySearched {
+                    conv,
+                    query,
+                    filter,
+                    hits: Vec::new(),
+                }),
                 Command::SendText {
                     conv,
                     local_id,

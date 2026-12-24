@@ -33,6 +33,7 @@ use super::notice::POLL_CARD_RADIUS;
 use super::notice::POLL_LINK_GAP;
 use super::notice::POLL_PILL_LEAD;
 use super::notice::expand_id;
+use super::notice::gap_id;
 use super::notice::notice_avatar;
 use super::notice::notice_avatar_url;
 use super::notice::paint_poll_icon;
@@ -144,8 +145,9 @@ pub(super) fn paint_row(
             more.clone(),
             Color32::PLACEHOLDER,
         );
-        let click = ui
-            .interact(
+        // One the server has nothing for only says so.
+        let clicked = layout.hole != Some(true) && {
+            ui.interact(
                 pill.expand2(vec2(
                     0.0,
                     (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
@@ -153,11 +155,17 @@ pub(super) fn paint_row(
                 ui.scope_id().with(("more", m.uid)),
                 Sense::click(),
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if click.clicked() {
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        };
+        if clicked {
+            let clicked = if layout.hole.is_some() {
+                gap_id()
+            } else {
+                expand_id()
+            };
             ui.data_mut(|d| {
-                d.get_temp_mut_or_default::<Vec<u64>>(expand_id())
-                    .push(m.uid);
+                d.get_temp_mut_or_default::<Vec<u64>>(clicked).push(m.uid);
             });
             ui.ctx().request_repaint();
         }
@@ -347,7 +355,17 @@ pub(super) fn paint_row(
         Sense::click()
     };
     // Under the bubble, so only the row's free space beside it is left to this.
-    let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
+    // Under the pill above the row, which has its own click.
+    let below_pill = if layout.more.is_some() {
+        rect.with_min_y((rect.min.y + layout.above()).min(rect.max.y))
+    } else {
+        rect
+    };
+    let beside = ui.interact(
+        below_pill,
+        ui.scope_id().with(("beside", m.uid)),
+        Sense::click(),
+    );
     if beside.clicked() {
         set_tapped(ui.ctx(), None);
     }

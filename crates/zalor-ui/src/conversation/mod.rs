@@ -3,6 +3,7 @@
 pub(crate) mod chat_bg;
 pub(crate) mod composer;
 pub(crate) mod e2ee;
+pub(crate) mod history_jump;
 pub(crate) mod info_panel;
 pub(crate) mod jump_buttons;
 pub(crate) mod last_pos;
@@ -31,6 +32,8 @@ use crate::search_bar::{Move, SearchBar};
 use crate::seen_dialog::SeenDialog;
 use crate::sticker_pack_dialog::StickerPackDialog;
 use crate::tokens::{size, space, text};
+use history_jump::HistoryJump;
+use zalor_model::HistoryTarget;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -43,6 +46,13 @@ pub enum ConversationAction {
     Call,
     /// The video call button of a 1-1 chat.
     VideoCall,
+    /// Search all of this chat that is stored on this device.
+    SearchHistory {
+        query: String,
+        filter: zalor_model::search_filter::Filter,
+    },
+    /// Load the stored history back to a message or a day.
+    LoadHistoryAt(zalor_model::HistoryTarget),
     /// The header's info-panel button.
     ToggleInfoPanel,
     /// Unpin the pinned message with this server id (from the pin banner).
@@ -501,6 +511,8 @@ pub struct ConversationView {
     pin_preview: Option<(ConvId, PinnedMessage)>,
     /// The in-chat search bar.
     search: SearchBar,
+    /// Pinned messages and days that are being loaded to scroll to.
+    history_jump: HistoryJump,
     forward: Option<ForwardDialog>,
     /// Waiting for the confirmation that a copy won't be encrypted.
     leaving: Option<crate::e2ee::Leaving>,
@@ -581,6 +593,21 @@ impl ConversationView {
             match step {
                 Move::Jump(uid) => self.log.jump_to(uid),
                 Move::LoadOlder => actions.push(ConversationAction::Log(LogAction::LoadOlder)),
+                Move::LoadUntil(id) => actions.push(ConversationAction::LoadHistoryAt(
+                    HistoryTarget::Message(id),
+                )),
+                Move::SearchStored(query, filter) => {
+                    actions.push(ConversationAction::SearchHistory { query, filter });
+                }
+                Move::PickDate => self.history_jump.pick_date(conv),
+            }
+        }
+        if let Some(step) = self.history_jump.show(ui.ctx(), state, conv, &mut self.log) {
+            match step {
+                history_jump::Step::Load(target) => {
+                    actions.push(ConversationAction::LoadHistoryAt(target));
+                }
+                history_jump::Step::Missing(msg) => self.show_pin_copy(state, conv, &msg),
             }
         }
         self.log.set_highlight(self.search.highlight());
@@ -810,11 +837,18 @@ impl ConversationView {
         self.search.toggle();
     }
 
-    /// Goes to a pinned message: scrolls to it when it is loaded, else shows the pin's copy.
+    /// Goes to a pinned message: scrolls to it, loading it from this device first when needed;
+    /// else shows the pin's copy.
     fn open_pin(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
-        if let Some(m) = state.messages(conv).and_then(|w| w.by_server_id(msg)) {
-            self.log.jump_to(m.uid);
-        } else if let Some(pin) = state
+        match state.messages(conv).and_then(|w| w.by_server_id(msg)) {
+            Some(m) => self.log.jump_to(m.uid),
+            None => self.history_jump.find_message(conv, msg),
+        }
+    }
+
+    /// The pinned message is not on this device either.
+    fn show_pin_copy(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
+        if let Some(pin) = state
             .pins(conv)
             .and_then(|b| b.items().iter().find(|p| &p.msg == msg))
         {

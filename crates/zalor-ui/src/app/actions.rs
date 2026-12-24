@@ -517,8 +517,10 @@ impl UiApp {
     }
 
     /// Scrolls to the message a search result named, when it has loaded (and gives up when the
-    /// user went elsewhere or it takes more than 15 s).
-    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, state: &State) {
+    /// user went elsewhere or it takes more than 15 s). One older than what is loaded is read
+    /// from the history on this device.
+    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let state = core.state();
         let Some(((conv, msg), asked)) = &self.pending_jump else {
             return;
         };
@@ -531,8 +533,21 @@ impl UiApp {
             self.pending_jump = None;
             ctx.request_repaint();
         } else {
+            let wanted = (conv.clone(), msg.clone());
+            // Once the newest page is there: what is asked for goes before its oldest message.
+            let loaded = state
+                .messages(&wanted.0)
+                .is_some_and(|w| !w.is_empty() && !w.is_loading_older());
+            if loaded && self.jump_asked.as_ref() != Some(&wanted) {
+                let target = zalor_model::HistoryTarget::Message(wanted.1.clone());
+                let command = core.state_mut().request_history_at(&wanted.0, target);
+                core.dispatch_all(command);
+                self.jump_asked = Some(wanted);
+            }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
         }
+        self.jump_asked = None;
     }
 
     /// Mutes or unmutes conversations, from the chat list's row menu or the info panel's Mute.

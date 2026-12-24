@@ -159,6 +159,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             ..ModelOptions::default()
         },
     );
+    notify::apply_file_prefs(&app);
     // The last run's chat list, before the first frame and any network call.
     let cache_saver = cache::data_dir().filter(|_| !live::DEMO).and_then(|dir| {
         let restored = cache::restore(&model, &dir);
