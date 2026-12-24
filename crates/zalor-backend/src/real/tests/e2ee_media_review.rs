@@ -495,9 +495,11 @@ fn a_refused_caption_is_retried_without_its_media() {
     assert!(matches!(&kept[0].payload, Payload::Text(t) if t == "xem này"));
     drop((h, conn));
 
-    let (mut h, mut conn) = ready_over(&mine, &others.stores[0].1, |dir| {
-        assert!(store::save(dir, UID, &kept))
-    });
+    let seed = |dir: &std::path::Path| {
+        let written = store::save(dir, UID, &kept);
+        assert!(written);
+    };
+    let (mut h, mut conn) = ready_over(&mine, &others.stores[0].1, seed);
     h.run_until("the caption, back", |s, _| failed_caption(s).is_some());
     let retry = h.state.retry_send(&u3(), local_id).expect("a retry");
     h.http
