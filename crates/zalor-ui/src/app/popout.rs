@@ -5,6 +5,8 @@
 //! The privacy rules are the main window's: locking the app, signing out or another account
 //! closes them all, hiding a chat closes its window, and a hidden chat does not get one.
 
+#![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
+
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
 use super::*;

@@ -114,6 +114,7 @@ fn score(query: &Query, raw: &str, name: &str) -> Option<u32> {
 
 /// Every row for `raw`, best first: by match, then last used, then the order given (newest
 /// chats first, then settings and actions, then other people).
+#[expect(clippy::too_many_lines, reason = "one block per kind of row")]
 fn rows(state: &State, raw: &str, recent: &[Pick], ctx: &Context) -> Vec<Item> {
     let query = Query::new(raw);
     let mut found: Vec<(u32, usize, Item)> = Vec::new();
@@ -236,11 +237,6 @@ impl Palette {
         self.query.clear();
         self.selected = 0;
         self.rows = None;
-    }
-
-    #[cfg(test)]
-    pub fn is_open(&self) -> bool {
-        self.open
     }
 
     /// Draws the palette when open and returns what was picked, which closes it.

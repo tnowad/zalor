@@ -10,6 +10,7 @@ use crate::shortcuts::{Action, BINDINGS, Binding, Scope};
 
 /// Modifiers and one key, as stored.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(clippy::struct_excessive_bools, reason = "the four modifier keys")]
 pub struct KeyChord {
     /// Ctrl, or Command on macOS.
     pub command: bool,

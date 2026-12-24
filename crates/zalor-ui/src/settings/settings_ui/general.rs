@@ -42,6 +42,24 @@ pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     })
 }
 
+/// High contrast and reduced motion.
+fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
+    for (value, label, hint) in [
+        (
+            &mut prefs.access.high_contrast,
+            t("settings.high_contrast"),
+            t("settings.high_contrast_hint"),
+        ),
+        (
+            &mut prefs.access.reduce_motion,
+            t("settings.reduce_motion"),
+            t("settings.reduce_motion_hint"),
+        ),
+    ] {
+        switch::setting(ui, value, label, Some(hint), true);
+    }
+}
+
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -69,20 +87,7 @@ pub(crate) fn general(
         let options = ThemeChoice::ALL.map(|c| (c, t(c.label_key())));
         radio::show(ui, "theme", &options, &mut prefs.theme);
         note(ui, t("settings.theme_note"));
-        for (value, label, hint) in [
-            (
-                &mut prefs.access.high_contrast,
-                t("settings.high_contrast"),
-                t("settings.high_contrast_hint"),
-            ),
-            (
-                &mut prefs.access.reduce_motion,
-                t("settings.reduce_motion"),
-                t("settings.reduce_motion_hint"),
-            ),
-        ] {
-            switch::setting(ui, value, label, Some(hint), true);
-        }
+        access_switches(ui, prefs);
     });
     card(ui, t("settings.calls_media"), |ui| {
         switch::setting(

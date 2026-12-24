@@ -72,9 +72,7 @@ impl KeysState {
         }
         let mac = ui.ctx().os().is_mac();
         let chord = KeyChord::pressed(key, modifiers, mac);
-        self.refused = if !chord.usable() {
-            Some(Refused::Bare)
-        } else {
+        self.refused = if chord.usable() {
             keymap::taken_by(
                 action,
                 &chord,
@@ -83,6 +81,8 @@ impl KeysState {
                 &prefs.screenshot_keys,
             )
             .map(Refused::Taken)
+        } else {
+            Some(Refused::Bare)
         };
         if self.refused.is_none()
             && let Some(id) = keymap::id(action)
