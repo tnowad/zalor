@@ -250,6 +250,7 @@ impl JoinDialog {
                     .hint_text(t("gadmin.join_hint"))
                     .desired_width(ui.available_width() - 110.0),
             );
+            crate::keyboard::set(&field, crate::keyboard::Kind::Code);
             let go = ui
                 .add_enabled(link.is_some(), egui::Button::new(t("gadmin.join_lookup")))
                 .clicked()

@@ -209,6 +209,7 @@ impl StickerPanel {
                 .desired_width(inner.width() - clear_width - 8.0)
                 .margin(egui::Margin::symmetric(10, 4)),
         );
+        crate::keyboard::set(&edit, crate::keyboard::Kind::Search);
         if !self.search.is_empty() {
             let x = Rect::from_center_size(
                 pos2(inner.right() - 12.0, inner.center().y),

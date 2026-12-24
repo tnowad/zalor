@@ -312,7 +312,7 @@ fn nickname_body(ui: &mut Ui, state: &State, user: &UserId, draft: &mut String) 
     ui.horizontal(|ui| {
         ui.add_space(16.0);
         ui.vertical(|ui| {
-            ui.set_max_width(340.0);
+            crate::modal::max_width(ui, 340.0);
             let real = state.real_name(user).unwrap_or_default();
             ui.label(RichText::new(real).strong());
             ui.label(RichText::new(t("row.nickname_hint")).color(p.text_secondary));
@@ -346,7 +346,7 @@ fn unfriend_body(ui: &mut Ui, state: &State, user: &UserId) -> bool {
     ui.horizontal(|ui| {
         ui.add_space(16.0);
         ui.vertical(|ui| {
-            ui.set_max_width(340.0);
+            crate::modal::max_width(ui, 340.0);
             ui.label(RichText::new(state.display_name(user)).strong());
             ui.label(t("row.unfriend_body"));
         });
@@ -376,7 +376,7 @@ pub(crate) fn report_body(
     ui.horizontal(|ui| {
         ui.add_space(16.0);
         ui.vertical(|ui| {
-            ui.set_max_width(380.0);
+            crate::modal::max_width(ui, 380.0);
             match status {
                 Some(ReportState::Sent) => {
                     ui.label(t("report.sent"));
@@ -425,17 +425,19 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
     ui.horizontal(|ui| {
         ui.add_space(16.0);
         ui.vertical(|ui| {
-            ui.set_max_width(340.0);
+            crate::modal::max_width(ui, 340.0);
             ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
             ui.add_space(6.0);
             let pin_field = |ui: &mut Ui, text: &mut String, hint: &'static str| {
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(text)
                         .password(true)
                         .char_limit(4)
                         .hint_text(t(hint))
                         .desired_width(160.0),
-                )
+                );
+                crate::keyboard::set(&field, crate::keyboard::Kind::Number);
+                field
             };
             pin_field(ui, &mut d.first, "hidden.pin_new");
             let again = pin_field(ui, &mut d.second, "hidden.pin_again");

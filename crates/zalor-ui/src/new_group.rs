@@ -199,7 +199,7 @@ impl NewGroupDialog {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(16.0);
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text(format!(
                         "{} {}",
@@ -208,6 +208,7 @@ impl NewGroupDialog {
                     ))
                     .desired_width(ui.available_width() - 16.0),
             );
+            crate::keyboard::set(&field, crate::keyboard::Kind::Search);
         });
         if let Some(found) = self.phones.answer(state) {
             for (id, name) in found {
