@@ -14,8 +14,7 @@ use std::sync::mpsc::Receiver;
 
 use chrono::Datelike;
 use egui::{
-    Align, Color32, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Ui,
-    vec2,
+    Color32, Context, Id, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Ui, Vec2, vec2,
 };
 use zalor_model::my_profile::{
     AvatarProblem, MIN_BIRTH_YEAR, check_avatar, days_in, max_birth_year,
@@ -23,9 +22,16 @@ use zalor_model::my_profile::{
 use zalor_model::{Crop, Date, EditFailure, EditProblem, Gender, ProfileEdit, State, UserMode};
 
 use crate::attach::pick::{self, PickKind};
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, Footer};
+use crate::components::dropdown::Dropdown;
+use crate::components::radio::Radio;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::toast::Toast;
 use crate::i18n::t;
 use crate::model::ModelCore;
-use crate::{modal, theme};
+use crate::tokens::{space, text};
+use crate::{input_mode, modal, theme};
 
 /// A dialog somebody asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,8 +56,6 @@ fn take_requests(ctx: &Context) -> Vec<Request> {
     ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Vec<Request>>(Id::NULL.with(BUS))))
 }
 
-/// How long the success line stays up, in seconds.
-const TOAST_SECS: f64 = 3.0;
 /// The crop square's side on screen.
 const CROP_SIDE: f32 = 320.0;
 /// The farthest the crop zooms in.
@@ -67,7 +71,7 @@ pub struct MyProfileUi {
     history: Option<crate::profile_media_ui::HistoryDialog>,
     /// Waiting for an earlier picture to become the current one: the count of saves before.
     reusing: Option<u32>,
-    toast: Option<(String, f64)>,
+    toast: Toast,
 }
 
 impl MyProfileUi {
@@ -97,10 +101,10 @@ impl MyProfileUi {
         }
         let now = ctx.input(|i| i.time);
         if let Some(text) = self.show_edit(ctx, core) {
-            self.toast = Some((text, now + TOAST_SECS));
+            self.toast.say(text, now);
         }
         if let Some(text) = self.show_avatar(ctx, core) {
-            self.toast = Some((text, now + TOAST_SECS));
+            self.toast.say(text, now);
         }
         if let Some(dialog) = &mut self.history {
             let saved = core.state().my_profile().avatar_saved();
@@ -114,37 +118,17 @@ impl MyProfileUi {
         if let Some(before) = self.reusing {
             if core.state().my_profile().avatar_saved() != before {
                 self.reusing = None;
-                self.toast = Some((t("myprofile.avatar_changed").to_owned(), now + TOAST_SECS));
+                self.toast.say(t("myprofile.avatar_changed"), now);
             } else if core.state().my_profile().failure().is_some() {
                 self.reusing = None;
                 core.state_mut().my_profile_mut().clear_failure();
-                self.toast = Some((t("myprofile.avatar_failed").to_owned(), now + TOAST_SECS));
+                self.toast.say(t("myprofile.avatar_failed"), now);
             }
         }
         if core.state_mut().my_profile_mut().take_mode_failed() {
-            self.toast = Some((t("myprofile.mode_failed").to_owned(), now + TOAST_SECS));
+            self.toast.say(t("myprofile.mode_failed"), now);
         }
-        self.show_toast(ctx, now);
-    }
-
-    fn show_toast(&mut self, ctx: &Context, now: f64) {
-        let Some((text, until)) = &self.toast else {
-            return;
-        };
-        if now >= *until {
-            self.toast = None;
-            return;
-        }
-        let text = text.clone();
-        egui::Area::new(Id::NULL.with("zalor-my-profile-toast"))
-            .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -48.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(text);
-                });
-            });
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        self.toast.show(ctx, "my-profile");
     }
 
     fn show_edit(&mut self, ctx: &Context, core: &mut ModelCore) -> Option<String> {
@@ -391,46 +375,35 @@ impl EditDialog {
                 if self.confirm {
                     ui.label(
                         RichText::new(t("myprofile.save_ask"))
-                            .size(15.0)
+                            .size(text::SUBTITLE)
                             .color(p.text),
                     );
-                    ui.add_space(8.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        #[allow(clippy::too_many_lines)]
-                        if ui
-                            .add_enabled(
-                                !saving,
-                                egui::Button::new(
-                                    RichText::new(t("myprofile.yes")).color(p.on_primary),
-                                )
-                                .fill(p.primary),
-                            )
-                            .clicked()
-                        {
-                            out.save = true;
-                        }
-                        if ui.button(t("myprofile.no")).clicked() {
-                            out.close = true;
-                        }
-                    });
+                    ui.add_space(space::M);
+                    let footer = Footer::new(t("myprofile.yes"))
+                        .cancel_label(t("myprofile.no"))
+                        .enabled(!saving);
+                    match footer.show(ui) {
+                        Some(Choice::Confirm) => out.save = true,
+                        Some(Choice::Cancel) => out.close = true,
+                        None => {}
+                    }
                     return;
                 }
                 if let Some(e) = self.general_error() {
                     ui.label(RichText::new(e).color(p.error));
                 }
                 label(ui, t("myprofile.display_name"));
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text(t("myprofile.name_hint"))
-                        .desired_width(ui.available_width()),
-                );
+                let response = TextField::new("my-profile-name", &mut self.name)
+                    .hint(t("myprofile.name_hint"))
+                    .style(FieldStyle::Filled)
+                    .show(ui);
                 if response.changed() {
                     self.name = zalor_model::my_profile::clean_name(&self.name);
                     self.problem = None;
                     self.failure = None;
                 }
                 match self.name_error() {
-                    Some(e) => ui.label(RichText::new(e).size(12.0).color(p.error)),
+                    Some(e) => ui.label(RichText::new(e).size(text::CAPTION).color(p.error)),
                     None => ui.label(
                         RichText::new(t("myprofile.name_rules"))
                             .size(12.0)
@@ -440,24 +413,28 @@ impl EditDialog {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(t("myprofile.personal"))
-                        .font(theme::semibold(15.0))
+                        .font(theme::semibold(text::SUBTITLE))
                         .color(p.text),
                 );
                 label(ui, t("myprofile.gender"));
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     for (g, key) in [
                         (Gender::Male, "myprofile.male"),
                         (Gender::Female, "myprofile.female"),
                     ] {
-                        if ui.radio(self.gender == Some(g), t(key)).clicked() {
+                        let id = Id::NULL.with(("my-profile-gender", key));
+                        if Radio::new(id, self.gender == Some(g), t(key))
+                            .show(ui)
+                            .clicked()
+                        {
                             self.gender = Some(g);
                             self.problem = None;
                         }
-                        ui.add_space(24.0);
+                        ui.add_space(space::XXL);
                     }
                 });
                 if let Some(e) = self.gender_error() {
-                    ui.label(RichText::new(e).size(12.0).color(p.error));
+                    ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
                 }
                 label(ui, t("myprofile.birthday"));
                 if self.date_row(ui) {
@@ -465,24 +442,18 @@ impl EditDialog {
                     self.failure = None;
                 }
                 if let Some(e) = self.birthday_error() {
-                    ui.label(RichText::new(e).size(12.0).color(p.error));
+                    ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
                 }
                 ui.add_space(8.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let button =
-                        egui::Button::new(RichText::new(t("myprofile.update")).color(p.on_primary))
-                            .fill(p.primary);
-                    if ui.add_enabled(self.can_save() && !saving, button).clicked() {
-                        out.save = true;
-                    }
-                    if ui.button(t("myprofile.cancel")).clicked() {
-                        if self.dirty() {
-                            self.confirm = true;
-                        } else {
-                            out.close = true;
-                        }
-                    }
-                });
+                let footer = Footer::new(t("myprofile.update"))
+                    .cancel_label(t("myprofile.cancel"))
+                    .enabled(self.can_save() && !saving);
+                match footer.show(ui) {
+                    Some(Choice::Confirm) => out.save = true,
+                    Some(Choice::Cancel) if self.dirty() => self.confirm = true,
+                    Some(Choice::Cancel) => out.close = true,
+                    None => {}
+                }
             });
         out
     }
@@ -491,7 +462,7 @@ impl EditDialog {
     fn date_row(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         let max_year = max_birth_year(today());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let days = if self.year != 0 && self.month != 0 {
                 days_in(self.year, self.month)
             } else {
@@ -512,18 +483,14 @@ impl EditDialog {
                 1..=12,
             );
             let mut year = self.year;
-            egui::ComboBox::from_id_salt("zalor-dob-year")
+            let years: Vec<_> = (MIN_BIRTH_YEAR..=max_year)
+                .rev()
+                .map(|y| (y, y.to_string()))
+                .collect();
+            Dropdown::new("zalor-dob-year", t("myprofile.year"))
                 .width(90.0)
-                .selected_text(if year == 0 {
-                    t("myprofile.year").to_owned()
-                } else {
-                    year.to_string()
-                })
-                .show_ui(ui, |ui| {
-                    for y in (MIN_BIRTH_YEAR..=max_year).rev() {
-                        ui.selectable_value(&mut year, y, y.to_string());
-                    }
-                });
+                .placeholder(t("myprofile.year"))
+                .show(ui, &years, &mut year);
             if year != self.year {
                 self.year = year;
                 changed = true;
@@ -537,9 +504,13 @@ impl EditDialog {
     }
 }
 
-fn label(ui: &mut Ui, text: &str) {
+fn label(ui: &mut Ui, line: &str) {
     let p = theme::palette(ui);
-    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+    ui.label(
+        RichText::new(line)
+            .size(text::CAPTION)
+            .color(p.text_secondary),
+    );
 }
 
 /// A drop-down of `range`, showing `hint` while `value` is 0.
@@ -550,20 +521,11 @@ fn pick_number(
     value: &mut u8,
     range: std::ops::RangeInclusive<u8>,
 ) -> bool {
-    let before = *value;
-    egui::ComboBox::from_id_salt(id)
-        .width(64.0)
-        .selected_text(if *value == 0 {
-            hint.to_owned()
-        } else {
-            value.to_string()
-        })
-        .show_ui(ui, |ui| {
-            for n in range {
-                ui.selectable_value(value, n, n.to_string());
-            }
-        });
-    *value != before
+    let numbers: Vec<_> = range.map(|n| (n, n.to_string())).collect();
+    Dropdown::new(id, hint)
+        .width(72.0)
+        .placeholder(hint)
+        .show(ui, &numbers, value)
 }
 
 /// Today's date, from the local clock.
@@ -731,60 +693,56 @@ impl AvatarDialog {
                 }
                 if let Some((loaded, texture)) = &self.picture {
                     let (w, h) = (loaded.width, loaded.height);
+                    let half = ui.ctx().content_rect().height() / 2.0;
+                    let side = CROP_SIDE.min(ui.available_width()).min(half.max(160.0));
                     ui.vertical_centered(|ui| {
-                        let (rect, response) = ui.allocate_exact_size(
-                            vec2(CROP_SIDE, CROP_SIDE),
-                            Sense::click_and_drag(),
-                        );
+                        let (rect, response) =
+                            ui.allocate_exact_size(Vec2::splat(side), Sense::click_and_drag());
                         let crop = Crop::zoomed(w, h, self.zoom, self.cx, self.cy);
                         if let Some(texture) = texture {
                             paint_crop(ui, rect, texture, crop, (w, h));
                         }
                         if response.dragged() {
                             let d = response.drag_delta();
-                            let per_px = crop.side as f32 / CROP_SIDE;
+                            let per_px = crop.side as f32 / side;
                             self.cx = (self.cx - d.x * per_px / w as f32).clamp(0.0, 1.0);
                             self.cy = (self.cy - d.y * per_px / h as f32).clamp(0.0, 1.0);
                         }
-                        if response.hovered() {
-                            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-                            self.zoom = (self.zoom + scroll * 0.004).clamp(1.0, MAX_ZOOM);
+                        if response.hovered() || response.dragged() {
+                            // The wheel, and two fingers apart or together.
+                            let (scroll, pinch) =
+                                ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
+                            self.zoom = (self.zoom * pinch + scroll * 0.004).clamp(1.0, MAX_ZOOM);
                         }
                     });
                     ui.horizontal(|ui| {
                         label(ui, t("myprofile.zoom"));
+                        // egui's slider grows with this.
+                        ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), 18.0);
                         ui.add(egui::Slider::new(&mut self.zoom, 1.0..=MAX_ZOOM).show_value(false));
                     });
                 }
-                ui.add_space(4.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some((loaded, _)) = &self.picture {
-                        let button = egui::Button::new(
-                            RichText::new(t("myprofile.update")).color(p.on_primary),
-                        )
-                        .fill(p.primary);
-                        if ui.add_enabled(!saving, button).clicked() {
-                            let crop = Crop::zoomed(
-                                loaded.width,
-                                loaded.height,
-                                self.zoom,
-                                self.cx,
-                                self.cy,
-                            );
-                            out.send = Some((loaded.bytes.clone(), crop));
-                        }
+                ui.add_space(space::XS);
+                ui.horizontal_wrapped(|ui| {
+                    if let Some((loaded, _)) = &self.picture
+                        && Button::primary(t("myprofile.update"))
+                            .enabled(!saving)
+                            .show(ui)
+                            .clicked()
+                    {
+                        let crop =
+                            Crop::zoomed(loaded.width, loaded.height, self.zoom, self.cx, self.cy);
+                        out.send = Some((loaded.bytes.clone(), crop));
                     }
-                    if ui.button(t("myprofile.cancel")).clicked() {
-                        out.cancel = true;
-                    }
-                    if ui
-                        .add_enabled(
-                            !busy_picking && !saving,
-                            egui::Button::new(t("myprofile.choose_photo")),
-                        )
+                    if Button::secondary(t("myprofile.choose_photo"))
+                        .enabled(!busy_picking && !saving)
+                        .show(ui)
                         .clicked()
                     {
                         out.choose = true;
+                    }
+                    if Button::secondary(t("myprofile.cancel")).show(ui).clicked() {
+                        out.cancel = true;
                     }
                     if saving || busy_picking {
                         ui.add(egui::Spinner::new());
@@ -810,7 +768,7 @@ fn paint_crop(ui: &Ui, rect: Rect, texture: &TextureHandle, crop: Crop, size: (u
     painter.image(texture.id(), rect, uv, Color32::WHITE);
     painter.circle_stroke(
         rect.center(),
-        CROP_SIDE / 2.0 - 1.0,
+        rect.width() / 2.0 - 1.0,
         Stroke::new(2.0, Color32::WHITE),
     );
     painter.rect_stroke(
@@ -829,30 +787,22 @@ pub fn mode_picker(ui: &mut Ui, state: &State) -> Option<UserMode> {
     let p = theme::palette(ui);
     let current = state.user_mode().verified();
     let mut picked = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.allocate_ui_with_layout(
             vec2(100.0, 18.0),
-            Layout::left_to_right(Align::Center),
+            egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(100.0);
                 ui.label(RichText::new(t("myprofile.mode")).color(p.text_secondary));
             },
         );
-        for (mode, key, colour) in [
-            (
-                UserMode::Available,
-                "myprofile.mode_online",
-                Color32::from_rgb(0x2b, 0xb6, 0x73),
-            ),
-            (UserMode::Busy, "myprofile.mode_busy", p.error),
+        for (mode, key) in [
+            (UserMode::Available, "myprofile.mode_online"),
+            (UserMode::Busy, "myprofile.mode_busy"),
         ] {
-            let text = RichText::new(format!("\u{2022} {}", t(key)));
-            let text = if current == mode {
-                text.color(colour)
-            } else {
-                text
-            };
-            if ui.selectable_label(current == mode, text).clicked() {
+            let id = Id::NULL.with(("user-mode", key));
+            let line = format!("\u{2022} {}", t(key));
+            if Radio::new(id, current == mode, &line).show(ui).clicked() {
                 picked = Some(mode);
             }
         }
@@ -984,5 +934,38 @@ mod tests {
             vec![Request::EditProfile, Request::ChangeAvatar]
         );
         assert!(take_requests(&ctx).is_empty());
+    }
+
+    #[test]
+    fn the_avatar_dialog_works_under_a_finger_at_every_size() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut profile = MyProfileUi {
+            avatar: Some(AvatarDialog {
+                // No file dialog: a picture is already chosen.
+                pick: None,
+                load: None,
+                picture: Some((
+                    Loaded {
+                        bytes: Vec::new(),
+                        width: 640,
+                        height: 480,
+                        preview: egui::ColorImage::filled([4, 3], Color32::GRAY),
+                    },
+                    None,
+                )),
+                zoom: 1.0,
+                cx: 0.5,
+                cy: 0.5,
+                error: None,
+                sent: false,
+                baseline: 0,
+                cancelled: false,
+            }),
+            ..MyProfileUi::default()
+        };
+        crate::responsive_tests::fits_a_finger("avatar", |ui| {
+            profile.show(ui.ctx(), &mut model.lock());
+        });
+        assert!(profile.avatar.is_some(), "still open");
     }
 }

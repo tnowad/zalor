@@ -11,18 +11,27 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use chrono::{Local, TimeZone};
-use egui::{RichText, Ui};
+use egui::{Id, RichText, Ui};
 use zalor_model::{ConvId, PrivacyKey, State};
 
 use crate::app_prefs::{
     AppPrefs, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice, format_minute, parse_minute,
 };
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
-use crate::dialogs::{DialogAction, card, zoom_row};
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dropdown::Dropdown;
+use crate::components::list_row::ListRow;
+use crate::components::section::{self, card};
+use crate::components::switch;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::{loading, radio};
+use crate::dialogs::{DialogAction, zoom_row};
 use crate::i18n::{Lang, t, tf};
 use crate::screenshot_keys::{self, ShotKeys};
 use crate::shortcuts::{self, Action, BINDINGS, Scope};
 use crate::theme;
+use crate::tokens::{space, text};
 
 /// What the pages remember between frames.
 #[derive(Default)]
@@ -144,26 +153,13 @@ impl SettingsState {
 
 // ---- helpers ---------------------------------------------------------------------------------
 
-/// A switch with an explanation under it.
-pub(crate) fn switch(
-    ui: &mut Ui,
-    value: &mut bool,
-    label: &str,
-    hint: Option<&str>,
-    enabled: bool,
-) {
+fn note(ui: &mut Ui, note: &str) {
     let p = theme::palette(ui);
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.checkbox(value, label);
-        if let Some(hint) = hint {
-            ui.label(RichText::new(hint).size(12.0).color(p.text_secondary));
-        }
-    });
-}
-
-fn note(ui: &mut Ui, text: &str) {
-    let p = theme::palette(ui);
-    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+    ui.label(
+        RichText::new(note)
+            .size(text::CAPTION)
+            .color(p.text_secondary),
+    );
 }
 
 /// A dropdown that looks like the official one: a white field with a 1 px border and a 4 px
@@ -206,31 +202,29 @@ pub(crate) fn dropdown(ui: &mut Ui, id: &str, shown: &str, items: impl FnOnce(&m
     });
 }
 
-/// The least width of a [`dropdown`] field, and its height with the default padding.
+/// The least width of a [`dropdown`] field.
 const DROPDOWN_WIDTH: f32 = 127.0;
-const DROPDOWN_HEIGHT: f32 = 41.0;
+/// About what the language dropdown takes.
+const LANGUAGE_WIDTH: f32 = 160.0;
 
 // ---- general ---------------------------------------------------------------------------------
 
 /// What pasting copied spreadsheet cells does.
 fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.sheet_paste"), |ui| {
-        ui.horizontal(|ui| {
-            for (mode, key) in [
-                (SheetPaste::Ask, "settings.sheet_paste_ask"),
-                (SheetPaste::Photo, "composer.sheet_photo"),
-                (SheetPaste::Text, "composer.sheet_text"),
-            ] {
-                ui.selectable_value(&mut prefs.sheet_paste, mode, t(key));
-            }
-        });
+        let options = [
+            (SheetPaste::Ask, t("settings.sheet_paste_ask")),
+            (SheetPaste::Photo, t("composer.sheet_photo")),
+            (SheetPaste::Text, t("composer.sheet_text")),
+        ];
+        radio::show(ui, "sheet-paste", &options, &mut prefs.sheet_paste);
     });
 }
 
 /// The sticker suggestions switch.
 fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.stickers"), |ui| {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.sticker_suggest,
             t("settings.sticker_suggest"),
@@ -240,10 +234,6 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one page: a flat list of cards and switches"
-)]
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -255,37 +245,25 @@ pub(crate) fn general(
         actions.push(DialogAction::PrivacyLoad);
     }
     card(ui, t("settings.language"), |ui| {
-        ui.horizontal(|ui| {
-            ui.set_min_height(DROPDOWN_HEIGHT);
-            ui.label(t("settings.language_label"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let shown = prefs
-                    .language
-                    .map_or(t("settings.language_system"), Lang::native_name);
-                dropdown(ui, "zalor-language", shown, |ui| {
-                    ui.selectable_value(&mut prefs.language, None, t("settings.language_system"));
-                    for lang in Lang::ALL {
-                        ui.selectable_value(&mut prefs.language, Some(lang), lang.native_name());
-                    }
-                });
-            });
+        let label = t("settings.language_label");
+        section::setting(ui, label, None, LANGUAGE_WIDTH, |ui| {
+            let mut options = vec![(None, t("settings.language_system"))];
+            options.extend(Lang::ALL.into_iter().map(|l| (Some(l), l.native_name())));
+            Dropdown::new("zalor-language", label)
+                .width(LANGUAGE_WIDTH)
+                .show(ui, &options, &mut prefs.language);
         });
         note(ui, t("settings.language_note"));
     });
     card(ui, t("settings.appearance"), |ui| {
         zoom_row(ui);
-        ui.horizontal(|ui| {
-            ui.label(t("settings.theme"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for choice in ThemeChoice::ALL.into_iter().rev() {
-                    ui.selectable_value(&mut prefs.theme, choice, t(choice.label_key()));
-                }
-            });
-        });
+        ui.label(t("settings.theme"));
+        let options = ThemeChoice::ALL.map(|c| (c, t(c.label_key())));
+        radio::show(ui, "theme", &options, &mut prefs.theme);
         note(ui, t("settings.theme_note"));
     });
     card(ui, t("settings.calls_media"), |ui| {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.pause_media_in_calls,
             t("settings.pause_media_calls"),
@@ -295,7 +273,7 @@ pub(crate) fn general(
     });
     sticker_card(ui, prefs);
     card(ui, t("settings.startup"), |ui| {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.autostart,
             t("settings.autostart"),
@@ -303,21 +281,21 @@ pub(crate) fn general(
             true,
         );
         let autostart = prefs.autostart;
-        switch(
+        switch::setting(
             ui,
             &mut prefs.start_minimized,
             t("settings.start_minimized"),
             None,
             autostart,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.close_to_tray,
             t("settings.close_to_tray"),
             Some(t("settings.close_to_tray_hint")),
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.status_on_taskbar,
             t("settings.status_on_taskbar"),
@@ -326,7 +304,7 @@ pub(crate) fn general(
         );
     });
     card(ui, t("settings.security"), |ui| {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.keyring,
             t("settings.keyring"),
@@ -349,7 +327,7 @@ pub(crate) fn general(
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {
-            switch(
+            switch::setting(
                 ui,
                 &mut prefs.desktop_search,
                 t("settings.desktop_search"),
@@ -361,6 +339,7 @@ pub(crate) fn general(
     sheet_paste_card(ui, prefs);
 }
 
+#[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]
 fn messages_card(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -368,56 +347,56 @@ fn messages_card(
     actions: &mut Vec<DialogAction>,
 ) {
     card(ui, t("settings.messages"), |ui| {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.show_typing,
             t("settings.show_typing"),
             Some(t("settings.show_typing_hint")),
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.react_button,
             t("settings.react_button"),
             None,
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.double_click_reply,
             t("settings.double_click_reply"),
             None,
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.suggest_mentions,
             t("settings.suggest_mentions"),
             Some(t("settings.suggest_mentions_hint")),
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.enter_sends,
             t("settings.enter_sends"),
             Some(t("settings.enter_sends_hint")),
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.play_voices_in_sequence,
             t("settings.voice_sequence"),
             None,
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.auto_voice_text,
             t("settings.auto_voice_text"),
             Some(t("settings.auto_voice_text_hint")),
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.open_at_last_seen,
             t("settings.open_at_last_seen"),
@@ -425,29 +404,29 @@ fn messages_card(
             true,
         );
         #[cfg(not(target_arch = "wasm32"))]
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.detect_qr,
             t("settings.detect_qr"),
             None,
             true,
         );
-        switch(
+        switch::setting(
             ui,
             &mut prefs.chat.undo_delete,
             t("settings.undo_delete"),
             Some(t("settings.undo_delete_hint")),
             true,
         );
-        ui.horizontal(|ui| {
-            ui.label(t("settings.text_size"));
-            for (size, (key, _)) in (0u8..).zip(crate::chat_prefs::TEXT_SIZES) {
-                ui.radio_value(&mut prefs.chat.text_size, size, t(key));
-            }
-        });
+        ui.label(t("settings.text_size"));
+        let sizes: Vec<_> = (0u8..)
+            .zip(crate::chat_prefs::TEXT_SIZES)
+            .map(|(size, (key, _))| (size, t(key)))
+            .collect();
+        radio::show(ui, "text-size", &sizes, &mut prefs.chat.text_size);
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
-        switch(
+        switch::setting(
             ui,
             &mut prefs.avatar_background,
             t("settings.avatar_background"),
@@ -455,16 +434,21 @@ fn messages_card(
             light,
         );
         // Stored on the account, not on this computer (`archived_chat_status`).
-        ui.add_enabled_ui(state.privacy().loaded(), |ui| {
-            let mut on = state.privacy().separate_tabs();
-            if ui.checkbox(&mut on, t("settings.separate_tabs")).changed() {
-                actions.push(DialogAction::PrivacySet(
-                    PrivacyKey::ArchivedChatStatus,
-                    on.into(),
-                ));
-            }
-            note(ui, t("settings.separate_tabs_hint"));
-        });
+        let mut on = state.privacy().separate_tabs();
+        if switch::setting(
+            ui,
+            &mut on,
+            t("settings.separate_tabs"),
+            Some(t("settings.separate_tabs_hint")),
+            state.privacy().loaded(),
+        )
+        .changed()
+        {
+            actions.push(DialogAction::PrivacySet(
+                PrivacyKey::ArchivedChatStatus,
+                on.into(),
+            ));
+        }
     });
 }
 
@@ -472,7 +456,7 @@ fn messages_card(
 /// service).
 fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
     if cfg!(target_os = "linux") {
-        switch(
+        switch::setting(
             ui,
             &mut prefs.lock_with_screen,
             t("applock.with_screen"),
@@ -488,26 +472,11 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
     let Some(account) = state.account() else {
         return;
     };
-    let p = theme::palette(ui);
     let on = prefs.app_lock.get(account.user_id.as_str()).is_some();
-    ui.add_space(6.0);
-    let response = ui
-        .horizontal(|ui| {
-            ui.label(RichText::new(t("applock.row")).color(p.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    RichText::new(t(if on { "applock.on" } else { "applock.off" })).color(if on {
-                        p.primary
-                    } else {
-                        p.text_secondary
-                    }),
-                );
-            });
-        })
-        .response
-        .interact(egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
+    ui.add_space(space::S);
+    let row = ListRow::new(Id::NULL.with("zalor-app-lock-row"), t("applock.row"))
+        .note(Some(t(if on { "applock.on" } else { "applock.off" })));
+    if row.show(ui).clicked() {
         crate::app_lock_ui::request(ui.ctx(), crate::app_lock_ui::Request::Manage);
     }
     note(
@@ -532,7 +501,7 @@ fn notification_switches(
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
         ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
     }
-    if ui.button(t("autoreply.manage")).clicked() {
+    if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
         crate::autoreply_ui::request(ui.ctx());
     }
     let NotifyPrefs {
@@ -550,7 +519,7 @@ fn notification_switches(
         reactions,
         birthdays,
     } = &mut prefs.notify;
-    switch(
+    switch::setting(
         ui,
         enabled,
         t("settings.notify_enabled"),
@@ -558,10 +527,10 @@ fn notification_switches(
         true,
     );
     let on = *enabled;
-    switch(ui, direct, t("settings.notify_direct"), None, on);
-    switch(ui, groups, t("settings.notify_groups"), None, on);
-    switch(ui, sound, t("settings.notify_sound"), None, on);
-    switch(
+    switch::setting(ui, direct, t("settings.notify_direct"), None, on);
+    switch::setting(ui, groups, t("settings.notify_groups"), None, on);
+    switch::setting(ui, sound, t("settings.notify_sound"), None, on);
+    switch::setting(
         ui,
         preview,
         t("settings.notify_preview"),
@@ -569,30 +538,30 @@ fn notification_switches(
         on,
     );
     let previews = on && *preview;
-    switch(
+    switch::setting(
         ui,
         preview_direct,
         t("settings.notify_preview_direct"),
         None,
         previews && *direct,
     );
-    switch(
+    switch::setting(
         ui,
         preview_groups,
         t("settings.notify_preview_groups"),
         None,
         previews && *groups,
     );
-    switch(ui, reactions, t("settings.notify_reactions"), None, on);
-    switch(ui, birthdays, t("settings.notify_birthdays"), None, on);
-    switch(
+    switch::setting(ui, reactions, t("settings.notify_reactions"), None, on);
+    switch::setting(ui, birthdays, t("settings.notify_birthdays"), None, on);
+    switch::setting(
         ui,
         muted_mentions,
         t("settings.notify_muted_mentions"),
         Some(t("settings.notify_muted_mentions_hint")),
         on,
     );
-    switch(
+    switch::setting(
         ui,
         calls,
         t("settings.notify_calls"),
@@ -600,7 +569,7 @@ fn notification_switches(
         true,
     );
     ui.separator();
-    switch(
+    switch::setting(
         ui,
         &mut dnd.enabled,
         t("settings.dnd"),
@@ -608,14 +577,15 @@ fn notification_switches(
         on,
     );
     ui.add_enabled_ui(on && dnd.enabled, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(t("settings.dnd_from"));
-            time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
+            let start = &mut dnd.start_minute;
+            time_field(ui, "dnd-start", &mut page.dnd_start, start);
             ui.label(t("settings.dnd_to"));
-            time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
+            time_field(ui, "dnd-end", &mut page.dnd_end, &mut dnd.end_minute);
         });
     });
-    switch(
+    switch::setting(
         ui,
         follow_system_dnd,
         t("settings.follow_system_dnd"),
@@ -649,15 +619,14 @@ pub(crate) fn notifications(
                 .conversation(&ConvId::new(&id))
                 .map_or(id.as_str(), |c| c.name.as_str())
                 .to_owned();
-            ui.horizontal(|ui| {
-                ui.label(name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(t("mute.turn_on")).clicked() {
+            let row = Id::NULL.with(("muted", &id));
+            ListRow::new(row, &name)
+                .subtitle(&mute_until_text(until))
+                .show_with(ui, |ui| {
+                    if Button::secondary(t("mute.turn_on")).show(ui).clicked() {
                         Arc::make_mut(&mut prefs.mutes).unmute(&id);
                     }
-                    ui.weak(mute_until_text(until));
                 });
-            });
         }
         note(ui, t("settings.muted_hint"));
     });
@@ -679,12 +648,18 @@ pub(crate) fn mute_until_text(until_ms: i64) -> String {
     tf("mute.until", &[("when", &when)])
 }
 
+/// Room for `HH:MM`.
+const TIME_WIDTH: f32 = 72.0;
+
 /// A `HH:MM` text field bound to a minute of the day; a text that does not parse is left alone
 /// until it does.
-fn time_field(ui: &mut Ui, text: &mut Option<String>, minute: &mut u16) {
+fn time_field(ui: &mut Ui, id: &str, text: &mut Option<String>, minute: &mut u16) {
     let buffer = text.get_or_insert_with(|| format_minute(*minute));
-    let response = ui.add(egui::TextEdit::singleline(buffer).desired_width(52.0));
-    crate::keyboard::set(&response, crate::keyboard::Kind::Time);
+    let response = TextField::new(id, buffer)
+        .style(FieldStyle::Filled)
+        .width(TIME_WIDTH)
+        .kind(crate::keyboard::Kind::Time)
+        .show(ui);
     if response.changed()
         && let Some(parsed) = parse_minute(buffer)
     {
@@ -737,20 +712,19 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
         if rows.is_empty() {
             continue;
         }
-        ui.label(
-            RichText::new(t(scope.label_key()))
-                .font(theme::semibold(14.0))
-                .color(p.text),
-        );
+        section::title(ui, t(scope.label_key()));
         for (label, keys) in rows {
+            // The keys first: a long name wraps short of them.
             ui.horizontal(|ui| {
-                ui.label(label);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     ui.label(RichText::new(keys).monospace().color(p.text_secondary));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                        ui.add(egui::Label::new(label).wrap());
+                    });
                 });
             });
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 }
 
@@ -776,23 +750,27 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             ),
         ] {
             ui.label(label);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let command = if cfg!(target_os = "macos") {
                     "⌘"
                 } else {
                     "Ctrl"
                 };
-                ui.checkbox(&mut chord.ctrl, command);
-                ui.checkbox(&mut chord.alt, "Alt");
-                ui.checkbox(&mut chord.shift, "Shift");
-                egui::ComboBox::from_id_salt(id)
-                    .width(48.0)
-                    .selected_text(chord.key.to_string())
-                    .show_ui(ui, |ui| {
-                        for key in ('A'..='Z').chain('0'..='9') {
-                            ui.selectable_value(&mut chord.key, key, key.to_string());
-                        }
-                    });
+                for (name, on) in [
+                    (command, &mut chord.ctrl),
+                    ("Alt", &mut chord.alt),
+                    ("Shift", &mut chord.shift),
+                ] {
+                    let box_id = Id::NULL.with((id, name));
+                    if Checkbox::new(box_id, *on, name).show(ui).clicked() {
+                        *on = !*on;
+                    }
+                }
+                let keys: Vec<_> = ('A'..='Z')
+                    .chain('0'..='9')
+                    .map(|key| (key, key.to_string()))
+                    .collect();
+                Dropdown::new(id, label).show(ui, &keys, &mut chord.key);
             });
         }
         if next != now {
@@ -806,7 +784,9 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             ui.colored_label(theme::palette(ui).error, t("settings.shortcut_taken"));
         }
         if prefs.screenshot_keys != ShotKeys::default()
-            && ui.button(t("settings.shortcut_reset")).clicked()
+            && Button::secondary(t("settings.shortcut_reset"))
+                .show(ui)
+                .clicked()
         {
             prefs.screenshot_keys = ShotKeys::default();
             *taken = false;
@@ -836,9 +816,10 @@ pub(crate) fn backup(
 
     card(ui, t("backup.import_title"), |ui| {
         note(ui, t("backup.import_hint"));
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(idle, egui::Button::new(t("backup.choose_file")))
+        ui.horizontal_wrapped(|ui| {
+            if Button::secondary(t("backup.choose_file"))
+                .enabled(idle)
+                .show(ui)
                 .clicked()
             {
                 page.pick(ui.ctx(), Pick::ZaloBackup);
@@ -855,24 +836,18 @@ pub(crate) fn backup(
                 }
             }
         });
-        ui.horizontal(|ui| {
-            ui.label(t("backup.key"));
-            ui.add_enabled(
-                idle,
-                egui::TextEdit::singleline(&mut page.key)
-                    .password(true)
-                    .hint_text(t("backup.key_hint"))
-                    .desired_width(220.0),
-            );
-        });
+        ui.label(t("backup.key"));
+        TextField::new("backup-key", &mut page.key)
+            .password()
+            .hint(t("backup.key_hint"))
+            .style(FieldStyle::Filled)
+            .width(FIELD_WIDTH)
+            .enabled(idle)
+            .show(ui);
         let ready = idle && page.import_path.is_some() && !page.key.trim().is_empty();
-        if ui
-            .add_enabled(
-                ready,
-                egui::Button::new(RichText::new(t("backup.import")).color(p.on_primary))
-                    .fill(p.primary)
-                    .min_size(egui::vec2(0.0, 32.0)),
-            )
+        if Button::primary(t("backup.import"))
+            .enabled(ready)
+            .show(ui)
             .clicked()
             && let Some(path) = page.import_path.clone()
         {
@@ -887,21 +862,29 @@ pub(crate) fn backup(
 
     card(ui, t("backup.own_title"), |ui| {
         note(ui, t("backup.own_hint"));
-        password_field(ui, &mut page.export_password, t("backup.password"));
+        password_field(
+            ui,
+            "export",
+            &mut page.export_password,
+            t("backup.password"),
+        );
         if !page.export_password.is_empty() {
-            password_field(ui, &mut page.export_again, t("backup.password_again"));
+            let again = t("backup.password_again");
+            password_field(ui, "export-again", &mut page.export_again, again);
             note(ui, t("backup.password_warning"));
         }
         let matching = page.export_password.is_empty() || page.export_password == page.export_again;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(idle && matching, egui::Button::new(t("backup.export")))
+        ui.horizontal_wrapped(|ui| {
+            if Button::secondary(t("backup.export"))
+                .enabled(idle && matching)
+                .show(ui)
                 .clicked()
             {
                 page.pick(ui.ctx(), Pick::ExportTo);
             }
-            if ui
-                .add_enabled(idle, egui::Button::new(t("backup.restore")))
+            if Button::secondary(t("backup.restore"))
+                .enabled(idle)
+                .show(ui)
                 .clicked()
             {
                 page.pick(ui.ctx(), Pick::RestoreFrom);
@@ -921,10 +904,12 @@ pub(crate) fn backup(
                 ))
                 .color(p.warn),
             );
-            password_field(ui, &mut page.restore_password, t("backup.password_if_any"));
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(idle, egui::Button::new(t("backup.restore_now")))
+            let hint = t("backup.password_if_any");
+            password_field(ui, "restore", &mut page.restore_password, hint);
+            ui.horizontal_wrapped(|ui| {
+                if Button::danger(t("backup.restore_now"))
+                    .enabled(idle)
+                    .show(ui)
                     .clicked()
                 {
                     page.restore_path = None;
@@ -934,7 +919,7 @@ pub(crate) fn backup(
                         password,
                     }));
                 }
-                if ui.button(t("common.cancel")).clicked() {
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
                     page.restore_path = None;
                     page.restore_password.clear();
                 }
@@ -945,23 +930,23 @@ pub(crate) fn backup(
     progress(ui, status);
 }
 
-fn password_field(ui: &mut Ui, value: &mut String, hint: &str) {
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .password(true)
-            .hint_text(hint)
-            .desired_width(260.0),
-    );
+/// The width of the backup page's fields, where there is room.
+const FIELD_WIDTH: f32 = 260.0;
+
+fn password_field(ui: &mut Ui, id: &str, value: &mut String, hint: &str) {
+    TextField::new(id, value)
+        .password()
+        .hint(hint)
+        .style(FieldStyle::Filled)
+        .width(FIELD_WIDTH)
+        .show(ui);
 }
 
 /// The running job's progress, or how the last one ended.
 fn progress(ui: &mut Ui, status: &BackupStatus) {
     let p = theme::palette(ui);
     if status.busy {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(status.step.map_or("", t));
-        });
+        loading::show(ui, Some(status.step.map_or("", t)));
         if let Some(fraction) = status.fraction {
             ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).show_percentage());
         }
@@ -1066,6 +1051,20 @@ mod tests {
                 self.frame(Vec::new());
             }
             self.frame(Vec::new())
+        }
+
+        /// Turns the wheel over the page until its end is in view.
+        fn scroll_to_end(&mut self) {
+            self.frame(vec![Event::PointerMoved(Pos2::new(600.0, 450.0))]);
+            for _ in 0..30 {
+                self.frame(vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -400.0),
+                    source: egui::MouseWheelSource::Unknown,
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
         }
 
         /// Clicks the painted text `label`. Returns the shapes of the frame after.
@@ -1204,13 +1203,10 @@ mod tests {
         h.storage.report = Some(report());
         with_lang(Lang::En, || {
             let shapes = h.settle();
-            for text in [
-                "Media messages",
-                "Cache",
-                "System data",
-                "Other account(s)",
-                "5.0 KB",
-            ] {
+            assert!(painted(&shapes, "Media messages"), "{:?}", texts(&shapes));
+            h.scroll_to_end();
+            let shapes = h.settle();
+            for text in ["Cache", "System data", "Other account(s)", "5.0 KB"] {
                 assert!(painted(&shapes, text), "{text}: {:?}", texts(&shapes));
             }
             assert!(storage_jobs(&h).is_empty(), "a report is there: no scan");
@@ -1355,6 +1351,8 @@ mod tests {
         Arc::make_mut(&mut h.prefs.mutes).mute("someone", now + 3_600_000);
         Arc::make_mut(&mut h.prefs.mutes).mute("expired", now - 1);
         with_lang(Lang::En, || {
+            h.settle();
+            h.scroll_to_end();
             let shapes = h.settle();
             assert!(painted(&shapes, "someone"), "{:?}", texts(&shapes));
             assert!(!painted(&shapes, "expired"));
