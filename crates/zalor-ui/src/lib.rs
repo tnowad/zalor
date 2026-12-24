@@ -12,6 +12,8 @@
 
 mod account_security_ui;
 mod activation;
+#[cfg(target_os = "android")]
+mod android;
 mod app;
 pub mod app_lock_ui;
 pub mod app_prefs;
@@ -163,6 +165,8 @@ mod window_state;
 mod wiring;
 pub mod zalo_icons;
 
+#[cfg(target_os = "android")]
+pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};

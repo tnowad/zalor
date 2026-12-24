@@ -1,0 +1,9 @@
+# Build output; APKs and keystores are never committed.
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/src/main/jniLibs/
+/android/local.properties
+*.apk
+*.keystore
+*.jks

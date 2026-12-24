@@ -2258,6 +2258,45 @@ impl UiApp {
     }
 }
 
+/// What the Android Back key does.
+#[cfg(any(target_os = "android", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Back {
+    /// Something is open over the screen: it takes the key as Escape.
+    Escape,
+    /// The app went one level up.
+    Done,
+    /// Already on the chat list: leave the app.
+    Leave,
+}
+
+#[cfg(any(target_os = "android", test))]
+impl UiApp {
+    /// One step back, for the Android Back key.
+    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        if egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+            || image_viewer::is_open(ctx)
+            || crate::video_viewer::is_open()
+        {
+            return Back::Escape;
+        }
+        if std::mem::take(&mut self.info_drawer) || std::mem::take(&mut self.noti_open) {
+            return Back::Done;
+        }
+        if self.section != Section::Messages {
+            self.section = Section::Messages;
+            return Back::Done;
+        }
+        let mut core = self.model.lock();
+        if core.state().active().is_some() {
+            core.state_mut().close_conversation();
+            return Back::Done;
+        }
+        Back::Leave
+    }
+}
+
 impl eframe::App for UiApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.shell_logic(ctx);
@@ -2478,6 +2517,33 @@ mod tests {
             // No renderer here; the fork asserts that texture deltas are consumed.
             output.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn back_goes_up_one_level_then_leaves() {
+        let mut rig = Rig::new();
+        let ctx = egui::Context::default();
+        rig.signed_in();
+        rig.pump();
+        rig.app.section = Section::Contacts;
+        rig.app.info_drawer = true;
+        assert_eq!(rig.app.back(&ctx), Back::Done);
+        assert!(!rig.app.info_drawer);
+        assert_eq!(rig.app.back(&ctx), Back::Done);
+        assert_eq!(rig.app.section, Section::Messages);
+        let conv = ConvId::new("g");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm Gia Đình",
+            )]));
+        rig.pump();
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back(&ctx), Back::Done);
+        assert!(rig.app.model().lock().state().active().is_none());
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
     }
 
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {

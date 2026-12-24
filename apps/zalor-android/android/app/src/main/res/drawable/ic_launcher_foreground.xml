@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Z" and dot of packaging/icons/io.github.tnowad.Zalor.svg, scaled into the adaptive
+     icon's safe zone (the middle 66 of 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.74"
+        android:scaleY="0.74">
+        <path
+            android:pathData="M160,168 H344 L168,348 H352"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="60" />
+        <path
+            android:fillColor="#FBBF24"
+            android:pathData="M372,108 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0" />
+    </group>
+</vector>

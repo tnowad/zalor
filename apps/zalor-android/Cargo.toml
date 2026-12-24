@@ -1,0 +1,24 @@
+[package]
+name = "zalor-android"
+description = "zalor Android demo: the egui app running on the scripted fake backend, loaded by NativeActivity"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+# This crate is Android-only. Its dependencies and code are gated on the target so a desktop
+# `cargo check --workspace` still compiles an empty crate here.
+[target.'cfg(target_os = "android")'.dependencies]
+zalor-model.workspace = true
+zalor-ui = { workspace = true, features = ["android-native-activity"] }
+zalor-fake.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+log.workspace = true
+android_logger = { version = "0.15", default-features = false }
+
+[lints]
+workspace = true
