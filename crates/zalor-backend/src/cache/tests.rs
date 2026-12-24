@@ -1338,3 +1338,51 @@ fn a_mark_alone_wakes_the_saver() {
     calls.recv_timeout(Duration::from_secs(30)).expect("called");
     saver.finish();
 }
+
+/// 1-1 messages are not on the server: those only the folder has survive a run of an earlier
+/// version. Group messages are fetched again, and a disappearing message that is over stays gone.
+#[test]
+fn one_to_one_messages_outlive_a_run_of_an_earlier_version() {
+    let d = dir("older-direct");
+    let model = populated();
+    let conv = ConvId::new("u:5");
+    apply(
+        &model,
+        ClientEvent::ConversationsDiscovered(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("5"),
+            },
+            "Five",
+        )]),
+    );
+    for id in ["961", "962"] {
+        receive(&model, "u:5", id);
+    }
+    apply(
+        &model,
+        ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(MsgId::new("962"), 1_000)])),
+    );
+    save_model(&model, d.path());
+
+    // What it wrote: it knows neither the chat nor the group's messages.
+    let mut older = snapshot_of(&model);
+    older.conversations.retain(|c| c.id != conv);
+    older.messages.clear();
+    older.vanish = zalor_model::vanish::VanishSnapshot::default();
+    let single = single_path(&folder(d.path()));
+    fs::write(&single, serde_json::to_vec(&older).unwrap()).unwrap();
+
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    save_model(&next, d.path());
+    let now = loaded(d.path());
+    let ids: Vec<&str> = now
+        .messages
+        .iter()
+        .flat_map(|chat| &chat.messages)
+        .map(|m| m.server_id.as_str())
+        .collect();
+    assert_eq!(ids, ["961"]);
+    assert!(now.conversations.iter().any(|c| c.id == conv));
+}

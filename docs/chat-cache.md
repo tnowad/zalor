@@ -95,9 +95,11 @@ session that failed) removes the stub. A folder without its stub is then set asi
 `<uid>.unreadable` at the next start: nothing of it is shown, and it is deleted with the
 account's other files.
 
-Stars exist only on this computer, and an earlier version starts without them. When its file is
-taken over, the folder's stars are kept, except those of disappearing messages and of messages
-recalled since.
+An earlier version starts empty, and its file is taken as the newest. What is nowhere else is
+taken over from the folder: stars (kept on this computer only) and 1-1 messages (no history on
+the server, and their queue cursors have passed them). Group messages are fetched again.
+Disappearing messages whose time is over and messages recalled since stay gone; a 1-1 message
+or chat deleted in the earlier version can come back.
 
 A backup archive still holds the chat cache as one `chat-cache/<uid>.json` document. A restore
 into the signed-in account goes into the running app, which saves it.

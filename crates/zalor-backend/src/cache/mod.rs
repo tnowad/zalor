@@ -27,7 +27,7 @@ mod store;
 mod tests;
 mod writer;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
-use zalor_model::{ClientEvent, MessageBody, MsgId, Snapshot};
+use zalor_model::{
+    CachedMessages, ClientEvent, ConversationKind, MessageBody, MsgId, Snapshot, vanish,
+};
 use zalor_ui::SharedModel;
 
 use store::{Single, beside};
@@ -177,7 +179,7 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
     let single = single_path(&folder);
     match store::read_single(&single) {
         Single::Cache(mut snapshot) => {
-            keep_stars(&folder, &mut snapshot);
+            keep_older(&folder, &mut snapshot);
             return Ok(Some(*snapshot));
         }
         Single::Unreadable => aside(&single)?,
@@ -198,17 +200,22 @@ fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay
     }
 }
 
-/// Stars are on this computer only, and an earlier version that ran since the folder was
-/// written started without them: they are taken over from the folder. Not those of a
-/// disappearing message, whose time may have passed meanwhile, or of one recalled since.
-fn keep_stars(folder: &Path, newer: &mut Snapshot) {
+/// Takes over from the folder what is nowhere else, when an earlier version has run since it
+/// was written: that one started empty, and its cache is taken as the newest. Stars exist only
+/// on this computer, and 1-1 messages have no history on the server, so the queue that
+/// delivered them does not send them again. Group history is fetched again. A disappearing
+/// message whose time has passed, and what has been recalled since, stay gone.
+fn keep_older(folder: &Path, newer: &mut Snapshot) {
     let Ok(older) = store::read_folder(folder) else {
         return;
     };
     let older = older.snapshot;
-    let disappearing: HashSet<&MsgId> = [&older.vanish, &newer.vanish]
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let ttls: HashMap<&MsgId, i64> = [&older.vanish, &newer.vanish]
         .into_iter()
-        .flat_map(|v| v.messages.iter().map(|(id, _)| id))
+        .flat_map(|v| v.messages.iter().map(|(id, ttl)| (id, *ttl)))
         .collect();
     let recalled: HashSet<&MsgId> = newer
         .messages
@@ -217,14 +224,61 @@ fn keep_stars(folder: &Path, newer: &mut Snapshot) {
         .filter(|m| m.body == MessageBody::Recalled)
         .map(|m| &m.server_id)
         .collect();
+    // A star of a disappearing message is not taken over at all: its copy would outlive it.
     let stars: Vec<_> = older
         .starred
         .iter()
-        .filter(|s| !disappearing.contains(&s.server_id) && !recalled.contains(&s.server_id))
+        .filter(|s| !ttls.contains_key(&s.server_id) && !recalled.contains(&s.server_id))
         .cloned()
         .collect();
+    let mut kept_ttls = Vec::new();
+    let mut kept = Vec::new();
+    for chat in older.messages {
+        let Some(conversation) = older.conversations.iter().find(|c| c.id == chat.conv) else {
+            continue;
+        };
+        if !matches!(conversation.kind, ConversationKind::Direct { .. }) {
+            continue;
+        }
+        let have: HashSet<&MsgId> = newer
+            .messages
+            .iter()
+            .filter(|c| c.conv == chat.conv)
+            .flat_map(|c| &c.messages)
+            .map(|m| &m.server_id)
+            .collect();
+        let messages: Vec<_> = chat
+            .messages
+            .into_iter()
+            .filter(|m| !have.contains(&m.server_id))
+            .filter(|m| {
+                let ttl = ttls.get(&m.server_id).copied().unwrap_or(0);
+                !vanish::expired(ttl, m.ts, now)
+            })
+            .collect();
+        if messages.is_empty() {
+            continue;
+        }
+        for message in &messages {
+            if let Some(ttl) = ttls.get(&message.server_id) {
+                kept_ttls.push((message.server_id.clone(), *ttl));
+            }
+        }
+        kept.push((conversation.clone(), messages));
+    }
     // A star that is there already is not added twice.
     newer.starred.extend(stars);
+    newer.vanish.messages.extend(kept_ttls);
+    for (conversation, messages) in kept {
+        let conv = conversation.id.clone();
+        if newer.conversations.iter().all(|c| c.id != conv) {
+            newer.conversations.push(conversation);
+        }
+        match newer.messages.iter_mut().find(|c| c.conv == conv) {
+            Some(chat) => chat.messages.extend(messages),
+            None => newer.messages.push(CachedMessages { conv, messages }),
+        }
+    }
 }
 
 /// Replaces the account's cache with `snapshot`.
