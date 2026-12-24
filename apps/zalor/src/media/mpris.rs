@@ -335,6 +335,10 @@ struct Service {
     hub: &'static MediaHub,
     shared: Shared,
     connection: Option<Connection>,
+    /// The name could not be claimed: not tried again until something new plays.
+    refused: bool,
+    /// A refusal was logged as a warning already.
+    warned: bool,
     /// Keeps the screen awake while a video plays.
     awake: Option<inhibit::Guard>,
     /// When the snapshot last changed (a playing video changes every frame).
@@ -348,6 +352,8 @@ impl Service {
             hub,
             shared: Arc::new(Mutex::new(View { now: None, at })),
             connection: None,
+            refused: false,
+            warned: false,
             awake: None,
             changed_at: at,
         }
@@ -370,10 +376,14 @@ impl Service {
             new.clone()
         };
         if on && self.connection.is_none() {
-            self.connection = self.connect();
-        } else if !on && self.connection.is_some() {
-            log::debug!("mpris: nothing on, releasing {}", own_name());
-            self.connection = None;
+            if !self.refused {
+                self.connect();
+            }
+        } else if !on {
+            self.refused = false;
+            if self.connection.take().is_some() {
+                log::debug!("mpris: nothing on, releasing {}", own_name());
+            }
         } else if changes.any()
             && let Some(c) = &self.connection
         {
@@ -382,7 +392,7 @@ impl Service {
         self.keep_awake(&new, at);
     }
 
-    fn connect(&self) -> Option<Connection> {
+    fn connect(&mut self) {
         let name = own_name();
         let built = connection::Builder::session()
             .and_then(|b| b.name(name.as_str()))
@@ -400,11 +410,17 @@ impl Service {
         match built {
             Ok(c) => {
                 log::info!("mpris: {name} is on the bus");
-                Some(c)
+                self.connection = Some(c);
             }
             Err(e) => {
-                log::warn!("mpris: cannot own {name}: {e}");
-                None
+                let level = if self.warned {
+                    log::Level::Debug
+                } else {
+                    log::Level::Warn
+                };
+                log::log!(level, "mpris: cannot own {name}: {e}");
+                self.refused = true;
+                self.warned = true;
             }
         }
     }
@@ -692,6 +708,38 @@ mod tests {
         hub.publish(None);
         service.step(Instant::now());
         poll("the name to go", || status_of(&client, &name).is_none());
+    }
+
+    #[test]
+    #[ignore = "needs a private session bus: dbus-run-session"]
+    fn a_taken_name_is_not_asked_for_again_every_second() {
+        assert!(
+            private_bus(),
+            "refusing to run on a session bus that is not private"
+        );
+        let hub: &'static MediaHub = Box::leak(Box::new(MediaHub::new()));
+        let mut service = Service::new(hub);
+        let holder = Connection::session().unwrap();
+        holder
+            .request_name_with_flags(
+                own_name().as_str(),
+                zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+            )
+            .unwrap();
+
+        hub.publish(Some(video(1000, true, 1)));
+        service.step(Instant::now());
+        assert!(service.connection.is_none() && service.refused);
+        // The name is free again, but the next ticks do not ask.
+        holder.release_name(own_name().as_str()).unwrap();
+        service.step(Instant::now());
+        assert!(service.connection.is_none());
+        // What plays next does.
+        hub.publish(None);
+        service.step(Instant::now());
+        hub.publish(Some(video(0, true, 2)));
+        service.step(Instant::now());
+        assert!(service.connection.is_some());
     }
 
     #[test]
