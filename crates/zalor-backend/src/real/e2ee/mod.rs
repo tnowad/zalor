@@ -540,11 +540,14 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    // Keys that a setup made after this were just given to the server: nothing to ask about
+    // them, and nothing to put between its requests.
+    let had_keys = registered(&live);
     match fetch_list(&rt).await {
         Ok(list) => apply_list(&live, list),
         Err(e) => log::info!("e2ee: the list of encrypted chats is unavailable: {e}"),
     }
-    if !setup::resume(&live, &rt).await {
+    if !setup::resume(&live, &rt).await && had_keys {
         check_registration(&live, &rt).await;
     }
     if live.e2ee.register && !registered(&live) {
