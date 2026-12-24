@@ -894,3 +894,54 @@ fn a_long_group_name_fits_the_intro() {
         assert!((tops[0] - tops[1]).abs() < 0.5, "{width}: {tops:?}");
     }
 }
+
+/// A poll's widget and the card under its notice have taller buttons for a finger: their rows
+/// are measured again, not taken from the mouse's heights.
+#[test]
+fn poll_rows_are_measured_again_for_a_finger() {
+    use zalor_model::group_tools::{Poll, PollOption, ToolEvent};
+    for event in [None, Some("lan voted in the poll: Lunch?".to_owned())] {
+        let mut state = one("hello there");
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: IncomingMessage {
+                server_id: MsgId::new("p"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_100_000),
+                body: MessageBody::Poll(zalor_model::Poll {
+                    question: "Lunch?".into(),
+                    event: event.clone(),
+                    poll_id: Some(7),
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        state.apply(ClientEvent::GroupTools(ToolEvent::Loaded {
+            conv: ConvId::new("a"),
+            polls: Some(vec![Poll {
+                id: 7,
+                conv: ConvId::new("a"),
+                question: "Lunch?".into(),
+                options: vec![PollOption {
+                    id: 1,
+                    content: "Noodles".into(),
+                    ..PollOption::default()
+                }],
+                ..Poll::default()
+            }]),
+            reminders: None,
+            notes: None,
+        }));
+        let mut rig = Rig::new(Platform::Winit, state);
+        let height = |rig: &Rig| rig.log.rows.as_ref().map_or(0.0, |r| r.heights[1]);
+        let mouse = height(&rig);
+        rig.tap(Pos2::new(390.0, 100.0));
+        rig.idle(3);
+        assert!(
+            height(&rig) >= mouse + 11.0,
+            "{event:?}: {mouse} {}",
+            height(&rig)
+        );
+    }
+}

@@ -17,6 +17,7 @@ use egui::{
 };
 use zalor_model::{ConvId, Reactions, State, UserId};
 
+use crate::components::scroll::finger_scroll;
 use crate::tokens::{self, radius, text};
 use crate::{avatar, icons, input_mode, modal, theme};
 
@@ -407,7 +408,7 @@ impl WhoReacted {
             .hline(rule.x_range(), rule.min.y, Stroke::new(1.0, p.divider));
         ui.add_space(4.0);
         let rows = people_rows(state, r, self.tab.as_deref());
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .max_height(360.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -415,6 +416,7 @@ impl WhoReacted {
                     person_row(ui, state, row);
                 }
             });
+        finger_scroll(ui, &scrolled);
         ui.add_space(8.0);
     }
 }
