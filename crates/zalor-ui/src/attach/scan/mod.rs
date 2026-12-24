@@ -75,6 +75,9 @@ type Loaded = Result<Box<Shot>, String>;
 
 type Made = Result<ScanOutcome, String>;
 
+/// A photo back from being flattened, with the page unless its corners made none.
+type Flat = (Box<Shot>, Option<RgbaImage>);
+
 #[derive(Default)]
 pub struct ScanDialog {
     pages: Vec<Page>,
@@ -84,6 +87,8 @@ pub struct ScanDialog {
     loading: Option<Receiver<Loaded>>,
     picking: Option<Receiver<Vec<PathBuf>>>,
     shot: Option<Box<Shot>>,
+    /// The photo being flattened into a page.
+    flattening: Option<Receiver<Flat>>,
     camera: Option<Box<dyn CameraFeed>>,
     /// The pictures or the PDF being made.
     making: Option<Receiver<Made>>,
@@ -123,7 +128,7 @@ impl ScanDialog {
 
     /// Reads the next picked file, if nothing is being looked at.
     fn next(&mut self) {
-        if self.shot.is_some() || self.loading.is_some() {
+        if self.shot.is_some() || self.loading.is_some() || self.flattening.is_some() {
             return;
         }
         let Some(path) = self.queue.pop_front() else {
@@ -160,6 +165,7 @@ impl ScanDialog {
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
+        self.flattened(ctx);
         self.next();
         if let Some(rx) = &self.loading {
             match rx.try_recv() {
@@ -219,22 +225,53 @@ impl ScanDialog {
         }
     }
 
-    /// Flattens the photo between its corners and keeps the page.
+    /// Flattens the photo between its corners, off the UI thread.
     fn add_page(&mut self) {
-        let Some(shot) = &self.shot else {
+        let Some(shot) = self.shot.take() else {
             return;
         };
-        match warp::flatten(&shot.image, &shot.corners) {
-            Some(flat) => {
+        let (tx, rx) = mpsc::channel();
+        let work = move || {
+            let flat = warp::flatten(&shot.image, &shot.corners);
+            let _ = tx.send((shot, flat));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new()
+            .name("zalor-scan-flatten".into())
+            .spawn(work)
+        {
+            log::warn!("cannot flatten the page: {e}");
+        }
+        #[cfg(target_arch = "wasm32")]
+        work();
+        self.flattening = Some(rx);
+    }
+
+    /// Keeps the page once it is flat; a photo that made none comes back to have its corners
+    /// put right.
+    fn flattened(&mut self, ctx: &Context) {
+        let Some(rx) = &self.flattening else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok((_, Some(flat))) => {
                 self.pages.push(Page {
                     flat,
                     preview: None,
                 });
-                self.shot = None;
                 self.error = None;
             }
-            None => self.error = Some(t("scan.err_corners").to_owned()),
+            Ok((shot, None)) => {
+                self.shot = Some(shot);
+                self.error = Some(t("scan.err_corners").to_owned());
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => {}
         }
+        self.flattening = None;
     }
 
     /// Applies the look to every page and encodes them, off the UI thread.
@@ -331,10 +368,7 @@ impl ScanDialog {
             self.make(false);
         }
         match (step, choice) {
-            (Step::Corners, Some(Choice::Confirm)) => {
-                self.add_page();
-                self.next();
-            }
+            (Step::Corners, Some(Choice::Confirm)) => self.add_page(),
             (Step::Corners, Some(Choice::Cancel)) => {
                 self.shot = None;
                 self.next();
@@ -542,7 +576,7 @@ impl Step {
             Self::Corners
         } else if d.camera.is_some() {
             Self::Camera
-        } else if d.loading.is_some() || d.making.is_some() {
+        } else if d.loading.is_some() || d.flattening.is_some() || d.making.is_some() {
             Self::Loading
         } else {
             Self::Pages

@@ -25,7 +25,7 @@ use egui::{
 use zalor_audio::Output;
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
 use zalor_model::{Command, ConvId, State, VideoLoad, format_duration};
-use zalor_video::VideoPlayer;
+use zalor_video::{Opening, VideoPlayer};
 
 use crate::i18n::{t, tf};
 use crate::image_viewer::{BUTTON, button, id};
@@ -62,6 +62,8 @@ struct Session {
     url: String,
     name: String,
     player: Option<VideoPlayer>,
+    /// The file's header being read, before the player.
+    opening: Option<Opening>,
     /// Why the video cannot play (the player would not open it).
     error: Option<String>,
     texture: Option<TextureHandle>,
@@ -147,6 +149,7 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             url: url.to_owned(),
             name: name.to_owned(),
             player: None,
+            opening: None,
             error: None,
             texture: None,
             shown_generation: 0,
@@ -492,7 +495,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     let mut action = None;
     let mut closed = false;
 
-    // The download finished: open the player.
+    // The download finished: read the file's header, then open the player.
     if s.player.is_none()
         && s.error.is_none()
         && let Some(VideoLoad::Ready(path)) = state.video(&s.url)
@@ -501,13 +504,21 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint())
         };
-        match VideoPlayer::open(std::path::Path::new(path), make_output(), wake) {
-            Ok(mut p) => {
-                p.set_speed(s.speed);
-                p.play();
-                s.player = Some(p);
+        let opening = s
+            .opening
+            .get_or_insert_with(|| Opening::start(std::path::Path::new(path), wake.clone()));
+        if let Some(clip) = opening.take() {
+            s.opening = None;
+            match clip.and_then(|c| VideoPlayer::from_clip(c, make_output(), wake)) {
+                Ok(mut p) => {
+                    p.set_speed(s.speed);
+                    p.play();
+                    s.player = Some(p);
+                }
+                Err(e) => s.error = Some(e.to_string()),
             }
-            Err(e) => s.error = Some(e.to_string()),
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
     }
     if let Some(p) = &mut s.player {

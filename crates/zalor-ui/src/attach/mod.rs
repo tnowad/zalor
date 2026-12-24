@@ -26,6 +26,8 @@ pub mod store;
 mod video_edit;
 #[cfg(not(target_arch = "wasm32"))]
 pub use video_edit::set_temp_dir;
+mod videos;
+use videos::is_video_to_look_into;
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
@@ -113,6 +115,9 @@ pub struct AttachUi {
     trimmed: crate::platform::SentCopies,
     scanning: Option<(ConvId, scan::ScanDialog)>,
     notice: Option<String>,
+    /// Videos being looked into before they are sent.
+    #[cfg(not(target_arch = "wasm32"))]
+    probing: Vec<videos::Probe>,
     /// The picked and shared files being uploaded.
     pub(crate) sent: SentCopies,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
@@ -147,6 +152,8 @@ impl AttachUi {
             trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            probing: Vec::new(),
             sent: SentCopies::default(),
             show_toolbar: true,
         }
@@ -167,6 +174,7 @@ impl AttachUi {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.video_edit = None;
+            self.probing.clear();
         }
     }
 
@@ -338,7 +346,7 @@ impl AttachUi {
             return;
         }
         if !dropped.is_empty() {
-            Self::send_paths(core, conv, dropped, self.prefs.hd_photos);
+            self.send_paths(core, conv, dropped);
         }
         // A paste into the composer becomes its image chip, sent with the draft
         // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
@@ -368,23 +376,24 @@ impl AttachUi {
         }
     }
 
-    /// Photos go as albums of at most nine, other files one message each.
-    pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>, hd: bool) {
+    /// Photos go as albums of at most nine, other files one message each. Videos are looked
+    /// into first, off the UI thread ([`videos`]).
+    pub(crate) fn send_paths(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
         // Folders first, whatever their name looks like: each goes zipped, as one file.
         let (folders, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
         Self::send_folders(core, conv, folders);
         let (photos, files) = pick::split_paths(paths);
-        let (videos, files) = pick::split_videos(files);
+        let (videos, files): (Vec<_>, Vec<_>) =
+            files.into_iter().partition(|p| is_video_to_look_into(p));
         let now = time_fmt::now();
         for batch in photos.chunks(MAX_PER_SEND) {
             let picked = batch.iter().cloned().map(pick::photo_from_path).collect();
-            let cmd = core.state_mut().send_photos(conv, picked, hd, now);
+            let cmd = core
+                .state_mut()
+                .send_photos(conv, picked, self.prefs.hd_photos, now);
             core.dispatch_all(cmd);
         }
-        if !videos.is_empty() {
-            let cmd = core.state_mut().send_videos(conv, videos, now);
-            core.dispatch_all(cmd);
-        }
+        self.send_videos_at(core, conv, videos, videos::Picked::Media);
         if !files.is_empty() {
             let items = files.into_iter().map(pick::file_from_path).collect();
             let cmd = core.state_mut().send_files(conv, items, now);
@@ -432,17 +441,15 @@ impl AttachUi {
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Media | PickKind::Folder => {
-                    Self::send_paths(core, &conv, paths.clone(), self.prefs.hd_photos);
+                    self.send_paths(core, &conv, paths.clone());
                     self.sent.add(&conv, &paths);
                 }
                 PickKind::Files => {
                     self.sent.add(&conv, &paths);
                     let now = time_fmt::now();
-                    let (videos, paths) = pick::split_videos(paths);
-                    if !videos.is_empty() {
-                        let cmd = core.state_mut().send_videos(&conv, videos, now);
-                        core.dispatch_all(cmd);
-                    }
+                    let (videos, paths): (Vec<_>, Vec<_>) =
+                        paths.into_iter().partition(|p| is_video_to_look_into(p));
+                    self.send_videos_at(core, &conv, videos, videos::Picked::Files);
                     for batch in paths.chunks(MAX_PER_SEND) {
                         let items = batch.iter().cloned().map(pick::file_from_path).collect();
                         let cmd = core.state_mut().send_files(&conv, items, now);
@@ -694,17 +701,19 @@ impl AttachUi {
                 self.notice = Some(tf("video_edit.failed", &[("e", e.as_str())]));
                 self.sent.add(&edit.conv, &[edit.path().to_path_buf()]);
             }
-            video_edit::Outcome::Send { file, cover_ms } => {
+            video_edit::Outcome::Send {
+                file,
+                video,
+                cover_ms,
+            } => {
                 let copy = file != edit.path();
-                if let Some(video) = pick::video_from_path(&file) {
-                    let cmd = core.state_mut().send_video_with_cover(
-                        &edit.conv,
-                        video,
-                        cover_ms,
-                        time_fmt::now(),
-                    );
-                    core.dispatch_all(cmd);
-                }
+                let cmd = core.state_mut().send_video_with_cover(
+                    &edit.conv,
+                    video,
+                    cover_ms,
+                    time_fmt::now(),
+                );
+                core.dispatch_all(cmd);
                 self.sent.add(&edit.conv, &[edit.path().to_path_buf()]);
                 if copy {
                     self.trimmed.add(&edit.conv, &[file]);

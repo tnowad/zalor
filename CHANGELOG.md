@@ -8,7 +8,11 @@
 - Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
   colour, grey or black and white, several pages, sent as pictures or one PDF.
 - Videos in a chat can play muted by themselves (Settings, General; off by default), but not
-  under a dialog or during a call, and none is fetched with auto-download off.
+  under a dialog or during a call. Only videos already on the device play, unless "Videos too"
+  is on under Auto-download.
+- A video sent as a video goes without its location, device name and times; the picture and
+  sound are not touched. One they cannot be removed from is not sent, and zalor says so.
+- Videos a phone filmed upright play upright, with an upright cover.
 - Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text
   and emoji stickers.
 - "Edit and send" also takes videos: trim them and choose the cover picture.

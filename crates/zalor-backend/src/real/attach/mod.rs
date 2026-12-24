@@ -178,6 +178,24 @@ async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
     }
 }
 
+/// A video's bytes without its location and device details ([`zalor_video::scrub`]). Fails when
+/// they cannot be removed: the video is then not sent.
+async fn cleaned(data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut bytes = data.to_vec();
+        drop(data);
+        match zalor_video::scrub::scrub(&mut bytes) {
+            Ok(()) => Ok(bytes.into()),
+            Err(e) => {
+                log::info!("a video is not sent: {e}");
+                Err(zalor_ui::i18n::t("err.video_unclean").to_owned())
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// `jcp.sendSource` for a source: pasted / captured bytes or a picked file.
 fn source_code(source: &MediaSource) -> i64 {
     match source {
@@ -433,7 +451,7 @@ async fn send_files<T: Transport + 'static>(
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one_file(&live, &conv, &item, &token).await;
+        let result = send_one_file(&live, &conv, &item, &token, false).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
@@ -499,6 +517,7 @@ async fn send_one_file<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     cancel: &CancelToken,
+    video: bool,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
     let mut name = item.source.name();
@@ -525,6 +544,8 @@ async fn send_one_file<T: Transport + 'static>(
     if let Some(why) = file_refusal(&name, data.len() as u64) {
         return Err(why);
     }
+    // Picked as a video and going as a file: cleaned all the same.
+    let data = if video { cleaned(data).await? } else { data };
     let checksum = {
         let data = data.clone();
         tokio::task::spawn_blocking(move || upload::md5_hex(&data))

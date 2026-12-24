@@ -1,6 +1,7 @@
 use std::sync::mpsc;
 
 use egui::Context;
+use zalor_model::storage::FilePrefs;
 use zalor_model::{Account, ClientEvent, UserId};
 use zalor_video::testing::{TempClip, sample_clip};
 
@@ -31,6 +32,34 @@ fn want(_: &Context, url: &str, size: u64) {
     WANTED.with(|w| w.borrow_mut().push(Wanted { url, size }));
 }
 
+/// The download settings with videos fetched by themselves.
+fn videos_too() -> FilePrefs {
+    FilePrefs {
+        auto_download_videos: true,
+        ..FilePrefs::default()
+    }
+}
+
+/// Frames with `urls` on screen until each has its decoder (their headers are read on threads).
+fn play(
+    ctx: &Context,
+    state: &mut zalor_model::State,
+    urls: &[&str],
+    downloads: Option<&FilePrefs>,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        for url in urls {
+            want(ctx, url, 1000);
+        }
+        assert!(sweep(ctx, state, downloads).is_empty());
+        if counts().0 == urls.len() || std::time::Instant::now() > deadline {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 fn switch(ctx: &Context, on: bool) {
     let prefs = crate::chat_prefs::ChatPrefs {
         autoplay_videos: on,
@@ -55,14 +84,14 @@ fn only_two_small_videos_on_screen_are_fetched_and_played() {
     };
     // Off: nothing is fetched.
     shown(&ctx);
-    assert!(sweep(&ctx, state, true).is_empty());
+    assert!(sweep(&ctx, state, Some(&videos_too())).is_empty());
 
     switch(&ctx, true);
     for url in ["u/a", "u/b", "u/c"] {
         want(&ctx, url, 1000);
     }
     // The two lowest of the screen.
-    assert_eq!(sweep(&ctx, state, true).len(), 2);
+    assert_eq!(sweep(&ctx, state, Some(&videos_too())).len(), 2);
     assert_eq!(counts(), (0, 2));
     assert!(state.video("u/a").is_none());
 
@@ -76,19 +105,17 @@ fn only_two_small_videos_on_screen_are_fetched_and_played() {
         core_apply(state, url, path.to_str().unwrap());
         paths.push(path);
     }
-    want(&ctx, "u/b", 1000);
-    want(&ctx, "u/c", 1000);
-    assert!(sweep(&ctx, state, true).is_empty());
+    play(&ctx, state, &["u/b", "u/c"], Some(&videos_too()));
     assert_eq!(counts(), (2, 2));
 
     // Scrolled away: the decoders stop, the files stay for the way back.
-    assert!(sweep(&ctx, state, true).is_empty());
+    assert!(sweep(&ctx, state, Some(&videos_too())).is_empty());
     assert_eq!(counts(), (0, 2));
     assert!(paths.iter().all(|p| p.is_file()));
 
     // Switched off: the fetched files go.
     switch(&ctx, false);
-    sweep(&ctx, state, true);
+    sweep(&ctx, state, Some(&videos_too()));
     assert_eq!(counts(), (0, 0));
     assert!(paths.iter().all(|p| !p.exists()));
 
@@ -96,7 +123,7 @@ fn only_two_small_videos_on_screen_are_fetched_and_played() {
     switch(&ctx, true);
     want(&ctx, "u/big", MAX_FETCH + 1);
     want(&ctx, "u/unknown", 0);
-    assert!(sweep(&ctx, state, true).is_empty());
+    assert!(sweep(&ctx, state, Some(&videos_too())).is_empty());
 }
 
 fn core_apply(state: &mut zalor_model::State, url: &str, path: &str) {
@@ -107,7 +134,7 @@ fn core_apply(state: &mut zalor_model::State, url: &str, path: &str) {
 }
 
 #[test]
-fn nothing_is_fetched_with_auto_download_off_and_nothing_plays_under_a_dialog() {
+fn only_what_the_download_settings_allow_is_fetched_and_nothing_plays_under_a_dialog() {
     let ctx = Context::default();
     crate::fonts::install(&ctx);
     crate::theme::apply(&ctx);
@@ -116,17 +143,27 @@ fn nothing_is_fetched_with_auto_download_off_and_nothing_plays_under_a_dialog() 
     let state = core.state_mut();
     switch(&ctx, true);
     want(&ctx, "u/a", 1000);
-    assert!(sweep(&ctx, state, false).is_empty(), "auto-download is off");
+    // As installed, videos are not fetched by themselves; nor with downloads off altogether.
+    for refused in [
+        FilePrefs::default(),
+        FilePrefs {
+            auto_download: false,
+            ..videos_too()
+        },
+    ] {
+        want(&ctx, "u/a", 1000);
+        assert!(sweep(&ctx, state, Some(&refused)).is_empty());
+    }
 
     let clip = TempClip::new(&sample_clip(10, 20, 5, false));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v.mp4");
     std::fs::copy(clip.path(), &path).unwrap();
     want(&ctx, "u/a", 1000);
-    assert_eq!(sweep(&ctx, state, true).len(), 1);
+    assert_eq!(sweep(&ctx, state, Some(&videos_too())).len(), 1);
     core_apply(state, "u/a", path.to_str().unwrap());
     want(&ctx, "u/a", 1000);
-    sweep(&ctx, state, false);
+    play(&ctx, state, &["u/a"], None);
     assert_eq!(counts().0, 1, "a video already here plays");
 
     for _ in 0..2 {
@@ -138,6 +175,6 @@ fn nothing_is_fetched_with_auto_download_off_and_nothing_plays_under_a_dialog() 
         out.textures_delta.clear();
     }
     want(&ctx, "u/a", 1000);
-    sweep(&ctx, state, true);
+    sweep(&ctx, state, Some(&videos_too()));
     assert_eq!(counts().0, 0, "a dialog is over the chat");
 }

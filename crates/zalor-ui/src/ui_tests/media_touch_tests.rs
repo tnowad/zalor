@@ -493,6 +493,12 @@ fn the_video_answers_to_taps_and_a_swipe_down() {
             }
             run(Vec::new())
         };
+        // The header is read on a thread of its own.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while video_viewer::with_player(|_| ()).is_none() && std::time::Instant::now() < deadline {
+            run(Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         run(Vec::new());
         assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(true));
         let centre = pos2(size.x / 2.0, size.y / 2.0);

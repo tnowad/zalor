@@ -139,6 +139,27 @@ impl State {
         }))
     }
 
+    /// Sends video files that cannot go out as video messages: rows and uploads as for
+    /// [`State::send_files`], but the command is the videos' one, so that the client takes
+    /// their location and device details off first.
+    pub fn send_video_files(
+        &mut self,
+        conv: &ConvId,
+        files: Vec<(MediaSource, u64)>,
+        now: Timestamp,
+    ) -> Option<Command> {
+        match self.send_files(conv, files, now)? {
+            Command::Attach(AttachCommand::SendFiles { conv, items }) => {
+                Some(Command::Attach(AttachCommand::SendVideos {
+                    conv,
+                    items,
+                    cover_ms: 0,
+                }))
+            }
+            other => Some(other),
+        }
+    }
+
     /// [`State::send_videos`] for one video whose cover the user chose: its poster is the
     /// picture at `cover_ms`.
     pub fn send_video_with_cover(

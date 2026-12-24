@@ -8,6 +8,9 @@
 //! A video that cannot go out as one falls back to a file message (the previous behaviour): an
 //! encrypted chat, a file that is not an H.264 MP4 or MOV the player could open, one whose first
 //! picture cannot be decoded, or a memory source.
+//!
+//! Either way the video goes without its location and device details
+//! ([`zalor_video::scrub`]); one they cannot be removed from is not sent.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,8 +24,8 @@ use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
 use super::{
-    Live, Outcome, client_id, dest, error_text, file_len, msg_id_of, progress, read_source, report,
-    send_one_file,
+    Live, Outcome, cleaned, client_id, dest, error_text, file_len, msg_id_of, progress,
+    read_source, report, send_one_file,
 };
 
 /// The poster's longest side in pixels.
@@ -80,12 +83,12 @@ async fn send_one<T: Transport + 'static>(
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
     let MediaSource::Path(path) = &item.source else {
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     };
     let size = file_len(path);
     if size > VIDEO_MAX_BYTES {
         // `send_one_file` words the refusal.
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     }
     let encrypted = super::super::e2ee::attach::encrypted(live, &dest);
     let prepared = if encrypted {
@@ -100,10 +103,10 @@ async fn send_one<T: Transport + 'static>(
         Ok(p) => p,
         Err(why) => {
             log::info!("a video is sent as a file: {why}");
-            return send_one_file(live, conv, item, cancel).await;
+            return send_one_file(live, conv, item, cancel, true).await;
         }
     };
-    let data = read_source(&item.source).await?;
+    let data = cleaned(read_source(&item.source).await?).await?;
     let name = item.source.name();
     let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
     let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;

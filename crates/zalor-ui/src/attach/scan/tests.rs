@@ -147,10 +147,17 @@ fn pages_are_added_and_sent_as_pictures_or_a_document() {
     d.shot = Some(Box::new(Shot::new(photo(300, 400, TILTED))));
     assert_eq!(Step::of(&d), Step::Corners);
     frame(&ctx, &mut d);
-    d.add_page();
+    add(&ctx, &mut d);
     d.shot = Some(Box::new(Shot::new(RgbaImage::new(40, 40))));
     assert!(!d.shot.as_ref().unwrap().found);
-    d.add_page();
+    add(&ctx, &mut d);
+    // Corners that make no page bring the photo back.
+    let mut bad = Shot::new(RgbaImage::new(40, 40));
+    bad.corners = [(0.5, 0.5); 4];
+    d.shot = Some(Box::new(bad));
+    add(&ctx, &mut d);
+    assert!(d.shot.is_some() && d.error.is_some() && d.pages.len() == 2);
+    d.shot = None;
     d.look = Look::Grey;
     frame(&ctx, &mut d);
     let ScanOutcome::Pictures(pictures) = made(&ctx, &mut d, false) else {
@@ -159,6 +166,16 @@ fn pages_are_added_and_sent_as_pictures_or_a_document() {
     assert_eq!(pictures.len(), 2);
     assert_eq!(pictures[1].0, "scan-2.png");
     assert!(matches!(made(&ctx, &mut d, true), ScanOutcome::Pdf(b) if b.starts_with(b"%PDF")));
+}
+
+/// Adds the photo as a page and waits for the thread that flattens it.
+fn add(ctx: &Context, d: &mut ScanDialog) {
+    d.add_page();
+    assert_eq!(Step::of(d), Step::Loading);
+    while d.flattening.is_some() {
+        d.flattened(ctx);
+        std::thread::yield_now();
+    }
 }
 
 /// Waits for the thread that writes the pages.

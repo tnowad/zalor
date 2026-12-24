@@ -53,6 +53,11 @@ fn painted_containing(output: &egui::FullOutput, part: &str) -> bool {
     texts(output).iter().any(|(t, _)| t.contains(part))
 }
 
+/// The player is there (the header is read on a thread of its own) and its picture is drawn.
+fn first_picture(output: &egui::FullOutput) -> bool {
+    video_viewer::with_player(|_| ()).is_some() && textured(output)
+}
+
 fn textured(output: &egui::FullOutput) -> bool {
     fn walk(shape: &egui::Shape) -> bool {
         match shape {
@@ -228,7 +233,7 @@ fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
             path: path.clone(),
         },
     );
-    let shown = until(&mut bench, "the first picture", textured);
+    let shown = until(&mut bench, "the first picture", first_picture);
     assert!(
         last_at(&shown, icons::PAUSE).is_some(),
         "controls: pause shown while playing"
@@ -403,7 +408,7 @@ fn the_player_changes_speed_and_goes_to_a_corner_and_back() {
             path: clip.path().display().to_string(),
         },
     );
-    let shown = until(&mut bench, "the first picture", textured);
+    let shown = until(&mut bench, "the first picture", first_picture);
     let speed = last_at(&shown, "1×").expect("the speed button");
     let shown = click_at(&mut bench, speed);
     assert_eq!(video_viewer::with_player(|p| p.speed()), Some(1.5));
@@ -433,7 +438,7 @@ fn a_chat_hidden_meanwhile_takes_its_corner_video_with_it() {
             path: clip.path().display().to_string(),
         },
     );
-    until(&mut bench, "the first picture", textured);
+    until(&mut bench, "the first picture", first_picture);
     key(&mut bench, Key::P);
     frames(&mut bench, 2);
     assert!(video_viewer::is_mini());

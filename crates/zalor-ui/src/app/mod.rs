@@ -87,7 +87,7 @@ zalo_redact::redacted_debug!(
 #[cfg(not(target_arch = "wasm32"))]
 fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
     crate::video_viewer::pause();
-    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), false);
+    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
     core.dispatch_all(commands);
 }
 
@@ -636,8 +636,8 @@ impl UiApp {
     /// The videos playing by themselves in the chat, then the player over (or beside) the app.
     #[cfg(not(target_arch = "wasm32"))]
     fn draw_videos(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
-        let fetch = self.app_prefs.files.auto_download;
-        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), fetch);
+        let downloads = Some(&self.app_prefs.files);
+        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), downloads);
         core.dispatch_all(commands);
         match crate::video_viewer::show(ctx, core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
@@ -705,7 +705,12 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
-        discard_copies(&self.attach.sent.take_done(core.state()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.poll_videos(ui.ctx(), &mut core);
+        // A copy whose video is still being looked into is not uploading yet, and is needed.
+        if !self.attach.looking_into_videos() {
+            discard_copies(&self.attach.sent.take_done(core.state()));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.attach.discard_trimmed(core.state());
         self.load_account_settings(&mut core);

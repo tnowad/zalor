@@ -1,6 +1,6 @@
 //! Videos in the chat that play by themselves, without sound (Settings, off by default). Only
-//! videos on screen, only those already downloaded or small enough to fetch (and none fetched
-//! with auto-download off), at most [`MAX_PLAYING`] decoders at once, and none while the window
+//! videos on screen, only those already on the device, or small and of a kind the download
+//! settings fetch by themselves ("Videos too", off by default), at most [`MAX_PLAYING`] decoders at once, and none while the window
 //! is not in front, a dialog, a viewer or a call is over the chat, or the system asks to save
 //! power or data ([`set_autoplay_restriction`]).
 //!
@@ -75,10 +75,12 @@ mod player {
     use std::collections::VecDeque;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
 
     use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
-    use zalor_model::{Command, State, VideoLoad};
-    use zalor_video::VideoPlayer;
+    use zalor_model::storage::FilePrefs;
+    use zalor_model::{AttachmentKind, Command, State, VideoLoad};
+    use zalor_video::{Opening, VideoPlayer};
 
     use super::{MAX_FETCH, MAX_PLAYING, RESTRICTED, WANTED, Wanted};
 
@@ -87,7 +89,10 @@ mod player {
 
     struct Slot {
         url: String,
-        /// `None` once it could not be opened: not tried again while it stays on screen.
+        /// The file's header being read, before the player.
+        opening: Option<Opening>,
+        /// `None` while it is read, and once it could not be opened: not tried again while it
+        /// stays on screen.
         player: Option<VideoPlayer>,
         texture: Option<TextureHandle>,
         generation: u64,
@@ -116,9 +121,13 @@ mod player {
 
     /// Starts and stops players to match what the log showed this frame. Returns the downloads
     /// to ask for.
-    pub(crate) fn sweep(ctx: &Context, state: &mut State, fetch: bool) -> Vec<Command> {
+    pub(crate) fn sweep(
+        ctx: &Context,
+        state: &mut State,
+        downloads: Option<&FilePrefs>,
+    ) -> Vec<Command> {
         let wanted = WANTED.with(|w| std::mem::take(&mut *w.borrow_mut()));
-        PLAYING.with(|p| p.borrow_mut().sweep(ctx, state, wanted, fetch))
+        PLAYING.with(|p| p.borrow_mut().sweep(ctx, state, wanted, downloads))
     }
 
     impl Autoplay {
@@ -127,7 +136,7 @@ mod player {
             ctx: &Context,
             state: &mut State,
             wanted: Vec<Wanted>,
-            fetch: bool,
+            downloads: Option<&FilePrefs>,
         ) -> Vec<Command> {
             let off = !crate::chat_prefs::get(ctx).autoplay_videos
                 || RESTRICTED.get().is_some_and(|f| f())
@@ -159,7 +168,7 @@ mod player {
             let mut commands = Vec::new();
             for w in &chosen {
                 if !self.slots.iter().any(|s| s.url == w.url) {
-                    self.start(ctx, state, w, fetch, &mut commands);
+                    self.start(ctx, state, w, downloads, &mut commands);
                 }
             }
             for slot in &mut self.slots {
@@ -174,7 +183,7 @@ mod player {
             ctx: &Context,
             state: &mut State,
             w: &Wanted,
-            fetch: bool,
+            downloads: Option<&FilePrefs>,
             commands: &mut Vec<Command>,
         ) {
             let on_disk = |p: &str| Path::new(p).is_file().then(|| PathBuf::from(p));
@@ -186,9 +195,8 @@ mod player {
             });
             let Some(path) = path else {
                 // A failed one is left to the full player, which the user asks.
-                if fetch
+                if downloads.is_some_and(|d| may_fetch(d, w.size))
                     && state.video(&w.url).is_none()
-                    && (1..=MAX_FETCH).contains(&w.size)
                     && let Some(command) = state.request_video(&w.url)
                 {
                     self.fetched.retain(|u| u != &w.url);
@@ -198,16 +206,11 @@ mod player {
                 return;
             };
             let waker = ctx.clone();
-            let player = VideoPlayer::open_silent(&path, Arc::new(move || waker.request_repaint()))
-                .inspect_err(|e| log::debug!("video autoplay: {e}"))
-                .ok()
-                .map(|mut player| {
-                    player.play();
-                    player
-                });
+            let opening = Opening::start(&path, Arc::new(move || waker.request_repaint()));
             self.slots.push(Slot {
                 url: w.url.clone(),
-                player,
+                opening: Some(opening),
+                player: None,
                 texture: None,
                 generation: 0,
             });
@@ -227,6 +230,15 @@ mod player {
         }
     }
 
+    /// Whether the download settings let a video of `size` bytes be fetched unasked.
+    fn may_fetch(downloads: &FilePrefs, size: u64) -> bool {
+        let video = AttachmentKind::Video {
+            width: 0,
+            height: 0,
+        };
+        size <= MAX_FETCH && downloads.should_auto_download(&video, "", size)
+    }
+
     fn drop_file(state: &mut State, url: &str) {
         if let Some(path) = state.forget_video(url) {
             let _ = std::fs::remove_file(path);
@@ -235,6 +247,24 @@ mod player {
 
     /// Uploads the newest picture and starts again at the end.
     fn advance(ctx: &Context, slot: &mut Slot) {
+        if let Some(opening) = &mut slot.opening {
+            let Some(clip) = opening.take() else {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            };
+            slot.opening = None;
+            let waker = ctx.clone();
+            slot.player = clip
+                .and_then(|c| {
+                    VideoPlayer::from_clip_silent(c, Arc::new(move || waker.request_repaint()))
+                })
+                .inspect_err(|e| log::debug!("video autoplay: {e}"))
+                .ok()
+                .map(|mut player| {
+                    player.play();
+                    player
+                });
+        }
         let Some(player) = &mut slot.player else {
             return;
         };

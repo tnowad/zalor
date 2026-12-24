@@ -13,8 +13,9 @@ use egui::{
     ColorImage, Context, CornerRadius, Key, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2,
     pos2, vec2,
 };
+use zalor_model::PickedVideo;
 use zalor_model::{ConvId, format_duration};
-use zalor_video::{Clip, VideoPlayer};
+use zalor_video::{Clip, Opening, VideoPlayer};
 
 use crate::components::button::Button;
 use crate::components::dialog::{Choice, Footer};
@@ -36,12 +37,13 @@ pub(crate) enum Outcome {
     /// `file` is the video itself, or the trimmed copy of it.
     Send {
         file: PathBuf,
+        video: PickedVideo,
         cover_ms: u32,
     },
 }
 
-/// The file to send and where its cover is.
-type Written = Result<(PathBuf, u32), String>;
+/// The file to send, what it is and where its cover is.
+type Written = Result<(PathBuf, PickedVideo, u32), String>;
 
 /// The part to keep and the cover, in milliseconds of the video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +151,8 @@ pub(crate) struct VideoEdit {
     pub(crate) conv: ConvId,
     path: PathBuf,
     queue: VecDeque<PathBuf>,
+    /// The video's header being read, before the preview.
+    opening: Option<Opening>,
     preview: Option<Preview>,
     /// The trimmed copy being written.
     writing: Option<Receiver<Written>>,
@@ -218,6 +222,14 @@ fn write_part(source: &Path, part: Part) -> Result<(PathBuf, u32), String> {
     Ok((target, cover_in(start)))
 }
 
+/// What `file` is as a video message, once its location and device details can be removed.
+fn sendable(file: &Path) -> Result<PickedVideo, String> {
+    if !zalor_video::scrub::can_clean(file) {
+        return Err(t("err.video_unclean").to_owned());
+    }
+    crate::attach::pick::video_from_path(file).ok_or_else(|| "not a video".to_owned())
+}
+
 impl VideoEdit {
     /// Edits `videos` one after another for `conv`; there is at least one.
     pub(crate) fn new(conv: &ConvId, videos: Vec<PathBuf>) -> Self {
@@ -226,6 +238,7 @@ impl VideoEdit {
             conv: conv.clone(),
             path: queue.pop_front().unwrap_or_default(),
             queue,
+            opening: None,
             preview: None,
             writing: None,
             error: None,
@@ -239,6 +252,7 @@ impl VideoEdit {
     /// Goes on to the next video; `false` when none is left.
     pub(crate) fn next(&mut self) -> bool {
         self.discard_written();
+        self.opening = None;
         self.preview = None;
         self.writing = None;
         self.error = None;
@@ -252,7 +266,7 @@ impl VideoEdit {
     }
 
     fn discard_written(&mut self) {
-        if let Some(Ok(Ok((file, _)))) = self.writing.take().map(|rx| rx.try_recv())
+        if let Some(Ok(Ok((file, _, _)))) = self.writing.take().map(|rx| rx.try_recv())
             && file != self.path
         {
             remove_copy(&file);
@@ -267,9 +281,20 @@ impl VideoEdit {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint())
         };
-        match VideoPlayer::open_silent(&self.path, wake) {
-            Ok(player) => {
-                let keys = Clip::open(&self.path).map_or_else(|_| Vec::new(), |c| key_times(&c));
+        let opening = self
+            .opening
+            .get_or_insert_with(|| Opening::start(&self.path, wake.clone()));
+        let Some(clip) = opening.take() else {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        };
+        self.opening = None;
+        let opened = clip.and_then(|clip| {
+            let keys = key_times(&clip);
+            VideoPlayer::from_clip_silent(clip, wake).map(|player| (player, keys))
+        });
+        match opened {
+            Ok((player, keys)) => {
                 let part = Part::whole(player.duration_ms());
                 self.preview = Some(Preview {
                     player,
@@ -288,7 +313,11 @@ impl VideoEdit {
     fn written(&mut self, ctx: &Context) -> Option<Outcome> {
         // Once received the channel is empty, so dropping the dialog leaves the file alone.
         match self.writing.as_ref()?.try_recv() {
-            Ok(Ok((file, cover_ms))) => Some(Outcome::Send { file, cover_ms }),
+            Ok(Ok((file, video, cover_ms))) => Some(Outcome::Send {
+                file,
+                video,
+                cover_ms,
+            }),
             Ok(Err(e)) => Some(Outcome::Failed(e)),
             Err(TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));
@@ -308,9 +337,18 @@ impl VideoEdit {
         let (tx, rx) = mpsc::channel();
         let source = self.path.clone();
         let write = move || {
-            let result = write_part(&source, part);
+            let result =
+                write_part(&source, part).and_then(|(file, cover_ms)| match sendable(&file) {
+                    Ok(video) => Ok((file, video, cover_ms)),
+                    Err(e) => {
+                        if file != source {
+                            remove_copy(&file);
+                        }
+                        Err(e)
+                    }
+                });
             // The dialog was closed meanwhile: nobody will send or remove the copy.
-            if let Err(mpsc::SendError(Ok((file, _)))) = tx.send(result)
+            if let Err(mpsc::SendError(Ok((file, _, _)))) = tx.send(result)
                 && file != source
             {
                 remove_copy(&file);
@@ -662,7 +700,8 @@ mod tests {
         let (file, _) = write_part(source.path(), part).unwrap();
         let mut edit = VideoEdit::new(&ConvId::new("u:1"), vec![source.path().to_path_buf()]);
         let (tx, rx) = mpsc::channel();
-        tx.send(Ok((file.clone(), 0))).unwrap();
+        let video = sendable(&file).unwrap();
+        tx.send(Ok((file.clone(), video, 0))).unwrap();
         edit.writing = Some(rx);
         drop(edit);
         assert!(!file.exists());
@@ -695,7 +734,13 @@ mod tests {
             &ConvId::new("u:1"),
             vec!["/nonexistent.mp4".into(), "/b.mp4".into()],
         );
-        edit.open(&Context::default());
+        // The header is read on a thread of its own.
+        let ctx = Context::default();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while edit.error.is_none() && std::time::Instant::now() < deadline {
+            edit.open(&ctx);
+            std::thread::sleep(Duration::from_millis(2));
+        }
         assert!(edit.error.is_some() && edit.preview.is_none());
         assert!(edit.next() && edit.error.is_none());
         assert_eq!(edit.path(), Path::new("/b.mp4"));
