@@ -80,6 +80,11 @@ impl StickerStoreDialog {
         out
     }
 
+    #[cfg(test)]
+    pub(crate) fn show_own_packs(&mut self) {
+        self.page = Page::Mine;
+    }
+
     fn body(&mut self, ui: &mut Ui, state: &State, out: &mut Output) {
         out.requests.push(Request::StickerPacks);
         ui.add_space(space::M);

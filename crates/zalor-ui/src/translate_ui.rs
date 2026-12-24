@@ -178,3 +178,31 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
         });
     choice
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_translation_dialog_fits_a_finger() {
+        crate::responsive_tests::fits_a_finger("translation consent", |ui| {
+            consent(ui);
+        });
+        for status in [
+            TranslationStatus::Done("Xin chào".into()),
+            TranslationStatus::Failed(String::new()),
+        ] {
+            let translation = Translation {
+                req: 1,
+                conv: ConvId::new("a"),
+                original: "Hello there".into(),
+                source: TransLang::En,
+                target: TransLang::Vi,
+                status,
+            };
+            crate::responsive_tests::fits_a_finger("translation", |ui| {
+                body(ui, &translation);
+            });
+        }
+    }
+}

@@ -164,4 +164,28 @@ mod tests {
         )));
         assert_eq!(state.catalogs().list(), Some(&Fetched::Failed));
     }
+
+    #[test]
+    fn the_catalogs_fit_a_finger() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut core = model.lock();
+        let catalog = |id: &str, name: &str| zalor_model::Catalog {
+            id: id.into(),
+            name: name.into(),
+        };
+        core.state_mut()
+            .apply(ClientEvent::Catalog(zalor_model::CatalogEvent::Listed(
+                Some(vec![
+                    catalog("1", ""),
+                    catalog("2", "Winter clothes and accessories"),
+                ]),
+            )));
+        let mut ui_state = CatalogUi {
+            open: true,
+            selected: None,
+        };
+        crate::responsive_tests::fits_a_finger("catalogs", |ui| {
+            ui_state.show(ui.ctx(), &mut core);
+        });
+    }
 }

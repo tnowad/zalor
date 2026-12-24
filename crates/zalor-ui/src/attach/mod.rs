@@ -12,7 +12,7 @@
 
 pub mod annotate;
 pub mod capture;
-mod dialogs;
+pub(crate) mod dialogs;
 mod edit_ops;
 mod editing;
 pub mod editor;

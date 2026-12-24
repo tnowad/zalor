@@ -11,7 +11,7 @@ use super::edit_ops::{self, Filter};
 use crate::components::button::Button;
 use crate::components::dialog::{Choice, Footer};
 use crate::components::menu_body;
-use crate::components::tabs;
+use crate::components::radio::Radio;
 use crate::components::text_field::TextField;
 use crate::i18n::t;
 use crate::modal;
@@ -205,8 +205,14 @@ impl EditorDialog {
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
-        let tools = EditTool::ALL.map(|(tool, key)| (tool, t(key)));
-        tabs::show_wrapped(ui, "editor-tool", &tools, &mut self.tool);
+        ui.horizontal_wrapped(|ui| {
+            for (tool, key) in EditTool::ALL {
+                let id = egui::Id::unique(("editor-tool", key));
+                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
+                    self.tool = tool;
+                }
+            }
+        });
         ui.horizontal_wrapped(|ui| {
             if Button::secondary(t("editor.rotate_left"))
                 .show(ui)
