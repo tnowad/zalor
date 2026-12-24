@@ -30,6 +30,7 @@ pub struct ScriptedTransport {
     routes: Mutex<Vec<(String, Route)>>,
     log: Mutex<Vec<HttpRequest>>,
     files: Mutex<HashMap<String, (u16, Vec<u8>)>>,
+    kept_on_zalo: Arc<Mutex<Vec<String>>>,
     downloads: Mutex<Vec<String>>,
     held: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
     held_calls: Mutex<Vec<(String, tokio::sync::oneshot::Receiver<()>)>>,
@@ -149,6 +150,11 @@ impl ScriptedTransport {
         release
     }
 
+    /// Those of [`Self::downloads`] that had to stay on Zalo's hosts.
+    pub fn kept_on_zalo(&self) -> Vec<String> {
+        self.kept_on_zalo.lock().unwrap().clone()
+    }
+
     /// The URLs fetched with [`Transport::get_bytes`], in order.
     pub fn downloads(&self) -> Vec<String> {
         self.downloads.lock().unwrap().clone()
@@ -194,9 +200,14 @@ impl Transport for ScriptedTransport {
 
     async fn get_bytes(
         &self,
-        url: url::Url,
+        mut url: url::Url,
         _timeout: std::time::Duration,
     ) -> Result<(u16, Vec<u8>), TransportError> {
+        // The mark is read here and never sent, as the real transport's.
+        if url.fragment() == Some(crate::http::ZALO_ONLY) {
+            url.set_fragment(None);
+            self.kept_on_zalo.lock().unwrap().push(url.to_string());
+        }
         self.downloads.lock().unwrap().push(url.to_string());
         let held = self.held.lock().unwrap().remove(url.as_str());
         if let Some(held) = held {

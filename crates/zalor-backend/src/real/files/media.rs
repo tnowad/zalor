@@ -138,6 +138,11 @@ pub(in crate::real) async fn download_media<T: Transport + 'static>(
     }
 }
 
+/// Pictures, voice messages and widget cards fetched at once. A chat or a card can name
+/// hundreds, and each may be [`MAX_MEDIA_BYTES`]: the rest wait their turn.
+const AT_ONCE: usize = 8;
+static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(AT_ONCE);
+
 pub(in crate::real) async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
     // An E2EE file URL is fetched without its key and decrypted with it.
     let (target, key) = match e2ee::media_target(&url) {
@@ -148,9 +153,11 @@ pub(in crate::real) async fn fetch_media<T: Transport + 'static>(live: Arc<Live<
     let cache = media_cache::MediaCache::global();
     // Pictures load by themselves: a redirect does not take them from Zalo to another site.
     let target = zalor_model::links::keep_on_zalo(&target);
+    let slot = SLOTS.acquire().await;
     let result = fetch_body(&live, cache, &url, &target)
         .await
         .and_then(|body| e2ee::media_plain(key.as_ref(), body));
+    drop(slot);
     live.emit(match result {
         Ok(bytes) => ClientEvent::MediaLoaded { url, bytes },
         Err(reason) => {

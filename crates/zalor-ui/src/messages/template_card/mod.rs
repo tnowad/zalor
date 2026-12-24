@@ -191,7 +191,12 @@ impl Builder<'_> {
     fn load_button(&mut self, url: &str) {
         let height = input_mode::target(self.painter.ctx(), BUTTON_H);
         let host = crate::widget_card::shown_host(url);
-        let label = crate::i18n::tf("widget.load_from", &[("host", &host)]);
+        let words = if crate::widget_card::failed(url) {
+            "widget.load_failed"
+        } else {
+            "widget.load_from"
+        };
+        let label = crate::i18n::tf(words, &[("host", &host)]);
         self.y += 4.0;
         let Some(galley) = text(
             self.painter,

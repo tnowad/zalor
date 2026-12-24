@@ -9,6 +9,10 @@ use crate::event::{ClientEvent, Command};
 use crate::system_line::{encode, token};
 use std::sync::Arc;
 
+/// The most bytes of fetched pictures, voice messages and cards waiting in the model to be
+/// decoded.
+const MAX_HELD_BYTES: usize = 96 * 1024 * 1024;
+
 impl State {
     /// Where the picture at `url` is: `None` if nobody asked for it (or its bytes were taken).
     pub fn media(&self, url: &str) -> Option<&Media> {
@@ -25,6 +29,36 @@ impl State {
         Some(Command::FetchMedia {
             url: url.to_owned(),
         })
+    }
+
+    /// Forgets that fetching `url` failed, so that the next [`Self::request_media`] tries
+    /// again.
+    pub fn retry_media(&mut self, url: &str) {
+        if matches!(self.media.get(url), Some(Media::Failed)) {
+            self.media.remove(url);
+        }
+    }
+
+    /// Keeps what was downloaded and not yet taken within [`MAX_HELD_BYTES`]: pictures
+    /// scrolled away before they arrived are never taken. What goes is asked for again if it
+    /// is ever wanted (the client has it on disk). `newest` stays.
+    fn bound_held(&mut self, newest: &str) {
+        let size = |m: &Media| match m {
+            Media::Loaded(bytes) => bytes.len(),
+            Media::Pending | Media::Failed => 0,
+        };
+        let mut held: usize = self.media.values().map(size).sum();
+        if held <= MAX_HELD_BYTES {
+            return;
+        }
+        self.media.retain(|url, m| {
+            let n = size(m);
+            let drop = held > MAX_HELD_BYTES && n > 0 && url != newest;
+            if drop {
+                held -= n;
+            }
+            !drop
+        });
     }
 
     /// Takes the loaded bytes of `url` out of the model (the UI keeps the decoded picture). A
@@ -220,6 +254,7 @@ impl State {
         self.transfers.remove(&url);
         if let Some(slot) = self.media.get_mut(&url) {
             *slot = media;
+            self.bound_held(&url);
         }
     }
 }
@@ -253,6 +288,30 @@ impl State {
 mod tests {
     use super::*;
     use crate::event::ClientEvent;
+
+    /// Pictures that arrive and are never drawn are not all kept.
+    #[test]
+    fn bytes_nobody_takes_are_bounded() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(crate::Account {
+            user_id: crate::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let size = MAX_HELD_BYTES / 4;
+        for i in 0..10 {
+            let url = i.to_string();
+            assert!(s.request_media(&url).is_some());
+            s.apply(ClientEvent::MediaLoaded {
+                url,
+                bytes: vec![0; size],
+            });
+        }
+        let held = (0..10).filter(|i| s.media(&i.to_string()).is_some()).count();
+        assert_eq!(held, 4);
+        assert!(s.media("9").is_some(), "the newest stays");
+    }
 
     #[test]
     fn only_a_gone_answer_marks_a_url() {

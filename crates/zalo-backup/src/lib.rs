@@ -186,7 +186,7 @@ fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
     }
 
     // The decoder panics on some damaged streams.
-    let payload = std::panic::catch_unwind(|| decompress(&pt[cur.pos..]))
+    let payload = zalo_redact::catching(|| decompress(&pt[cur.pos..]))
         .unwrap_or(Err(BackupError::Decompress))?;
     let mut off = 0usize;
     toc.into_iter()

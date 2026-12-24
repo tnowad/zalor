@@ -8,8 +8,6 @@
 //! [`HD_MAX_BYTES`], the upper ends of its server-tuned `photoHDSize` / `maxHDSize`). It is not
 //! PC's paid ORIGINAL mode: the picture is still re-encoded and its metadata dropped.
 
-use std::io::Cursor;
-
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
 use zalor_ui::picture;
@@ -230,7 +228,7 @@ const THUMB_MAX_BYTES: u64 = 200 * 1024;
 /// A small JPEG of a prepared photo, `None` when it is small already or cannot be made. An
 /// encrypted photo needs its own: the server cannot shrink ciphertext.
 pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(data).ok()?;
+    let img = picture::decode_own(data).ok()?;
     if img.width().max(img.height()) <= THUMB_MAX_SIDE {
         return None;
     }
@@ -244,6 +242,7 @@ pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     /// A file received and sent on can claim any size; none of it is allocated.
     #[test]

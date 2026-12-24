@@ -72,30 +72,31 @@ pub(super) fn reporter<T: Transport + 'static>(
 }
 
 /// [`fetch`] for a download no press asked for (auto-download, the files of an export): only
-/// from Zalo, redirects included. Anything else would tell whoever sent the message that it
-/// arrived, and from where.
+/// from Zalo, redirects included, and no more than `max` bytes. Anything else would tell
+/// whoever sent the message that it arrived, and from where.
 pub(super) async fn fetch_unasked<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
+    max: u64,
 ) -> Result<Vec<u8>, String> {
     if !zalor_model::links::is_zalo_media(url) {
         return Err("not from Zalo: only a press downloads it".to_owned());
     }
     // The key of an E2EE file is in the query, which this keeps.
-    fetch_as(live, url, true).await
+    fetch_as(live, url, Some(max)).await
 }
 
 pub(super) async fn fetch<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
 ) -> Result<Vec<u8>, String> {
-    fetch_as(live, url, false).await
+    fetch_as(live, url, None).await
 }
 
 async fn fetch_as<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
-    unasked: bool,
+    unasked: Option<u64>,
 ) -> Result<Vec<u8>, String> {
     // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
     let (target, key) = super::e2ee::media_target(url)?;
@@ -104,18 +105,22 @@ async fn fetch_as<T: Transport + 'static>(
         done,
         total,
     });
-    let target = if unasked {
-        zalor_model::links::zalo_only(&target)
-    } else {
-        target
+    let (target, max) = match unasked {
+        // The size a message claims is the sender's: the download itself stops at the limit.
+        Some(max) => (
+            zalor_model::links::zalo_only(&target),
+            max.min(MAX_FILE_BYTES as u64),
+        ),
+        None => (target, MAX_FILE_BYTES as u64),
     };
-    let body = fetch_plain(live, &target, &progress).await?;
+    let body = fetch_plain(live, &target, max, &progress).await?;
     super::e2ee::media_plain(key.as_ref(), body)
 }
 
 async fn fetch_plain<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
+    max: u64,
     progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
 ) -> Result<Vec<u8>, String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("bad URL: {e}"))?;
@@ -125,7 +130,7 @@ async fn fetch_plain<T: Transport + 'static>(
     let (status, body) = live
         .api
         .transport()
-        .get_bytes_progress(parsed, TIMEOUT, MAX_FILE_BYTES as u64, progress)
+        .get_bytes_progress(parsed, TIMEOUT, max, progress)
         .await
         .map_err(|e| e.to_string())?;
     match status {

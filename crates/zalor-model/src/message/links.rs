@@ -309,3 +309,14 @@ mod media_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod keep_tests {
+    #[test]
+    fn only_zalos_addresses_are_marked() {
+        let marked = super::keep_on_zalo("https://v.dlmd.me/a?x=1#old");
+        assert_eq!(marked, "https://v.dlmd.me/a?x=1#zalor-zalo-only");
+        let other = "https://example.com/a#old";
+        assert_eq!(super::keep_on_zalo(other), other);
+    }
+}

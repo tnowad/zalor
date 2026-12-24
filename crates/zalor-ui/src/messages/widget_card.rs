@@ -312,14 +312,15 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
             }
             Item::Image { rect, url, radius } => {
                 let r = rect.translate(off);
-                let address = fetch_address(url);
-                if !may_load(url)
-                    || (address != *url && crate::media::failed(ui.ctx(), state, &address))
-                {
-                    held_picture(ui, url, r);
+                if !may_load(url) {
+                    held_picture(ui, url, r, "widget.picture_from");
                     continue;
                 }
-                match crate::media::texture(ui, state, &address) {
+                if matches!(state.media(url), Some(Media::Failed)) {
+                    held_picture(ui, url, r, "widget.load_failed");
+                    continue;
+                }
+                match crate::media::texture(ui, state, url) {
                     Some(texture) => crate::message_parts::paint_cover(ui, &texture, r, *radius),
                     None => crate::message_parts::placeholder(ui, r, crate::icons::IMAGE, 8),
                 }
@@ -334,14 +335,15 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
     }
 }
 
-/// The place of a picture from outside Zalo: the host's name, loaded when pressed.
-fn held_picture(ui: &Ui, url: &str, rect: Rect) {
+/// The place of a picture that waits for a press (it is from outside Zalo, or its download
+/// failed): the host's name and `words` about it.
+fn held_picture(ui: &Ui, url: &str, rect: Rect, words: &'static str) {
     crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, 8);
     let id = ui
         .scope_id()
         .with(("widget-held", url, rect.min.y.to_bits()));
     let response = ui.interact(rect, id, egui::Sense::click());
-    let text = crate::i18n::tf("widget.picture_from", &[("host", &shown_host(url))]);
+    let text = crate::i18n::tf(words, &[("host", &shown_host(url))]);
     let color = ui.visuals().text_color();
     let galley = ui.painter().layout(
         text,
@@ -369,9 +371,9 @@ enum Entry {
     Ready(Arc<Doc>),
     /// The download or the parse failed: the card keeps its fallback text.
     Failed,
-    /// A download nobody asked for did not arrive (a redirect out of Zalo, or the network):
-    /// the user may press to load it.
-    Held,
+    /// The download did not arrive (the network, an expired file, a redirect out of Zalo):
+    /// the user may try again.
+    Unreached,
 }
 
 #[derive(Default)]
@@ -380,6 +382,8 @@ struct Registry {
     wanted: Vec<String>,
     /// Addresses outside Zalo the user pressed to load.
     allowed: HashSet<String>,
+    /// Downloads to try again.
+    retry: Vec<String>,
     /// Bumps when a document arrives, so rows laid out with the fallback are measured again.
     revision: u64,
 }
@@ -396,27 +400,26 @@ pub fn may_load(url: &str) -> bool {
 
 /// Whether the card shows a button that loads `url`.
 pub fn waits_for_user(url: &str) -> bool {
-    !may_load(url) || REGISTRY.with(|r| matches!(r.borrow().entries.get(url), Some(Entry::Held)))
+    !may_load(url) || failed(url)
 }
 
-/// What is asked for to load `url`: unless the user pressed, every redirect has to stay with
-/// Zalo too.
-fn fetch_address(url: &str) -> String {
-    if REGISTRY.with(|r| r.borrow().allowed.contains(url)) {
-        url.to_owned()
-    } else {
-        zalor_model::links::zalo_only(url)
-    }
+/// Whether the last download of `url` did not arrive.
+pub fn failed(url: &str) -> bool {
+    REGISTRY.with(|r| matches!(r.borrow().entries.get(url), Some(Entry::Unreached)))
 }
 
-/// The user pressed to load `url`.
+/// The user pressed to load `url`, or to try it again. An address of Zalo's own stays as
+/// restricted as before; only another site's is let in.
 pub fn allow(url: &str) {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
-        if matches!(r.entries.get(url), Some(Entry::Held)) {
+        if matches!(r.entries.get(url), Some(Entry::Unreached)) {
             r.entries.remove(url);
         }
-        r.allowed.insert(url.to_owned());
+        r.retry.push(url.to_owned());
+        if !zalor_model::links::is_zalo_address(url) {
+            r.allowed.insert(url.to_owned());
+        }
         r.revision += 1;
     });
 }
@@ -437,7 +440,7 @@ pub fn lookup(url: &str) -> Option<Arc<Doc>> {
         let mut r = r.borrow_mut();
         match r.entries.get(url) {
             Some(Entry::Ready(doc)) => Some(doc.clone()),
-            Some(Entry::Fetching | Entry::Failed | Entry::Held) => None,
+            Some(Entry::Fetching | Entry::Failed | Entry::Unreached) => None,
             None => {
                 r.entries.insert(url.to_owned(), Entry::Fetching);
                 r.wanted.push(url.to_owned());
@@ -457,17 +460,13 @@ pub fn revision() -> u64 {
 pub fn after_frame(state: &mut State) -> Vec<Command> {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
+        for url in std::mem::take(&mut r.retry) {
+            state.retry_media(&url);
+        }
         let wanted: Vec<String> = std::mem::take(&mut r.wanted);
-        let address = |r: &Registry, url: &str| {
-            if r.allowed.contains(url) {
-                url.to_owned()
-            } else {
-                zalor_model::links::zalo_only(url)
-            }
-        };
         let mut commands: Vec<Command> = wanted
             .iter()
-            .filter_map(|url| state.request_media(&address(&r, url)))
+            .filter_map(|url| state.request_media(url))
             .collect();
         let fetching: Vec<String> = r
             .entries
@@ -476,8 +475,7 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
             .map(|(u, _)| u.clone())
             .collect();
         for url in fetching {
-            let at = address(&r, &url);
-            match state.media(&at) {
+            match state.media(&url) {
                 Some(Media::Loaded(bytes)) => {
                     // It comes from whoever sent the message: should the parser ever panic,
                     // the card keeps its fallback text.
@@ -489,18 +487,13 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
                         r.revision += 1;
                     }
                     r.entries.insert(url.clone(), entry);
-                    state.take_media(&at);
+                    state.take_media(&url);
                 }
                 Some(Media::Failed) => {
-                    let entry = if at == url {
-                        Entry::Failed
-                    } else {
-                        r.revision += 1;
-                        Entry::Held
-                    };
-                    r.entries.insert(url, entry);
+                    r.revision += 1;
+                    r.entries.insert(url, Entry::Unreached);
                 }
-                None => commands.extend(state.request_media(&at)),
+                None => commands.extend(state.request_media(&url)),
                 Some(Media::Pending) => {}
             }
         }
@@ -716,11 +709,11 @@ mod tests {
         let cmds = after_frame(&mut s);
         assert_eq!(cmds.len(), 2);
         s.apply(ClientEvent::MediaLoaded {
-            url: zalor_model::links::zalo_only("https://w.zadn.vn/ok"),
+            url: "https://w.zadn.vn/ok".into(),
             bytes: SAMPLE.as_bytes().to_vec(),
         });
         s.apply(ClientEvent::MediaLoaded {
-            url: zalor_model::links::zalo_only("https://w.zadn.vn/bad"),
+            url: "https://w.zadn.vn/bad".into(),
             bytes: b"<html></html>".to_vec(),
         });
         assert!(after_frame(&mut s).is_empty());
@@ -732,10 +725,9 @@ mod tests {
         assert!(revision() > before);
     }
 
-    /// A redirect out of Zalo fails the download: the card offers to load it, and then asks
-    /// for it without the restriction.
+    /// A failed download offers another try, which does not count as letting the site in.
     #[test]
-    fn a_refused_download_waits_for_the_user() {
+    fn a_failed_download_can_be_tried_again() {
         use zalor_model::{Account, ClientEvent, UserId};
         let mut s = State::new();
         s.apply(ClientEvent::LoggedIn(Account {
@@ -745,32 +737,53 @@ mod tests {
             avatar_url: None,
         }));
         let url = "https://w.zadn.vn/moved";
-        let only = zalor_model::links::zalo_only(url);
+        let fetch = [Command::FetchMedia { url: url.into() }];
         assert!(lookup(url).is_none());
-        assert_eq!(
-            after_frame(&mut s),
-            [Command::FetchMedia { url: only.clone() }]
-        );
+        assert_eq!(after_frame(&mut s), fetch);
         assert!(!waits_for_user(url));
         s.apply(ClientEvent::MediaFailed {
-            url: only,
+            url: url.into(),
             reason: "refused".into(),
         });
         after_frame(&mut s);
-        assert!(waits_for_user(url));
+        assert!(waits_for_user(url) && failed(url));
         allow(url);
         assert!(!waits_for_user(url));
+        assert!(REGISTRY.with(|r| !r.borrow().allowed.contains(url)));
+        assert!(after_frame(&mut s).is_empty(), "the failure is forgotten first");
         assert!(lookup(url).is_none());
-        assert_eq!(
-            after_frame(&mut s),
-            [Command::FetchMedia { url: url.into() }]
-        );
+        assert_eq!(after_frame(&mut s), fetch);
     }
 }
 
 #[cfg(test)]
 mod hostile_tests {
     use super::*;
+
+    /// A card of hundreds of pictures loads a few of them.
+    #[test]
+    fn a_card_loads_a_bounded_number_of_pictures() {
+        let images: String = (0..600)
+            .map(|i| {
+                let url = format!("https://w.zadn.vn/one.jpg?{}", i / 2);
+                format!("<img style=\"content:url({url})\">")
+            })
+            .collect();
+        let doc = parse(&format!("<body>{images}</body>")).unwrap();
+        fn urls(n: &Node, found: &mut Vec<String>) {
+            found.extend(n.light.image.clone());
+            for c in &n.children {
+                if let Child::Node(n) = c {
+                    urls(n, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        urls(&doc.root, &mut found);
+        // Sixteen addresses, each used twice.
+        assert_eq!(found.len(), 32);
+        assert!(doc.shortened);
+    }
 
     fn depth(n: &Node) -> usize {
         1 + n

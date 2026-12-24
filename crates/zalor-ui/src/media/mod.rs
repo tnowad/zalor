@@ -443,8 +443,10 @@ fn evict_to(cache: &mut Cache, max_bytes: usize, max_textures: usize) {
         .entries
         .iter()
         .filter_map(|(key, e)| match e {
-            Entry::Ready { used, .. } => Some((*used, key.clone())),
-            Entry::Broken | Entry::TooLarge(..) | Entry::Decoding => None,
+            // What the frame just drawn shows stays: throwing it out would only fetch and
+            // decode it again for the next one, for as long as it is on screen.
+            Entry::Ready { used, .. } if *used + 1 < cache.frame => Some((*used, key.clone())),
+            Entry::Ready { .. } | Entry::Broken | Entry::TooLarge(..) | Entry::Decoding => None,
         })
         .collect();
     ready.sort_unstable_by_key(|(used, _)| *used);
@@ -499,6 +501,8 @@ mod tests {
     fn byte_cap_evicts_least_recently_used_and_frees_textures() {
         let ctx = Context::default();
         let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        cache.frame = 100;
         let before = ctx.tex_manager().read().num_allocated();
         let (entry, per_texture) = ready(&ctx, "t0", 4, 4, 0);
         cache.insert(("u0".to_owned(), Size::Inline), entry);
@@ -533,6 +537,8 @@ mod tests {
     fn count_cap_and_replacement_keep_accounting_exact() {
         let ctx = Context::default();
         let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        cache.frame = 100;
         for i in 0..3u64 {
             let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, i);
             cache.insert((format!("u{i}"), Size::Inline), entry);
@@ -548,10 +554,27 @@ mod tests {
     }
 
     /// The same URL at `Inline` and `Full` is two textures, each counted.
+    /// However many large pictures are on screen, none is thrown out to be fetched again.
+    #[test]
+    fn pictures_of_the_frame_just_drawn_stay() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        cache.frame = 8;
+        for (i, used) in [(0, 1), (1, 7), (2, 7), (3, 8)] {
+            let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, used);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        evict_to(&mut cache, 1, 1);
+        assert_eq!(cache.entries.len(), 3);
+        assert!(!cache.entries.contains_key(&("u0".to_owned(), Size::Inline)));
+    }
+
     #[test]
     fn inline_and_full_entries_are_counted_separately() {
         let ctx = Context::default();
         let mut cache = Cache::default();
+        // Nothing is from the frame just drawn.
+        cache.frame = 100;
         let url = "https://p.test/x.png".to_owned();
         let (inline, inline_bytes) = ready(&ctx, "inline", 4, 4, 0);
         let (full, full_bytes) = ready(&ctx, "full", 8, 8, 1);
