@@ -7754,6 +7754,7 @@ dependencies = [
  "image",
  "log",
  "pollster",
+ "qrcode",
  "raw-window-handle",
  "rfd",
  "serde",

@@ -1769,3 +1769,6 @@ settings.sheet_paste = Pasting copied spreadsheet cells
 settings.sheet_paste_ask = Ask every time
 recall.delete_all = Delete for everyone
 recall.delete_all_confirm = Delete this member's message for everyone in the group?
+gadmin.show_qr = Show QR code
+gadmin.hide_qr = Hide QR code
+gadmin.copy_qr = Copy QR picture

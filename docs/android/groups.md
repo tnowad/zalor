@@ -46,7 +46,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2`
 - [ ] Owner picks the new owner inside the leave flow — 🟡 — zalor warns in the leave dialog and has a separate "change owner" — S — yes — `str_leave_group_select_owner_title`
 - [ ] Undo "add members" within a time window — ❌ — S — yes — `str_undo_add_member`, `str_undo_add_member_permission_message`
-- [ ] Group link as QR code (view, save, share) — ❌ — `group_admin/link.rs` has no QR; zalor has a QR renderer (`qr.rs`) — S — yes — `str_qr_share_group_title`, `str_group_link_qr_code`
+- [x] Group link as QR code (view, save, share) — ✅ — the link dialog shows the QR code and copies it as a picture (paste into a chat or a file; no separate save-to-file) — `str_qr_share_group_title`, `str_group_link_qr_code`
 - [ ] Member list details: "Added by X", "Joined via link", Owner/admins and Invited tabs — 🟡 — zalor has Members / Requests / Blocked with role badges — S — yes — `str_subtitle_item_group_mem_tab_all`, `str_subtitle_item_group_mem_tab_all_join_by_link`
 - [ ] Invited-not-yet-accepted list with "remove invitation" — ❌ — S/M — yes — `str_group_tab_invited_empty_desc`, `str_title_dialog_remove_community_invitation`
 - [ ] Nicknames inside a group — ❌ — visible to every member; admins can lock changing others' — M — yes — `str_nickname_in_group`, `str_nickname_no_permission_set`

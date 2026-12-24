@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+qrcode.workspace = true
 zalor-model.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and

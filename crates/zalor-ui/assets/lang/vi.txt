@@ -1769,3 +1769,6 @@ settings.sheet_paste = Dán ô sao chép từ bảng tính
 settings.sheet_paste_ask = Hỏi mỗi lần
 recall.delete_all = Xóa với mọi người
 recall.delete_all_confirm = Xóa tin nhắn của thành viên này với mọi người trong nhóm?
+gadmin.show_qr = Hiện mã QR
+gadmin.hide_qr = Ẩn mã QR
+gadmin.copy_qr = Sao chép ảnh mã QR
