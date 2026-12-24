@@ -215,9 +215,9 @@ pub struct UiApp {
     account: Option<String>,
     /// Since when files to send have waited with nobody signed in.
     send_files_since: Option<i64>,
-    /// A conversation a notification asked for, held while the app lock is on: opening it
-    /// would mark it read behind the lock screen.
-    held_open: Option<ConvId>,
+    /// A conversation a notification asked for, held while it cannot be opened: the app lock is
+    /// on (opening it would mark it read behind the lock screen), or the chat list is not in yet.
+    held_open: Option<HeldOpen>,
     /// The "Send to..." picker for files from "Open with".
     send_to: Option<SendToDialog>,
 }
@@ -682,8 +682,11 @@ impl UiApp {
             effects.extend(more);
             open = conv.or(open);
         }
-        if open.is_some() {
-            self.held_open = open;
+        if let Some(conv) = open {
+            self.held_open = Some(HeldOpen {
+                conv,
+                waiting: None,
+            });
         }
         if !self.lock.is_locked() {
             let model = self.model.clone();
@@ -697,15 +700,31 @@ impl UiApp {
         self.sync_app_prefs(ctx);
     }
 
-    /// Opens the conversation a notification asked for.
+    /// Opens the conversation a notification asked for, once the chat list has it: at most
+    /// [`OPEN_WAIT_MS`] after the account is there, and not if the user has opened something
+    /// else in the meantime.
     fn open_held(&mut self, core: &mut ModelCore) {
-        if let Some(conv) = self.held_open.take()
-            // A notification click only shows the window for a hidden chat: opening it would
-            // get past its PIN.
-            && !core.state().is_hidden(&conv)
-        {
-            let follow_ups = core.state_mut().open_conversation(&conv);
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            return;
+        }
+        let Some(mut held) = self.held_open.take() else {
+            return;
+        };
+        // A notification click only shows the window for a hidden chat: opening it would get
+        // past its PIN.
+        if core.state().is_hidden(&held.conv) {
+            return;
+        }
+        if core.state().conversation(&held.conv).is_some() {
+            let follow_ups = core.state_mut().open_conversation(&held.conv);
             core.dispatch_all(follow_ups);
+            return;
+        }
+        let now = time_fmt::now().millis();
+        let active = core.state().active();
+        let (since, was_active) = held.waiting.get_or_insert_with(|| (now, active.cloned()));
+        if now - *since < OPEN_WAIT_MS && active == was_active.as_ref() {
+            self.held_open = Some(held);
         }
     }
 
@@ -927,7 +946,11 @@ impl UiApp {
         self.dialog = None;
         // Its chats are the account that left.
         self.drop_send_to();
-        self.held_open = None;
+        // Not while the session is still being restored: that is when a tap on a notification
+        // that started the app waits.
+        if matches!(core.state().session(), Session::QrLogin(_)) {
+            self.held_open = None;
+        }
         self.expire_waiting(ui.ctx(), time_fmt::now().millis());
         Self::signed_out_banners(ui, core);
         let fill = if ui.visuals().dark_mode {
@@ -2524,6 +2547,16 @@ impl UiApp {
     }
 }
 
+/// A conversation asked for that could not be opened yet.
+struct HeldOpen {
+    conv: ConvId,
+    /// Since when the chat list has been waited on, and the chat that was open then.
+    waiting: Option<(i64, Option<ConvId>)>,
+}
+
+/// How long a notification's conversation is waited for.
+const OPEN_WAIT_MS: i64 = 30_000;
+
 /// Deletes the private copies among `files`, where the platform makes any.
 fn discard_copies(files: &[std::path::PathBuf]) {
     if !files.is_empty()
@@ -3523,6 +3556,42 @@ mod tests {
             matches!(ended, None | Some(zalor_model::CallPhase::Ending)),
             "{ended:?}"
         );
+    }
+
+    /// A notification tapped before the chat list is in opens its chat when the list arrives,
+    /// unless that takes too long.
+    #[test]
+    fn a_notification_waits_for_the_chat_list() {
+        let h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        let tap = |id: &str| shell.send(ShellRequest::OpenConversation(ConvId::new(id)));
+        let load = |rig: &Rig, id: &str| {
+            rig.events
+                .send(ClientEvent::ConversationsLoaded(vec![conv(id, 1)]));
+            rig.pump();
+        };
+        let active = |rig: &Rig| rig.app.model().lock().state().active().cloned();
+
+        // Before the session is restored.
+        assert!(tap("a"));
+        rig.app.shell_logic(&h.ctx);
+        rig.signed_in();
+        rig.pump();
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(active(&rig), None);
+        load(&rig, "a");
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(active(&rig), Some(ConvId::new("a")));
+
+        // Too late: forgotten.
+        assert!(tap("b"));
+        rig.app.shell_logic(&h.ctx);
+        let waiting = rig.app.held_open.as_mut().and_then(|h| h.waiting.as_mut());
+        waiting.expect("waiting").0 -= OPEN_WAIT_MS;
+        rig.app.shell_logic(&h.ctx);
+        load(&rig, "b");
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(active(&rig), Some(ConvId::new("a")));
     }
 
     #[test]
