@@ -406,6 +406,19 @@ fn messages_card(
             Some(t("settings.auto_voice_text_hint")),
             true,
         );
+        switch(
+            ui,
+            &mut prefs.chat.open_at_unread,
+            t("settings.open_at_unread"),
+            Some(t("settings.open_at_unread_hint")),
+            true,
+        );
+        ui.horizontal(|ui| {
+            ui.label(t("settings.text_size"));
+            for (size, (key, _)) in (0u8..).zip(crate::chat_prefs::TEXT_SIZES) {
+                ui.radio_value(&mut prefs.chat.text_size, size, t(key));
+            }
+        });
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(

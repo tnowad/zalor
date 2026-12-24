@@ -15,6 +15,27 @@ pub struct ChatPrefs {
     pub play_voices_in_sequence: bool,
     /// Received voice messages are converted to text as they are shown.
     pub auto_voice_text: bool,
+    /// A chat with unread messages opens at the first of them, not at the newest.
+    pub open_at_unread: bool,
+    /// The size of message text: an index into [`TEXT_SIZES`].
+    pub text_size: u8,
+}
+
+/// The message text sizes of Settings (label key, scale), "Small" to "Very large".
+pub(crate) const TEXT_SIZES: [(&str, f32); 4] = [
+    ("settings.text_size_small", 0.87),
+    ("settings.text_size_medium", 1.0),
+    ("settings.text_size_large", 1.2),
+    ("settings.text_size_huge", 1.4),
+];
+
+impl ChatPrefs {
+    /// How much message text is scaled.
+    pub(crate) fn text_scale(self) -> f32 {
+        TEXT_SIZES
+            .get(usize::from(self.text_size))
+            .map_or(1.0, |s| s.1)
+    }
 }
 
 impl Default for ChatPrefs {
@@ -23,6 +44,8 @@ impl Default for ChatPrefs {
             enter_sends: true,
             play_voices_in_sequence: false,
             auto_voice_text: false,
+            open_at_unread: false,
+            text_size: 1,
         }
     }
 }
