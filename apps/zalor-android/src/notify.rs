@@ -82,15 +82,18 @@ pub(crate) fn start(
     let (sender, requests) = shell_channel(waker);
     // Reply and "mark as read" must work with no frame being drawn.
     sender.attach_model(model.clone());
-    model
-        .lock()
-        .set_background(!FOREGROUND.load(Ordering::SeqCst));
     hub(|h| {
         h.file = file;
         h.prefs = prefs;
         h.stored = stored;
         h.model = Some((model.clone(), sender, waker.clone()));
     });
+    // After the hub has the model, and read under its lock: the activity may resume while this
+    // runs, and `nativeForeground` must either be seen here or find the model.
+    {
+        let mut core = model.lock();
+        core.set_background(!FOREGROUND.load(Ordering::SeqCst));
+    }
     publish_labels();
     mobile_notify::set_leave_handler(Box::new(|| {
         let stay = mobile_notify::background_delivery() && hub(|h| h.signed_in);
@@ -477,7 +480,10 @@ fn with_string<R: Default>(
 
 /// The conversation, if a notification button may still act on it.
 fn actionable(state: &State, conv: &ConvId) -> bool {
-    state.account().is_some() && !state.is_hidden(conv) && !zalor_ui::app_lock_ui::is_locked()
+    state.account().is_some()
+        && state.conversation(conv).is_some()
+        && !state.is_hidden(conv)
+        && !zalor_ui::app_lock_ui::is_locked()
 }
 
 /// A notification button that acts on the model. Returns whether it did.

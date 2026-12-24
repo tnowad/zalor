@@ -34,6 +34,7 @@ public final class DeliveryService extends Service {
         } else {
             startForeground(Notify.ID_SERVICE, notification);
         }
+        notify.serviceStarted();
         return START_NOT_STICKY;
     }
 

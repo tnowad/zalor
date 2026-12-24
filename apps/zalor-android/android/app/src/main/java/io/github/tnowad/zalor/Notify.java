@@ -58,6 +58,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private boolean resumed;
     private boolean serviceWanted;
     private boolean serviceRunning;
+    private boolean serviceForeground;
     private boolean permissionWanted;
 
     // Set by configure(), in the app's language.
@@ -249,6 +250,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager.notify(conv, ID_MESSAGE, failed);
     }
 
+    /** A reply typed into a notification that outlived its process. */
+    static void replyLost(Context context, NotificationManager manager) {
+        Intent open = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        manager.notify(ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(context.getString(R.string.notify_failed))
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(context, 0, open,
+                        PendingIntent.FLAG_IMMUTABLE))
+                .build());
+    }
+
     public void call(int id, String title, String text, boolean silent) {
         Notification.Builder builder = base(silent ? CHANNEL_QUIET : CHANNEL_CALLS)
                 .setContentTitle(title)
@@ -358,14 +373,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             // Only from the foreground: Android 12 refuses a start from the background.
             context.startForegroundService(intent);
             serviceRunning = true;
-        } else if (!serviceWanted && serviceRunning) {
+        } else if (!serviceWanted && serviceRunning && serviceForeground) {
+            // Not before the service is in the foreground: stopping a started one that never
+            // called startForeground crashes the app.
             context.stopService(intent);
             serviceRunning = false;
+            serviceForeground = false;
         }
+    }
+
+    synchronized void serviceStarted() {
+        serviceRunning = true;
+        serviceForeground = true;
+        syncService();
     }
 
     synchronized void serviceStopped() {
         serviceRunning = false;
+        serviceForeground = false;
     }
 
     private SharedPreferences preferences() {
