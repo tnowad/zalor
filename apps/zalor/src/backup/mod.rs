@@ -15,7 +15,8 @@
 //!    ([`scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
 //!    composer drafts (`drafts/<uid>.json`), its mutes and the like (`accounts/<uid>.json`) and
 //!    `settings.json` without other accounts' parts,
-//!    in one gzip-compressed JSON file ([`write_archive`](archive::write_archive), [`read_archive`](archive::read_archive)). An archive of an
+//!    in one gzip-compressed JSON file ([`write_archive`](zalor_backend::backup::archive::write_archive),
+//!    [`read_archive`](zalor_backend::backup::archive::read_archive)). An archive of an
 //!    earlier version, which holds every account, restores the signed-in one's part only. The login session and everything else in the data directory are never put
 //!    in it. The other per-account caches (`list-cache`, `settings-cache`, `sticker-store`,
 //!    `search-index`, `download-index`, `queues`, the media cache) are derived from the server or
