@@ -7,9 +7,9 @@ use egui::{Color32, Theme};
 use zalor_model::{ClientEvent, ConvId, IncomingMessage, MessageBody, MsgId, State, UserId};
 
 use super::{Canvas, render_with, sample_state};
-use crate::look::{Accent, Backdrop, Density, Look};
+use crate::look::{Accent, Backdrop, Density, LookPrefs};
 
-fn render(state: (State, ConvId), theme: Theme, size: [usize; 2], look: &Look) -> Canvas {
+fn render(state: (State, ConvId), theme: Theme, size: [usize; 2], look: &LookPrefs) -> Canvas {
     render_with(state, theme, size, None, |ctx| {
         crate::look::set(ctx, look, &Arc::default());
         crate::theme::use_accent(ctx, look.accent);
@@ -90,46 +90,46 @@ fn picture(name: &str) -> std::path::PathBuf {
 fn snapshot_looks() {
     let picture = picture("log");
     let looks = [
-        ("compact", Look::default()),
+        ("compact", LookPrefs::default()),
         (
             "comfortable",
-            Look {
+            LookPrefs {
                 density: Density::Comfortable,
-                ..Look::default()
+                ..LookPrefs::default()
             },
         ),
         (
             "gradient-teal",
-            Look {
+            LookPrefs {
                 accent: Accent::Teal,
                 backdrop: Backdrop::Gradient(0),
-                ..Look::default()
+                ..LookPrefs::default()
             },
         ),
         (
             "waves-rose",
-            Look {
+            LookPrefs {
                 accent: Accent::Rose,
                 backdrop: Backdrop::Pattern(2),
-                ..Look::default()
+                ..LookPrefs::default()
             },
         ),
         (
             "dots-purple",
-            Look {
+            LookPrefs {
                 accent: Accent::Purple,
                 backdrop: Backdrop::Pattern(0),
-                ..Look::default()
+                ..LookPrefs::default()
             },
         ),
         (
             "picture",
-            Look {
+            LookPrefs {
                 backdrop: Backdrop::Picture {
                     path: picture.to_str().expect("a UTF-8 path").to_owned(),
                     dim: 40,
                 },
-                ..Look::default()
+                ..LookPrefs::default()
             },
         ),
     ];
@@ -155,7 +155,7 @@ fn snapshot_looks() {
                 };
                 let canvas = render(sample_state(), theme, size, look);
                 if look.backdrop != Backdrop::Default {
-                    let plain = render(sample_state(), theme, size, &Look::default());
+                    let plain = render(sample_state(), theme, size, &LookPrefs::default());
                     assert!(edge(&canvas) != edge(&plain), "{name} is painted");
                 }
                 save(&canvas, &format!("{name}-chat-{t}-{device}"));

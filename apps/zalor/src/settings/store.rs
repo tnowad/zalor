@@ -187,7 +187,7 @@ mod tests {
             },
             suggest_mentions: false,
             avatar_background: true,
-            look: zalor_ui::look::Look {
+            look: zalor_ui::look::LookPrefs {
                 accent: zalor_ui::look::Accent::Teal,
                 density: zalor_ui::look::Density::Comfortable,
                 backdrop: zalor_ui::look::Backdrop::Picture {

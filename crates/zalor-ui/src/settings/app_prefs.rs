@@ -203,7 +203,7 @@ pub struct AppPrefs {
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
     /// Accent, message density and what is behind the messages ([`crate::look`]).
-    pub look: crate::look::Look,
+    pub look: crate::look::LookPrefs,
     /// The chats with a backdrop of their own; the signed-in account's, like [`Self::mutes`].
     pub chat_backdrops: Arc<crate::look::ChatBackdrops>,
     /// The screenshot shortcuts.
@@ -279,7 +279,7 @@ impl Default for AppPrefs {
             suggest_mentions: true,
             chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
-            look: crate::look::Look::default(),
+            look: crate::look::LookPrefs::default(),
             chat_backdrops: Arc::default(),
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,

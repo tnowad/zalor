@@ -67,7 +67,7 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
-    pub look: crate::look::Look,
+    pub look: crate::look::LookPrefs,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,

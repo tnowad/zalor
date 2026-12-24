@@ -2,6 +2,7 @@
 //! the modal frame and small gestures.
 
 pub(crate) mod brand;
+pub mod contrast;
 pub mod fonts;
 pub mod icons;
 pub(crate) mod input_mode;

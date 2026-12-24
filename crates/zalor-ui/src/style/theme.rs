@@ -9,7 +9,7 @@ use egui::epaint::Shadow;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Theme, Ui, Visuals};
 
 use crate::fonts;
-use crate::look::Accent;
+use crate::look::{self, Accent};
 
 /// Named colours of one theme (docs/ui-reference.md §1, "Colour palette").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,41 +317,24 @@ pub fn palette_with(dark: bool, accent: Accent) -> &'static Palette {
     }
 }
 
-fn accent_id() -> egui::Id {
-    egui::Id::unique("zalor-accent")
-}
-
-fn desktop_accent_id() -> egui::Id {
-    egui::Id::unique("zalor-desktop-accent")
-}
-
-pub(crate) fn accent_of(ctx: &egui::Context) -> Accent {
-    ctx.data(|d| d.get_temp(accent_id())).unwrap_or_default()
-}
-
-/// The palette of the light or the dark theme with the user's accent, for what has no [`Ui`].
-pub(crate) fn palette_in(ctx: &egui::Context, dark: bool) -> &'static Palette {
-    palette_with(dark, accent_of(ctx))
-}
-
 /// Puts the user's accent into effect.
 pub(crate) fn use_accent(ctx: &egui::Context, accent: Accent) {
-    if accent_of(ctx) == accent {
-        return;
-    }
-    ctx.data_mut(|d| d.insert_temp(accent_id(), accent));
-    restyle(ctx);
-    ctx.request_repaint();
+    look::choose(ctx, |c| c.accent = accent);
 }
 
-/// The palette of a theme.
+/// The palette of the light or the dark theme as it looks now, for what has no [`Ui`].
+pub(crate) fn palette_in(ctx: &egui::Context, dark: bool) -> &'static Palette {
+    look::of(ctx, dark).palette()
+}
+
+/// The stock palette of a theme, whatever the user chose.
 pub fn palette_of(dark: bool) -> &'static Palette {
     if dark { &DARK } else { &LIGHT }
 }
 
 /// The palette of the theme `ui` is drawn in.
 pub fn palette(ui: &Ui) -> &'static Palette {
-    palette_with(ui.visuals().dark_mode, accent_of(ui.ctx()))
+    palette_in(ui.ctx(), ui.visuals().dark_mode)
 }
 
 /// Inter Regular at `size`.
@@ -448,18 +431,35 @@ pub fn apply(ctx: &egui::Context) {
 /// on links and text selection, or the stock look for `None`. The rest of the palette keeps the
 /// official client's colours. An accent the user chose wins over the desktop's.
 pub fn apply_accent(ctx: &egui::Context, accent: Option<[u8; 3]>) {
-    ctx.data_mut(|d| d.insert_temp(desktop_accent_id(), accent));
-    restyle(ctx);
+    look::choose(ctx, |c| c.desktop_accent = accent);
 }
 
-fn restyle(ctx: &egui::Context) {
-    let chosen = accent_of(ctx);
-    let desktop = ctx
-        .data(|d| d.get_temp::<Option<[u8; 3]>>(desktop_accent_id()))
-        .flatten()
-        .filter(|_| chosen == Accent::Blue);
+/// Restyles both themes from the choices kept on the context ([`crate::look`]).
+pub(crate) fn restyle(ctx: &egui::Context) {
+    let c = look::choices(ctx);
+    // High contrast keeps its own colours.
+    let accent = if c.high_contrast {
+        Accent::Blue
+    } else {
+        c.accent
+    };
+    let desktop = c
+        .desktop_accent
+        .filter(|_| !c.high_contrast && accent == Accent::Blue);
+    let animation_time = if c.reduce_motion {
+        0.0
+    } else {
+        egui::Style::default().animation_time
+    };
     for theme in [Theme::Light, Theme::Dark] {
-        ctx.set_visuals_of(theme, accent_visuals(theme, chosen, desktop));
+        let mut style = (*ctx.style_of(theme)).clone();
+        // The stroke width is high contrast's alone: start from the stock one.
+        style.visuals = accent_visuals(theme, accent, desktop);
+        if c.high_contrast {
+            crate::contrast::strengthen(theme, &mut style.visuals);
+        }
+        style.animation_time = animation_time;
+        ctx.set_style_of(theme, style);
     }
 }
 

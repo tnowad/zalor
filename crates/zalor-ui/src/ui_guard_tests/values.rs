@@ -404,7 +404,8 @@ fn value_uses(code: &str) -> Vec<usize> {
 /// The sources but the two files that define the values.
 fn screens() -> Vec<(String, String)> {
     let mut read = sources();
-    read.retain(|(file, _)| !["style/theme.rs", "style/tokens.rs"].contains(&file.as_str()));
+    let palettes = ["style/contrast.rs", "style/theme.rs", "style/tokens.rs"];
+    read.retain(|(file, _)| !palettes.contains(&file.as_str()));
     read
 }
 

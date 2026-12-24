@@ -1,11 +1,15 @@
-//! How the chat looks, as the user chose it: accent colour, message density and what is behind
-//! the messages. The app hands it to the widgets every frame.
+//! How zalor is drawn. [`Look`] is the one value that decides it: light or dark, accent, high
+//! contrast, motion and text size. It is kept on the context and read back with [`of`].
+//! [`LookPrefs`] is what the user chose for the chats and is saved.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egui::{Context, Id, Vec2, vec2};
 use serde::{Deserialize, Serialize};
+
+use crate::contrast;
+use crate::theme::{self, Palette};
 
 /// How much air message bubbles have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -97,10 +101,10 @@ impl std::fmt::Debug for Backdrop {
     }
 }
 
-/// The look of every chat (`settings.json`).
+/// The look of every chat, as chosen (`settings.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Look {
+pub struct LookPrefs {
     pub accent: Accent,
     pub density: Density,
     pub backdrop: Backdrop,
@@ -108,6 +112,78 @@ pub struct Look {
 
 /// The chats with a backdrop of their own, by conversation id.
 pub type ChatBackdrops = BTreeMap<String, Backdrop>;
+
+/// What decides how everything is drawn, worked out from the choices and handed down.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub dark: bool,
+    pub accent: Accent,
+    /// Wins over the accent and over what is behind the messages.
+    pub high_contrast: bool,
+    /// Nothing moves on its own.
+    pub reduce_motion: bool,
+    /// The message log's text size, against its normal one.
+    pub text_scale: f32,
+}
+
+impl Look {
+    pub fn palette(self) -> &'static Palette {
+        match (self.high_contrast, self.dark) {
+            (false, dark) => theme::palette_with(dark, self.accent),
+            (true, false) => &contrast::HIGH_LIGHT,
+            (true, true) => &contrast::HIGH_DARK,
+        }
+    }
+}
+
+/// The part of [`Look`] kept on the context, and the desktop's accent for the stock one.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Choices {
+    pub accent: Accent,
+    pub desktop_accent: Option<[u8; 3]>,
+    pub high_contrast: bool,
+    pub reduce_motion: bool,
+}
+
+fn choices_id() -> Id {
+    Id::unique("zalor-look-choices")
+}
+
+pub(crate) fn choices(ctx: &Context) -> Choices {
+    ctx.data(|d| d.get_temp(choices_id())).unwrap_or_default()
+}
+
+/// Changes the choices and, if that changed anything, both themes with them.
+pub(crate) fn choose(ctx: &Context, change: impl FnOnce(&mut Choices)) {
+    let before = choices(ctx);
+    let mut after = before;
+    change(&mut after);
+    if after != before {
+        ctx.data_mut(|d| d.insert_temp(choices_id(), after));
+        theme::restyle(ctx);
+        ctx.request_repaint();
+    }
+}
+
+/// High contrast and reduced motion, from the settings or the desktop.
+pub fn set_access(ctx: &Context, high_contrast: bool, reduce_motion: bool) {
+    choose(ctx, |c| {
+        c.high_contrast = high_contrast;
+        c.reduce_motion = reduce_motion;
+    });
+}
+
+/// The look in force, in the light or the dark theme.
+pub fn of(ctx: &Context, dark: bool) -> Look {
+    let c = choices(ctx);
+    Look {
+        dark,
+        accent: c.accent,
+        high_contrast: c.high_contrast,
+        reduce_motion: c.reduce_motion,
+        text_scale: crate::chat_prefs::get(ctx).text_scale(),
+    }
+}
 
 #[derive(Clone, Default)]
 struct Shown {
@@ -120,8 +196,8 @@ fn id() -> Id {
     Id::unique("zalor-look")
 }
 
-/// Hands the choices to the widgets (each frame, before they are drawn).
-pub(crate) fn set(ctx: &Context, look: &Look, chats: &Arc<ChatBackdrops>) {
+/// Hands the chat choices to the widgets (each frame, before they are drawn).
+pub(crate) fn set(ctx: &Context, look: &LookPrefs, chats: &Arc<ChatBackdrops>) {
     let shown = Shown {
         density: look.density,
         backdrop: look.backdrop.clone(),
@@ -135,8 +211,12 @@ pub(crate) fn density(ctx: &Context) -> Density {
         .unwrap_or_default()
 }
 
-/// What is behind the messages of `conv`: its own choice, else the one for all chats.
+/// What is behind the messages of `conv`: its own choice, else the one for all chats. High
+/// contrast has nothing behind them.
 pub(crate) fn backdrop_of(ctx: &Context, conv: &str) -> Backdrop {
+    if choices(ctx).high_contrast {
+        return Backdrop::Default;
+    }
     ctx.data(|d| {
         d.get_temp::<Shown>(id())
             .map(|s| s.chats.get(conv).cloned().unwrap_or(s.backdrop))
@@ -152,10 +232,10 @@ mod tests {
     fn a_chat_keeps_its_own_backdrop_and_the_rest_follow_all_chats() {
         let ctx = Context::default();
         assert_eq!(backdrop_of(&ctx, "u:1"), Backdrop::Default);
-        let look = Look {
+        let look = LookPrefs {
             backdrop: Backdrop::Colour(1),
             density: Density::Comfortable,
-            ..Look::default()
+            ..LookPrefs::default()
         };
         let chats = Arc::new([("u:1".to_owned(), Backdrop::Pattern(2))].into());
         set(&ctx, &look, &chats);
@@ -177,8 +257,49 @@ mod tests {
 
     #[test]
     fn old_settings_without_a_look_get_the_defaults() {
-        let look: Look = serde_json::from_str("{}").unwrap();
-        assert_eq!(look, Look::default());
+        let look: LookPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(look, LookPrefs::default());
         assert_eq!(look.density, Density::Compact);
+    }
+
+    #[test]
+    fn high_contrast_wins_over_the_accent_and_the_backdrop() {
+        let ctx = Context::default();
+        theme::apply(&ctx);
+        let look = LookPrefs {
+            accent: Accent::Rose,
+            backdrop: Backdrop::Colour(1),
+            ..LookPrefs::default()
+        };
+        set(&ctx, &look, &Arc::default());
+        theme::use_accent(&ctx, look.accent);
+        theme::apply_accent(&ctx, Some([1, 2, 3]));
+        set_access(&ctx, true, true);
+        for (which, dark, want) in [
+            (egui::Theme::Light, false, &contrast::HIGH_LIGHT),
+            (egui::Theme::Dark, true, &contrast::HIGH_DARK),
+        ] {
+            let now = of(&ctx, dark);
+            assert_eq!(now.palette(), want);
+            assert_eq!((now.accent, now.reduce_motion), (Accent::Rose, true));
+            let style = ctx.style_of(which);
+            assert_eq!(style.visuals.hyperlink_color, want.primary);
+            assert_eq!(
+                style.visuals.widgets.noninteractive.fg_stroke.color,
+                want.text
+            );
+            assert_eq!(style.animation_time, 0.0);
+        }
+        assert_eq!(backdrop_of(&ctx, "u:1"), Backdrop::Default);
+
+        set_access(&ctx, false, false);
+        assert_eq!(
+            of(&ctx, false).palette(),
+            theme::palette_with(false, Accent::Rose)
+        );
+        assert_eq!(backdrop_of(&ctx, "u:1"), Backdrop::Colour(1));
+        let style = ctx.style_of(egui::Theme::Light);
+        assert_eq!(style.animation_time, egui::Style::default().animation_time);
+        assert_eq!(style.visuals.widgets.noninteractive.bg_stroke.width, 1.0);
     }
 }

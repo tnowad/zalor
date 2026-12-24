@@ -402,7 +402,8 @@ fn decode(path: &str) -> Option<egui::ColorImage> {
 }
 
 fn paint_avatar(ui: &Ui, state: &State, conv: &ConvId) {
-    if !on(ui.ctx()) || ui.visuals().dark_mode {
+    let high_contrast = crate::look::choices(ui.ctx()).high_contrast;
+    if !on(ui.ctx()) || ui.visuals().dark_mode || high_contrast {
         return;
     }
     let Some(url) = state.conversation(conv).and_then(picture) else {

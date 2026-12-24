@@ -54,6 +54,7 @@ pub use shell::jni_policy;
 pub use shell::mobile_notify;
 pub use shell::mute;
 pub use shell::notify_rules;
+pub use style::contrast;
 pub use style::fonts;
 pub use style::icons;
 pub use style::look;

@@ -109,7 +109,7 @@ pub struct Settings {
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
     /// Accent, message density and the background of every chat.
-    pub look: zalor_ui::look::Look,
+    pub look: zalor_ui::look::LookPrefs,
     /// Chats with a background of their own.
     #[serde(skip)]
     pub chat_backdrops: zalor_ui::look::ChatBackdrops,
@@ -358,7 +358,7 @@ impl Default for Settings {
             chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
-            look: zalor_ui::look::Look::default(),
+            look: zalor_ui::look::LookPrefs::default(),
             chat_backdrops: std::collections::BTreeMap::new(),
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             translate_allowed: std::collections::BTreeSet::new(),
