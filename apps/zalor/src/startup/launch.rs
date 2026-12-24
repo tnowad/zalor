@@ -1,7 +1,7 @@
 //! What a launch asks for besides "start": links, files and desktop actions.
 //!
 //! The command line of a second launch travels to the running instance
-//! ([`crate::single_instance`]) and goes through [`plan`] there, so the first launch and every
+//! ([`crate::startup::single_instance`]) and goes through [`plan`] there, so the first launch and every
 //! later one are read the same way. The desktop file wires them in (`packaging/linux`):
 //!
 //! - `%u` with `x-scheme-handler/zalo`: `zalo://...`, `https://zalo.me/g/<id>` (join a group),
@@ -98,10 +98,10 @@ pub fn apply(
 }
 
 /// Handles the launches that reach the running instance, on a thread of its own: the listener
-/// thread of [`crate::single_instance`] only queues them (the settings do not exist yet when it
+/// thread of [`crate::startup::single_instance`] only queues them (the settings do not exist yet when it
 /// starts).
 pub fn spawn_worker(
-    launches: std::sync::mpsc::Receiver<crate::single_instance::Activation>,
+    launches: std::sync::mpsc::Receiver<crate::startup::single_instance::Activation>,
     shell: ShellSender,
     settings: SharedSettings,
 ) -> std::io::Result<()> {
@@ -140,7 +140,7 @@ pub fn plan(args: &[String]) -> Plan {
     let mut files = Vec::new();
     for arg in args {
         match arg.as_str() {
-            crate::autostart::MINIMIZED_FLAG => plan.minimized = true,
+            crate::startup::autostart::MINIMIZED_FLAG => plan.minimized = true,
             NEW_MESSAGE_FLAG => plan.intents.push(LaunchIntent::NewMessage),
             TOGGLE_MUTE_FLAG => plan.toggle_mute = true,
             QUIT_FLAG => plan.quit = true,

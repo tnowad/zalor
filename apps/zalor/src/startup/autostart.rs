@@ -350,6 +350,35 @@ fn set_flatpak(_enabled: bool, _minimized: bool) -> Result<(), String> {
     Err("start at login through the background portal is only available on Linux".to_owned())
 }
 
+/// Replaces the file at `path` in one step: a login, or systemd, never reads half of one. A
+/// link there (the user's dotfiles) stays, and what it points to is replaced.
+#[cfg(unix)]
+fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let mut tmp = target.clone().into_os_string();
+    // Neither systemd nor the desktop reads a name ending like this.
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let tmp = PathBuf::from(tmp);
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, &target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod platform {
     use std::io;
@@ -418,7 +447,7 @@ mod platform {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(path, &text)?;
+            super::write_atomically(path, &text)?;
             if !systemctl(&["daemon-reload"]) {
                 return Err(io::Error::other("systemctl --user daemon-reload failed"));
             }
@@ -454,7 +483,7 @@ mod platform {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(path, desktop_entry(exe, minimized))
+            super::write_atomically(path, &desktop_entry(exe, minimized))
         } else {
             match std::fs::remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -480,7 +509,7 @@ mod platform {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            std::fs::write(&path, launch_agent(exe, minimized))
+            super::write_atomically(&path, &launch_agent(exe, minimized))
         } else {
             match std::fs::remove_file(&path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
@@ -662,6 +691,28 @@ mod tests {
         assert!(!path.exists());
         // Turning off when it is not there is fine.
         platform::write_entry(&path, exe, false, false).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The old file is never cut short: it is replaced whole, and a link to it stays.
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_replaces_the_file_in_one_step() {
+        use std::io::Read as _;
+        let dir = std::env::temp_dir().join(format!("zalor-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (real, link) = (dir.join("zalor.service"), dir.join("link.service"));
+        std::fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut reader = std::fs::File::open(&real).unwrap();
+        write_atomically(&link, "new").unwrap();
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "old");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

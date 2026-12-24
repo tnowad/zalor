@@ -88,6 +88,7 @@ use platform::files;
 use platform::ime_bridge;
 use platform::keyboard;
 use platform::private_file;
+pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
 #[cfg(target_os = "android")]

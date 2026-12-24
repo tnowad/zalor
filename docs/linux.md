@@ -6,14 +6,14 @@ is simply skipped.
 
 | What | Where it comes from | Without it |
 | --- | --- | --- |
-| Clean quit on `SIGTERM`, `SIGINT`, `SIGHUP` | the kernel (`src/signals.rs`) | n/a |
-| Reconnect at once after a suspend | `org.freedesktop.login1` `PrepareForSleep` (systemd-logind or elogind, `src/session.rs`) | the client notices the wall clock jumping, within 5 s |
-| Reconnect when the network comes back | `org.freedesktop.portal.NetworkMonitor`, else `NetworkManager` `State` (`src/network.rs`) | the client retries on its own schedule |
+| Clean quit on `SIGTERM`, `SIGINT`, `SIGHUP` | the kernel (`src/startup/signals.rs`) | n/a |
+| Reconnect at once after a suspend | `org.freedesktop.login1` `PrepareForSleep` (systemd-logind or elogind, `src/system/session.rs`) | the client notices the wall clock jumping, within 5 s |
+| Reconnect when the network comes back | `org.freedesktop.portal.NetworkMonitor`, else `NetworkManager` `State` (`src/system/network.rs`) | the client retries on its own schedule |
 | Save before shutdown | a logind *delay* inhibitor plus `PrepareForShutdown` | `SIGTERM` at the end of the session does the same |
 | Lock with the screen | logind session `Lock` and `LockedHint`; `org.freedesktop.ScreenSaver` / `org.gnome.ScreenSaver` `ActiveChanged` | the app lock stays manual (Ctrl+L) |
 | Readiness, status, watchdog | `NOTIFY_SOCKET` (`sd_notify`), or `--ready-fd N` / `ZALOR_READY_FD` (`src/service.rs`) | nothing is sent |
-| Log priorities | `JOURNAL_STREAM` matching stderr (`src/logging.rs`) | the plain `env_logger` format |
-| Start at login | a systemd user unit, else the XDG autostart entry (`src/autostart.rs`, [settings.md](settings.md#start-at-login)) | n/a |
+| Log priorities | `JOURNAL_STREAM` matching stderr (`src/startup/logging.rs`) | the plain `env_logger` format |
+| Start at login | a systemd user unit, else the XDG autostart entry (`src/startup/autostart.rs`, [settings.md](settings.md#start-at-login)) | n/a |
 
 ## Signals
 

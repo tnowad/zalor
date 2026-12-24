@@ -17,6 +17,7 @@ pub(crate) mod files;
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
 pub(crate) mod private_file;
+pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;

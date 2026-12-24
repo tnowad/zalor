@@ -143,10 +143,8 @@ fn update(path: &Path, prefs: &AccountPrefs) -> io::Result<()> {
 pub fn load(dir: &Path) -> (BTreeMap<String, AccountPrefs>, Option<AccountPrefs>) {
     let dir = dir.join(DIR);
     let one = |path: PathBuf| {
-        read::<AccountPrefs>(&path).unwrap_or_else(|e| {
-            log::warn!("ignoring unreadable {}: {e}", path.display());
-            None
-        })
+        path.exists()
+            .then(|| crate::stored::load::<AccountPrefs>(&path))
     };
     let accounts = accounts_in(&dir)
         .into_iter()

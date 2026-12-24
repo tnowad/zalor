@@ -161,7 +161,7 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     for file in files {
         // What a killed process left while writing it, and what was set aside as damaged.
         let [first, last] = zalo_client::seal::ASIDE_SUFFIXES;
-        for suffix in [".tmp", ".bad", first, last] {
+        for suffix in [".tmp", ".bad", ".bad2", first, last] {
             let mut beside = file.clone().into_os_string();
             beside.push(suffix);
             paths.push(PathBuf::from(beside));

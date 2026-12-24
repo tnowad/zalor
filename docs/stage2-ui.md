@@ -222,7 +222,7 @@ zalor should copy this rule: `zalo-client` and the app model must never depend o
 1. Parses launch arguments, handles `--version`, and finishes a pending self-update helper
    (`craft_anything_ui_egui::updates::finish_helper`).
 2. Sends logs to `desktop.log` beside the settings, because the window app has no console.
-3. **Start guard** (`start_guard.rs`): writes a locked marker file before the window opens and
+3. **Start guard** (`startup/mod.rs`): writes a locked marker file before the window opens and
    removes it after the first frames. If a marker is found at the next start, the GPU driver
    crashed, and the app picks another renderer (`renderer.rs`, Windows DX12 → Vulkan → GL → WARP).
 4. Builds the engine (`Engine::shared_with`) and AI hub as `Arc`s **before** the window, and runs
@@ -486,19 +486,21 @@ What exists now, and where it departs from §4.
 - **Desktop integration (§4.4 step 6), without craft-libs.** All in `apps/zalor`, with one hook
   module in `zalor-ui` (`shell/mod.rs`: `DesktopHooks`, `ShellRequest`, `ShellStatus`,
   `MessageNotice`), so the app crate still has no egui dependency.
-  - Single instance (`single_instance.rs`): an exclusive lock file (`File::try_lock`) plus an
+  - Single instance (`startup/single_instance.rs`): an exclusive lock file (`File::try_lock`) plus an
     `interprocess` local socket (Unix socket in `$XDG_RUNTIME_DIR/zalor`, named pipe on Windows).
     A second launch sends one `activate` line and exits; the first opens (or raises) its window,
     creating it if it was closed to the tray. The first launch's own Wayland activation token is
     applied by eframe to the first window; a second launch's token is passed along but not applied
     (egui has no API for it; sway and most tiling compositors focus a new window anyway).
-  - Settings (`settings.rs`): `settings.json` in the `directories` config dir
+  - Settings (`settings/`): `settings.json` in the `directories` config dir
     (`ZALOR_CONFIG_DIR` overrides): close-to-tray, notifications, show preview. Stand-in for
     `craft-settings`.
-  - Tray (`tray.rs`): `ksni` (zbus, no GTK) on Linux, `tray-icon` on Windows and macOS. Show/Hide,
+  - Tray (`tray/`): `ksni` (zbus, no GTK) on Linux, `tray-icon` on Windows and macOS. Show/Hide,
     unread count from `State::total_unread`, the three settings as checkmarks, Quit. Without a
-    tray host (GNOME without AppIndicator) the app logs it and close-to-tray turns itself off.
-  - Notifications (`notify.rs`): `notify-rust` 4.18 (the last release on zbus 5, shared with
+    tray host (GNOME without AppIndicator) the app logs it and close-to-tray turns itself off; a host that
+    appears later (a panel still starting at login) gets the icon, and a window hidden in a tray that goes
+    away is shown again.
+  - Notifications (`notify/`): `notify-rust` 4.18 (the last release on zbus 5, shared with
     accesskit and ksni) on a worker thread, only while the window is unfocused or hidden, with
     per-conversation coalescing and a burst limit. Clicking opens the conversation on Linux only.
   - **Window lifecycle (close to tray).** Closing the window with close-to-tray on (and a tray

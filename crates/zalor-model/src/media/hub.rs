@@ -1,7 +1,7 @@
 //! The meeting point between what the UI plays and the desktop's media controls.
 //!
 //! The UI owns the voice-message player, the video player and the call state. The desktop side
-//! (MPRIS on the session bus, `apps/zalor/src/mpris.rs`) must tell the shell what is playing and
+//! (MPRIS on the session bus, `apps/zalor/src/media/mpris.rs`) must tell the shell what is playing and
 //! must carry the headset and media keys back. Neither side can call the other directly (the UI
 //! crate also builds for the web, the D-Bus code is Linux only), so they share a [`MediaHub`]:
 //!

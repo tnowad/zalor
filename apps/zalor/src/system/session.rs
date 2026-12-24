@@ -106,6 +106,7 @@ mod linux {
     use zbus::zvariant::{OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
     use super::{Actions, SessionEvent, locked_hint, sleep_event};
+    use crate::system::sent_by_owner_of;
 
     const LOGIN1: &str = "org.freedesktop.login1";
     const LOGIN1_PATH: &str = "/org/freedesktop/login1";
@@ -118,7 +119,11 @@ mod linux {
         let started = thread::Builder::new()
             .name("zalor-logind".into())
             .spawn(move || {
-                if let Err(e) = logind_loop(&login) {
+                let followed = Connection::system()
+                    .and_then(|conn| Ok((conn, Connection::system()?)))
+                    .map_err(Into::into)
+                    .and_then(|(conn, queries)| logind_loop(&conn, &queries, &login));
+                if let Err(e) = followed {
                     log::debug!("not following logind (no systemd-logind or elogind?): {e}");
                 }
             });
@@ -188,17 +193,21 @@ mod linux {
         }
     }
 
-    fn logind_loop(actions: &Actions) -> Result<(), Box<dyn std::error::Error>> {
-        let conn = Connection::system()?;
+    /// `queries` is a second connection, for what is asked while `conn`'s signals are read.
+    fn logind_loop(
+        conn: &Connection,
+        queries: &Connection,
+        actions: &Actions,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // Subscribe before anything else so no signal slips by.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(LOGIN1)?
             .build();
-        let signals = MessageIterator::for_match_rule(rule, &conn, None)?;
+        let signals = MessageIterator::for_match_rule(rule, conn, None)?;
         // Held for the life of the process: closing the descriptor (at exit) ends the delay.
         let _shutdown_delay: Option<OwnedFd> = manager_call(
-            &conn,
+            conn,
             "Inhibit",
             &(
                 "shutdown",
@@ -210,7 +219,7 @@ mod linux {
         .and_then(|r| r.body().deserialize())
         .map_err(|e| log::debug!("no shutdown delay: {e}"))
         .ok();
-        let session = own_session(&conn);
+        let session = own_session(conn);
         match &session {
             Some(path) => log::debug!("login session: {}", path.as_str()),
             None => log::debug!(
@@ -220,6 +229,10 @@ mod linux {
         for message in signals {
             let message = message?;
             let header = message.header();
+            if !sent_by_owner_of(queries, &header, LOGIN1) {
+                log::debug!("ignoring a signal that is not logind's");
+                continue;
+            }
             let (Some(member), Some(path)) = (header.member(), header.path()) else {
                 continue;
             };
@@ -280,6 +293,66 @@ mod linux {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use super::*;
+
+        /// Any user of the system bus can send a signal straight to our connection, whatever
+        /// the match rule says: only logind's own may quit or lock the app.
+        #[test]
+        #[ignore = "needs a private session bus: dbus-run-session"]
+        fn a_forged_shutdown_signal_is_ignored() {
+            // dbus-run-session makes its socket under /tmp; a user's own bus does not.
+            assert!(
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+                "refusing to run on a session bus that is not private"
+            );
+            let logind = Connection::session().unwrap();
+            logind.object_server();
+            logind.request_name(LOGIN1).unwrap();
+            let ours = Connection::session().unwrap();
+            let name = ours.unique_name().unwrap().to_owned();
+            let quits = Arc::new(AtomicUsize::new(0));
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let count = |n: &Arc<AtomicUsize>| {
+                let n = Arc::clone(n);
+                Box::new(move || {
+                    n.fetch_add(1, Ordering::SeqCst);
+                }) as Box<dyn Fn() + Send + Sync>
+            };
+            let actions = Actions {
+                nudge: count(&wakes),
+                quit: count(&quits),
+                lock: Box::new(|| {}),
+            };
+            let queries = Connection::session().unwrap();
+            thread::spawn(move || {
+                logind_loop(&ours, &queries, &actions).map_err(|e| e.to_string())
+            });
+            thread::sleep(Duration::from_millis(500));
+
+            let forger = Connection::session().unwrap();
+            let emit = |conn: &Connection, member: &str, going: bool| {
+                conn.emit_signal(Some(&name), LOGIN1_PATH, MANAGER, member, &(going,))
+                    .unwrap();
+            };
+            emit(&forger, "PrepareForShutdown", true);
+            thread::sleep(Duration::from_millis(200));
+            emit(&logind, "PrepareForSleep", false);
+            for _ in 0..100 {
+                if wakes.load(Ordering::SeqCst) > 0 {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(wakes.load(Ordering::SeqCst), 1);
+            assert_eq!(quits.load(Ordering::SeqCst), 0);
+        }
     }
 }
 

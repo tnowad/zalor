@@ -11,14 +11,10 @@
 //! player litters the media widgets or catches the keys of other players.
 //!
 //! Keys are turned into [`MediaControl`]s in the hub; the UI applies them on its next frame.
-//! The same thread keeps the screen from sleeping while a video plays ([`crate::inhibit`]); it
+//! The same thread keeps the screen from sleeping while a video plays ([`crate::media::inhibit`]); it
 //! lets go when the video pauses, ends, or stops reporting (a stuck UI).
 //!
-//! # zalor as a controller ([`Players`], [`pause_others`], [`resume`])
-//!
-//! When a call connects, other MPRIS players that are `Playing` get `Pause`; when it ends, the
-//! ones zalor paused (and that still say `Paused`) get `Play`. A player the user started or
-//! stopped meanwhile is left alone.
+//! The other direction, zalor pausing and resuming other players, is in `players`.
 
 // The `zbus::interface` methods are D-Bus entry points: most ignore `self` or their argument.
 #![allow(clippy::unused_self, clippy::needless_pass_by_value)]
@@ -33,11 +29,11 @@ use zalor_model::media_hub::{MediaControl, MediaHub, MediaKind, NowPlaying};
 use zbus::blocking::{Connection, connection};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-use crate::inhibit;
+use crate::media::inhibit;
 
-const PREFIX: &str = "org.mpris.MediaPlayer2.";
-const PATH: &str = "/org/mpris/MediaPlayer2";
-const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
+pub(super) const PREFIX: &str = "org.mpris.MediaPlayer2.";
+pub(super) const PATH: &str = "/org/mpris/MediaPlayer2";
+pub(super) const PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
 
 /// The bus name zalor claims while something plays.
 pub fn own_name() -> String {
@@ -339,6 +335,10 @@ struct Service {
     hub: &'static MediaHub,
     shared: Shared,
     connection: Option<Connection>,
+    /// The name could not be claimed: not tried again until something new plays.
+    refused: bool,
+    /// A refusal was logged as a warning already.
+    warned: bool,
     /// Keeps the screen awake while a video plays.
     awake: Option<inhibit::Guard>,
     /// When the snapshot last changed (a playing video changes every frame).
@@ -352,6 +352,8 @@ impl Service {
             hub,
             shared: Arc::new(Mutex::new(View { now: None, at })),
             connection: None,
+            refused: false,
+            warned: false,
             awake: None,
             changed_at: at,
         }
@@ -374,10 +376,14 @@ impl Service {
             new.clone()
         };
         if on && self.connection.is_none() {
-            self.connection = self.connect();
-        } else if !on && self.connection.is_some() {
-            log::debug!("mpris: nothing on, releasing {}", own_name());
-            self.connection = None;
+            if !self.refused {
+                self.connect();
+            }
+        } else if !on {
+            self.refused = false;
+            if self.connection.take().is_some() {
+                log::debug!("mpris: nothing on, releasing {}", own_name());
+            }
         } else if changes.any()
             && let Some(c) = &self.connection
         {
@@ -386,7 +392,7 @@ impl Service {
         self.keep_awake(&new, at);
     }
 
-    fn connect(&self) -> Option<Connection> {
+    fn connect(&mut self) {
         let name = own_name();
         let built = connection::Builder::session()
             .and_then(|b| b.name(name.as_str()))
@@ -404,11 +410,17 @@ impl Service {
         match built {
             Ok(c) => {
                 log::info!("mpris: {name} is on the bus");
-                Some(c)
+                self.connection = Some(c);
             }
             Err(e) => {
-                log::warn!("mpris: cannot own {name}: {e}");
-                None
+                let level = if self.warned {
+                    log::Level::Debug
+                } else {
+                    log::Level::Warn
+                };
+                log::log!(level, "mpris: cannot own {name}: {e}");
+                self.refused = true;
+                self.warned = true;
             }
         }
     }
@@ -483,116 +495,10 @@ pub fn spawn(hub: &'static MediaHub) -> std::io::Result<()> {
         .map(|_| ())
 }
 
-// ---- other players ------------------------------------------------------------------------------
-
-/// Talks to the other MPRIS players. The system's is [`SessionPlayers`]; tests use a mock.
-pub trait Players {
-    /// Bus names of the MPRIS players.
-    fn names(&self) -> Vec<String>;
-    /// `PlaybackStatus` of `name`, if it answers.
-    fn status(&self, name: &str) -> Option<String>;
-    /// Calls a no-argument method of `.Player` (`Pause`, `Play`).
-    fn call(&self, name: &str, method: &str);
-}
-
-/// The players on the session bus.
-pub struct SessionPlayers(Connection);
-
-impl SessionPlayers {
-    pub fn connect() -> Option<Self> {
-        match Connection::session() {
-            Ok(c) => Some(Self(c)),
-            Err(e) => {
-                log::debug!("mpris: no session bus to find players: {e}");
-                None
-            }
-        }
-    }
-}
-
-impl Players for SessionPlayers {
-    fn names(&self) -> Vec<String> {
-        let reply = self.0.call_method(
-            Some("org.freedesktop.DBus"),
-            "/org/freedesktop/DBus",
-            Some("org.freedesktop.DBus"),
-            "ListNames",
-            &(),
-        );
-        let names: Vec<String> = reply
-            .ok()
-            .and_then(|r| r.body().deserialize().ok())
-            .unwrap_or_default();
-        names
-            .into_iter()
-            .filter(|n| n.starts_with(PREFIX))
-            .collect()
-    }
-
-    fn status(&self, name: &str) -> Option<String> {
-        let reply = self
-            .0
-            .call_method(
-                Some(name),
-                PATH,
-                Some("org.freedesktop.DBus.Properties"),
-                "Get",
-                &(PLAYER_IFACE, "PlaybackStatus"),
-            )
-            .ok()?;
-        let value: OwnedValue = reply.body().deserialize().ok()?;
-        String::try_from(value).ok()
-    }
-
-    fn call(&self, name: &str, method: &str) {
-        if let Err(e) = self
-            .0
-            .call_method(Some(name), PATH, Some(PLAYER_IFACE), method, &())
-        {
-            log::debug!("mpris: {name}.{method}: {e}");
-        }
-    }
-}
-
-/// The players [`pause_others`] paused.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Paused(Vec<String>);
-
-impl Paused {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-/// Pauses every player except zalor's own that is `Playing`.
-pub fn pause_others(players: &dyn Players, own: &str) -> Paused {
-    let mut paused = Vec::new();
-    for name in players.names() {
-        if name == own || name.starts_with(&format!("{own}.")) {
-            continue;
-        }
-        if players.status(&name).as_deref() == Some("Playing") {
-            players.call(&name, "Pause");
-            paused.push(name);
-        }
-    }
-    Paused(paused)
-}
-
-/// Resumes the players that are still paused (one the user started again or stopped is left).
-pub fn resume(players: &dyn Players, paused: &Paused) {
-    for name in &paused.0 {
-        if players.status(name).as_deref() == Some("Paused") {
-            players.call(name, "Play");
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
     use super::*;
+    use crate::media::players::{Players, SessionPlayers, pause_others, resume};
 
     fn video(position_ms: u64, playing: bool, id: u64) -> NowPlaying {
         NowPlaying {
@@ -681,103 +587,6 @@ mod tests {
         // Appearing and going away.
         assert!(diff(&view_of(None, t0), &on).status);
         assert!(diff(&on, &view_of(None, t1)).metadata);
-    }
-
-    struct Mock {
-        statuses: RefCell<Vec<(String, String)>>,
-        calls: RefCell<Vec<(String, String)>>,
-    }
-
-    impl Mock {
-        fn new(players: &[(&str, &str)]) -> Self {
-            Self {
-                statuses: RefCell::new(
-                    players
-                        .iter()
-                        .map(|(n, s)| ((*n).to_owned(), (*s).to_owned()))
-                        .collect(),
-                ),
-                calls: RefCell::default(),
-            }
-        }
-
-        fn set(&self, name: &str, status: &str) {
-            for (n, s) in self.statuses.borrow_mut().iter_mut() {
-                if n == name {
-                    status.clone_into(s);
-                }
-            }
-        }
-    }
-
-    impl Players for Mock {
-        fn names(&self) -> Vec<String> {
-            self.statuses
-                .borrow()
-                .iter()
-                .map(|(n, _)| n.clone())
-                .collect()
-        }
-
-        fn status(&self, name: &str) -> Option<String> {
-            self.statuses
-                .borrow()
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, s)| s.clone())
-        }
-
-        fn call(&self, name: &str, method: &str) {
-            self.calls
-                .borrow_mut()
-                .push((name.to_owned(), method.to_owned()));
-        }
-    }
-
-    #[test]
-    fn only_playing_players_are_paused_and_resumed() {
-        let bus = Mock::new(&[
-            ("org.mpris.MediaPlayer2.spotify", "Playing"),
-            ("org.mpris.MediaPlayer2.mpv", "Paused"),
-            ("org.mpris.MediaPlayer2.vlc", "Stopped"),
-            ("org.mpris.MediaPlayer2.zalor", "Playing"),
-        ]);
-        let paused = pause_others(&bus, "org.mpris.MediaPlayer2.zalor");
-        assert_eq!(
-            *bus.calls.borrow(),
-            [(
-                "org.mpris.MediaPlayer2.spotify".to_owned(),
-                "Pause".to_owned()
-            )]
-        );
-        assert_eq!(paused.0, ["org.mpris.MediaPlayer2.spotify"]);
-        bus.calls.borrow_mut().clear();
-        // The player really paused; after the call it is resumed, and only it.
-        bus.set("org.mpris.MediaPlayer2.spotify", "Paused");
-        resume(&bus, &paused);
-        assert_eq!(
-            *bus.calls.borrow(),
-            [(
-                "org.mpris.MediaPlayer2.spotify".to_owned(),
-                "Play".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn a_player_the_user_changed_during_the_call_is_left_alone() {
-        let bus = Mock::new(&[("org.mpris.MediaPlayer2.mpd", "Playing")]);
-        let paused = pause_others(&bus, "org.mpris.MediaPlayer2.zalor");
-        bus.calls.borrow_mut().clear();
-        // The user stopped it by hand.
-        bus.set("org.mpris.MediaPlayer2.mpd", "Stopped");
-        resume(&bus, &paused);
-        assert!(bus.calls.borrow().is_empty());
-        // Nothing was playing: nothing to resume.
-        let quiet = Mock::new(&[("org.mpris.MediaPlayer2.mpv", "Paused")]);
-        let none = pause_others(&quiet, "org.mpris.MediaPlayer2.zalor");
-        assert!(none.is_empty());
-        assert!(quiet.calls.borrow().is_empty());
     }
 
     #[test]
@@ -899,6 +708,38 @@ mod tests {
         hub.publish(None);
         service.step(Instant::now());
         poll("the name to go", || status_of(&client, &name).is_none());
+    }
+
+    #[test]
+    #[ignore = "needs a private session bus: dbus-run-session"]
+    fn a_taken_name_is_not_asked_for_again_every_second() {
+        assert!(
+            private_bus(),
+            "refusing to run on a session bus that is not private"
+        );
+        let hub: &'static MediaHub = Box::leak(Box::new(MediaHub::new()));
+        let mut service = Service::new(hub);
+        let holder = Connection::session().unwrap();
+        holder
+            .request_name_with_flags(
+                own_name().as_str(),
+                zbus::fdo::RequestNameFlags::DoNotQueue.into(),
+            )
+            .unwrap();
+
+        hub.publish(Some(video(1000, true, 1)));
+        service.step(Instant::now());
+        assert!(service.connection.is_none() && service.refused);
+        // The name is free again, but the next ticks do not ask.
+        holder.release_name(own_name().as_str()).unwrap();
+        service.step(Instant::now());
+        assert!(service.connection.is_none());
+        // What plays next does.
+        hub.publish(None);
+        service.step(Instant::now());
+        hub.publish(Some(video(0, true, 2)));
+        service.step(Instant::now());
+        assert!(service.connection.is_some());
     }
 
     #[test]

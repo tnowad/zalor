@@ -16,7 +16,7 @@
 //! ```text
 //! -> zalor/1 activate <token>\n     token: XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID or "-"
 //! -> arg <percent-encoded>\n        zero or more: the second launch's command line (links, files,
-//!                                  desktop actions), see `crate::launch`
+//!                                  desktop actions), see `crate::startup::launch`
 //! -> end\n
 //! <- zalor/1 ok\n
 //! ```
@@ -200,11 +200,14 @@ fn acquire_with(
 fn create_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(dir)
+            .create(dir)?;
+        // The mode above only applies to a new directory. This also fails, and so turns single
+        // instance off, for a directory that is someone else's.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
     }
     #[cfg(not(unix))]
     {
@@ -577,6 +580,22 @@ mod tests {
         let result = acquire_with(&paths, None, &[], Duration::from_millis(300), |_| {});
         assert!(matches!(result, Err(InstanceError::NoAnswer(_))));
         drop(holder);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Who can reach the socket is decided by its directory: one left open by an earlier start
+    /// (or by a umask) is closed to other users.
+    #[cfg(unix)]
+    #[test]
+    fn an_open_runtime_directory_is_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, paths) = paths("open-dir");
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        let primary = acquire(&paths, None, &[], |_| {}).unwrap();
+        let mode = fs::metadata(&dir).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        drop(primary);
         let _ = fs::remove_dir_all(&dir);
     }
 }

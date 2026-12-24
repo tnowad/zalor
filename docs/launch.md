@@ -1,6 +1,6 @@
 # Launching zalor: single instance, links, files, desktop actions
 
-Code: `apps/zalor/src/single_instance.rs` (the hand-off), `apps/zalor/src/launch.rs` (what a
+Code: `apps/zalor/src/startup/single_instance.rs` (the hand-off), `apps/zalor/src/startup/launch.rs` (what a
 command line means), `crates/zalor-ui/src/messages/send_to.rs` (the "Send to..." dialog),
 `ShellRequest::{Raise, Launch}` in `crates/zalor-ui/src/shell/mod.rs`.
 
@@ -58,7 +58,7 @@ and calls `activate(token, surface)`. Where the tokens come from:
 - A second launch (launcher, `zalo:` link, "Open with"): `XDG_ACTIVATION_TOKEN` travels over the
   single-instance socket and is applied with the `Raise` (`launch::token_request`).
 - A notification click: the server emits `ActivationToken(id, token)` just before
-  `ActionInvoked`; `dbus_extras::TokenBook` keeps it by notification id (10 s, single use) and the
+  `ActionInvoked`; `notify::dbus::TokenBook` keeps it by notification id (10 s, single use) and the
   click waits up to 250 ms for it. mako, KDE and GNOME send it.
 - The tray (StatusNotifierItem `Activate` has no token), KRunner (`Run`) and GNOME search
   (`ActivateResult`: timestamp only) pass none, and a client can only request a token with an

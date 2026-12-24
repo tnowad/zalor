@@ -2,8 +2,9 @@
 //!
 //! - Linux: `ksni` (`StatusNotifierItem` over zbus, no GTK). KDE, Xfce, Cinnamon, most tiling
 //!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
-//!   GNOME), starting it fails and the app runs without a tray; close-to-tray is then off, so the
-//!   window cannot be lost.
+//!   GNOME, or a panel that is not up yet) the app runs without an icon until one appears;
+//!   close-to-tray is off meanwhile, so the window cannot be lost. A watcher with no host counts
+//!   as none, and a window already hidden is shown again when the last one goes.
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
@@ -224,11 +225,10 @@ impl TrayPresence {
     }
 }
 
-/// Starts the platform tray. Returns `None` (after logging why) when there is no tray host.
+/// Starts the platform tray. Returns `None` (after logging why) when there cannot be one.
+/// `presence` says whether a host shows the icon now: on Linux one may come later.
 pub fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
-    let tray = platform::start(actions, presence);
-    presence.set(tray.is_some());
-    tray
+    platform::start(actions, presence)
 }
 
 /// Zalo blue.
@@ -297,468 +297,12 @@ pub fn icon_rgba_status(size: u32, badge: bool, busy_dot: Option<bool>) -> Vec<u
 }
 
 #[cfg(target_os = "linux")]
-mod platform {
-    //! ksni on its own thread; updates go through a channel so the UI thread never waits on
-    //! D-Bus.
-
-    use std::sync::mpsc::{self, Sender};
-    use std::thread;
-
-    use ksni::blocking::TrayMethods;
-    use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
-    use ksni::{MenuItem, OfflineReason, ToolTip};
-
-    use super::{
-        DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba_status, t,
-    };
-
-    struct Sni {
-        model: TrayModel,
-        actions: TrayActions,
-        presence: TrayPresence,
-    }
-
-    fn argb(size: u32, badge: bool, busy_dot: Option<bool>) -> ksni::Icon {
-        let mut data = icon_rgba_status(size, badge, busy_dot);
-        for pixel in data.as_chunks_mut::<4>().0 {
-            pixel.rotate_right(1); // RGBA -> ARGB, network byte order
-        }
-        ksni::Icon {
-            width: size.cast_signed(),
-            height: size.cast_signed(),
-            data,
-        }
-    }
-
-    fn item(label: impl Into<String>, action: TrayAction) -> MenuItem<Sni> {
-        StandardItem {
-            label: label.into(),
-            activate: Box::new(move |t: &mut Sni| t.actions.run(action.clone())),
-            ..Default::default()
-        }
-        .into()
-    }
-
-    fn check(label: &str, checked: bool, action: TrayAction) -> MenuItem<Sni> {
-        CheckmarkItem {
-            label: label.into(),
-            checked,
-            activate: Box::new(move |t: &mut Sni| t.actions.run(action.clone())),
-            ..Default::default()
-        }
-        .into()
-    }
-
-    /// The "Do not disturb" submenu and the "Mute all" switch.
-    fn dnd_items(until_ms: i64) -> Vec<MenuItem<Sni>> {
-        let now = crate::notify::Clock::now().now_ms;
-        let muted_all = until_ms == zalor_ui::mute::FOREVER;
-        let timed = !muted_all && until_ms > now;
-        let label = if timed {
-            format!("{} \u{2022}", t("tray.dnd"))
-        } else {
-            t("tray.dnd").to_owned()
-        };
-        vec![
-            SubMenu {
-                label,
-                submenu: vec![
-                    item(t("tray.dnd_1h"), TrayAction::Dnd(DndChoice::OneHour)),
-                    item(t("tray.dnd_tomorrow"), TrayAction::Dnd(DndChoice::Tomorrow)),
-                    item(t("tray.dnd_off"), TrayAction::Dnd(DndChoice::Off)),
-                ],
-                ..Default::default()
-            }
-            .into(),
-            check(
-                t("tray.mute_all"),
-                muted_all,
-                TrayAction::Dnd(DndChoice::MuteAll),
-            ),
-        ]
-    }
-
-    impl ksni::Tray for Sni {
-        fn id(&self) -> String {
-            "zalor".into()
-        }
-
-        fn title(&self) -> String {
-            "zalor".into()
-        }
-
-        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-            let badge = self.model.signed_in && self.model.unread > 0;
-            [22, 32, 48, 64]
-                .into_iter()
-                .map(|s| argb(s, badge, self.model.busy_dot()))
-                .collect()
-        }
-
-        fn tool_tip(&self) -> ToolTip {
-            ToolTip {
-                title: self.model.tooltip(),
-                ..Default::default()
-            }
-        }
-
-        fn activate(&mut self, _x: i32, _y: i32) {
-            self.actions.run(TrayAction::ToggleVisible);
-        }
-
-        fn menu(&self) -> Vec<MenuItem<Self>> {
-            let settings = self.actions.settings.get();
-            let mut menu = vec![
-                item(self.model.toggle_label(), TrayAction::ToggleVisible),
-                StandardItem {
-                    label: self.model.unread_label(),
-                    enabled: false,
-                    ..Default::default()
-                }
-                .into(),
-            ];
-            if self.model.signed_in {
-                for unread in &self.model.top_unread {
-                    menu.push(item(
-                        TrayModel::unread_item_label(unread),
-                        TrayAction::OpenConversation(unread.conv.clone()),
-                    ));
-                }
-            }
-            menu.push(MenuItem::Separator);
-            menu.extend(dnd_items(settings.dnd_until_ms));
-            menu.extend([
-                check(
-                    t("tray.close_to_tray"),
-                    settings.close_to_tray,
-                    TrayAction::ToggleCloseToTray,
-                ),
-                check(
-                    t("tray.notifications"),
-                    settings.notifications,
-                    TrayAction::ToggleNotifications,
-                ),
-                check(
-                    t("tray.preview"),
-                    settings.show_preview,
-                    TrayAction::TogglePreview,
-                ),
-                check(
-                    t("tray.sound"),
-                    settings.notify_sound,
-                    TrayAction::ToggleSound,
-                ),
-                MenuItem::Separator,
-                item(t("tray.quit"), TrayAction::Quit),
-            ]);
-            menu
-        }
-
-        fn watcher_online(&self) {
-            log::info!("tray host is back");
-            self.presence.set(true);
-        }
-
-        fn watcher_offline(&self, reason: OfflineReason) -> bool {
-            log::warn!("tray host went away ({reason:?}); close-to-tray is off until it returns");
-            self.presence.set(false);
-            true
-        }
-    }
-
-    enum Update {
-        Model(TrayModel),
-        Shutdown,
-    }
-
-    struct KsniTray {
-        tx: Sender<Update>,
-    }
-
-    impl Tray for KsniTray {
-        fn update(&mut self, model: &TrayModel) {
-            let _ = self.tx.send(Update::Model(model.clone()));
-        }
-
-        fn shutdown(&mut self) {
-            let _ = self.tx.send(Update::Shutdown);
-        }
-    }
-
-    pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
-        let sni = Sni {
-            model: TrayModel::default(),
-            actions,
-            presence: presence.clone(),
-        };
-        let handle = match sni.spawn() {
-            Ok(handle) => handle,
-            Err(e) => {
-                log::warn!(
-                    "no system tray ({e}); on GNOME, install the AppIndicator extension. \
-                     Running without a tray icon."
-                );
-                return None;
-            }
-        };
-        let (tx, rx) = mpsc::channel();
-        let spawned = thread::Builder::new()
-            .name("zalor-tray".into())
-            .spawn(move || {
-                for update in rx {
-                    match update {
-                        Update::Model(model) => {
-                            if handle.update(|t: &mut Sni| t.model = model).is_none() {
-                                return;
-                            }
-                        }
-                        Update::Shutdown => {
-                            handle.shutdown().wait();
-                            return;
-                        }
-                    }
-                }
-            });
-        if let Err(e) = spawned {
-            log::warn!("cannot start the tray update thread: {e}");
-            return None;
-        }
-        log::info!("tray icon registered (StatusNotifierItem)");
-        Some(Box::new(KsniTray { tx }))
-    }
-}
+#[path = "linux.rs"]
+mod platform;
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-mod platform {
-    //! tray-icon, living on the main (UI) thread.
-
-    use std::sync::Arc;
-
-    use tray_icon::menu::{
-        CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
-    };
-    use tray_icon::{
-        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    };
-
-    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba_status, ids, t};
-    use crate::settings::SharedSettings;
-
-    const ICON_SIZE: u32 = 32;
-
-    const DND_KEYS: [&str; 3] = ["tray.dnd_1h", "tray.dnd_tomorrow", "tray.dnd_off"];
-
-    struct NativeTray {
-        icon: TrayIcon,
-        menu: Menu,
-        /// The unread conversations listed under the count, and their menu entries.
-        listed: Vec<zalor_ui::UnreadConv>,
-        entries: Vec<MenuItem>,
-        dnd: Submenu,
-        dnd_choices: [MenuItem; 3],
-        mute_all: CheckMenuItem,
-        toggle: MenuItem,
-        unread: MenuItem,
-        close: CheckMenuItem,
-        notify: CheckMenuItem,
-        preview: CheckMenuItem,
-        sound: CheckMenuItem,
-        quit: MenuItem,
-        settings: SharedSettings,
-        badge: bool,
-        busy_dot: Option<bool>,
-    }
-
-    /// Where the unread conversations go: after "show/hide" and the unread count.
-    const UNREAD_AT: usize = 2;
-
-    impl NativeTray {
-        fn list_unread(&mut self, unread: &[zalor_ui::UnreadConv]) {
-            if unread == self.listed {
-                return;
-            }
-            for entry in self.entries.drain(..) {
-                if let Err(e) = self.menu.remove(&entry) {
-                    log::debug!("cannot remove a tray entry: {e}");
-                }
-            }
-            for (i, item) in unread.iter().enumerate() {
-                let entry = MenuItem::with_id(
-                    format!("{}{}", ids::UNREAD, item.conv.as_str()),
-                    TrayModel::unread_item_label(item),
-                    true,
-                    None,
-                );
-                match self.menu.insert(&entry, UNREAD_AT + i) {
-                    Ok(()) => self.entries.push(entry),
-                    Err(e) => log::debug!("cannot add a tray entry: {e}"),
-                }
-            }
-            self.listed = unread.to_vec();
-        }
-    }
-
-    fn icon(badge: bool, busy_dot: Option<bool>) -> Option<Icon> {
-        let pixels = icon_rgba_status(ICON_SIZE, badge, busy_dot);
-        Icon::from_rgba(pixels, ICON_SIZE, ICON_SIZE)
-            .map_err(|e| log::warn!("bad tray icon: {e}"))
-            .ok()
-    }
-
-    impl Tray for NativeTray {
-        fn update(&mut self, model: &TrayModel) {
-            self.toggle.set_text(model.toggle_label());
-            self.unread.set_text(model.unread_label());
-            // The labels follow the language, the ticks the settings (changed in Settings too).
-            let settings = self.settings.get();
-            self.close.set_text(t("tray.close_to_tray"));
-            self.close.set_checked(settings.close_to_tray);
-            self.notify.set_text(t("tray.notifications"));
-            self.notify.set_checked(settings.notifications);
-            self.preview.set_text(t("tray.preview"));
-            self.preview.set_checked(settings.show_preview);
-            self.sound.set_text(t("tray.sound"));
-            self.sound.set_checked(settings.notify_sound);
-            self.quit.set_text(t("tray.quit"));
-            let muted_all = settings.dnd_until_ms == zalor_ui::mute::FOREVER;
-            let timed = !muted_all && settings.dnd_until_ms > crate::notify::Clock::now().now_ms;
-            if timed {
-                self.dnd.set_text(format!("{} \u{2022}", t("tray.dnd")));
-            } else {
-                self.dnd.set_text(t("tray.dnd"));
-            }
-            for (item, key) in self.dnd_choices.iter().zip(DND_KEYS) {
-                item.set_text(t(key));
-            }
-            self.mute_all.set_text(t("tray.mute_all"));
-            self.mute_all.set_checked(muted_all);
-            if model.signed_in {
-                self.list_unread(&model.top_unread);
-            } else {
-                self.list_unread(&[]);
-            }
-            if let Err(e) = self.icon.set_tooltip(Some(model.tooltip())) {
-                log::debug!("cannot set the tray tooltip: {e}");
-            }
-            let badge = model.signed_in && model.unread > 0;
-            if (badge, model.busy_dot()) != (self.badge, self.busy_dot) {
-                self.badge = badge;
-                self.busy_dot = model.busy_dot();
-                if let Err(e) = self.icon.set_icon(icon(badge, self.busy_dot)) {
-                    log::debug!("cannot set the tray icon: {e}");
-                }
-            }
-        }
-    }
-
-    pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
-        match build(actions) {
-            Ok(tray) => {
-                log::info!("tray icon created");
-                Some(Box::new(tray))
-            }
-            Err(e) => {
-                presence.set(false);
-                log::warn!("no system tray ({e}); running without a tray icon");
-                None
-            }
-        }
-    }
-
-    fn build(actions: TrayActions) -> Result<NativeTray, Box<dyn std::error::Error>> {
-        let settings = actions.settings.get();
-        let toggle = MenuItem::new(t("tray.hide"), true, None);
-        let unread = MenuItem::new(t("tray.not_signed_in"), false, None);
-        let close = CheckMenuItem::new(t("tray.close_to_tray"), true, settings.close_to_tray, None);
-        let notify =
-            CheckMenuItem::new(t("tray.notifications"), true, settings.notifications, None);
-        let preview = CheckMenuItem::new(t("tray.preview"), true, settings.show_preview, None);
-        let sound = CheckMenuItem::new(t("tray.sound"), true, settings.notify_sound, None);
-        let quit = MenuItem::new(t("tray.quit"), true, None);
-        let dnd = Submenu::new(t("tray.dnd"), true);
-        let dnd_choices = [ids::DND_1H, ids::DND_TOMORROW, ids::DND_OFF]
-            .into_iter()
-            .zip(DND_KEYS)
-            .map(|(id, key)| MenuItem::with_id(id, t(key), true, None))
-            .collect::<Vec<_>>();
-        for item in &dnd_choices {
-            dnd.append(item)?;
-        }
-        let dnd_choices: [MenuItem; 3] = dnd_choices
-            .try_into()
-            .map_err(|_| "three do-not-disturb choices")?;
-        let mute_all = CheckMenuItem::with_id(ids::MUTE_ALL, t("tray.mute_all"), true, false, None);
-        let menu = Menu::new();
-        menu.append(&toggle)?;
-        menu.append(&unread)?;
-        menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&dnd)?;
-        menu.append(&mute_all)?;
-        menu.append(&close)?;
-        menu.append(&notify)?;
-        menu.append(&preview)?;
-        menu.append(&sound)?;
-        menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&quit)?;
-
-        let ids: Vec<(MenuId, TrayAction)> = vec![
-            (toggle.id().clone(), TrayAction::ToggleVisible),
-            (close.id().clone(), TrayAction::ToggleCloseToTray),
-            (notify.id().clone(), TrayAction::ToggleNotifications),
-            (preview.id().clone(), TrayAction::TogglePreview),
-            (sound.id().clone(), TrayAction::ToggleSound),
-            (quit.id().clone(), TrayAction::Quit),
-        ];
-        let menu_actions = actions.clone();
-        let shared_settings = actions.settings.clone();
-        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let fixed = ids.iter().find(|(id, _)| *id == event.id);
-            if let Some(action) = fixed
-                .map(|(_, action)| action.clone())
-                .or_else(|| ids::action(event.id.as_ref()))
-            {
-                menu_actions.run(action);
-            }
-        })));
-        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                actions.run(TrayAction::ToggleVisible);
-            }
-        }));
-
-        let mut builder = TrayIconBuilder::new()
-            .with_menu(Box::new(menu.clone()))
-            .with_tooltip("zalor")
-            .with_menu_on_left_click(false);
-        if let Some(icon) = icon(false, None) {
-            builder = builder.with_icon(icon);
-        }
-        Ok(NativeTray {
-            icon: builder.build()?,
-            menu,
-            listed: Vec::new(),
-            entries: Vec::new(),
-            dnd,
-            dnd_choices,
-            mute_all,
-            busy_dot: None,
-            toggle,
-            unread,
-            close,
-            notify,
-            preview,
-            sound,
-            quit,
-            settings: shared_settings,
-            badge: false,
-        })
-    }
-}
+#[path = "native.rs"]
+mod platform;
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 mod platform {
@@ -975,5 +519,104 @@ mod tests {
         // The badge sits in the top right.
         assert_eq!(pixel(&badged, size, 25, 6), RED);
         assert_ne!(pixel(&plain, size, 25, 6), RED);
+    }
+
+    /// zalor started at login can be up before the panel that hosts tray icons; and once the
+    /// window is closed to the tray, losing the last host must bring it back. A watcher alone
+    /// shows nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a private session bus: dbus-run-session"]
+    fn the_icon_follows_the_tray_host() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        use zalor_ui::ShellRequest;
+
+        struct Watcher(Arc<AtomicBool>);
+        #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+        impl Watcher {
+            #[expect(clippy::unused_self, reason = "a D-Bus method")]
+            fn register_status_notifier_item(&self, service: &str) {
+                log::debug!("{service} registered");
+            }
+
+            #[zbus(property)]
+            fn is_status_notifier_host_registered(&self) -> bool {
+                self.0.load(Ordering::SeqCst)
+            }
+        }
+
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
+
+        // dbus-run-session makes its socket under /tmp; a user's own bus does not.
+        assert!(
+            std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+            "refusing to run on a session bus that is not private"
+        );
+        let (shell, requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let actions = TrayActions {
+            shell,
+            settings: SharedSettings::new(crate::settings::Settings::default(), None),
+        };
+        let presence = TrayPresence::default();
+        let mut tray = start(actions, &presence).expect("the icon waits for a host");
+        assert!(!presence.get(), "nothing shows it yet");
+
+        let has_host = Arc::new(AtomicBool::new(false));
+        let watcher = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher(has_host.clone())))
+            .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
+            .and_then(zbus::blocking::connection::Builder::build)
+            .unwrap();
+        let signal = |member: &str| {
+            watcher
+                .emit_signal(
+                    None::<&str>,
+                    "/StatusNotifierWatcher",
+                    "org.kde.StatusNotifierWatcher",
+                    member,
+                    &(),
+                )
+                .unwrap();
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!presence.get(), "a watcher without a host shows nothing");
+
+        has_host.store(true, Ordering::SeqCst);
+        signal("StatusNotifierHostRegistered");
+        wait("the host came late", &|| presence.get());
+
+        // The window is closed to the tray, then the host goes.
+        tray.update(&TrayModel::default());
+        has_host.store(false, Ordering::SeqCst);
+        signal("StatusNotifierHostUnregistered");
+        wait("the host went", &|| !presence.get());
+        assert_eq!(
+            requests.recv_timeout(Duration::from_secs(10)),
+            Ok(ShellRequest::Show)
+        );
+
+        // A panel that restarts at once does not bring the window up.
+        has_host.store(true, Ordering::SeqCst);
+        signal("StatusNotifierHostRegistered");
+        wait("back", &|| presence.get());
+        watcher
+            .release_name("org.kde.StatusNotifierWatcher")
+            .unwrap();
+        wait("restarting", &|| !presence.get());
+        watcher
+            .request_name("org.kde.StatusNotifierWatcher")
+            .unwrap();
+        wait("restarted", &|| presence.get());
+        assert!(requests.recv_timeout(Duration::from_secs(5)).is_err());
+        tray.shutdown();
     }
 }

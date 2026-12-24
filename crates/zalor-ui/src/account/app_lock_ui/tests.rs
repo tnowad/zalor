@@ -54,6 +54,9 @@ fn the_start_cover_ends_at_the_login_screen_or_after_a_wait() {
     assert!(lock.is_locked());
     lock.sync(Who::Unknown, &store, 10.0 + AWAIT_SECS + 1.0);
     assert!(!lock.is_locked());
+    // A session that takes longer to restore than that still comes up locked.
+    lock.sync(Who::SignedIn("42"), &store, 100.0);
+    assert!(lock.is_locked());
 }
 
 #[test]

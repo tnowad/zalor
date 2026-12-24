@@ -29,7 +29,7 @@ binary `zalor`) are packaged, and how to build each package locally. The release
   (`ProjectDirs::from("io.github", "tnowad", "zalor")`).
 - **Window class.** The app sets its Wayland app_id / X11 `WM_CLASS` to `io.github.tnowad.Zalor`
   (`apps/zalor/src/main.rs`, `LaunchOptions::app_id`) and its notifications carry the same
-  `desktop-entry` hint (`notify::DESKTOP_ENTRY` in `apps/zalor/src/notify.rs`). Both match the
+  `desktop-entry` hint (`notify::DESKTOP_ENTRY` in `apps/zalor/src/notify/`). Both match the
   desktop file name exactly, so taskbar icon, notification icon and window grouping work
   (Flatpak included) without a `StartupWMClass` key. If the app id ever changes, change
   `DESKTOP_ENTRY` together with the files in `packaging/linux/`.

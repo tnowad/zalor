@@ -1,4 +1,6 @@
-//! A crash "start guard" for the window startup (docs/stage2-ui.md §5).
+//! How a launch starts, hands over to the running instance, and how the app quits.
+//!
+//! [`StartGuard`] is here: a crash "start guard" for the window startup (docs/stage2-ui.md §5).
 //!
 //! The app writes a marker file when it starts and removes it once the window has painted its
 //! first frames (or on a clean exit). If the marker is still there at the next start, the
@@ -8,6 +10,12 @@
 //!
 //! The marker is deliberately **not** removed in [`Drop`]: a panic while starting would erase the
 //! evidence the next launch needs.
+
+pub mod autostart;
+pub mod launch;
+pub mod logging;
+pub mod signals;
+pub mod single_instance;
 
 use std::fs;
 use std::path::{Path, PathBuf};
