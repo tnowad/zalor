@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use anyhow::{Context as _, bail};
 use zalo_client::api::ListHidden;
+use zalo_client::api::block_sharing::GetBlockSharingConvers;
 use zalo_client::session::{data_dir, default_store};
 use zalo_client::sync2::HistoryStore;
 use zalor_export::{Chat, Source};
@@ -46,6 +47,8 @@ pub struct Local {
     dir: PathBuf,
     snapshot: Option<Snapshot>,
     hidden: Hidden,
+    /// The chats with sharing blocked; `None` until Zalo has said.
+    blocked: Option<HashSet<ConvId>>,
     names: HashMap<UserId, String>,
     /// Files fetched by `export --download`, by URL.
     pub fetched: HashMap<String, PathBuf>,
@@ -98,6 +101,7 @@ impl Local {
             dir,
             snapshot,
             hidden,
+            blocked: None,
             names,
             fetched: HashMap::new(),
             last: RefCell::new(None),
@@ -126,6 +130,32 @@ impl Local {
             self.hidden.unlocked = true;
         }
         Ok(())
+    }
+
+    /// Asks Zalo in which chats sharing is blocked; nothing on this device says.
+    pub fn ask_blocking(&mut self) -> anyhow::Result<()> {
+        let ctx = Ctx::open()?;
+        let answer =
+            crate::runtime()?.block_on(ctx.client.call_api(&GetBlockSharingConvers, &ctx.codec));
+        match answer {
+            Ok(list) => {
+                self.blocked = Some(
+                    list.convers
+                        .iter()
+                        .map(|c| conv(c.is_group, c.dest_id.as_str()))
+                        .collect(),
+                );
+            }
+            Err(e) => eprintln!(
+                "warning: cannot read in which chats sharing is blocked: {}",
+                api_error(&e)
+            ),
+        }
+        Ok(())
+    }
+
+    pub fn blocking_known(&self) -> bool {
+        self.blocked.is_some()
     }
 
     /// Fails when nothing says which chats are hidden: then none may be shown.
@@ -219,9 +249,9 @@ impl Local {
         }
         Ok(Chat {
             name: self.chat_name(&conv),
+            protected: self.blocked.as_ref().is_some_and(|b| b.contains(&conv)),
             id: conv,
             group,
-            protected: false,
         })
     }
 

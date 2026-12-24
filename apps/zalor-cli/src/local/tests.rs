@@ -145,3 +145,12 @@ fn the_export_reads_the_same_messages() {
     let page = std::fs::read_to_string(out.join("index.html")).unwrap();
     assert!(page.contains("<html lang=\"vi\">"));
 }
+
+#[test]
+fn a_chat_that_blocks_sharing_is_protected_once_zalo_has_said() {
+    let mut l = local(Some(Vec::new()));
+    assert!(!l.blocking_known());
+    l.blocked = Some([ConvId::new("u:2")].into_iter().collect());
+    assert!(l.chat(false, "2").unwrap().protected);
+    assert!(!l.chat(false, "3").unwrap().protected);
+}

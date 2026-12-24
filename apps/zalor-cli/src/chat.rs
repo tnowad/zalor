@@ -102,8 +102,24 @@ pub(crate) fn parse<T: DeserializeOwned>(what: &str, v: Value) -> anyhow::Result
 }
 
 pub(crate) fn print_json(v: &Value) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(v)?);
+    println!("{}", for_terminal(&serde_json::to_string_pretty(v)?));
     Ok(())
+}
+
+/// `json` with the characters a terminal acts on written as `\u` escapes, so that it means the
+/// same and cannot steer the terminal. JSON itself only escapes those below U+0020; the others
+/// can only stand inside a string.
+fn for_terminal(json: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if crate::table::steers(c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub async fn me(ctx: &Ctx, out: &OutputArgs) -> anyhow::Result<()> {
@@ -258,6 +274,14 @@ fn hidden_in_cache(bytes: &[u8]) -> Vec<(bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_keeps_its_value_and_no_terminal_control() {
+        let value = json!({"name": "a\u{9b}2J\u{202e}b\u{7f}\u{1b}"});
+        let text = for_terminal(&value.to_string());
+        assert!(!text.chars().any(|c| c.is_control() || crate::table::steers(c)), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
 
     #[test]
     fn the_chat_cache_says_which_chats_are_hidden() {

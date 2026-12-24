@@ -43,6 +43,10 @@ fn target(args: &ExportArgs) -> anyhow::Result<Target> {
         .output
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    // `--password "$UNSET"` must not end in a file that is not encrypted.
+    if args.password.as_deref() == Some("") {
+        bail!("the password is empty");
+    }
     if !zip {
         if args.password.is_some() {
             bail!("only a zip file can have a password: name the output something.zip");
@@ -139,16 +143,23 @@ fn download(
     Ok(())
 }
 
-/// Ctrl-C sets the flag instead of ending the process, so that a half export is removed.
+/// Ctrl-C sets the flag instead of ending the process, so that a half export is removed. A
+/// second one ends it at once: what is left then has partial names only.
 fn cancel_on_ctrl_c() -> Arc<AtomicBool> {
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     std::thread::spawn(move || {
-        if let Ok(runtime) = crate::runtime()
-            && runtime.block_on(tokio::signal::ctrl_c()).is_ok()
-        {
-            flag.store(true, Ordering::Relaxed);
-        }
+        let Ok(runtime) = crate::runtime() else {
+            return;
+        };
+        runtime.block_on(async {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                flag.store(true, Ordering::Relaxed);
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    std::process::exit(EXIT_CANCELLED.into());
+                }
+            }
+        });
     });
     cancel
 }
@@ -161,6 +172,9 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
     let target = target(args)?;
     let (from, to) = range(&args.range)?;
     let mut local = Local::open(&args.access)?;
+    if args.access.online {
+        local.ask_blocking()?;
+    }
     let chats: Vec<Chat> = if args.all {
         local
             .chats()?
@@ -191,6 +205,15 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
         voice: !args.no_voice,
         files: !args.no_files,
     };
+    // A chat that blocks sharing keeps its photos and videos; unknown, they all stay.
+    if !local.blocking_known() && (options.include.pictures || options.include.videos) {
+        options.include.pictures = false;
+        options.include.videos = false;
+        eprintln!(
+            "Note: in which chats sharing is blocked is not known on this device, so photos, \
+             stickers and videos are left out. Add --online to include them."
+        );
+    }
     options.initials = args.initials;
     options.from = from;
     options.to = to;
@@ -201,8 +224,8 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
     };
     if args.password.is_none() {
         eprintln!(
-            "Note: the export is not encrypted, not even the messages of end-to-end encrypted \
-             chats."
+            "Note: the export is not encrypted. Which chats are end-to-end encrypted is not \
+             known to this command: their messages are readable in it like all others."
         );
     }
     let cancel = cancel_on_ctrl_c();

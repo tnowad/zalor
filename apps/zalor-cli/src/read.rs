@@ -224,11 +224,15 @@ fn cloud_page(
         .filter(|m| !m.d_name.is_empty() && !is_self(m.uid_from.as_str(), &ctx.uid))
         .map(|m| (UserId::new(m.uid_from.to_string()), m.d_name.clone()))
         .collect();
-    let messages = msgs
-        .iter()
-        .map(|m| zalor_backend::real::from_group_msg(m, &ctx.uid))
-        .collect();
-    Ok((messages, names))
+    Ok((lasting(&msgs, &ctx.uid), names))
+}
+
+/// `msgs` as messages, without the disappearing ones: what is printed outlives them.
+fn lasting(msgs: &[GroupMsg], uid: &str) -> Vec<IncomingMessage> {
+    msgs.iter()
+        .filter(|m| m.ttl <= 0)
+        .map(|m| zalor_backend::real::from_group_msg(m, uid))
+        .collect()
 }
 
 /// The messages `history` shows: in the range, matching, the newest `--limit` of them.
@@ -321,6 +325,23 @@ pub fn history(args: &HistoryArgs) -> anyhow::Result<()> {
     }
     print!("{}", t.render());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disappearing_message_from_zalo_is_not_printed() {
+        let message = |id: &str, ttl| GroupMsg {
+            msg_id: zalo_client::api::NumStr::from(id),
+            ttl,
+            ..GroupMsg::default()
+        };
+        let kept = lasting(&[message("1", 0), message("2", 3_600_000)], "9");
+        let ids: Vec<_> = kept.iter().map(|m| m.server_id.as_str()).collect();
+        assert_eq!(ids, ["1"]);
+    }
 }
 
 pub fn now_ms() -> i64 {
