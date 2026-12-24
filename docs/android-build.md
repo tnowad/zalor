@@ -62,8 +62,8 @@ Desktop dependency features are unchanged. `Cargo.lock` gains one edge for `andr
 
 An Android check of `zalor-ui` or above needs one of the two features, for example
 `cargo check -p zalor-ui --features android-native-activity --target aarch64-linux-android`.
-It reports unused-code warnings for what the gates leave behind. CI does not check Android, so
-these gates can rot until it does.
+It reports unused-code warnings for what the gates leave behind. CI type-checks `zalor-android`
+for `aarch64-linux-android` (the `android check` job) with the runner's NDK.
 
 Desktop verification: `cargo test --workspace --all-targets` passes (2288 passed, 6 ignored).
 `main` already fails `clippy -D warnings` on an unused import in `apps/zalor/src/launch.rs`; with
@@ -247,4 +247,4 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
 - Settings (theme, language, app lock) are not saved between runs.
-- The CI check (item 14).
+- CI only type-checks `zalor-android`: nothing links it or builds the APK.
