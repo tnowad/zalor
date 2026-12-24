@@ -1077,3 +1077,22 @@ fn a_sign_out_under_way_keeps_the_writer_off_the_account() {
     writer.tick(&model, d.path());
     assert!(load(&folder(d.path())).is_some());
 }
+
+/// Moving the file of the earliest versions replaces no folder that cannot be read.
+#[test]
+fn the_earliest_file_does_not_replace_a_damaged_folder() {
+    let d = dir("legacy-over");
+    save_model(&populated(), d.path());
+    fs::write(folder(d.path()).join("index"), "torn").unwrap();
+    let legacy = d.path().join(LEGACY_FILE);
+    fs::write(
+        &legacy,
+        serde_json::to_vec(&snapshot_of(&populated())).unwrap(),
+    )
+    .unwrap();
+    adopt_legacy(d.path());
+    assert!(!legacy.exists());
+    assert!(load(&folder(d.path())).is_some());
+    let aside = beside(&folder(d.path()), ".unreadable");
+    assert_eq!(fs::read(aside.join("index")).unwrap(), b"torn");
+}

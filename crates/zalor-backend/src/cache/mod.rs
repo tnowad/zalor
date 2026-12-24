@@ -30,9 +30,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
@@ -300,7 +300,8 @@ fn adopt_legacy(data_dir: &Path) {
     };
     if let Some(folder) = path_for(data_dir, snapshot.account.user_id.as_str())
         && load(&folder).is_none()
-        && let Err(e) = save(&folder, &snapshot).and_then(|()| {
+        // A folder that gives nothing is damaged or lost its stub: `save` would delete it.
+        && let Err(e) = keep_folder(&folder).and_then(|()| save(&folder, &snapshot)).and_then(|()| {
             load(&folder)
                 .map(drop)
                 .ok_or_else(|| io::Error::other("it does not read back"))
@@ -310,6 +311,14 @@ fn adopt_legacy(data_dir: &Path) {
         return;
     }
     store::remove_path(&legacy);
+}
+
+/// Moves the folder, if there is one, out of the way of a new one.
+fn keep_folder(folder: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(folder).is_ok() && !store::set_aside(folder) {
+        return Err(io::Error::other("the old folder is in the way"));
+    }
+    Ok(())
 }
 
 /// Puts the cached chat list of the account that starts into the model. Sends no command, so
