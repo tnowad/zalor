@@ -11,7 +11,7 @@
 //!
 //! The choice lives in [`zalor_audio::devices`]; this module reads it from, and writes it to,
 //! `call_devices.json` in the config directory. zalor adds a check before a call
-//! ([`crate::calls::device_test`]). The device lists are re-read every few seconds
+//! (`crate::calls::device_test`). The device lists are re-read every few seconds
 //! while the page is open, so a plugged or unplugged device shows up without reopening it.
 
 use crate::components::button::Button;
