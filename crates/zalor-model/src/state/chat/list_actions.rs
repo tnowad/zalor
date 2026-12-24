@@ -585,6 +585,30 @@ impl State {
 
     // ---- events ------------------------------------------------------------------------------
 
+    /// The server's hidden set arrived.
+    fn set_hidden(&mut self, hidden: std::collections::HashSet<ConvId>) {
+        // Found to be hidden while it was open (hidden on another device).
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| hidden.contains(a) && !self.list.hidden.contains(a))
+        {
+            self.active = None;
+        }
+        if self
+            .list
+            .pin_asked
+            .as_ref()
+            .is_some_and(|c| !hidden.contains(c))
+        {
+            self.list.pin_asked = None;
+        }
+        self.list.hidden = hidden;
+        self.list.hidden_known = true;
+        self.list.hidden_withheld = false;
+        self.list.hidden_failed = false;
+    }
+
     pub(in crate::state) fn apply_list(&mut self, event: ListEvent) {
         match event {
             ListEvent::LabelsLoaded { labels, version } => {
@@ -659,24 +683,7 @@ impl State {
                     self.bump(&conv);
                 }
             }
-            ListEvent::HiddenSet(convs) => {
-                let hidden: std::collections::HashSet<ConvId> = convs.into_iter().collect();
-                // Found to be hidden while it was open (hidden on another device).
-                if self
-                    .active
-                    .as_ref()
-                    .is_some_and(|a| hidden.contains(a) && !self.list.hidden.contains(a))
-                {
-                    self.active = None;
-                }
-                if self.list.pin_asked.as_ref().is_some_and(|c| !hidden.contains(c)) {
-                    self.list.pin_asked = None;
-                }
-                self.list.hidden = hidden;
-                self.list.hidden_known = true;
-                self.list.hidden_withheld = false;
-                self.list.hidden_failed = false;
-            }
+            ListEvent::HiddenSet(convs) => self.set_hidden(convs.into_iter().collect()),
             ListEvent::HiddenPending => self.withhold_unless_hidden_is_known(),
             ListEvent::HiddenUnavailable => {
                 self.withhold_unless_hidden_is_known();

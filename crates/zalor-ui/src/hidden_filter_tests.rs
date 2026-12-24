@@ -2,7 +2,7 @@
 
 use egui::Ui;
 use zalor_model::{
-    Account, ClientEvent, Conversation, ConversationKind, ConvId, IncomingMessage, ListEvent,
+    Account, ClientEvent, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
     MessageBody, MsgId, Reactions, State, Timestamp, UserId,
 };
 
@@ -120,7 +120,10 @@ fn painted(mut draw: impl FnMut(&mut Ui)) -> String {
 
 fn only_shown(what: &str, names: &str) {
     assert!(names.contains(SHOWN), "{what} draws nothing: {names}");
-    assert!(!names.contains(SECRET), "{what} names a hidden chat: {names}");
+    assert!(
+        !names.contains(SECRET),
+        "{what} names a hidden chat: {names}"
+    );
 }
 
 fn row_names(rows: &[crate::picker::PickRow]) -> String {

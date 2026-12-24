@@ -121,7 +121,10 @@ pub(crate) fn apply_conversation_request(
     request: &ShellRequest,
     locked: bool,
 ) -> bool {
-    if !matches!(request, ShellRequest::MarkRead(_) | ShellRequest::Reply { .. }) {
+    if !matches!(
+        request,
+        ShellRequest::MarkRead(_) | ShellRequest::Reply { .. }
+    ) {
         return false;
     }
     if locked {

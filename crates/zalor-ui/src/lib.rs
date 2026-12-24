@@ -96,6 +96,8 @@ mod msg_select;
 mod speech_ui;
 pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
+#[cfg(test)]
+mod hidden_filter_tests;
 pub mod mobile_notify;
 mod multi_actions;
 pub mod mute;
@@ -118,8 +120,6 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
-#[cfg(test)]
-mod hidden_filter_tests;
 mod profile_media_ui;
 mod qr;
 mod qr_scan;

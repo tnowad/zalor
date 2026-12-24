@@ -270,9 +270,7 @@ fn optional(what: &str, r: Result<Value>) -> Value {
 
 /// Whether an answer's `data` says nothing at all: `null`, `""` or an empty array.
 fn is_empty_data(data: &Value) -> bool {
-    data.is_null()
-        || data.as_str() == Some("")
-        || data.as_array().is_some_and(Vec::is_empty)
+    data.is_null() || data.as_str() == Some("") || data.as_array().is_some_and(Vec::is_empty)
 }
 
 /// The threads of a `hiddenconvers/get-all` answer; `None` for a failed call (`Null`) or an

@@ -3917,10 +3917,9 @@ mod tests {
             .send(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
                 "Quyên",
             )])));
-        rig.events
-            .send(ClientEvent::List(ListEvent::HiddenPin(Some(
-                zalor_model::pin_hash("1234"),
-            ))));
+        rig.events.send(ClientEvent::List(ListEvent::HiddenPin(Some(
+            zalor_model::pin_hash("1234"),
+        ))));
         rig.pump();
         rig.app
             .model()
@@ -3930,10 +3929,7 @@ mod tests {
         h.frame(&mut rig, vec![]);
         h.frame(&mut rig, vec![]);
         let painted = h.painted(&mut rig);
-        assert!(
-            painted.contains_key(t("hidden.open_intro")),
-            "{painted:?}"
-        );
+        assert!(painted.contains_key(t("hidden.open_intro")), "{painted:?}");
         assert!(!painted.keys().any(|text| text.contains("Quyên")));
         h.frame(&mut rig, vec![egui::Event::Text("1234".into())]);
         h.click(&mut rig, painted[t("common.open")]);
