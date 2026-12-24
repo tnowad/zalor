@@ -457,6 +457,9 @@ impl SystemToaster {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+    use std::time::Duration;
+
     use zalor_model::ConvId;
 
     use super::*;
