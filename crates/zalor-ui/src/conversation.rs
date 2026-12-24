@@ -860,3 +860,7 @@ impl ConversationView {
         actions
     }
 }
+
+#[cfg(test)]
+#[path = "conversation_size_tests.rs"]
+mod size_tests;
