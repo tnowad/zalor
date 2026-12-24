@@ -19,7 +19,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, Response, Role, ScrollArea, Sense,
     TextFormat, Ui, WidgetInfo, vec2,
 };
-use zalor_model::search::search_filtered;
+use zalor_model::search::SearchJob;
 use zalor_model::{
     ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
 };
@@ -49,8 +49,23 @@ fn tab_height(ui: &Ui) -> f32 {
 type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
 
 /// How long results stand after the model changed under an unchanged search: the search walks
-/// every loaded message on the UI thread, far too much to repeat for every message arriving.
+/// every loaded message, far too much to repeat for every message arriving.
 const SEARCH_REFRESH: f64 = 1.0;
+
+/// Messages a search looks through in one frame (a few milliseconds); the rest waits for the
+/// next ones.
+const SEARCH_SLICE: usize = 4_000;
+
+/// A search under way.
+struct Searching {
+    query: String,
+    filter: zalor_model::search_filter::Filter,
+    /// [`State::changes`] and [`State::data_epoch`] when it began.
+    revision: (u64, u64),
+    job: SearchJob,
+    /// The results asked for, while `job` is the unfiltered one the sender chip needs too.
+    results: Option<zalor_model::search::SearchResults>,
+}
 
 /// A search and its results.
 struct SearchCache {
@@ -93,6 +108,7 @@ pub struct ChatList {
     stored_for: String,
     /// The last search: what was asked, of which model, and what it found.
     cached: Option<SearchCache>,
+    searching: Option<Searching>,
     /// How many searches have run.
     searches: u32,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
@@ -719,7 +735,11 @@ impl ChatList {
         }
         self.search_filter_row
             .show(ui, &mut self.search_filter, chips, &people);
-        let results = &self.cached.as_ref()?.results;
+        let Some(cached) = &self.cached else {
+            crate::components::loading::compact(ui, None);
+            return None;
+        };
+        let results = &cached.results;
         let pick = self.panel.show(ui, state, results)?;
         if let SearchPick::Narrow(conv) = pick {
             self.panel.only = conv;
@@ -745,9 +765,10 @@ impl ChatList {
         }
     }
 
-    /// Runs the search when it was not run yet for this query and filter, or the model has
-    /// changed and the results are [`SEARCH_REFRESH`] old. Between those, a chat hidden since
-    /// is taken out of what is shown.
+    /// Searches anew when this query and filter were not searched yet, or the model has
+    /// changed and the results are [`SEARCH_REFRESH`] old, a slice per frame. A new query or
+    /// filter drops the old results at once; a refresh shows them until it is done. Meanwhile a
+    /// chat hidden since is taken out of what is shown.
     fn search_again(
         &mut self,
         ctx: &egui::Context,
@@ -757,56 +778,99 @@ impl ChatList {
     ) {
         let now = ctx.input(|i| i.time);
         let revision = (state.changes(), state.data_epoch());
-        if let Some(c) = &mut self.cached
-            && c.query == query
-            && c.filter == filter
-            && c.revision.1 == revision.1
+        let asked = |q: &str, f: &zalor_model::search_filter::Filter, at: (u64, u64)| {
+            q == query && *f == filter && at.1 == revision.1
+        };
+        if self
+            .searching
+            .as_ref()
+            .is_some_and(|s| !asked(&s.query, &s.filter, s.revision))
         {
-            if c.revision.0 == revision.0 {
-                return;
-            }
-            let wait = c.at + SEARCH_REFRESH - now;
-            if wait > 0.0 {
-                let shown = |conv: &ConvId| !state.is_hidden(conv);
-                let results = &mut c.results;
-                results.messages.retain(|h| shown(&h.conv));
-                results.per_conv.retain(|h| shown(&h.conv));
-                for hits in [&mut results.contacts, &mut results.groups] {
-                    hits.retain(|h| h.conv.as_ref().is_none_or(shown));
-                }
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
-                return;
+            self.searching = None;
+        }
+        if self
+            .cached
+            .as_ref()
+            .is_some_and(|c| !asked(&c.query, &c.filter, c.revision))
+        {
+            self.cached = None;
+        }
+        if self.senders.as_ref().is_some_and(|(k, _)| k.0 != query) {
+            self.senders = None;
+        }
+        if let Some(c) = &mut self.cached
+            && c.revision.0 != revision.0
+        {
+            let shown = |conv: &ConvId| !state.is_hidden(conv);
+            let results = &mut c.results;
+            results.messages.retain(|h| shown(&h.conv));
+            results.per_conv.retain(|h| shown(&h.conv));
+            for hits in [&mut results.contacts, &mut results.groups] {
+                hits.retain(|h| h.conv.as_ref().is_none_or(shown));
             }
         }
-        let results = search_filtered(state, query, &filter);
+        if self.searching.is_none() {
+            if let Some(c) = &self.cached {
+                if c.revision.0 == revision.0 {
+                    return;
+                }
+                let wait = c.at + SEARCH_REFRESH - now;
+                if wait > 0.0 {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                    return;
+                }
+            }
+            self.searching = Some(Searching {
+                query: query.to_owned(),
+                filter: filter.clone(),
+                revision,
+                job: SearchJob::new(state, query, filter),
+                results: None,
+            });
+        }
+        self.search_slice(ctx, state, now);
+    }
+
+    /// One frame's share of the search under way.
+    fn search_slice(&mut self, ctx: &egui::Context, state: &State, now: f64) {
+        let Some(mut run) = self.searching.take() else {
+            return;
+        };
+        let Some(found) = run.job.step(state, SEARCH_SLICE) else {
+            self.searching = Some(run);
+            ctx.request_repaint();
+            return;
+        };
         self.searches += 1;
         // The people the sender chip offers: those of the query's unfiltered hits, so picking
         // one does not shrink the list. With no filter the results already are those.
-        let sender_key = (query.to_owned(), revision.0);
-        if self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key) {
-            let unfiltered = zalor_model::search_filter::Filter::default();
-            let all;
-            let hits = if filter == unfiltered {
-                &results
-            } else {
-                all = search_filtered(state, query, &unfiltered);
-                self.searches += 1;
-                &all
-            };
+        let sender_key = (run.query.clone(), run.revision.0);
+        let stale = self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key);
+        let unfiltered = zalor_model::search_filter::Filter::default();
+        if stale && run.results.is_none() && run.filter != unfiltered {
+            run.job = SearchJob::new(state, &run.query, unfiltered);
+            run.results = Some(found);
+            self.searching = Some(run);
+            ctx.request_repaint();
+            return;
+        }
+        if stale {
             let list = crate::search_filter_ui::senders_of(
-                hits.messages.iter().map(|m| &m.sender),
+                found.messages.iter().map(|m| &m.sender),
                 state.account().map(|a| &a.user_id),
                 |id| state.display_name(id).to_owned(),
             );
             self.senders = Some((sender_key, list));
         }
         self.cached = Some(SearchCache {
-            query: query.to_owned(),
-            filter,
-            revision,
+            query: run.query,
+            filter: run.filter,
+            revision: run.revision,
             at: now,
-            results,
+            results: run.results.unwrap_or(found),
         });
+        // Show them: what was drawn this frame came before.
+        ctx.request_repaint();
     }
 
     /// Hands what the user did this frame to the model: the row-menu and label intents (applied

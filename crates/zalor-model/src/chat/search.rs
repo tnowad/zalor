@@ -274,9 +274,99 @@ pub fn search(state: &State, raw: &str) -> SearchResults {
 /// filter applies before the hits are capped, so a narrow filter still finds old messages.
 /// Contacts and groups are not filtered, as in the original.
 pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResults {
-    let Some(q) = Query::new(raw) else {
-        return SearchResults::default();
-    };
+    let mut job = SearchJob::new(state, raw, filter.clone());
+    loop {
+        if let Some(results) = job.step(state, usize::MAX) {
+            return results;
+        }
+    }
+}
+
+/// [`search_filtered`] a piece at a time, for a caller that must not stall: a large account
+/// has far more loaded messages than one frame can look through. The state may change between
+/// steps; what is hidden by the last one is left out.
+pub struct SearchJob {
+    q: Option<Query>,
+    filter: Filter,
+    /// [`State::data_epoch`] it began in.
+    epoch: u64,
+    out: Option<SearchResults>,
+    hits: Vec<MessageHit>,
+    /// The conversations still to look through, the next one last.
+    left: Vec<ConvId>,
+}
+
+zalo_redact::redacted_debug!(
+    struct SearchJob {}
+);
+
+impl SearchJob {
+    pub fn new(state: &State, raw: &str, filter: Filter) -> Self {
+        let mut left: Vec<ConvId> = state.conversations().map(|c| c.id.clone()).collect();
+        left.reverse();
+        Self {
+            q: Query::new(raw),
+            filter,
+            epoch: state.data_epoch(),
+            out: None,
+            hits: Vec::new(),
+            left,
+        }
+    }
+
+    /// Looks through about `budget` messages more (whole conversations, at least one) and
+    /// returns the results when nothing is left. An account's search ends empty when its data
+    /// was dropped meanwhile.
+    pub fn step(&mut self, state: &State, budget: usize) -> Option<SearchResults> {
+        let Some(q) = &self.q else {
+            return Some(SearchResults::default());
+        };
+        if state.data_epoch() != self.epoch {
+            return Some(SearchResults::default());
+        }
+        if self.out.is_none() {
+            self.out = Some(name_hits(state, q));
+        }
+        let mut seen = 0;
+        while seen < budget {
+            let Some(id) = self.left.pop() else {
+                break;
+            };
+            // A conversation costs a little even with nothing loaded.
+            seen += 1;
+            let Some(c) = state.conversation(&id).filter(|_| !state.is_hidden(&id)) else {
+                continue;
+            };
+            let Some(window) = state.messages(&id) else {
+                continue;
+            };
+            for m in window.iter() {
+                seen += 1;
+                if let Some(msg) = &m.server_id {
+                    let found = (&c.id, c.name.as_str(), msg, &m.sender, m.ts, &m.body);
+                    push_hit(state, q, &self.filter, &mut self.hits, found);
+                }
+            }
+        }
+        if !self.left.is_empty() {
+            return None;
+        }
+        stored_hits(state, q, &self.filter, &mut self.hits);
+        let mut out = self.out.take().unwrap_or_default();
+        // What was hidden or deleted while the search ran.
+        let shown = |conv: &ConvId| !state.is_hidden(conv);
+        for hits in [&mut out.contacts, &mut out.groups] {
+            hits.retain(|h| h.conv.as_ref().is_none_or(shown));
+        }
+        let mut hits = std::mem::take(&mut self.hits);
+        hits.retain(|h| shown(&h.conv));
+        (out.messages, out.per_conv) = ranked(hits);
+        Some(out)
+    }
+}
+
+/// The people and groups whose names match.
+fn name_hits(state: &State, q: &Query) -> SearchResults {
     let mut out = SearchResults::default();
 
     // Each person's 1-1 chat, the first in chat-list order as `State::direct_conversation`
@@ -338,66 +428,67 @@ pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResul
     out.contacts.sort_by(by_score);
     out.groups.sort_by(by_score);
 
-    (out.messages, out.per_conv) = message_hits(state, &q, filter);
     out
 }
 
-fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, Vec<ConvCount>) {
-    let mut hits: Vec<MessageHit> = Vec::new();
-    let mut push =
-        |conv: &ConvId, conv_name: &str, id: &MsgId, sender: &UserId, ts, body: &MessageBody| {
-            // Stored hits come from the synced store, hidden chats and all.
-            if state.is_hidden(conv)
-                || body.is_notice()
-                || !filter.allows(sender, ts)
-                || !filter.allows_mentions(body)
-                || filter.conv.as_ref().is_some_and(|c| c != conv)
-            {
-                return;
-            }
-            let file_name = match body {
-                MessageBody::Attachment(a) if a.kind == AttachmentKind::File => {
-                    Some(a.name.clone())
-                }
-                _ => None,
-            };
-            // The type narrows files only; it hides every other message.
-            if filter.file_type.is_some()
-                && !file_name.as_deref().is_some_and(|n| filter.allows_file(n))
-            {
-                return;
-            }
-            let Some(text) = searchable(body) else {
-                return;
-            };
-            let Some(score) = q.score(&text) else {
-                return;
-            };
-            let (snippet, ranges) = snippet(&text, q);
-            hits.push(MessageHit {
-                conv: conv.clone(),
-                conv_name: conv_name.to_owned(),
-                sender_name: state.display_name(sender).to_owned(),
-                outgoing: state.account().is_some_and(|a| &a.user_id == sender),
-                msg: id.clone(),
-                sender: sender.clone(),
-                snippet,
-                ranges,
-                ts,
-                score,
-                file_name,
-            });
-        };
-    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
-        let Some(window) = state.messages(&c.id) else {
-            continue;
-        };
-        for m in window.iter() {
-            if let Some(id) = &m.server_id {
-                push(&c.id, &c.name, id, &m.sender, m.ts, &m.body);
-            }
-        }
+/// A message to look at: its conversation and that one's name, id, sender, time and body.
+type Candidate<'a> = (
+    &'a ConvId,
+    &'a str,
+    &'a MsgId,
+    &'a UserId,
+    Timestamp,
+    &'a MessageBody,
+);
+
+fn push_hit(
+    state: &State,
+    q: &Query,
+    filter: &Filter,
+    hits: &mut Vec<MessageHit>,
+    (conv, conv_name, id, sender, ts, body): Candidate<'_>,
+) {
+    // Stored hits come from the synced store, hidden chats and all.
+    if state.is_hidden(conv)
+        || body.is_notice()
+        || !filter.allows(sender, ts)
+        || !filter.allows_mentions(body)
+        || filter.conv.as_ref().is_some_and(|c| c != conv)
+    {
+        return;
     }
+    let file_name = match body {
+        MessageBody::Attachment(a) if a.kind == AttachmentKind::File => Some(a.name.clone()),
+        _ => None,
+    };
+    // The type narrows files only; it hides every other message.
+    if filter.file_type.is_some() && !file_name.as_deref().is_some_and(|n| filter.allows_file(n)) {
+        return;
+    }
+    let Some(text) = searchable(body) else {
+        return;
+    };
+    let Some(score) = q.score(&text) else {
+        return;
+    };
+    let (snippet, ranges) = snippet(&text, q);
+    hits.push(MessageHit {
+        conv: conv.clone(),
+        conv_name: conv_name.to_owned(),
+        sender_name: state.display_name(sender).to_owned(),
+        outgoing: state.account().is_some_and(|a| &a.user_id == sender),
+        msg: id.clone(),
+        sender: sender.clone(),
+        snippet,
+        ranges,
+        ts,
+        score,
+        file_name,
+    });
+}
+
+/// The hits of the synced history on disk that no loaded window holds.
+fn stored_hits(state: &State, q: &Query, filter: &Filter, hits: &mut Vec<MessageHit>) {
     if let Some((stored_query, stored)) = state.stored_hits()
         && Query::new(stored_query).as_ref() == Some(q)
     {
@@ -410,9 +501,14 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
                 continue;
             }
             let name = state.conversation(&h.conv).map_or("", |c| c.name.as_str());
-            push(&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
+            let found = (&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
+            push_hit(state, q, filter, hits, found);
         }
     }
+}
+
+/// The count per conversation, and the best hits.
+fn ranked(mut hits: Vec<MessageHit>) -> (Vec<MessageHit>, Vec<ConvCount>) {
     let mut counts: Vec<ConvCount> = Vec::new();
     for h in &hits {
         match counts.iter_mut().find(|c| c.conv == h.conv) {

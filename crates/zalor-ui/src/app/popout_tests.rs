@@ -275,7 +275,7 @@ fn the_main_window_comes_forward_for_its_dialogs() {
             Box::new(crate::attach::capture::NoCapture),
         ),
     );
-    let mut pass = |popouts: &mut Popouts, dialog: bool| {
+    let pass = |popouts: &mut Popouts, dialog: bool| {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             if dialog {
                 crate::modal::show(ui.ctx(), "t", "Title", 300.0, true, |_| {});
