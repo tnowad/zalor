@@ -139,6 +139,38 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 
+  # The web build (docs/web.md) has its own cfg(target_arch = "wasm32") code paths.
+  wasm:
+    name: wasm check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p zalor-web --target wasm32-unknown-unknown --locked
+
+  # Type check only (docs/android-build.md): no APK, no Gradle. The NDK preinstalled on the
+  # runner compiles the C and C++ parts (ring, openh264).
+  android:
+    name: android check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo check
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo check -p zalor-android --target aarch64-linux-android --locked
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest

@@ -423,16 +423,16 @@ impl Backend for FakeBackend {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, "[GIF]".into()));
                 }
                 Command::Attach(c) => crate::attach::command(&shared, c),
-                Command::Catalog(c) => shared.emit(crate::catalog::reply(c)),
+                Command::Catalog(c) => shared.emit(crate::business::catalog_reply(c)),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
-                Command::Privacy(c) => crate::privacy::command(&shared, &c),
-                Command::Security(c) => crate::account_security::command(&shared, c),
-                Command::Translate(c) => crate::translate::command(&shared, &c),
+                Command::Privacy(c) => crate::account::privacy(&shared, &c),
+                Command::Security(c) => crate::account::security(&shared, c),
+                Command::Translate(c) => crate::chat_extras::translate(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
-                Command::AutoReply(c) => crate::auto_reply::command(&shared, c),
-                Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
+                Command::AutoReply(c) => crate::business::auto_reply(&shared, c),
+                Command::Vanish(c) => crate::chat_extras::vanish(&shared, c, ME),
                 Command::DisableE2ee(conv) => {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
@@ -513,7 +513,7 @@ impl Backend for FakeBackend {
                     added: users,
                     refused: Vec::new(),
                 }),
-                Command::Invite(c) => crate::group_invite::command(&shared, c),
+                Command::Invite(c) => crate::group_admin::invite(&shared, c),
                 Command::Shutdown => break,
             }
         }
