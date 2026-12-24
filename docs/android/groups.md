@@ -1,0 +1,112 @@
+# Zalo Android 26.12.01 vs zalor: chat list, search, groups, communities, group tools
+
+Compared with `/home/coder/zalor-wt/winfix`. Strings are keys of `res/values-en/strings.xml`. Static analysis only: REST paths are mostly
+obfuscated on Android, so evidence is a string key. Any item that needs a new request also needs its wire shape captured first
+(endpoint names marked "zalor table" are in `crates/zalo-client/src/endpoints_table.rs`). Sizes assume the shape can be recovered.
+Flags: [MONEY], [ID] government ID, [BAN] account risk.
+
+## 1. Chat list
+
+- [ ] Select several conversations for bulk delete, mark read, label, move to Other, leave group — ❌ — Android long-press selection; zalor's multi-select is for messages only, the row menu acts on one chat (mark all as read exists) — M — yes — `str_confirm_delete_multi_conversation_msg`, `n_conversations_added_to_label`, `str_ask_to_leave_group_multi`
+- [ ] "Mentions me" chat-list filter with a look-back window — ❌ — filters rows to chats that mentioned you in the last N days; zalor filters by Unread and label only (mentions are in the notification center) — S — yes — `str_chat_filter_setting_desc`, `latest_mentions_filter_description`
+- [ ] Mute with exceptions (still notify @me, @all, reminders) — ❌ — per chat; zalor has mute durations, and mentions get through by a fixed rule, not a choice — M — yes — `str_mute_chat_advance_exception_section_title`, `str_right_menu_noti_exception`
+- [ ] Hidden/locked chats: private notifications — 🟡 — Android hides text and sender for a locked chat and suggests muting it; zalor hides the row behind a PIN, but `shell.rs` / `state/notices.rs` build notices without checking hidden (verify live) — S — yes — `str_desc_locked_chat_suggest_mute`, `str_locked_conversation`
+- [ ] Hidden chats: forgot PIN / delete PIN (removes all hidden chats) — ❌ — `hidden_chats.rs` offers open, unhide, change PIN only — S — yes — `str_forgot_pin_hidden`, `str_title_delete_pin_hidden_chat`
+- [ ] Undo after deleting a conversation — ❌ — optional setting, undo only right after; zalor deletes on confirm (`Undo::Delete` in `list_actions.rs` only restores after a refused request) — S — yes — `str_private_settings_undo_delete_conversations`, `str_undo_delete_conversations`
+- [ ] Reaction line in the row preview ("X reacted ...") — ❌ — the row moves and shows the reaction — S — yes — `str_tab_msg_reaction_content`
+- [ ] "Recording" and "on computer" indicators — 🟡 — zalor shows typing only (`presence.rs` has no recording state) — S — yes — `str_typing_voice_1_friend`, `str_typing_text_1_friend_on_PC`
+- [ ] Banner when message/call notifications are off — ❌ — "Message notifications from groups are muted" with a way to turn them on — S — yes — `str_tab_msg_banner_notify_group_muted`
+- [ ] Upcoming reminder strip on top of the Messages list — ❌ — today's events and reminders from all chats, hideable — M — yes — `str_action_mute_calendar_thread`, `str_instruction_calendar_hide_thread_title`
+- [ ] Bulk actions on the Strangers folder (delete all, mark all read) — 🟡 — zalor has the Strangers row and per-chat actions — S — yes — `str_stranger_delete_all`, `str_mark_as_read_stranger_folder_confirm`
+- [ ] Media Box folder for Official Account chats (mark read, delete all) — ❌ — zalor lists OAs as ordinary chats — M — yes — `str_delete_oa_folder_confirm`, layout `item_channel_media_box`
+- [ ] Business Box folder — ❌ — separate folder for business chats — S — yes — `biz_box_thread_title`, `str_delete_biz_box_folder_confirm`
+- [ ] Separate text size for the chat list and for messages — 🟡 — zalor has whole-app zoom only — S — yes — `str_setting_font_section_title_message`
+- [ ] Speed-dial contacts grid — ❌ — mark contacts for a quick grid; adapt as a favourites strip — S — adapted — `str_contact_menu_mark_speed_dial`, `str_label_grid_speed_dial`
+- [ ] Conversation shortcut on the home screen / launcher — ❌ — desktop: `.desktop` file or jump list (zalor has tray top chats); Android: `ShortcutManager` pinned shortcuts — S — adapted — `str_create_shortcut_mini_chat_v2`
+- [ ] Chat bubbles / mini chat over other apps — ❌ — Android Bubbles API or `SYSTEM_ALERT_WINDOW`; desktop counterpart is the already listed "open in own window" — L — android-only — `str_setting_message_bubble_chat`
+
+## 2. Search
+
+- [ ] Find a stranger by phone number from the main search box — 🟡 — Android shows "Find friend via phone number" in global search; zalor only on the Find friend page and member pickers. Server rate-limits this [BAN] — S — yes — `global_search_tab_contact_section_new_friend`, `str_searching_phone_numbers_too_many_times_in`
+- [ ] Search history: searched keywords, delete all, pause saving — 🟡 — zalor keeps opened conversations only, removable one by one (`recent_search.rs`) — S — yes — `str_search_global_pre_state_searched_queries`, `str_search_global_ask_pause_search_history`
+- [ ] Filter search by "mentions" — ❌ — "Mention..." next to "From..."; `search_filter.rs` has sender, date, file type — S — yes — `str_prefix_search_filter_by_mention_full`
+- [ ] Date presets (yesterday, last 7 / 30 days) — 🟡 — zalor has a custom range — S — yes — `str_chat_filter_date_last_7_days`
+- [ ] "Search in" summary: result count per conversation, then open it — 🟡 — zalor lists message hits — S — yes — `str_search_global_section_search_in`
+- [ ] Settings and features as search results — ❌ — type "dark" or "privacy" and jump to it — M — yes — `str_search_global_section_setting`, `str_search_setting_theme_dark`, `str_search_global_section_feature`
+- [ ] Quick access items and "most accessed" before typing — ❌ — user-pinned friends, groups, OAs, utilities — M — yes — `str_search_global_pre_state_quick_access`, `str_search_global_section_top_most_results`
+- [ ] Find Official Accounts by name / @username — ❌ — discover OAs not yet chatted with — M — yes — `global_search_tab_explore_oa_username_section_title`, `str_search_global_section_discover_oa`
+- [ ] Phonebook names in search results — ❌ — `READ_CONTACTS` — M — android-only — `str_search_result_from_phonebook`
+- [ ] Explore tab / Mini Apps search — ⛔ — embedded web/mini-app runtime — L — no — `global_search_tab_mini_app`
+
+## 3. Groups: joining, members, administration
+
+- [ ] Admin deletes another member's message for everyone — ❌ — "Admin deleted"; `recall.rs` documents `canDFE` / `deletemsg` with `onlyMe` 0 and says "not offered" (zalor table `/api/group/deletemsg`) — S — yes — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
+- [ ] Membership question: admin sets it, joiners answer it — ❌ — the answer shows in the approval list; zalor approves/rejects without it — M — yes — `str_join_pending_question_title`, `str_msg_mem_join_group`; `joinQuestion` in `bn2.java`, `j6c.java`; layout `group_members_approval_join_question`
+- [ ] Cancel my pending join request — ❌ — S — yes — `str_cancel_request_group_title`
+- [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2`
+- [ ] Owner picks the new owner inside the leave flow — 🟡 — zalor warns in the leave dialog and has a separate "change owner" — S — yes — `str_leave_group_select_owner_title`
+- [ ] Undo "add members" within a time window — ❌ — S — yes — `str_undo_add_member`, `str_undo_add_member_permission_message`
+- [ ] Group link as QR code (view, save, share) — ❌ — `group_admin/link.rs` has no QR; zalor has a QR renderer (`qr.rs`) — S — yes — `str_qr_share_group_title`, `str_group_link_qr_code`
+- [ ] Member list details: "Added by X", "Joined via link", Owner/admins and Invited tabs — 🟡 — zalor has Members / Requests / Blocked with role badges — S — yes — `str_subtitle_item_group_mem_tab_all`, `str_subtitle_item_group_mem_tab_all_join_by_link`
+- [ ] Invited-not-yet-accepted list with "remove invitation" — ❌ — S/M — yes — `str_group_tab_invited_empty_desc`, `str_title_dialog_remove_community_invitation`
+- [ ] Nicknames inside a group — ❌ — visible to every member; admins can lock changing others' — M — yes — `str_nickname_in_group`, `str_nickname_no_permission_set`
+- [ ] Block further invitations from a group (and inviter) when declining — ❌ — zalor's inbox has Join / Decline — S — yes — `str_block_invitation_from_group_checkbox_title`, `str_group_invitation_block_invitator_title`
+- [ ] Suggested new members — ❌ — server suggestions with one-tap add [BAN: mass adds] — M — yes — `str_suggest_invite_to_group`, `str_msg_toast_add_suggest_invite_member_success`
+- [ ] "Set as group avatar" from a photo in the chat or gallery — ❌ — zalor changes it from a file in settings — S — yes — `str_set_as_group_avatar`
+- [ ] "Create group with this person" / new group in common from a profile — 🟡 — zalor has mutual groups and New group, no preselected shortcut — S — yes — `str_create_group_common_with`, `str_group_in_common_create_group`
+- [ ] Offer to mute instead when leaving — ❌ — S — yes — `str_msg_leave_group_with_mute_hint`
+- [ ] Custom group link — ❌ — choose the link text; eligibility unconfirmed (may be paid/business) — S — yes — `str_custom_group_link_title`
+- [ ] Open (public) groups: create with category and tags, search, request to join — ❌ — may be retired server-side, check live first [BAN: content warnings] — L — yes — `str_group_discover_title`, `str_msg_hint_search_open_group`, `str_warning_msg_create_discover_group`
+- [ ] Nearby group by a shared code — ❌ — needs location permission — M — android-only — `str_group_rada_description`, `str_group_nearby_title`
+
+## 4. Communities
+
+- [ ] Create a community — ❌ — name, description, owner quota; requires account verification [ID] — L — yes — `str_create_community_title`, `str_title_dialog_ekyc_before_create_community`
+- [ ] Upgrade a group to a community — ❌ — 100-member limit popup leads here; verification [ID]; zalor table `/api/group/upgrade/community`, `quota/community` — L — yes — `str_popup_title_limit_group_members`, `str_right_menu_upgrade_to_community`
+- [ ] Waiting room before joining a community — ❌ — read, then join to chat — M — yes — `str_community_lobby_hint`
+- [ ] Community limits for ordinary members: call only owner/admins, search only own/admin messages — 🟡 — zalor limits @ mentions, the member list and receipts, not calls or search by sender — S — yes — `str_hide_members_group_call_for_other`, `str_community_search_msg_hide_members_title_for_other`
+- [ ] Leave community: choose new owner, block re-invites, silent — 🟡 — silent leave exists — S — yes — `str_leave_community_select_owner_title`, `str_leave_community_prevent_add_setting_title`
+
+## 5. Group board, pins, polls, reminders, notes, calendar
+
+- [ ] One pin list holding notes, polls and reminders as well as messages — 🟡 — zalor's banner (`PinBoard` of `PinnedMessage`) holds messages only; notes show "pinned" in their own section — M — yes — `str_pin_this_poll`, `str_pin_this_time_reminder`, `str_pinned_message_and_poll`
+- [ ] Reorder pins (drag and drop) — ❌ — S/M — yes — `str_edit_pin_board_title`, `str_btn_done_reorder_pin_board`; layout `edit_pin_board_layout`
+- [ ] Quick "Remind" on a message: in 1 hour, later today, tomorrow; for me or everyone — 🟡 — zalor opens the reminder form from a message, with its own time chips — S — yes — `str_remind_chat_msg_item_hour_later`, `str_btn_remind_pin_msg_group`
+- [ ] Reminder audience "Only me" in a group — ❌ — zalor's group reminders are for everyone — S/M — yes — `str_reminder_notify_for_only_me`
+- [ ] Create yearly and weekly-on-chosen-days reminders — 🟡 — `group_tools.rs` `Repeat` offers none/daily/weekly/monthly; rule 4 is only displayed — S — yes — `str_repeat_type_yearly`, `str_repeat_type_weekly_custom`
+- [ ] Lunar-calendar reminders — ❌ — repeats by lunisolar date — M — yes — `str_title_lunisolar`, `str_lunisolar_calendar_postfix`
+- [ ] Reminder icon picker and timezone conversion note — 🟡 — zalor keeps the emoji, new ones get the clock — S — yes — `str_group_reminder_emoji_picker_title`, `str_timezone_info_msg_convert`
+- [ ] "Remind to vote" / "Remind to respond" — ❌ — nudges members who have not answered — S — yes — `str_remind_vote_poll_btn`, `str_remind_response_event_btn`
+- [ ] Send an existing poll or reminder into the chat again — ❌ — "shared the poll" line — S — yes — `str_poll_send_to_group_v2`, `str_msg_info_share_poll`, `str_msg_sb_share_time_reminder`
+- [ ] Poll: list of who has not voted — 🟡 — zalor shows voters and counts — S — yes — `str_poll_num_not_yet_vote_text`, `str_poll_option_not_yet_vote`
+- [ ] Poll that forbids changing the vote — ❌ — not in `PollDraft`; show it and confirm before voting — S — yes — `str_msg_poll_lock_change_vote`, `str_poll_confirm_cannot_change_votes`
+- [ ] Board screen with tabs (all, pinned, polls, notes and reminders) — 🟡 — zalor has separate info-panel sections — M — yes — `str_board_tab_all_title`, `str_group_board`
+- [ ] Calendar: month view of reminders across chats and per group — ❌ — Zalo Calendar (not in Zalo PC, so `parity.md` excludes it) — L — yes — `str_calendar_titlebar`, `str_group_board_tab_calendar`; layout `group_calendar_overview_layout`
+- [ ] Group and personal anniversaries — ❌ — yearly dates on the calendar — S (after calendar) — yes — `str_create_anni_event`, `str_calendar_create_new_anniversary`
+- [ ] Add a Zalo event to the system calendar — ❌ — `.ics` on desktop, Android `CalendarContract` intent — S — adapted — `str_calendar_event_to_native_desc`, `str_add_to_zalo_calendar`
+- [ ] Follow Official Account event feeds in personal or group calendar — ❌ — niche — M — yes — `str_oa_event_following_title_group`
+- [ ] Group memories (weekly old photos from chosen groups) — ❌ — low value, may belong to the media audit — M — yes — `str_media_store_mange_group_memory_title`
+
+## 6. Birthdays
+
+- [ ] Birthday hub extras: upcoming and recent, send sticker or message from the list, month view — 🟡 — zalor has a Birthdays page and the chat card — S/M — yes — `str_birthday_hub_friend_birthday_send_sticker_button`, `str_birthday_hub_friend_birthday_incoming_label`
+- [ ] Settings: remind me of friends' birthdays; show mine to friends — 🟡 — zalor has the birthday visibility privacy setting; reminder switches not found — S — yes — `str_setting_notify_me_about_friend_birthday`, `str_setting_notify_friend_about_my_birthday`
+- [ ] Archive of birthday wishes received — ❌ — S/M — yes — `str_birthday_memory_title`
+- [ ] AI birthday cards and gifts — ⛔ — AI/shop services; gifts [MONEY] — L — no — `str_birthday_hub_friend_birthday_send_card_button`, `str_birthday_hub_friend_birthday_send_gift_button`
+
+## 7. Money (flag)
+
+- [ ] [MONEY] Bill-split / payment card: show it properly — ❌ — display only ("you're not in this split"); zalor has bank card and account sending, no bill card — S — yes — `str_bill_card_preview_text`, `description_popup_split_bill_deny_transfer`
+- [ ] [MONEY] Create a bill split, pay, red envelope — ⛔ — third-party payment service (ZaloPay) — L — no — `str_bill_pay`, `str_split_money`
+
+## Account-ban risk (flag)
+
+Bulk or automated use of: suggested-member adds, invites to strangers or many groups, phone-number lookups, open-group posting.
+The Android strings name server limits for these (`str_error_group_add_too_much_strangers`, `str_search_contact_error_reach_limit`,
+`str_creator_banned_feature_discover_group`).
+
+## Not listed
+
+Label creation is PC-only on Android (zalor has it). Excluded as present in zalor: pin/mute/unread/hide/labels/Focused-Other/drafts,
+group create/clone/link/approval/blocklist/deputies/settings, invitations inbox, poll options zalor already has, notes, join/decline reminders.
+Obsolete: 11-digit phone number conversion. Group calls and chat themes are left to the calls and chat audits.

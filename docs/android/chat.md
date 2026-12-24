@@ -1,0 +1,84 @@
+# Zalo Android 26.12.01 gaps: messaging, composer, message types, stickers/emoji/GIF, capture/editing, media viewer
+
+Baseline: zalor `/home/coder/zalor-wt/winfix` (origin/main), static reading only. "key:X" = string `str_X` or `X` in
+`jadx/resources/res/values-en/strings.xml`; "layout:X" = `res/layout/X.xml`. Most Android send paths and endpoints are
+obfuscated or socket-based and were NOT traced: an item with only key/layout evidence needs wire RE before building,
+and may be server-gated or legacy (noted where suspected).
+Android build note: zalor's file dialogs (rfd), screen capture (xcap/portal), camera (nokhwa) and audio layers need
+Android equivalents before the items below can be built there.
+
+## 1. Composer and sending
+- [ ] HD / Standard photo choice (plus "always HD", "remember quality") — 🟡 — model and backend take `hd`, but every UI caller passes `false`, so HD cannot be chosen; parity.md says ✅ — S — yes — key:setting_photo_hd_title, setting_photo_and_video_hd_title; zalor `composer/action.rs:144`, `attach/mod.rs:254,282,509`
+- [ ] Photo editor before sending (crop, rotate, doodle, text, sticker, blur, filters) — 🟡 — zalor has crop and pen/box/arrow on screenshots only, nothing for picked or pasted photos — L — yes — layout:post_photo_editor_view, doodle_layout, crop_view; key:editor_overflow_*, effect_activity_title
+- [ ] Beautify and photo effects/filters on faces — ❌ — Android camera/editor effects; desktop only for still-photo filters — L — adapted — key:editor_overflow_beautify, editor_overflow_filter, effect_turn_on_guide_msg
+- [ ] Draw and send a doodle (free draw, handwriting) on a blank canvas — ❌ — zalor only displays `chat.doodle` — M — yes — key:drawview_title, share_doodle, tab_left_fingerPaint, tab_right_fingerPaint; layout:draw_view; msgType `chat.doodle`
+- [ ] Take a photo or video from the composer and send it — ❌ — zalor uses the camera only in calls; reuse the capture layer on desktop; Android CAMERA, RECORD_AUDIO — M — adapted — layout:camera_main_view, video_mode_picker_item; permission CAMERA
+- [ ] Video editing before sending (trim/cut, mute, compress when too big) — ❌ — zalor sends the file as is, over 300 MB as a plain file; Android MediaCodec — L — yes — layout:camera_video_crop_layout; key:editor_video_mute, video_big_size_confirm_dialog_msg; lib `libzvideotranscode`
+- [ ] Round/instant video message (hold to record, hands-free) — ❌ — no send and no display (falls to Unsupported) — L — adapted (webcam) — msgType `chat.video.memo` (type 28, `jog`/`sc`); key:video_memo_release_to_send, hold_to_record_video
+- [ ] Capture effects: speed, loop, reverse, text/colour status-style cards — ❌ — camera-mode fun effects — L — android-only — key:camera_mode_speed, camera_mode_looping, camera_mode_reverse; layout:camera_video_speed_layout
+- [ ] Voice recording: preview before send, delete gesture, hands-free — 🟡 — zalor records on click with cancel/send only, no preview — S — yes — key:text_hint_release_to_preview_quick_voice, preview_listen_voice_record; zalor `voice_rec.rs` ("There is no preview")
+- [ ] Voice typing (dictation: speak, send as text) — ❌ — server speech-to-text; endpoint not traced (possibly the voice2text family) — M — yes — key:record_dictation, max_recording_voice_to_text_description_dialog, setting_consent_voice; RECORD_AUDIO
+- [ ] Send current location / pick a place — ❌ — zalor only shows received locations; desktop would be a map picker (mock-location/ban risk, see flags); Android ACCESS_FINE_LOCATION — M — adapted — key:location_current_location, location_dialog_title, share_location_nearby_places; msgType `chat.location.new`
+- [ ] Live location (share for N minutes, map of who is sharing, stop, invite others) — ❌ — not sent, received ones are Unsupported; viewing works on desktop, sharing needs GPS; Android ACCESS_FINE/BACKGROUND_LOCATION, foreground service type location — L — android-only (viewing: yes) — msgType `chat.livelocation` (type 32); key:live_location_*; `location.LiveLocationServiceKt`
+- [ ] "Enter to send" setting (off = Enter inserts a newline) — ❌ — zalor is fixed to Enter=send, Shift+Enter=newline; matters most on Android — S — yes — key:setting_enter_to_send_chat, setting_enter_send_msg_title
+- [ ] Suggest newly taken photos to send — ❌ — bar offering recent gallery photos; Android READ_MEDIA_IMAGES — S — android-only — key:setting_suggest_new_photo_title; layout:multi_photo_suggest_layout
+- [ ] Receive shares from other apps (Share sheet into a chat) — ❌ — zalor has Linux "Open with/Send to" only; Android ACTION_SEND/SEND_MULTIPLE intent filters — S — android-only (desktop done) — manifest `ui.TempShareViaActivity`
+- [ ] "Say hi" / wave sticker suggestions in an empty or new chat — ❌ — tap-to-send greeting stickers — S — yes — key:wave_to_hello, suggest_context_hint_text; layout:say_hi_box_sticker_item
+
+## 2. Message actions and conversation view
+- [ ] Extended reaction picker (any icon, search) and custom default reaction — 🟡 — zalor offers 6 icons; `reaction_icons.rs` already knows the full rType table — S — yes — layout:content_expand_reaction_picker_view, custom_default_reaction_list_view; zalor `reactions.rs` PALETTE
+- [ ] Jump buttons for unread mentions, reactions to my messages, first unread — 🟡 — zalor has scroll-to-bottom, the new-messages divider and "last position" only — M — yes — layout:chat_btn_jump_mention*, chat_btn_jump_reacted_msg, chat_btn_jump_first_unread
+- [ ] Setting: open a chat at last-seen or newest message — ❌ — — S — yes — key:setting_display_msg, setting_display_msg_first_unread, setting_display_msg_newest
+- [ ] Per-conversation chat theme / background, shared with the other side — ❌ — zalor has one local avatar background; incoming theme changes are Unsupported — M — yes — msgType `chat.sync.theme` (type 29, `ih4`: id, backgroundUrl, actionBarColor); key:chat_theme_changed_by_friend, optionM_bg; layout:sticky_chat_themes_content
+- [ ] Quick personal "remind me about this message" (1 h, later today, tomorrow) — 🟡 — zalor makes a shared reminder through the full dialog only — S — yes — key:remind_chat_msg_item_*; layout:remind_chat_message_view
+- [ ] Copy caption of a photo/video/file — ❌ — "Copy text" is offered only for text bodies — S — yes — key:copy_caption; zalor `domain.rs` `MessageBody::text`
+- [ ] Forward with or without the caption — ❌ — forward dialog has a note only — S — yes — key:toggle_keep_caption_forward_msg
+- [ ] Read a message aloud ("Speak") — ❌ — server TTS with a quota (endpoint not traced); desktop could use system TTS instead — M — yes — key:item_cm_text_to_speech, text_to_speech_limit_quota
+- [ ] Auto convert incoming voice to text — ❌ — manual "Aa" button only — S — yes — key:auto_convert_voice_to_text
+- [ ] Quick-reply chips under messages (mainly Official Accounts) — ❌ — — M — yes — `ui/chat/widget/quickreply/QuickReplySuggestionContainer`, envelope field `quickReply` (`h04`, `qa4`)
+- [ ] Unsafe-link warning on messages and before opening/sharing — ❌ — links open directly; data source of the verdict not traced — M — yes — key:unsafe_link_warning, unsafe_link_warning_bubble, unsafe_link_share_subtitle_dialog
+- [ ] Separate chat text size (and font) — 🟡 — global zoom only — S — yes — key:setting_font_section_title_chat, setting_size_text_1..4
+- [ ] Highlight owner/admin messages in groups — ❌ — group setting shown in chat (may overlap the groups audit) — S — yes — key:setting_highlight_admin_msg_v2
+- [ ] Show/hide floating react button setting — ❌ — — S — yes — key:setting_floating_emoji_title
+- [ ] Inline video autoplay (muted) with Always/Wi-Fi/Off — ❌ — also a PC gap in parity.md — M — yes — key:setting_video_auto_play, setting_video_mode_auto_play_*; layout:chat_row_video_inline
+- [ ] View-once / self-destructing "secret" photo or message (open once, replay once, screenshot notice) — ❌ — zalor has conversation TTL only; strings look LEGACY, confirm live before building — L — adapted (screenshot detection android-only) — key:snap_*, secrete_dialog_title, secrete_3_secs
+- [ ] Chat bubbles / mini chat over other apps — ❌ — Android SYSTEM_ALERT_WINDOW / Bubbles API; desktop equivalent is a pop-out chat window (parity gap; may overlap notifications audit) — L — adapted — key:setting_chat_head_title, setting_bubble_chat_title; `ZaloBubbleActivity`
+
+## 3. Message types not shown
+- [ ] Payment / bank-bill card parsed from messages (with Pay button) — ❌ — MONEY — M — adapted — key:bill_card_preview_text, bill_pay, setting_privacy_parse_invoice_card
+- [ ] Save a received bank account for quick sending; show QR card when sending one — ❌ — zalor saves only accounts typed by the user — S — yes — MONEY; key:bankcard_save_suggest_*, setting_opt_in_out_bank_card_csc
+- [ ] Live-stream video message — ❌ — Unsupported line; playback needs stream support — M — yes — msgType `chat.video.live.msg` (type 25, `eg4`: streamUrlPlayback)
+- [ ] Message-update packet (`chat.msg.update`) — ❌ — ignored/Unsupported; meaning NOT traced (could change shown content) — S (after RE) — yes — msgType type 44, `jog`
+- [ ] Game invitation / mini-game cards (incl. "Draw something") — ⛔ — embedded Cocos2d/mini-app runtime; a fallback card would be S — L — no — key:msg_recommend_game_set, chat_minigame_title; `recommened.game`, `Cocos2dxAnimationActivity`
+
+## 4. Stickers, emoji, GIF
+- [ ] Sticker store: browse Featured/New/Event, search packs, download (free packs) — ❌ — a pack opens in a dialog with no add button (paid/gift packs would be ⛔ paid) — L — yes — key:stickercategory_title, tab_feature_sticker, tab_event_sticker, sticker_download_*; `/api/emoticon/{getZip,sticker}` (STICKERS_DOWNLOAD)
+- [ ] Manage my packs: remove, reorder, share pack to a friend — ❌ — read-only list — M — yes — key:sticker_menu_item_delete_sticker, sticker_menu_item_update_position, sticker_menu_item_share_sticker, StickerDetails_shareMes
+- [ ] Favourite stickers (long press/right click to add, own section, remove) — ❌ — only "Recent" — M — yes — key:stickercategory_addtofav, stickercategory_fav_name, preview_sticker_menu_add_favorite_sticker
+- [ ] Voice stickers (sticker with sound) — ❌ — — M — yes — key:tab_sticker_voice; layout:stickervoice_preview_dialog; `/api/emoticon/voice`
+- [ ] AI sticker generation / personalised pack — ❌ — server AI, may be gated or paid — L — yes — key:create_ai_sticker_button_txt; layout:layout_create_ai_sticker_row_item
+- [ ] Live/animated emoji picker and "live emoji" setting — ❌ — full-screen or animated emoji effects; assets/protocol not traced — M — yes — key:live_emoji_title, live_emoji_setting; layout:live_emoji_picker_view; pref in `uuz`
+- [ ] Turn sticker suggestions on/off from the suggestion popup itself — 🟡 — setting exists in zalor; only the in-popup "turn off" is missing — S — yes — key:suggest_sticker_disable_dialog_title
+
+## 5. Media viewer and shared media
+- [ ] Edit / doodle on a viewed photo and resend — ❌ — viewer has rotate, forward, download, copy — M (after editor) — yes — layout:base_image_viewer_bottom; key:pastetodraw, effect_activity_title
+- [ ] Text recognition in photos (select, copy, call numbers, open links) — ❌ — Android uses on-device ML Kit; desktop needs an OCR engine — L — yes — key:ocr_button_tooltip_desc; play-services-mlkit-text-recognition
+- [ ] QR code detection in photos (tap to open link/add friend/bank QR) — ❌ — on-device; bank QR touches MONEY — M — yes — key:scan_qr_photo_setting_title, setting_privacy_auto_qr_photo; layout:layout_image_viewer_qr_scan; `libzqrcode`
+- [ ] Minimisable / picture-in-picture video player — ❌ — full-window overlay only — M — adapted — layout:draggable_video_view, minimizable_video_player_view
+- [ ] Shared media: Voices tab — ❌ — tabs are Media, Files, Links — S — yes — key:ms_tab_voice_title, ms_empty_voice_item; zalor `group_admin/storage.rs` `Tab`
+- [ ] Shared media: jump to a specific date, layouts (3/4 columns, by month, highlighted) — 🟡 — zalor has date-range and sender filters only — M — yes — key:media_store_media_setting_title_jump_to_day, media_store_media_setting_title_photo_layout
+- [ ] Collections / albums (group or My Documents: create, add messages/media/links, rename, delete) — ❌ — server feature, endpoints not traced; some limits may need zCloud — L — yes — key:album_create_new_new, btn_add_item_to_collection, my_docs_empty_collection_desc
+- [ ] AI photo categorisation and search by content/text — ❌ — on-device/zCloud AI (cloud part ⛔ paid; may overlap search audit) — L — adapted — key:ai_finding_and_category_with_ai; `/zcloud-ai*`, `/albums/v1/*`
+- [ ] Group "memories" (weekly old photos, share back to group) — ❌ — low value — M — yes — key:media_store_memory_*
+- [ ] Recently viewed photos / "by sender" collection pages — 🟡 — sender filter exists, no recently-viewed list — S — yes — key:media_store_collection_recently_viewed_title
+- [ ] Document scanner (capture, align corners, send) — ❌ — Android CAMERA; on desktop a webcam scan is poor — M — android-only — key:video_mode_picker_document, scan_document_guideline
+
+## 6. Excluded as ⛔
+- [ ] Send original-quality photos — ⛔ — paid zCloud upgrade (backend pass-through exists in `real/photo.rs`); receiving works — S — yes — key:toast_msg_click_original_option
+- [ ] Money transfer, ZaloPay, red envelopes, split bill — ⛔ — third-party payment service; MONEY — L — no — key:transfer_money, send_money, split_money, zalopay, cta_popup_split_bill_deny_transfer
+- [ ] Auto-translate conversation / translate while typing — ⛔ — paid zCloud (same as PC) — L — yes — key:auto_translate_*
+
+## Flags
+- Money: bill card, save bank account/QR card, bank QR detection, transfers/red envelope/split bill.
+- Government ID: none in this area as such; the document scanner and OCR could process ID cards if users point them at one (keep processing local).
+- Account-ban risk: sending a map-picked or faked location from desktop (Android has a mock-location warning, key:warning_mock_location_detected); sending types the official desktop client never sends (location, live location, video memo, theme) from a "PC" session; sticker-store bulk downloads.
