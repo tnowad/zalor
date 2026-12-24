@@ -15,6 +15,7 @@ pub mod codec;
 pub mod frame;
 pub mod pattern;
 pub mod pipeline;
+pub mod yuv420;
 
 #[cfg(feature = "camera")]
 pub mod camera;

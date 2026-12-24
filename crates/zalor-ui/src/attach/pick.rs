@@ -23,6 +23,8 @@ pub enum PickKind {
     Folder,
     /// Photos to open in the editor before sending.
     EditPhotos,
+    /// Photos and videos to send (a phone's media picker).
+    Media,
 }
 
 /// Opens the native dialog on a thread; the answer (empty when cancelled) arrives on the
@@ -38,7 +40,7 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match kind {
-                PickKind::Photos | PickKind::EditPhotos => dialog
+                PickKind::Photos | PickKind::EditPhotos | PickKind::Media => dialog
                     .set_title(t("attach.send_photos"))
                     .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),
@@ -59,12 +61,14 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     rx
 }
 
-/// There is no native file dialog on the web or (yet) on Android; the receiver is disconnected so
-/// the caller drops the pending dialog at once (a real file input would live in the app, not here).
+/// The system's picker where an app set one (Android); otherwise (the web) the receiver is
+/// disconnected, so the caller drops the pending dialog at once.
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-pub fn spawn_dialog(_kind: PickKind) -> Receiver<Vec<PathBuf>> {
+pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = mpsc::channel();
-    drop(tx);
+    if let Some(platform) = crate::platform::get() {
+        platform.pick(kind, tx);
+    }
     rx
 }
 

@@ -56,6 +56,9 @@ impl CameraIo for SystemCamera {
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard> {
         use zalo_call_media::video::camera::{CameraCapture, CameraChoice, index_of, list_cameras};
+        if let Some(open) = crate::platform_media::camera() {
+            return open_platform_camera(open, frames, errors);
+        }
         let errs = errors.clone();
         // The camera picked in Settings > Calls; the default one when it is not plugged in.
         let wanted = zalor_audio::devices::current().camera;
@@ -92,12 +95,29 @@ pub fn camera_names() -> Vec<String> {
 impl CameraIo for SystemCamera {
     fn start(
         &mut self,
-        _frames: FrameSink,
+        frames: FrameSink,
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard> {
+        if let Some(open) = crate::platform_media::camera() {
+            return open_platform_camera(open, frames, errors);
+        }
         let _ = errors.send("this build has no camera support (feature call-camera)".to_owned());
         Box::new(())
     }
+}
+
+/// The platform's own camera (`platform_media`), as a [`CaptureGuard`].
+fn open_platform_camera(
+    open: crate::platform_media::CameraOpener,
+    frames: FrameSink,
+    errors: UnboundedSender<String>,
+) -> Box<dyn CaptureGuard> {
+    Box::new(open(
+        frames,
+        Box::new(move |e| {
+            let _ = errors.send(e);
+        }),
+    ))
 }
 
 /// A synthetic camera: the test pattern at `fps`, on a thread of its own.

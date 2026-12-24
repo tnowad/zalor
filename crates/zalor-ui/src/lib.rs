@@ -81,6 +81,8 @@ mod login;
 mod maintenance_ui;
 mod media;
 mod media_session;
+#[cfg(test)]
+mod media_touch_tests;
 mod member_dialog;
 mod message_log;
 mod message_parts;
@@ -106,6 +108,8 @@ mod perf_tests;
 mod picker;
 mod pin_banner;
 mod pin_limit;
+pub mod platform;
+mod platform_call;
 mod presence;
 mod privacy_ui;
 #[cfg(test)]
@@ -139,6 +143,7 @@ mod sticker_store_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
+mod swipe;
 mod sync_suggest;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
@@ -166,6 +171,8 @@ mod video_viewer;
 mod voice;
 mod voice_rec;
 mod voice_text_ui;
+#[cfg(target_arch = "wasm32")]
+mod web_back;
 mod welcome;
 mod widget_card;
 mod widgets;
@@ -184,6 +191,7 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform_call::{CallControls, call_controls, set_call_controls};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
@@ -191,6 +199,8 @@ pub use shell::{
 pub use speech_ui::Speech;
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use template_card::GREET_URL;
+#[cfg(target_arch = "wasm32")]
+pub use web_back::WebBack;
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
@@ -390,10 +400,15 @@ struct WebApp {
     inner: UiApp,
     model: SharedModel,
     events: std::sync::mpsc::Receiver<zalor_model::ClientEvent>,
+    back: web_back::Driver,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl eframe::App for WebApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.back.before_pass(&mut self.inner, ctx, raw_input);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Apply queued events before the frame renders. There are no desktop notifications on the
         // web, so the notices are discarded.
@@ -420,7 +435,8 @@ impl eframe::App for WebApp {
 /// `apps/zalor-web` crate) resolves `canvas_id` in the document and feeds [`zalor_model::ClientEvent`]s
 /// into `events`; fonts, theme and prefs are applied here exactly as [`launch`] does. There is no
 /// tray, so the surface is a root window that cannot be hidden, and no [`Desktop`] is wired. The
-/// model is pumped on the UI thread, once per frame (see [`WebApp`]).
+/// model is pumped on the UI thread, once per frame (see [`WebApp`]). `back` carries the browser's
+/// Back to the app.
 #[cfg(target_arch = "wasm32")]
 pub async fn launch_web(
     options: &LaunchOptions,
@@ -429,6 +445,7 @@ pub async fn launch_web(
     events: std::sync::mpsc::Receiver<zalor_model::ClientEvent>,
     canvas_id: &str,
     web_options: eframe::WebOptions,
+    back: WebBack,
 ) -> Result<(), eframe::wasm_bindgen::JsValue> {
     use eframe::wasm_bindgen::JsCast as _;
     use eframe::wasm_bindgen::JsValue;
@@ -474,6 +491,7 @@ pub async fn launch_web(
                     inner,
                     model,
                     events,
+                    back: web_back::Driver::new(back, &cc.egui_ctx),
                 }))
             }),
         )

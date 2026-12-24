@@ -65,6 +65,8 @@ pub fn error_text(e: &RecordError) -> String {
         RecordError::Device(why) => tf("voice_rec.failed", &[("e", why)]),
         RecordError::TooShort => t("voice_rec.too_short").to_owned(),
         RecordError::Encode(why) => tf("voice_rec.encode_failed", &[("e", why)]),
+        RecordError::AskingPermission => t("voice_rec.allow_mic").to_owned(),
+        RecordError::NoPermission => t("voice_rec.no_permission").to_owned(),
     }
 }
 
@@ -413,6 +415,9 @@ mod tests {
     #[test]
     fn microphone_errors_have_texts() {
         assert_eq!(error_text(&RecordError::NoDevice), t("voice_rec.no_mic"));
+        let asking = error_text(&RecordError::AskingPermission);
+        let refused = error_text(&RecordError::NoPermission);
+        assert!(asking != refused && !refused.starts_with("voice_rec."));
         assert!(error_text(&RecordError::Denied("busy".into())).contains("busy"));
         assert!(error_text(&RecordError::Device("gone".into())).contains("gone"));
     }

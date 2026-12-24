@@ -40,7 +40,7 @@ fn take(ctx: &Context) -> Vec<CardAction> {
 /// Whether a link may be handed to the system. Links come from other people (link cards,
 /// attachments, Official Account cards): anything but these would open local files or start
 /// whatever program claims the scheme.
-fn may_open(url: &str) -> bool {
+pub(crate) fn may_open(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| {
         ["http", "https", "mailto", "tel", "sms"]
             .iter()
