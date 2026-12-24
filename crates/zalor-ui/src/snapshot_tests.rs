@@ -916,32 +916,6 @@ mod shell {
     }
 
     #[test]
-    fn the_auto_reply_manager_lists_what_the_backend_loaded() {
-        let mut shell = cloud();
-        let tile = Pos2::new(
-            crate::rail::WIDTH / 2.0,
-            SIZE[1] as f32 - 15.0 - 48.0 - 8.0 - 24.0,
-        );
-        shell.press_at(tile);
-        shell.click_text("Auto reply");
-        shell.model.lock().apply(ClientEvent::AutoReply(
-            zalor_model::auto_reply::AutoReplyEvent::Loaded(vec![
-                zalor_model::auto_reply::AutoReplyRule {
-                    id: Some("1".into()),
-                    content: "On my lunch break".into(),
-                    enabled: true,
-                    ..Default::default()
-                },
-            ]),
-        ));
-        shell.frames(3);
-        assert!(shell.text_at("On my lunch break").is_some());
-        assert!(shell.text_at("All day · Everyone").is_some());
-        shell.click_text("Create new");
-        assert!(shell.text_at("Create auto-reply message").is_some());
-    }
-
-    #[test]
     fn translating_a_message_asks_once_and_shows_the_answer() {
         let mut shell = group();
         let conv = zalor_model::ConvId::new("g:0");

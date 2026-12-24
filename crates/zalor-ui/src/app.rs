@@ -1404,7 +1404,6 @@ impl UiApp {
     fn open_tool(&mut self, core: &mut ModelCore, tool: crate::tools_menu::Tool) {
         match tool {
             crate::tools_menu::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
-            crate::tools_menu::Tool::AutoReply => self.tools_ui.auto_reply.open(core),
             crate::tools_menu::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;

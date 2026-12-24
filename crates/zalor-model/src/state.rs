@@ -1,7 +1,6 @@
 //! The app state and its reducer.
 
 mod attach;
-mod auto_reply;
 mod call_group;
 pub(crate) mod contacts;
 mod gif;
@@ -184,7 +183,6 @@ pub struct State {
     group_admin: crate::group_admin::GroupAdmin,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
-    auto_replies: crate::auto_reply::AutoReplies,
     translator: crate::translate::Translator,
     maintenance: crate::maintenance::Maintenance,
     /// The personal To-do board ([`crate::todo`]).
@@ -1414,7 +1412,6 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
-            ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Translate(event) => self.translator.apply(event),
             ClientEvent::Maintenance(m) => self.maintenance = m,
             ClientEvent::Todo(event) => self.apply_todo(event),
@@ -1837,7 +1834,6 @@ impl State {
         self.group_admin = crate::group_admin::GroupAdmin::default();
         self.contacts.clear();
         self.privacy.clear();
-        self.auto_replies.clear();
         self.translator.clear();
         self.maintenance = crate::maintenance::Maintenance::default();
         self.todo.clear();
@@ -1874,7 +1870,6 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
-                | ClientEvent::AutoReply(_)
                 | ClientEvent::Translate(_)
                 | ClientEvent::Maintenance(_)
                 | ClientEvent::Todo(_)

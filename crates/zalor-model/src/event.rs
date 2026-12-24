@@ -367,8 +367,6 @@ pub enum ClientEvent {
     Gif(crate::gif::GifEvent),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
-    /// Auto reply rules ([`crate::auto_reply`]).
-    AutoReply(crate::auto_reply::AutoReplyEvent),
     /// A message was translated ([`crate::translate`]).
     Translate(crate::translate::TranslateEvent),
     /// What the server says about maintenance ([`crate::maintenance`]).
@@ -630,8 +628,6 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
-    /// List or change the auto reply rules; send it through [`crate::State::auto_reply`].
-    AutoReply(crate::auto_reply::AutoReplyCommand),
     /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
     Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods

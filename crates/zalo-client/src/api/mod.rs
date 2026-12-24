@@ -13,9 +13,6 @@
 //!
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
-// Auto reply rules; unverified (shapes from the PC bundle).
-#[cfg(feature = "unverified-api")]
-pub mod auto_reply;
 #[cfg(feature = "unverified-api")]
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]

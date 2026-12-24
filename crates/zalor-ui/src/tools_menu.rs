@@ -1,5 +1,5 @@
 //! The rail's Tools menu, after the official "zBusiness Tool" popover (`STR_BUSINESS_TOOL`):
-//! quick messages, conversation labels and auto reply. (Starred messages have their own rail tile; broadcast
+//! quick messages and conversation labels. (Starred messages have their own rail tile; broadcast
 //! is a business-plan tool and is not offered.)
 
 use egui::{Context, Response};
@@ -15,17 +15,15 @@ use crate::model::ModelCore;
 pub enum Tool {
     QuickMessages,
     Labels,
-    AutoReply,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::QuickMessages, Tool::Labels, Tool::AutoReply];
+    pub const ALL: [Tool; 2] = [Tool::QuickMessages, Tool::Labels];
 
     pub fn label_key(self) -> &'static str {
         match self {
             Tool::QuickMessages => "tools.quick_messages",
             Tool::Labels => "list.manage_labels",
-            Tool::AutoReply => "autoreply.title",
         }
     }
 }
@@ -49,7 +47,6 @@ pub fn popup(tile: &Response) -> Option<Tool> {
 #[derive(Default)]
 pub struct ToolsUi {
     quick: Manager,
-    pub(crate) auto_reply: crate::auto_reply_ui::AutoReplyUi,
 }
 
 impl ToolsUi {
@@ -61,7 +58,6 @@ impl ToolsUi {
 
     /// Draws the open dialogs.
     pub fn show(&mut self, ctx: &Context, core: &mut ModelCore) {
-        self.auto_reply.show(ctx, core);
         let mut out = Vec::new();
         egui::Area::new(egui::Id::unique("zalor-tools"))
             .order(egui::Order::Background)

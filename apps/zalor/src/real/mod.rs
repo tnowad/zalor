@@ -35,7 +35,6 @@
 
 mod actions;
 mod attach;
-mod auto_reply;
 mod autodl;
 mod avatar_renew;
 mod call;
@@ -2060,12 +2059,6 @@ impl<P: Platform> Runner<P> {
             },
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
-                None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
-                }),
-            },
-            Command::AutoReply(c) => match live {
-                Some(live) => auto_reply::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),
