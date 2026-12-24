@@ -70,6 +70,48 @@
 <body>
     <canvas id="zalor"></canvas>
     <script>
+        // Back (docs/web.md): one history entry for each level the app can go back, so the
+        // browser's Back pops one level and, with none left, leaves the page.
+        (() => {
+            // The level of the current entry, and the app's depth.
+            let level = history.state?.zalor ?? 0;
+            let depth = 0;
+            // Set while our own history.go() is on its way.
+            let moving = false;
+            const sync = () => {
+                if (moving) {
+                    return;
+                }
+                while (level < depth) {
+                    history.pushState({ zalor: ++level }, "");
+                }
+                if (level > depth) {
+                    moving = true;
+                    history.go(depth - level);
+                }
+            };
+            // Called by the app at its start and whenever its depth changes. Entries are only added
+            // to follow that depth, never to undo a Back, so Back cannot be caught in a loop.
+            window.zalorBackDepth = (value) => {
+                depth = value;
+                sync();
+            };
+            window.addEventListener("popstate", (event) => {
+                const previous = level;
+                level = event.state?.zalor ?? 0;
+                if (moving) {
+                    moving = false;
+                    sync();
+                    return;
+                }
+                // Back: pop as many levels. Forward cannot reopen anything, so it does nothing.
+                for (let i = level; i < previous; i++) {
+                    window.wasmBindings?.zalor_back();
+                }
+            });
+        })();
+    </script>
+    <script>
         (() => {
             const root = document.documentElement.style;
             const viewport = window.visualViewport;
