@@ -2381,3 +2381,7 @@ outbox.reason_file_gone = tệp đã bị di chuyển hoặc thay đổi
 outbox.logout_unsent = {n} tin nhắn chưa gửi sẽ bị xóa.
 emoji.favorite_add = Thêm vào yêu thích
 emoji.favorite_remove = Bỏ khỏi yêu thích
+chats.draft_photo = Hình ảnh
+attach.paste_title = Gửi các tệp đã dán?
+attach.paste_more = và {n} tệp khác
+qm.placeholders = {name} thành tên người bạn đang nhắn, {me} thành tên của bạn.

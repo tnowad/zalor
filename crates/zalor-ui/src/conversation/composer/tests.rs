@@ -469,7 +469,7 @@ fn typing_asks_for_suggestions_and_the_preference_turns_them_off() {
 fn draft_outputs(out: &[ComposerOutput]) -> Vec<(&ConvId, Option<&str>)> {
     out.iter()
         .filter_map(|o| match o {
-            ComposerOutput::Draft { conv, draft } => {
+            ComposerOutput::Draft { conv, draft, .. } => {
                 Some((conv, draft.as_ref().map(|(t, _)| t.text.as_str())))
             }
             _ => None,
@@ -501,7 +501,7 @@ fn leaving_a_conversation_hands_its_draft_to_the_model_and_sending_clears_it() {
     );
     // The model keeps it and lists it.
     for o in out {
-        if let ComposerOutput::Draft { conv, draft } = o {
+        if let ComposerOutput::Draft { conv, draft, .. } = o {
             let cmd = rig
                 .state
                 .save_draft(&conv, draft, zalor_model::Timestamp(10));
@@ -532,6 +532,7 @@ fn a_saved_draft_fills_the_input_once_the_drafts_have_loaded() {
             text: rich,
             quote: None,
             time: zalor_model::Timestamp(3),
+            images: Vec::new(),
         },
     )]));
     rig.frame("g:1", vec![]);
@@ -707,4 +708,43 @@ fn a_draft_with_the_old_mention_all_text_still_sends_it() {
     let back = super::draft::Draft::from_rich(&old, None).to_rich();
     assert_eq!(back.text, old.text);
     assert_eq!(back.mentions, old.mentions);
+}
+
+/// Pasted pictures and formatting alone are part of the draft that is saved.
+#[test]
+fn a_draft_keeps_pasted_pictures_and_style_changes() {
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::DraftsLoaded(Vec::new()));
+    rig.frame("u:2", vec![]);
+    let image = std::sync::Arc::new(egui::ColorImage::new([2, 1], vec![egui::Color32::RED; 2]));
+    rig.frame("u:2", vec![egui::Event::PasteImage(image)]);
+    let out = rig.frame("g:1", vec![]);
+    let images = out
+        .iter()
+        .find_map(|o| match o {
+            ComposerOutput::Draft { images, .. } => Some(images.clone()),
+            _ => None,
+        })
+        .expect("saved on leaving");
+    assert_eq!(images.len(), 1);
+    assert_eq!((images[0].width, images[0].height), (2, 1));
+    assert_eq!(&images[0].rgba[..4], &[255, 0, 0, 255]);
+
+    // Another run: the picture comes back with the draft.
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::DraftsLoaded(vec![(
+        ConvId::new("u:2"),
+        zalor_model::StoredDraft {
+            text: RichText::plain(""),
+            quote: None,
+            time: zalor_model::Timestamp(3),
+            images,
+        },
+    )]));
+    rig.frame("u:2", vec![]);
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(out.iter().any(|o| matches!(
+        o,
+        ComposerOutput::Action(ComposerAction::SendImages(images)) if images.len() == 1
+    )));
 }

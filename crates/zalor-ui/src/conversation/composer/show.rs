@@ -41,7 +41,8 @@ impl Composer {
         }
         let id = input_id();
         let ctx = ui.ctx().clone();
-        self.persist.fill(&mut self.drafts, state, conv);
+        self.persist
+            .fill(&mut self.drafts, state, conv, &mut self.next_image);
         let draft = self.drafts.entry(conv.clone()).or_default();
         if state.drafts_loaded() {
             apply_prefill(&ctx, conv, draft);
@@ -202,6 +203,9 @@ impl Composer {
                         draft.toggle(sel.clone(), what);
                     }
                 }
+                if take_key(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::X) {
+                    draft.toggle(sel.clone(), Toggle::Strike);
+                }
                 let on_list = draft.list_of(&sel).is_some()
                     || draft
                         .line_styles()
@@ -235,7 +239,10 @@ impl Composer {
                 TriggerKind::Mention => {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
-                TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+                TriggerKind::Quick => {
+                    let text = suggest::fill_placeholders(state, conv, &c.detail);
+                    draft.replace(t.range.clone(), &text)
+                }
                 TriggerKind::Emoji => {
                     self.emoji.used(&c.name);
                     draft.replace(t.range.clone(), &c.name)
@@ -298,11 +305,14 @@ impl Composer {
             voice_started(&mut self.recording_shown, &mut self.notice, started);
         }
         if let Some(text) = quick_pick {
+            let text = suggest::fill_placeholders(state, conv, &text);
             new_caret = Some(draft.replace(target.clone(), &text));
         }
         // The focus goes back after the input is drawn: before, the input takes this frame's
         // click as one elsewhere and gives it up again.
-        let formatted = self.format && format::bar(ui, draft, &target);
+        // Also over any selection, without being opened.
+        let bar = self.format || !target.is_empty();
+        let formatted = bar && format::bar(ui, draft, &target);
         // Opening the bar over a selection keeps the selection too.
         let opened = self.format && !format_was_open && !target.is_empty();
 
@@ -533,7 +543,10 @@ impl Composer {
                     TriggerKind::Mention => {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
-                    TriggerKind::Quick => draft.replace(trigger.range.clone(), &c.detail),
+                    TriggerKind::Quick => {
+                        let text = suggest::fill_placeholders(state, conv, &c.detail);
+                        draft.replace(trigger.range.clone(), &text)
+                    }
                     TriggerKind::Emoji => {
                         self.emoji.used(&c.name);
                         draft.replace(trigger.range.clone(), &c.name)

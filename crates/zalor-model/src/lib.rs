@@ -136,7 +136,7 @@ pub use domain::{
     TopMember,
 };
 pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, unsupported_text};
-pub use drafts::StoredDraft;
+pub use drafts::{DraftImage, StoredDraft};
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{AfterSave, ClientEvent, Command, SaveMark};

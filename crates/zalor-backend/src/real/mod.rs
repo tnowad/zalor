@@ -24,6 +24,7 @@
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `Link` (`Load` / `Send`) | `message/parselink`, `message/link` / `group/sendlink` (unverified), see [`link`] |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
+//! | every send | queued on disk first and sent in order: see [`outbox`] |
 //! | `Logout` | local only: see [`files::sign_out`] |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` / `SetCallCamera` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio and video |

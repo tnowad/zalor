@@ -77,3 +77,14 @@ to 8192 events per save.
   from a newer one lets it delete what was not yet saved (Zalo PC pulls the same way).
 - Whether the server minds "delivered" or a session acknowledgement said twice.
 - The page size of a pull, and so how fast a real backlog drains.
+
+## zalor's outbox
+
+Every send is written to `outbox/<uid>.json` before it leaves, one at a time per conversation
+(`crates/zalor-backend/src/real/outbox`). Nothing here adds an endpoint. A send that certainly
+did not leave (no connection) is tried again by itself. One whose answer was lost is removed when
+its echo or the group's recent history shows its `cliMsgId`, and is otherwise left for the user.
+
+**Unverified against live Zalo:** whether the server drops a repeated `clientId`, and whether the
+echo of one's own 1-1 message reaches this device after a reconnect. zalor relies on neither to
+avoid a repeat: it asks.

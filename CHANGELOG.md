@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Writing and sending
+- Messages, replies, stickers, photos and files written while offline, or while the connection
+  drops, are kept on disk per account and sent in order when it returns, also after a restart.
+  Each can be sent again, edited or deleted. A message whose answer was lost is never repeated on
+  its own: zalor asks. After an hour of waiting it asks before sending, and a backlog goes out
+  one message at a time.
+- A line over the input says offline, connecting, waiting for the phone or "Sending 3 of 12".
+- Signing out asks first when messages wait to be sent. Another account never sends them.
+- Drafts now keep pasted pictures and formatting across restarts.
+- Emoji search in Vietnamese and English, with or without accents, `:name` completion,
+  favourite emoji, and recent emoji kept between runs.
+- Quick messages take `{name}` and `{me}`. Files pasted with the keyboard are listed before they
+  are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
+  Ctrl+Shift+X strikes through.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

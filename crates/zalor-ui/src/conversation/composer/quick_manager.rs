@@ -330,6 +330,11 @@ impl Manager {
                             form.content = form.content.chars().take(MAX_CONTENT).collect();
                         }
                     }
+                    ui.label(
+                        RichText::new(t("qm.placeholders"))
+                            .small()
+                            .color(p.text_secondary),
+                    );
                     let left = quick::remaining(&form.content);
                     if left <= isize::try_from(WARN_REMAINING).unwrap_or(10) {
                         ui.label(

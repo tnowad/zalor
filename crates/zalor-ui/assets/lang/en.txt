@@ -2381,3 +2381,7 @@ outbox.reason_file_gone = the file was moved or changed
 outbox.logout_unsent = {n} messages that are not sent yet will be deleted.
 emoji.favorite_add = Add to favourites
 emoji.favorite_remove = Remove from favourites
+chats.draft_photo = Photo
+attach.paste_title = Send the pasted files?
+attach.paste_more = and {n} more
+qm.placeholders = {name} becomes the name of the person you write to, {me} becomes yours.

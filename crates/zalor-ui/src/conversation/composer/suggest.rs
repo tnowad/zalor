@@ -181,6 +181,24 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
     out
 }
 
+/// A quick message's text for `conv`: `{name}` is the person written to, left as it is in a
+/// group, and `{me}` the account's own name.
+pub fn fill_placeholders(state: &State, conv: &ConvId, text: &str) -> String {
+    if !text.contains('{') {
+        return text.to_owned();
+    }
+    let mut out = text.to_owned();
+    let person = state.conversation(conv).filter(|c| !c.is_group());
+    let me = state.account().map(|a| a.display_name.as_str());
+    if let Some(name) = person {
+        out = out.replace("{name}", &name.name);
+    }
+    if let Some(me) = me {
+        out = out.replace("{me}", me);
+    }
+    out
+}
+
 /// The id of an emoji row: `name` is the emoji, `detail` its words.
 pub const EMOJI_ID: &str = "emoji";
 /// Most emoji offered for one `:name`.
@@ -496,5 +514,24 @@ mod tests {
             .map(|c| c.id)
             .collect();
         assert_eq!(ids, ["u0"], "only the owner and deputies");
+    }
+
+    #[test]
+    fn a_quick_message_takes_the_persons_name() {
+        let mut state = State::new();
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                ConvId::new("u:2"),
+                zalor_model::ConversationKind::Direct {
+                    peer: zalor_model::UserId::new("2"),
+                },
+                "Bình",
+            ),
+        ]));
+        let conv = ConvId::new("u:2");
+        let filled = fill_placeholders(&state, &conv, "Chào {name}! {me} {x}");
+        assert_eq!(filled, "Chào Bình! {me} {x}");
+        let none = fill_placeholders(&state, &ConvId::new("g:1"), "{name}");
+        assert_eq!(none, "{name}");
     }
 }

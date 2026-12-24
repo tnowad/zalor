@@ -131,6 +131,8 @@ pub enum ComposerOutput {
     Draft {
         conv: ConvId,
         draft: Option<(RichText, Option<Quote>)>,
+        /// The pictures pasted into the input.
+        images: Vec<zalor_model::DraftImage>,
     },
     /// A quick-message manager action.
     Quick(quick_manager::QuickAction),
@@ -216,7 +218,11 @@ pub fn apply(
         ComposerOutput::Quick(quick_manager::QuickAction::Delete(id)) => {
             core.state_mut().delete_quick_message(id)
         }
-        ComposerOutput::Draft { conv, draft } => core.state_mut().save_draft(&conv, draft, now),
+        ComposerOutput::Draft {
+            conv,
+            draft,
+            images,
+        } => core.state_mut().save_draft_with(&conv, draft, images, now),
         ComposerOutput::Outbox(action) => match action {
             OutboxAction::Retry(id) => core.state_mut().retry_send(conv, id),
             OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
@@ -559,6 +565,20 @@ fn close_button(ui: &mut Ui, hint: &str) -> bool {
         .clicked()
 }
 
+/// The preview of a pasted picture, made once for each.
+fn thumbnail(ctx: &egui::Context, a: &PastedImage) -> egui::TextureHandle {
+    let id = egui::Id::unique(("zalor-pasted", a.id, Arc::as_ptr(&a.image) as usize));
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return texture;
+    }
+    let texture = ctx.load_texture("pasted", a.image.clone(), egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    texture
+}
+
+/// The side of a pasted picture's preview.
+const THUMBNAIL: f32 = 40.0;
+
 /// A line under the input, laid out from the right.
 fn chip_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let height = input_mode::target(ui.ctx(), CHIP_BUTTON);
@@ -647,6 +667,9 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
                     )
                 );
                 ui.group(|ui| {
+                    let picture = thumbnail(ui.ctx(), a);
+                    let side = egui::vec2(THUMBNAIL, THUMBNAIL);
+                    ui.add(egui::Image::new(&picture).fit_to_exact_size(side));
                     if ui
                         .add(egui::Label::new(label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)

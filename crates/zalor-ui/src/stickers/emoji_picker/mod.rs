@@ -16,6 +16,7 @@
 //! (`:d`), which is what the official client sends and what other Zalo clients draw from the
 //! sheet.
 
+use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::components::text_field::TextField;
 use crate::i18n::t;
@@ -350,7 +351,7 @@ fn grid<'a>(
                     } else {
                         t("emoji.favorite_add")
                     };
-                    if ui.button(words).clicked() {
+                    if Button::text(words).show(ui).clicked() {
                         favorite.toggled = Some((*key).to_owned());
                         ui.close();
                     }
@@ -473,6 +474,10 @@ fn bar_buttons(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> 
 /// The EMOJI tab: Recent, Zalo and the categories in a scrolling grid with the bar below (the
 /// header is [`tabs`]). Returns the text the user picked: a Unicode emoji or one of Zalo's text
 /// codes (also added to the recent list).
+#[expect(
+    clippy::too_many_lines,
+    reason = "the picker's sections, top to bottom"
+)]
 pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     let mut picked: Option<String> = None;
     let panel = panel_width(ui.ctx());

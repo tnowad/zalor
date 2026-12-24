@@ -169,6 +169,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     }
     paths.extend(download_index::downloads_dir(root, uid));
     paths.extend(outbox_store::files_dir(root, uid));
+    paths.extend(draft_store::files_dir(root, uid));
     paths
 }
 
