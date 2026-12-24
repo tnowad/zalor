@@ -542,7 +542,7 @@ fn the_words_of_a_link_are_counted_before_the_row_is_measured() {
     let (bare, long) = (link(String::new()), link("line\n".repeat(40)));
     let spec = specs(std::slice::from_ref(&bare), false)[0];
     let added = estimate_height(&long, spec, 600.0) - estimate_height(&bare, spec, 600.0);
-    let folded = (COLLAPSED_LINES + 1) as f32 * BODY_LINE;
+    let folded = f32::from(u8::try_from(COLLAPSED_LINES + 1).unwrap_or(u8::MAX)) * BODY_LINE;
     assert!(
         (folded..folded + 2.0 * BODY_LINE).contains(&added),
         "{added}"

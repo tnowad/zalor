@@ -390,7 +390,7 @@ mod accent_tests {
             )),
             ..egui::RawInput::default()
         };
-        let mut out = ctx.run_ui(input, |ui| super::show(ui));
+        let mut out = ctx.run_ui(input, super::show);
         out.textures_delta.clear();
         let filled = out
             .shapes
