@@ -7,6 +7,8 @@ use super::Birthday;
 
 /// Most cards read from one file.
 const MAX_CARDS: usize = 5000;
+/// Most characters kept of a phone number.
+const MAX_PHONE: usize = 30;
 /// Most characters kept of one value.
 const MAX_VALUE: usize = 1000;
 
@@ -81,7 +83,7 @@ fn unfold(text: &str) -> Vec<String> {
     for raw in text.lines() {
         match lines.last_mut() {
             Some(last) if raw.starts_with([' ', '\t']) => last.push_str(&raw[1..]),
-            Some(last) if last.ends_with('=') && last.contains("QUOTED-PRINTABLE") => {
+            Some(last) if last.ends_with('=') && is_quoted_printable(last) => {
                 last.pop();
                 last.push_str(raw);
             }
@@ -89,6 +91,25 @@ fn unfold(text: &str) -> Vec<String> {
         }
     }
     lines
+}
+
+/// Whether the parameters of `line` (before its value) name quoted-printable.
+fn is_quoted_printable(line: &str) -> bool {
+    line.split_once(':')
+        .is_some_and(|(head, _)| head.to_ascii_uppercase().contains("QUOTED-PRINTABLE"))
+}
+
+/// A number as written, without what has no place in one; `None` without a digit.
+fn phone(value: &str) -> Option<String> {
+    let kept: String = value
+        .trim_start_matches("tel:")
+        .chars()
+        .filter(|c| c.is_ascii_digit() || "+ ().-".contains(*c))
+        .take(MAX_PHONE)
+        .collect();
+    kept.chars()
+        .any(|c| c.is_ascii_digit())
+        .then(|| kept.trim().to_owned())
 }
 
 fn quoted_printable(value: &str) -> String {
@@ -151,13 +172,35 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                 }
             }
             ("FN", Some(c)) => c.name = value.replace('\n', " "),
-            ("TEL", Some(c)) if c.phones.len() < 20 => {
-                c.phones.push(value.trim_start_matches("tel:").to_owned());
-            }
+            ("TEL", Some(c)) if c.phones.len() < 20 => c.phones.extend(phone(&value)),
             ("BDAY", Some(c)) => c.birthday = birthday(&value),
             ("NOTE", Some(c)) => c.note = value,
             _ => {}
         }
     }
     cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hostile_file_stays_small() {
+        let long = "9".repeat(10_000);
+        let folded = "\r\n QUJD".repeat(10_000);
+        let text = format!(
+            "BEGIN:VCARD\r\nFN:{long}\r\nPHOTO;ENCODING=b:QUJD{folded}\r\n\
+             TEL:{long}\r\nTEL:call\\nme\r\nBDAY:99999999\r\nNOTE;encoding=quoted-printable:a=\r\n\
+             b\u{1}\r\nEND:VCARD\r\nBEGIN:VCARD\r\nFN:never closed\r\n"
+        );
+        let cards = parse_vcards(&text);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].name.len(), MAX_VALUE);
+        assert_eq!(cards[0].phones, ["9".repeat(MAX_PHONE)]);
+        assert_eq!(cards[0].note, "ab");
+        assert_eq!(cards[0].birthday, None);
+        let many = "BEGIN:VCARD\r\nEND:VCARD\r\n".repeat(MAX_CARDS + 10);
+        assert_eq!(parse_vcards(&many).len(), MAX_CARDS);
+    }
 }

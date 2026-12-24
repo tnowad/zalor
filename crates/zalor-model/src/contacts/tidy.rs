@@ -14,9 +14,11 @@ pub const QUIET_AFTER_DAYS: i64 = 180;
 /// A phone number in one spelling (`84…`), to compare by; `None` for text that is too short.
 pub fn phone_key(phone: &str) -> Option<String> {
     let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+    // "00" before a country code says the same as "+".
+    let digits = digits.strip_prefix("00").unwrap_or(&digits);
     let digits = match digits.strip_prefix('0') {
         Some(rest) => format!("84{rest}"),
-        None => digits,
+        None => digits.to_owned(),
     };
     (digits.len() >= 9).then_some(digits)
 }
@@ -35,13 +37,15 @@ pub struct Imported {
 zalo_redact::redacted_debug!(struct Imported { friends, notes });
 
 impl State {
-    /// The friends the tidying pages and the export cover: not the account, and nobody whose
-    /// chat is hidden behind the PIN.
+    /// The friends the tidying pages and the export cover: those on the friend list, and
+    /// nobody whose chat is hidden behind the PIN. Empty until that list has been read.
     fn listed_friends(&self) -> Vec<&Profile> {
-        let me = self.account().map(|a| &a.user_id);
+        let Some(friends) = self.contacts().friends() else {
+            return Vec::new();
+        };
         let mut list: Vec<&Profile> = self
             .profiles()
-            .filter(|p| Some(&p.user_id) != me)
+            .filter(|p| friends.contains(&p.user_id))
             .filter(|p| !self.is_hidden(&crate::direct_conv_id(&p.user_id)))
             .collect();
         list.sort_by(|a, b| {
@@ -52,22 +56,22 @@ impl State {
         list
     }
 
-    /// Friends without a message in the last [`QUIET_AFTER_DAYS`], with the time of the last
-    /// one where this device knows it. Never-chatted friends come first, then the oldest.
-    pub fn quiet_friends(&self, now: Timestamp) -> Vec<(&Profile, Option<Timestamp>)> {
+    /// Friends whose newest message known here is older than [`QUIET_AFTER_DAYS`], with its
+    /// time, oldest first. A friend with no message here is not listed: the history on this
+    /// device may be short or missing, which says nothing about them.
+    pub fn quiet_friends(&self, now: Timestamp) -> Vec<(&Profile, Timestamp)> {
         let limit = now.millis() - QUIET_AFTER_DAYS * 86_400_000;
-        let mut list: Vec<(&Profile, Option<Timestamp>)> = self
+        let mut list: Vec<(&Profile, Timestamp)> = self
             .listed_friends()
             .into_iter()
             .filter_map(|p| {
-                let last = self
-                    .conversation(&crate::direct_conv_id(&p.user_id))
-                    .map(|c| c.last_activity)
-                    .filter(|t| t.millis() > 0);
-                last.is_none_or(|t| t.millis() < limit).then_some((p, last))
+                let c = self.conversation(&crate::direct_conv_id(&p.user_id))?;
+                c.last_message.as_ref()?;
+                let last = c.last_activity;
+                (last.millis() > 0 && last.millis() < limit).then_some((p, last))
             })
             .collect();
-        list.sort_by_key(|(_, last)| last.map_or(0, Timestamp::millis));
+        list.sort_by_key(|(_, last)| last.millis());
         list
     }
 

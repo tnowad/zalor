@@ -61,7 +61,9 @@ impl ProfileDialog {
         ui.add_space(space::M);
         ui.label(RichText::new(t("profile.note")).font(theme::semibold(text::BODY)));
         ui.add(egui::Label::new(RichText::new(t("profile.note_local")).small()).wrap());
-        TextArea::new("zalor-profile-note", t("profile.note"), draft).show(ui);
+        TextArea::new("zalor-profile-note", t("profile.note"), draft)
+            .char_limit(zalor_model::organizer::MAX_NOTE)
+            .show(ui);
         if draft.trim() != kept && Button::secondary(t("common.save")).show(ui).clicked() {
             actions.push(ContactsAction::Note {
                 user: user.clone(),
@@ -515,6 +517,22 @@ mod size_tests {
         let state = crate::responsive_tests::signed_in_state();
         let mut dialog = ProfileDialog::new(UserId::new("u1"));
         crate::responsive_tests::fits_a_finger("a stranger's profile", |ui| {
+            dialog.show(ui.ctx(), &state);
+        });
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_with_its_note_fits_a_finger() {
+        let mut state = crate::responsive_tests::signed_in_state();
+        let user = UserId::new("2");
+        state.organize(|o| o.set_note(&user, &"Ghi chú dài. ".repeat(40)));
+        let mut dialog = ProfileDialog::new(user);
+        crate::responsive_tests::fits_a_finger("profile note", |ui| {
             dialog.show(ui.ctx(), &state);
         });
     }

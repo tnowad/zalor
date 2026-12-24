@@ -23,7 +23,7 @@ fn state() -> State {
         profile("2", "Bình"),
         profile("3", "Chi"),
     ]));
-    s.apply(ClientEvent::Contacts(ContactsEvent::PhonesLoaded(vec![
+    s.apply(ClientEvent::Contacts(ContactsEvent::FriendsLoaded(vec![
         (UserId::new("1"), "0912 345 678".into()),
         (UserId::new("2"), "+84912345678".into()),
         (UserId::new("3"), "84987654321".into()),
@@ -31,10 +31,59 @@ fn state() -> State {
     s
 }
 
+/// A chat with `id` whose newest message (when `message`) is from `at`.
+fn chat(id: &str, at: i64, message: bool) -> crate::Conversation {
+    let user = UserId::new(id);
+    let kind = crate::ConversationKind::Direct { peer: user.clone() };
+    let mut c = crate::Conversation::new(crate::direct_conv_id(&user), kind, id);
+    c.last_activity = Timestamp(at);
+    c.last_message = message.then(|| crate::Preview {
+        sender: user,
+        text: "x".into(),
+        ts: Timestamp(at),
+    });
+    c
+}
+
+#[test]
+fn only_a_known_old_message_makes_a_friend_quiet() {
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    let mut s = state();
+    // Without any history nobody is called quiet.
+    assert!(s.quiet_friends(Timestamp(NOW)).is_empty());
+    s.apply(ClientEvent::ConversationsLoaded(vec![
+        chat("1", NOW - 200 * DAY, true),
+        chat("2", NOW - 200 * DAY, false),
+        chat("3", NOW - 10 * DAY, true),
+    ]));
+    let ids: Vec<&str> = s
+        .quiet_friends(Timestamp(NOW))
+        .iter()
+        .map(|(p, _)| p.user_id.as_str())
+        .collect();
+    assert_eq!(ids, ["1"]);
+}
+
+#[test]
+fn people_who_are_not_on_the_friend_list_are_left_out() {
+    let mut s = state();
+    s.apply(ClientEvent::ProfilesLoaded(vec![profile("9", "Stranger")]));
+    assert_eq!(s.export_cards().len(), 3);
+    s.apply(ClientEvent::Contacts(ContactsEvent::FriendshipChanged {
+        user: UserId::new("3"),
+        friends: false,
+    }));
+    assert_eq!(s.export_cards().len(), 2);
+    // Before the list is read there is no telling.
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::ProfilesLoaded(vec![profile("1", "An")]));
+    assert!(fresh.export_cards().is_empty());
+}
+
 #[test]
 fn quiet_and_duplicate_friends_are_found() {
     let s = state();
-    assert_eq!(s.quiet_friends(Timestamp(1_800_000_000_000)).len(), 3);
     let same = s.duplicate_phones();
     assert_eq!(same.len(), 1);
     assert_eq!(same[0].0, "84912345678");

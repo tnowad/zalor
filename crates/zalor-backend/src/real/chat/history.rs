@@ -153,7 +153,7 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
         zalor_model::ContactsEvent::BirthdaysLoaded(contacts::birthdays(&list.friends)),
     ));
     live.emit(ClientEvent::Contacts(
-        zalor_model::ContactsEvent::PhonesLoaded(contacts::phones(&list.friends)),
+        zalor_model::ContactsEvent::FriendsLoaded(contacts::with_phones(&list.friends)),
     ));
     live.emit(ClientEvent::Contacts(
         zalor_model::ContactsEvent::BusinessFriends(contacts::business(&list.friends)),
