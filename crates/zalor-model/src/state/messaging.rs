@@ -3,6 +3,8 @@
 use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, Rejected, State};
 use crate::window::MessageWindow;
 
+/// The most withdrawn messages held until they are taken.
+const MAX_WITHDRAWN: usize = 256;
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
 use crate::compose::{Quote, RichText, StickerInfo};
@@ -49,7 +51,22 @@ impl State {
         }
     }
 
+    /// The messages recalled, deleted or disappeared since the last call: what was already told
+    /// about them (a notification) is to go.
+    pub fn take_withdrawn(&mut self) -> Vec<(ConvId, MsgId)> {
+        std::mem::take(&mut self.withdrawn)
+    }
+
+    pub(in crate::state) fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) {
+        // Where nothing takes them, only the latest are of use.
+        if self.withdrawn.len() >= MAX_WITHDRAWN {
+            self.withdrawn.remove(0);
+        }
+        self.withdrawn.push((conv.clone(), msg.clone()));
+    }
+
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
+        self.withdraw(conv, msg);
         let found = self
             .windows
             .get_mut(conv)

@@ -265,10 +265,13 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         syncCallService();
     }
 
-    /** channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown. */
+    /**
+     * channel: an index of MESSAGE_CHANNELS. named: the chat is named and its text shown.
+     * timeout: milliseconds until all of it has disappeared, or 0.
+     */
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
             long[] times, boolean actions, boolean alert, boolean silent, int channel,
-            String avatar, boolean named) {
+            String avatar, boolean named, long timeout) {
         Bitmap picture = avatar.isEmpty() ? null : Shortcuts.picture(avatar);
         Notification.MessagingStyle style;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -306,6 +309,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setDeleteIntent(broadcast(ACTION_DISMISS, conv, false));
         if (picture != null) {
             builder.setLargeIcon(Icon.createWithAdaptiveBitmap(picture));
+        }
+        if (timeout > 0) {
+            builder.setTimeoutAfter(timeout);
         }
         if (named) {
             lines.put(conv, new Shown(title, senders, texts));
@@ -406,6 +412,12 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager.cancel(ID_SUMMARY);
     }
 
+    /** Nothing of the chat's notification is left: it goes, and its bubble with it. */
+    public void gone(String conv) {
+        BubbleActivity.close(conv);
+        cancel(conv);
+    }
+
     public void cancelAll() {
         lines.clear();
         BubbleActivity.closeAll();
@@ -501,8 +513,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             }
         }
         for (String conv : hidden) {
-            BubbleActivity.close(conv);
-            cancel(conv);
+            gone(conv);
         }
         Shortcuts.forget(context, hidden);
         ChatsWidget.update(context, headline, unread, unreadNames, counts);

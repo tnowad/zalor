@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use zalor_model::{ConvId, MuteUpdate};
+use zalor_model::{ConvId, MsgId, MuteUpdate};
 
 use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
@@ -139,6 +139,10 @@ pub struct Line {
     pub sender: String,
     pub text: String,
     pub ts_ms: i64,
+    /// The message the line tells, if it tells one.
+    pub msg: Option<MsgId>,
+    /// When that message disappears, in milliseconds.
+    pub expires_ms: Option<i64>,
 }
 
 /// Which notification channel a post belongs to, so that each kind can be set up by itself in
@@ -177,6 +181,26 @@ pub struct Post {
     pub named: bool,
 }
 
+impl Post {
+    /// When every line has disappeared, so the system may take the whole notification down
+    /// even if the app is not running by then; `None` while one of them stays.
+    #[must_use]
+    pub fn gone_at(&self) -> Option<i64> {
+        self.lines
+            .iter()
+            .try_fold(0, |latest, line| Some(latest.max(line.expires_ms?)))
+    }
+}
+
+/// What to do with a notification a message was taken out of.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Withdrawn {
+    /// Nothing is left of it.
+    Cancel(ConvId),
+    /// Show it again, without it and without a sound.
+    Update(Box<Post>),
+}
+
 zalo_redact::redacted_debug!(struct Line { ts_ms });
 zalo_redact::redacted_debug!(struct Post { conv, group, actions, alert });
 
@@ -186,6 +210,8 @@ struct Thread {
     alerted: Option<Instant>,
     /// Whether the last message's text could show.
     preview: bool,
+    /// The last post, without its lines.
+    post: Option<Post>,
 }
 
 /// The conversation notifications on screen.
@@ -219,6 +245,7 @@ impl Board {
             Channel::Direct
         };
         let avatar_url = notice.avatar_url.clone().filter(|_| !hidden);
+        let (msg, expires_ms) = (notice.msg.clone(), notice.expires_ms);
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
@@ -247,6 +274,8 @@ impl Board {
             sender,
             text,
             ts_ms,
+            msg,
+            expires_ms,
         });
         while thread.lines.len() > MAX_LINES {
             thread.lines.pop_front();
@@ -257,17 +286,43 @@ impl Board {
         if alert {
             thread.alerted = Some(now);
         }
-        Post {
+        let post = Post {
             conv,
             title,
             group: group && !hidden,
-            lines: thread.lines.iter().cloned().collect(),
+            lines: Vec::new(),
             actions: !hidden && !request,
             alert,
             channel,
             avatar_url,
             named: !hidden && !request && preview,
+        };
+        thread.post = Some(post.clone());
+        Post {
+            lines: thread.lines.iter().cloned().collect(),
+            ..post
         }
+    }
+
+    /// Takes the message `msg` of `conv` out: it was recalled, deleted or disappeared. `None`
+    /// when no notification holds it.
+    pub fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Withdrawn> {
+        let thread = self.threads.get_mut(conv)?;
+        let before = thread.lines.len();
+        thread.lines.retain(|line| line.msg.as_ref() != Some(msg));
+        if thread.lines.len() == before {
+            return None;
+        }
+        let post = thread.post.clone().filter(|_| !thread.lines.is_empty());
+        let Some(post) = post else {
+            self.threads.remove(conv);
+            return Some(Withdrawn::Cancel(conv.clone()));
+        };
+        Some(Withdrawn::Update(Box::new(Post {
+            lines: thread.lines.iter().cloned().collect(),
+            alert: false,
+            ..post
+        })))
     }
 
     /// Takes the report of which conversations have unread messages (sorted) and returns those
@@ -353,10 +408,54 @@ mod tests {
             mention: false,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             avatar_url: None,
             private: false,
             kind: NoticeKind::Message,
         }
+    }
+
+    #[test]
+    fn a_withdrawn_message_leaves_its_notification() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        let push = |board: &mut Board, id: &str, text: &str| {
+            let mut n = notice("g", text);
+            n.msg = Some(MsgId::new(id));
+            board.push(n, true, false, now)
+        };
+        push(&mut board, "1", "one");
+        push(&mut board, "2", "two");
+        let conv = ConvId::new("g");
+        assert!(board.withdraw(&conv, &MsgId::new("9")).is_none());
+        let Some(Withdrawn::Update(post)) = board.withdraw(&conv, &MsgId::new("2")) else {
+            panic!("an update");
+        };
+        let texts: Vec<_> = post.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!((texts, post.alert), (vec!["one"], false));
+        // What comes later does not bring it back.
+        assert_eq!(push(&mut board, "3", "three").lines.len(), 2);
+        board.withdraw(&conv, &MsgId::new("1"));
+        assert!(matches!(
+            board.withdraw(&conv, &MsgId::new("3")),
+            Some(Withdrawn::Cancel(c)) if c == conv
+        ));
+        assert!(!board.remove(&conv));
+    }
+
+    #[test]
+    fn a_notification_goes_by_itself_only_when_all_of_it_disappears() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        let mut push = |expires_ms| {
+            let mut n = notice("g", "x");
+            n.expires_ms = expires_ms;
+            board.push(n, true, false, now).gone_at()
+        };
+        assert_eq!(push(Some(5)), Some(5));
+        assert_eq!(push(Some(3)), Some(5));
+        assert_eq!(push(None), None);
     }
 
     #[test]

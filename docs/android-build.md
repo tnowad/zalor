@@ -374,7 +374,10 @@ screen, the permission prompt, and Back leaving the app running.
   away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
   loses the name and picture. Signing out or switching accounts does the same for every chat.
 - **Notifications** (`Notify.java`). Channels: messages, groups, mentions, other, silent, calls,
-  background, backup. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
+  background, backup. A message that is recalled, deleted or disappears leaves the notification,
+  its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
+  disappears also carries that time as its system timeout. Android's own notification history
+  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
   native view: the app's screens draw into one window only).
 - **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
   chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app

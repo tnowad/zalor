@@ -13,11 +13,11 @@ use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::links::{Link, parse_link};
-use zalor_model::{CallPhase, ConvId, State};
+use zalor_model::{CallPhase, ConvId, MsgId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::home_view::{self, Home, HomeChat};
 use zalor_ui::i18n::{self, t, tf};
-use zalor_ui::mobile_notify::{self, Board, Channel, NetworkGate, Post, StoredPrefs};
+use zalor_ui::mobile_notify::{self, Board, Channel, NetworkGate, Post, StoredPrefs, Withdrawn};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::stored;
 use zalor_ui::{
@@ -493,6 +493,20 @@ impl NoticeSink for Sink {
         }
     }
 
+    fn withdrawn(&mut self, gone: &[(ConvId, MsgId)]) {
+        for (conv, msg) in gone {
+            let change = hub(|h| {
+                let silent = !h.prefs.notify.sound;
+                h.board.withdraw(conv, msg).map(|change| (change, silent))
+            });
+            match change {
+                Some((Withdrawn::Update(post), silent)) => show(&post, silent),
+                Some((Withdrawn::Cancel(conv), _)) => take_down(&conv),
+                None => {}
+            }
+        }
+    }
+
     fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
         let (now_ms, _) = notify_rules::local_now();
         let locked = zalor_ui::app_lock_ui::is_locked();
@@ -741,11 +755,15 @@ fn show(post: &Post, silent: bool) {
             Channel::Mention => 2,
             Channel::Other => 3,
         };
+        // The system takes it down by itself when all of it has disappeared, app or no app.
+        let timeout = post.gone_at().map_or(0, |at| {
+            at.saturating_sub(notify_rules::local_now().0).max(1)
+        });
         env.call_method(
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;Z)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;ZJ)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -760,6 +778,7 @@ fn show(post: &Post, silent: bool) {
                 JValue::Int(channel),
                 JValue::Object(&avatar),
                 JValue::Bool(post.named),
+                JValue::Long(timeout),
             ],
         )?;
         Ok(())
@@ -769,6 +788,20 @@ fn show(post: &Post, silent: bool) {
 fn cancel_all() {
     call_java("cancelAll", |env, object| {
         env.call_method(object, jni_str!("cancelAll"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Takes a chat's notification away, and its bubble even while it is open.
+fn take_down(conv: &ConvId) {
+    call_java("gone", |env, object| {
+        let conv = env.new_string(conv.as_str())?;
+        env.call_method(
+            object,
+            jni_str!("gone"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&conv)],
+        )?;
         Ok(())
     });
 }

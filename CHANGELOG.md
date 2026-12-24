@@ -15,6 +15,7 @@
   and drop from other apps.
 
 ### Reliability
+- A recalled, deleted or disappeared message no longer stays in its notification or bubble.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
   Repeats change nothing: no second message, notification, unread count or reaction, and an

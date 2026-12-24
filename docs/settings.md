@@ -197,6 +197,11 @@ thread reads the settings for every message, so a change applies at once. Muted 
 also left out of the unread count on the tray badge and the launcher badge, unless the conversation
 holds an unread mention.
 
+A message that is recalled, deleted or disappears leaves what was shown of it: the model thread
+keeps the time of the next disappearing message, so this needs no window. On the desktop the
+conversation's notification closes if it shows that message (Linux; macOS and Windows cannot close
+one), and one still held back is not shown.
+
 The tray menu lists the five most recently active unread conversations with their counts (same
 rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
 Windows and macOS trays keep the older menu without these.

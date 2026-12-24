@@ -301,6 +301,7 @@ impl State {
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
         self.expired_in.clear();
+        self.withdrawn.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
         self.recalled_early.clear();

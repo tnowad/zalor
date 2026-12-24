@@ -39,6 +39,8 @@ pub(crate) fn reaction(
             kind: NoticeKind::Reaction,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             private: false,
         }
         .redacted_if_hidden(state),
@@ -78,6 +80,8 @@ pub(crate) fn birthdays(
         kind: NoticeKind::Birthday,
         everyone: false,
         reminder: false,
+        msg: None,
+        expires_ms: None,
         private: false,
     })
 }
