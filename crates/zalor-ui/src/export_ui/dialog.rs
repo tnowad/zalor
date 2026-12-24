@@ -371,8 +371,8 @@ impl ExportUi {
             .map(|a| a.user_id.as_str().to_owned());
         if account != self.account {
             // Signed out or another account: nothing of the last one stays.
-            self.close();
             if self.account.is_some() {
+                self.close();
                 clear_temp();
             }
             self.account = account;

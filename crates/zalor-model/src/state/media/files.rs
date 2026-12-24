@@ -270,4 +270,33 @@ mod tests {
         assert!(s.is_expired("a") && s.is_expired("f"));
         assert!(!s.is_expired("b") && !s.is_expired("c"));
     }
+
+    #[test]
+    fn a_file_kept_for_an_export_ends_either_way() {
+        let mut s = State::default();
+        assert!(s.keep_file("u", "a.pdf").is_none(), "signed out");
+        s.apply(ClientEvent::LoggedIn(crate::Account {
+            user_id: crate::UserId::new("1"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(matches!(
+            s.keep_file("u", "a.pdf"),
+            Some(Command::KeepFile { .. })
+        ));
+        assert_eq!(s.kept("u"), None);
+        let kept = |path: Option<&str>| ClientEvent::FileKept {
+            url: "u".into(),
+            path: path.map(Into::into),
+        };
+        s.apply(kept(None));
+        assert_eq!(s.kept("u"), Some(false));
+        // Asked again after a failure.
+        assert!(s.keep_file("u", "a.pdf").is_some());
+        assert_eq!(s.kept("u"), None);
+        s.apply(kept(Some("/tmp/a.pdf")));
+        assert_eq!(s.kept("u"), Some(true));
+        assert!(s.keep_file("u", "a.pdf").is_none());
+    }
 }
