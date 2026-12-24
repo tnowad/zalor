@@ -129,8 +129,8 @@ fn the_set_dialog_wants_two_matching_passcodes() {
     lock.open_dialog("42", &store);
     let d = lock.dialog.as_mut().expect("open");
     assert!(!d.remove);
-    d.first = "1234".into();
-    d.again = "1235".into();
+    d.first = "wxyz".into();
+    d.again = "wxyv".into();
     lock.submit_dialog("42", &store);
     let d = lock.dialog.as_ref().expect("open");
     assert_eq!(d.alert, Some(Alert::Different));
@@ -138,7 +138,7 @@ fn the_set_dialog_wants_two_matching_passcodes() {
     assert!(store.is_empty());
     // Matching passcodes derive a credential.
     let d = lock.dialog.as_mut().expect("open");
-    d.again = "1234".into();
+    d.again = "wxyz".into();
     lock.submit_dialog("42", &store);
     let rx = lock
         .dialog
@@ -148,12 +148,13 @@ fn the_set_dialog_wants_two_matching_passcodes() {
     let Ok(Job::Derived(entry)) = rx.recv_timeout(Duration::from_secs(30)) else {
         panic!("no credential");
     };
-    assert!(entry.matches("1234") && !entry.matches("1235"));
+    assert!(entry.matches("wxyz") && !entry.matches("wxyv"));
     assert_eq!(entry.iterations, zalor_model::app_lock::ITERATIONS);
-    // The stored form never holds the passcode.
+    // The stored form never holds the passcode. It is letters past `f`: the salt is random and
+    // written as hex, so digits could turn up in it by chance.
     Arc::make_mut(&mut store).set("42", entry);
     let json = serde_json::to_string(&*store).expect("serializes");
-    assert!(!json.contains("1234"));
+    assert!(!json.contains("wxyz"));
 }
 
 #[test]
