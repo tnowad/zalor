@@ -165,6 +165,8 @@ pub(crate) struct Shared {
     epoch: i64,
     next_server_id: AtomicU64,
     qr_count: AtomicU64,
+    /// The auto reply rules ([`crate::auto_reply`]).
+    pub(crate) auto_replies: std::sync::Mutex<Vec<zalor_model::auto_reply::AutoReplyRule>>,
     #[cfg(feature = "calls")]
     call_video: Option<CallVideoFactory>,
 }
@@ -204,6 +206,7 @@ impl Backend for FakeBackend {
             epoch: now().millis(),
             next_server_id: AtomicU64::new(1),
             qr_count: AtomicU64::new(0),
+            auto_replies: std::sync::Mutex::default(),
             #[cfg(feature = "calls")]
             call_video: self.call_video,
         });
@@ -414,6 +417,7 @@ impl Backend for FakeBackend {
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
+                Command::AutoReply(c) => crate::auto_reply::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
                 Command::MyProfile(c) => {

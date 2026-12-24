@@ -15,6 +15,7 @@ mod app;
 pub mod app_lock_ui;
 pub mod app_prefs;
 pub mod attach;
+mod auto_reply_ui;
 mod avatar;
 mod backup_ui;
 mod banners;
@@ -95,7 +96,6 @@ mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
-mod tools_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;
@@ -103,6 +103,7 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 mod todo_ui;
+mod tools_menu;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;

@@ -391,7 +391,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] Zalo AI assistant (Kiki, AI summary) — ⛔ — external service and plan-gated — — STR_TAB_KIKI_ASSISTANT, STR_KIKI_*
 - [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
 - [ ] Zalo Shop, Zing MP3 tabs — ⛔ — embedded web apps — — STR_TAB_ZALOSHOP, STR_TAB_ZMP3
-- [ ] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — the rail tile opens a menu: quick messages and labels — S — STR_MENU_TOOLS; rail.tools
+- [ ] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); no catalog — S — STR_MENU_TOOLS; rail.tools
 - [ ] Help / About Zalo / hotkey list — 🟡 — About zalor and a shortcut list — S — STR_MENU_ABOUT_ZALO, STR_MENU_HELP
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md

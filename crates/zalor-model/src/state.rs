@@ -1,6 +1,7 @@
 //! The app state and its reducer.
 
 mod attach;
+mod auto_reply;
 mod call_group;
 pub(crate) mod contacts;
 mod gif;
@@ -182,6 +183,7 @@ pub struct State {
     group_admin: crate::group_admin::GroupAdmin,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    auto_replies: crate::auto_reply::AutoReplies,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
@@ -1409,6 +1411,7 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
@@ -1829,6 +1832,7 @@ impl State {
         self.group_admin = crate::group_admin::GroupAdmin::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.auto_replies.clear();
         self.todo.clear();
         self.vanish.clear();
         self.my_profile.clear();
@@ -1863,6 +1867,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::AutoReply(_)
                 | ClientEvent::Todo(_)
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
