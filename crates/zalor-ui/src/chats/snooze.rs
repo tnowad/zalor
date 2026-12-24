@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chrono::{Datelike, Duration, NaiveDateTime};
 use egui::{Context, Id};
 use zalor_model::organizer::arrange::Arrangement;
-use zalor_model::{ConvId, MsgId, Timestamp};
+use zalor_model::{ConvId, MsgId, Timestamp, UserId};
 
 use crate::components::button::Button;
 use crate::components::dialog;
@@ -69,6 +69,7 @@ struct Done {
     before: Arc<Arrangement>,
     until: Timestamp,
     at: f64,
+    account: Option<UserId>,
 }
 
 fn open_id() -> Id {
@@ -95,9 +96,14 @@ pub(crate) fn request(ctx: &Context, conv: ConvId, msg: Option<MsgId>) {
 }
 
 /// The chat snooze made in the last few seconds, once: what to say, and the way back.
-pub(crate) fn take_done(ctx: &Context) -> Option<(String, Box<Arrangement>)> {
+pub(crate) fn take_done(
+    ctx: &Context,
+    account: Option<&UserId>,
+) -> Option<(String, Box<Arrangement>)> {
     let done = ctx.data_mut(|d| d.remove_temp::<Option<Done>>(done_id()))??;
-    (ctx.input(|i| i.time) - done.at < crate::undo_delete::SECONDS).then(|| {
+    // Another account's arrangement must never be put back.
+    let fresh = ctx.input(|i| i.time) - done.at < crate::undo_delete::SECONDS;
+    (fresh && done.account.as_ref() == account).then(|| {
         (
             tf("undo.snoozed", &[("time", &when(done.until))]),
             Box::new(Arc::unwrap_or_clone(done.before)),
@@ -107,7 +113,10 @@ pub(crate) fn take_done(ctx: &Context) -> Option<(String, Box<Arrangement>)> {
 
 /// The dialog, while one is asked for.
 pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
-    let Some(mut open) = ctx.data(|d| d.get_temp::<Option<Open>>(open_id())).flatten() else {
+    let Some(mut open) = ctx
+        .data(|d| d.get_temp::<Option<Open>>(open_id()))
+        .flatten()
+    else {
         return;
     };
     // Gone, or hidden since it was asked for.
@@ -194,6 +203,7 @@ fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
                     before,
                     until,
                     at: ctx.input(|i| i.time),
+                    account: core.state().account().map(|a| a.user_id.clone()),
                 };
                 ctx.data_mut(|d| d.insert_temp(done_id(), Some(done)));
             }

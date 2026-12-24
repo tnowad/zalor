@@ -93,7 +93,13 @@ pub(super) enum FolderAction {
 }
 
 /// The entries of a folder's menu, from its header or (Media Box) its line.
-fn menu_items(ui: &mut Ui, folder: Folder, pinned: bool, stays: bool, action: &mut Option<FolderAction>) {
+fn menu_items(
+    ui: &mut Ui,
+    folder: Folder,
+    pinned: bool,
+    stays: bool,
+    action: &mut Option<FolderAction>,
+) {
     let p = theme::palette(ui);
     let mut item = |ui: &mut Ui, label: egui::WidgetText, chosen: FolderAction| {
         if ui.button(label).clicked() {

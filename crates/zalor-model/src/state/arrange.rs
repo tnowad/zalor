@@ -77,6 +77,8 @@ impl State {
         self.arrange(|a| {
             if on {
                 a.archived.insert(conv.clone(), Archived { at, returns });
+                // Archiving is the later word: no snooze brings it back.
+                a.snoozed.remove(conv);
                 a.woken.remove(conv);
             } else {
                 a.archived.remove(conv);
@@ -282,7 +284,8 @@ impl State {
     pub fn their_message_is_last(&self, c: &Conversation) -> bool {
         c.special == SpecialChat::None
             && c.last_message.as_ref().is_some_and(|m| {
-                self.account().is_some_and(|a| a.user_id != m.sender) && !m.sender.as_str().is_empty()
+                self.account().is_some_and(|a| a.user_id != m.sender)
+                    && !m.sender.as_str().is_empty()
             })
     }
 

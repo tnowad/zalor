@@ -81,7 +81,11 @@ pub(super) fn label_filter(
     );
     let room = right - tab_row.min.x - space::M - caret.size().x;
     let mut job = LayoutJob::default();
-    let color = if filters.is_empty() { p.text } else { p.primary };
+    let color = if filters.is_empty() {
+        p.text
+    } else {
+        p.primary
+    };
     job.append(&title, 0.0, format(theme::regular(text::BODY), color));
     let galley = elided(ui, job, room.max(20.0));
     let width = galley.size().x + space::M + caret.size().x;
@@ -165,8 +169,18 @@ fn filter_menu(ui: &mut Ui, state: &State, filters: Filters, picked: &mut Option
             ui.close();
         }
     };
-    line(ui, filters.is_empty(), t("list.filter_all"), FilterPick::All);
-    line(ui, filters.unread, t("list.filter_unread"), FilterPick::Unread);
+    line(
+        ui,
+        filters.is_empty(),
+        t("list.filter_all"),
+        FilterPick::All,
+    );
+    line(
+        ui,
+        filters.unread,
+        t("list.filter_unread"),
+        FilterPick::Unread,
+    );
     let mentions = filters.mentions;
     line(
         ui,

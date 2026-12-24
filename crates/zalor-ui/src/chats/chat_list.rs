@@ -914,7 +914,8 @@ impl ChatList {
         if let Some(stays) = self.out.archive_stays.take() {
             core.state_mut().set_archive_stays(stays);
         }
-        if let Some((text, before)) = crate::snooze::take_done(ctx) {
+        let account = core.state().account().map(|a| &a.user_id);
+        if let Some((text, before)) = crate::snooze::take_done(ctx, account) {
             let reversal = crate::reversal::Reversal::arrangement(text, before);
             self.undoable.offer(ctx, core, reversal);
         }
@@ -1006,6 +1007,13 @@ impl ChatList {
             core.dispatch(c);
         }
         self.out.jump.take()
+    }
+
+    /// Sends what an "Undo" held back once its time is up, also while the list is not on
+    /// screen.
+    pub(crate) fn settle_held(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        self.undoable.expire(ctx, core);
+        self.undo.drive(ctx, core);
     }
 
     /// "Copy group": the dialog with the members of `conv` picked.

@@ -599,8 +599,7 @@ impl ModelCore {
     fn snooze_notice(&self, due: &zalor_model::DueSnooze) -> MessageNotice {
         let text = due.msg.as_ref().and_then(|msg| {
             let m = self.state.messages(&due.conv)?.by_server_id(msg)?;
-            (!matches!(m.body, zalor_model::MessageBody::Recalled))
-                .then(|| m.body.preview_text())
+            (!matches!(m.body, zalor_model::MessageBody::Recalled)).then(|| m.body.preview_text())
         });
         let text = text.unwrap_or_else(|| t("snooze.due_body").to_owned());
         let mut notice = self.reminder_notice(&due.conv, &text, "⏰", due.at);

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Organising chats (on this device only; Zalo does not see any of it)
+- Filters over the list: unread, mentions, groups, people, "their message is last" and waiting
+  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+U for unread).
+- Folders with a name, an icon and rules (labels, people or groups, chosen chats), as tabs or,
+  in a wide column, a side list; in your order, with unread counts. Focused, Other and, if you
+  like, the Media Box are entries of the same list.
+- Archive a chat: it leaves the list and its counts, and by default comes back with a new
+  message. Archived chats are under "…" and at the end of the list, and search finds them.
+- Snooze a chat or a message until tonight, tomorrow morning, next week or a time of your own;
+  it comes back to the top with a notification.
+- Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
+  A bulk "mark as read" is sent only once "Undo" is gone.
+
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.

@@ -197,3 +197,28 @@ fn a_hidden_chat_is_not_touched_by_an_action_on_several() {
     rig.bulk(Bulk::Archive(true), &["u:an"]);
     assert!(rig.model.lock().state().arrangement().archived.is_empty());
 }
+
+#[test]
+fn a_snooze_that_is_over_notifies_past_a_mute_and_never_for_a_hidden_chat() {
+    let rig = Rig::new();
+    let (an, binh) = (ConvId::new("u:an"), ConvId::new("u:binh"));
+    let mut core = rig.model.lock();
+    core.state_mut().snooze_chat(&an, Timestamp(100));
+    core.state_mut().snooze_chat(&binh, Timestamp(100));
+    let _ = core.state_mut().hide_conversation(&binh, true);
+    assert_eq!(core.state().total_unread(), 0);
+    let notices = core.due_notices(Timestamp(100));
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].conv, an);
+    assert_eq!(notices[0].kind, crate::NoticeKind::Snooze);
+    let prefs = crate::app_prefs::AppPrefs {
+        mutes: {
+            let mut mutes = crate::mute::MuteList::default();
+            mutes.mute("u:an", crate::mute::FOREVER);
+            std::sync::Arc::new(mutes)
+        },
+        ..crate::app_prefs::AppPrefs::default()
+    };
+    assert!(crate::notify_rules::Rules::from_prefs(&prefs).notice_allowed(&notices[0], 200, 600));
+    assert_eq!(core.state().total_unread(), 2);
+}

@@ -135,14 +135,7 @@ pub(crate) fn run(
                     }
                 }
             });
-            reversal.text = counted(
-                if on {
-                    "undo.filed"
-                } else {
-                    "undo.unfiled"
-                },
-                n,
-            );
+            reversal.text = counted(if on { "undo.filed" } else { "undo.unfiled" }, n);
             reversal.before = Some(arrangement);
             n
         }
@@ -218,6 +211,20 @@ impl Undoable {
         ui.add_space(space::XS);
     }
 
+    /// Makes the action final when its time is up.
+    pub fn expire(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let Some((_, due, _)) = &self.current else {
+            return;
+        };
+        let left = *due - ctx.input(|i| i.time);
+        if left <= 0.0 {
+            self.settle(core);
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn press_undo(&mut self) {
         self.undo = true;
@@ -231,14 +238,14 @@ impl Undoable {
         core: &mut ModelCore,
         mutes: &mut Vec<MuteRequest>,
     ) -> Vec<ListIntent> {
-        let Some((_, due, account)) = &self.current else {
+        let Some((.., account)) = &self.current else {
             self.undo = false;
             return Vec::new();
         };
-        let (due, same) = (
-            *due,
-            core.state().account().is_some_and(|a| &a.user_id == account),
-        );
+        let same = core
+            .state()
+            .account()
+            .is_some_and(|a| &a.user_id == account);
         if !same {
             self.current = None;
             return Vec::new();
@@ -260,13 +267,7 @@ impl Undoable {
             ctx.request_repaint();
             return reversal.intents;
         }
-        let now = ctx.input(|i| i.time);
-        if now >= due {
-            self.settle(core);
-            ctx.request_repaint();
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
-        }
+        self.expire(ctx, core);
         Vec::new()
     }
 }

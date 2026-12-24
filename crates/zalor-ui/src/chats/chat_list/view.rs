@@ -8,7 +8,7 @@ use zalor_model::organizer::arrange::Slot;
 use zalor_model::{SpecialChat, organizer::arrange::Arrangement};
 
 /// From this width of the column the folders stand beside the list instead of above it.
-pub(super) const SIDE_MIN: f32 = 480.0;
+pub(super) const SIDE_MIN: f32 = 460.0;
 /// The side list's width.
 const SIDE_WIDTH: f32 = 148.0;
 
@@ -181,7 +181,11 @@ impl ChatList {
                 let Some(folder) = state.arrangement().folder(id) else {
                     return Vec::new();
                 };
-                return state.matching(&folder.rules).filter(wanted).map(conv).collect();
+                return state
+                    .matching(&folder.rules)
+                    .filter(wanted)
+                    .map(conv)
+                    .collect();
             }
             Slot::Focused | Slot::Other => {}
         }
@@ -199,9 +203,7 @@ impl ChatList {
                 ListEntry::Strangers { unread: 0, .. } if filters.unread => None,
                 // A filtered list is of chats; only "Unread" keeps the line.
                 ListEntry::Strangers { .. }
-                    if filters.unanswered
-                        || filters.waiting
-                        || filters.kind != ChatKind::Any =>
+                    if filters.unanswered || filters.waiting || filters.kind != ChatKind::Any =>
                 {
                     None
                 }
@@ -362,12 +364,16 @@ fn strip_tab(ui: &mut Ui, tab: &Tab, active: bool, height: f32, moved: bool) -> 
         )
     });
     let dot = !count && !active && tab.unread > 0;
-    let extra = number.as_ref().map_or(0.0, |n| n.size().x + space::XS)
-        + if dot { 10.0 } else { 0.0 };
+    let extra =
+        number.as_ref().map_or(0.0, |n| n.size().x + space::XS) + if dot { 10.0 } else { 0.0 };
     let width = galley.size().x + extra;
     let (hit, _) = ui.allocate_exact_size(vec2(width + 12.0, height), Sense::hover());
     let response = ui
-        .interact(hit, ui.scope_id().with(("chat-tab", tab.slot_key())), Sense::click())
+        .interact(
+            hit,
+            ui.scope_id().with(("chat-tab", tab.slot_key())),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, &tab.name));
     focus_ring(ui, &response, hit, radius::SMALL, p.primary);
@@ -417,8 +423,7 @@ fn side_entry(ui: &mut Ui, tab: &Tab, active: bool, height: f32) -> bool {
     response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, &tab.name));
     let fill = rect.shrink2(vec2(space::S, 0.0));
     if active {
-        ui.painter()
-            .rect_filled(fill, radius::CARD, p.row_selected);
+        ui.painter().rect_filled(fill, radius::CARD, p.row_selected);
     } else if response.hovered() {
         ui.painter().rect_filled(fill, radius::CARD, p.row_hover);
     }

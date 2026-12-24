@@ -161,7 +161,11 @@ fn rows_draw_headless() {
         out.textures_delta.clear();
     }
     for (tab, strangers) in [(ChatTab::Focused, true), (ChatTab::Other, false)] {
-        list.view = if tab == ChatTab::Other { zalor_model::organizer::arrange::Slot::Other } else { zalor_model::organizer::arrange::Slot::Focused };
+        list.view = if tab == ChatTab::Other {
+            zalor_model::organizer::arrange::Slot::Other
+        } else {
+            zalor_model::organizer::arrange::Slot::Focused
+        };
         list.folder = strangers.then_some(folder::Folder::Strangers);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             list.show(ui, &state);

@@ -7,8 +7,8 @@ use zalor_model::{Conversation, SpecialChat, State, Timestamp};
 
 use crate::components::button::Button;
 use crate::i18n::{t, tf};
-use crate::tokens::{pad, space};
 use crate::time_fmt;
+use crate::tokens::{pad, space};
 
 /// What is filtered to; the default lets everything through.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

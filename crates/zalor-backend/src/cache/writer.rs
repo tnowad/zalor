@@ -19,8 +19,8 @@ use zalor_ui::SharedModel;
 use super::history::{Agreed, History, Limits};
 use super::marks::Unacknowledged;
 use super::store::{
-    self, ARRANGEMENT, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
-    sync_dir, write_file, write_files,
+    self, ARRANGEMENT, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single,
+    encode, sync_dir, write_file, write_files,
 };
 use super::{
     LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,

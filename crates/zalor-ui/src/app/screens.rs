@@ -214,6 +214,7 @@ impl UiApp {
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
         crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
         crate::snooze::show(&ctx, core);
+        self.chat_list.settle_held(&ctx, core);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
             self.leave(core, Leave::chat(conv, Some(msg), None));
         }
