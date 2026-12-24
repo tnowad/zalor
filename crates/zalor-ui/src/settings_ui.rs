@@ -600,7 +600,7 @@ fn notification_switches(
 /// Android only: the foreground service that keeps messages arriving.
 fn background_delivery_switch(ui: &mut Ui) {
     let mut on = crate::mobile_notify::background_delivery();
-    switch(
+    switch::setting(
         ui,
         &mut on,
         t("settings.background_delivery"),
