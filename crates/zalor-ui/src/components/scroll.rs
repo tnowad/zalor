@@ -1,0 +1,46 @@
+//! What egui's `ScrollArea` lacks under a finger.
+
+use egui::scroll_area::ScrollAreaOutput;
+use egui::{Event, TouchPhase, Ui};
+
+/// Makes the first finger drag of a session scroll. Call it after every `ScrollArea` is shown.
+///
+/// egui hit-tests a press against the last frame's widgets, and before the first touch a scroll
+/// area had no drag-to-scroll among them, so that first drag did nothing. This gives it to the
+/// area. Rows keep their taps and long presses. With nested areas the inner one, shown first,
+/// takes the drag.
+pub(crate) fn finger_scroll<R>(ui: &Ui, output: &ScrollAreaOutput<R>) {
+    let key = output.id.with("finger-ready");
+    let touch_seen = ui.input(egui::InputState::has_touch_screen);
+    let ready =
+        ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(key), touch_seen));
+    if ready {
+        return;
+    }
+    let landed = ui.input(|i| {
+        // A tap that is over within its frame has nothing left to release a drag.
+        if !i.pointer.any_down() {
+            return None;
+        }
+        i.events.iter().find_map(|e| match e {
+            Event::Touch {
+                phase: TouchPhase::Start,
+                pos,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    });
+    let overflows = output.content_size.y > output.inner_rect.height()
+        || output.content_size.x > output.inner_rect.width();
+    if let Some(pos) = landed
+        && overflows
+        && ui.is_enabled()
+        && output.inner_rect.contains(pos)
+        && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+        && ui.ctx().dragged_id().is_none()
+    {
+        // The id `ScrollArea` gives its drag-to-scroll background.
+        ui.ctx().set_dragged_id(output.id.with("area"));
+    }
+}
