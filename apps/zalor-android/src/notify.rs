@@ -12,18 +12,19 @@ use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
-use zalor_model::links::{Link, parse_link};
 use zalor_model::{CallPhase, ConvId, MsgId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::home_view::{self, Home, HomeChat};
 use zalor_ui::i18n::{self, t, tf};
-use zalor_ui::mobile_notify::{self, Board, Channel, NetworkGate, Post, StoredPrefs, Withdrawn};
+use zalor_ui::mobile_notify::{
+    self, Board, Channel, NetworkGate, Post, StoredPrefs, Watch, Withdrawn,
+};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LaunchIntent, LoginStorage,
     MessageNotice, NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest,
-    StorageStatus, Waker, shell_channel,
+    StorageStatus, Waker, link_intent, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -46,9 +47,8 @@ struct Hub {
     stored: StoredPrefs,
     board: Board,
     network: NetworkGate,
-    signed_in: bool,
-    /// The app lock, as last reported.
-    locked: bool,
+    /// Signed in and locked, as last reported.
+    watch: Watch,
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
     /// A link tapped before the app could take it.
@@ -241,13 +241,8 @@ fn give_home(shown: Option<(Home, String)>) {
     else {
         return;
     };
-    let was_hidden = before.map(|(home, _)| home.hidden).unwrap_or_default();
-    let newly_hidden: Vec<&str> = home
-        .hidden
-        .iter()
-        .filter(|conv| !was_hidden.contains(conv))
-        .map(ConvId::as_str)
-        .collect();
+    let before = before.as_ref().map(|(home, _)| home);
+    let newly_hidden = home_view::newly_hidden(before, &home);
     show_home(&home, &headline, &newly_hidden);
 }
 
@@ -367,7 +362,8 @@ pub(crate) fn start(
     publish_labels();
     mobile_notify::set_leave_handler(Box::new(|| {
         // Quitting would also end a call.
-        let stay = hub(|h| (mobile_notify::background_delivery() && h.signed_in) || h.in_call());
+        let stay =
+            hub(|h| (mobile_notify::background_delivery() && h.watch.signed_in) || h.in_call());
         if stay {
             call_java("background", |env, object| {
                 env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
@@ -554,48 +550,32 @@ impl NoticeSink for Sink {
 
 /// Signed in or out, and which conversations are still unread.
 fn apply_status(status: &ShellStatus) {
-    let engaged = hub(|h| {
-        let engaged = status.locked && !h.locked;
-        h.locked = status.locked;
-        if engaged {
-            h.board.clear();
-        }
-        engaged
-    });
-    if engaged {
-        // What is on screen was written before the lock.
-        cancel_all();
-    }
-    let (read, signed_in, changed, open) = hub(|h| {
-        let changed = h.signed_in != status.signed_in;
-        h.signed_in = status.signed_in;
-        if !status.signed_in {
-            if changed {
-                h.board = Board::default();
-            }
-            return (Vec::new(), false, changed, None);
-        }
+    let (seen, open) = hub(|h| {
+        let seen = h.board.status(&mut h.watch, status);
         let open = h
             .open
-            .take()
+            .take_if(|_| status.signed_in)
             .and_then(|conv| Some((conv, h.model.as_ref()?.1.clone())));
-        (h.board.unread(&status.unread_convs), true, changed, open)
+        (seen, open)
     });
+    if seen.cancel_all {
+        cancel_all();
+    }
     if let Some((conv, sender)) = open {
         sender.send(ShellRequest::OpenConversation(conv));
     }
-    for conv in read {
-        cancel(&conv);
+    for conv in &seen.cancel {
+        cancel(conv);
     }
+    let signed_in = status.signed_in;
     set_service(signed_in && mobile_notify::background_delivery());
-    if changed || engaged {
+    if seen.signed_in_changed || seen.locked_now {
         sync_home(true);
     }
-    if changed {
+    if seen.signed_in_changed {
         if signed_in {
             ask_permission(false);
         } else {
-            cancel_all();
             // The session then reads as not yet known (`Home::pending`), which would leave the
             // names on the home screen.
             give_home(Some((Home::default(), t("home.signed_out").to_owned())));
@@ -613,7 +593,13 @@ fn save_if_changed() {
             let switched_on = h.stored.background_off && background;
             let switched = h.stored.background_off == background;
             h.stored = now.clone();
-            (now, h.file.clone(), h.signed_in, switched, switched_on)
+            (
+                now,
+                h.file.clone(),
+                h.watch.signed_in,
+                switched,
+                switched_on,
+            )
         })
     });
     let Some((stored, file, signed_in, switched, switched_on)) = change else {
@@ -901,19 +887,16 @@ fn with_string<R: Default>(
 }
 
 /// The conversation, if a notification button may still act on it.
-fn actionable(state: &State, conv: &ConvId) -> bool {
-    state.account().is_some()
-        && state.conversation(conv).is_some()
-        && !state.is_hidden(conv)
-        && !zalor_ui::app_lock_ui::is_locked()
-}
-
 /// A notification button that acts on the model. Returns whether it did.
 fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
     let Some((model, sender, _)) = model() else {
         return false;
     };
-    if !actionable(model.lock().state(), conv) {
+    if !mobile_notify::actionable(
+        model.lock().state(),
+        conv,
+        zalor_ui::app_lock_ui::is_locked(),
+    ) {
         return false;
     }
     sender.send(request);
@@ -1008,7 +991,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
             let sender = h
                 .model
                 .as_ref()
-                .filter(|_| h.signed_in)
+                .filter(|_| h.watch.signed_in)
                 .map(|m| m.1.clone());
             if sender.is_none() {
                 h.open = Some(conv.clone());
@@ -1050,12 +1033,7 @@ fn launch_of(link: &str) -> Option<LaunchIntent> {
     if link == "zalor://new" {
         return Some(LaunchIntent::NewMessage);
     }
-    Some(match parse_link(link)? {
-        Link::Group(link) => LaunchIntent::JoinGroup(link),
-        // The find page takes a username as it takes a number.
-        Link::Phone(who) | Link::Username(who) => LaunchIntent::FindPhone(who),
-        Link::CreateGroup => LaunchIntent::CreateGroup,
-    })
+    link_intent(link)
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

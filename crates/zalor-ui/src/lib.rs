@@ -125,6 +125,7 @@ pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use settings::auto_backup;
+pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

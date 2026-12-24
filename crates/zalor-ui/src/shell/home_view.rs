@@ -92,5 +92,16 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
     home
 }
 
+/// The chats of `now` hidden since `before` was given: their shortcut, notification and bubble
+/// are to go. All of them when nothing was given yet.
+#[must_use]
+pub fn newly_hidden<'a>(before: Option<&Home>, now: &'a Home) -> Vec<&'a str> {
+    now.hidden
+        .iter()
+        .filter(|conv| before.is_none_or(|b| !b.hidden.contains(conv)))
+        .map(ConvId::as_str)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests;

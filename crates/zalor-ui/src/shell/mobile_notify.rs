@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use zalor_model::{ConvId, MsgId, MuteUpdate};
+use zalor_model::{ConvId, MsgId, MuteUpdate, State};
 
 use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 use crate::notify_rules::{Toast, newly_read};
-use crate::shell::{MessageNotice, NoticeKind};
+use crate::shell::{MessageNotice, NoticeKind, ShellStatus};
 
 // ---- the background delivery switch -----------------------------------------------------------
 
@@ -344,6 +344,64 @@ impl Board {
     }
 }
 
+/// Whether a reply or "mark as read" from `conv`'s notification may be carried out: not for a
+/// chat that is gone or hidden meanwhile, another account's, or behind the lock.
+#[must_use]
+pub fn actionable(state: &State, conv: &ConvId, locked: bool) -> bool {
+    state.account().is_some()
+        && state.conversation(conv).is_some()
+        && !state.is_hidden(conv)
+        && !locked
+}
+
+/// The sign-in and the app lock as last reported.
+#[derive(Default)]
+pub struct Watch {
+    pub signed_in: bool,
+    pub locked: bool,
+}
+
+/// What a report of the two does to the notifications on screen.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Every one goes: the lock engaged, or the account signed out.
+    pub cancel_all: bool,
+    /// These were read, here or on another device.
+    pub cancel: Vec<ConvId>,
+    /// Signed in or out since the last report.
+    pub signed_in_changed: bool,
+    /// The lock engaged.
+    pub locked_now: bool,
+}
+
+impl Board {
+    /// Takes a report of the window: signed in, locked, and the unread conversations.
+    pub fn status(&mut self, watch: &mut Watch, status: &ShellStatus) -> Seen {
+        let locked_now = status.locked && !watch.locked;
+        let signed_in_changed = status.signed_in != watch.signed_in;
+        (watch.signed_in, watch.locked) = (status.signed_in, status.locked);
+        // What is held was written before the lock.
+        if locked_now {
+            self.clear();
+        }
+        let signed_out = signed_in_changed && !status.signed_in;
+        let cancel = if status.signed_in {
+            self.unread(&status.unread_convs)
+        } else {
+            if signed_out {
+                *self = Self::default();
+            }
+            Vec::new()
+        };
+        Seen {
+            cancel_all: locked_now || signed_out,
+            cancel,
+            signed_in_changed,
+            locked_now,
+        }
+    }
+}
+
 // ---- reconnecting -----------------------------------------------------------------------------
 
 /// The least time between two reconnects asked for by the platform.
@@ -414,6 +472,65 @@ mod tests {
             private: false,
             kind: NoticeKind::Message,
         }
+    }
+
+    #[test]
+    fn the_lock_and_a_sign_out_take_every_notification_away() {
+        let mut board = Board::default();
+        let mut watch = Watch::default();
+        let report = |signed_in, locked, unread: &[&str]| ShellStatus {
+            signed_in,
+            locked,
+            unread_convs: unread.iter().map(|c| ConvId::new(*c)).collect(),
+            ..ShellStatus::default()
+        };
+        let seen = board.status(&mut watch, &report(true, false, &["a", "b"]));
+        assert!(seen.signed_in_changed && !seen.cancel_all);
+        let push = |board: &mut Board, conv| {
+            board.push(notice(conv, "x"), true, false, Instant::now());
+        };
+        push(&mut board, "a");
+        push(&mut board, "b");
+        let seen = board.status(&mut watch, &report(true, false, &["b"]));
+        assert_eq!(seen.cancel, [ConvId::new("a")]);
+        let seen = board.status(&mut watch, &report(true, true, &["b"]));
+        assert!(seen.cancel_all && seen.locked_now);
+        assert!(!board.remove(&ConvId::new("b")));
+        // Staying locked takes nothing more away.
+        push(&mut board, "b");
+        assert!(
+            !board
+                .status(&mut watch, &report(true, true, &["b"]))
+                .cancel_all
+        );
+        let seen = board.status(&mut watch, &report(false, false, &[]));
+        assert!(seen.cancel_all && seen.signed_in_changed && seen.cancel.is_empty());
+        assert!(!board.remove(&ConvId::new("b")));
+    }
+
+    #[test]
+    fn a_notification_acts_only_on_a_chat_that_may_be_touched() {
+        let mut state = State::new();
+        let conv = ConvId::new("a");
+        assert!(!actionable(&state, &conv, false), "signed out");
+        state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(!actionable(&state, &conv, false), "no such chat");
+        state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                conv.clone(),
+                zalor_model::ConversationKind::Direct {
+                    peer: zalor_model::UserId::new("a"),
+                },
+                "A",
+            ),
+        ]));
+        assert!(actionable(&state, &conv, false));
+        assert!(!actionable(&state, &conv, true), "behind the lock");
     }
 
     #[test]

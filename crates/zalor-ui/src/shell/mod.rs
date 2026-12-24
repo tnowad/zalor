@@ -52,6 +52,19 @@ zalo_redact::redacted_debug!(
     }
 );
 
+/// What a `zalo:` or `zalo.me` link from outside asks for. The one way in for the desktop and
+/// the phone; what it asks of Zalo is confirmed first (`app/link_ask.rs`).
+#[must_use]
+pub fn link_intent(text: &str) -> Option<LaunchIntent> {
+    use zalor_model::links::{Link, parse_link};
+    Some(match parse_link(text)? {
+        Link::Group(link) => LaunchIntent::JoinGroup(link),
+        // The find page takes a username as it takes a number.
+        Link::Phone(who) | Link::Username(who) => LaunchIntent::FindPhone(who),
+        Link::CreateGroup => LaunchIntent::CreateGroup,
+    })
+}
+
 /// Something the desktop side asks the window to do.
 #[derive(Clone, PartialEq, Eq)]
 pub enum ShellRequest {

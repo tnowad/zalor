@@ -70,3 +70,15 @@ fn an_app_passcode_keeps_every_name_in() {
     // Before the stored session is restored nothing is known, so nothing is taken away.
     assert!(home(&State::default(), &MuteList::default(), 0, false).pending);
 }
+
+#[test]
+fn only_chats_hidden_since_the_last_time_are_taken_down() {
+    let home = |hidden: &[&str]| Home {
+        hidden: hidden.iter().map(|c| ConvId::new(*c)).collect(),
+        ..Home::default()
+    };
+    let now = home(&["a", "b"]);
+    assert_eq!(newly_hidden(None, &now), ["a", "b"]);
+    assert_eq!(newly_hidden(Some(&home(&["a"])), &now), ["b"]);
+    assert!(newly_hidden(Some(&now), &now).is_empty());
+}
