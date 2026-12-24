@@ -59,7 +59,7 @@ impl PinLimitDialog {
                 .collect();
             pinned.sort_by_key(|c| std::cmp::Reverse(c.pin_ts));
             let height = ui.ctx().content_rect().height();
-            ScrollArea::vertical()
+            let scrolled = ScrollArea::vertical()
                 .max_height((height - 260.0).clamp(size::ROW_TWO_LINE, 300.0))
                 .show(ui, |ui| {
                     for c in pinned {
@@ -76,6 +76,7 @@ impl PinLimitDialog {
                             });
                     }
                 });
+            crate::components::scroll::finger_scroll(ui, &scrolled);
             ui.add_space(space::M);
             match Footer::new(t("list.pin"))
                 .enabled(blocked.is_none())

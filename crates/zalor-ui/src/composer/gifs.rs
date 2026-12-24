@@ -178,6 +178,7 @@ fn body(
                 egui::Spinner::new().paint_at(ui, Rect::from_center_size(at, vec2(22.0, 22.0)));
             }
         });
+    crate::components::scroll::finger_scroll(ui, &out);
     let end = out.content_size.y - out.state.clamped_offset().y - out.inner_rect.height();
     if end < NEAR_END && !feed.items().is_empty() {
         requests.push(if searching {

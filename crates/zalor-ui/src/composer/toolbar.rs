@@ -11,7 +11,7 @@ use super::{
 };
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
-use crate::components::{loading, menu_targets};
+use crate::components::{loading, menu_body, touch_rows};
 use crate::i18n::{t, tf};
 use crate::input_mode;
 use crate::tokens::{size, space};
@@ -177,8 +177,7 @@ impl Toolbar<'_> {
             Tool::Sticker => self.sticker_popup(ui, state, &button),
             Tool::Screenshot => {
                 button.context_menu(|ui| {
-                    menu_targets(ui);
-                    self.screenshot_variants(ui);
+                    menu_body(ui, |ui| self.screenshot_variants(ui));
                 });
             }
             _ => {}
@@ -270,7 +269,7 @@ impl Toolbar<'_> {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {
-                menu_targets(ui);
+                touch_rows(ui);
                 let screen = ui.ctx().content_rect();
                 ui.set_width(QUICK_WIDTH.min(screen.width() - 2.0 * space::XL));
                 let p = crate::theme::palette(ui);
@@ -295,7 +294,7 @@ impl Toolbar<'_> {
                         ui.weak(t("composer.no_quick"));
                     }
                     Some(list) => {
-                        egui::ScrollArea::vertical()
+                        let scrolled = egui::ScrollArea::vertical()
                             .max_height((screen.height() - 240.0).clamp(80.0, 260.0))
                             .show(ui, |ui| {
                                 for m in list {
@@ -314,6 +313,7 @@ impl Toolbar<'_> {
                                     }
                                 }
                             });
+                        crate::components::scroll::finger_scroll(ui, &scrolled);
                     }
                 }
             });
@@ -331,13 +331,7 @@ impl Toolbar<'_> {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {
-                menu_targets(ui);
-                let room = (ui.ctx().content_rect().height() - 2.0 * size::ROW_TWO_LINE).max(160.0);
-                egui::ScrollArea::vertical()
-                    .max_height(room)
-                    .show(ui, |ui| {
-                        self.more_entries(ui, state, conv, group, hidden);
-                    });
+                menu_body(ui, |ui| self.more_entries(ui, state, conv, group, hidden));
             });
     }
 

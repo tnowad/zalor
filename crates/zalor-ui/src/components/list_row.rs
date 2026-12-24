@@ -47,7 +47,7 @@ pub type AvatarPaint<'a> = &'a dyn Fn(&Ui, Pos2);
 enum Leading<'a> {
     None,
     Icon(&'a str),
-    Avatar(AvatarPaint<'a>),
+    Avatar(f32, AvatarPaint<'a>),
 }
 
 #[must_use = "a row does nothing until shown"]
@@ -95,7 +95,13 @@ impl<'a> ListRow<'a> {
 
     /// A [`size::AVATAR`] picture painted by the caller.
     pub fn avatar(mut self, paint: AvatarPaint<'a>) -> Self {
-        self.leading = Leading::Avatar(paint);
+        self.leading = Leading::Avatar(size::AVATAR, paint);
+        self
+    }
+
+    /// A picture `side` points across, in a row only as tall as it needs.
+    pub fn avatar_sized(mut self, side: f32, paint: AvatarPaint<'a>) -> Self {
+        self.leading = Leading::Avatar(side, paint);
         self
     }
 
@@ -117,10 +123,11 @@ impl<'a> ListRow<'a> {
 
     /// 72 with an avatar or a second line, else 48; both are already finger-sized.
     fn height(&self) -> f32 {
-        if self.subtitle.is_some() || matches!(self.leading, Leading::Avatar(_)) {
-            size::ROW_TWO_LINE
-        } else {
-            size::ROW
+        match self.leading {
+            Leading::Avatar(side, _) if side < size::AVATAR => (side + space::XL).max(size::ROW),
+            Leading::Avatar(..) => size::ROW_TWO_LINE,
+            _ if self.subtitle.is_some() => size::ROW_TWO_LINE,
+            _ => size::ROW,
         }
     }
 
@@ -176,9 +183,10 @@ impl<'a> ListRow<'a> {
                 );
                 rect.min.x + 49.0
             }
-            Leading::Avatar(paint) => {
-                paint(ui, g.avatar_center);
-                g.text_left
+            Leading::Avatar(side, paint) => {
+                let center = Pos2::new(g.fill.min.x + space::M + side / 2.0, mid);
+                paint(ui, center);
+                center.x + side / 2.0 + 13.0
             }
         };
 

@@ -108,7 +108,7 @@ impl PinBanner {
             });
             // In a short window the list leaves the log most of the room.
             let height = ui.ctx().content_rect().height();
-            egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .id_salt(("zalor-pins", conv.as_str()))
                 .max_height(MAX_LIST_HEIGHT.min((height / 3.0).max(ROW_HEIGHT * 1.5)))
                 .auto_shrink([false, true])
@@ -117,6 +117,7 @@ impl PinBanner {
                         rows.extend(pin_row(ui, state, conv, pin, None));
                     }
                 });
+            crate::components::scroll::finger_scroll(ui, &scrolled);
         } else {
             rows = pin_row(ui, state, conv, &pins[0], Some(pins.len() - 1));
         }
@@ -195,20 +196,21 @@ fn pin_row(
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
-                crate::components::menu_targets(ui);
-                to_top_item(ui, state, conv, pin, &mut actions);
-                // A group may reserve pinning to its owner and admins (`setTopicOnly`).
-                if ui
-                    .add_enabled(
-                        state.may(conv, zalor_model::group_admin::Action::PinMessage),
-                        egui::Button::new(format!("{} {}", icons::PUSH_PIN, t("info.unpin"))),
-                    )
-                    .on_disabled_hover_text(t("gadmin.err_permission"))
-                    .clicked()
-                {
-                    actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
-                    ui.close();
-                }
+                crate::components::menu_body(ui, |ui| {
+                    to_top_item(ui, state, conv, pin, &mut actions);
+                    // A group may reserve pinning to its owner and admins (`setTopicOnly`).
+                    if ui
+                        .add_enabled(
+                            state.may(conv, zalor_model::group_admin::Action::PinMessage),
+                            egui::Button::new(format!("{} {}", icons::PUSH_PIN, t("info.unpin"))),
+                        )
+                        .on_disabled_hover_text(t("gadmin.err_permission"))
+                        .clicked()
+                    {
+                        actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
+                        ui.close();
+                    }
+                });
             });
     }
     if let Some(n) = more.filter(|n| *n > 0) {

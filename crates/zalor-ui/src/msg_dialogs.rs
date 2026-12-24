@@ -136,7 +136,7 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
         .map(|t| t.format("%H:%M - %d/%m/%Y").to_string())
         .unwrap_or_default();
     ui.add_space(space::M);
-    ScrollArea::vertical()
+    let scrolled = ScrollArea::vertical()
         .id_salt("zalor-msg-detail")
         .max_height(420.0_f32.min(ui.ctx().content_rect().height() - size::HEADER - space::XXL))
         .auto_shrink([false, true])
@@ -173,5 +173,6 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
                     }
                 });
         });
+    crate::components::scroll::finger_scroll(ui, &scrolled);
     ui.add_space(space::M);
 }

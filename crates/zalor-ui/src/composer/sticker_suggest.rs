@@ -152,7 +152,7 @@ impl StickerSuggest {
                         ui.set_height(STRIP_HEIGHT - 10.0);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         ui.set_max_width(width - space::M);
-                        egui::ScrollArea::horizontal().show(ui, |ui| {
+                        let scrolled = egui::ScrollArea::horizontal().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 let off =
                                     IconButton::new(crate::icons::X, t("composer.suggest_off"))
@@ -190,6 +190,7 @@ impl StickerSuggest {
                                 }
                             })
                         });
+                        crate::components::scroll::finger_scroll(ui, &scrolled);
                     });
             });
         clicked

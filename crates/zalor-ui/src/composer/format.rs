@@ -12,7 +12,7 @@ use super::draft::{
 };
 use super::icons;
 use crate::components::icon_button::IconButton;
-use crate::components::menu_targets;
+use crate::components::menu_body;
 use crate::components::radio::Radio;
 use crate::input_mode;
 
@@ -34,11 +34,12 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     // Under a finger the buttons are 44 points: one row that scrolls, so the bar does not take
     // the message log's room.
     if input_mode::is_touch(ui.ctx()) {
-        egui::ScrollArea::horizontal()
+        let scrolled = egui::ScrollArea::horizontal()
             .id_salt("zalor-format-bar")
             .show(ui, |ui| {
                 ui.horizontal(|ui| changed = buttons(ui, draft, sel));
             });
+        crate::components::scroll::finger_scroll(ui, &scrolled);
     } else {
         ui.horizontal_wrapped(|ui| changed = buttons(ui, draft, sel));
     }
@@ -109,15 +110,16 @@ fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
         egui::Popup::menu(&size_button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                menu_targets(ui);
-                let now = current.size.unwrap_or(SIZE_DEFAULT);
-                for (px, name) in SIZES {
-                    let id = egui::Id::unique(("zalor-format-size", px));
-                    if Radio::new(id, now == px, t(name)).show(ui).clicked() {
-                        draft.set_size(sel.clone(), px);
-                        changed = true;
+                menu_body(ui, |ui| {
+                    let now = current.size.unwrap_or(SIZE_DEFAULT);
+                    for (px, name) in SIZES {
+                        let id = egui::Id::unique(("zalor-format-size", px));
+                        if Radio::new(id, now == px, t(name)).show(ui).clicked() {
+                            draft.set_size(sel.clone(), px);
+                            changed = true;
+                        }
                     }
-                }
+                });
             });
         if IconButton::new(icons::ERASER, t("composer.fmt_clear"))
             .size(BUTTON)

@@ -298,7 +298,7 @@ impl StickerPanel {
             picked = list.get(at).cloned();
         }
         let mut hovered = None;
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .id_salt("zalor-sticker-results")
             .max_height(height)
             .auto_shrink([false, false])
@@ -323,6 +323,7 @@ impl StickerPanel {
                     ui.scroll_to_rect(cell_rect(origin, width, at, 0.0), None);
                 }
             });
+        crate::components::scroll::finger_scroll(ui, &scrolled);
         if hovered.is_some() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
             self.focus = hovered;
         }
@@ -456,6 +457,7 @@ impl StickerPanel {
                 }
             }
         });
+        crate::components::scroll::finger_scroll(ui, &out);
         self.offset = out.state.clamped_offset().y;
         let at = section_at(&tops, self.offset);
         if let Some(section) = sections.get(at)

@@ -5,18 +5,19 @@
 //! paged in from the server or the synced store. Up goes to the next older match, loading older
 //! history when the loaded ones run out.
 
-use egui::{Align, Layout, RichText, Ui, vec2};
+use egui::{Align, Layout, RichText, Ui};
 use zalor_model::search_filter::Filter;
 use zalor_model::{ConvId, State};
 
 use crate::search_filter_ui::{Chips, FilterRow};
 
 use crate::components::icon_button::IconButton;
-use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
+use crate::keyboard::Kind;
 use crate::log_extras::{Highlight, icons};
-use crate::tokens::{size, space};
-use crate::{input_mode, theme};
+use crate::theme;
+use crate::tokens::space;
 
 /// The longest keyword (`search_message.in_chat.max_kw_len`, compact-app-pc @4555669; the
 /// field's `maxLength` @11785000).
@@ -24,7 +25,6 @@ pub const MAX_KEYWORD: usize = 100;
 
 /// Narrower than this, the match count goes under the field.
 const NARROW_BAR: f32 = 480.0;
-const BAR_BUTTON: f32 = 28.0;
 
 /// Pages of older history the search loads by itself looking for a first match.
 pub const AUTO_PAGES: u32 = 20;
@@ -290,84 +290,71 @@ impl SearchBar {
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let shift = ui.input(|i| i.modifiers.shift);
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        ui.spacing_mut().item_spacing.x = space::S;
-        let status = if self.query.trim().is_empty() {
-            String::new()
-        } else if let Some((at, total)) = self.nav.position() {
-            tf(
-                "chat.search_position",
-                &[("current", &at.to_string()), ("total", &total.to_string())],
-            )
-        } else if self.nav.is_waiting() || has_older {
-            t("chat.search_loading").to_owned()
-        } else {
-            t("common.no_matches").to_owned()
-        };
-        let status = RichText::new(status).color(p.text_secondary);
         // Too narrow for the count beside the field: it goes on its own line.
         let narrow = ui.available_width() < NARROW_BAR;
-        let row = vec2(
-            ui.available_width(),
-            input_mode::target(ui.ctx(), size::CONTROL),
-        );
-        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(space::L);
-            if IconButton::new(crate::icons::X, t("chat.search_close"))
-                .size(BAR_BUTTON)
-                .show(ui)
-                .clicked()
-            {
-                self.close();
-            }
-            let can = !self.nav.is_empty();
-            if IconButton::new(crate::icons::CARET_DOWN, t("chat.search_next"))
-                .size(BAR_BUTTON)
-                .enabled(can)
-                .show(ui)
-                .clicked()
-            {
-                moves.extend(self.nav.newer());
-            }
-            if IconButton::new(icons::CARET_UP, t("chat.search_previous"))
-                .size(BAR_BUTTON)
-                .enabled(can || has_older)
-                .show(ui)
-                .clicked()
-            {
-                moves.extend(self.nav.older(has_older));
-            }
-            if !narrow {
-                ui.label(status.clone());
-            }
-            // The field takes what is left but a margin at the window's edge.
-            let room = (ui.available_width() - space::XL).max(40.0);
-            let edit = ui
-                .allocate_ui_with_layout(
-                    vec2(room, row.y),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        TextField::search("zalor-chat-search", &mut self.query)
-                            .hint(t("chat.search_hint"))
-                            .style(FieldStyle::Filled)
-                            .char_limit(MAX_KEYWORD)
-                            .show(ui)
-                    },
-                )
-                .inner;
-            if self.focus {
-                edit.request_focus();
-                self.focus = false;
-            }
-            if edit.lost_focus() && enter {
-                moves.extend(if shift {
-                    self.nav.newer()
+        let mut below = None;
+        ui.horizontal(|ui| {
+            ui.add_space(space::XL);
+            // Right to left: the buttons and the count first, the field takes what is left.
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(space::L);
+                let button = |ui: &mut Ui, glyph, hint, enabled| {
+                    IconButton::new(glyph, hint)
+                        .size(28.0)
+                        .enabled(enabled)
+                        .show(ui)
+                        .clicked()
+                };
+                if button(ui, crate::icons::X, t("chat.search_close"), true) {
+                    self.close();
+                }
+                let can = !self.nav.is_empty();
+                if button(ui, crate::icons::CARET_DOWN, t("chat.search_next"), can) {
+                    moves.extend(self.nav.newer());
+                }
+                let older = can || has_older;
+                if button(ui, icons::CARET_UP, t("chat.search_previous"), older) {
+                    moves.extend(self.nav.older(has_older));
+                }
+                let status = if self.query.trim().is_empty() {
+                    String::new()
+                } else if let Some((at, total)) = self.nav.position() {
+                    tf(
+                        "chat.search_position",
+                        &[("current", &at.to_string()), ("total", &total.to_string())],
+                    )
+                } else if self.nav.is_waiting() || has_older {
+                    t("chat.search_loading").to_owned()
                 } else {
-                    self.nav.older(has_older)
-                });
-                edit.request_focus();
-            }
+                    t("common.no_matches").to_owned()
+                };
+                let status = RichText::new(status).color(p.text_secondary);
+                if narrow {
+                    below = Some(status);
+                } else {
+                    ui.label(status);
+                }
+                let edit = TextField::new("chat-search-field", &mut self.query)
+                    .icon(crate::icons::MAGNIFYING_GLASS)
+                    .hint(t("chat.search_hint"))
+                    .char_limit(MAX_KEYWORD)
+                    .kind(Kind::Search)
+                    .show(ui);
+                if self.focus {
+                    edit.request_focus();
+                    self.focus = false;
+                }
+                if edit.lost_focus() && enter {
+                    moves.extend(if shift {
+                        self.nav.newer()
+                    } else {
+                        self.nav.older(has_older)
+                    });
+                    edit.request_focus();
+                }
+            });
         });
-        if narrow && !self.query.trim().is_empty() {
+        if let Some(status) = below.filter(|_| !self.query.trim().is_empty()) {
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);
                 ui.label(status);

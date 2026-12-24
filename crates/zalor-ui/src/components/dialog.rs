@@ -122,6 +122,18 @@ fn cancel_button(ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
     }
 }
 
+/// The padded body of a modal that draws its own buttons.
+pub fn body<T>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> T) -> T {
+    Frame::new()
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            crate::components::touch_rows(ui);
+            contents(ui)
+        })
+        .inner
+}
+
 /// A closable modal with a body and a [`Footer`].
 #[must_use = "a dialog does nothing until shown"]
 pub struct ConfirmDialog<'a> {

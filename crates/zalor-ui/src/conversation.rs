@@ -432,16 +432,17 @@ fn header_buttons(
         }
         let more = IconButton::new(crate::icons::DOTS_THREE, t("common.more")).show(ui);
         egui::Popup::menu(&more).show(|ui| {
-            crate::components::menu_targets(ui);
-            for &tool in &tools.more {
-                let look = tool_look(tool, state, direct, restricted, chrome);
-                let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
-                    .selected(look.active);
-                if ui.add_enabled(look.enabled, entry).clicked() {
-                    actions.push(tool.action());
-                    ui.close();
+            crate::components::menu_body(ui, |ui| {
+                for &tool in &tools.more {
+                    let look = tool_look(tool, state, direct, restricted, chrome);
+                    let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
+                        .selected(look.active);
+                    if ui.add_enabled(look.enabled, entry).clicked() {
+                        actions.push(tool.action());
+                        ui.close();
+                    }
                 }
-            }
+            });
         });
     });
     actions

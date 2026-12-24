@@ -15,16 +15,21 @@
 //!
 //! The grouping is a plain function ([`day_groups`]) and tested without a window.
 
+use crate::components::scroll::finger_scroll;
 use std::ops::Range;
 
 use chrono::{Datelike, NaiveDate};
 use egui::text::LayoutJob;
-use egui::{Align2, Rect, RichText, ScrollArea, Sense, TextFormat, Ui, vec2};
+use egui::{Align2, Rect, RichText, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, vec2};
 use zalor_model::starred::{STAR_PAGE, StarredMessage};
 use zalor_model::{ConvId, Conversation, MsgId, State, Timestamp};
 
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::{focus_ring, menu_body, place};
 use crate::i18n::t;
-use crate::{avatar, icons, theme, time_fmt};
+use crate::tokens::{radius, space, text};
+use crate::{avatar, icons, input_mode, theme, time_fmt};
 
 const ROW_HEIGHT: f32 = 88.0;
 const HEADING_HEIGHT: f32 = 28.0;
@@ -118,13 +123,13 @@ impl StarredList {
         ui.add_space(2.0);
         ui.label(
             RichText::new(t("star.title"))
-                .font(theme::semibold(16.0))
+                .font(theme::semibold(text::TITLE))
                 .color(p.text),
         );
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         let items = state.starred();
         if items.is_empty() {
-            empty(ui);
+            EmptyState::new(t("star.empty")).icon(icons::STAR).show(ui);
             return out;
         }
         self.visible = self.visible.max(STAR_PAGE).min(items.len());
@@ -150,6 +155,7 @@ impl StarredList {
                 }
             }
         });
+        finger_scroll(ui, &scroll);
         let more = next_visible(
             self.visible,
             items.len(),
@@ -176,10 +182,11 @@ impl StarredList {
         let key = (item.conv.clone(), item.server_id.clone());
         let selected = self.selected.as_ref() == Some(&key);
         if selected {
-            ui.painter().rect_filled(rect, 8.0, p.row_selected);
-        } else if response.hovered() {
-            ui.painter().rect_filled(rect, 8.0, p.row_hover);
+            ui.painter().rect_filled(rect, radius::CARD, p.row_selected);
+        } else if response.contains_pointer() {
+            ui.painter().rect_filled(rect, radius::CARD, p.row_hover);
         }
+        focus_ring(ui, &response, rect, radius::CARD, p.primary);
         let conv = state.conversation(&item.conv);
         let name = state.display_name(&item.sender);
         avatar::Avatar::user(state, &item.sender).paint(
@@ -190,12 +197,21 @@ impl StarredList {
         );
         let left = rect.min.x + 52.0;
         let width = (rect.max.x - left - 32.0).max(40.0);
+        response.widget_info(|| {
+            let label = format!("{name}, {}", item.body.preview_text());
+            WidgetInfo::labeled(Role::Button, true, label)
+        });
+        // The unstar button's room at the right of the title.
+        let side = input_mode::target(ui.ctx(), 24.0);
         let painter = ui.painter();
-        let title = painter.layout_no_wrap(
+        let mut title = LayoutJob::single_section(
             format!("{name} - {}", sent_label(item.ts)),
-            theme::semibold(13.0),
-            p.text,
+            TextFormat::simple(theme::semibold(text::SMALL), p.text),
         );
+        title.wrap = egui::text::TextWrapping::truncate_at_width(
+            (rect.max.x - left - side - space::XS).max(40.0),
+        );
+        let title = painter.layout_job(title);
         painter.galley(egui::pos2(left, rect.min.y + 10.0), title, p.text);
         let mut job = LayoutJob::single_section(
             item.body.preview_text(),
@@ -210,71 +226,49 @@ impl StarredList {
         let foot = painter.layout(footer(conv), theme::regular(12.0), p.text_secondary, width);
         painter.galley(egui::pos2(left, rect.max.y - 22.0), foot, p.text_secondary);
 
-        // The unstar button, on hover.
-        let button = Rect::from_center_size(rect.right_top() + vec2(-18.0, 20.0), vec2(24.0, 24.0));
-        let mut unstarred = false;
-        if response.hovered() || response.context_menu_opened() {
-            let b = ui
-                .interact(button, response.id.with("unstar"), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(t("msg.unstar"));
-            ui.painter().text(
-                button.center(),
-                Align2::CENTER_CENTER,
-                icons::STAR,
-                theme::regular(18.0),
-                if b.hovered() { p.text } else { p.primary },
-            );
-            if b.clicked() {
-                out.push(StarAction::Unstar(
-                    item.conv.clone(),
-                    item.server_id.clone(),
-                ));
-                unstarred = true;
-            }
+        // The unstar button: on hover or keyboard focus with a mouse, always under a finger.
+        let button = Rect::from_min_size(
+            rect.right_top() + vec2(-side - space::XS, space::XS),
+            vec2(side, side),
+        );
+        let unstarred = (input_mode::is_touch(ui.ctx())
+            || response.contains_pointer()
+            || response.context_menu_opened())
+            && place(
+                ui,
+                button,
+                IconButton::new(icons::STAR, t("msg.unstar"))
+                    .size(24.0)
+                    .color(Some(p.primary)),
+            )
+            .clicked();
+        if unstarred {
+            out.push(StarAction::Unstar(
+                item.conv.clone(),
+                item.server_id.clone(),
+            ));
         }
         if response.clicked() && !unstarred {
             self.selected = Some(key.clone());
             out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
         }
         response.context_menu(|ui| {
-            if ui.button(t("star.jump")).clicked() {
-                self.selected = Some(key.clone());
-                out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
-                ui.close();
-            }
-            if ui.button(t("msg.unstar")).clicked() {
-                out.push(StarAction::Unstar(
-                    item.conv.clone(),
-                    item.server_id.clone(),
-                ));
-                ui.close();
-            }
+            menu_body(ui, |ui| {
+                if ui.button(t("star.jump")).clicked() {
+                    self.selected = Some(key.clone());
+                    out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
+                    ui.close();
+                }
+                if ui.button(t("msg.unstar")).clicked() {
+                    out.push(StarAction::Unstar(
+                        item.conv.clone(),
+                        item.server_id.clone(),
+                    ));
+                    ui.close();
+                }
+            });
         });
     }
-}
-
-/// The empty list: a large star and the hint.
-fn empty(ui: &mut Ui) {
-    let p = theme::palette(ui);
-    ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        ui.label(
-            RichText::new(icons::STAR)
-                .font(theme::regular(56.0))
-                .color(p.text_secondary.gamma_multiply(0.5)),
-        );
-        ui.add_space(12.0);
-        ui.add_sized(
-            [ui.available_width() - 26.0, 0.0],
-            egui::Label::new(
-                RichText::new(t("star.empty"))
-                    .font(theme::regular(14.0))
-                    .color(p.text_secondary),
-            )
-            .wrap(),
-        );
-    });
 }
 
 #[cfg(test)]

@@ -5,14 +5,20 @@
 //!
 //! Mute is in the same menu, kept by the settings ([`crate::mute`]).
 
-use egui::{Color32, Context, Sense, Ui, vec2};
+use egui::{Color32, Context, RichText, Role, Sense, Ui, WidgetInfo, vec2};
 use zalor_model::list_actions::LABEL_COLORS;
 use zalor_model::{ChatTab, Command, ConvId, Label, State, Timestamp};
 
+use crate::components::button::Button;
+use crate::components::dialog::{self, Choice, ConfirmDialog};
+use crate::components::switch::Switch;
+use crate::components::text_field::TextField;
+use crate::components::{focus_ring, menu_body};
 use crate::i18n::t;
 use crate::mute::{MuteChoice, MuteRequest};
 use crate::row_dialogs::Extra;
-use crate::{modal, theme};
+use crate::tokens::{radius, size, space, text};
+use crate::{input_mode, modal, theme};
 
 /// What the user asked of the chat list. [`apply`] turns it into model changes and commands.
 #[derive(Clone, PartialEq, Eq)]
@@ -264,14 +270,16 @@ pub fn show_menu(
             }
             MenuItem::Mute { muted: false } => {
                 ui.menu_button(t("mute.mute"), |ui| {
-                    if let Some(choice) = mute_choices(ui) {
-                        out.mutes.push(MuteRequest {
-                            conv: conv.as_str().to_owned(),
-                            choice: Some(choice),
-                            exceptions: None,
-                        });
-                        ui.close();
-                    }
+                    menu_body(ui, |ui| {
+                        if let Some(choice) = mute_choices(ui) {
+                            out.mutes.push(MuteRequest {
+                                conv: conv.as_str().to_owned(),
+                                choice: Some(choice),
+                                exceptions: None,
+                            });
+                            ui.close();
+                        }
+                    });
                 });
             }
         }
@@ -281,20 +289,29 @@ pub fn show_menu(
 /// "Still notify for": what gets through this muted conversation. A 1-1 chat has no mentions.
 fn exception_menu(ui: &mut Ui, conv: &ConvId, group: bool, out: &mut MenuOutput) {
     ui.menu_button(t("mute.still_notify"), |ui| {
-        let mut wanted = crate::mute::published_exceptions(ui.ctx(), conv.as_str());
-        let before = wanted;
-        if group {
-            ui.checkbox(&mut wanted.me, t("mute.except_me"));
-            ui.checkbox(&mut wanted.all, t("mute.except_all"));
-        }
-        ui.checkbox(&mut wanted.reminders, t("mute.except_reminders"));
-        if wanted != before {
-            out.mutes.push(MuteRequest {
-                conv: conv.as_str().to_owned(),
-                choice: None,
-                exceptions: Some(wanted),
-            });
-        }
+        ui.set_min_width(220.0);
+        menu_body(ui, |ui| {
+            let mut wanted = crate::mute::published_exceptions(ui.ctx(), conv.as_str());
+            let before = wanted;
+            let line = |ui: &mut Ui, on: &mut bool, label: &'static str| {
+                let id = egui::Id::unique(("mute-except", conv.as_str(), label));
+                if Switch::new(id, *on).show_row(ui, t(label), None).clicked() {
+                    *on = !*on;
+                }
+            };
+            if group {
+                line(ui, &mut wanted.me, "mute.except_me");
+                line(ui, &mut wanted.all, "mute.except_all");
+            }
+            line(ui, &mut wanted.reminders, "mute.except_reminders");
+            if wanted != before {
+                out.mutes.push(MuteRequest {
+                    conv: conv.as_str().to_owned(),
+                    choice: None,
+                    exceptions: Some(wanted),
+                });
+            }
+        });
     });
 }
 
@@ -334,57 +351,69 @@ pub fn label_color(hex: &str) -> Color32 {
     Color32::GRAY
 }
 
+/// One label of a menu: its tag and name, a fill when `marked`, and a tick when `checked`.
+pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -> egui::Response {
+    let p = theme::palette(ui);
+    let height = input_mode::target(ui.ctx(), 24.0);
+    let width = ui.available_width().max(170.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::Button, true, marked || checked, l.display_name())
+    });
+    if response.hovered() || marked {
+        ui.painter().rect_filled(rect, radius::SMALL, p.row_hover);
+    }
+    focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+    tag_glyph(
+        ui.painter(),
+        rect.left_center() + vec2(10.0, 0.0),
+        13.0,
+        label_color(&l.color),
+    );
+    ui.painter().text(
+        rect.left_center() + vec2(26.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        l.display_name(),
+        theme::regular(text::BODY),
+        p.text,
+    );
+    if checked {
+        ui.painter().text(
+            rect.right_center() - vec2(space::M, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            crate::icons::CHECK,
+            egui::FontId::proportional(size::ICON_SMALL),
+            p.primary,
+        );
+    }
+    response
+}
+
 fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
     let current = state.label_of(conv).map(|l| l.id);
     ui.menu_button(t("list.label"), |ui| {
         ui.set_min_width(170.0);
-        for l in state.labels() {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());
-            if response.hovered() {
-                ui.painter()
-                    .rect_filled(rect, 4.0, theme::palette(ui).row_hover);
+        menu_body(ui, |ui| {
+            for l in state.labels() {
+                if label_entry(ui, l, false, current == Some(l.id)).clicked() {
+                    // Clicking the current label takes it off, as the official menu's check does.
+                    let target = (current != Some(l.id)).then_some(l.id);
+                    out.intents.push(ListIntent::Assign(conv.clone(), target));
+                    ui.close();
+                }
             }
-            tag_glyph(
-                ui.painter(),
-                rect.left_center() + vec2(10.0, 0.0),
-                13.0,
-                label_color(&l.color),
-            );
-            ui.painter().text(
-                rect.left_center() + vec2(26.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                l.display_name(),
-                theme::regular(14.0),
-                theme::palette(ui).text,
-            );
-            if current == Some(l.id) {
-                ui.painter().text(
-                    rect.right_center() - vec2(8.0, 0.0),
-                    egui::Align2::RIGHT_CENTER,
-                    crate::icons::CHECK,
-                    egui::FontId::proportional(14.0),
-                    theme::palette(ui).primary,
-                );
+            if !state.labels().is_empty() {
+                ui.separator();
             }
-            if response.clicked() {
-                // Clicking the current label takes it off, as the official menu's check does.
-                let target = (current != Some(l.id)).then_some(l.id);
-                out.intents.push(ListIntent::Assign(conv.clone(), target));
+            if current.is_some() && ui.button(t("list.no_label")).clicked() {
+                out.intents.push(ListIntent::Assign(conv.clone(), None));
                 ui.close();
             }
-        }
-        if !state.labels().is_empty() {
-            ui.separator();
-        }
-        if current.is_some() && ui.button(t("list.no_label")).clicked() {
-            out.intents.push(ListIntent::Assign(conv.clone(), None));
-            ui.close();
-        }
-        if ui.button(t("list.manage_labels")).clicked() {
-            out.manage_labels = true;
-            ui.close();
-        }
+            if ui.button(t("list.manage_labels")).clicked() {
+                out.manage_labels = true;
+                ui.close();
+            }
+        });
     });
 }
 
@@ -392,37 +421,24 @@ fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput
 pub fn delete_dialog(ctx: &Context, state: &State, pending: &mut Option<ConvId>) -> Option<ConvId> {
     let conv = pending.clone()?;
     let name = state.conversation(&conv).map_or("", |c| c.name.as_str());
-    let mut confirmed = false;
-    let mut cancelled = false;
-    let ((), closed) = modal::show(ctx, "chat-delete", t("list.delete"), 380.0, true, |ui| {
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.vertical(|ui| {
-                crate::modal::max_width(ui, 340.0);
-                ui.label(egui::RichText::new(name).strong());
-                ui.label(t("list.delete_body"));
-            });
+    let (choice, ()) = ConfirmDialog::new("chat-delete", t("list.delete"), t("list.delete"))
+        .danger()
+        .width(380.0)
+        .show(ctx, |ui| {
+            ui.label(RichText::new(name).strong());
+            ui.label(t("list.delete_body"));
         });
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            cancelled = ui.button(t("common.cancel")).clicked();
-            let red = theme::palette(ui).error;
-            confirmed = ui
-                .button(egui::RichText::new(t("list.delete")).color(red))
-                .clicked();
-        });
-        ui.add_space(12.0);
-    });
-    if confirmed {
-        *pending = None;
-        return Some(conv);
+    match choice {
+        Some(Choice::Confirm) => {
+            *pending = None;
+            Some(conv)
+        }
+        Some(Choice::Cancel) => {
+            *pending = None;
+            None
+        }
+        None => None,
     }
-    if cancelled || closed {
-        *pending = None;
-    }
-    None
 }
 
 /// The label manager: list, rename, recolour, delete, create.
@@ -458,39 +474,18 @@ impl LabelManager {
             400.0,
             true,
             |ui| {
-                ui.add_space(8.0);
-                if state.labels().is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
+                dialog::body(ui, |ui| {
+                    if state.labels().is_empty() {
                         ui.weak(t("list.no_labels"));
-                    });
-                }
-                for l in state.labels() {
-                    self.label_row(ui, l, &mut intents);
-                }
-                ui.add_space(8.0);
-                ui.separator();
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    let color = LABEL_COLORS[self.new_color % LABEL_COLORS.len()];
-                    color_dot(ui, color, &mut self.new_color);
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(&mut self.new_text)
-                            .hint_text(t("list.new_label"))
-                            .desired_width(200.0),
-                    );
-                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (ui.button(t("common.add")).clicked() || enter)
-                        && !self.new_text.trim().is_empty()
-                    {
-                        intents.push(ListIntent::CreateLabel {
-                            text: std::mem::take(&mut self.new_text),
-                            color: color.to_owned(),
-                        });
                     }
+                    for l in state.labels() {
+                        self.label_row(ui, l, &mut intents);
+                    }
+                    ui.add_space(space::M);
+                    ui.separator();
+                    ui.add_space(space::XS);
+                    self.new_label_row(ui, &mut intents);
                 });
-                ui.add_space(12.0);
             },
         );
         if closed {
@@ -500,47 +495,74 @@ impl LabelManager {
         intents
     }
 
-    fn label_row(&mut self, ui: &mut Ui, l: &Label, intents: &mut Vec<ListIntent>) {
+    /// The colour, the name field and "Add".
+    fn new_label_row(&mut self, ui: &mut Ui, intents: &mut Vec<ListIntent>) {
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
-            tag_glyph(ui.painter(), rect.center(), 14.0, label_color(&l.color));
-            if let Some((id, draft)) = self.editing.as_mut().filter(|(id, _)| *id == l.id) {
-                ui.add(egui::TextEdit::singleline(draft).desired_width(160.0));
-                // A colour dot cycles through the presets.
-                let at = LABEL_COLORS
-                    .iter()
-                    .position(|c| c.eq_ignore_ascii_case(&l.color))
-                    .unwrap_or(0);
-                let mut next = at;
-                color_dot(ui, &l.color, &mut next);
-                let id = *id;
-                let name = draft.clone();
-                if next != at {
-                    intents.push(ListIntent::EditLabel {
-                        id,
-                        text: l.display_name(),
-                        color: LABEL_COLORS[next % LABEL_COLORS.len()].to_owned(),
+            let color = LABEL_COLORS[self.new_color % LABEL_COLORS.len()];
+            color_dot(ui, color, &mut self.new_color);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let add = Button::secondary(t("common.add")).show(ui).clicked();
+                let edit = TextField::new("chat-label-new", &mut self.new_text)
+                    .hint(t("list.new_label"))
+                    .show(ui);
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (add || enter) && !self.new_text.trim().is_empty() {
+                    intents.push(ListIntent::CreateLabel {
+                        text: std::mem::take(&mut self.new_text),
+                        color: color.to_owned(),
                     });
                 }
-                if ui.button(t("common.save")).clicked() {
-                    intents.push(ListIntent::EditLabel {
-                        id,
-                        text: name,
-                        color: l.color.clone(),
-                    });
+            });
+        });
+    }
+
+    fn label_row(&mut self, ui: &mut Ui, l: &Label, intents: &mut Vec<ListIntent>) {
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
+            tag_glyph(ui.painter(), rect.center(), 14.0, label_color(&l.color));
+            let mut saved = false;
+            if let Some((id, draft)) = self.editing.as_mut().filter(|(id, _)| *id == l.id) {
+                let id = *id;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let save = Button::secondary(t("common.save")).show(ui).clicked();
+                    // A colour dot cycles through the presets.
+                    let at = LABEL_COLORS
+                        .iter()
+                        .position(|c| c.eq_ignore_ascii_case(&l.color))
+                        .unwrap_or(0);
+                    let mut next = at;
+                    color_dot(ui, &l.color, &mut next);
+                    TextField::new("chat-label-edit", draft).show(ui);
+                    if next != at {
+                        intents.push(ListIntent::EditLabel {
+                            id,
+                            text: l.display_name(),
+                            color: LABEL_COLORS[next % LABEL_COLORS.len()].to_owned(),
+                        });
+                    }
+                    if save {
+                        intents.push(ListIntent::EditLabel {
+                            id,
+                            text: draft.clone(),
+                            color: l.color.clone(),
+                        });
+                        saved = true;
+                    }
+                });
+                if saved {
                     self.editing = None;
                 }
             } else {
-                ui.label(l.display_name());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(12.0);
-                    if ui.small_button(t("common.delete")).clicked() {
+                    if Button::danger(t("common.delete")).show(ui).clicked() {
                         intents.push(ListIntent::DeleteLabel(l.id));
                     }
-                    if ui.small_button(t("list.rename")).clicked() {
+                    if Button::text(t("list.rename")).show(ui).clicked() {
                         self.editing = Some((l.id, l.display_name()));
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(l.display_name()).truncate());
+                    });
                 });
             }
         });
@@ -549,9 +571,13 @@ impl LabelManager {
 
 /// A round colour swatch; clicking it picks the next preset into `index`.
 fn color_dot(ui: &mut Ui, hex: &str, index: &mut usize) {
-    let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+    let side = input_mode::target(ui.ctx(), 20.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("list.label")));
     ui.painter()
         .circle_filled(rect.center(), 8.0, label_color(hex));
+    let ring = theme::palette(ui).primary;
+    focus_ring(ui, &response, rect, radius::SMALL, ring);
     if response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()

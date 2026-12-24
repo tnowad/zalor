@@ -232,7 +232,7 @@ pub fn popup(
                     ui.weak(t("common.no_matches"));
                     return;
                 }
-                egui::ScrollArea::vertical()
+                let scrolled = egui::ScrollArea::vertical()
                     .max_height(list)
                     .show(ui, |ui| {
                         for (i, c) in candidates.iter().enumerate() {
@@ -313,6 +313,7 @@ pub fn popup(
                             }
                         }
                     });
+                crate::components::scroll::finger_scroll(ui, &scrolled);
             });
         });
     clicked

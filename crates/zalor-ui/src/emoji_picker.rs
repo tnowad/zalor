@@ -303,10 +303,11 @@ fn bar_height(ctx: &egui::Context) -> f32 {
 /// The bottom bar: one button per section, the one in view highlighted. Returns the clicked one.
 fn bar(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> {
     let mut clicked = None;
-    egui::ScrollArea::horizontal()
+    let scrolled = egui::ScrollArea::horizontal()
         .id_salt("zalor-emoji-bar")
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .show(ui, |ui| clicked = bar_buttons(ui, sections, active));
+    crate::components::scroll::finger_scroll(ui, &scrolled);
     clicked
 }
 
@@ -396,7 +397,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     let mut tops: Vec<(usize, f32)> = Vec::new();
     let mut clip_top = 0.0;
     let height = body_height(ui.ctx(), GRID_HEIGHT, chrome);
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-emoji-picker")
         .max_height(height)
         .min_scrolled_height(height)
@@ -448,6 +449,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                     }
                 });
         });
+    crate::components::scroll::finger_scroll(ui, &scrolled);
     if let Some(section) = jump {
         state.active = section;
     } else if let Some((section, _)) = tops.iter().rev().find(|(_, top)| *top <= clip_top + 8.0) {
