@@ -157,6 +157,14 @@ pub fn history_path(data_dir: &Path) -> PathBuf {
     data_dir.join(HISTORY_FILE)
 }
 
+/// The imported history of earlier versions, when its messages show it is not `account`'s:
+/// whose it is and its file, for Settings, Data & storage ([`zalor_backend::storage`]).
+pub fn others_old_history(data_dir: &Path, account: &str) -> Option<(String, PathBuf)> {
+    let path = history_path(data_dir);
+    let owner = load_history(&path).ok()?.owner()?;
+    (owner != account && account_history_path(data_dir, &owner).is_some()).then_some((owner, path))
+}
+
 /// `<data dir>/imported-history/<uid>.json`; `None` for a uid that is not a plain id.
 pub fn account_history_path(data_dir: &Path, uid: &str) -> Option<PathBuf> {
     crate::cache::path_for(Path::new(""), uid)?;

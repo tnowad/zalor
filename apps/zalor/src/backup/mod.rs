@@ -32,7 +32,7 @@ mod runner;
 mod scope;
 
 pub use archive::Dirs;
-pub use history::{history_path, load_history};
+pub use history::{history_path, load_history, others_old_history};
 pub use runner::BackupRunner;
 
 /// The imported history of earlier versions, which has no owner, in the data directory.

@@ -3,7 +3,7 @@
 //! reports, and the conversation list of the "review and clean up" page.
 //!
 //! Behaviour and defaults follow the Zalo PC 26.12.10 bundle; `docs/re/storage-management.md` lists
-//! every rule with where it was read. Scanning and deleting are the app's (`apps/zalor/src/storage.rs`);
+//! every rule with where it was read. Scanning and deleting are the app's (`zalor-backend`, `storage.rs`);
 //! this module has no I/O.
 
 use serde::{Deserialize, Serialize};

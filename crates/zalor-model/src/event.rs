@@ -41,7 +41,13 @@ pub enum ClientEvent {
     /// the network brings later. Ignored once signed in as another account.
     Restored(Box<crate::state::Snapshot>),
     LoggedIn(Account),
+    /// The user signed out: what the account left here is removed.
     LoggedOut {
+        reason: Option<String>,
+    },
+    /// There is no session to sign in with: none is stored, it cannot be read, or the server
+    /// refused it. The sign-in screen shows, and nothing of any account is deleted.
+    SessionUnavailable {
         reason: Option<String>,
     },
     Connection(ConnectionState),
@@ -479,6 +485,7 @@ zalo_redact::redacted_debug!(
         QrExpired,
         LoginFailed,
         LoggedOut,
+        SessionUnavailable,
         Connection,
         ProfilesLoaded,
         ConversationsLoaded,

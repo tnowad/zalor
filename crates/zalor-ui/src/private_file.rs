@@ -30,22 +30,20 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, path)
 }
 
-/// Moves a file that cannot be read out of the way of the one about to be written, to the
-/// first free name of `.bad`, `.bad2` and so on: an earlier one is not lost either.
+/// Moves a file that cannot be read out of the way of the one about to be written: to `.bad`,
+/// and to `.bad2` while there is a `.bad`, so that the first copy is not lost.
 pub(crate) fn keep_aside(path: &Path) -> io::Result<()> {
-    let named = |n: u32| {
+    let named = |suffix: &str| {
         let mut bad = path.as_os_str().to_owned();
-        bad.push(if n == 1 {
-            ".bad".to_owned()
-        } else {
-            format!(".bad{n}")
-        });
+        bad.push(suffix);
         PathBuf::from(bad)
     };
-    let bad = (1..100)
-        .map(named)
-        .find(|bad| !bad.exists())
-        .unwrap_or_else(|| named(1));
+    let first = named(".bad");
+    let bad = if first.exists() {
+        named(".bad2")
+    } else {
+        first
+    };
     match fs::rename(path, bad) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),

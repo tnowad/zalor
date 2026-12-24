@@ -83,6 +83,8 @@ mod vault_tests {
     struct FakeKeyring {
         entries: Mutex<HashMap<String, String>>,
         broken: bool,
+        /// Like a phone's key store: a missing key never comes back.
+        final_loss: bool,
     }
 
     impl SecretBackend for FakeKeyring {
@@ -105,6 +107,9 @@ mod vault_tests {
         fn delete(&self, account: &str) -> zalo_client::Result<()> {
             self.entries.lock().unwrap().remove(account);
             Ok(())
+        }
+        fn loss_is_final(&self) -> bool {
+            self.final_loss
         }
     }
 
@@ -171,6 +176,41 @@ mod vault_tests {
     }
 
     #[test]
+    fn a_plain_store_is_sealed_as_soon_as_there_is_a_key() {
+        let root = dir("migrate");
+        let e = E2ee::open(Some(&root), "42", None);
+        let reg = put_identity(&e);
+        let path = store_path(&root, "42");
+        std::fs::write(path.with_extension("tmp"), "left over").unwrap();
+        assert!(!E2eeStore::is_sealed(&path));
+        let e = E2ee::open(Some(&root), "42", Some(&FakeKeyring::default()));
+        assert!(E2eeStore::is_sealed(&path));
+        assert!(!path.with_extension("tmp").exists());
+        assert!(!path.with_extension("sealing").exists());
+        assert_eq!(e.store().local.as_ref().unwrap().registration_id, reg);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_key_lost_for_good_keeps_the_old_store_aside_and_starts_anew() {
+        let root = dir("final");
+        let e = E2ee::open(Some(&root), "42", Some(&FakeKeyring::default()));
+        put_identity(&e);
+        let path = store_path(&root, "42");
+        let before = std::fs::read(&path).unwrap();
+        let emptied = FakeKeyring {
+            final_loss: true,
+            ..FakeKeyring::default()
+        };
+        let e = E2ee::open(Some(&root), "42", Some(&emptied));
+        assert!(e.blocked().is_none());
+        assert!(e.store().local.is_none());
+        let kept = root.join("e2ee").join("42.json.unreadable");
+        assert_eq!(std::fs::read(kept).unwrap(), before);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_sealed_store_without_its_key_is_left_alone() {
         let root = dir("locked");
         let keyring = FakeKeyring::default();
@@ -200,6 +240,28 @@ mod vault_tests {
             E2ee::open(Some(&root), "42", None).blocked(),
             Some(STORE_LOCKED)
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// On a phone, the stores of accounts that are not signed in are sealed at start-up too.
+    #[test]
+    fn a_phone_seals_every_accounts_store_at_start_up() {
+        let root = dir("startup-seal");
+        let plain = [store_path(&root, "42"), store_path(&root, "43")];
+        for uid in ["42", "43"] {
+            put_identity(&E2ee::open(Some(&root), uid, None));
+        }
+        std::fs::write(plain[0].with_extension("tmp"), "left over").unwrap();
+        // A desktop keyring can be locked or another user's: nothing moves without a sign-in.
+        seal_stores(&root, &FakeKeyring::default());
+        assert!(plain.iter().all(|p| !E2eeStore::is_sealed(p)));
+        let phone = FakeKeyring {
+            final_loss: true,
+            ..FakeKeyring::default()
+        };
+        seal_stores(&root, &phone);
+        assert!(plain.iter().all(|p| E2eeStore::is_sealed(p)));
+        assert!(!plain[0].with_extension("tmp").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

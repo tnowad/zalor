@@ -31,8 +31,8 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 
 `settings.json`, `accounts/<uid>.json` and Android's `notify.json` are read value by value
 (`crates/zalor-ui/src/stored.rs`): one that cannot be read takes its default, the rest stay. A
-file that was not read in full is moved aside to `<name>.bad` (`.bad2`, ...) before anything is
-written over it.
+file that was not read in full is moved aside to `<name>.bad` before anything is written over it
+(to `<name>.bad2` while there is a `.bad`).
 
 The app lock is kept in `app_lock.json` beside them, with a copy in the settings file. If its
 own file is damaged the copy is used; if neither can be read, and nothing says there was no

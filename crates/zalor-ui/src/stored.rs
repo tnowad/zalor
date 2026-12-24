@@ -2,7 +2,8 @@
 //! lock) so that damage costs as little as possible:
 //!
 //! - a value that cannot be read costs only itself, not the whole file;
-//! - a file that was not read in full is moved aside (`.bad`) before anything is written over it;
+//! - a file that was not read in full is moved aside (`.bad`, `.bad2`) before anything is
+//!   written over it;
 //! - the app lock has a file of its own, and fails closed: when a lock was set and cannot be
 //!   read, the app stays locked and signing out is the way out.
 

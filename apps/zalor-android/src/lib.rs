@@ -11,6 +11,7 @@ mod live;
 mod media;
 mod notify;
 mod platform;
+mod vault;
 
 use std::time::Duration;
 
@@ -52,7 +53,18 @@ extern "Rust" fn android_main(app: AndroidApp) {
     };
     // winit allows one event loop per process, and Android reuses the process for the next
     // activity: end it, so that the next start is a fresh one.
-    std::process::exit(status);
+    end_process(status);
+}
+
+/// Ends the process without the C library's exit handlers: they destroy globals that the
+/// system's threads (rendering, binder, ours in Java) may still be using, which aborts on some
+/// phones. Everything zalor writes is on disk by now.
+#[expect(unsafe_code, reason = "_exit is a C function")]
+fn end_process(status: i32) -> ! {
+    unsafe extern "C" {
+        safe fn _exit(status: i32) -> !;
+    }
+    _exit(status)
 }
 
 /// Gives what earlier versions stored for every account together to its owner, or sets it
@@ -104,6 +116,12 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     platform::install(&app);
     notify::install_call_hook();
     if !live::DEMO {
+        // Before anything reads a secret. Without it the files stay plain in the app's own
+        // directory, and sealed ones ask for a new sign-in.
+        match vault::install(&app) {
+            Ok(()) => zalo_client::seal::seal_key_files(),
+            Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
+        }
         // Before the client starts, which removes what earlier sign-outs left.
         migrate_account_data(app.internal_data_path().as_deref());
     }

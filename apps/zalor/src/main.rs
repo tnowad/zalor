@@ -25,14 +25,13 @@ mod notify;
 mod settings;
 mod speech;
 mod startup;
-mod storage;
 mod system;
 mod tray;
 
 use std::process::ExitCode;
 use std::time::Duration;
 
-use zalor_backend::{backend, cache, real, service, video};
+use zalor_backend::{backend, cache, real, service, storage, video};
 use zalor_model::{Command, VideoFeed};
 
 use backend::ClientThread;
@@ -394,6 +393,7 @@ fn main() -> ExitCode {
     }
     if let Some(mut dirs) = storage::Dirs::system() {
         dirs.config = storage_config;
+        dirs.old_history = Some(backup::others_old_history);
         integration = integration.with_storage(storage::StorageRunner::new(dirs, waker.clone()));
     }
     if let Some(guard) = start_guard {

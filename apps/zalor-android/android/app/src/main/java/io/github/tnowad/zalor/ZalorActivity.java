@@ -18,6 +18,8 @@ public class ZalorActivity extends NativeActivity {
 
     private ImeView ime;
     private FileActions files;
+    /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
+    private final Vault vault = new Vault();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -30,6 +32,11 @@ public class ZalorActivity extends NativeActivity {
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         Notify.attach(this, savedInstanceState == null);
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
+    public Vault vault() {
+        return vault;
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */
