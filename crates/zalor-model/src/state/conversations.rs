@@ -127,10 +127,12 @@ impl State {
     /// Opens `conv`: clears its unread count and asks for history and a read receipt as needed.
     pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
         let mut commands = Vec::new();
+        // Used up even when nothing opens: a pass must not wait for the chat to come back.
+        let passed = self.list.pin_passed.take().as_ref() == Some(conv);
         // Its history could be that of a hidden chat.
         if self.hidden_withheld()
             || !self.conversations.contains_key(conv)
-            || self.hold_for_pin(conv)
+            || self.hold_for_pin(conv, passed)
         {
             return commands;
         }

@@ -101,7 +101,8 @@ impl State {
         self.list.pin_asked = None;
     }
 
-    /// Lets the next [`Self::open_conversation`] of `conv` through: its PIN was just given.
+    /// Lets `conv` through if it is what the next [`Self::open_conversation`] opens: its PIN was
+    /// just given.
     pub fn allow_hidden(&mut self, conv: &ConvId) {
         self.list.pin_passed = Some(conv.clone());
     }
@@ -124,16 +125,13 @@ impl State {
     }
 
     /// Whether opening `conv` needs the PIN first; then it is asked for.
-    pub(in crate::state) fn hold_for_pin(&mut self, conv: &ConvId) -> bool {
-        let asks = self.list.hidden.contains(conv)
-            && self.active.as_ref() != Some(conv)
-            && self.list.pin_passed.as_ref() != Some(conv);
+    pub(in crate::state) fn hold_for_pin(&mut self, conv: &ConvId, passed: bool) -> bool {
+        let asks = !passed && self.list.hidden.contains(conv) && self.active.as_ref() != Some(conv);
         if asks {
             self.list.pin_asked = Some(conv.clone());
             self.changes += 1;
         } else {
             self.list.pin_asked = None;
-            self.list.pin_passed = None;
         }
         asks
     }

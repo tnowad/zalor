@@ -193,6 +193,27 @@ fn a_hidden_chat_opens_only_with_its_pin() {
     assert_eq!(s.active(), Some(&conv("h")));
 }
 
+/// The chat was gone when the pass was to be used, or another one was opened instead: the pass
+/// does not wait for it.
+#[test]
+fn an_unused_pin_pass_does_not_outlive_the_next_open() {
+    let mut s = signed_in();
+    s.apply(hidden_set(&["h", "late"]));
+    s.allow_hidden(&conv("late"));
+    assert!(s.open_conversation(&conv("late")).is_empty());
+    s.apply(ClientEvent::ConversationsLoaded(vec![direct("late", 0)]));
+    s.open_conversation(&conv("late"));
+    assert_eq!(s.active(), None);
+    assert_eq!(s.pin_request(), Some(&conv("late")));
+
+    s.allow_hidden(&conv("h"));
+    s.open_conversation(&conv("late"));
+    assert_eq!(s.pin_request(), Some(&conv("late")), "not h's pass");
+    s.open_conversation(&conv("h"));
+    assert_eq!(s.active(), None);
+    assert_eq!(s.pin_request(), Some(&conv("h")));
+}
+
 /// "Message" on a contact whose chat is hidden, which the server's chat list leaves out.
 #[test]
 fn messaging_a_hidden_contact_asks_for_the_pin() {
