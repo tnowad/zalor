@@ -488,6 +488,7 @@ impl UiApp {
             back: !popout && mode.single_pane(),
             compact: mode.single_pane(),
             search_open: false,
+            alone: popout,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(theme::palette(ui).surface))
