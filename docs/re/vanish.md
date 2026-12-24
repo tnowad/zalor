@@ -83,7 +83,8 @@ answer without `convers`, or an entry without `destId` or `ttl`, counts as unrea
 **When a time counts as known.** The list has been read on this connection (the PC reads it again
 after a reconnect), or the chat's time was told since, and no change of that chat is on its way or
 unanswered. A send waits 5 s at most for that, the wait for a change included; each request is
-given the same 5 s. One task reads the list, again after pauses that double from 2 s to 5 min
+given the same 5 s. Until then the message still counts as waiting: it can be cancelled, its chat
+deleted or blocked, or the app closed, and nothing of it has left. One task reads the list, again after pauses that double from 2 s to 5 min
 while it fails, and every waiting message shares that read. A list asked for before a change does
 not undo it.
 
@@ -91,8 +92,11 @@ not undo it.
 time told in this session or kept in the chat cache, and whether its newest text disappears.
 
 - A sign of a timer: sent with it, and the chat says so once.
-- The signs disagree, or a change got no answer: that message alone is held, with "Send with
-  <time>" and "Send without a time limit". A task's message and a forward fail instead.
+- The signs disagree, or a change got no answer: the message is held, with "Send with <time>"
+  and "Send without a time limit", and the later ones of the chat wait behind it. It goes by
+  itself once the list is read. The answer is kept for the chat, also over a restart
+  (`outbox/<uid>.times.json`), until the list is read, a time is told or changed, or a newer text
+  says otherwise; a task's message and a forward use it, and fail while there is none.
 - No sign: sent without a time limit, and the chat says once that it could not be checked. A
   timer set elsewhere, with nothing here to show it, is missed this way.
 

@@ -153,6 +153,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         outbox_store::path(root, uid).map(|p| p.with_extension("json.tmp")),
         outbox_store::path(root, uid).map(|p| p.with_extension("json.bad")),
         outbox_store::lock_path(root, uid),
+        outbox_store::choices_path(root, uid),
         recent_store::path(root, uid),
         recent_store::words_path(root, uid),
         todo_store::path(root, uid),
