@@ -79,6 +79,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private String publicText = "";
     private String you = "";
     String serviceText = "";
+    private String failedText;
+    private String declineLabel;
+    private String acceptLabel;
+    String inCallText;
 
     private static native void nativeAttach(Notify notify);
     private static native void nativeForeground(boolean foreground);
@@ -95,6 +99,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private Notify(Context context) {
         this.context = context.getApplicationContext();
         manager = this.context.getSystemService(NotificationManager.class);
+        // Until configure() gives them in the app's language.
+        failedText = context.getString(R.string.notify_failed);
+        declineLabel = context.getString(R.string.notify_decline);
+        acceptLabel = context.getString(R.string.notify_accept);
+        inCallText = context.getString(R.string.notify_in_call);
     }
 
     /** Null in a process the activity never started: the native library is not loaded then. */
@@ -187,7 +196,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     // ---- called from Rust -----------------------------------------------------------------------
 
     /** labels: messages, quiet, calls, service channel; service text; read; reply; reply hint;
-     *  lock-screen text; "you". */
+     *  lock-screen text; "you"; not sent; decline; answer; call in progress. */
     public synchronized void configure(String[] labels) {
         serviceText = labels[4];
         readLabel = labels[5];
@@ -195,6 +204,10 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         replyHint = labels[7];
         publicText = labels[8];
         you = labels[9];
+        failedText = labels[10];
+        declineLabel = labels[11];
+        acceptLabel = labels[12];
+        inCallText = labels[13];
 
         NotificationChannel messages = new NotificationChannel(
                 CHANNEL_MESSAGES, labels[0], NotificationManager.IMPORTANCE_HIGH);
@@ -289,7 +302,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     void failed(String conv) {
         Notification failed = base(CHANNEL_QUIET)
                 .setContentTitle("zalor")
-                .setContentText(context.getString(R.string.notify_failed))
+                .setContentText(failedText)
                 .setAutoCancel(true)
                 .setContentIntent(openIntent(conv))
                 .build();
@@ -322,7 +335,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .setAction(ACTION_DECLINE)
                 .putExtra(EXTRA_CALL, id);
         builder.addAction(new Notification.Action.Builder(null,
-                context.getString(R.string.notify_decline),
+                declineLabel,
                 PendingIntent.getBroadcast(context, id, decline,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
@@ -333,7 +346,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 .putExtra(EXTRA_ANSWER, id)
                 .putExtra(EXTRA_TOKEN, token());
         builder.addAction(new Notification.Action.Builder(null,
-                context.getString(R.string.notify_accept),
+                acceptLabel,
                 PendingIntent.getActivity(context, id, accept,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());

@@ -474,6 +474,10 @@ fn publish_labels() {
         t("notify.reply"),
         t("notify.locked"),
         t("notify.you"),
+        t("notify.failed"),
+        t("notify.decline"),
+        t("notify.accept"),
+        t("notify.in_call"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;

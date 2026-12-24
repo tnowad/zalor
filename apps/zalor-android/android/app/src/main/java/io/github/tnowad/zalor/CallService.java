@@ -21,7 +21,7 @@ public final class CallService extends Service {
         Notification notification = new Notification.Builder(this, Notify.CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("zalor")
-                .setContentText(getString(R.string.notify_in_call))
+                .setContentText(notify.inCallText)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
                 .setContentIntent(notify.openIntent(null))
