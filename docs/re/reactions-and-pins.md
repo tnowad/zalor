@@ -347,7 +347,7 @@ Notes on these calls:
 
 - `zalor-ui/src/reactions.rs`: the react button (click and hover palette, with ×), the chip
   (three icons and the total), and the "who reacted" dialog (tabs, rows, counts).
-- `message_log.rs` uses them, and its context menu has the palette and Pin/Unpin.
+- `message_log/` uses them, and its context menu has the palette and Pin/Unpin.
 
 ### 3.2 Pins
 

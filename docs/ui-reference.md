@@ -343,8 +343,8 @@ form.
 | Chat-list width | 300 px default, resizable 220–480 (reference: fixed ~345). Fine to keep resizable. | `app.rs` (`UiApp::chat_list_pane`) |
 | Info panel on the right | **Lacks.** | — |
 | Empty state when nothing is open | Has a plain "Select a conversation" label. | `app.rs` (`UiApp::conversation_pane`) |
-| Theme / palette | **Lacks.** No `set_visuals`/`Style` anywhere; stock egui light/dark visuals. Only bubble colours are custom. | `message_log.rs` (`MessageLog::show`) |
-| Dark mode | Follows egui's default theme switch; no tuned dark palette. | `message_log.rs` (`MessageLog::show`) |
+| Theme / palette | **Lacks.** No `set_visuals`/`Style` anywhere; stock egui light/dark visuals. Only bubble colours are custom. | `message_log/mod.rs` (`MessageLog::show`) |
+| Dark mode | Follows egui's default theme switch; no tuned dark palette. | `message_log/mod.rs` (`MessageLog::show`) |
 | Default window size | 1040×720, min 640×420. With rail+list+panel the min should be ~900 wide or the panel must auto-hide. | `app.rs` (`WindowSpec`) |
 | Icons | **Lacks** an icon font; uses emoji (`👥`, `🟢`, `✕`). | `chat_list.rs` (`row`), `app.rs` (`UiApp::main_screen`) |
 | Font weights | Inter Regular only; no semibold for names/titles. | `fonts.rs` (`install`) |
@@ -383,23 +383,23 @@ form.
 
 | Item | zalor | Ref |
 |---|---|---|
-| Own vs other alignment | Has. | `message_log.rs` (`row_specs`) |
-| Bubble colours | Own `#dbeaff` / dark `#1d457f`; other = `weak_bg_fill` (grey on white). Ref: other white on grey log, own `#e5efff` + border. | `message_log.rs` (`MessageLog::show`) |
+| Own vs other alignment | Has. | `message_log/blocks.rs` (`row_specs`) |
+| Bubble colours | Own `#dbeaff` / dark `#1d457f`; other = `weak_bg_fill` (grey on white). Ref: other white on grey log, own `#e5efff` + border. | `message_log/mod.rs` (`MessageLog::show`) |
 | Log background | Panel default (white); ref `#eef0f1`. | `conversation.rs` (`ConversationView::show`) |
-| Bubble radius / padding | 10 / (10,6). Ref 8 / (12,10). | `message_log.rs` (`RADIUS`, `PAD`) |
-| Max width | 72 %. Ref ~75 %. OK. | `message_log.rs` (`MessageLog::max_bubble_width`) |
-| Body font | 14 px. Ref 15 px. | `message_log.rs` (`BODY_SIZE`) |
-| Sender avatar beside first bubble | **Lacks.** | `message_log.rs` (`row_specs`) |
-| Sender name | Has, but **outside** the bubble above it; ref inside, top. | `message_log.rs` (`row_specs`) |
-| Grouping | Has runs (same sender, < 5 min). Gap is uniform 4 px; ref 6 px in-run, 16 px between runs. | `message_log.rs` (`GAP_SAME_SENDER`, `GAP_OTHER_SENDER`, `row_specs`) |
-| Timestamp | In every bubble, bottom-right, with status text. Ref: bottom-left, only on the last bubble of a cluster. | `message_log.rs` (`RowLayout`, `row_specs`) |
-| Read receipts | Text per own bubble ("✓", "✓✓", "Seen"). Ref: one status pill under the last own message only. | `message_log.rs` (`RowLayout`) |
-| Failed + retry | Has (clickable meta). Ref equivalent is a red "!" with retry; keep. | `message_log.rs` (`MessageLog::show`) |
-| Reactions | Has as a raw emoji string under the bubble. Ref: chip(s) overlapping the bubble's bottom corner with counts, plus a hover "like" button. No way to react from the UI (model has `Command::React`). | `message_log.rs` (`MessageLog::show`), `Command::React` |
-| Day separators | Has a chip (`faint_bg_color`, radius 8). Ref: grey pill with white text, plus time separators after long gaps, weekday format. | `message_log.rs` (`Separator`, `row_specs`), `time_fmt.rs` (`time_separator`) |
+| Bubble radius / padding | 10 / (10,6). Ref 8 / (12,10). | `message_log/metrics.rs` (`RADIUS`, `PAD`) |
+| Max width | 72 %. Ref ~75 %. OK. | `message_log/rows.rs` (`max_bubble_width`) |
+| Body font | 14 px. Ref 15 px. | `message_log/metrics.rs` (`BODY_SIZE`) |
+| Sender avatar beside first bubble | **Lacks.** | `message_log/blocks.rs` (`row_specs`) |
+| Sender name | Has, but **outside** the bubble above it; ref inside, top. | `message_log/blocks.rs` (`row_specs`) |
+| Grouping | Has runs (same sender, < 5 min). Gap is uniform 4 px; ref 6 px in-run, 16 px between runs. | `message_log/metrics.rs` (`GAP_SAME_SENDER`, `GAP_OTHER_SENDER`), `message_log/blocks.rs` (`row_specs`) |
+| Timestamp | In every bubble, bottom-right, with status text. Ref: bottom-left, only on the last bubble of a cluster. | `message_log/layout.rs` (`RowLayout`), `message_log/blocks.rs` (`row_specs`) |
+| Read receipts | Text per own bubble ("✓", "✓✓", "Seen"). Ref: one status pill under the last own message only. | `message_log/layout.rs` (`RowLayout`) |
+| Failed + retry | Has (clickable meta). Ref equivalent is a red "!" with retry; keep. | `message_log/mod.rs` (`MessageLog::show`) |
+| Reactions | Has as a raw emoji string under the bubble. Ref: chip(s) overlapping the bubble's bottom corner with counts, plus a hover "like" button. No way to react from the UI (model has `Command::React`). | `message_log/mod.rs` (`MessageLog::show`), `Command::React` |
+| Day separators | Has a chip (`faint_bg_color`, radius 8). Ref: grey pill with white text, plus time separators after long gaps, weekday format. | `message_log/rows.rs` (`Separator`), `message_log/blocks.rs` (`row_specs`), `time_fmt.rs` (`time_separator`) |
 | Replies / quotes | Lacks (no model data). | — |
-| Images / files / stickers | Rendered as text placeholders (`[Image] …`). Ref: file cards, thumbnails, stickers. | `message_log.rs` (`RowLayout`) |
-| Links | Plain text, not clickable. | `message_log.rs` (`MessageLog::show`) |
+| Images / files / stickers | Rendered as text placeholders (`[Image] …`). Ref: file cards, thumbnails, stickers. | `message_log/layout.rs` (`RowLayout`) |
+| Links | Plain text, not clickable. | `message_log/mod.rs` (`MessageLog::show`) |
 | Hover actions (react, reply, more) | Lacks. | — |
 
 ### 4.5 Composer
@@ -451,7 +451,7 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   text, ~40 px. The incoming-call prompt should use the same modal frame as step 11 (centred
   card, 8 px radius, scrim) so the styles match; if it already exists as a different widget, step
   11 restyles it rather than replacing it.
-- Steps 1-3 only touch `theme.rs`, `fonts.rs`, `chat_list.rs` and `message_log.rs`, which the call
+- Steps 1-3 only touch `theme.rs`, `fonts.rs`, `chat_list.rs` and `message_log/`, which the call
   work should not need; they can proceed in parallel.
 
 ### Step 1. Theme module and visuals (small, high impact)
@@ -465,7 +465,7 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   `app.rs`).
 - Dark set: list `#1e1f22`, log `#16171a`, surface `#25262a`, own bubble `#2f5fb3`, other bubble
   `#2e3036`, text `#e6e8eb`, secondary `#9aa3ae`.
-- Replace `bubble_fill` (`message_log.rs`) with `theme::bubble_own(dark)` /
+- Replace `bubble_fill` (`message_log/`) with `theme::bubble_own(dark)` /
   `bubble_other(dark)`. Fill the log's `CentralPanel` (`conversation.rs`) with
   `egui::Frame::NONE.fill(theme::chat_bg(dark))`.
 
@@ -522,10 +522,10 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   a hover hint), add member (groups, disabled), and the call/video buttons from step 0 (1-1).
   Add `ConversationAction::ToggleInfoPanel` and keep panel open/closed state in `UiApp`.
 
-### Step 5. Message bubbles (`message_log.rs`)
+### Step 5. Message bubbles (`message_log/`)
 
 All changes affect row height, so update `layout_row`/`RowLayout::height` and the height-cache key
-(`HeightKey`, `message_log.rs`) together.
+(`HeightKey`, `message_log/`) together.
 
 - Body 15 px; PAD (12,10); radius 8; own bubble 1 px border `#c7e0ff` (dark: none); other bubble a
   1 px `divider` stroke or a 1-2 px soft shadow (`epaint::Shadow`, cheap).
@@ -538,12 +538,12 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   spacing into each row's height instead and pass `GAP = 0`.
 - Time: move to bottom-left inside the bubble, 12 px secondary, and show it only on the last row
   of a cluster (next message from another sender, or > 5 min later, or a new day). That needs a
-  `RowSpec.time: bool` computed in `row_specs` (`message_log.rs`) by looking one row
+  `RowSpec.time: bool` computed in `row_specs` (`message_log/`) by looking one row
   ahead; add it to `HeightKey`.
 - Status: remove status text from per-bubble meta; for the newest outgoing message only, paint a
   small grey pill under it, right-aligned: "Sending…", ✓ "Sent", ✓✓ "Delivered", "Seen". Keep
   failed messages' meta in error colour with the retry click target on every failed bubble
-  (`message_log.rs`). Add `RowSpec.status: bool` (last outgoing row) to the key.
+  (`message_log/`). Add `RowSpec.status: bool` (last outgoing row) to the key.
 - Day separators: pill with `day_pill` fill, white 12 px text, radius 11, 22 px tall. Add a time
   separator ("HH:MM dd/mm/yyyy") when the gap between messages is > 1 h on the same day, and a
   weekday prefix for dates within the last week (`time_fmt::day_label`).
