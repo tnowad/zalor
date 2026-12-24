@@ -283,6 +283,7 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
         .map_err(|e| e.to_string())?;
     sent_msg_id(&data)
         .map(|id| MsgId::new(id.as_str()))
+        .inspect(|id| live.e2ee.note_sent(id, client_id))
         .ok_or_else(|| "the server returned no message id".into())
 }
 

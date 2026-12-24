@@ -10,7 +10,11 @@
 
 use serde_json::Value;
 
-use super::unverified::DEST_TYPE_USER;
+use super::chat_actions::{DeleteGroupConversation, DeleteUserConversation};
+use super::message_actions::{
+    DeleteGroupMessage, DeleteUserMessage, MultiUndoGroup, MultiUndoUser,
+};
+use super::unverified::{DEST_TYPE_USER, GroupUndo, Undo};
 use super::{ApiCall, NRETRY, SendResult};
 use crate::codec::Params;
 use crate::hosts::DomainType;
@@ -119,6 +123,48 @@ impl SendE2eeGroup {
         .query(NRETRY.0, NRETRY.1))
     }
 }
+
+/// A recall or delete that also has a form for encrypted chats (PC `undoE2eeMessage`,
+/// `undoMultiE2eeMessage`, `deleteOneOneE2eeMessageV2`, `deleteGroupMessageE2eeV2` and the two
+/// conversation deletes): the plain call's params, posted to the E2EE host. The 1-1 forms add
+/// `destType` as the last param. Nothing is encrypted, only the ids are sent.
+pub trait E2eeAction: ApiCall {
+    const E2EE_PATH: &'static str;
+}
+
+/// The E2EE form of `call`.
+pub fn e2ee_action<C: E2eeAction>(call: &C, info: &ClientInfo) -> ApiRequest {
+    let group = C::DOMAIN == DomainType::Group;
+    let domain = if group {
+        DomainType::ChatE2eeGroup
+    } else {
+        DomainType::ChatE2ee
+    };
+    let mut params = call.params(info).unwrap_or_default();
+    if !group {
+        params = params.with("destType", DEST_TYPE_USER);
+    }
+    ApiRequest::post(domain, C::E2EE_PATH.to_owned()).params(params)
+}
+
+macro_rules! e2ee_actions {
+    ($($call:ty => $path:literal),* $(,)?) => {
+        $(impl E2eeAction for $call {
+            const E2EE_PATH: &'static str = $path;
+        })*
+    };
+}
+
+e2ee_actions!(
+    Undo => "/api/e2ee/pc/message/undo",
+    GroupUndo => "/api/e2ee/pc/group/undoMsg",
+    MultiUndoUser => "/api/e2ee/pc/message/multi_undo",
+    MultiUndoGroup => "/api/e2ee/pc/group/multiUndoMsg",
+    DeleteUserMessage => "/api/e2ee/pc/message/delete",
+    DeleteGroupMessage => "/api/e2ee/pc/group/deleteMsg",
+    DeleteUserConversation => "/api/e2ee/pc/message/deleteconver",
+    DeleteGroupConversation => "/api/e2ee/pc/group/deleteConv",
+);
 
 /// The message id of an E2EE send answer: `msgId`, else `minGlobalMsgId` (`parseE2eeResp`).
 pub fn sent_msg_id(data: &Value) -> Option<String> {

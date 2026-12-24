@@ -5,7 +5,7 @@
 
 use rand_core::OsRng;
 use zalo_client::api::e2ee::SendE2eeText;
-use zalo_client::api::unverified::SendText;
+use zalo_client::api::unverified::{SendText, Undo};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, protocol};
 use zalor_model::E2eeStatus;
 
@@ -176,6 +176,74 @@ fn sends_to_an_e2ee_peer_are_encrypted_per_device() {
         )
         .unwrap();
     assert_eq!(plain, "xin chào".as_bytes());
+}
+
+#[test]
+fn recall_and_delete_in_an_e2ee_chat_use_the_e2ee_endpoints() {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = restored_with(Some(&mine));
+    answer(&h, &mut conn, 563, &list_answer(reg(&phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(&mine), "submitTs": 1}),
+    );
+    h.run_until("ready", |s, _| {
+        s.e2ee(&u3()).is_some_and(E2eeStatus::is_ready)
+    });
+
+    h.http
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "902"})));
+    let command = h
+        .state
+        .send_text(&u3(), "oops", Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.send(command);
+    h.run_until("the ack", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(local_id))
+            .is_some_and(|m| m.server_id.is_some())
+    });
+
+    // This computer's own encrypted send is not echoed, yet it can be recalled.
+    let recall = url::<SendE2eeText>().replace("/sms", "/undo");
+    h.http.push_ok(&recall, 200, &encrypted(&json!({})));
+    h.send(Command::Recall {
+        conv: u3(),
+        msgs: vec![MsgId::new("902")],
+    });
+    let sent = h.requests_to(&recall, 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["msgId"], "902");
+    assert_eq!(p["toid"], PEER);
+    assert_eq!(p["cliMsgIdUndo"], local_id.0.to_string());
+    assert_eq!(p["destType"], 3);
+
+    let delete = url::<SendE2eeText>().replace("/sms", "/delete");
+    h.http.push_ok(&delete, 200, &encrypted(&json!({})));
+    h.send(Command::DeleteMessage {
+        conv: u3(),
+        msg: MsgId::new("902"),
+        only_me: true,
+    });
+    let sent = h.requests_to(&delete, 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["msgs"][0]["cliMsgId"], local_id.0.to_string());
+    assert_eq!(
+        (p["onlyMe"].as_i64(), p["destType"].as_i64()),
+        (Some(1), Some(3))
+    );
+    assert!(
+        h.http.requests_to(&url::<Undo>()).is_empty(),
+        "no plain recall"
+    );
 }
 
 #[test]

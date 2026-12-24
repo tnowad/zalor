@@ -59,7 +59,7 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 ## E2EE
 
 - [ ] Group E2EE beyond plain text: photos, files, stickers, replies, mentions — 🟡 — zalor sends these plain or fails (docs/re/e2ee.md "Not done") — L — yes — group_cipher_encrypt in libznetwork.so. FLAG: privacy
-- [ ] Recall, and delete conversation, in encrypted chats — ❌ — zalor reports a failure for recall (message-actions.md) — M — yes — /api/e2ee/pc/message/undo (16007) etc. (PC endpoints)
+- [x] Recall, and delete conversation, in encrypted chats ✅ (also message delete; this computer's own encrypted sends can be recalled until zalor exits) — was: zalor reports a failure for recall (message-actions.md) — M — yes — /api/e2ee/pc/message/undo (16007) etc. (PC endpoints)
 - [ ] Turn E2EE on: upgrade a 1-1 or group (owner), with status screen (waiting, upgrading, failed, retry) — 🟡 — zalor follows 581 but never starts an upgrade; only intro and turn-off — L — yes — str_upgrade_e2ee, str_e2ee_state_*, str_contact_admin_to_enable_e2ee; 580/581/582
 - [ ] Encrypted group at member limit: join waitlist, approve/decline, "remove encryption to add members" — 🟡 — zalor refuses and offers a new group — M — yes — str_request_pending_e2ee_*; 582
 - [ ] Ask the sender to resend a message that cannot be decrypted — ❌ — zalor shows a placeholder — M — yes — str_e2ee_decrypted_failed_incognito, str_waiting_e2ee_decrypted_failed; zalo_restorable.db e2ee_sent_messages(retry_key)
