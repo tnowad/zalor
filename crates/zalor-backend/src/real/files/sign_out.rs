@@ -332,6 +332,20 @@ pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
 mod tests {
     use super::*;
 
+    /// The command line's `logout --remove` goes by the other list.
+    #[test]
+    fn what_signing_out_removes_is_part_of_what_removing_an_account_does() {
+        let root = Path::new("/data");
+        let all = zalo_client::accounts::account_files(root, None, "42");
+        for path in account_paths(root, "42") {
+            assert!(
+                all.iter().any(|a| path.starts_with(a)),
+                "{}",
+                path.display()
+            );
+        }
+    }
+
     #[test]
     fn only_a_full_path_below_a_root_is_emptied() {
         for path in ["", "zalor", "./zalor", "../cache/media", "/"] {

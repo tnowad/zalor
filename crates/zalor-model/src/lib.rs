@@ -106,7 +106,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
-pub use state::{AccountsCommand, RememberedAccount};
+pub use state::{AccountsCommand, Leaving, RememberedAccount};
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

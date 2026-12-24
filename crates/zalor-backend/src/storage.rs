@@ -21,7 +21,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use zalo_client::sync2::HistoryStore;
 use zalor_model::storage::{ConvKind, ConvUsage, DiskSpace, MediaItem, MediaType, StorageReport};
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
@@ -145,34 +144,7 @@ fn known_accounts(dirs: &Dirs) -> HashSet<String> {
 
 /// Everything `uid` has on disk besides its login and keys.
 fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
-    let data = &dirs.data;
-    let mut files: Vec<PathBuf> = CACHE_PER_ACCOUNT
-        .iter()
-        .chain(&SYSTEM_PER_ACCOUNT)
-        .chain(&["imported-history", "attachments", "queues"])
-        .map(|dir| data.join(dir).join(format!("{uid}.json")))
-        .collect();
-    files.push(data.join("recent-search").join(format!("{uid}.words.json")));
-    if let Some(config) = &dirs.config {
-        let dir = config.join(zalor_ui::account_prefs::DIR);
-        files.push(dir.join(format!("{uid}.json")));
-    }
-    // The chat cache is more than its `<uid>.json`.
-    let mut paths = crate::cache::account_paths(data, uid);
-    files.retain(|file| !paths.contains(file));
-    for file in files {
-        // What a killed process left while writing it, and what was set aside as damaged.
-        let [first, last] = zalo_client::seal::ASIDE_SUFFIXES;
-        for suffix in [".tmp", ".bad", ".bad2", first, last] {
-            let mut beside = file.clone().into_os_string();
-            beside.push(suffix);
-            paths.push(PathBuf::from(beside));
-        }
-        paths.push(file);
-    }
-    paths.push(HistoryStore::dir_in(data, uid));
-    paths.push(data.join("media").join(uid));
-    paths
+    zalo_client::accounts::account_files(&dirs.data, dirs.config.as_deref(), uid)
 }
 
 /// What the cache is: pictures and avatars, the "not found" list, temporary videos, and the
@@ -612,6 +584,14 @@ mod tests {
         for file in of("me").iter().chain([&keys]) {
             assert!(file.exists(), "{}", file.display());
         }
+    }
+
+    #[test]
+    fn the_names_shared_with_the_command_line_match() {
+        assert_eq!(
+            zalo_client::accounts::PREFS_DIR,
+            zalor_ui::account_prefs::DIR
+        );
     }
 
     fn put(path: &Path, len: usize) {

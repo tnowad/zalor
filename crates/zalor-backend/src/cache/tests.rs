@@ -1593,3 +1593,103 @@ fn a_file_that_panics_the_parser_is_damaged() {
     assert!(store::read_part::<Panics>(d.path(), "part", &mut damaged).is_none());
     assert_eq!(damaged, [d.path().join("part")]);
 }
+
+/// Switches `model` to another account and returns what it handed over.
+fn switch_away(model: &SharedModel) -> Leaving {
+    let handed: Arc<Mutex<Vec<Leaving>>> = Arc::default();
+    let into = Arc::clone(&handed);
+    model.lock().state_mut().on_leave(Arc::new(move |leaving| {
+        into.lock().unwrap().push(leaving);
+    }));
+    apply(
+        model,
+        ClientEvent::AccountSwitched {
+            next: Some(account("other")),
+            cache: None,
+        },
+    );
+    handed.lock().unwrap().remove(0)
+}
+
+fn unshowable(model: &SharedModel, id: &str) {
+    let mut bad = message(id, 20_000);
+    bad.body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+    apply(
+        model,
+        ClientEvent::MessageReceived {
+            conv: ConvId::new("g:2"),
+            message: bad,
+        },
+    );
+}
+
+fn set_aside_in(data: &Path) -> usize {
+    fs::read_dir(folder(data).join("set-aside")).map_or(0, Iterator::count)
+}
+
+/// What the writer already put away, and what it could not read, is not lost with the save
+/// an account switch makes.
+#[test]
+fn leaving_an_account_keeps_what_was_set_aside() {
+    let d = dir("leave-aside");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    unshowable(&model, "bad");
+    assert!(writer.tick(&model, d.path()));
+    assert_eq!(set_aside_in(d.path()), 1);
+    let damaged = folder(d.path()).join("0123.chat.unreadable");
+    fs::write(&damaged, "not json").unwrap();
+    receive(&model, "g:2", "late");
+
+    writer.leave(d.path(), switch_away(&model));
+
+    assert_eq!(set_aside_in(d.path()), 1);
+    assert!(damaged.exists());
+    let saved = loaded(d.path());
+    assert_eq!(messages_in(&saved, "g:2"), 2);
+}
+
+/// One set aside since the last look is nowhere but in the model when the account is left.
+#[test]
+fn leaving_an_account_puts_away_what_was_not_written_yet() {
+    let d = dir("leave-pending");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    unshowable(&model, "bad");
+
+    writer.leave(d.path(), switch_away(&model));
+
+    assert_eq!(set_aside_in(d.path()), 1);
+}
+
+/// And when it cannot be put away, the files stay as they were.
+#[test]
+fn leaving_an_account_writes_nothing_over_what_cannot_be_set_aside() {
+    let d = dir("leave-blocked");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    fs::write(folder(d.path()).join("set-aside"), "").unwrap();
+    let before = files(&folder(d.path()));
+    unshowable(&model, "bad");
+    receive(&model, "g:2", "late");
+
+    writer.leave(d.path(), switch_away(&model));
+
+    assert_eq!(files(&folder(d.path())), before);
+}
+
+/// Left before the writer had read its folder into the model: the model has less than the
+/// folder.
+#[test]
+fn leaving_an_account_not_read_back_yet_keeps_its_folder() {
+    let d = dir("leave-early");
+    save_model(&populated(), d.path());
+    let before = files(&folder(d.path()));
+    let (model, _) = quiet_model();
+    apply(&model, ClientEvent::LoggedIn(account("me")));
+    let mut writer = Writer::new(None);
+
+    writer.leave(d.path(), switch_away(&model));
+
+    assert_eq!(files(&folder(d.path())), before);
+}

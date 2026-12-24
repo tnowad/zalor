@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Rejected, Snapshot,
-    State, UserId,
+    CachedMessages, ClientEvent, ConvId, Leaving, MAX_CACHED_CONVERSATIONS, Profile, Rejected,
+    Snapshot, State, UserId,
 };
 use zalor_ui::SharedModel;
 
@@ -596,6 +596,54 @@ impl Writer {
         }
         self.account = Some(signed_in);
         true
+    }
+
+    /// Writes what an account had when another took over ([`State::on_leave`]), the way every
+    /// write goes: what was set aside stays. No mark is called for it, so the server delivers
+    /// again what was not on the disk before.
+    pub(super) fn leave(&mut self, data_dir: &Path, leaving: Leaving) {
+        let uid = leaving.snapshot.account.user_id.as_str().to_owned();
+        let Some(folder) = path_for(data_dir, &uid) else {
+            return;
+        };
+        let mut rejected = leaving.rejected;
+        let read_back = self.account.as_ref().is_some_and(|a| a.0 == uid);
+        if read_back {
+            rejected.append(&mut self.rejected);
+        }
+        let files = super::files();
+        if files.contains(&folder) {
+            return;
+        }
+        // Signed in a moment ago, its folder not read into the model yet: the model has less
+        // than the folder, which stays as it is.
+        let partial = !read_back && folder.exists();
+        let account = (uid, 0);
+        let Some(mut disk) = Disk::open(data_dir, &account) else {
+            return;
+        };
+        let mut dropped = 0;
+        let written = disk
+            .set_aside_rejected(&mut rejected, &mut dropped)
+            .and_then(|()| {
+                if partial {
+                    return Ok(());
+                }
+                let mut state = State::new();
+                state.apply(ClientEvent::Restored(Box::new(leaving.snapshot)));
+                // What the restore itself could not apply.
+                disk.set_aside_rejected(&mut state.take_rejected(), &mut dropped)?;
+                let Some(head) = state.cache_head() else {
+                    return Ok(());
+                };
+                let mut look = disk.look(&state, head);
+                look.expired = leaving.expired;
+                disk.write(look)
+            });
+        drop(files);
+        if let Err(e) = written {
+            log::warn!("cannot save the chat cache: {}", e.kind());
+        }
     }
 
     /// Brings the files up to date and calls the marks of what they hold. `false` when that

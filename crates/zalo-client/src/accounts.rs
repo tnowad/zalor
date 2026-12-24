@@ -8,12 +8,12 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::seal::{is_unopenable, peek_private};
+use crate::seal::{ASIDE_SUFFIXES, is_unopenable, peek_private};
 use crate::session::{
     FileSessionStore, SESSION_FILE, SIGNED_OUT_DIR, is_account_id, write_private_with,
 };
@@ -41,6 +41,118 @@ const PER_ACCOUNT: &[&str] = &[
     "todo",
     SIGNED_OUT_DIR,
 ];
+
+/// Folder of the config directory with each account's preferences.
+pub const PREFS_DIR: &str = "accounts";
+
+/// Folder of the data directory with the notes of accounts the command line removed, whose
+/// entries in the app's settings the app still has to drop.
+pub const REMOVED_DIR: &str = "removed";
+
+/// The app's config directory: `ZALOR_CONFIG_DIR`, else the system's.
+pub fn config_dir() -> Option<PathBuf> {
+    std::env::var_os("ZALOR_CONFIG_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            directories::ProjectDirs::from("io.github", "tnowad", "zalor")
+                .map(|p| p.config_dir().to_owned())
+        })
+}
+
+/// The app's cache directory.
+pub fn cache_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "zalor").map(|p| p.cache_dir().to_owned())
+}
+
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// The chat cache of `uid` below `data`: its folder, its stub and what stands beside them.
+pub fn chat_cache_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
+    if !is_account_id(uid) {
+        return Vec::new();
+    }
+    let folder = data.join("chat-cache").join(uid);
+    let single = beside(&folder, ".json");
+    let mut paths = vec![beside(&single, ".tmp")];
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&single, suffix)));
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
+    paths.push(beside(&folder, ".new"));
+    paths.push(beside(&folder, ".old"));
+    // The folder before the stub: a folder without its stub is removed at the next start.
+    paths.push(folder);
+    paths.push(single);
+    paths
+}
+
+/// Everything `uid` has on disk besides its login and keys: what "Remove from this device"
+/// deletes.
+pub fn account_files(data: &Path, config: Option<&Path>, uid: &str) -> Vec<PathBuf> {
+    if !is_account_id(uid) {
+        return Vec::new();
+    }
+    let mut files: Vec<PathBuf> = [
+        "search-index",
+        "sticker-store",
+        "chat-cache",
+        "list-cache",
+        "settings-cache",
+        "drafts",
+        "todo",
+        "download-index",
+        "recent-search",
+        "imported-history",
+        "attachments",
+        "queues",
+    ]
+    .map(|dir| data.join(dir).join(format!("{uid}.json")))
+    .into();
+    files.push(data.join("recent-search").join(format!("{uid}.words.json")));
+    if let Some(config) = config {
+        files.push(config.join(PREFS_DIR).join(format!("{uid}.json")));
+    }
+    // The chat cache is more than its `<uid>.json`.
+    let mut paths = chat_cache_paths(data, uid);
+    files.retain(|file| !paths.contains(file));
+    for file in files {
+        // What a killed process left while writing it, and what was set aside as damaged.
+        let [first, last] = ASIDE_SUFFIXES;
+        for suffix in [".tmp", ".bad", ".bad2", first, last] {
+            paths.push(beside(&file, suffix));
+        }
+        paths.push(file);
+    }
+    paths.push(data.join("history").join(uid));
+    paths.push(data.join("media").join(uid));
+    paths
+}
+
+/// Notes below `data` that the app's settings still name `uid`.
+pub fn note_removed(data: &Path, uid: &str) -> Result<()> {
+    if !is_account_id(uid) {
+        return Ok(());
+    }
+    write_private_with(&data.join(REMOVED_DIR).join(uid), b"", false)
+}
+
+/// The accounts [noted](note_removed) since the last call, and forgets the notes.
+pub fn take_removed(data: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(data.join(REMOVED_DIR)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let uid = e.file_name().into_string().ok()?;
+            fs::remove_file(e.path()).ok()?;
+            is_account_id(&uid).then_some(uid)
+        })
+        .collect()
+}
 
 fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&peek_private(path)?).ok()

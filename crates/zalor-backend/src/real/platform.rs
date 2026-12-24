@@ -333,7 +333,7 @@ impl Platform for SystemPlatform {
     }
 
     fn cache_dir(&self) -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "", "zalor").map(|d| d.cache_dir().to_path_buf())
+        zalo_client::accounts::cache_dir()
     }
 
     fn forget_failed_urls(&self) {

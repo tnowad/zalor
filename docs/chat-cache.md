@@ -78,6 +78,9 @@ The files go when the user signs out (`State::signed_out_by_user`), and through 
 accounts' data"; both also take what was set aside. A session that cannot be used (a locked
 keyring, an expired or rejected login) deletes nothing.
 
+When another account takes over, what this one had is written at once, as any write; messages
+that could not be applied go to `set-aside/` first (docs/accounts.md).
+
 When the account signs in again, or after another account, its folder is read back into the
 model before anything is written, and what the writer remembered of it is forgotten (the key is
 the account and `State::data_epoch`). After `zalor logout` in a terminal the next start shows

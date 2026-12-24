@@ -1,10 +1,25 @@
 //! Several accounts on one computer, one of them active (docs/accounts.md).
 
-use super::{CACHED_MESSAGES, Snapshot, State};
+use super::{CACHED_MESSAGES, Rejected, Snapshot, State};
 use crate::domain::DeliveryStatus;
 use crate::ids::UserId;
 use crate::window::MessageWindow;
 use crate::{Account, ClientEvent, Session};
+
+/// What the model had of an account that another one takes over, for the chat cache.
+#[derive(Clone)]
+pub struct Leaving {
+    pub snapshot: Snapshot,
+    /// The messages that could not be applied and are not put away yet. One of the cache is
+    /// nowhere else once the files are written without it.
+    pub rejected: Vec<Rejected>,
+    /// The conversations in which messages disappeared.
+    pub expired: Vec<crate::ConvId>,
+}
+
+zalo_redact::redacted_debug!(
+    struct Leaving {}
+);
 
 /// An account that can be switched to.
 #[derive(Clone, PartialEq, Eq)]
@@ -73,7 +88,7 @@ impl State {
 
     /// `listener` gets what the leaving account had when another takes over
     /// ([`ClientEvent::AccountSwitched`]), so that it can be saved.
-    pub fn on_leave(&mut self, listener: std::sync::Arc<dyn Fn(Snapshot) + Send + Sync>) {
+    pub fn on_leave(&mut self, listener: std::sync::Arc<dyn Fn(Leaving) + Send + Sync>) {
         self.leave_listener = Some(listener);
     }
 
@@ -83,7 +98,11 @@ impl State {
         if let Some(listener) = self.leave_listener.clone()
             && let Some(snapshot) = self.snapshot(CACHED_MESSAGES)
         {
-            listener(snapshot);
+            listener(Leaving {
+                snapshot,
+                rejected: std::mem::take(&mut self.rejected),
+                expired: self.expired_in.iter().cloned().collect(),
+            });
         }
         self.end_sign_in(None);
         self.info = None;
@@ -131,10 +150,10 @@ mod tests {
     #[test]
     fn switching_hands_the_old_state_over_and_leaves_none_of_it() {
         let mut s = State::new();
-        let parted: Arc<Mutex<Vec<Snapshot>>> = Arc::default();
+        let parted: Arc<Mutex<Vec<Leaving>>> = Arc::default();
         let into = parted.clone();
-        s.on_leave(Arc::new(move |snapshot| {
-            into.lock().unwrap().push(snapshot);
+        s.on_leave(Arc::new(move |leaving| {
+            into.lock().unwrap().push(leaving);
         }));
         s.apply(ClientEvent::LoggedIn(account("1")));
         s.apply(ClientEvent::ConversationsLoaded(vec![chat("of one")]));
@@ -159,13 +178,13 @@ mod tests {
         assert_eq!(s.other_accounts().len(), 1);
         let parted = parted.lock().unwrap().clone();
         assert_eq!(parted.len(), 1);
-        assert_eq!(parted[0].account.user_id.as_str(), "1");
-        assert_eq!(parted[0].conversations.len(), 1);
+        assert_eq!(parted[0].snapshot.account.user_id.as_str(), "1");
+        assert_eq!(parted[0].snapshot.conversations.len(), 1);
 
         // Back again, from what was handed over.
         s.apply(ClientEvent::AccountSwitched {
             next: Some(account("1")),
-            cache: Some(Box::new(parted[0].clone())),
+            cache: Some(Box::new(parted[0].snapshot.clone())),
         });
         assert_eq!(s.conversations().len(), 1);
     }

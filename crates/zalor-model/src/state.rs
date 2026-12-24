@@ -31,7 +31,7 @@ pub use message::reaction_line::ReactionLine;
 pub use snapshot::{
     CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
 };
-pub use switch::{AccountsCommand, RememberedAccount};
+pub use switch::{AccountsCommand, Leaving, RememberedAccount};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -273,7 +273,7 @@ pub struct State {
     /// See [`State::switching_accounts`].
     pub(crate) switching: bool,
     /// See [`State::on_leave`].
-    pub(crate) leave_listener: Option<Arc<dyn Fn(Snapshot) + Send + Sync>>,
+    pub(crate) leave_listener: Option<Arc<dyn Fn(Leaving) + Send + Sync>>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
     /// See [`State::on_change`].
