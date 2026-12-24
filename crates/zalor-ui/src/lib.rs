@@ -151,6 +151,7 @@ mod widget_card;
 mod widgets;
 mod window_state;
 mod wiring;
+pub mod zalo_icons;
 
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
@@ -315,6 +316,9 @@ fn build_app(
     prefs: UiPrefs,
     desktop: Option<Desktop>,
 ) -> UiApp {
+    // Zalo's own icons, when the user has extracted them (`zalor icons extract`).
+    #[cfg(not(target_arch = "wasm32"))]
+    zalo_icons::attach_user_set(&cc.egui_ctx);
     fonts::install(&cc.egui_ctx);
     // Segoe UI, the official client's face, when the system has it (never bundled). There is no
     // system font scan on the web.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Zalo's own icons (optional)
+- `zalor icons extract <Zalo PC install or bundle>` copies the icons of your own Zalo client into
+  zalor's data directory; the app then draws them (rail, chat list, composer, message actions,
+  viewers, file types) and keeps Phosphor for the rest. zalor ships none of Zalo's artwork.
+
 ### Data and storage
 - Settings > Data & storage: how much space zalor uses (media messages, saved files, cache, system
   data, other accounts), Clear cache, Review and clean up (delete the downloaded photos, videos,
