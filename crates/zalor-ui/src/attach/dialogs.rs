@@ -363,6 +363,11 @@ pub struct CropDialog {
     drag: Option<((f32, f32), (f32, f32))>,
     tool: Tool,
     marks: Vec<Mark>,
+    /// Each mark's colour, and the pen chosen for the next.
+    colors: Vec<image::Rgba<u8>>,
+    pen: image::Rgba<u8>,
+    /// A blank sheet to draw on rather than a captured screen.
+    blank: bool,
 }
 
 pub enum CropOutcome {
@@ -385,6 +390,22 @@ impl CropDialog {
             drag: None,
             tool: Tool::default(),
             marks: Vec::new(),
+            colors: Vec::new(),
+            pen: annotate::COLOR,
+            blank: false,
+        }
+    }
+
+    /// A white sheet with the pen ready.
+    pub fn drawing() -> Self {
+        Self {
+            tool: Tool::Pen,
+            blank: true,
+            ..Self::new(image::RgbaImage::from_pixel(
+                1200,
+                800,
+                image::Rgba([255, 255, 255, 255]),
+            ))
         }
     }
 
@@ -423,7 +444,11 @@ impl CropDialog {
         let ((), closed) = modal::show(
             ctx,
             "zalor-screenshot",
-            t("composer.screenshot"),
+            t(if self.blank {
+                "attach.drawing"
+            } else {
+                "composer.screenshot"
+            }),
             width,
             true,
             |ui| {
@@ -433,7 +458,11 @@ impl CropDialog {
                     .inner_margin(egui::Margin::symmetric(16, 0))
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(64.0));
-                        ui.label(t("attach.drag_region"));
+                        ui.label(t(if self.blank {
+                            "attach.draw_hint"
+                        } else {
+                            "attach.drag_region"
+                        }));
                         ui.horizontal(|ui| {
                             for (tool, key) in [
                                 (Tool::Select, "attach.tool_select"),
@@ -451,6 +480,19 @@ impl CropDialog {
                                 .clicked()
                             {
                                 self.marks.pop();
+                                self.colors.truncate(self.marks.len());
+                            }
+                            if self.blank {
+                                for color in annotate::PALETTE {
+                                    let [r, g, b, _] = color.0;
+                                    let swatch = egui::Button::new("")
+                                        .fill(Color32::from_rgb(r, g, b))
+                                        .min_size(vec2(18.0, 18.0))
+                                        .selected(self.pen == color);
+                                    if ui.add(swatch).clicked() {
+                                        self.pen = color;
+                                    }
+                                }
                             }
                         });
                     });
@@ -489,7 +531,10 @@ impl CropDialog {
                     && let Some(p) = response.interact_pointer_pos()
                 {
                     match Mark::start(self.tool, frac(p)) {
-                        Some(mark) => self.marks.push(mark),
+                        Some(mark) => {
+                            self.marks.push(mark);
+                            self.colors.push(self.pen);
+                        }
                         None => self.drag = Some((frac(p), frac(p))),
                     }
                 }
@@ -504,9 +549,9 @@ impl CropDialog {
                         mark.drag_to(frac(p));
                     }
                 }
-                let [red, green, blue, _] = annotate::COLOR.0;
-                let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
-                for mark in &self.marks {
+                for (mark, color) in self.marks.iter().zip(&self.colors) {
+                    let [red, green, blue, _] = color.0;
+                    let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
                     for (a, b) in mark.segments(rect.width(), rect.height()) {
                         ui.painter().line_segment(
                             [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
@@ -542,22 +587,30 @@ impl CropDialog {
                     );
                 }
                 // On its own row: beside the buttons it made the card wider than a narrow window.
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.checkbox(hide_window, t("attach.hide_while_capturing"));
-                });
+                if !self.blank {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.checkbox(hide_window, t("attach.hide_while_capturing"));
+                    });
+                }
                 footer(ui, |ui| {
                     let sel = self.selection();
                     if ui
                         .add_enabled(sel.is_some(), egui::Button::new(t("attach.send_selection")))
                         .clicked()
                     {
-                        outcome = encode(&annotate::apply(&self.image, &self.marks), sel);
+                        let drawn = annotate::apply_in(&self.image, &self.marks, &self.colors);
+                        outcome = encode(&drawn, sel);
                     }
-                    if ui.button(t("attach.send_whole")).clicked() {
-                        outcome = encode(&annotate::apply(&self.image, &self.marks), None);
+                    let whole = !self.blank || !self.marks.is_empty();
+                    if ui
+                        .add_enabled(whole, egui::Button::new(t("attach.send_whole")))
+                        .clicked()
+                    {
+                        let drawn = annotate::apply_in(&self.image, &self.marks, &self.colors);
+                        outcome = encode(&drawn, None);
                     }
-                    if ui.button(t("attach.retake")).clicked() {
+                    if !self.blank && ui.button(t("attach.retake")).clicked() {
                         outcome = CropOutcome::Retake;
                     }
                 });

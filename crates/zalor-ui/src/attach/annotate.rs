@@ -83,14 +83,29 @@ pub fn stroke_width(width: u32, height: u32) -> u32 {
     (width.max(height) / 400).max(3)
 }
 
+/// The pens a drawing offers, [`COLOR`] first.
+pub const PALETTE: [Rgba<u8>; 5] = [
+    COLOR,
+    Rgba([20, 20, 20, 255]),
+    Rgba([0, 104, 255, 255]),
+    Rgba([20, 160, 70, 255]),
+    Rgba([245, 170, 0, 255]),
+];
+
 /// `img` with the marks painted on it.
 pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
+    apply_in(img, marks, &[])
+}
+
+/// [`apply`] with a colour for each mark; a mark without one is [`COLOR`].
+pub fn apply_in(img: &RgbaImage, marks: &[Mark], colors: &[Rgba<u8>]) -> RgbaImage {
     let mut out = img.clone();
     let (width, height) = img.dimensions();
     #[expect(clippy::cast_precision_loss, reason = "screen sizes are small")]
     let size = (width as f32, height as f32);
     let half = i64::from(stroke_width(width, height) / 2).max(1);
-    for mark in marks {
+    for (n, mark) in marks.iter().enumerate() {
+        let color = colors.get(n).copied().unwrap_or(COLOR);
         for (a, b) in mark.segments(size.0, size.1) {
             let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0);
             let mut i = 0.0;
@@ -101,7 +116,7 @@ pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
                     (a.0 + (b.0 - a.0) * t).round() as i64,
                     (a.1 + (b.1 - a.1) * t).round() as i64,
                 );
-                dot(&mut out, x, y, half);
+                dot(&mut out, x, y, half, color);
                 i += 1.0;
             }
         }
@@ -109,7 +124,7 @@ pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
     out
 }
 
-fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64) {
+fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64, color: Rgba<u8>) {
     for dy in -radius..=radius {
         for dx in -radius..=radius {
             if dx * dx + dy * dy > radius * radius {
@@ -119,7 +134,7 @@ fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64) {
                 && px < img.width()
                 && py < img.height()
             {
-                img.put_pixel(px, py, COLOR);
+                img.put_pixel(px, py, color);
             }
         }
     }
@@ -154,5 +169,22 @@ mod tests {
                 .segments(10.0, 10.0)
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn each_mark_keeps_its_colour() {
+        let sheet = RgbaImage::from_pixel(100, 100, Rgba([255, 255, 255, 255]));
+        let marks = [
+            Mark::Pen(vec![(0.1, 0.1), (0.2, 0.1)]),
+            Mark::Pen(vec![(0.1, 0.8), (0.2, 0.8)]),
+        ];
+        let out = apply_in(&sheet, &marks, &[PALETTE[2]]);
+        assert_eq!(*out.get_pixel(15, 10), PALETTE[2]);
+        assert_eq!(*out.get_pixel(15, 80), COLOR, "none given");
     }
 }

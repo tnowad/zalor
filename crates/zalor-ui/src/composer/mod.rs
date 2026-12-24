@@ -1269,6 +1269,16 @@ fn toolbar(
                     {
                         actions.push(ComposerAction::MyDocuments);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::PENCIL_SIMPLE,
+                            t("attach.drawing")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::Drawing);
+                    }
                     urgency::menu(ui, state, conv, out);
                 });
         },

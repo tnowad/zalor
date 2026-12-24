@@ -52,6 +52,8 @@ pub enum AttachRequest {
     SendFolder,
     /// "Send from My Documents".
     MyDocuments,
+    /// Draw on a blank sheet and send it as a picture.
+    Drawing,
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
@@ -119,6 +121,9 @@ impl AttachUi {
             AttachRequest::PickPhotos => self.open_dialog(conv, PickKind::Photos),
             AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
             AttachRequest::SendFolder => self.open_dialog(conv, PickKind::Folder),
+            AttachRequest::Drawing => {
+                self.shot = (Some(conv.clone()), Shot::Cropping(Box::new(CropDialog::drawing())));
+            }
             AttachRequest::MyDocuments => {
                 self.docs = Some((conv.clone(), MyDocsPicker::default()));
             }

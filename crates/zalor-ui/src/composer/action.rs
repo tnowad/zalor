@@ -54,6 +54,8 @@ pub enum ComposerAction {
     SendFolder,
     /// "Send from My Documents".
     MyDocuments,
+    /// More menu: "Draw".
+    Drawing,
 }
 
 impl ComposerAction {
@@ -63,6 +65,7 @@ impl ComposerAction {
             Self::PickPhotos => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::MyDocuments => t("composer.sending_my_docs"),
+            Self::Drawing => t("composer.sending_photos"),
             Self::ShareContact => t("composer.sharing_card"),
             Self::Screenshot { .. } | Self::ScreenshotDelayed { .. } => t("composer.screenshots"),
             Self::BankAccount => t("composer.sending_bank"),
@@ -95,6 +98,7 @@ pub fn handle(
         ComposerAction::AttachFile => AttachRequest::AttachFile,
         ComposerAction::SendFolder => AttachRequest::SendFolder,
         ComposerAction::MyDocuments => AttachRequest::MyDocuments,
+        ComposerAction::Drawing => AttachRequest::Drawing,
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,

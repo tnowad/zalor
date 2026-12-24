@@ -84,7 +84,7 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 ## 9. Other utilities
 
 - [ ] Document scanner (crop to four corners, send as a flat page) — ❌ — Android: `CAMERA`; desktop: from an image file or webcam — M — adapted — `str_scan_document_guideline`, `str_document_scanner_invalid_bound`
-- [ ] Draw and send a doodle — ❌ — zalor only shows received ones (it annotates screenshots); upload shape needs capture (messaging auditor may also list it) — M — yes — `str_drawview_title`, `str_gridmenu_doodle`
+- [x] ✅ Draw and send a doodle — ❌ — zalor only shows received ones (it annotates screenshots); upload shape needs capture (messaging auditor may also list it) — M — yes — `str_drawview_title`, `str_gridmenu_doodle` — **Done:** composer More menu > Draw a picture: a white sheet with pen/box/arrow and five colours, sent as an ordinary photo (not Zalo's doodle message type).
 
 ## 10. Android integration (for the planned Android build; other auditors may overlap)
 
