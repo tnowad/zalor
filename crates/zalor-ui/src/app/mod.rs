@@ -87,7 +87,7 @@ zalo_redact::redacted_debug!(
 #[cfg(not(target_arch = "wasm32"))]
 fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
     crate::video_viewer::pause();
-    let commands = crate::media::autoplay::sweep(ctx, core.state_mut());
+    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), false);
     core.dispatch_all(commands);
 }
 
@@ -636,7 +636,8 @@ impl UiApp {
     /// The videos playing by themselves in the chat, then the player over (or beside) the app.
     #[cfg(not(target_arch = "wasm32"))]
     fn draw_videos(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
-        let commands = crate::media::autoplay::sweep(ctx, core.state_mut());
+        let fetch = self.app_prefs.files.auto_download;
+        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), fetch);
         core.dispatch_all(commands);
         match crate::video_viewer::show(ctx, core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
@@ -667,7 +668,10 @@ impl UiApp {
         );
         if self.lock_gate(ui, &mut core) {
             #[cfg(not(target_arch = "wasm32"))]
-            hold_videos(ui.ctx(), &mut core);
+            {
+                hold_videos(ui.ctx(), &mut core);
+                self.attach.hold_camera();
+            }
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
             drop(core);

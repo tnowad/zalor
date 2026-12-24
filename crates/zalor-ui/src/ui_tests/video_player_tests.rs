@@ -420,3 +420,30 @@ fn the_player_changes_speed_and_goes_to_a_corner_and_back() {
     click_at(&mut bench, restore);
     assert!(video_viewer::is_open());
 }
+
+#[test]
+fn a_chat_hidden_meanwhile_takes_its_corner_video_with_it() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(&mut bench, "the first picture", textured);
+    key(&mut bench, Key::P);
+    frames(&mut bench, 2);
+    assert!(video_viewer::is_mini());
+    let hide = bench
+        .app
+        .model()
+        .lock()
+        .state_mut()
+        .hide_conversation(&ConvId::new("u:lan"), true);
+    assert!(hide.is_some());
+    frames(&mut bench, 2);
+    assert!(!video_viewer::is_mini() && video_viewer::with_player(|_| ()).is_none());
+}

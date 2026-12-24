@@ -85,12 +85,19 @@ pub fn working_copy(img: RgbaImage) -> RgbaImage {
 
 /// Decodes a picked photo, upright (EXIF) and at the working size.
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
+    /// More pixels than any camera takes: a few bytes can claim a picture that does not fit in
+    /// memory.
+    const MAX_PIXELS: u64 = 120_000_000;
     use image::{ImageDecoder as _, ImageReader};
     let mut decoder = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .into_decoder()
         .map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err("the picture is too large".to_owned());
+    }
     let orientation = decoder.orientation().ok();
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     if let Some(o) = orientation {
@@ -104,11 +111,18 @@ pub fn crop(img: &RgbaImage, r: PixelRect) -> RgbaImage {
     imageops::crop_imm(img, r.x, r.y, r.width, r.height).to_image()
 }
 
+/// The side of the squares that hide `r`: coarse for the picture, and so few across the
+/// selection that large writing filling it cannot be read either.
+fn hiding_block(img: &RgbaImage, r: PixelRect) -> u32 {
+    (img.width().max(img.height()) / 60)
+        .max(r.width.min(r.height) / 6)
+        .max(8)
+}
+
 /// Turns the part of `img` in `rect` into a mosaic (for hiding faces or numbers).
 pub fn pixelate(img: &RgbaImage, r: PixelRect) -> RgbaImage {
     let mut out = img.clone();
-    // Coarse enough that text under it cannot be read back at any selection size.
-    let block = (img.width().max(img.height()) / 60).max(8);
+    let block = hiding_block(img, r);
     let (right, bottom) = (
         (r.x + r.width).min(img.width()),
         (r.y + r.height).min(img.height()),
@@ -265,7 +279,7 @@ fn fill_rounded(
 pub fn blur(img: &RgbaImage, r: PixelRect) -> RgbaImage {
     let mut out = img.clone();
     let part = crop(img, r);
-    let block = (img.width().max(img.height()) / 60).max(8);
+    let block = hiding_block(img, r);
     let small = imageops::thumbnail(
         &part,
         (part.width() / block).max(1),
@@ -421,6 +435,28 @@ mod tests {
         let out = blur(&img, r);
         assert!(out.get_pixel(10, 10).0[0].abs_diff(out.get_pixel(11, 10).0[0]) < 8);
         assert_eq!(out.get_pixel(40, 40), img.get_pixel(40, 40));
+    }
+
+    #[test]
+    fn large_writing_filling_the_selection_is_hidden_too() {
+        // Stripes 20 pixels wide: far wider than a sixtieth of this picture.
+        let img = RgbaImage::from_fn(240, 240, |x, _| {
+            Rgba(if (x / 20) % 2 == 0 {
+                [0, 0, 0, 255]
+            } else {
+                [255; 4]
+            })
+        });
+        let all = PixelRect {
+            x: 0,
+            y: 0,
+            width: 240,
+            height: 240,
+        };
+        for out in [pixelate(&img, all), blur(&img, all)] {
+            let (a, b) = (out.get_pixel(110, 120).0[0], out.get_pixel(130, 120).0[0]);
+            assert!(a.abs_diff(b) < 40, "{a} {b}");
+        }
     }
 
     #[test]

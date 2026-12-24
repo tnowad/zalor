@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use chrono::NaiveDate;
 use egui::{Context, RichText, Ui};
 use zalor_model::group_admin::Action;
+use zalor_model::recall::{MAX_PER_DELETE, MAX_SELECTED};
 use zalor_model::{Command, ConvId, MessageWindow, State};
 
 use super::items::{Row, file_name, file_row, link_row, media_grid};
@@ -242,6 +243,10 @@ impl StorageView {
         uids.sort_unstable();
         uids.dedup();
         let blocked = state.sharing_blocked(&self.conv);
+        let (forwardable, deletable) = allowed(state, &self.conv, &uids);
+        if !deletable {
+            self.confirm_delete = false;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(tf("select.count", &[("n", &uids.len().to_string())]));
             if Button::text(t("gadmin.select_all")).show(ui).clicked() {
@@ -271,7 +276,7 @@ impl StorageView {
                 self.stop_selecting();
             }
             if Button::secondary(t("gadmin.forward"))
-                .enabled(!blocked && !uids.is_empty())
+                .enabled(forwardable)
                 .show(ui)
                 .clicked()
             {
@@ -279,7 +284,7 @@ impl StorageView {
                 out.close = true;
             }
             if Button::danger(t("gadmin.delete_for_me"))
-                .enabled(!uids.is_empty())
+                .enabled(deletable)
                 .show(ui)
                 .clicked()
             {
@@ -289,7 +294,11 @@ impl StorageView {
                 self.stop_selecting();
             }
         });
-        if self.confirm_delete && !uids.is_empty() {
+        if uids.len() > MAX_PER_DELETE {
+            let n = MAX_PER_DELETE.to_string();
+            ui.label(tf("recall.delete_too_many", &[("n", &n)]));
+        }
+        if self.confirm_delete {
             ui.horizontal_wrapped(|ui| {
                 let n = uids.len().to_string();
                 ui.label(tf("gadmin.delete_confirm", &[("n", &n)]));
@@ -377,5 +386,29 @@ impl StorageView {
                 out.older = Some(self.conv.clone());
             }
         });
+    }
+}
+
+/// Whether the ticked messages may be forwarded, and deleted: the message log's limits on a
+/// selection hold here too.
+fn allowed(state: &State, conv: &ConvId, uids: &[u64]) -> (bool, bool) {
+    (
+        uids.len() <= MAX_SELECTED && state.can_forward_all(conv, uids),
+        !uids.is_empty() && uids.len() <= MAX_PER_DELETE,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selection_has_the_logs_limits() {
+        let (state, conv) = (State::default(), ConvId::new("u:1"));
+        let uids: Vec<u64> = (0..=MAX_PER_DELETE as u64).collect();
+        assert!(!allowed(&state, &conv, &[]).1);
+        assert!(allowed(&state, &conv, &uids[..MAX_PER_DELETE]).1);
+        assert!(!allowed(&state, &conv, &uids).1);
+        assert!(!allowed(&state, &conv, &uids[..1]).0, "no such message");
     }
 }

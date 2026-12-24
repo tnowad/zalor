@@ -24,7 +24,7 @@ use egui::{
 };
 use zalor_audio::Output;
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
-use zalor_model::{Command, State, VideoLoad, format_duration};
+use zalor_model::{Command, ConvId, State, VideoLoad, format_duration};
 use zalor_video::VideoPlayer;
 
 use crate::i18n::{t, tf};
@@ -73,6 +73,8 @@ struct Session {
     /// Playing in a corner of the window, over the app, and where it was dragged to.
     mini: bool,
     mini_at: Option<Pos2>,
+    /// The conversation it was opened from.
+    conv: Option<ConvId>,
     /// Who sent it (the conversation's name), for the desktop's media controls.
     artist: String,
     /// Touch: what the finger's gesture is doing.
@@ -154,6 +156,7 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             speed: 1.0,
             mini: false,
             mini_at: None,
+            conv: state.active().cloned(),
             artist: String::new(),
             touch: Gesture::default(),
         });
@@ -511,6 +514,14 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         p.poll();
     }
 
+    // A chat that was hidden meanwhile must not go on showing in the corner.
+    if s.mini
+        && s.conv
+            .as_ref()
+            .is_some_and(|c| state.is_hidden(c) && state.active() != Some(c))
+    {
+        return finish(ctx, state, s).map(|c| VideoAction::Command(Box::new(c)));
+    }
     if s.mini {
         upload(ctx, &mut s);
         closed = mini::show(ctx, &mut s);

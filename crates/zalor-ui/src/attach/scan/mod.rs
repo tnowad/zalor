@@ -73,6 +73,8 @@ struct Page {
 
 type Loaded = Result<Box<Shot>, String>;
 
+type Made = Result<ScanOutcome, String>;
+
 #[derive(Default)]
 pub struct ScanDialog {
     pages: Vec<Page>,
@@ -83,6 +85,8 @@ pub struct ScanDialog {
     picking: Option<Receiver<Vec<PathBuf>>>,
     shot: Option<Box<Shot>>,
     camera: Option<Box<dyn CameraFeed>>,
+    /// The pictures or the PDF being made.
+    making: Option<Receiver<Made>>,
     /// The last camera frame.
     frame: Option<(RgbaImage, TextureHandle)>,
     error: Option<String>,
@@ -202,7 +206,8 @@ impl ScanDialog {
         }
     }
 
-    fn close_camera(&mut self) {
+    /// Stops the camera, if it runs.
+    pub(crate) fn close_camera(&mut self) {
         self.camera = None;
         self.frame = None;
     }
@@ -232,39 +237,47 @@ impl ScanDialog {
         }
     }
 
-    fn finished(&self) -> Vec<RgbaImage> {
-        self.pages
-            .iter()
-            .map(|p| self.look.apply(&p.flat))
-            .collect()
+    /// Applies the look to every page and encodes them, off the UI thread.
+    fn make(&mut self, pdf: bool) {
+        let pages: Vec<RgbaImage> = self.pages.iter().map(|p| p.flat.clone()).collect();
+        let look = self.look;
+        let (tx, rx) = mpsc::channel();
+        let work = move || {
+            let _ = tx.send(encode(&pages, look, pdf));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = std::thread::Builder::new()
+            .name("zalor-scan-write".into())
+            .spawn(work)
+        {
+            log::warn!("cannot write the pages: {e}");
+        }
+        #[cfg(target_arch = "wasm32")]
+        work();
+        self.making = Some(rx);
     }
 
-    fn pictures(&mut self) -> ScanOutcome {
-        let mut out = Vec::new();
-        for (i, page) in self.finished().iter().enumerate() {
-            match capture::crop_png(page, None) {
-                Ok(png) => out.push((format!("scan-{}.png", i + 1), png, page.dimensions())),
-                Err(e) => {
-                    self.error = Some(tf("editor.err_open", &[("e", e.as_str())]));
-                    return ScanOutcome::Open;
-                }
+    /// The pages, once they are written.
+    fn made(&mut self, ctx: &Context) -> Option<ScanOutcome> {
+        let error = match self.making.as_ref()?.try_recv() {
+            Ok(Ok(outcome)) => return Some(outcome),
+            Ok(Err(e)) => e,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return None;
             }
-        }
-        ScanOutcome::Pictures(out)
-    }
-
-    fn document(&mut self) -> ScanOutcome {
-        match pdf::pdf(&self.finished()) {
-            Ok(bytes) => ScanOutcome::Pdf(bytes),
-            Err(e) => {
-                self.error = Some(tf("editor.err_open", &[("e", e.as_str())]));
-                ScanOutcome::Open
-            }
-        }
+            Err(TryRecvError::Disconnected) => "stopped".to_owned(),
+        };
+        self.error = Some(tf("editor.err_open", &[("e", error.as_str())]));
+        self.making = None;
+        None
     }
 
     pub fn show(&mut self, ctx: &Context) -> ScanOutcome {
         self.poll(ctx);
+        if let Some(done) = self.made(ctx) {
+            return done;
+        }
         let screen = ctx.content_rect().size();
         let width = modal::fit_width((screen.x * 0.9).clamp(320.0, 900.0), screen.x);
         let inner = (width - 32.0).max(64.0);
@@ -315,7 +328,7 @@ impl ScanDialog {
             },
         );
         if more.is_some() {
-            return self.pictures();
+            self.make(false);
         }
         match (step, choice) {
             (Step::Corners, Some(Choice::Confirm)) => {
@@ -332,7 +345,7 @@ impl ScanDialog {
             }
             (Step::Camera, Some(Choice::Confirm)) => self.take_photo(),
             (Step::Camera, Some(Choice::Cancel)) => self.close_camera(),
-            (Step::Pages, Some(Choice::Confirm)) => return self.document(),
+            (Step::Pages, Some(Choice::Confirm)) => self.make(true),
             (_, Some(Choice::Cancel)) => return ScanOutcome::Cancel,
             _ => {}
         }
@@ -476,6 +489,20 @@ impl ScanDialog {
     }
 }
 
+/// The pages in `look`, as PNG pictures or as one PDF.
+fn encode(pages: &[RgbaImage], look: Look, pdf: bool) -> Made {
+    let finished: Vec<RgbaImage> = pages.iter().map(|p| look.apply(p)).collect();
+    if pdf {
+        return pdf::pdf(&finished).map(ScanOutcome::Pdf);
+    }
+    let mut out = Vec::new();
+    for (i, page) in finished.iter().enumerate() {
+        let png = capture::crop_png(page, None)?;
+        out.push((format!("scan-{}.png", i + 1), png, page.dimensions()));
+    }
+    Ok(ScanOutcome::Pictures(out))
+}
+
 /// What the dialog is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -491,7 +518,7 @@ impl Step {
             Self::Corners
         } else if d.camera.is_some() {
             Self::Camera
-        } else if d.loading.is_some() {
+        } else if d.loading.is_some() || d.making.is_some() {
             Self::Loading
         } else {
             Self::Pages

@@ -24,6 +24,8 @@ pub mod scan;
 pub mod store;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_edit;
+#[cfg(not(target_arch = "wasm32"))]
+pub use video_edit::set_temp_dir;
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
@@ -648,6 +650,13 @@ impl AttachUi {
                     self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 }
             }
+        }
+    }
+
+    /// Behind the lock the scanner's camera stops.
+    pub(crate) fn hold_camera(&mut self) {
+        if let Some((_, dialog)) = &mut self.scanning {
+            dialog.close_camera();
         }
     }
 

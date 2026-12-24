@@ -7,7 +7,8 @@
   to save, forward or delete for you, and lists the chat's largest files.
 - Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
   colour, grey or black and white, several pages, sent as pictures or one PDF.
-- Videos in a chat can play muted by themselves (Settings, General; off by default).
+- Videos in a chat can play muted by themselves (Settings, General; off by default), but not
+  under a dialog or during a call, and none is fetched with auto-download off.
 - Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text
   and emoji stickers.
 - "Edit and send" also takes videos: trim them and choose the cover picture.

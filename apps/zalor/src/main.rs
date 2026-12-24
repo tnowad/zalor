@@ -285,6 +285,8 @@ fn main() -> ExitCode {
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
     saver::watch();
+    // Trimmed videos go where the other passing copies go.
+    zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     if loaded.autostart && autostart::sandbox().is_none() {
         // Keeps the entry's program path current; a failure only means it may point elsewhere.
         // Inside a sandbox the entry is host-invisible and a Flatpak portal request would prompt

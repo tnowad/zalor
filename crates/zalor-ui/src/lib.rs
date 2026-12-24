@@ -38,6 +38,8 @@ mod ui_tests;
 pub use account::account_prefs;
 pub use account::app_lock_ui;
 pub use app::shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use media::autoplay::set_autoplay_restriction;

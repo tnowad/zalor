@@ -1,7 +1,8 @@
 //! Videos in the chat that play by themselves, without sound (Settings, off by default). Only
-//! videos on screen, only those already downloaded or small enough to fetch, at most
-//! [`MAX_PLAYING`] decoders at once, and none while the window is not in front, the full player
-//! is open, or the system asks to save power or data ([`set_autoplay_restriction`]).
+//! videos on screen, only those already downloaded or small enough to fetch (and none fetched
+//! with auto-download off), at most [`MAX_PLAYING`] decoders at once, and none while the window
+//! is not in front, a dialog, a viewer or a call is over the chat, or the system asks to save
+//! power or data ([`set_autoplay_restriction`]).
 //!
 //! The message log calls [`tile`] for each video it paints; [`sweep`], once a frame after the
 //! log, starts and stops the players to match.
@@ -115,13 +116,19 @@ mod player {
 
     /// Starts and stops players to match what the log showed this frame. Returns the downloads
     /// to ask for.
-    pub(crate) fn sweep(ctx: &Context, state: &mut State) -> Vec<Command> {
+    pub(crate) fn sweep(ctx: &Context, state: &mut State, fetch: bool) -> Vec<Command> {
         let wanted = WANTED.with(|w| std::mem::take(&mut *w.borrow_mut()));
-        PLAYING.with(|p| p.borrow_mut().sweep(ctx, state, wanted))
+        PLAYING.with(|p| p.borrow_mut().sweep(ctx, state, wanted, fetch))
     }
 
     impl Autoplay {
-        fn sweep(&mut self, ctx: &Context, state: &mut State, wanted: Vec<Wanted>) -> Vec<Command> {
+        fn sweep(
+            &mut self,
+            ctx: &Context,
+            state: &mut State,
+            wanted: Vec<Wanted>,
+            fetch: bool,
+        ) -> Vec<Command> {
             let off = !crate::chat_prefs::get(ctx).autoplay_videos
                 || RESTRICTED.get().is_some_and(|f| f())
                 || state.account().is_none();
@@ -133,7 +140,11 @@ mod player {
                 return Vec::new();
             }
             let behind = ctx.input(|i| i.viewport().focused == Some(false));
-            if behind || crate::video_viewer::is_open() {
+            let covered = crate::video_viewer::is_open()
+                || crate::image_viewer::is_open(ctx)
+                || ctx.memory(|m| m.top_modal_layer()).is_some()
+                || state.call().is_some();
+            if behind || covered {
                 self.slots.clear();
                 return Vec::new();
             }
@@ -148,7 +159,7 @@ mod player {
             let mut commands = Vec::new();
             for w in &chosen {
                 if !self.slots.iter().any(|s| s.url == w.url) {
-                    self.start(ctx, state, w, &mut commands);
+                    self.start(ctx, state, w, fetch, &mut commands);
                 }
             }
             for slot in &mut self.slots {
@@ -163,6 +174,7 @@ mod player {
             ctx: &Context,
             state: &mut State,
             w: &Wanted,
+            fetch: bool,
             commands: &mut Vec<Command>,
         ) {
             let on_disk = |p: &str| Path::new(p).is_file().then(|| PathBuf::from(p));
@@ -174,10 +186,12 @@ mod player {
             });
             let Some(path) = path else {
                 // A failed one is left to the full player, which the user asks.
-                if state.video(&w.url).is_none()
+                if fetch
+                    && state.video(&w.url).is_none()
                     && (1..=MAX_FETCH).contains(&w.size)
                     && let Some(command) = state.request_video(&w.url)
                 {
+                    self.fetched.retain(|u| u != &w.url);
                     self.fetched.push_back(w.url.clone());
                     commands.push(command);
                 }

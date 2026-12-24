@@ -7,6 +7,8 @@ use image::codecs::jpeg::JpegEncoder;
 
 /// The short side of A4 in PDF points.
 const A4: f32 = 595.0;
+/// The longest side of a page readers accept, in points.
+const MAX_POINTS: f32 = 14_400.0;
 const QUALITY: u8 = 82;
 
 /// `page` as a JPEG (no transparency: a scan has none).
@@ -61,6 +63,8 @@ pub fn pdf(pages: &[RgbaImage]) -> Result<Vec<u8>, String> {
         } else {
             (A4 * w as f32 / h as f32, A4)
         };
+        let fit = (MAX_POINTS / pw.max(ph)).min(1.0);
+        let (pw, ph) = (pw * fit, ph * fit);
         let base = 3 + i * 3;
         let head = format!(
             "/Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Contents {} 0 R \

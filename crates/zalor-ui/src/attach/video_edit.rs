@@ -4,9 +4,9 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use egui::{
@@ -67,6 +67,19 @@ impl Part {
         self.cover = self.cover.clamp(self.start, self.end);
     }
 
+    /// Moves a chosen start back to the key frame the sent file really starts at, so that what
+    /// is shown as cut away is not sent after all.
+    fn snap_start(&mut self, keys: &[u64]) {
+        if !keys.is_empty() {
+            self.start = keys
+                .iter()
+                .copied()
+                .filter(|k| *k <= self.start)
+                .max()
+                .unwrap_or(0);
+        }
+    }
+
     fn set_end(&mut self, ms: u64) {
         self.end = ms.max(self.start + SHORTEST_MS).min(self.total);
         self.cover = self.cover.clamp(self.start, self.end);
@@ -79,6 +92,18 @@ impl Part {
     fn trimmed(&self) -> bool {
         self.start > 0 || self.end < self.total
     }
+}
+
+/// The times of the key frames of `clip`, on the player's clock.
+fn key_times(clip: &Clip) -> Vec<u64> {
+    let times = &clip.video_times;
+    times
+        .pts_ms
+        .iter()
+        .zip(&times.sync)
+        .filter(|(_, key)| **key)
+        .map(|(ms, _)| ms.saturating_sub(clip.video_origin_ms))
+        .collect()
 }
 
 /// What a drag on the range bar moves.
@@ -102,10 +127,19 @@ fn grab_at(x: f32, start_x: f32, end_x: f32, reach: f32) -> Grab {
     }
 }
 
+/// A copy that was written and never picked up goes with the dialog.
+impl Drop for VideoEdit {
+    fn drop(&mut self) {
+        self.discard_written();
+    }
+}
+
 /// The open video and what has been chosen about it.
 struct Preview {
     player: VideoPlayer,
     part: Part,
+    /// Where the video can start: its key frames.
+    keys: Vec<u64>,
     texture: Option<TextureHandle>,
     shown: u64,
     grab: Option<Grab>,
@@ -121,6 +155,24 @@ pub(crate) struct VideoEdit {
     error: Option<String>,
 }
 
+/// Where trimmed copies go.
+static TEMP: OnceLock<fn() -> PathBuf> = OnceLock::new();
+
+/// Gives the video editor the app's own folder for passing files: private, emptied at sign-out
+/// and after a crash. Called once by the app.
+pub fn set_temp_dir(dir: fn() -> PathBuf) {
+    let _ = TEMP.set(dir);
+}
+
+/// Creates `dir`, for this user only. It must not exist yet: in a shared folder, anyone can
+/// have made it.
+fn create_private(dir: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)
+}
+
 /// Where the next trimmed copy of `source` goes: its own folder, so that it keeps its name.
 fn copy_path(source: &Path) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -129,8 +181,10 @@ fn copy_path(source: &Path) -> PathBuf {
         || "video.mp4".to_owned(),
         |s| format!("{}.mp4", s.to_string_lossy()),
     );
-    std::env::temp_dir()
-        .join(format!("zalor-trim-{}-{n}", std::process::id()))
+    let nanos = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
+    TEMP.get()
+        .map_or_else(std::env::temp_dir, |dir| dir())
+        .join(format!("zalor-trim-{}-{n}-{nanos:x}", std::process::id()))
         .join(name)
 }
 
@@ -152,7 +206,10 @@ fn write_part(source: &Path, part: Part) -> Result<(PathBuf, u32), String> {
         zalor_video::trim::start_of(&Clip::open(source).map_err(|e| e.to_string())?, part.start);
     let target = copy_path(source);
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        if let Some(base) = dir.parent() {
+            std::fs::create_dir_all(base).map_err(|e| e.to_string())?;
+        }
+        create_private(dir).map_err(|e| e.to_string())?;
     }
     if let Err(e) = zalor_video::trim::trim(source, &target, part.start, part.end) {
         remove_copy(&target);
@@ -181,6 +238,7 @@ impl VideoEdit {
 
     /// Goes on to the next video; `false` when none is left.
     pub(crate) fn next(&mut self) -> bool {
+        self.discard_written();
         self.preview = None;
         self.writing = None;
         self.error = None;
@@ -190,6 +248,14 @@ impl VideoEdit {
                 true
             }
             None => false,
+        }
+    }
+
+    fn discard_written(&mut self) {
+        if let Some(Ok(Ok((file, _)))) = self.writing.take().map(|rx| rx.try_recv())
+            && file != self.path
+        {
+            remove_copy(&file);
         }
     }
 
@@ -203,10 +269,12 @@ impl VideoEdit {
         };
         match VideoPlayer::open_silent(&self.path, wake) {
             Ok(player) => {
+                let keys = Clip::open(&self.path).map_or_else(|_| Vec::new(), |c| key_times(&c));
                 let part = Part::whole(player.duration_ms());
                 self.preview = Some(Preview {
                     player,
                     part,
+                    keys,
                     texture: None,
                     shown: 0,
                     grab: None,
@@ -218,6 +286,7 @@ impl VideoEdit {
 
     /// The copy being written, once it is there.
     fn written(&mut self, ctx: &Context) -> Option<Outcome> {
+        // Once received the channel is empty, so dropping the dialog leaves the file alone.
         match self.writing.as_ref()?.try_recv() {
             Ok(Ok((file, cover_ms))) => Some(Outcome::Send { file, cover_ms }),
             Ok(Err(e)) => Some(Outcome::Failed(e)),
@@ -383,6 +452,7 @@ impl Preview {
                 .clicked()
             {
                 self.part.set_start(now);
+                self.part.snap_start(&self.keys);
             }
             if Button::secondary(t("video_edit.end_here"))
                 .show(ui)
@@ -451,6 +521,7 @@ impl Preview {
                 let show = match grab {
                     Grab::Start => {
                         self.part.set_start(ms);
+                        self.part.snap_start(&self.keys);
                         self.part.start
                     }
                     Grab::End => {
@@ -526,6 +597,48 @@ mod tests {
         assert_eq!(grab_at(12.0, 10.0, 200.0, 20.0), Grab::Start);
         assert_eq!(grab_at(190.0, 10.0, 200.0, 20.0), Grab::End);
         assert_eq!(grab_at(100.0, 10.0, 200.0, 20.0), Grab::Playhead);
+    }
+
+    #[test]
+    fn the_start_shown_is_where_the_sent_file_starts() {
+        // Two seconds, a key frame each half second.
+        let source = TempClip::new(&sample_clip(20, 10, 5, false));
+        let keys = key_times(&Clip::open(source.path()).unwrap());
+        assert_eq!(keys, [0, 500, 1_000, 1_500]);
+        let mut part = Part::whole(2_000);
+        part.set_start(1_400);
+        part.snap_start(&keys);
+        assert_eq!(part.start, 1_000);
+        let (file, _) = write_part(source.path(), part).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = file
+                .parent()
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        remove_copy(&file);
+    }
+
+    #[test]
+    fn a_copy_nobody_took_goes_with_the_dialog() {
+        let source = TempClip::new(&sample_clip(20, 10, 5, false));
+        let part = Part {
+            start: 500,
+            ..Part::whole(2_000)
+        };
+        let (file, _) = write_part(source.path(), part).unwrap();
+        let mut edit = VideoEdit::new(&ConvId::new("u:1"), vec![source.path().to_path_buf()]);
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok((file.clone(), 0))).unwrap();
+        edit.writing = Some(rx);
+        drop(edit);
+        assert!(!file.exists());
     }
 
     #[test]

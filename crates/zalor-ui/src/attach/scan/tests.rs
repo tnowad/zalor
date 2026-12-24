@@ -153,12 +153,23 @@ fn pages_are_added_and_sent_as_pictures_or_a_document() {
     d.add_page();
     d.look = Look::Grey;
     frame(&ctx, &mut d);
-    let ScanOutcome::Pictures(pictures) = d.pictures() else {
+    let ScanOutcome::Pictures(pictures) = made(&ctx, &mut d, false) else {
         panic!("no pictures");
     };
     assert_eq!(pictures.len(), 2);
     assert_eq!(pictures[1].0, "scan-2.png");
-    assert!(matches!(d.document(), ScanOutcome::Pdf(b) if b.starts_with(b"%PDF")));
+    assert!(matches!(made(&ctx, &mut d, true), ScanOutcome::Pdf(b) if b.starts_with(b"%PDF")));
+}
+
+/// Waits for the thread that writes the pages.
+fn made(ctx: &Context, d: &mut ScanDialog, pdf: bool) -> ScanOutcome {
+    d.make(pdf);
+    loop {
+        if let Some(done) = d.made(ctx) {
+            return done;
+        }
+        std::thread::yield_now();
+    }
 }
 
 #[test]

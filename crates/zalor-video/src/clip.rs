@@ -121,12 +121,7 @@ impl Timeline {
             }
             None => vec![true; pts.len()],
         };
-        let to_ms = |v: i64| {
-            u64::try_from(v.max(0))
-                .unwrap_or(0)
-                .saturating_mul(1000)
-                / scale
-        };
+        let to_ms = |v: i64| u64::try_from(v.max(0)).unwrap_or(0).saturating_mul(1000) / scale;
         Self {
             pts_ms: pts.into_iter().map(to_ms).collect(),
             sync,
