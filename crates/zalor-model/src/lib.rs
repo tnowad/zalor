@@ -63,6 +63,7 @@ pub mod video;
 pub mod viewer;
 pub mod voice_text;
 mod window;
+pub mod zalo_icons;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
 pub use auto_reply::{

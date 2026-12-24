@@ -28,6 +28,8 @@ chrono = { workspace = true, features = ["clock", "std", "wasmbind"] }
 # PNG for the QR code and the zalor icon; JPEG, WebP and GIF (first frame) for avatars and
 # pictures fetched with Command::FetchMedia.
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
+# Checks the extracted Zalo icon font before egui gets it (the parser epaint uses).
+skrifa = "0.44"
 serde.workspace = true
 serde_json.workspace = true
 

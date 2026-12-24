@@ -3183,15 +3183,19 @@ fn paint_file_card(
         .map_or(crate::voice::Look::Idle, |u| crate::voice::look(ui, u));
     let downloading = voice_look == crate::voice::Look::Loading
         || a.url.as_deref().is_some_and(|u| state.is_downloading(u));
+    // The original client's picture of the file type stands for tile and label; not under the
+    // progress ring, which is white.
+    let pictured =
+        !voice && !downloading && crate::zalo_icons::paint_file(painter, tile, &ext, a.folder);
     if voice {
         painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
-    } else {
+    } else if !pictured {
         extras::paint_file_tile(painter, tile, file_tile_colors(&ext));
     }
     let progress = a.url.as_deref().and_then(|u| state.transfer(u));
     if downloading {
         crate::transfer_ui::ring(ui, tile.center(), 11.0, progress, Color32::WHITE);
-    } else {
+    } else if !pictured {
         let (label, font) = if voice {
             let icon = if voice_look == crate::voice::Look::Playing {
                 extras::icons::PAUSE

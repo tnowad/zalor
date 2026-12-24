@@ -106,6 +106,20 @@ cargo run -p zalor-cli -- chats
 - **Web.** Try the UI in the browser — a WebAssembly build of the egui app on its scripted fake
   backend (chat-only, no account): <https://tnowad.github.io/zalor/> ([docs/web.md](docs/web.md)).
 
+## Zalo's icons (optional)
+
+zalor ships [Phosphor](https://phosphoricons.com) icons. If you have Zalo PC, you can have zalor
+draw its icons instead. They are VNG's artwork: they are copied from your own install to your own
+data directory and are never part of zalor.
+
+```sh
+zalor icons extract /path/to/zalo   # the directory holding pc-dist (unpack app.asar first)
+# from a source tree: cargo run --release -p zalor-cli -- icons extract /path/to/zalo
+```
+
+Restart zalor afterwards. Delete `zalo-icons` in zalor's data directory
+(`~/.local/share/zalor/zalo-icons` on Linux) to go back.
+
 ## Build from source
 
 Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Linux, `zalo-client`'s keyring

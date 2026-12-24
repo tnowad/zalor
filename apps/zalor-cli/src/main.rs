@@ -8,6 +8,7 @@ mod act;
 mod chat;
 mod contacts;
 mod exit;
+mod icons;
 mod labels;
 mod login;
 mod qr;
@@ -67,6 +68,9 @@ enum Command {
     /// Follow realtime events (messages, receipts, controls), one line each.
     /// Takes over the realtime connection of an open Zalo Web/PC session
     Tail(tail::TailArgs),
+    /// Use the icons of your own Zalo PC in the app (nothing is bundled with zalor)
+    #[command(subcommand)]
+    Icons(icons::IconsCmd),
     /// Work with Zalo PC backup files
     #[command(subcommand)]
     Backup(BackupCmd),
@@ -152,6 +156,7 @@ fn run() -> anyhow::Result<()> {
         Command::Recall(args) => runtime()?.block_on(act::recall(&chat::Ctx::open()?, &args))?,
         Command::Tail(args) => runtime()?.block_on(tail::run(&chat::Ctx::open()?, &args))?,
         Command::Sync(args) => runtime()?.block_on(sync::run(&chat::Ctx::open()?, &args))?,
+        Command::Icons(cmd) => icons::run(&cmd)?,
         Command::Backup(BackupCmd::Decrypt {
             input,
             out_dir,

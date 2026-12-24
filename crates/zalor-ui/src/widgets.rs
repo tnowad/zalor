@@ -1,6 +1,7 @@
 //! Small shared widgets.
 
 use egui::{Align2, FontId, Response, Sense, Ui, Vec2};
+use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
 use crate::theme;
 
@@ -156,6 +157,12 @@ pub fn paint_users_plus(
     size: f32,
     color: egui::Color32,
 ) {
+    if crate::zalo_icons::has(painter.ctx(), USERS_PLUS) {
+        locator(painter, center, crate::icons::USERS);
+        let icon = USERS_PLUS.to_string();
+        thin_glyph(painter, center, &icon, size * 1.1, color);
+        return;
+    }
     thin_glyph(
         painter,
         center + egui::vec2(-size * 0.05, size * 0.1),
@@ -185,6 +192,10 @@ pub fn locator(painter: &egui::Painter, center: egui::Pos2, icon: &str) {
 /// The info-panel toggle: a square outline with its right third filled.
 pub fn paint_panel_toggle(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
     locator(painter, center, crate::icons::SIDEBAR_SIMPLE);
+    if crate::zalo_icons::has(painter.ctx(), PANEL_TOGGLE) {
+        thin_glyph(painter, center, &PANEL_TOGGLE.to_string(), 22.0, color);
+        return;
+    }
     let outer = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
     painter.rect_stroke(
         outer,

@@ -5,6 +5,7 @@
 use crate::i18n::{t, tf};
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Ui, Vec2, vec2};
 use zalor_model::State;
+use zalor_model::zalo_icons::{CHAT_FILLED, CLOUD_Z};
 
 use crate::{avatar, icons, theme};
 
@@ -323,7 +324,12 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
             color,
         );
     };
+    let original = |c| crate::zalo_icons::has(painter.ctx(), c);
     match icon {
+        Icon::Chat if selected && original(CHAT_FILLED) => {
+            glyph(at, &CHAT_FILLED.to_string(), 28.0, white);
+        }
+        Icon::CloudZ if original(CLOUD_Z) => glyph(at, &CLOUD_Z.to_string(), 30.0, white),
         Icon::Glyph(g) => glyph(at, g, 28.0, white),
         Icon::Chat if !selected => glyph(at, icons::CHAT_CIRCLE_TEXT, 28.0, white),
         Icon::Chat => {
