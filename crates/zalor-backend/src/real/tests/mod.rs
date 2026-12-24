@@ -121,6 +121,9 @@ fn stored_session(device: &DeviceId) -> Session {
     }
 }
 
+/// A file in the data directory naming the folder the user chose to save files to.
+const SAVE_DIR_FILE: &str = "save-dir";
+
 struct TestPlatform {
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
@@ -215,7 +218,11 @@ impl Platform for TestPlatform {
     }
 
     fn downloads_dir(&self) -> Option<PathBuf> {
-        Some(self.sync_root.join("Downloads"))
+        let chosen = std::fs::read_to_string(self.sync_root.join(SAVE_DIR_FILE));
+        Some(
+            self.sync_root
+                .join(chosen.as_deref().unwrap_or("Downloads")),
+        )
     }
 
     fn open_dir(&self) -> PathBuf {

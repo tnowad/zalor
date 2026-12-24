@@ -114,6 +114,11 @@ use crate::backend::Backend;
 pub use platform::set_file_opener;
 pub use platform::{Platform, SystemPlatform};
 
+/// This process's folder for passing copies (videos, files being opened), for Data & storage.
+pub fn temp_dir() -> std::path::PathBuf {
+    files::temp::private_dir()
+}
+
 /// Most messages `getrecentv2` is asked for (the web uses 50).
 const MAX_HISTORY: u32 = 50;
 /// Group messages kept for read receipts (`deliveredv2` needs the whole item).

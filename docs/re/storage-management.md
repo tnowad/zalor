@@ -168,7 +168,7 @@ on the `zalor-storage` thread and finish with a fresh scan.
 |---|---|---|
 | Media message | `<data>/media/<uid>/ZaloDownloads/` (files opened or fetched ahead). Per conversation: the download index's entries matched to the attachment URLs in the account's chat cache, by kind (photo, video, file, voice) | Review and clean up: the files and index entries of the ticked conversations. Messages, and the chat cache, stay |
 | Zalo Received Files | the index's saved entries (files in the user's own save folder); read only | never (the PC does not delete them either) |
-| Cache | `<cache>/media` (pictures, avatars), `<cache>/resp_cache`, `<tmp>/zalor` (videos), `search-index/<uid>.json`, `sticker-store/<uid>.json` | Clear cache: the contents; the folders stay |
+| Cache | `<cache>/media` (pictures, avatars), `<cache>/resp_cache`, `<cache>/tmp/<process>` (videos; this running copy's only), `search-index/<uid>.json`, `sticker-store/<uid>.json` | Clear cache: the contents; the folders stay |
 | System data | the rest of the data folder: `chat-cache`, `list-cache`, `settings-cache`, `drafts`, `todo`, `download-index`, `session.json`, `e2ee`, imported history | never |
 | Other accounts | every per-account file or folder of an account that is not signed in (`media/<other>`, the files above named `<other>.json`) | Remove data. Their `session.json` entry, `e2ee/` keys and trust links stay, so signing in to them again works |
 

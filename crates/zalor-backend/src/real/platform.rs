@@ -85,7 +85,7 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Where files opened with the system's app are downloaded first.
     fn open_dir(&self) -> PathBuf {
-        std::env::temp_dir().join("zalor")
+        super::files::temp::private_dir()
     }
 
     /// The folders that hold only passing copies (videos for the in-app player, files being
@@ -93,6 +93,9 @@ pub trait Platform: Send + Sync + 'static {
     fn temp_dirs(&self) -> Vec<PathBuf> {
         vec![self.open_dir()]
     }
+
+    /// Removes what copies of the app that are gone left of their passing copies.
+    fn sweep_temp(&self) {}
 
     /// Folders of copies made for, or taken from, other apps: emptied at sign-out only, as
     /// their owner expires them itself (Android's `cacheDir/shared`, `FileActions.java`).
@@ -267,8 +270,8 @@ impl Platform for SystemPlatform {
         }
     }
 
-    fn temp_dirs(&self) -> Vec<PathBuf> {
-        vec![self.open_dir()]
+    fn sweep_temp(&self) {
+        super::files::temp::sweep();
     }
 
     #[cfg(target_os = "android")]

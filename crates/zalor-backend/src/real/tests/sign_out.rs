@@ -44,6 +44,8 @@ fn kept_files() -> Vec<String> {
             "cache/emoji/sheet.png",
             "runtime/another.ics",
             "runtime/zalor-reminder-x.ics",
+            // Only files are removed from the picture cache: a folder in there is not one.
+            "cache/media/222/ZaloDownloads/theirs.pdf",
         ]
         .map(str::to_owned),
     );
@@ -68,8 +70,18 @@ fn put(root: &Path, files: &[String]) {
     for file in files {
         let path = root.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, b"{}").unwrap();
+        std::fs::write(&path, b"{}").unwrap();
+        // A calendar file is left while the calendar may still be reading it.
+        if file.starts_with("runtime/zalor-reminder-") {
+            age(&path);
+        }
     }
+}
+
+fn age(path: &Path) {
+    let old = std::time::SystemTime::now() - Duration::from_hours(1);
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(old).unwrap();
 }
 
 fn present(root: &Path, files: &[String]) -> Vec<String> {
@@ -283,6 +295,34 @@ fn a_file_that_cannot_be_removed_does_not_block_sign_out() {
     assert_eq!(h.dir.path().join("signed-out/100").exists(), !writable);
     assert!(!h.dir.path().join("drafts/100.json").exists());
     assert_eq!(h.cleared.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// A calendar file another running copy has just written is still on its way to the calendar.
+#[test]
+fn a_fresh_calendar_file_of_another_copy_stays() {
+    let (mut h, _conn) = restored();
+    let mine = format!("runtime/zalor-reminder-{}.ics", std::process::id());
+    let theirs = "runtime/zalor-reminder-1.ics".to_owned();
+    for file in [&mine, &theirs] {
+        let path = h.dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+    sign_out(&mut h);
+    assert_eq!(present(h.dir.path(), &[mine, theirs.clone()]), [theirs]);
+}
+
+/// The folder the user saves files to is never emptied, wherever they put it.
+#[test]
+fn a_save_folder_inside_zalors_own_folders_is_left() {
+    for save_dir in ["open", "media/100/ZaloDownloads/mine"] {
+        let (mut h, _conn) = restored();
+        let saved = format!("{save_dir}/saved.pdf");
+        put(h.dir.path(), std::slice::from_ref(&saved));
+        std::fs::write(h.dir.path().join(SAVE_DIR_FILE), save_dir).unwrap();
+        sign_out(&mut h);
+        assert_all_there(h.dir.path(), &[saved]);
+    }
 }
 
 /// Links are removed or passed by, never followed.

@@ -13,6 +13,9 @@
 //! trusted-device links and the end-to-end encryption key store (`e2ee/`: without it old
 //! encrypted messages may not be readable again).
 //!
+//! Nothing is emptied that is not an absolute path below a root, or that holds the folder the
+//! user saves files to. In the picture cache only files are removed, never a folder.
+//!
 //! A file that cannot be removed (Windows, while a player has it open) does not stop sign-out:
 //! passing copies are removed at the next start anyway, and for the rest the account is noted in
 //! `signed-out/<uid>` to be tried again then. Links are never followed, and nothing is logged
@@ -21,6 +24,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
@@ -55,9 +59,28 @@ fn each<T>(items: impl IntoIterator<Item = T>, mut remove: impl FnMut(T) -> bool
     all
 }
 
+/// A folder zalor may delete from: a full path, and not a root (an empty `TMPDIR` or cache
+/// variable would otherwise make a path relative to wherever the app was started).
+pub(super) fn usable(dir: &Path) -> bool {
+    dir.is_absolute() && dir.parent().is_some()
+}
+
+/// Whether the folder the user saves files to is `path` or inside it.
+fn holds_saved<P: Platform>(platform: &P, path: &Path) -> bool {
+    let Some(saved) = platform.downloads_dir() else {
+        return false;
+    };
+    let resolved = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let holds = resolved(&saved).starts_with(resolved(path));
+    if holds {
+        log::warn!("the folder files are saved to is inside one of zalor's own: it is left");
+    }
+    holds
+}
+
 /// Removes a file, a link (not what it points at) or a folder with all in it. Returns whether
 /// nothing is left; what can be removed is, whatever else cannot.
-fn remove(path: &Path) -> bool {
+pub(super) fn remove(path: &Path) -> bool {
     let result = match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path).or_else(|_| {
             // One file in the way must not keep the others.
@@ -101,13 +124,16 @@ fn remove_below(root: &Path, path: &Path) -> bool {
     remove(path)
 }
 
-/// Removes what is in `dir` and keeps the folder. A `dir` that is a link is left alone.
-fn empty(dir: &Path) -> bool {
-    if !is_real_dir(dir) {
+/// Removes what is in `dir` and keeps the folder; with `folders` false, only its files and
+/// links. A `dir` that is a link, or not [`usable`], is left alone.
+fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
+    if !usable(dir) || !is_real_dir(dir) || holds_saved(platform, dir) {
         return true;
     }
     match fs::read_dir(dir) {
-        Ok(entries) => each(entries.flatten(), |e| remove(&e.path())),
+        Ok(entries) => each(entries.flatten(), |e| {
+            (!folders && e.file_type().is_ok_and(|t| t.is_dir())) || remove(&e.path())
+        }),
         Err(e) => {
             failed(&e);
             false
@@ -146,11 +172,14 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     paths
 }
 
-/// Removes the files of account `uid`. Returns whether all are gone.
-fn remove_account(root: &Path, uid: &str) -> bool {
+/// Removes the files of account `uid`. Returns whether all are gone. A sync key that does not
+/// say whose it is goes only when `unnamed_key` (the account is the one signing out).
+fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
     search_index::forget(uid);
     let _one = download_index::changing();
-    let mut all = each(account_paths(root, uid), |path| remove_below(root, &path));
+    let mut all = each(account_paths(root, uid), |path| {
+        holds_saved(platform, &path) || remove_below(root, &path)
+    });
     if plain(uid) {
         // Empty now, unless something else is in it.
         let folder = root.join("media").join(uid);
@@ -159,7 +188,7 @@ fn remove_account(root: &Path, uid: &str) -> bool {
         }
     }
     let identity = root.join(IDENTITY_FILE);
-    if SyncIdentity::owner(&identity).is_none_or(|owner| owner == uid) {
+    if SyncIdentity::owner(&identity).map_or(unnamed_key, |owner| owner == uid) {
         all &= remove(&identity);
     }
     all
@@ -171,22 +200,44 @@ fn remove_shared_cache<P: Platform>(platform: &P) -> bool {
     let Some(cache) = platform.cache_dir() else {
         return true;
     };
-    each(["media", "resp_cache"], |dir| empty(&cache.join(dir)))
+    // Files only: were the cache folder the data folder, `media/<uid>/` would be in there.
+    each(["media", "resp_cache"], |dir| {
+        empty(platform, &cache.join(dir), false)
+    })
 }
 
+/// How long the calendar file another process wrote may still be on its way to the calendar.
+const REMINDER_IN_USE: Duration = Duration::from_mins(10);
+
 /// Removes the calendar files of reminders (`zalor-reminder-<pid>.ics`) from `dir`, which is
-/// not zalor's own folder: nothing else in it is touched.
+/// not zalor's own folder: nothing else in it is touched, nor a fresh one of another running
+/// copy.
 fn remove_reminders(dir: &Path) {
+    if !dir.is_absolute() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let ours = entry.file_name().to_str().is_some_and(|name| {
-            name.strip_prefix("zalor-reminder-")
-                .and_then(|rest| rest.strip_suffix(".ics"))
-                .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
-        });
-        if ours && entry.file_type().is_ok_and(|t| t.is_file()) {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("zalor-reminder-"))
+            .and_then(|rest| rest.strip_suffix(".ics"))
+            .filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= REMINDER_IN_USE);
+        if meta.is_file() && (old || pid == std::process::id().to_string()) {
             remove(&entry.path());
         }
     }
@@ -195,8 +246,9 @@ fn remove_reminders(dir: &Path) {
 /// Removes the passing copies: at sign-out, and at start-up what an earlier run left. Blocks.
 pub(in crate::real) fn remove_temporary<P: Platform>(platform: &P) {
     for dir in platform.temp_dirs() {
-        empty(&dir);
+        empty(platform, &dir, true);
     }
+    platform.sweep_temp();
     if let Some(dir) = platform.reminder_dir() {
         remove_reminders(&dir);
     }
@@ -209,12 +261,12 @@ pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
     let mut all = remove_shared_cache(platform);
     remove_temporary(platform);
     for dir in platform.handoff_dirs() {
-        empty(&dir);
+        empty(platform, &dir, true);
     }
     let (Some(uid), Ok(root)) = (uid, platform.sync_root()) else {
         return;
     };
-    all &= remove_account(&root, uid);
+    all &= remove_account(platform, &root, uid, true);
     if !all && plain(uid) {
         let note = root.join(OWED).join(uid);
         if let Err(e) = zalo_client::session::write_private_with(&note, b"", false) {
@@ -246,7 +298,7 @@ pub(in crate::real) fn retry<P: Platform>(platform: &P, signed_in: Option<&str>)
         }
         platform.clear_queue_store(Some(uid));
         let cache = remove_shared_cache(platform);
-        if remove_account(&root, uid) && cache {
+        if remove_account(platform, &root, uid, signed_in.is_none()) && cache {
             remove(&entry.path());
         }
     }
@@ -258,5 +310,18 @@ pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
         && plain(uid)
     {
         remove_below(&root, &root.join(OWED).join(uid));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_full_path_below_a_root_is_emptied() {
+        for path in ["", "zalor", "./zalor", "../cache/media", "/"] {
+            assert!(!usable(Path::new(path)), "{path:?}");
+        }
+        assert!(usable(&std::env::temp_dir().join("zalor")));
     }
 }

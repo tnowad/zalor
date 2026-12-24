@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | chat data | `media/<uid>/` photos, videos, files, voice | `<data>/media/<uid>/ZaloDownloads/`: files opened, auto-downloaded or kept (`real::download_index`) |
 //! | saved files | `Zalo Received Files` (ZARF) | files saved to the user's own folder; counted, never deleted |
-//! | cache | Chromium cache, `Zalo Temp`, stickers, the search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<tmp>/zalor` (videos), `sticker-store/`, `search-index/` |
+//! | cache | Chromium cache, `Zalo Temp`, stickers, the search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<cache>/tmp/<process>` (videos), `sticker-store/`, `search-index/` |
 //! | system data | databases, settings | `chat-cache/`, `list-cache/`, `settings-cache/`, drafts, to-dos, sessions, keys, settings |
 //! | other accounts | `<other uid>` folders | every per-account file of an account that is not signed in; its login and keys stay |
 //!
@@ -46,7 +46,7 @@ pub struct Dirs {
     pub data: PathBuf,
     /// The XDG cache directory (`media/`, `resp_cache/`).
     pub cache: PathBuf,
-    /// Where videos for the in-app player and files being opened go (`<tmp>/zalor`).
+    /// Where videos for the in-app player and files being opened go (`<cache>/tmp/<process>`).
     pub temp: PathBuf,
 }
 
@@ -57,7 +57,7 @@ impl Dirs {
         Some(Self {
             data: project.data_dir().to_path_buf(),
             cache: project.cache_dir().to_path_buf(),
-            temp: std::env::temp_dir().join("zalor"),
+            temp: crate::real::temp_dir(),
         })
     }
 }

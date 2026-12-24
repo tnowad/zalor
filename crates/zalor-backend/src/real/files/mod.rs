@@ -14,6 +14,7 @@ pub(super) mod media_cache;
 pub(super) mod resp_cache;
 pub(super) mod sign_out;
 mod tasks;
+pub(super) mod temp;
 mod write;
 use super::files;
 use std::collections::HashMap;
