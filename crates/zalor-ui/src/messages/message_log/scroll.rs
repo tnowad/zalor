@@ -51,6 +51,33 @@ pub(super) fn measure_bottom(
     changed
 }
 
+fn reveal_id() -> egui::Id {
+    egui::Id::unique("zalor-log-reveal")
+}
+
+/// The keyboard came to the message at `rect`: the log is to move so that it shows, with some
+/// of its neighbour. The log holds its own place every frame, so egui's scroll-to does not do.
+pub(super) fn ask_reveal(ui: &Ui, rect: egui::Rect) {
+    let clip = ui.clip_rect();
+    let around = rect.height().min(72.0);
+    let above = rect.min.y - around - clip.min.y;
+    let below = rect.max.y + around - clip.max.y;
+    let by = if above < 0.0 {
+        above
+    } else if below > 0.0 {
+        below.min(above)
+    } else {
+        return;
+    };
+    ui.ctx().data_mut(|d| d.insert_temp(reveal_id(), by));
+    ui.ctx().request_repaint();
+}
+
+/// How far [`ask_reveal`] wants the log to move, once.
+pub(super) fn take_reveal(ctx: &egui::Context) -> Option<f32> {
+    ctx.data_mut(|d| d.remove_temp(reveal_id()))
+}
+
 /// Gives the drag of a finger that just landed on the log to its scroll area, for the first
 /// touch after mouse input or none at all ([`MessageLog::finger_ready`] unset). The hit test uses the last frame's widgets, and egui
 /// then had no drag-to-scroll yet (no touch screen seen) or had the text bubbles take drags.

@@ -401,8 +401,8 @@ pub(super) fn row(
         info
     });
     // Reached with the arrows or Tab at the edge of the list: scrolled to, so the next one shows.
-    if response.gained_focus() && crate::focus_keys::in_use(ui.ctx()) {
-        response.scroll_to_me(None);
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        crate::components::reveal(ui, &response);
     }
     if !ui.is_rect_visible(rect) {
         return false;

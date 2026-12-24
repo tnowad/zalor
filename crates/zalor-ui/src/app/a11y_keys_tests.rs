@@ -206,3 +206,107 @@ fn escape_takes_one_thing_away_at_a_time() {
         assert!(s.chat_open(), "Escape does not leave the chat");
     }
 }
+
+#[test]
+fn a_picture_open_over_the_window_keeps_the_keyboard() {
+    for os in SYSTEMS {
+        let mut s = screen(os, 1000.0);
+        s.open_chat();
+        tap(&mut s, Key::Tab);
+        tap(&mut s, Key::Tab);
+        let opener = focused(&s);
+        let item = crate::image_viewer::ViewerItem {
+            url: "https://p.test/a.png".into(),
+            name: "a.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        crate::image_viewer::open(&s.ctx, vec![item.clone(), item], 0);
+        s.settle();
+        for n in 0..30 {
+            tap(&mut s, Key::Tab);
+            let Some(id) = focused(&s) else { continue };
+            let layer = s.ctx.read_response(id).expect("on screen").layer_id;
+            assert_eq!(
+                layer.order,
+                egui::Order::Foreground,
+                "{os:?} {n}: out at {}",
+                name(&s)
+            );
+        }
+        tap(&mut s, Key::Escape);
+        assert!(!crate::image_viewer::is_open(&s.ctx));
+        assert_eq!(focused(&s), opener, "{os:?}");
+    }
+}
+
+#[test]
+fn arrows_go_down_the_chat_list_and_it_follows() {
+    let mut s = screen(OperatingSystem::Nix, 1000.0);
+    let many = (0..60)
+        .map(|i| {
+            zalor_model::Conversation::new(
+                zalor_model::ConvId::new(format!("g{i}")),
+                zalor_model::ConversationKind::Group { member_count: 3 },
+                format!("Chat {i:02}"),
+            )
+        })
+        .collect();
+    s.rig
+        .events
+        .send(zalor_model::ClientEvent::ConversationsLoaded(many));
+    s.settle();
+    tab_to(&mut s, |at| at.starts_with("Chat "));
+    let mut last = name(&s);
+    for n in 0..40 {
+        tap(&mut s, Key::ArrowDown);
+        s.settle();
+        let now = name(&s);
+        assert!(
+            now.starts_with("Chat ") && now != last,
+            "{n}: {last} then {now}"
+        );
+        last = now;
+    }
+}
+
+#[test]
+fn arrows_go_up_the_messages_and_the_log_follows() {
+    let mut s = screen(OperatingSystem::Nix, 1000.0);
+    s.open_chat();
+    let messages = (0..60)
+        .map(|i| zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new(format!("n{i}")),
+            local_id: None,
+            sender: zalor_model::UserId::new("lan"),
+            ts: zalor_model::Timestamp(1_700_000_100_000 + i * 1000),
+            body: zalor_model::MessageBody::Text(format!("line {i:02}")),
+            reactions: zalor_model::Reactions::default(),
+        })
+        .collect();
+    s.rig.events.send(zalor_model::ClientEvent::HistoryLoaded {
+        conv: zalor_model::ConvId::new(CONV),
+        messages,
+        has_older: false,
+    });
+    s.settle();
+    tab_to(&mut s, |at| at.starts_with("lan, ") && at.contains("line "));
+    let number = |at: &str| {
+        let after = at.split("line ").nth(1).expect("a message");
+        after[..2].parse::<u32>().expect("its number")
+    };
+    let mut last = number(&name(&s));
+    // Towards whichever end has more, further than a window holds.
+    let towards = if last > 30 {
+        Key::ArrowUp
+    } else {
+        Key::ArrowDown
+    };
+    for n in 0..25 {
+        tap(&mut s, towards);
+        s.settle();
+        let now = number(&name(&s));
+        assert_ne!(now, last, "stuck after {n}");
+        last = now;
+    }
+}

@@ -236,6 +236,10 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if let Some(by) = super::scroll::take_reveal(ui.ctx()) {
+            area = area
+                .vertical_scroll_offset((view.last_offset + by).clamp(0.0, bottom))
+                .stick_to_bottom(false);
         } else if let Some(offset) = stay {
             area = area
                 .vertical_scroll_offset(offset.min(bottom))

@@ -379,8 +379,8 @@ pub(super) fn paint_row(
         let words = crate::describe::message(state, conv, m, group.len());
         egui::WidgetInfo::labeled(egui::Role::ListItem, true, words)
     });
-    if response.gained_focus() && crate::focus_keys::in_use(ui.ctx()) {
-        response.scroll_to_me(None);
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        super::scroll::ask_reveal(ui, response.rect);
     }
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));

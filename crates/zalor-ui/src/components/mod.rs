@@ -42,6 +42,18 @@ pub(crate) fn say(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, words: impl Fn(
 }
 
 /// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
+/// Scrolls to what the keyboard moved to, with some of what comes before and after it, so that
+/// an arrow has somewhere to go on to (lists draw only what is in view).
+pub(crate) fn reveal(ui: &egui::Ui, response: &egui::Response) {
+    let around = response.rect.height().min(72.0);
+    // At once: the message log holds its place every frame, which would undo a glide.
+    ui.scroll_to_rect_animation(
+        response.rect.expand2(egui::vec2(0.0, around)),
+        None,
+        egui::style::ScrollAnimation::none(),
+    );
+}
+
 pub(crate) fn focus_ring(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -50,8 +62,8 @@ pub(crate) fn focus_ring(
     color: egui::Color32,
 ) {
     // Reached from the keyboard below or above what is in view: brought into it.
-    if response.gained_focus() && crate::focus_keys::in_use(ui.ctx()) {
-        response.scroll_to_me(None);
+    if crate::focus_keys::arrived(ui.ctx(), response.id) {
+        reveal(ui, response);
     }
     if response.has_focus() {
         ui.painter().rect_stroke(

@@ -24,6 +24,8 @@ struct Window {
     menu: Option<Option<Id>>,
     /// The menu is to get the keyboard once it has something to give it to.
     enter_menu: bool,
+    /// The same, for what covers the window.
+    cover: Option<Option<Id>>,
     /// Last pass's.
     focus: Option<Id>,
 }
@@ -41,6 +43,30 @@ pub(crate) fn install(ctx: &Context) {
 pub(crate) fn in_use(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(Id::unique(("zalor-keys", ctx.viewport_id()))))
         .unwrap_or(false)
+}
+
+fn last_id(ctx: &Context) -> Id {
+    Id::unique(("zalor-keys-last", ctx.viewport_id()))
+}
+
+/// Whether the keyboard has just come to `id`, by Tab or by an arrow. (egui's `gained_focus`
+/// does not see an arrow's move, which happens between passes.)
+pub(crate) fn arrived(ctx: &Context, id: Id) -> bool {
+    in_use(ctx)
+        && ctx.memory(|m| m.has_focus(id))
+        && ctx.data(|d| d.get_temp::<Option<Id>>(last_id(ctx))) != Some(Some(id))
+}
+
+fn cover_id(ctx: &Context) -> Id {
+    Id::unique(("zalor-keys-cover", ctx.viewport_id()))
+}
+
+/// Says that the layer of `ui` covers the whole window in this pass (the photo and video
+/// viewers), so that the keyboard stays in it as in a dialog.
+pub(crate) fn covers(ui: &Ui) {
+    let at = (ui.ctx().cumulative_pass_nr(), ui.layer_id());
+    let key = cover_id(ui.ctx());
+    ui.ctx().data_mut(|d| d.insert_temp(key, at));
 }
 
 /// Whether `id` is a text field (as of the last pass).
@@ -118,7 +144,12 @@ impl Plugin for Keyboard {
         let ctx = ui.ctx();
         let viewport = ctx.viewport_id();
         let window = self.windows.entry(viewport).or_default();
-        keep_in_the_dialog(ctx, window.keys);
+        let cover = ctx
+            .data(|d| d.get_temp::<(u64, LayerId)>(cover_id(ctx)))
+            .filter(|(pass, _)| *pass == ctx.cumulative_pass_nr())
+            .map(|(_, layer)| layer);
+        keep_in_front(ctx, window.keys, cover);
+        follow_the_cover(ctx, window, cover.is_some());
         follow_the_menu(ctx, window);
         let focus = ctx.memory(egui::Memory::focused);
         if window.keys && window.focus != focus {
@@ -127,6 +158,8 @@ impl Plugin for Keyboard {
         }
         window.focus = focus;
         let keys = window.keys;
+        let last = last_id(ctx);
+        ctx.data_mut(|d| d.insert_temp(last, focus));
         ctx.data_mut(|d| d.insert_temp(Id::unique(("zalor-keys", viewport)), keys));
         if keys && let Some(id) = focus {
             ring(ctx, id);
@@ -134,19 +167,22 @@ impl Plugin for Keyboard {
     }
 }
 
-/// A dialog that opens takes the keyboard from what is behind it; with the keyboard in use its
-/// first control gets it.
-fn keep_in_the_dialog(ctx: &Context, keys: bool) {
-    let Some(top) = ctx.memory(egui::Memory::top_modal_layer) else {
+/// A dialog or a full-window viewer takes the keyboard from what is behind it; with the
+/// keyboard in use its first control gets it.
+fn keep_in_front(ctx: &Context, keys: bool, cover: Option<LayerId>) {
+    let modal = ctx
+        .memory(egui::Memory::top_modal_layer)
+        .filter(|_| !crate::modal::gave_focus_back(ctx));
+    // A dialog over the viewer is in front of it.
+    let Some(front) = modal.or(cover) else {
         return;
     };
-    if crate::modal::gave_focus_back(ctx) {
-        return;
-    }
     let focus = ctx.memory(egui::Memory::focused);
     let behind = |id: Id| {
-        ctx.read_response(id)
-            .is_some_and(|r| !ctx.memory(|m| m.allows_interaction(r.layer_id)))
+        ctx.read_response(id).is_some_and(|r| {
+            !ctx.memory(|m| m.allows_interaction(r.layer_id))
+                || modal.is_none() && matches!(r.layer_id.order, Order::Background | Order::Middle)
+        })
     };
     if let Some(focus) = focus {
         if !behind(focus) {
@@ -155,7 +191,24 @@ fn keep_in_the_dialog(ctx: &Context, keys: bool) {
         ctx.memory_mut(|m| m.surrender_focus(focus));
     }
     if keys {
-        focus_first(ctx, |layer| layer == top);
+        focus_first(ctx, |layer| layer == front);
+    }
+}
+
+/// What covered the window gives the keyboard back when it goes.
+fn follow_the_cover(ctx: &Context, window: &mut Window, covered: bool) {
+    match (covered, window.cover) {
+        (true, None) => window.cover = Some(window.focus),
+        (false, Some(opener)) => {
+            window.cover = None;
+            if window.keys
+                && let Some(opener) = opener
+            {
+                ctx.memory_mut(|m| m.request_focus(opener));
+                ctx.request_repaint();
+            }
+        }
+        _ => {}
     }
 }
 

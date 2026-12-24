@@ -427,6 +427,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
+            crate::focus_keys::covers(ui);
             let backdrop = ui.interact(screen, id().with("backdrop"), Sense::CLICK | Sense::DRAG);
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, overlay::BACKDROP);

@@ -564,6 +564,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
+            crate::focus_keys::covers(ui);
             // Not stops for the keyboard: it has the player's keys.
             let sense = if touch {
                 Sense::CLICK | Sense::DRAG
