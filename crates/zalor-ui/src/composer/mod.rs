@@ -705,7 +705,7 @@ impl Composer {
                     &[("name", conv_name)],
                 )
             };
-            let scrolled = egui::ScrollArea::vertical()
+            let output = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)
                 .min_scrolled_height(INPUT_HEIGHT)
@@ -747,9 +747,8 @@ impl Composer {
                         .desired_width(ui.available_width() - buttons)
                         .layouter(&mut layouter)
                         .show(ui)
-                });
-            crate::components::scroll::finger_scroll(ui, &scrolled);
-            let output = scrolled.inner;
+                })
+                .inner;
             crate::keyboard::set(&output.response, crate::keyboard::Kind::Message);
             crate::emoji_art::paint(ui.painter(), &output.galley, output.galley_pos, p.text);
             styled::paint_markers(

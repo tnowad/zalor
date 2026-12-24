@@ -328,6 +328,7 @@ impl Toolbar<'_> {
         hidden: &[Tool],
     ) {
         egui::Popup::menu(more)
+            .id(Id::unique("zalor-composer-more"))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {

@@ -267,9 +267,10 @@ fn has_calls(c: &Conversation) -> bool {
 }
 
 /// The room the name keeps before header buttons move into the "more" menu: a Vietnamese full
-/// name ("Nguyễn Thị Minh Khai"), and less on a phone, which would have no call button left.
+/// name ("Nguyễn Thị Minh Khai"). A phone's header keeps less, or it would have neither the
+/// call buttons nor the details toggle left.
 const NAME_MIN_WIDTH: f32 = 180.0;
-const NAME_MIN_WIDTH_COMPACT: f32 = 110.0;
+const NAME_MIN_WIDTH_COMPACT: f32 = 80.0;
 /// Between two header buttons.
 const TOOL_GAP: f32 = 3.0;
 
@@ -450,7 +451,10 @@ fn header_buttons(
             return;
         }
         let more = IconButton::new(crate::icons::DOTS_THREE, t("common.more")).show(ui);
-        egui::Popup::menu(&more).show(|ui| {
+        // Its own id: the button's changes with the number of buttons before it, which would
+        // close the menu when the window or the input mode changes.
+        let menu = egui::Popup::menu(&more).id(egui::Id::unique("zalor-conv-header-more"));
+        menu.show(|ui| {
             crate::components::menu_body(ui, |ui| {
                 for &tool in &tools.more {
                     let look = tool_look(tool, state, direct, restricted, chrome);
