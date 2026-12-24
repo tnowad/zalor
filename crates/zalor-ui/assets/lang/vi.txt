@@ -2542,3 +2542,7 @@ settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũ
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
 
 settings.accessibility = Trợ năng
+widget.load_from = Tải thẻ từ {host}
+widget.picture_from = Ảnh từ {host}, nhấn để tải
+editor.too_large = Ảnh quá lớn nên không sửa được: {size}
+widget.shortened = Thẻ này đã được rút ngắn

@@ -105,7 +105,7 @@ fn status_rows(messages: &[Message]) -> Vec<bool> {
 
 /// One message of every body type, for the render tests.
 #[expect(clippy::too_many_lines, reason = "one literal per body type")]
-fn every_body() -> Vec<Message> {
+pub(crate) fn every_body() -> Vec<Message> {
     use zalor_model::{
         Album, Attachment, CallOutcome, CallRecord, ContactCard, LinkPreview, Location, Mention,
         MentionKind, Poll, ReplyQuote, RichText, Sticker, StyleKind, TextStyle,

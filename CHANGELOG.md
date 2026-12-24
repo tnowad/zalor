@@ -81,6 +81,12 @@ Limits to know before you rely on it:
   chats). How long the server holds messages for an app that is closed is not known.
 
 ### Reliability
+- A widget card can no longer close zalor: its document (from whoever sent the message) is read
+  within fixed bounds, and a very long one is shown shortened. A web card from outside Zalo is no
+  longer fetched just by showing it: it shows the host's name and loads when you press it. Only
+  web cards are gated this way; photos, thumbnails and other cards still load from any host, which
+  tells that host your IP address.
+- Downloads of pictures, files and cards carry cookies only over https to Zalo's own hosts.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
   Repeats change nothing: no second message, notification, unread count or reaction, and an
@@ -193,6 +199,12 @@ Limits to know before you rely on it:
   the app's language.
 
 ### Security
+- A manipulated picture could crash zalor, and again each time its chat was opened. A picture too
+  large to show is now a warning tile with its size.
+- A message with very many links or mentions could freeze zalor. This also covers very many text
+  styles and emoticons.
+- Both affect 0.1.1-nightly.20261224.1 and earlier versions with the same code: updating is
+  recommended.
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.
 - Linux: the folder of the single-instance socket is private to you.

@@ -2542,3 +2542,7 @@ settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on whe
 a11y.new_message = New message from {name}, {count} unread
 
 settings.accessibility = Accessibility
+widget.load_from = Load card from {host}
+widget.picture_from = Picture from {host}, press to load
+editor.too_large = The picture is too large to edit: {size}
+widget.shortened = This card is shortened

@@ -29,7 +29,7 @@ impl State {
         self.notices
             .reactions()
             .iter()
-            .filter(|r| now.0 - r.updated.0 <= REACTION_DAYS * DAY_MS)
+            .filter(|r| now.0.saturating_sub(r.updated.0) <= REACTION_DAYS * DAY_MS)
             .collect()
     }
 

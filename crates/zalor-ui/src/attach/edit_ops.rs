@@ -86,9 +86,20 @@ pub fn working_copy(img: RgbaImage) -> RgbaImage {
 /// Decodes a picked photo, upright (EXIF) and at the working size.
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
     use image::ImageDecoder as _;
-    let mut decoder = crate::picture::decoder(bytes).map_err(|e| e.to_string())?;
+    let mut decoder =
+        crate::picture::decoder_within(bytes, crate::picture::OWN).map_err(|e| match e {
+            crate::picture::Error::TooLarge { width, height } => crate::i18n::tf(
+                "editor.too_large",
+                &[("size", &format!("{width} x {height}"))],
+            ),
+            crate::picture::Error::Bad(e) => e.to_string(),
+        })?;
     let orientation = decoder.orientation().ok();
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    // Smaller first, so that a second copy at the full size is never made.
+    if img.width().max(img.height()) > 2 * WORK_MAX {
+        img = img.thumbnail(2 * WORK_MAX, 2 * WORK_MAX);
+    }
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }

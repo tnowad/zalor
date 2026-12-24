@@ -186,7 +186,7 @@ pub(in crate::real) fn prepare(
     file: &[u8],
     crop: Crop,
 ) -> Result<(UploadAvatar, (u32, u32)), String> {
-    let img = zalor_ui::picture::decode(file).map_err(|e| e.to_string())?;
+    let img = zalor_ui::picture::decode_own(file).map_err(|e| e.to_string())?;
     let origin = (img.width(), img.height());
     if img.width() < avatar::MIN_SIDE || img.height() < avatar::MIN_SIDE {
         return Err(zalor_ui::i18n::t("err.picture_small").to_owned());

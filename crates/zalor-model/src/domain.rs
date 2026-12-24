@@ -668,7 +668,7 @@ impl Call {
     /// Whole seconds connected at `now` (0 before it connected).
     pub fn elapsed_secs(&self, now: Timestamp) -> u32 {
         self.connected_at.map_or(0, |t| {
-            u32::try_from((now.millis() - t.millis()).max(0) / 1000).unwrap_or(u32::MAX)
+            u32::try_from(now.millis().saturating_sub(t.millis()).max(0) / 1000).unwrap_or(u32::MAX)
         })
     }
 }
