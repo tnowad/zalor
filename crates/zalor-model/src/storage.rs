@@ -158,6 +158,29 @@ pub struct FilePrefs {
     pub history_max_days: u32,
 }
 
+/// The limits of the message history, as they are chosen (0 = no limit).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryKeep {
+    pub max_mb: u32,
+    pub max_days: u32,
+}
+
+impl HistoryKeep {
+    pub fn keeps_everything(self) -> bool {
+        self == Self::default()
+    }
+}
+
+/// The history on this device and Settings disagree on what to keep: nothing is removed until
+/// the user chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryAsk {
+    /// The history was kept with these.
+    Differs(HistoryKeep),
+    /// Its record of them is lost or damaged.
+    Unknown,
+}
+
 /// The choices of "Message history" (0 = no limit).
 pub const HISTORY_SIZES_MB: [u32; 4] = [256, 1024, 4096, 0];
 pub const HISTORY_DAYS: [u32; 4] = [30, 365, 1095, 0];
@@ -172,13 +195,21 @@ impl Default for FilePrefs {
             auto_download_max_mb: 30,
             save_dir: None,
             trusted_extensions: Vec::new(),
-            history_max_mb: 1024,
+            // Nothing is removed that the user did not ask to be.
+            history_max_mb: 0,
             history_max_days: 0,
         }
     }
 }
 
 impl FilePrefs {
+    pub fn history_keep(&self) -> HistoryKeep {
+        HistoryKeep {
+            max_mb: self.history_max_mb,
+            max_days: self.history_max_days,
+        }
+    }
+
     /// The size limit in bytes.
     pub fn auto_download_max_bytes(&self) -> u64 {
         u64::from(self.auto_download_max_mb) * 1024 * 1024
@@ -358,6 +389,7 @@ pub struct StorageReport {
     pub system: u64,
     /// The message history on this device (docs/history.md), bounded by its limits.
     pub history: u64,
+    pub history_ask: Option<HistoryAsk>,
     /// Data of other accounts that signed in on this computer.
     pub other_accounts: u64,
     /// How many other accounts.

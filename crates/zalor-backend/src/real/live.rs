@@ -47,7 +47,15 @@ impl<T: Transport + 'static> Live<T> {
         let Some(store) = self.history_store() else {
             return Vec::new();
         };
-        blocking(move || store.list()).await.unwrap_or_else(|e| {
+        let (root, uid) = (self.sync_root.clone(), self.uid.clone());
+        blocking(move || {
+            if let Some(root) = root {
+                crate::real::scrub::at_start(&root, &uid);
+            }
+            store.list()
+        })
+        .await
+        .unwrap_or_else(|e| {
             log::warn!("cannot read the synced history: {e}");
             Vec::new()
         })

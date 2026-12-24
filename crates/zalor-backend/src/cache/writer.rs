@@ -7,13 +7,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
+use zalor_model::storage::HistoryKeep;
 use zalor_model::{
-    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, Profile, Rejected,
-    Snapshot, State, UserId,
+    CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, MessageBody, Profile,
+    Rejected, Snapshot, State, UserId,
 };
 use zalor_ui::SharedModel;
 
-use super::history::{History, Limits};
+use super::history::{Agreed, History, Limits};
 use super::marks::Unacknowledged;
 use super::store::{
     self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
@@ -553,7 +554,13 @@ struct Unstored {
     /// `ops` start with what was loaded before the history existed.
     seeding: bool,
     /// What was last enforced, and on whose history.
-    enforced: Option<((String, u64), Limits)>,
+    enforced: Option<((String, u64), HistoryKeep, Option<HistoryKeep>)>,
+    /// Whose disagreement about the limits was told already.
+    asked: Option<String>,
+    /// The user is to be asked which limits to keep.
+    ask: bool,
+    /// Conversations something was removed from: their other copies are to lose it.
+    scrub: Vec<ConvId>,
 }
 
 impl Unstored {
@@ -561,6 +568,7 @@ impl Unstored {
         if self.owner.as_ref() != Some(account) {
             self.ops.clear();
             self.seeding = false;
+            self.scrub.clear();
             self.owner = Some(account.clone());
         }
         if !state.keeps_history() {
@@ -577,25 +585,66 @@ impl Unstored {
         self.ops.append(&mut state.take_history_ops());
     }
 
+    /// What a write leaves to do without the files' lock.
+    fn follow_up(&mut self, model: &SharedModel, data_dir: &Path, uid: &str) {
+        if std::mem::take(&mut self.ask) {
+            model.lock().state_mut().apply(ClientEvent::Error {
+                message: zalor_ui::i18n::t("history.limits_ask").into(),
+            });
+        }
+        crate::real::scrub::removed(data_dir, uid, &std::mem::take(&mut self.scrub));
+    }
+
     /// Writes what was taken, then applies the limits when they are new or enough was added.
     fn write(&mut self, history: &History) -> io::Result<()> {
         self.added += history.apply(&self.ops)?;
+        for op in &self.ops {
+            let conv = match op {
+                HistoryOp::Recall { conv, .. }
+                | HistoryOp::Delete { conv, .. }
+                | HistoryOp::DropChat { conv, .. } => conv,
+                HistoryOp::Put { conv, message, .. } if message.body == MessageBody::Recalled => {
+                    conv
+                }
+                _ => continue,
+            };
+            if !self.scrub.contains(conv) {
+                self.scrub.push(conv.clone());
+            }
+        }
         // Not `clear`: the first write's list holds every cached message.
         self.ops = Vec::new();
+        let seeded = self.seeding;
         if self.seeding {
             history.set_seeded()?;
             self.seeding = false;
         }
-        let prefs = crate::real::file_prefs::current();
-        let limits = Limits {
-            max_bytes: u64::from(prefs.history_max_mb) << 20,
-            max_age_ms: i64::from(prefs.history_max_days) * 24 * 60 * 60 * 1000,
-        };
-        let now = self.owner.clone().map(|owner| (owner, limits));
+        let set = crate::real::file_prefs::current().history_keep();
+        // The new history takes the limits it was made under.
+        if seeded && history.limits().is_ok_and(|kept| kept.is_none()) {
+            history.set_limits(set)?;
+        }
+        let kept = history.limits().ok().flatten();
+        let now = self.owner.clone().map(|owner| (owner, set, kept));
         if self.enforced != now || self.added >= ENFORCE_EVERY {
             // What was added is on the disk: a failure here holds up no acknowledgement.
-            match history.enforce(limits, super::now_ms()) {
-                Ok(()) => {
+            let done = history.agreed(set).and_then(|agreed| {
+                let limits = if agreed == Agreed::Yes {
+                    Limits::from(set)
+                } else {
+                    // Only what has disappeared goes.
+                    Limits::default()
+                };
+                history.enforce(limits, super::now_ms())?;
+                Ok(agreed)
+            });
+            match done {
+                Ok(agreed) => {
+                    let uid = self.owner.as_ref().map(|o| o.0.clone());
+                    if agreed != Agreed::Yes && self.asked != uid {
+                        self.asked = uid;
+                        self.ask = true;
+                    }
                     self.enforced = now;
                     self.added = 0;
                 }
@@ -750,6 +799,7 @@ impl Writer {
         let Some(folder) = folder.filter(|_| self.account.as_ref() == Some(&account)) else {
             return self.skip(model, changes);
         };
+        crate::real::scrub::at_start(data_dir, &account.0);
         // Held from the look to the last file: a removal is before the one or after the other.
         let files = super::files();
         if files.contains(&folder) {
@@ -797,6 +847,7 @@ impl Writer {
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         drop(files);
         tell_losses(model, dropped, damaged);
+        self.history.follow_up(model, data_dir, &account.0);
         match written {
             Ok(()) => {
                 self.written = Some(changes);

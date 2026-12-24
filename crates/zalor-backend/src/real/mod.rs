@@ -47,6 +47,7 @@ mod live;
 mod map;
 mod phrases;
 mod platform;
+pub(crate) mod scrub;
 mod session;
 mod stores;
 #[cfg(test)]
@@ -71,6 +72,7 @@ use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
+pub use scrub::restored as scrub_restored;
 use session::phone_sync::phone_sync;
 use session::qr::{qr_flow, signed_in};
 use session::{connection, maintenance, password_login};

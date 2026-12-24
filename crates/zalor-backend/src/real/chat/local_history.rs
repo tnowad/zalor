@@ -26,7 +26,9 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
     f: impl FnOnce(&History) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
+    let (root, uid) = (live.sync_root.clone()?, live.uid.clone());
     let (done, damaged) = tokio::task::spawn_blocking(move || {
+        crate::real::scrub::at_start(&root, &uid);
         // A read can repair a damaged file.
         let _files = crate::cache::files();
         (f(&history), history.take_damaged())
@@ -54,15 +56,19 @@ pub(in crate::real) async fn take_synced<T: Transport + 'static>(
         return;
     };
     let id = thread.to_owned();
-    let stored = tokio::task::spawn_blocking(move || store.load(group, &id))
-        .await
-        .ok()
-        .and_then(|loaded| {
-            loaded
-                .inspect_err(|e| log::warn!("cannot read the synced history: {e}"))
-                .ok()
-                .flatten()
-        });
+    let (at_root, uid) = (root.clone(), live.uid.clone());
+    let stored = tokio::task::spawn_blocking(move || {
+        crate::real::scrub::at_start(&at_root, &uid);
+        store.load(group, &id)
+    })
+    .await
+    .ok()
+    .and_then(|loaded| {
+        loaded
+            .inspect_err(|e| log::warn!("cannot read the synced history: {e}"))
+            .ok()
+            .flatten()
+    });
     let Some(stored) = stored else {
         return;
     };

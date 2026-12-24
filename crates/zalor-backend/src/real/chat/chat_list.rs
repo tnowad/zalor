@@ -575,6 +575,9 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     // The search saves its index (and keeps it in memory): neither after sign-out.
     let fence = live.fence.clone();
     let search = move || {
+        if let Some(root) = root.as_deref() {
+            crate::real::scrub::at_start(root, &uid);
+        }
         fence.write(|| {
             let hits = stored_hits(root.as_deref(), &uid, &stored, &q);
             let mut marked = Vec::new();

@@ -26,6 +26,8 @@ interrupted at any point.
 <data>/messages/<uid>/salt
 <data>/messages/<uid>/seeded              the first write is complete
 <data>/messages/<uid>/lock                held while writing
+<data>/messages/<uid>/limits              the limits the user chose for it
+<data>/messages/<uid>/cleared             a second copy of each chat's "cleared before"
 <data>/messages/<uid>/<hash>/meta          per segment: size, time and id range, removed ids
 <data>/messages/<uid>/<hash>/0000000001.seg   JSON lines: the conversation, then one per message
 ```
@@ -35,8 +37,9 @@ A segment is append-only until something in it changes, and takes at most 500 li
 renames it, so removed text leaves the disk, as do set-aside copies of that conversation. A new
 message is one append and one `fdatasync`. `meta` is written when a segment is added or
 rewritten; a segment whose size differs from what `meta` says is read again. A lost `meta` is
-rebuilt from the segments, except the time up to which a deleted chat or a limit removed
-everything. An interrupted append is cut off, and one whose write or sync fails is taken back. A
+rebuilt from the segments; the time up to which a deleted chat or a limit removed everything is
+also in `cleared`. When both are lost, nothing older than the oldest message left in that chat
+is taken back. An interrupted append is cut off, and one whose write or sync fails is taken back. A
 file with an unreadable line is set aside (`.unreadable`), its readable lines are written again,
 and the app says that part of the history is damaged. The lock file keeps a second process from
 cutting off what the first appended. Temporary files of an interrupted rewrite are removed when
@@ -80,14 +83,17 @@ the app says when that left older ones out. A restore adds them to what is here:
 recalled or deleted on this computer, older than a chat's deletion or a limit, or whose
 disappearing time is over, does not come back. A restore never brings a smaller limit.
 
-**Limits.** Settings, Data & storage, "Message history limits": at most 256 MB, 1 GB (default), 4 GB or
-everything, and 30 days, 1 year, 3 years or everything (default). Choosing a smaller limit asks
-first and says what it will remove. The oldest segments go first (a segment holds up to 500
-messages in the order they arrived, so the order is by segment), the deleted ids stay, and what a
-limit removed is not stored again. Starred messages have their own copy and stay; a pin keeps
-only its preview. The limits are applied when the writer starts, after 4
-MiB were added and when a new limit is first seen. The page shows the size. Sign-out and "Remove
-other accounts' data" remove the folder.
+**Limits.** Settings, Data & storage, "Message history limits": at most 256 MB, 1 GB, 4 GB or
+everything (default), and 30 days, 1 year, 3 years or everything (default). Choosing a smaller
+limit asks first and says what it will remove. The history keeps the limits the user chose
+(`limits`) and removes nothing for a limit unless Settings say the same: when they differ, or
+either cannot be read, the app says so and Settings asks which to keep. Disappeared messages go
+whatever the limits say. The oldest segments go first (a segment holds up to 500 messages in the
+order they arrived, so the order is by segment), the deleted ids stay, and what a limit removed
+is not stored again. Starred messages have their own copy and stay; a pin keeps only its preview.
+The limits are applied when the writer starts, after 4 MiB were added and when a new limit is
+first seen. The page shows the size. Sign-out and "Remove other accounts' data" remove the
+folder.
 
 ## Privacy
 
@@ -96,6 +102,13 @@ restored from a backup. Hidden chats are stored like any other and left out of s
 opened without the PIN. The files are protected as the chat cache's are: by their permissions,
 not by encryption. Disappearing messages carry their time: they are not read once it is over and
 are removed from the disk at the next limit check, or at once when a running app sees them go.
+
+## Other copies
+
+What is recalled or deleted also leaves the phone sync's copy (`history/<uid>/`) and its search
+index: after each write of the history, after each phone sync (the phone may still have it),
+after a restore, and once at every start. That start also removes what disappeared while zalor
+was not running, before anything stored is shown or searched.
 
 ## Cost
 
@@ -134,9 +147,5 @@ needs the history waits for it, and so does quitting.
 - A recall that arrives before its message and is not followed by it leaves only the id.
 - A deletion made in this app is lost if the app is killed before the writer's next pass (about
   2 s), as in the chat cache; a recall or deletion from the server comes again.
-- The phone sync's own copy (`history/<uid>/`) and its search index are not rewritten by a
-  recall or a deletion; the history only hides what they hold.
 - An earlier zalor leaves the folder alone, also when signing out. What it received meanwhile is
   not added when this version runs again, beyond what later arrives or is paged.
-- A message that disappears while zalor is not running stays on the disk, unreadable to the app,
-  until the next limit check.

@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use zalor_model::storage::HistoryKeep;
 use zalor_model::{Reactions, Timestamp, UserId};
 
 use super::*;
@@ -664,4 +665,85 @@ fn a_damaged_file_is_reported_once_and_a_page_keeps_disappearing_times() {
     assert_eq!(all(&history), ["brief"]);
     assert!(history.take_damaged());
     assert!(!history.take_damaged());
+}
+
+const SMALL: HistoryKeep = HistoryKeep {
+    max_mb: 0,
+    max_days: 30,
+};
+const ALL: HistoryKeep = HistoryKeep {
+    max_mb: 0,
+    max_days: 0,
+};
+
+#[test]
+fn limits_apply_only_when_the_history_has_the_same_ones() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one")]).unwrap();
+    // No record: nothing that would remove is agreed to, keeping everything is.
+    assert_eq!(history.agreed(SMALL).unwrap(), Agreed::Unknown);
+    assert_eq!(history.agreed(ALL).unwrap(), Agreed::Yes);
+    assert_eq!(history.agreed(SMALL).unwrap(), Agreed::Differs(ALL));
+    history.set_limits(SMALL).unwrap();
+    assert_eq!(history.agreed(SMALL).unwrap(), Agreed::Yes);
+    // Settings lost, so that they say the default.
+    assert_eq!(history.agreed(ALL).unwrap(), Agreed::Differs(SMALL));
+    fs::write(d.path().join("messages/me/limits"), "{broken").unwrap();
+    assert_eq!(history.agreed(SMALL).unwrap(), Agreed::Unknown);
+    assert_eq!(history.agreed(ALL).unwrap(), Agreed::Unknown);
+}
+
+/// A deleted chat with one later message; then `lose` breaks something.
+fn cleared_survives(lose: impl Fn(&Path)) {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one-"), put(2, "two-")]).unwrap();
+    history
+        .apply(&[HistoryOp::DropChat {
+            conv: conv(),
+            up_to: Timestamp(20),
+        }])
+        .unwrap();
+    history.apply(&[put(3, "three")]).unwrap();
+    lose(segments(d.path())[0].parent().unwrap());
+    let history = open(d.path());
+    history.apply(&[put(2, "two-"), put(4, "four")]).unwrap();
+    assert_eq!(all(&history), ["three", "four"]);
+}
+
+#[test]
+fn a_lost_or_damaged_meta_does_not_bring_a_deleted_chat_back() {
+    cleared_survives(|conv| fs::remove_file(conv.join(META)).unwrap());
+    cleared_survives(|conv| fs::write(conv.join(META), "{").unwrap());
+    // The second copy too.
+    cleared_survives(|conv| {
+        fs::remove_file(conv.join(META)).unwrap();
+        fs::remove_file(conv.parent().unwrap().join(CLEARED)).unwrap();
+    });
+    cleared_survives(|conv| fs::write(conv.parent().unwrap().join(CLEARED), "x").unwrap());
+}
+
+#[test]
+fn a_deleted_chat_whose_folder_is_gone_stays_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one-")]).unwrap();
+    history
+        .apply(&[HistoryOp::DropChat {
+            conv: conv(),
+            up_to: Timestamp(20),
+        }])
+        .unwrap();
+    for entry in fs::read_dir(d.path().join("messages/me"))
+        .unwrap()
+        .flatten()
+    {
+        if entry.path().is_dir() {
+            fs::remove_dir_all(entry.path()).unwrap();
+        }
+    }
+    assert_eq!(history.removed(&conv()).unwrap().1, 20);
+    history.apply(&[put(2, "two-")]).unwrap();
+    assert_eq!(all(&history), Vec::<String>::new());
 }

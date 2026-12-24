@@ -4,6 +4,7 @@ use egui::{Event, Pos2, Rect, vec2};
 use super::*;
 use crate::dialogs::{self, Dialog, DialogContext, Page};
 use crate::i18n::{Lang, with_lang};
+use zalor_model::storage::{HistoryAsk, HistoryKeep};
 
 /// Runs the Settings dialog frame by frame without a window.
 struct Harness {
@@ -624,6 +625,7 @@ fn the_login_status_uses_the_words_of_the_device() {
 fn a_smaller_history_limit_says_what_goes_before_it_applies() {
     let mut h = Harness::new(Page::Storage);
     h.storage.report = Some(report());
+    h.prefs.files.history_max_mb = 1024;
     with_lang(Lang::En, || {
         h.settle();
         h.scroll_to_end();
@@ -644,6 +646,32 @@ fn a_smaller_history_limit_says_what_goes_before_it_applies() {
         // A larger one removes nothing.
         h.click("256 MB");
         h.click("4 GB");
+        assert_eq!(h.prefs.files.history_max_mb, 4096);
+    });
+}
+
+#[test]
+fn limits_the_history_disagrees_with_are_asked_about() {
+    let mut h = Harness::new(Page::Storage);
+    let kept = HistoryKeep {
+        max_mb: 4096,
+        max_days: 0,
+    };
+    let mut report = report();
+    report.history_ask = Some(HistoryAsk::Differs(kept));
+    h.storage.report = Some(report);
+    h.prefs.files.history_max_mb = 256;
+    with_lang(Lang::En, || {
+        h.settle();
+        h.scroll_to_end();
+        let shapes = h.click("Use the limits shown");
+        assert!(
+            painted(&shapes, "Remove older messages?"),
+            "{:?}",
+            texts(&shapes)
+        );
+        h.click("Cancel");
+        h.click("Keep the history's limits");
         assert_eq!(h.prefs.files.history_max_mb, 4096);
     });
 }

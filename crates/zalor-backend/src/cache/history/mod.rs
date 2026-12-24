@@ -3,6 +3,8 @@
 //!
 //! ```text
 //! <data dir>/messages/<uid>/salt
+//! <data dir>/messages/<uid>/limits         the limits the user chose for it
+//! <data dir>/messages/<uid>/cleared        a second copy of what each `meta` says was cleared
 //! <data dir>/messages/<uid>/<hash>/meta            what the segments hold (rebuilt if stale)
 //! <data dir>/messages/<uid>/<hash>/<number>.seg    one JSON line per message
 //! ```
@@ -18,13 +20,14 @@ mod tests;
 
 pub use archive::{Exported, export, import};
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use zalor_model::storage::HistoryKeep;
 use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, vanish};
 
 use super::store::{self, private_dir, read_file, remove_path, sync_dir, write_file};
@@ -38,7 +41,12 @@ const META: &str = "meta";
 const SEEDED: &str = "seeded";
 /// Held while the history is written, so that a second zalor cannot cut off what this one wrote.
 const LOCK: &str = "lock";
+const LIMITS: &str = "limits";
+const CLEARED: &str = "cleared";
 const FORMAT: u32 = 1;
+
+/// By conversation folder: (`cleared_before`, `deleted_before`).
+type Cleared = BTreeMap<String, (i64, i64)>;
 
 /// Histories in which something could not be read since [`take_damaged`] last asked.
 static DAMAGED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
@@ -93,6 +101,15 @@ pub struct Limits {
     pub max_age_ms: i64,
 }
 
+impl From<HistoryKeep> for Limits {
+    fn from(keep: HistoryKeep) -> Self {
+        Self {
+            max_bytes: u64::from(keep.max_mb) << 20,
+            max_age_ms: i64::from(keep.max_days) * 24 * 60 * 60 * 1000,
+        }
+    }
+}
+
 /// A page of stored messages, oldest first.
 pub struct Page {
     pub messages: Vec<IncomingMessage>,
@@ -108,6 +125,26 @@ pub struct History {
     dir: PathBuf,
 }
 
+/// Whether the limits of Settings may be applied to a history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agreed {
+    /// The history has the same ones.
+    Yes,
+    /// It was kept with these: nothing is removed until the user chooses.
+    Differs(HistoryKeep),
+    /// Its record is lost or damaged: likewise.
+    Unknown,
+}
+
+/// What was removed from a conversation by the user or a sender, not by a limit: copies of it
+/// elsewhere on the disk are to go too.
+pub struct Removal {
+    pub conv: ConvId,
+    pub ids: HashSet<MsgId>,
+    /// The conversation was deleted up to this time.
+    pub deleted_before: i64,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Meta {
     format: u32,
@@ -116,6 +153,9 @@ struct Meta {
     /// removed it.
     #[serde(default)]
     cleared_before: i64,
+    /// The part of `cleared_before` that was the deletion of the conversation.
+    #[serde(default)]
+    deleted_before: i64,
     /// The synced copy of the conversation that was taken over ([`History::synced_at`]).
     #[serde(default)]
     synced_at: u64,
@@ -149,16 +189,52 @@ fn size_of(dir: &Path) -> u64 {
     })
 }
 
+fn folder_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The second copy; `None` when it is lost or damaged.
+fn read_cleared(history: &Path) -> Option<Cleared> {
+    serde_json::from_slice(&read_file(&history.join(CLEARED)).ok()?).ok()
+}
+
+/// The second copy made again from the `meta` files. A conversation whose own `meta` is gone as
+/// well counts as cleared now: a deleted chat must not come back.
+fn rebuild_cleared(history: &Path) -> io::Result<Cleared> {
+    let mut cleared = Cleared::new();
+    for entry in fs::read_dir(history)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let meta = read_file(&entry.path().join(META))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Meta>(&b).ok());
+        let at = match meta {
+            Some(meta) => (meta.cleared_before, meta.deleted_before),
+            None => (crate::cache::now_ms(), 0),
+        };
+        if at != (0, 0) {
+            cleared.insert(folder_name(&entry.path()), at);
+        }
+    }
+    Ok(cleared)
+}
+
 impl Conv {
     /// Reads `meta` and whatever segments it does not describe.
     fn read(dir: PathBuf, conv: Option<&ConvId>) -> io::Result<Option<Self>> {
         let meta_path = dir.join(META);
+        let mut meta_damaged = false;
         let meta = match read_file(&meta_path) {
             Ok(bytes) => {
                 let meta: Option<Meta> = serde_json::from_slice(&bytes).ok();
                 let meta = meta.filter(|m| m.format == FORMAT);
                 if meta.is_none() {
                     damaged(&meta_path);
+                    meta_damaged = true;
                     store::set_aside(&meta_path);
                 }
                 meta
@@ -207,19 +283,43 @@ impl Conv {
         let Some(owner) = owner else {
             return Ok(None);
         };
-        let meta = meta.unwrap_or_else(|| Meta {
+        let lost = meta.is_none() && (meta_damaged || !segments.is_empty());
+        let mut meta = meta.unwrap_or_else(|| Meta {
             format: FORMAT,
             conv: owner,
             cleared_before: 0,
+            deleted_before: 0,
             synced_at: 0,
             segments: Vec::new(),
         });
+        match dir.parent().and_then(read_cleared) {
+            Some(cleared) => {
+                if let Some(&(all, deleted)) = cleared.get(&folder_name(&dir)) {
+                    meta.cleared_before = meta.cleared_before.max(all);
+                    meta.deleted_before = meta.deleted_before.max(deleted);
+                }
+            }
+            // Both copies are gone. In doubt, nothing older than what is here comes back.
+            None if lost => {
+                let oldest = segments.iter().map(|s| s.info.min_ts).min();
+                meta.cleared_before = oldest.map_or_else(crate::cache::now_ms, |ts| ts - 1);
+            }
+            None => {}
+        }
         Ok(Some(Self {
             dir,
             meta,
             segments,
             changed,
         }))
+    }
+
+    /// The ids removed or recalled.
+    fn gone(&self) -> HashSet<MsgId> {
+        self.segments
+            .iter()
+            .flat_map(|s| s.info.gone.iter().cloned())
+            .collect()
     }
 
     fn path(&self, at: usize) -> PathBuf {
@@ -352,6 +452,7 @@ impl Conv {
             HistoryOp::DropChat { up_to, .. } => {
                 let up_to = up_to.millis();
                 self.meta.cleared_before = self.meta.cleared_before.max(up_to);
+                self.meta.deleted_before = self.meta.deleted_before.max(up_to);
                 self.changed = true;
                 self.retain(|line| !matches!(line, Line::M { m, .. } if m.ts.millis() <= up_to))
             }
@@ -435,6 +536,7 @@ impl Conv {
             at += 1;
         }
         if self.changed {
+            self.keep_cleared()?;
             self.meta.segments = self.segments.iter().map(|s| s.info.clone()).collect();
             let bytes = serde_json::to_vec(&self.meta).map_err(io::Error::other)?;
             step()?;
@@ -445,6 +547,28 @@ impl Conv {
         if renamed {
             step()?;
             sync_dir(&self.dir)?;
+        }
+        Ok(())
+    }
+
+    /// Writes what was cleared to the second copy, before `meta`.
+    fn keep_cleared(&self) -> io::Result<()> {
+        let at = (self.meta.cleared_before, self.meta.deleted_before);
+        let Some(history) = self.dir.parent() else {
+            return Ok(());
+        };
+        let (mut cleared, mut write) = match read_cleared(history) {
+            Some(cleared) => (cleared, false),
+            None => (rebuild_cleared(history)?, true),
+        };
+        if at != (0, 0) {
+            write |= cleared.insert(folder_name(&self.dir), at) != Some(at);
+        }
+        if write {
+            step()?;
+            let bytes = serde_json::to_vec(&cleared).map_err(io::Error::other)?;
+            write_file(&history.join(CLEARED), &bytes)?;
+            sync_dir(history)?;
         }
         Ok(())
     }
@@ -527,6 +651,8 @@ impl History {
                 }
                 private_dir(&self.dir)?;
                 let salt = store::new_salt();
+                // Before the salt: a history that has one has had this file.
+                write_file(&self.dir.join(CLEARED), b"{}")?;
                 write_file(&path, salt.as_bytes())?;
                 sync_dir(&self.dir)?;
                 if let Some(parent) = self.dir.parent() {
@@ -857,14 +983,81 @@ impl History {
     /// The messages of `conv` that were removed or recalled, and the time up to which all were
     /// removed: a copy kept elsewhere must not show them.
     pub fn removed(&self, conv: &ConvId) -> io::Result<(HashSet<MsgId>, i64)> {
-        Ok(self.conv(conv)?.map_or_else(Default::default, |open| {
-            let gone = open
-                .segments
-                .iter()
-                .flat_map(|s| s.info.gone.iter().cloned())
-                .collect();
-            (gone, open.meta.cleared_before)
-        }))
+        if let Some(open) = self.conv(conv)? {
+            return Ok((open.gone(), open.meta.cleared_before));
+        }
+        Ok((HashSet::new(), self.cleared_copy(conv)?.0))
+    }
+
+    /// What the second copy says of a conversation that has no folder.
+    fn cleared_copy(&self, conv: &ConvId) -> io::Result<(i64, i64)> {
+        if !self.exists() {
+            return Ok((0, 0));
+        }
+        let name = folder_name(&self.folder(&self.salt()?, conv));
+        Ok(read_cleared(&self.dir)
+            .and_then(|c| c.get(&name).copied())
+            .unwrap_or_default())
+    }
+
+    /// What copies of `conv` kept elsewhere must lose.
+    pub fn removal(&self, conv: &ConvId) -> io::Result<Removal> {
+        let (ids, deleted_before) = match self.conv(conv)? {
+            Some(open) => (open.gone(), open.meta.deleted_before),
+            None => (HashSet::new(), self.cleared_copy(conv)?.1),
+        };
+        Ok(Removal {
+            conv: conv.clone(),
+            ids,
+            deleted_before,
+        })
+    }
+
+    /// The conversations something was removed from.
+    pub fn removed_from(&self) -> io::Result<Vec<ConvId>> {
+        let mut found = Vec::new();
+        self.each_conv(|open| {
+            if open.meta.deleted_before != 0
+                || open.segments.iter().any(|s| !s.info.gone.is_empty())
+            {
+                found.push(open.meta.conv);
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
+    /// The limits the history was kept with. An error when the record cannot be read.
+    pub fn limits(&self) -> io::Result<Option<HistoryKeep>> {
+        match read_file(&self.dir.join(LIMITS)) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(io::Error::other),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Records the limits the user chose.
+    pub fn set_limits(&self, keep: HistoryKeep) -> io::Result<()> {
+        let _lock = self.lock()?;
+        let bytes = serde_json::to_vec(&keep).map_err(io::Error::other)?;
+        write_file(&self.dir.join(LIMITS), &bytes)?;
+        sync_dir(&self.dir)
+    }
+
+    /// Whether the limits of Settings, `set`, are the ones the history was kept with. A record
+    /// that was never made is made when `set` removes nothing.
+    pub fn agreed(&self, set: HistoryKeep) -> io::Result<Agreed> {
+        Ok(match self.limits() {
+            Ok(Some(kept)) if kept == set => Agreed::Yes,
+            Ok(Some(kept)) => Agreed::Differs(kept),
+            Ok(None) if set.keeps_everything() => {
+                self.set_limits(set)?;
+                Agreed::Yes
+            }
+            Ok(None) | Err(_) => Agreed::Unknown,
+        })
     }
 
     /// The version of the synced copy of `conv` that was taken over (0 = none).

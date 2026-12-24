@@ -15,7 +15,7 @@ use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
     AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, HISTORY_DAYS, HISTORY_SIZES_MB,
-    ITEM_SIZES_MB, MediaType, OpenCheck, StorageReport, format_bytes,
+    HistoryAsk, HistoryKeep, ITEM_SIZES_MB, MediaType, OpenCheck, StorageReport, format_bytes,
 };
 
 use crate::app_prefs::AppPrefs;
@@ -43,8 +43,8 @@ enum Confirm {
     Items,
     /// A smaller history limit, not applied yet: applying it removes messages.
     History {
-        mb: u32,
-        days: u32,
+        from: HistoryKeep,
+        to: HistoryKeep,
     },
 }
 
@@ -138,9 +138,9 @@ pub(crate) fn storage_page(
     } else {
         files(ui, &mut prefs.files, page);
         overview(ui, status, page, actions);
-        history_limits(ui, &mut prefs.files, page);
+        history_limits(ui, &mut prefs.files, status, page, actions);
     }
-    history_dialog(ui.ctx(), &mut prefs.files, status, page);
+    history_dialog(ui.ctx(), &mut prefs.files, status, page, actions);
     confirm_dialog(ui.ctx(), status, page, actions);
 }
 
@@ -235,26 +235,106 @@ fn stricter(new: u32, old: u32) -> bool {
 }
 
 /// How much of the message history on this computer is kept.
-fn history_limits(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
-    let (mut mb, mut days) = (files.history_max_mb, files.history_max_days);
+fn history_limits(
+    ui: &mut Ui,
+    files: &mut FilePrefs,
+    status: &StorageStatus,
+    page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
+) {
+    let set = files.history_keep();
+    let ask = status.report.as_ref().and_then(|r| r.history_ask);
+    let mut new = set;
+    let mut chosen = None;
     card(ui, t("storage.history_title"), |ui| {
         let label = t("storage.history_max");
         section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
             let options = HISTORY_SIZES_MB.map(|mb| (mb, size_label(mb)));
-            Dropdown::new("zalor-storage-history-size", label).show(ui, &options, &mut mb);
+            Dropdown::new("zalor-storage-history-size", label).show(ui, &options, &mut new.max_mb);
         });
         let label = t("storage.history_age");
         section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
             let options = HISTORY_DAYS.map(|days| (days, age_label(days)));
-            Dropdown::new("zalor-storage-history-age", label).show(ui, &options, &mut days);
+            Dropdown::new("zalor-storage-history-age", label).show(ui, &options, &mut new.max_days);
         });
         muted(ui, t("storage.history_hint"));
+        if let Some(ask) = ask {
+            ui.add_space(space::S);
+            chosen = history_ask(ui, ask, set);
+        }
     });
-    if stricter(mb, files.history_max_mb) || stricter(days, files.history_max_days) {
-        page.confirm = Some(Confirm::History { mb, days });
-    } else {
-        (files.history_max_mb, files.history_max_days) = (mb, days);
+    if new != set {
+        // What the history was kept with, when that is not what Settings say.
+        choose(files, page, actions, set, new);
+    } else if let Some((from, to)) = chosen {
+        choose(files, page, actions, from, to);
     }
+}
+
+/// The history and Settings disagree: says so, and returns the pair the user picked, as what
+/// it would change from and to.
+fn history_ask(
+    ui: &mut Ui,
+    ask: HistoryAsk,
+    set: HistoryKeep,
+) -> Option<(HistoryKeep, HistoryKeep)> {
+    let both = |keep: HistoryKeep| {
+        [
+            ("size", size_label(keep.max_mb)),
+            ("age", age_label(keep.max_days)),
+        ]
+    };
+    let kept = match ask {
+        HistoryAsk::Differs(kept) => {
+            let [size, age] = both(kept);
+            ui.label(tf(
+                "storage.history_differs",
+                &[(size.0, &size.1), (age.0, &age.1)],
+            ));
+            Some(kept)
+        }
+        HistoryAsk::Unknown => {
+            ui.label(t("storage.history_unknown"));
+            None
+        }
+    };
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        if Button::secondary(t("storage.history_use_shown"))
+            .show(ui)
+            .clicked()
+        {
+            picked = Some((kept.unwrap_or_default(), set));
+        }
+        if let Some(kept) = kept
+            && Button::secondary(t("storage.history_use_kept"))
+                .show(ui)
+                .clicked()
+        {
+            picked = Some((kept, kept));
+        }
+    });
+    picked
+}
+
+/// Takes the limits `to`, asking first when they keep less than `from`.
+fn choose(
+    files: &mut FilePrefs,
+    page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
+    from: HistoryKeep,
+    to: HistoryKeep,
+) {
+    if stricter(to.max_mb, from.max_mb) || stricter(to.max_days, from.max_days) {
+        page.confirm = Some(Confirm::History { from, to });
+    } else {
+        take_limits(files, actions, to);
+    }
+}
+
+fn take_limits(files: &mut FilePrefs, actions: &mut Vec<DialogAction>, keep: HistoryKeep) {
+    (files.history_max_mb, files.history_max_days) = (keep.max_mb, keep.max_days);
+    actions.push(DialogAction::Storage(StorageJob::HistoryLimits(keep)));
 }
 
 /// What a smaller history limit will remove, before it applies.
@@ -263,22 +343,26 @@ fn history_dialog(
     files: &mut FilePrefs,
     status: &StorageStatus,
     page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
 ) {
-    let Some(Confirm::History { mb, days }) = page.confirm else {
+    let Some(Confirm::History { from, to }) = page.confirm else {
         return;
     };
     let mut body = Vec::new();
-    if stricter(mb, files.history_max_mb) {
+    if stricter(to.max_mb, from.max_mb) {
         let now = status.report.as_ref().map_or(0, |r| r.history);
         body.push(tf(
             "storage.history_confirm_size",
-            &[("now", &format_bytes(now)), ("limit", &size_label(mb))],
+            &[
+                ("now", &format_bytes(now)),
+                ("limit", &size_label(to.max_mb)),
+            ],
         ));
     }
-    if stricter(days, files.history_max_days) {
+    if stricter(to.max_days, from.max_days) {
         body.push(tf(
             "storage.history_confirm_age",
-            &[("age", &age_label(days))],
+            &[("age", &age_label(to.max_days))],
         ));
     }
     body.push(t("storage.history_confirm_note").to_owned());
@@ -296,7 +380,7 @@ fn history_dialog(
     });
     match choice {
         Some(Choice::Confirm) => {
-            (files.history_max_mb, files.history_max_days) = (mb, days);
+            take_limits(files, actions, to);
             page.confirm = None;
         }
         Some(Choice::Cancel) => page.confirm = None,

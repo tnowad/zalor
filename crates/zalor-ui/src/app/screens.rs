@@ -126,11 +126,15 @@ impl UiApp {
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
                     }
+                    // Recorded beside whatever else is running.
+                    let limits = matches!(job, crate::StorageJob::HistoryLimits(_));
                     desktop
                         .hooks
                         .storage_request(crate::StorageRequest { account, job });
-                    self.storage_status.busy = true;
-                    self.storage_status.outcome = None;
+                    if !limits {
+                        self.storage_status.busy = true;
+                        self.storage_status.outcome = None;
+                    }
                 }
             } else {
                 Self::dialog_action(core, &action);

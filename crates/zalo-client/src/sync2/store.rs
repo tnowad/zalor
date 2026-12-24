@@ -249,6 +249,29 @@ impl HistoryStore {
         Ok(removed)
     }
 
+    /// Drops the stored messages named in `ids` (message keys) and those sent up to `up_to`
+    /// (ms): what was recalled or deleted must not stay on the disk. Returns how many went.
+    pub fn remove(
+        &self,
+        group: bool,
+        thread_id: &str,
+        ids: &[String],
+        up_to: u64,
+    ) -> Result<usize> {
+        let Some(mut stored) = self.load(group, thread_id)? else {
+            return Ok(0);
+        };
+        let before = stored.messages.len();
+        stored
+            .messages
+            .retain(|m| m.ts > up_to && !ids.contains(&m.key()));
+        let removed = before - stored.messages.len();
+        if removed > 0 {
+            write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+        }
+        Ok(removed)
+    }
+
     /// Deletes the account's stored history (logout).
     pub fn clear(&self) -> Result<()> {
         match fs::remove_dir_all(&self.dir) {

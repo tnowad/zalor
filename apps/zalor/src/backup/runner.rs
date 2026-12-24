@@ -341,6 +341,8 @@ impl BackupRunner {
             write_files(&self.dirs, &files)?;
             if let (Some(messages), Some(data_dir)) = (&scoped.messages, &self.dirs.data) {
                 crate::cache::history::import(data_dir, &uid, messages)?;
+                // The synced copy that came back may hold what was removed since.
+                zalor_backend::real::scrub_restored(data_dir, &uid);
             }
             if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
                 // Added to what already waits there, never written over it.
