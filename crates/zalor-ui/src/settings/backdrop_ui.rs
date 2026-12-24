@@ -2,7 +2,6 @@
 //! chats or one. Choices apply as they are made, so the log behind the dialog previews them.
 
 use std::sync::Arc;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 use std::sync::{Mutex, mpsc::Receiver};
 
 use egui::accesskit::Role;
@@ -39,6 +38,13 @@ fn open_id() -> Id {
 
 fn want_id() -> Id {
     Id::unique("zalor-backdrop-request")
+}
+
+/// The file dialog's answer on its way.
+type Pick = Arc<Mutex<Receiver<Vec<std::path::PathBuf>>>>;
+
+fn pick_id() -> Id {
+    Id::unique("zalor-backdrop-pick")
 }
 
 /// Asks for the dialog: for `conv`, or for all chats.
@@ -128,12 +134,21 @@ pub(crate) fn show(ctx: &Context, prefs: &mut AppPrefs) {
             conv,
             account: prefs.account.clone(),
         };
-        ctx.data_mut(|d| d.insert_temp(open_id(), open));
+        ctx.data_mut(|d| {
+            // A file still being chosen was for the chat asked about before.
+            d.remove::<Pick>(pick_id());
+            d.insert_temp(open_id(), open);
+        });
     }
     let Some(open) = ctx.data(|d| d.get_temp::<Open>(open_id())) else {
         return;
     };
-    let close = |ctx: &Context| ctx.data_mut(|d| d.remove::<Open>(open_id()));
+    let close = |ctx: &Context| {
+        ctx.data_mut(|d| {
+            d.remove::<Open>(open_id());
+            d.remove::<Pick>(pick_id());
+        });
+    };
     if open.account != prefs.account {
         close(ctx);
         return;
@@ -225,8 +240,7 @@ fn body(ui: &mut Ui, one_chat: bool, chosen: &mut Option<Backdrop>) {
 /// "Choose a picture", the chosen one and how much it is dimmed.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
-    type Pick = Arc<Mutex<Receiver<Vec<std::path::PathBuf>>>>;
-    let pick = Id::unique("zalor-backdrop-pick");
+    let pick = pick_id();
     if let Some(rx) = ui.data(|d| d.get_temp::<Pick>(pick)) {
         use std::sync::mpsc::TryRecvError;
         let answer = rx.lock().map(|rx| rx.try_recv());
@@ -236,6 +250,7 @@ fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
         if let Ok(Ok(paths)) = answer
             && let Some(path) = paths.first().and_then(|p| p.to_str())
         {
+            chat_bg::forget(ui.ctx(), path);
             *chosen = Some(Backdrop::Picture {
                 path: path.to_owned(),
                 dim: crate::look::DEFAULT_DIM,
@@ -253,19 +268,24 @@ fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
     let Some(Backdrop::Picture { path, dim }) = chosen else {
         return;
     };
-    let texture = chat_bg::own_picture(ui.ctx(), path);
+    let picture = chat_bg::own_picture(ui.ctx(), path);
     let p = theme::palette(ui);
-    if let Some(texture) = texture {
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width().min(TILE * 2.5), TILE * 1.5),
-            Sense::hover(),
-        );
-        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        chat_bg::cover(&painter, rect, &texture);
-        let veil = p.chat_bg.gamma_multiply(f32::from(*dim) / 100.0);
-        painter.rect_filled(rect, 0.0, veil);
-    } else {
-        ui.colored_label(p.error, t("look.picture_unreadable"));
+    let preview = egui::vec2(ui.available_width().min(TILE * 2.5), TILE * 1.5);
+    match picture {
+        chat_bg::Picture::Ready(texture) => {
+            let (rect, _) = ui.allocate_exact_size(preview, Sense::hover());
+            let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+            chat_bg::cover(&painter, rect, &texture);
+            let veil = p.chat_bg.gamma_multiply(f32::from(*dim) / 100.0);
+            painter.rect_filled(rect, 0.0, veil);
+        }
+        chat_bg::Picture::Loading => {
+            let (rect, _) = ui.allocate_exact_size(preview, Sense::hover());
+            ui.put(rect, egui::Spinner::new());
+        }
+        chat_bg::Picture::Unreadable => {
+            ui.colored_label(p.error, t("look.picture_unreadable"));
+        }
     }
     let label = ui.label(t("look.dim"));
     ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), ui.spacing().interact_size.y);
@@ -276,3 +296,30 @@ fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
 /// No file that stays on a phone or the web: a picture cannot be chosen there.
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn picture_controls(_ui: &mut Ui, _chosen: &mut Option<Backdrop>) {}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_chosen_late_does_not_go_to_the_next_chat() {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut prefs = AppPrefs::default();
+        let frame = |prefs: &mut AppPrefs| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| show(ui.ctx(), prefs));
+            out.textures_delta.clear();
+        };
+        request(&ctx, None);
+        frame(&mut prefs);
+        let (tx, rx) = std::sync::mpsc::channel();
+        ctx.data_mut(|d| d.insert_temp::<Pick>(pick_id(), Arc::new(Mutex::new(rx))));
+        request(&ctx, Some(ConvId::new("u:2")));
+        frame(&mut prefs);
+        let _ = tx.send(vec![std::path::PathBuf::from("/nowhere/a.png")]);
+        frame(&mut prefs);
+        assert!(prefs.chat_backdrops.is_empty());
+        assert_eq!(prefs.look.backdrop, Backdrop::Default);
+    }
+}

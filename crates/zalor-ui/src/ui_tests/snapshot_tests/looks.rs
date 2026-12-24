@@ -13,6 +13,9 @@ fn render(state: (State, ConvId), theme: Theme, size: [usize; 2], look: &Look) -
     render_with(state, theme, size, None, |ctx| {
         crate::look::set(ctx, look, &Arc::default());
         crate::theme::use_accent(ctx, look.accent);
+        if let Backdrop::Picture { path, .. } = &look.backdrop {
+            let _ = crate::chat_bg::wait_picture(ctx, path);
+        }
     })
 }
 
@@ -199,6 +202,9 @@ fn the_background_dialog_fits_every_screen() {
                 egui::Pos2::ZERO,
                 egui::vec2(size[0] as f32, size[1] as f32),
             );
+            if let Backdrop::Picture { path, .. } = &prefs.look.backdrop {
+                let _ = crate::chat_bg::wait_picture(&ctx, path);
+            }
             let mut textures = super::Textures::default();
             let mut shapes = Vec::new();
             for _ in 0..6 {

@@ -10,6 +10,8 @@
 use egui::{
     Color32, Context, CornerRadius, Id, Painter, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2,
 };
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+use std::sync::{Arc, Mutex, mpsc::Receiver, mpsc::TryRecvError};
 use zalor_model::{ConvId, Conversation, SpecialChat, State};
 
 use crate::look::Backdrop;
@@ -206,7 +208,7 @@ pub(crate) fn paint(ui: &Ui, state: &State, conv: &ConvId) {
     match &backdrop {
         Backdrop::Default => paint_avatar(ui, state, conv),
         Backdrop::Picture { path, dim } => {
-            if let Some(texture) = own_picture(ui.ctx(), path) {
+            if let Picture::Ready(texture) = own_picture(ui.ctx(), path) {
                 cover(&ui.painter().with_clip_rect(area), area, &texture);
                 let dim = f32::from((*dim).min(crate::look::MAX_DIM)) / 100.0;
                 let veil = crate::theme::palette_of(dark).chat_bg.gamma_multiply(dim);
@@ -239,48 +241,156 @@ const MAX_SIDE: u32 = 2048;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 const KEPT: usize = 3;
 
-/// The texture of the picture file at `path`; `None` when it cannot be read. Read once.
+/// The most memory a background picture may take while it is decoded.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub(crate) fn own_picture(ctx: &Context, path: &str) -> Option<egui::TextureHandle> {
-    type Loaded = Vec<(String, Option<egui::TextureHandle>)>;
-    let cache = Id::unique("zalor-backdrop-textures");
-    if let Some(found) = ctx.data(|d| {
-        d.get_temp::<Loaded>(cache)
-            .and_then(|l| l.into_iter().find(|(p, _)| p == path))
-    }) {
-        return found.1;
-    }
-    let texture = decode(path).and_then(|image| {
-        crate::texture::load(ctx, "chat-backdrop", image, egui::TextureOptions::LINEAR)
-    });
+const MAX_DECODED: u64 = 256 << 20;
+
+/// A background picture of the user's own.
+pub(crate) enum Picture {
+    /// Still being decoded, on a thread of its own.
+    Loading,
+    /// Missing, not a picture, or too large.
+    Unreadable,
+    Ready(egui::TextureHandle),
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[derive(Clone)]
+enum Slot {
+    Loading(Arc<Mutex<Receiver<Option<egui::ColorImage>>>>),
+    Done(Option<egui::TextureHandle>),
+}
+
+/// The pictures read so far, the oldest first.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+type Loaded = Vec<(String, Slot)>;
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn cache_id() -> Id {
+    Id::unique("zalor-backdrop-textures")
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn keep(ctx: &Context, path: &str, slot: Slot) {
     ctx.data_mut(|d| {
-        let loaded = d.get_temp_mut_or_default::<Loaded>(cache);
+        let loaded = d.get_temp_mut_or_default::<Loaded>(cache_id());
+        if let Some(found) = loaded.iter_mut().find(|(p, _)| p == path) {
+            found.1 = slot;
+            return;
+        }
         if loaded.len() >= KEPT {
             loaded.remove(0);
         }
-        loaded.push((path.to_owned(), texture.clone()));
+        loaded.push((path.to_owned(), slot));
     });
-    texture
+}
+
+/// Has the file at `path` read again when it is next shown: it was chosen anew.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn forget(ctx: &Context, path: &str) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Loaded>(cache_id())
+            .retain(|(p, _)| p != path);
+    });
+}
+
+/// The picture file at `path`, read and decoded off the UI thread, once.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(crate) fn own_picture(ctx: &Context, path: &str) -> Picture {
+    let found = ctx.data(|d| {
+        d.get_temp::<Loaded>(cache_id())
+            .and_then(|l| l.into_iter().find(|(p, _)| p == path))
+    });
+    let slot = found.map_or_else(
+        || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (file, repaint) = (path.to_owned(), ctx.clone());
+            let spawned = std::thread::Builder::new()
+                .name("zalor-backdrop".into())
+                .spawn(move || {
+                    let _ = tx.send(decode(&file));
+                    repaint.request_repaint();
+                });
+            // Without the thread the sender is gone, and the picture reads as unreadable.
+            if spawned.is_err() {
+                log::warn!("cannot decode the background picture");
+            }
+            let slot = Slot::Loading(Arc::new(Mutex::new(rx)));
+            keep(ctx, path, slot.clone());
+            slot
+        },
+        |(_, slot)| slot,
+    );
+    let decoded = match slot {
+        Slot::Done(texture) => return texture.map_or(Picture::Unreadable, Picture::Ready),
+        Slot::Loading(rx) => match rx.lock().map(|rx| rx.try_recv()) {
+            Ok(Err(TryRecvError::Empty)) => return Picture::Loading,
+            Ok(answer) => answer.ok().flatten(),
+            Err(_) => None,
+        },
+    };
+    finish(ctx, path, decoded)
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn finish(ctx: &Context, path: &str, decoded: Option<egui::ColorImage>) -> Picture {
+    let texture = decoded.and_then(|image| {
+        crate::texture::load(ctx, "chat-backdrop", image, egui::TextureOptions::LINEAR)
+    });
+    keep(ctx, path, Slot::Done(texture.clone()));
+    texture.map_or(Picture::Unreadable, Picture::Ready)
+}
+
+/// Waits for the picture at `path`, so that a test does not depend on the decoder's thread.
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "android"))))]
+pub(crate) fn wait_picture(ctx: &Context, path: &str) -> Picture {
+    let _ = own_picture(ctx, path);
+    let slot = ctx.data(|d| {
+        d.get_temp::<Loaded>(cache_id())
+            .and_then(|l| l.into_iter().find(|(p, _)| p == path))
+    });
+    match slot {
+        Some((_, Slot::Loading(rx))) => {
+            let decoded = rx.lock().unwrap().recv().ok().flatten();
+            finish(ctx, path, decoded)
+        }
+        _ => own_picture(ctx, path),
+    }
 }
 
 /// A phone's picker hands over a copy that does not last, and the web has no files.
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-pub(crate) fn own_picture(_ctx: &Context, _path: &str) -> Option<egui::TextureHandle> {
-    None
+pub(crate) fn own_picture(_ctx: &Context, _path: &str) -> Picture {
+    Picture::Unreadable
 }
 
+/// The picture upright (a phone's photo says how it was held) and no larger than [`MAX_SIDE`].
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn decode(path: &str) -> Option<egui::ColorImage> {
+    use image::ImageDecoder as _;
+    // A pipe or a device would never end.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return None;
+    }
     let mut reader = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
         .ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(MAX_DECODED);
     reader.limits(limits);
-    let mut picture = reader.decode().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    if decoder.total_bytes() > MAX_DECODED {
+        return None;
+    }
+    let orientation = decoder.orientation().ok();
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     if picture.width().max(picture.height()) > MAX_SIDE {
         picture = picture.thumbnail(MAX_SIDE, MAX_SIDE);
+    }
+    if let Some(orientation) = orientation {
+        picture.apply_orientation(orientation);
     }
     let rgba = picture.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
@@ -330,6 +440,26 @@ fn paint_avatar(ui: &Ui, state: &State, conv: &ConvId) {
 mod tests {
     use super::*;
     use zalor_model::{ConversationKind, UserId};
+
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    #[test]
+    fn a_missing_picture_is_read_once_it_is_chosen_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.png");
+        let path = file.to_str().unwrap();
+        let ctx = Context::default();
+        assert!(matches!(wait_picture(&ctx, path), Picture::Unreadable));
+        image::RgbImage::new(3000, 30).save(&file).unwrap();
+        assert!(matches!(wait_picture(&ctx, path), Picture::Unreadable));
+        forget(&ctx, path);
+        let Picture::Ready(texture) = wait_picture(&ctx, path) else {
+            panic!("not read");
+        };
+        assert_eq!(texture.size()[0], MAX_SIDE as usize);
+        // Not a regular file.
+        let folder = dir.path().to_str().unwrap();
+        assert!(matches!(wait_picture(&ctx, folder), Picture::Unreadable));
+    }
 
     #[test]
     fn friends_and_groups_with_a_picture_get_one() {
