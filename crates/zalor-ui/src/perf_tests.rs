@@ -180,6 +180,11 @@ impl Bench {
         self.run(events).1
     }
 
+    /// The window's size.
+    pub fn size(&self) -> egui::Vec2 {
+        self.size
+    }
+
     /// Frames until the log has measured every row (it repaints until then), at most `max`.
     pub fn settle(&mut self, max: usize) {
         for _ in 0..max {
