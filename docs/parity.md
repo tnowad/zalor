@@ -162,7 +162,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Drop text or links to send — 🟡 — files only — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
 - [ ] Paste a copied Excel range as a table image or text (Copy Excel setting) — ❌ — — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
 - [x] Screenshot (with and without the zalor window), Ctrl+Alt+S — ✅ — Wayland portal supported — — STR_SCREENSHOT_WITH_ZALO @6632202, Modal SCREENCAP @5357389
-- [ ] Screenshot options (delay, region, annotation, OCR) — 🟡 — full capture and crop only — M — STR_SS_OPTS, STR_SHORTCUT_SCREENSHOT
+- [ ] Screenshot options (delay, region, annotation, OCR) — 🟡 — delay (3 / 5 s), region, pen / box / arrow with undo; no OCR — M — STR_SS_OPTS, STR_SHORTCUT_SCREENSHOT
 - [x] Send a name card (contact) — ✅ — unverified on the wire — — STR_FORWARD_NAME_CARD
 - [x] Send a bank account — ✅ — bank list, STK add/save — unverified on the wire — — Modal BANK_ACCOUNT_MANAGEMENT @6660643; `/api/transfer/*`
 - [ ] Bank account management (edit, delete, default account) — 🟡 — add and send only — S — STR_BANK_ACCOUNT_DELETE_CONFIRM

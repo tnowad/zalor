@@ -1,9 +1,11 @@
-//! The attachment dialogs: contact picker, bank accounts and the screenshot region selection.
+//! The attachment dialogs: contact picker, bank accounts and the screenshot region selection
+//! with drawing tools.
 
 use crate::i18n::{t, tf};
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
 
+use super::annotate::{self, Mark, Tool};
 use super::capture::{self, PixelRect};
 use super::pick::MAX_PER_SEND;
 use super::store::SavedAccount;
@@ -289,6 +291,8 @@ pub struct CropDialog {
     texture: Option<TextureHandle>,
     /// Drag start and end as fractions of the image.
     drag: Option<((f32, f32), (f32, f32))>,
+    tool: Tool,
+    marks: Vec<Mark>,
 }
 
 pub enum CropOutcome {
@@ -309,6 +313,8 @@ impl CropDialog {
             image,
             texture: None,
             drag: None,
+            tool: Tool::default(),
+            marks: Vec::new(),
         }
     }
 
@@ -358,6 +364,25 @@ impl CropDialog {
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(64.0));
                         ui.label(t("attach.drag_region"));
+                        ui.horizontal(|ui| {
+                            for (tool, key) in [
+                                (Tool::Select, "attach.tool_select"),
+                                (Tool::Pen, "attach.tool_pen"),
+                                (Tool::Box, "attach.tool_box"),
+                                (Tool::Arrow, "attach.tool_arrow"),
+                            ] {
+                                ui.selectable_value(&mut self.tool, tool, t(key));
+                            }
+                            if ui
+                                .add_enabled(
+                                    !self.marks.is_empty(),
+                                    egui::Button::new(t("attach.undo_mark")),
+                                )
+                                .clicked()
+                            {
+                                self.marks.pop();
+                            }
+                        });
                     });
                 // Pixel sizes are far below f32's exact-integer range.
                 #[expect(clippy::cast_precision_loss)]
@@ -366,7 +391,7 @@ impl CropDialog {
                 // and footer, so the buttons never end up below the fold.
                 let max = vec2(
                     (width - 32.0).max(64.0),
-                    (screen.y * 0.7).min(screen.y - 170.0).max(120.0),
+                    (screen.y * 0.7).min(screen.y - 200.0).max(120.0),
                 );
                 let mut size = vec2(max.x, max.x * aspect);
                 if size.y > max.y {
@@ -393,12 +418,31 @@ impl CropDialog {
                 if response.drag_started()
                     && let Some(p) = response.interact_pointer_pos()
                 {
-                    self.drag = Some((frac(p), frac(p)));
+                    match Mark::start(self.tool, frac(p)) {
+                        Some(mark) => self.marks.push(mark),
+                        None => self.drag = Some((frac(p), frac(p))),
+                    }
                 }
                 if response.dragged()
-                    && let (Some(p), Some((a, _))) = (response.interact_pointer_pos(), self.drag)
+                    && let Some(p) = response.interact_pointer_pos()
                 {
-                    self.drag = Some((a, frac(p)));
+                    if self.tool == Tool::Select {
+                        if let Some((a, _)) = self.drag {
+                            self.drag = Some((a, frac(p)));
+                        }
+                    } else if let Some(mark) = self.marks.last_mut() {
+                        mark.drag_to(frac(p));
+                    }
+                }
+                let [red, green, blue, _] = annotate::COLOR.0;
+                let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
+                for mark in &self.marks {
+                    for (a, b) in mark.segments(rect.width(), rect.height()) {
+                        ui.painter().line_segment(
+                            [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
+                            stroke,
+                        );
+                    }
                 }
                 if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
                     let at = |f: (f32, f32)| {
@@ -438,10 +482,10 @@ impl CropDialog {
                         .add_enabled(sel.is_some(), egui::Button::new(t("attach.send_selection")))
                         .clicked()
                     {
-                        outcome = encode(&self.image, sel);
+                        outcome = encode(&annotate::apply(&self.image, &self.marks), sel);
                     }
                     if ui.button(t("attach.send_whole")).clicked() {
-                        outcome = encode(&self.image, None);
+                        outcome = encode(&annotate::apply(&self.image, &self.marks), None);
                     }
                     if ui.button(t("attach.retake")).clicked() {
                         outcome = CropOutcome::Retake;

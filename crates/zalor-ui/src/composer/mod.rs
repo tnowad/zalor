@@ -991,6 +991,13 @@ fn toolbar(
                     actions.push(ComposerAction::Screenshot { hide_window: true });
                     ui.close();
                 }
+                for secs in [3u8, 5] {
+                    let label = tf("composer.screenshot_delay", &[("s", &secs.to_string())]);
+                    if ui.button(label).clicked() {
+                        actions.push(ComposerAction::ScreenshotDelayed { secs });
+                        ui.close();
+                    }
+                }
             });
             if thin(ui, crate::icons::MICROPHONE, t("voice_rec.tip"), false).clicked() {
                 *record = true;
