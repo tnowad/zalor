@@ -14,6 +14,12 @@
   Zalo's upload server.
 - A message that could not be read fills in when the sender's key arrives.
 - A failed photo, file, video, voice message or contact card can be sent again.
+- Forwarding text or a card out of an encrypted chat, saving it to My Documents and pinning a
+  message now ask first: the copy won't be encrypted.
+- Encrypted messages carry the chat's disappearing time (not checked against Zalo).
+- A forwarded caption that fails is retried on its own, without sending the photo or video again.
+- Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
+  folder after a crash: it is removed at the next start.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

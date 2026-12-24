@@ -333,6 +333,9 @@ decrypted.
 (from the metadata of 563/541) **plus every other device of our own account**; inactive devices
 are skipped and stale sessions re-initialised first. Each target gets its own ciphertext.
 
+`ttl` in every entry is the chat's disappearing time in milliseconds, 0 for none
+(`docs/re/vanish.md` §6). **Unverified live.**
+
 1-1 text, `POST {chat_e2e}/api/e2ee/pc/message/sms` (cmd id 16000, query `nretry`), form
 `params = encodeAES(JSON)` with
 
@@ -637,7 +640,8 @@ has arrived.
   says so where it copies an encrypted message. Translation is not offered in encrypted chats
   (PC hides it), nor voice-to-text for encrypted audio.
 - Forwarding a decrypted text, link, GIF, contact card or place to a chat that is not
-  encrypted sends it in the clear. Only what carries a file key (an attachment) is refused.
+  encrypted sends it in the clear, and so do "Save to My Documents" and the title of a pin.
+  zalor asks first, once per action. What carries a file key (an attachment) is refused.
 
 ### 13.5 Sync V2
 
