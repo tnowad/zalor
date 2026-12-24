@@ -59,3 +59,12 @@ fn configuration_changes_do_not_recreate_the_activity() {
         assert!(handled.contains(&change), "{change}");
     }
 }
+
+/// Only the launcher activity, which also takes shares, is open to other apps.
+#[test]
+fn only_the_activity_is_exported() {
+    assert_eq!(MANIFEST.matches(r#"android:exported="true""#).count(), 1);
+    assert_eq!(MANIFEST.matches(r#"android:exported="false""#).count(), 4);
+    // What a service falls back to when it has nothing to hold (Services.java).
+    assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
+}
