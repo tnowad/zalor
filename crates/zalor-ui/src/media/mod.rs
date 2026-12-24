@@ -116,6 +116,9 @@ struct Cache {
     frame: u64,
     /// URLs to fetch.
     wanted: Vec<String>,
+    /// Pictures from outside Zalo wait for a press ([`held`]), and those pressed.
+    gate: bool,
+    allowed: std::collections::HashSet<String>,
     /// URLs whose bytes went to a decoder and can leave the model.
     taken: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -125,6 +128,13 @@ struct Cache {
 }
 
 impl Cache {
+    fn holds(&self, url: &str) -> bool {
+        let web = url.split_once("://").is_some_and(|(scheme, _)| {
+            scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
+        });
+        self.gate && web && !zalor_model::links::is_zalo_media(url) && !self.allowed.contains(url)
+    }
+
     /// Inserts `entry`, keeping the byte total accurate when it replaces an older entry.
     fn insert(&mut self, key: Key, entry: Entry) {
         let bytes = entry.bytes();
@@ -241,6 +251,59 @@ fn uploaded(
     }
 }
 
+/// Whether pictures from outside Zalo wait for a press. A message names their address, and
+/// fetching one tells that site the reader's IP address and when the chat was open.
+pub fn set_hold_foreign(ctx: &Context, hold: bool) {
+    let shared = shared(ctx);
+    shared.lock().unwrap_or_else(PoisonError::into_inner).gate = hold;
+}
+
+/// Whether the picture at `url` waits for the user ([`allow`]).
+pub fn held(ctx: &Context, url: &str) -> bool {
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.holds(url)
+}
+
+/// The user asked to see the picture at `url`.
+pub fn allow(ctx: &Context, url: &str) {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.allowed.insert(url.to_owned());
+    ctx.request_repaint();
+}
+
+/// The place of a held picture: says where it comes from, and loads it when pressed. `true`
+/// when `url` is held.
+pub fn held_tile(ui: &Ui, url: &str, rect: egui::Rect, radius: u8) -> bool {
+    if !held(ui.ctx(), url) {
+        return false;
+    }
+    crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, radius);
+    let id = ui
+        .scope_id()
+        .with(("held-picture", url, rect.min.y.to_bits()));
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let host = zalor_model::links::plain_host(url)
+        .map_or_else(|| "?".to_owned(), |h| h.chars().take(60).collect());
+    let text = crate::i18n::tf("widget.picture_from", &[("host", &host)]);
+    let color = ui.visuals().text_color();
+    let galley = ui.painter().layout(
+        text,
+        crate::theme::regular(crate::tokens::text::CAPTION),
+        color,
+        (rect.width() - 8.0).max(20.0),
+    );
+    let at = rect.center() - galley.size() / 2.0;
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .galley(at, galley, color);
+    if response.clicked() {
+        allow(ui.ctx(), url);
+    }
+    true
+}
+
 /// The inline texture for `url`, if it is loaded. Otherwise notes that it is wanted.
 pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
@@ -286,6 +349,9 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
     let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
     #[cfg(not(target_arch = "wasm32"))]
     collect(ctx, &mut cache);
+    if cache.holds(url) {
+        return None;
+    }
     let frame = cache.frame;
     let key = (url.to_owned(), size);
     match cache.entries.get_mut(&key) {

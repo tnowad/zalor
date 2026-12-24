@@ -426,7 +426,12 @@ mod tests {
             let mut data = pt.clone();
             for _ in 0..=next(6) {
                 // Past the magic, mostly near the table of contents and the stream headers.
-                let at = TOC_OFFSET + next(if round % 2 == 0 { 80 } else { data.len() - TOC_OFFSET });
+                let at = TOC_OFFSET
+                    + next(if round % 2 == 0 {
+                        80
+                    } else {
+                        data.len() - TOC_OFFSET
+                    });
                 data[at] = next(256) as u8;
             }
             if round % 5 == 0 {

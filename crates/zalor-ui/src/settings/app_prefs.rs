@@ -202,6 +202,8 @@ pub struct AppPrefs {
     pub chat: crate::chat_prefs::ChatPrefs,
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
+    /// Fetch pictures that messages link to on other sites without asking first.
+    pub pictures_from_anywhere: bool,
     /// Accent, message density and what is behind the messages ([`crate::look`]).
     pub look: crate::look::LookPrefs,
     /// The chats with a backdrop of their own; the signed-in account's, like [`Self::mutes`].
@@ -292,6 +294,7 @@ impl Default for AppPrefs {
             suggest_mentions: true,
             chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
+            pictures_from_anywhere: false,
             look: crate::look::LookPrefs::default(),
             chat_backdrops: Arc::default(),
             access: AccessPrefs::default(),

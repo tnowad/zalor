@@ -6,12 +6,21 @@ use super::*;
 fn attacks() -> Vec<(&'static str, String)> {
     vec![
         ("one word", "a".repeat(100_000)),
-        ("combining marks", format!("a{}", "\u{301}\u{489}".repeat(20_000))),
+        (
+            "combining marks",
+            format!("a{}", "\u{301}\u{489}".repeat(20_000)),
+        ),
         ("lines", "x\n".repeat(20_000)),
         ("emoji", "\u{1F600}".repeat(20_000)),
         ("emoticons", ":) ".repeat(10_000)),
-        ("joined emoji", format!("\u{1F468}{}", "\u{200D}\u{1F469}".repeat(10_000))),
-        ("modifiers", format!("\u{1F44D}{}", "\u{1F3FD}".repeat(20_000))),
+        (
+            "joined emoji",
+            format!("\u{1F468}{}", "\u{200D}\u{1F469}".repeat(10_000)),
+        ),
+        (
+            "modifiers",
+            format!("\u{1F44D}{}", "\u{1F3FD}".repeat(20_000)),
+        ),
         ("flags", "\u{1F1FB}\u{1F1F3}".repeat(10_000)),
         ("direction", "\u{202E}abc\u{2067}\u{05D0}".repeat(5_000)),
         ("links", "https://a.test/x ".repeat(4_000)),

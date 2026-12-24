@@ -21,29 +21,131 @@ impl Rand {
 }
 
 const TYPES: &[&str] = &[
-    "webchat", "chat.photo", "chat.sticker", "chat.recommended", "chat.link", "chat.video.msg",
-    "chat.voice", "share.file", "chat.gif", "chat.doodle", "chat.location.new", "group.poll",
-    "chat.todo", "chat.ecard", "chat.webcontent", "chat.list.action", "chat.undo", "chat.delete",
-    "group", "chat.sync.theme", "chat.unknown", "",
+    "webchat",
+    "chat.photo",
+    "chat.sticker",
+    "chat.recommended",
+    "chat.link",
+    "chat.video.msg",
+    "chat.voice",
+    "share.file",
+    "chat.gif",
+    "chat.doodle",
+    "chat.location.new",
+    "group.poll",
+    "chat.todo",
+    "chat.ecard",
+    "chat.webcontent",
+    "chat.list.action",
+    "chat.undo",
+    "chat.delete",
+    "group",
+    "chat.sync.theme",
+    "chat.unknown",
+    "",
 ];
 
 const KEYS: &[&str] = &[
-    "7", "action", "actions", "actionList", "actionType", "attach", "childnumber", "content",
-    "contactUid", "customMsg", "data", "description", "duration", "fileExt", "fileSize",
-    "groupId", "group_layout_id", "hd", "height", "href", "id", "id_in_group", "items", "item",
-    "mentions", "msg", "params", "phone", "quote", "styles", "textProperties", "thumb", "title",
-    "total_item_in_group", "updateMembers", "url", "width", "uid", "msgId", "cliMsgId",
-    "uidFrom", "idTo", "msgType", "ts", "topicId", "topic", "members", "pinTopic", "reacts",
-    "rMsg", "gMsgID", "cMsgID", "rIcon", "rType", "globalMsgId", "isAnonymous", "question",
-    "creatorId", "time", "options", "highLightsV2", "boardType", "start", "end", "len", "pos",
-    "st", "type",
+    "7",
+    "action",
+    "actions",
+    "actionList",
+    "actionType",
+    "attach",
+    "childnumber",
+    "content",
+    "contactUid",
+    "customMsg",
+    "data",
+    "description",
+    "duration",
+    "fileExt",
+    "fileSize",
+    "groupId",
+    "group_layout_id",
+    "hd",
+    "height",
+    "href",
+    "id",
+    "id_in_group",
+    "items",
+    "item",
+    "mentions",
+    "msg",
+    "params",
+    "phone",
+    "quote",
+    "styles",
+    "textProperties",
+    "thumb",
+    "title",
+    "total_item_in_group",
+    "updateMembers",
+    "url",
+    "width",
+    "uid",
+    "msgId",
+    "cliMsgId",
+    "uidFrom",
+    "idTo",
+    "msgType",
+    "ts",
+    "topicId",
+    "topic",
+    "members",
+    "pinTopic",
+    "reacts",
+    "rMsg",
+    "gMsgID",
+    "cMsgID",
+    "rIcon",
+    "rType",
+    "globalMsgId",
+    "isAnonymous",
+    "question",
+    "creatorId",
+    "time",
+    "options",
+    "highLightsV2",
+    "boardType",
+    "start",
+    "end",
+    "len",
+    "pos",
+    "st",
+    "type",
 ];
 
 const WORDS: &[&str] = &[
-    "", "0", "-1", "1", "u2", "g1", "99999999999999999999", "18446744073709551615",
-    "[:-", "%1$s %2$s %1$s", "https://x.test/a.jpg", "file:///etc/passwd", "a\u{202e}b\u{2066}c",
-    "👨\u{200d}👩\u{200d}👧\u{200d}👦🇻🇳", ":) /-heart :-((", "\0\r\n\t", "{", "[]", "null",
-    "join", "create", "update", "remove", "typing", "pin", "group", "fr", "voip", "conv_settings",
+    "",
+    "0",
+    "-1",
+    "1",
+    "u2",
+    "g1",
+    "99999999999999999999",
+    "18446744073709551615",
+    "[:-",
+    "%1$s %2$s %1$s",
+    "https://x.test/a.jpg",
+    "file:///etc/passwd",
+    "a\u{202e}b\u{2066}c",
+    "👨\u{200d}👩\u{200d}👧\u{200d}👦🇻🇳",
+    ":) /-heart :-((",
+    "\0\r\n\t",
+    "{",
+    "[]",
+    "null",
+    "join",
+    "create",
+    "update",
+    "remove",
+    "typing",
+    "pin",
+    "group",
+    "fr",
+    "voip",
+    "conv_settings",
 ];
 
 fn word(r: &mut Rand) -> String {
@@ -86,18 +188,18 @@ fn object(r: &mut Rand, depth: u8) -> Value {
     )
 }
 
-fn message(r: &mut Rand, i: usize) -> Value {
+fn message(rand: &mut Rand, i: usize) -> Value {
     let mut m = json!({
         "msgId": format!("{}", 1000 + i), "cliMsgId": format!("{i}"),
-        "uidFrom": r.pick(&["u2", "u3", "0"]), "idTo": r.pick(&["g1", UID]),
-        "msgType": r.pick(TYPES), "ts": "1800000000100",
+        "uidFrom": rand.pick(&["u2", "u3", "0"]), "idTo": rand.pick(&["g1", UID]),
+        "msgType": rand.pick(TYPES), "ts": "1800000000100",
     });
     let o = m.as_object_mut().unwrap();
-    o.insert("content".into(), value(r, 0));
+    o.insert("content".into(), value(rand, 0));
     // Now and then the envelope is damaged too.
-    for _ in 0..r.below(4) {
-        let key = r.pick(KEYS).to_owned();
-        let v = value(r, 1);
+    for _ in 0..rand.below(4) {
+        let key = rand.pick(KEYS).to_owned();
+        let v = value(rand, 1);
         o.insert(key, v);
     }
     m
@@ -108,19 +210,45 @@ fn push(r: &mut Rand, i: usize) -> (u16, Value) {
     match r.below(8) {
         0 => (501, json!({"msgs": [message(r, i)]})),
         1 | 2 => (521, json!({"groupMsgs": [message(r, i)]})),
-        3 => (612, json!({"reacts": [message(r, i)], "reactGroups": [object(r, 0)]})),
+        3 => (
+            612,
+            json!({"reacts": [message(r, i)], "reactGroups": [object(r, 0)]}),
+        ),
         4 => {
-            let kind = r.pick(&["group", "fr", "voip", "conv_settings", "voice2text", "file_done"]);
-            let act = r.pick(&["join", "update", "add", "remove", "update_topic", "new_pin_topic"]);
-            (601, json!({"controls": [{"content": {
-                "act_type": kind, "act": act, "data": value(r, 0)}}]}))
+            let kind = r.pick(&[
+                "group",
+                "fr",
+                "voip",
+                "conv_settings",
+                "voice2text",
+                "file_done",
+            ]);
+            let act = r.pick(&[
+                "join",
+                "update",
+                "add",
+                "remove",
+                "update_topic",
+                "new_pin_topic",
+            ]);
+            (
+                601,
+                json!({"controls": [{"content": {
+                "act_type": kind, "act": act, "data": value(r, 0)}}]}),
+            )
         }
         5 => {
             let kind = r.pick(&["typing", "gtyping"]);
-            (602, json!({"actions": [{"act_type": "typing", "act": kind, "data": value(r, 0)}]}))
+            (
+                602,
+                json!({"actions": [{"act_type": "typing", "act": kind, "data": value(r, 0)}]}),
+            )
         }
-        6 => (502, json!({"delivereds": [object(r, 0)], "seens": [object(r, 0)],
-            "groupSeens": [object(r, 0)]})),
+        6 => (
+            502,
+            json!({"delivereds": [object(r, 0)], "seens": [object(r, 0)],
+            "groupSeens": [object(r, 0)]}),
+        ),
         _ => (504, object(r, 0)),
     }
 }
@@ -133,14 +261,20 @@ fn hostile_pushes_leave_the_app_working() {
         let (cmd, data) = push(&mut r, i);
         assert!(conn.push(cmd, 0, &data));
     }
-    assert!(conn.push(501, 0, &json!({"msgs": [{"msgId": "900001", "cliMsgId": "900001",
+    assert!(conn.push(
+        501,
+        0,
+        &json!({"msgs": [{"msgId": "900001", "cliMsgId": "900001",
         "uidFrom": "u3", "idTo": UID, "msgType": "webchat", "content": "still here",
-        "ts": "1900000000000"}]})));
+        "ts": "1900000000000"}]})
+    ));
     h.run_until("the message after the storm", |s, _| {
         s.messages(&u3())
             .is_some_and(|w| w.by_server_id(&MsgId::new("900001")).is_some())
             || s.conversation(&u3()).is_some_and(|c| {
-                c.last_message.as_ref().is_some_and(|p| p.text == "still here")
+                c.last_message
+                    .as_ref()
+                    .is_some_and(|p| p.text == "still here")
             })
     });
     for c in h.state.conversations() {

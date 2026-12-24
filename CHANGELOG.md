@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
+  which told that site your IP address: a tile names the site and loads the picture when you press
+  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
+- A received picture too large to decode shows its small version and size in the viewer, where it
+  can still be saved.
+- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
+  closing zalor, hanging it or using up memory.
+- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.

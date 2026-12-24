@@ -280,6 +280,13 @@ fn messages_card(
             Some(t("settings.avatar_background_hint")),
             light,
         );
+        switch::setting(
+            ui,
+            &mut prefs.pictures_from_anywhere,
+            t("settings.foreign_pictures"),
+            Some(t("settings.foreign_pictures_hint")),
+            true,
+        );
         let mut folded = !state.organizer().media_box_off;
         if switch::setting(
             ui,

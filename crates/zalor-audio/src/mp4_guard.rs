@@ -21,7 +21,7 @@ struct Walk<'a, R> {
     boxes: u32,
     /// The most samples of a track, and the longest walk one of them takes.
     samples: u64,
-    walk: u64,
+    longest: u64,
 }
 
 type Checked = Result<(), &'static str>;
@@ -75,14 +75,20 @@ impl<R: Read + Seek> Walk<'_, R> {
         if count > MAX_SAMPLES || count * each > (end - at).saturating_sub(before + 4) {
             return Err("a table is larger than its box");
         }
-        self.walk = self.walk.max(count);
+        self.longest = self.longest.max(count);
         Ok(count)
     }
 
     /// What the box of `kind` holds, between `at` and `end`.
     fn one(&mut self, kind: [u8; 4], at: u64, end: u64, depth: u32) -> Checked {
         let body = end - at;
-        let need = |n: u64| if body < n { Err("a box is cut off") } else { Ok(()) };
+        let need = |n: u64| {
+            if body < n {
+                Err("a box is cut off")
+            } else {
+                Ok(())
+            }
+        };
         match &kind {
             b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"dinf" | b"edts" | b"udta"
             | b"mvex" | b"moof" | b"traf" | b"ilst" => self.boxes(at, end, depth + 1),
@@ -106,10 +112,7 @@ impl<R: Read + Seek> Walk<'_, R> {
             }
             // Fixed fields the reader subtracts from the size without looking.
             b"hdlr" => need(24),
-            b"data" => need(8),
-            b"ftyp" => need(8),
-            // Event messages belong to live streams; the reader sizes them without looking.
-            b"emsg" => Err("a fragmented file"),
+            b"data" | b"ftyp" => need(8),
             b"mvhd" | b"mdhd" => {
                 need(4)?;
                 let wide = self.bytes::<1>(at)?[0] == 1;
@@ -142,13 +145,15 @@ impl<R: Read + Seek> Walk<'_, R> {
                     if self.u32(entry)? == 0 || in_chunk == 0 {
                         return Err("an empty chunk");
                     }
-                    self.walk = self.walk.max(in_chunk.min(MAX_SAMPLES));
+                    self.longest = self.longest.max(in_chunk.min(MAX_SAMPLES));
                 }
                 Ok(())
             }
             b"stsz" => {
                 need(12)?;
-                self.samples = self.samples.max(u64::from(self.u32(at + 8)?).min(MAX_SAMPLES));
+                self.samples = self
+                    .samples
+                    .max(u64::from(self.u32(at + 8)?).min(MAX_SAMPLES));
                 if self.u32(at + 4)? == 0 {
                     let count = self.table(at, end, 8, 4)?;
                     for i in 0..count {
@@ -163,16 +168,16 @@ impl<R: Read + Seek> Walk<'_, R> {
                 }
                 Ok(())
             }
-            b"stco" => self.table(at, end, 4, 4).map(drop),
+            b"stco" | b"stss" => self.table(at, end, 4, 4).map(drop),
             b"co64" => self.table(at, end, 4, 8).map(drop),
-            b"stss" => self.table(at, end, 4, 4).map(drop),
             b"elst" => {
                 need(4)?;
                 let each = if self.bytes::<1>(at)?[0] == 1 { 20 } else { 12 };
                 self.table(at, end, 4, each).map(drop)
             }
-            // A fragmented file, which the reader cannot play anyway.
-            b"trun" => Err("a fragmented file"),
+            // A fragmented file, which the reader cannot play anyway. Event messages (`emsg`)
+            // belong to live streams, and the reader sizes them without looking.
+            b"trun" | b"emsg" => Err("a fragmented file"),
             _ => Ok(()),
         }
     }
@@ -186,10 +191,10 @@ pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<(), &'static
         len,
         boxes: 0,
         samples: 0,
-        walk: 0,
+        longest: 0,
     };
     walk.boxes(0, len, 0)?;
-    if walk.samples.saturating_mul(walk.walk.min(walk.samples)) > MAX_STEPS {
+    if walk.samples.saturating_mul(walk.longest.min(walk.samples)) > MAX_STEPS {
         return Err("sample tables too slow to read");
     }
     Ok(())

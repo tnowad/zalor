@@ -407,6 +407,7 @@ pub(crate) fn paint(
                 let r = r.translate(origin);
                 match media::texture(ui, state, url) {
                     Some(texture) => crate::message_parts::paint_cover(ui, &texture, r, 8.0),
+                    None if media::held_tile(ui, url, r, 8) => {}
                     None => crate::message_parts::placeholder(ui, r, icons::IMAGE, 8),
                 }
             }

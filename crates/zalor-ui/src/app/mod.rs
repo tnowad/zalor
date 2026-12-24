@@ -668,6 +668,8 @@ impl UiApp {
         let mut core = model.lock();
         let lock_wait = started.elapsed();
         self.follow_account(&core);
+        // Before anything is drawn: the first frame must not fetch what should wait.
+        crate::media::set_hold_foreign(ui.ctx(), !self.app_prefs.pictures_from_anywhere);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),

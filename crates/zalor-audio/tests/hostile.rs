@@ -65,8 +65,13 @@ fn ogg_opus() -> Vec<u8> {
         .unwrap();
         // 20 ms packets of silence.
         for i in 1..=4u64 {
-            w.write_packet(vec![0xf8, 0xff, 0xfe], 7, PacketWriteEndInfo::EndPage, i * 960)
-                .unwrap();
+            w.write_packet(
+                vec![0xf8, 0xff, 0xfe],
+                7,
+                PacketWriteEndInfo::EndPage,
+                i * 960,
+            )
+            .unwrap();
         }
     }
     out

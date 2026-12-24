@@ -182,8 +182,7 @@ impl Clip {
             .map_err(|e| ClipError::Open(e.to_string()))?
             .len();
         // What the reader trusts is checked first; what it still trips over is caught.
-        zalor_audio::check_mp4(&mut BufReader::new(&mut file), size)
-            .map_err(ClipError::Damaged)?;
+        zalor_audio::check_mp4(&mut BufReader::new(&mut file), size).map_err(ClipError::Damaged)?;
         file.rewind().map_err(|e| ClipError::Open(e.to_string()))?;
         std::panic::catch_unwind(move || {
             let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
@@ -276,11 +275,14 @@ impl Clip {
         })
     }
 
-    /// One sample of the file; `None` when it cannot be read. The reader panics on some
+    /// One sample of the file; an error when it cannot be read. The reader panics on some
     /// tables that contradict each other, which is caught here (it only reads).
-    fn read(&mut self, track: u32, id: u32) -> Option<Option<mp4::Mp4Sample>> {
+    fn read(&mut self, track: u32, id: u32) -> Result<Option<mp4::Mp4Sample>, ()> {
         let reader = std::panic::AssertUnwindSafe(&mut self.reader);
-        std::panic::catch_unwind(move || { reader }.0.read_sample(track, id).ok()).ok()?
+        match std::panic::catch_unwind(move || { reader }.0.read_sample(track, id)) {
+            Ok(Ok(sample)) => Ok(sample),
+            _ => Err(()),
+        }
     }
 
     /// Video sample `index` (0-based, decode order) as Annex-B, with the parameter sets in front
@@ -289,7 +291,7 @@ impl Clip {
         let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
         let sample = self
             .read(self.video.track_id, id)
-            .ok_or(ClipError::Damaged("cannot read a video sample"))?
+            .map_err(|()| ClipError::Damaged("cannot read a video sample"))?
             .ok_or(ClipError::Damaged("missing video sample"))?;
         let mut out = Vec::with_capacity(sample.bytes.len() + 64);
         if with_params {
@@ -324,7 +326,7 @@ impl Clip {
         let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
         let sample = self
             .read(track, id)
-            .ok_or(ClipError::Damaged("cannot read an audio sample"))?
+            .map_err(|()| ClipError::Damaged("cannot read an audio sample"))?
             .ok_or(ClipError::Damaged("missing audio sample"))?;
         Ok(sample.bytes.to_vec())
     }

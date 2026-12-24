@@ -293,7 +293,7 @@ fn paint_pin_text(
     };
     let mut job = egui::text::LayoutJob::default();
     if !sender.is_empty() {
-        let sender = format!("{}: ", crate::emoji_art::line_of(&sender));
+        let sender = format!("{}: ", crate::emoji_art::line_of(sender));
         crate::emoji_art::append_text(&mut job, &sender, 0.0, &text);
     }
     // A link shows its icon and "Link · address", other types the icon the chat list uses.

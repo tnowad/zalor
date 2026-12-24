@@ -21,8 +21,8 @@ use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
-    MessageBody, MsgId, PREVIEW_CHARS, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
-    RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
+    MessageBody, MsgId, PREVIEW_CHARS, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions,
+    ReplyQuote, RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.

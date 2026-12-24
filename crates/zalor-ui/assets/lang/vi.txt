@@ -2546,3 +2546,6 @@ widget.load_from = Tải thẻ từ {host}
 widget.picture_from = Ảnh từ {host}, nhấn để tải
 editor.too_large = Ảnh quá lớn nên không sửa được: {size}
 widget.shortened = Thẻ này đã được rút ngắn
+settings.foreign_pictures = Tải ảnh từ trang khác
+settings.foreign_pictures_hint = Không cần hỏi trước. Trang đó biết địa chỉ IP của bạn và lúc bạn mở trò chuyện.
+viewer.too_large = {size}: quá lớn để hiển thị. Hãy lưu lại để mở bằng ứng dụng khác.

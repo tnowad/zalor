@@ -355,6 +355,7 @@ fn held_picture(ui: &Ui, url: &str, rect: Rect) {
         .galley(at, galley, color);
     if response.clicked() {
         allow(url);
+        crate::media::allow(ui.ctx(), url);
         ui.ctx().request_repaint();
     }
 }
