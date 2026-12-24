@@ -40,6 +40,9 @@ use crate::srtp::{self, SessionKeys};
 use crate::video::{self, DELTA_PT, FEC_PT, KEY_PT, Rung, VideoPacket};
 use crate::zrtp::{self, ControlBody, Packet, Role, command, msg_type};
 
+/// The media timeout of a held call.
+const HELD_TIMEOUT: Duration = Duration::from_mins(10);
+
 /// Timings of the real engine (captures 2026-09-29).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RelayConfig {
@@ -386,6 +389,8 @@ pub struct RelaySession {
     forward_at: Option<Instant>,
     last_rx: Option<Instant>,
     timeout_sent: bool,
+    /// The call is on hold: silence from the peer is expected.
+    held: bool,
     server_ended_sent: bool,
     // send
     seq: u16,
@@ -594,6 +599,7 @@ impl RelaySession {
             forward_at: None,
             last_rx: None,
             timeout_sent: false,
+            held: false,
             server_ended_sent: false,
             seq: seq0,
             roc: 0,
@@ -767,6 +773,23 @@ impl RelaySession {
     /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token). Its send
     /// time is not known, so the rate controller counts it for loss only; see
     /// [`Self::send_audio_at`].
+    /// On hold the peer may send nothing: the media timeout waits [`HELD_TIMEOUT`] instead,
+    /// and starts over when the call is resumed.
+    pub fn set_held(&mut self, held: bool, now: Instant) {
+        if self.held && !held && self.last_rx.is_some() {
+            self.last_rx = Some(now);
+        }
+        self.held = held;
+    }
+
+    fn media_timeout(&self) -> Duration {
+        if self.held {
+            self.cfg.media_timeout.max(HELD_TIMEOUT)
+        } else {
+            self.cfg.media_timeout
+        }
+    }
+
     pub fn send_audio(&mut self, opus: &[u8]) -> Result<(), RelayError> {
         self.send_audio_inner(opus, None)
     }
@@ -978,7 +1001,7 @@ impl RelaySession {
     /// When [`Self::handle_timeout`] wants to run.
     pub fn poll_timeout(&self) -> Option<Instant> {
         let media = match (self.state, self.last_rx, self.timeout_sent) {
-            (State::Started, Some(t), false) => Some(t + self.cfg.media_timeout),
+            (State::Started, Some(t), false) => Some(t + self.media_timeout()),
             _ => None,
         };
         [
@@ -1075,7 +1098,7 @@ impl RelaySession {
             && !self.timeout_sent
             && self
                 .last_rx
-                .is_some_and(|t| now.saturating_duration_since(t) >= self.cfg.media_timeout)
+                .is_some_and(|t| now.saturating_duration_since(t) >= self.media_timeout())
         {
             self.timeout_sent = true;
             self.events

@@ -21,6 +21,8 @@ pub enum CallAction {
     Decline,
     HangUp,
     Mute(bool),
+    /// Hold or resume the 1-1 call.
+    Hold(bool),
     /// Our camera on or off (video calls).
     Camera(bool),
     /// Join a group call that is going on (`video`: with the camera).
@@ -74,7 +76,14 @@ pub fn status_text(call: &Call, now: Timestamp) -> String {
             (false, false) => t("call.incoming_voice").to_owned(),
         },
         CallPhase::Connecting => t("common.connecting").to_owned(),
-        CallPhase::Connected => format_duration(call.elapsed_secs(now)),
+        CallPhase::Connected => {
+            let time = format_duration(call.elapsed_secs(now));
+            match (call.held, call.peer_held) {
+                (true, _) => format!("{time} · {}", t("call.on_hold")),
+                (false, true) => format!("{time} · {}", t("call.held_by_peer")),
+                (false, false) => time,
+            }
+        }
         CallPhase::Ending => t("call.ending").to_owned(),
     }
 }
@@ -162,6 +171,18 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                         .clicked()
                     {
                         action = Some(CallAction::Mute(!call.muted));
+                    }
+                    // A narrow window's video bar is already full.
+                    let fits = !call.video || ui.ctx().content_rect().width() >= 560.0;
+                    if call.group.is_none() && call.phase == CallPhase::Connected && fits {
+                        let (label, fill) = if call.held {
+                            (t("call.resume"), Color32::from_black_alpha(90))
+                        } else {
+                            (t("call.hold"), Color32::from_white_alpha(40))
+                        };
+                        if ui.add(filled(label, fill)).clicked() {
+                            action = Some(CallAction::Hold(!call.held));
+                        }
                     }
                     if call.group.is_some()
                         && call.phase == CallPhase::Connected
@@ -409,6 +430,8 @@ mod tests {
             peer_muted: false,
             camera_on: false,
             peer_camera_on: false,
+            held: false,
+            peer_held: false,
             sharing: false,
             group: None,
         }

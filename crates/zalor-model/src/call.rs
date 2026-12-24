@@ -104,6 +104,8 @@ pub enum CallCommand {
     ShareScreen { source: Option<ScreenSource> },
     /// Ring more members of the group into the running group call.
     InviteToGroupCall { invitees: Vec<UserId> },
+    /// Hold or resume the running 1-1 call.
+    Hold { on: bool },
 }
 
 /// The most people in a group call, us included.
@@ -152,6 +154,8 @@ pub enum CallUpdate {
     Ongoing(OngoingGroupCall),
     /// It can no longer be joined.
     OngoingGone { call_id: u32 },
+    /// The peer of the 1-1 call put it on hold, or resumed it.
+    PeerHold { call_id: u32, on: bool },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
     /// A device problem to tell the user about. `refused`: the call they just asked for was

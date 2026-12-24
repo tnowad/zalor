@@ -331,7 +331,10 @@ impl Backend for FakeBackend {
                 | Command::DeclineCall
                 | Command::HangUpCall
                 | Command::SetCallMuted { .. }
-                | Command::SetCallCamera { .. }) => fake_call_command(&shared, &call, c),
+                | Command::SetCallCamera { .. }
+                | Command::Call(zalor_model::CallCommand::Hold { .. })) => {
+                    fake_call_command(&shared, &call, c);
+                }
                 #[cfg(not(feature = "calls"))]
                 Command::StartCall { conv, peer, video } => shared.emit(ClientEvent::CallEnded {
                     call_id: None,
@@ -1002,6 +1005,9 @@ async fn call_flow(shared: Arc<Shared>, call: FakeCall, mut rx: UnboundedReceive
         match rx.recv().await {
             Some(Command::SetCallMuted { muted }) => {
                 log::info!("fake call: muted {muted}");
+            }
+            Some(Command::Call(zalor_model::CallCommand::Hold { on })) => {
+                log::info!("fake call: held {on}");
             }
             Some(Command::SetCallCamera { on }) => {
                 log::info!("fake call: camera {on}");

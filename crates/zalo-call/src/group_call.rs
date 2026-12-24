@@ -608,9 +608,8 @@ impl GroupCallEngine {
             .iter()
             .filter_map(|k| json::uint32(data.get(*k)))
             .find(|u| *u != 0);
-        let usable = r.status == 0
-            && !r.setting.session.is_empty()
-            && !r.setting.servers.is_empty();
+        let usable =
+            r.status == 0 && !r.setting.session.is_empty() && !r.setting.servers.is_empty();
         let Some(uid) = uid.filter(|_| usable) else {
             let msg = if r.msg.is_empty() && usable {
                 "the server named no media id".to_owned()

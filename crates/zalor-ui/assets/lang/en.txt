@@ -1767,3 +1767,7 @@ composer.sheet_text = Paste as text
 composer.sheet_remember = Set as default
 settings.sheet_paste = Pasting copied spreadsheet cells
 settings.sheet_paste_ask = Ask every time
+call.hold = Hold
+call.resume = Resume
+call.on_hold = On hold
+call.held_by_peer = On hold by the other side

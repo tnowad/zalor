@@ -482,7 +482,8 @@ impl GroupSignal {
                 // A number when it is one, as Android sends it.
                 .put(
                     "userId",
-                    user.parse::<u64>().map_or_else(|_| json!(user), |n| json!(n)),
+                    user.parse::<u64>()
+                        .map_or_else(|_| json!(user), |n| json!(n)),
                 )
                 .put("callId", state.call_id)
                 .put("hostCall", state.host_call)

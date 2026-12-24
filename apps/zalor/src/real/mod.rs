@@ -2363,6 +2363,9 @@ impl<P: Platform> Runner<P> {
                     video,
                 }));
             }
+            CallCommand::Hold { on } => {
+                self.call_input(call::CallInput::Hold(on));
+            }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));
             }

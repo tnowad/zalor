@@ -1767,3 +1767,7 @@ composer.sheet_text = Dán dạng văn bản
 composer.sheet_remember = Đặt làm mặc định
 settings.sheet_paste = Dán ô sao chép từ bảng tính
 settings.sheet_paste_ask = Hỏi mỗi lần
+call.hold = Giữ máy
+call.resume = Tiếp tục
+call.on_hold = Đang giữ máy
+call.held_by_peer = Đối phương đang giữ máy

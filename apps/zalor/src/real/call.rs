@@ -81,6 +81,8 @@ pub enum CallInput {
     Decline,
     HangUp,
     Mute(bool),
+    /// Hold or resume the 1-1 call.
+    Hold(bool),
     /// Our camera on or off (video calls; before answering, it answers without the camera).
     Camera(bool),
     /// Group calls: dial or join.
@@ -295,6 +297,8 @@ pub struct CallDriver<A> {
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
+    /// Either side holds the call.
+    held: bool,
     current: Option<Current>,
     signals: Option<UnboundedSender<Sig>>,
     audio_errors_tx: UnboundedSender<String>,
@@ -459,6 +463,7 @@ impl<A: AudioIo> CallDriver<A> {
             socket: None,
             ticker: None,
             muted: false,
+            held: false,
             current: None,
             signals: None,
             audio_errors_tx,
@@ -801,6 +806,9 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.set_muted(muted);
             }
             CallInput::Camera(on) => self.set_camera(on),
+            CallInput::Hold(on) => {
+                self.engine.set_held(on);
+            }
         }
     }
 
@@ -1163,6 +1171,7 @@ impl<A: AudioIo> CallDriver<A> {
         self.socket = None;
         self.ticker = None;
         self.muted = params.muted;
+        self.held = false;
         let seq = random_u32() as u16;
         let ts = random_u32();
         self.video = None;
@@ -1252,10 +1261,21 @@ impl<A: AudioIo> CallDriver<A> {
             MediaCommand::Mute(muted) => {
                 self.muted = muted;
                 if let Some(a) = self.media.as_mut().and_then(|m| m.audio.as_mut()) {
-                    a.sender.set_muted(muted);
+                    a.sender.set_muted(muted || self.held);
+                }
+            }
+            MediaCommand::Hold(held) => {
+                self.held = held;
+                let muted = self.muted;
+                if let Some(m) = &mut self.media {
+                    m.relay.set_held(held, now);
+                    if let Some(a) = &mut m.audio {
+                        a.sender.set_muted(muted || held);
+                    }
                 }
             }
             MediaCommand::Stop => {
+                self.held = false;
                 self.ticker = None;
                 if self.video.take().is_some() {
                     log::info!("call video: stopped");
@@ -1326,7 +1346,10 @@ impl<A: AudioIo> CallDriver<A> {
         // Keep at most ~100 ms queued for the speaker; the device pulls at its own clock
         // (some ALSA setups use long periods, so a little slack avoids gaps).
         if a.speaker.len() < 5 * FRAME_SAMPLES {
-            let far = a.receiver.pull();
+            let mut far = a.receiver.pull();
+            if self.held {
+                far = [0; FRAME_SAMPLES];
+            }
             a.apm.render(&far);
             a.speaker.push(&far);
         }
@@ -1412,6 +1435,12 @@ impl<A: AudioIo> CallDriver<A> {
                         self.emit(ClientEvent::CallPeerCamera { call_id, on });
                     }
                     PeerMedia::Screen { .. } => {}
+                    PeerMedia::Hold { on } => {
+                        self.emit(ClientEvent::CallUpdate(CallUpdate::PeerHold {
+                            call_id,
+                            on,
+                        }));
+                    }
                 }
             }
             CallEvent::Ended {

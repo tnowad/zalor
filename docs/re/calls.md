@@ -834,12 +834,23 @@ Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `c
   and `callSetting` as for 12433, then runs the SFU path of §10.5 without a 12436. A call that
   rang here keeps the 12436 path. **[I]** (that the answer's `userId` is the media UID)
 
+### 10.9 Hold and resume (411 / 413)
+
+- **Android** [V-android] (`q8t`, `o8t`, `m8t`, `yat`): sends socket commands 411 (hold) and 413
+  (resume) with `i32 peerId, i32 callId, i32 0`; on `error_code` 0 it holds its own audio. The
+  peer gets the same cmd as `{error_code, data:{id (callId), status, needACK}}`. An incoming hold
+  mutes the receiver. Server setting `settings.supportResumeCall`.
+- **PC** [V-bundle]: `holdreq` / `unholdreq` (and `holdresp` / `unholdresp`) with `{toId}`. The
+  window has no hold button; the wrappers run when the native helper asks.
+- **zalor** (1-1 only, connected): sends 411 / 413 with `{toId}`, plus 12006 (muted, camera off),
+  which the phone is known to understand; sends silence and no video, plays nothing, and waits
+  10 minutes instead of 20 s before hanging up for lack of media. An incoming hold is taken from
+  a `voip` control `act` `holdreq` / `unholdreq`: **the names are assumed [I]**, not seen.
+- **Open:** whether the server relays `holdreq` to a phone, under which `act`, and whether it
+  also wants `callId`.
+
 ## 11. Parts not implemented
 
-- **Hold (411-414).** The bundle's wrappers send `{toId}` to `holdreq`, `holdresp`, `unholdreq`
-  and `unholdresp`, and only when the native helper asks for signal 411-414. The window has no
-  hold button or string. When the helper asks, the control the peer receives and what happens to
-  the media are unknown; zcall does not use them. **[V-bundle]**
 - **Call history.** The bundle has no call history page. Calls are chat messages.
   **[V-bundle]**
 - **A third person in a 1-1 call.** The helper sends the window an `addFriend` request; the

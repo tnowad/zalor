@@ -361,6 +361,12 @@ pub enum OutgoingSignal {
         mic_muted: Toggle,
         data: String,
     },
+    /// 411 `holdreq` / 413 `unholdreq`: the bundle's wrappers send `{toId}` only.
+    Hold {
+        to_id: String,
+        call_id: u32,
+        on: bool,
+    },
     /// 12064: `{uidTo, callId, status}`.
     ShareScreen {
         uid_to: String,
@@ -395,6 +401,8 @@ impl OutgoingSignal {
             Self::LogEndCall { .. } => SignalCommand::LogEndCall,
             Self::Conf { .. } => SignalCommand::Conf,
             Self::ShareScreen { .. } => SignalCommand::ShareScreen,
+            Self::Hold { on: true, .. } => SignalCommand::HoldRequest,
+            Self::Hold { on: false, .. } => SignalCommand::UnholdRequest,
         }
     }
 
@@ -409,7 +417,8 @@ impl OutgoingSignal {
             | Self::EndCall { call_id, .. }
             | Self::LogEndCall { call_id, .. }
             | Self::Conf { call_id, .. }
-            | Self::ShareScreen { call_id, .. } => *call_id,
+            | Self::ShareScreen { call_id, .. }
+            | Self::Hold { call_id, .. } => *call_id,
         }
     }
 
@@ -525,6 +534,7 @@ impl OutgoingSignal {
                 .put("isOnCam", cam_on.code())
                 .put("isOnMic", mic_muted.code())
                 .put("data", data.as_str()),
+            Self::Hold { to_id, .. } => Ordered::new().put("toId", to_id.as_str()),
             Self::ShareScreen {
                 uid_to,
                 call_id,
@@ -611,10 +621,12 @@ impl OutgoingSignal {
                 call_id: id("callId")?,
                 sharing: int("status")? != 0,
             },
-            SignalCommand::HoldRequest
-            | SignalCommand::HoldResponse
-            | SignalCommand::UnholdRequest
-            | SignalCommand::UnholdResponse => {
+            SignalCommand::HoldRequest | SignalCommand::UnholdRequest => Self::Hold {
+                to_id: s("toId")?,
+                call_id: 0,
+                on: command == SignalCommand::HoldRequest,
+            },
+            SignalCommand::HoldResponse | SignalCommand::UnholdResponse => {
                 return Err(SignalError::UnknownCommand(command.code()));
             }
         })
@@ -953,6 +965,8 @@ pub enum PeerMedia {
     Camera { on: bool },
     /// `mute_audio`: `params.type` 1 muted.
     Mic { muted: bool },
+    /// The peer put the call on hold. The control's name on the PC session was not seen.
+    Hold { on: bool },
     /// `share_screen`: assumed 1 sharing (not captured).
     Screen { sharing: bool },
 }
@@ -1070,6 +1084,12 @@ impl VoipControl {
                     },
                 }
             }
+            "holdreq" | "unholdreq" => CallControl::PeerMedia {
+                call_id,
+                change: PeerMedia::Hold {
+                    on: !act.starts_with("un"),
+                },
+            },
             a if a.starts_with("group_") => CallControl::Group {
                 act: a.to_owned(),
                 data: data.clone(),
@@ -1106,6 +1126,8 @@ impl VoipControl {
             CallControl::Ended { call_id, reason } => (reason.act(), id_data(*call_id)),
             CallControl::PeerMedia { call_id, change } => {
                 let (act, t) = match change {
+                    PeerMedia::Hold { on: true } => ("holdreq", true),
+                    PeerMedia::Hold { on: false } => ("unholdreq", false),
                     PeerMedia::Camera { on } => ("onoff_camera", *on),
                     PeerMedia::Mic { muted } => ("mute_audio", *muted),
                     PeerMedia::Screen { sharing } => ("share_screen", *sharing),

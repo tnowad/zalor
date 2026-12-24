@@ -511,7 +511,7 @@ impl VideoView {
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let mut action = None;
         let inner = rect.shrink2(vec2(MARGIN, 12.0));
-        // A narrow window keeps four smaller buttons (no full screen, no sharing).
+        // A narrow window keeps four smaller buttons (no full screen, no sharing, no hold).
         let narrow = inner.width() < 560.0;
         let (min_width, gap) = if narrow { (72.0, 8.0) } else { (96.0, 12.0) };
         let mut child = ui.new_child(
@@ -525,11 +525,13 @@ impl VideoView {
         let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
         let share = call.video && call.phase == CallPhase::Connected && !narrow;
         let add = call.group.is_some() && call.phase == CallPhase::Connected && !narrow;
+        let hold = call.group.is_none() && call.phase == CallPhase::Connected && !narrow;
         let count = 3.0
             + f32::from(u8::from(add))
             + f32::from(u8::from(call.video))
             + f32::from(u8::from(!narrow))
-            + f32::from(u8::from(share));
+            + f32::from(u8::from(share))
+            + f32::from(u8::from(hold));
         let total = count * (min_width + 8.0) + (count - 1.0) * gap;
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
         if call.video {
@@ -557,6 +559,16 @@ impl VideoView {
             .clicked()
         {
             action = Some(CallAction::Mute(!call.muted));
+        }
+        if hold {
+            let label = if call.held {
+                t("call.resume")
+            } else {
+                t("call.hold")
+            };
+            if ui.add(button(label, grey)).clicked() {
+                action = Some(CallAction::Hold(!call.held));
+            }
         }
         if share {
             if call.sharing {

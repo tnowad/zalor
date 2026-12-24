@@ -1187,6 +1187,8 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
             sharing: false,
             group: None,
         });
@@ -1599,6 +1601,8 @@ impl State {
                     peer_muted: false,
                     camera_on: video,
                     peer_camera_on: video,
+                    held: false,
+                    peer_held: false,
                     sharing: false,
                     group: None,
                 });
@@ -1640,6 +1644,8 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
             sharing: false,
             group: None,
         });

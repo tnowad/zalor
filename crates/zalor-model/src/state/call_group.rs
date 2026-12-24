@@ -179,6 +179,16 @@ impl State {
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
     }
 
+    /// Holds or resumes the connected 1-1 call.
+    pub fn set_call_held(&mut self, on: bool) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase == CallPhase::Connected && c.group.is_none())?;
+        call.held = on;
+        Some(Command::Call(CallCommand::Hold { on }))
+    }
+
     /// Shares `source` in place of the camera, or stops sharing.
     pub fn share_screen(&mut self, source: Option<ScreenSource>) -> Option<Command> {
         let call = self
@@ -287,6 +297,11 @@ impl State {
             CallUpdate::OngoingGone { call_id } => {
                 self.ongoing_calls.retain(|o| o.call_id != call_id);
             }
+            CallUpdate::PeerHold { call_id, on } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.peer_held = on;
+                }
+            }
             CallUpdate::Sharing { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.sharing = on;
@@ -340,6 +355,8 @@ fn group_call(
         peer_muted: false,
         camera_on: video,
         peer_camera_on: false,
+        held: false,
+        peer_held: false,
         sharing: false,
         group: Some(group),
     }

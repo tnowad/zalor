@@ -1165,6 +1165,7 @@ impl UiApp {
             CallAction::Decline => state.decline_call(),
             CallAction::HangUp => state.hang_up(),
             CallAction::Mute(muted) => state.set_call_muted(muted),
+            CallAction::Hold(on) => state.set_call_held(on),
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),

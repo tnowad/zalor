@@ -85,7 +85,10 @@ mod tests {
     fn the_newest_line_of_a_call_wins_and_old_lines_are_ignored() {
         let now = 10 * MAX_AGE_MS;
         let got = inputs("1", "7", &[line(now - 10, 1, 5), line(now - 20, 0, 5)], now);
-        assert!(matches!(got[..], [GroupInput::CardEnded { call_id: 5 }]), "{got:?}");
+        assert!(
+            matches!(got[..], [GroupInput::CardEnded { call_id: 5 }]),
+            "{got:?}"
+        );
         let got = inputs("1", "7", &[line(now - 10, 0, 6)], now);
         assert!(
             matches!(&got[..], [GroupInput::Card(c)] if c.call_id == 6 && c.group_id == "7"),

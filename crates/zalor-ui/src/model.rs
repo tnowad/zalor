@@ -72,7 +72,10 @@ pub trait NoticeSink: Send {
 /// ours rings the other side.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallTone {
-    Ringtone { conv: zalor_model::ConvId, group: bool },
+    Ringtone {
+        conv: zalor_model::ConvId,
+        group: bool,
+    },
     Ringback,
 }
 
