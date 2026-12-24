@@ -35,7 +35,7 @@ fn account_files_of(uid: &str) -> Vec<String> {
 /// signed in: a cache write of its session still under way takes the `.tmp` with it.
 fn lasting_files_of(uid: &str) -> Vec<String> {
     let mut files = account_files_of(uid);
-    files.retain(|f| !f.ends_with(".tmp"));
+    files.retain(|f| Path::new(f).extension().is_none_or(|e| e != "tmp"));
     files
 }
 
