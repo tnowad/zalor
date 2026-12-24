@@ -504,7 +504,7 @@ fn leaving_encryption_waits_for_a_yes() {
     ] {
         for agree in [false, true] {
             let surface = if item == cloud { "cloud" } else { "" };
-            let mut shell = shell::encrypted_hint(false, false, [1200, 900]);
+            let mut shell = shell::encrypted_hint(false, [1200, 900]);
             shell.frames(4);
             shell.commands();
             let message = shell.text_at("The tickets are booked").expect(surface);
@@ -540,7 +540,7 @@ fn leaving_encryption_waits_for_a_yes() {
 #[test]
 fn several_messages_leaving_encryption_are_asked_about_once() {
     for agree in [false, true] {
-        let mut shell = shell::encrypted_hint(false, false, [1200, 900]);
+        let mut shell = shell::encrypted_hint(false, [1200, 900]);
         shell.frames(4);
         let conv = zalor_model::ConvId::new("g:0");
         let first = {
@@ -658,7 +658,7 @@ macro_rules! hints_shown_whole {
     };
 }
 
-hints_shown_whole!(off, key, report, link, cloud, task, reminder, pin, forward);
+hints_shown_whole!(off, key, report, cloud, task, reminder, pin, forward);
 
 /// Every new notice and hint of encrypted chats, at each tested size, in both languages: it is
 /// painted whole and inside the window. With `ZALOR_SNAPSHOT_DIR` set, each is saved in both
@@ -679,7 +679,6 @@ fn hint_is_shown_whole(surface: &str) {
                     "off" => &["e2ee.off", "e2ee.off_explain", "e2ee.off_confirm"],
                     "key" => &["e2ee.key_explain", "e2ee.dismiss"],
                     "report" => &["e2ee.copy_report"],
-                    "link" => &["e2ee.copy_link"],
                     "cloud" => &["e2ee.copy_cloud"],
                     "task" => &["e2ee.copy_task"],
                     "reminder" => &["e2ee.copy_reminder"],
@@ -714,11 +713,8 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
         "off" => (shell::trust_off(size), "Dang Quan"),
         "key" => (shell::trust_key(size), "Weekend hiking club"),
         // Only a person can be reported.
-        "report" => (shell::encrypted_hint(true, false, size), "Dang Quan"),
-        _ => (
-            shell::encrypted_hint(false, surface == "link", size),
-            "Weekend hiking club",
-        ),
+        "report" => (shell::encrypted_hint(true, size), "Dang Quan"),
+        _ => (shell::encrypted_hint(false, size), "Weekend hiking club"),
     };
     shell.frames(4);
     // A narrow window starts on the chat list.
@@ -819,5 +815,86 @@ fn snapshot_reference() {
         ("picture-3", shell::ref_three),
     ] {
         shell().canvas().save(&dir.join(format!("{name}.png")));
+    }
+}
+
+/// What is typed stays on this computer until it is sent, in an encrypted chat and in one
+/// that is not known to be encrypted or not. The chat that is known not to be shows that the
+/// typing below does look things up.
+#[test]
+fn typing_in_an_encrypted_chat_asks_nothing_with_the_text() {
+    use zalor_model::{ClientEvent, Command, ConvId};
+    for (chat, listed, encrypted) in [
+        ("encrypted", true, true),
+        ("not known", false, false),
+        ("plain", true, false),
+    ] {
+        let mut shell = shell::encrypted_hint(false, [1200, 900]);
+        let conv = ConvId::new("g:0");
+        {
+            let mut core = shell.model.lock();
+            if !encrypted {
+                core.apply(ClientEvent::E2eeStatus {
+                    conv: conv.clone(),
+                    status: None,
+                });
+            }
+            core.apply(ClientEvent::E2eeListed {
+                peers: listed,
+                groups: listed,
+            });
+            core.apply(ClientEvent::SuggestKeywordsLoaded {
+                keywords: vec!["haha".into()],
+                max_words: 3,
+            });
+            assert_eq!(core.state().e2ee(&conv).is_some(), encrypted);
+        }
+        shell.frames(4);
+        shell.click_text("@, Message Weekend hiking club");
+        shell.frames(2);
+        shell.commands();
+        for typed in ["haha", " https://example.com/s3cret-plan ", "@gif"] {
+            shell.frame(vec![egui::Event::Text(typed.into())]);
+            shell.frames(20);
+        }
+        let commands = shell.commands();
+        let asked = |c: &Command| {
+            // None of these carries the text, or all of them stay on this computer.
+            !matches!(
+                c,
+                Command::SendTyping { .. }
+                    | Command::LoadSuggestKeywords
+                    | Command::LoadStickerPacks
+                    | Command::LoadQuickMessages
+                    | Command::LoadGroupMembers { .. }
+                    | Command::MarkRead { .. }
+                    | Command::LoadPins { .. }
+                    | Command::FetchMedia { .. }
+                    | Command::LoadLastOnline { .. }
+                    | Command::GroupTools(_)
+                    | Command::Vanish(_)
+            )
+        };
+        let asked: Vec<&Command> = commands.iter().filter(|c| asked(c)).collect();
+        let link = |c: &&Command| matches!(c, Command::Link(_));
+        let sticker = |c: &&Command| matches!(c, Command::SuggestStickers { .. });
+        if chat == "plain" {
+            assert!(
+                asked.iter().any(link),
+                "the link is looked up: {commands:?}"
+            );
+            assert!(
+                asked.iter().any(sticker),
+                "stickers are asked: {commands:?}"
+            );
+        } else {
+            assert!(asked.is_empty(), "{chat}: {asked:?}");
+        }
+        assert!(
+            shell
+                .text_at("haha https://example.com/s3cret-plan @gif")
+                .is_some(),
+            "{chat}: the text is in the box"
+        );
     }
 }

@@ -263,6 +263,7 @@ impl State {
                     self.e2ee.remove(&conv);
                 }
             },
+            ClientEvent::E2eeListed { peers, groups } => self.e2ee_listed = (peers, groups),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::List(event) => self.apply_list(event),
             ClientEvent::GroupCreated { conversation, open } => {
@@ -361,6 +362,7 @@ impl State {
         self.vanish.clear();
         self.sharing_blocked.clear();
         self.sharing_read = None;
+        self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
@@ -411,6 +413,7 @@ impl State {
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::E2eeListed { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
                 | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)

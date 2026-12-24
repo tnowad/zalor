@@ -76,6 +76,10 @@
 - A forwarded caption that fails is retried on its own, without sending the photo or video again.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
+- Nothing you type in an encrypted chat leaves your computer before you send it: no preview is
+  looked up for a typed link, stickers are suggested only from what is already here, and the
+  sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
+  yet known whether a chat is encrypted.
 ### Export
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.

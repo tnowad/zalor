@@ -615,6 +615,11 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         phone: None,
         avatar_url: None,
     }));
+    // No demo chat is encrypted until one says so.
+    shared.emit(ClientEvent::E2eeListed {
+        peers: true,
+        groups: true,
+    });
     // The demo account has important and urgent marks turned on.
     shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
         enabled: true,

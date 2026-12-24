@@ -225,7 +225,7 @@ pub fn apply(
                 Request::SearchStickers(k) => s.search_stickers(&k),
                 Request::StickerPackInfo(id) => s.request_sticker_pack_info(id),
                 Request::SuggestStickers(text) => {
-                    let commands = s.suggest_stickers_for(&text);
+                    let commands = s.suggest_stickers_for(conv, &text);
                     core.dispatch_all(commands);
                     return None;
                 }

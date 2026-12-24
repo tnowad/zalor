@@ -27,8 +27,16 @@ fn event<T: Transport + 'static>(live: &Live<T>, chat: &str) {
     });
 }
 
-/// Every stored notice, for a new connection (they outlive restarts until closed).
+/// Every stored notice, and after them what is now known not to be encrypted. For a new
+/// connection, once the stored chats have their status.
 pub(in crate::real) fn announce_all<T: Transport + 'static>(live: &Live<T>) {
+    announce_notices(live);
+    listed(live);
+}
+
+/// Every stored notice (they outlive restarts until closed). Alone at sign-in, where no chat
+/// has its status yet, so none may be taken as not encrypted.
+pub(in crate::real) fn announce_notices<T: Transport + 'static>(live: &Live<T>) {
     let chats: Vec<String> = live
         .e2ee
         .store()
@@ -39,6 +47,20 @@ pub(in crate::real) fn announce_all<T: Transport + 'static>(live: &Live<T>) {
     for chat in chats {
         event(live, &chat);
     }
+}
+
+/// Says which chats without a status now count as not encrypted. Told after the statuses, so
+/// that stored state is there first.
+fn listed<T: Transport + 'static>(live: &Live<T>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    // A computer with keys, or with a store it cannot read, goes by the server's list of
+    // groups. Any other does not ask for it: there a group is encrypted when stored state or
+    // something received from it has said so.
+    let by_list = super::registered(live) || matches!(live.e2ee.vault, super::Vault::Locked);
+    live.emit(ClientEvent::E2eeListed {
+        peers: live.e2ee.listed.load(Relaxed),
+        groups: !by_list || live.e2ee.groups_listed.load(Relaxed),
+    });
 }
 
 /// Puts key changes noticed so far into chats: into `chat` those of `members` (and of this

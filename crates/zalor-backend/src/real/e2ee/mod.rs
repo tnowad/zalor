@@ -121,6 +121,8 @@ pub(super) struct E2ee {
     sent: Mutex<std::collections::HashMap<String, i64>>,
     /// Whether the server's list of encrypted chats arrived since the start.
     listed: std::sync::atomic::AtomicBool,
+    /// The server's list of encrypted groups has arrived.
+    groups_listed: std::sync::atomic::AtomicBool,
 }
 
 /// How long a session item may take: far above its few requests and their timeouts.
@@ -224,6 +226,7 @@ impl E2ee {
             offered: Mutex::default(),
             sent: Mutex::default(),
             listed: std::sync::atomic::AtomicBool::new(false),
+            groups_listed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -556,6 +559,9 @@ async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
             for g in groups {
                 trust::turned_on(live, &map::conv_id(ThreadKind::Group, &g));
             }
+            live.e2ee
+                .groups_listed
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
     }

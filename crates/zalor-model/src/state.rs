@@ -265,6 +265,8 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// Whether a 1-1 chat, and a group, without a status is known not to be encrypted.
+    e2ee_listed: (bool, bool),
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
     /// Messages of encrypted chats that came in the clear; kept in the snapshot.

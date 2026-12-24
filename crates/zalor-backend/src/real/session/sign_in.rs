@@ -267,7 +267,7 @@ impl<P: Platform> Runner<P> {
         )));
         if let Some(live) = &self.live {
             // Held sends have their way out in the notice, also while offline.
-            e2ee::trust::announce_all(live);
+            e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
