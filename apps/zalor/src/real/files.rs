@@ -355,6 +355,13 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = video_path(&dir, &url);
+        // A video already downloaded (auto-download) is copied, as closing the player deletes
+        // its file.
+        if let Some(kept) = known_file(&live, &url).await
+            && std::fs::copy(&kept, &path).is_ok()
+        {
+            return Ok(path);
+        }
         // A fetch cancelled half way drops this guard and takes the partial file with it.
         let partial = Partial(Some(path.clone()));
         let report = reporter(&live, 0, |done, total| ClientEvent::VideoProgress {
