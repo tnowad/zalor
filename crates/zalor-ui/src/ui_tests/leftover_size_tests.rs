@@ -145,6 +145,7 @@ fn the_group_call_and_send_to_dialogs_fit_a_finger() {
     let mut send = crate::send_to::SendToDialog::shared(crate::platform::Share {
         files: Vec::new(),
         text: Some("Shared text that goes on for a while. ".repeat(10)),
+        ..Default::default()
     })
     .expect("something to send");
     fits_a_finger("send to", |ui| {

@@ -7,21 +7,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
+use jni::objects::{JClass, JIntArray, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
+use zalor_model::links::{Link, parse_link};
 use zalor_model::{CallPhase, ConvId, State};
 use zalor_ui::account_prefs;
-use zalor_ui::i18n::{self, t};
-use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
+use zalor_ui::home_view::{self, Home, HomeChat};
+use zalor_ui::i18n::{self, t, tf};
+use zalor_ui::mobile_notify::{self, Board, Channel, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::stored;
 use zalor_ui::{
-    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
-    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest, StorageStatus,
-    Waker, shell_channel,
+    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LaunchIntent, LoginStorage,
+    MessageNotice, NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest,
+    StorageStatus, Waker, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -49,6 +51,11 @@ struct Hub {
     locked: bool,
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
+    /// A link tapped before the app could take it.
+    link: Option<LaunchIntent>,
+    /// What the widget and the launcher were last given, and when that was looked at.
+    home: Option<(Home, String)>,
+    home_looked: Option<Instant>,
     ringing: Option<(u32, String)>,
     /// A call accepted from its notification, to answer once the app is in front and unlocked.
     answer: Option<u32>,
@@ -172,6 +179,117 @@ fn answer_if_ready() {
     waker.wake();
 }
 
+/// The conversation in view.
+pub(crate) fn active_chat() -> Option<ConvId> {
+    let (model, ..) = model()?;
+    let core = model.lock();
+    core.state().active().cloned()
+}
+
+/// How often the widget and the shortcuts are brought up to date at most.
+const HOME_GAP: Duration = Duration::from_secs(2);
+
+/// Gives the widget and the launcher what they may show now.
+fn sync_home(at_once: bool) {
+    let Some((model, ..)) = model() else {
+        return;
+    };
+    let now = Instant::now();
+    let due = hub(|h| {
+        let due = at_once
+            || h.home_looked
+                .is_none_or(|at| now.duration_since(at) >= HOME_GAP);
+        if due {
+            h.home_looked = Some(now);
+        }
+        due
+    });
+    if !due {
+        return;
+    }
+    let (now_ms, _) = notify_rules::local_now();
+    let (mutes, app_lock) = hub(|h| (h.prefs.mutes.clone(), h.prefs.app_lock.clone()));
+    let home = {
+        let core = model.lock();
+        let state = core.state();
+        let passcode = state
+            .account()
+            .is_some_and(|a| app_lock.get(a.user_id.as_str()).is_some());
+        home_view::home(state, &mutes, now_ms, passcode)
+    };
+    let headline = if !home.signed_in {
+        t("home.signed_out").to_owned()
+    } else if home.total == 0 {
+        t("home.none").to_owned()
+    } else {
+        tf("home.unread", &[("n", &home.total.to_string())])
+    };
+    let shown = Some((home, headline));
+    if hub(|h| h.home == shown) {
+        return;
+    }
+    let Some((home, headline)) = shown.clone() else {
+        return;
+    };
+    hub(|h| h.home = shown);
+    show_home(&home, &headline);
+}
+
+fn show_home(home: &Home, headline: &str) {
+    let picture = |url: Option<&str>| {
+        url.and_then(zalor_backend::real::cached_picture_path)
+            .and_then(|path| path.to_str().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let ids = |chats: &[HomeChat]| -> Vec<String> {
+        chats.iter().map(|c| c.conv.as_str().to_owned()).collect()
+    };
+    let unread = ids(&home.unread);
+    let names: Vec<&str> = home.unread.iter().map(|c| c.name.as_str()).collect();
+    let counts: Vec<i32> = home
+        .unread
+        .iter()
+        .map(|c| i32::try_from(c.unread).unwrap_or(i32::MAX))
+        .collect();
+    let recent = ids(&home.recent);
+    let recent_names: Vec<&str> = home.recent.iter().map(|c| c.name.as_str()).collect();
+    let avatars: Vec<String> = home
+        .recent
+        .iter()
+        .map(|c| picture(c.avatar_url.as_deref()))
+        .collect();
+    call_java("home", |env, object| {
+        let headline = env.new_string(headline)?;
+        let unread: Vec<&str> = unread.iter().map(String::as_str).collect();
+        let unread = strings(env, &unread)?;
+        let names = strings(env, &names)?;
+        let array = JIntArray::new(env, counts.len())?;
+        array.set_region(env, 0, &counts)?;
+        let recent: Vec<&str> = recent.iter().map(String::as_str).collect();
+        let recent = strings(env, &recent)?;
+        let recent_names = strings(env, &recent_names)?;
+        let avatars: Vec<&str> = avatars.iter().map(String::as_str).collect();
+        let avatars = strings(env, &avatars)?;
+        env.call_method(
+            object,
+            jni_str!("home"),
+            jni_sig!(
+                "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V"
+            ),
+            &[
+                JValue::Object(&headline),
+                JValue::Object(&unread),
+                JValue::Object(&names),
+                JValue::Object(&array),
+                JValue::Object(&recent),
+                JValue::Object(&recent_names),
+                JValue::Object(&avatars),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
 /// Loads the stored settings and wires the model. Call before the model thread starts.
 pub(crate) fn start(
     app: &AndroidApp,
@@ -209,12 +327,17 @@ pub(crate) fn start(
     let (sender, requests) = shell_channel(waker);
     // Reply and "mark as read" must work with no frame being drawn.
     sender.attach_model(model.clone());
-    hub(|h| {
+    let link = hub(|h| {
         h.file = file;
         h.prefs = prefs;
         h.stored = stored;
-        h.model = Some((model.clone(), sender, waker.clone()));
+        h.model = Some((model.clone(), sender.clone(), waker.clone()));
+        h.link.take()
     });
+    // The window keeps it until someone is signed in.
+    if let Some(link) = link {
+        sender.send(ShellRequest::Launch(link));
+    }
     // After the hub has the model, and read under its lock: the activity may resume while this
     // runs, and `nativeForeground` must either be seen here or find the model.
     {
@@ -265,6 +388,7 @@ impl DesktopHooks for Hooks {
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         answer_if_ready();
         sync_call();
+        sync_home(false);
         let mut prefs = hub(|h| h.prefs.clone());
         show_login_storage(&mut prefs);
         Some(prefs)
@@ -281,6 +405,8 @@ impl DesktopHooks for Hooks {
             i18n::set_language(prefs.effective_language());
             publish_labels();
         }
+        // A passcode set just now takes the names off the home screen.
+        sync_home(true);
     }
 
     fn status_changed(&mut self, status: &ShellStatus) {
@@ -387,6 +513,7 @@ impl NoticeSink for Sink {
     fn batch_applied(&mut self, status: &ShellStatus) {
         apply_status(status);
         sync_call();
+        sync_home(false);
     }
 }
 
@@ -426,6 +553,9 @@ fn apply_status(status: &ShellStatus) {
         cancel(&conv);
     }
     set_service(signed_in && mobile_notify::background_delivery());
+    if changed || engaged {
+        sync_home(true);
+    }
     if changed {
         if signed_in {
             ask_permission(false);
@@ -546,6 +676,9 @@ fn publish_labels() {
         t("notify.decline"),
         t("notify.accept"),
         t("notify.in_call"),
+        t("notify.channel_groups"),
+        t("notify.channel_mentions"),
+        t("notify.channel_other"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;
@@ -570,11 +703,25 @@ fn show(post: &Post, silent: bool) {
         let times: Vec<i64> = post.lines.iter().map(|l| l.ts_ms).collect();
         let array = JLongArray::new(env, times.len())?;
         array.set_region(env, 0, &times)?;
+        // Only a picture already on disk: a notification fetches nothing.
+        let avatar = post
+            .avatar_url
+            .as_deref()
+            .and_then(zalor_backend::real::cached_picture_path)
+            .and_then(|path| path.to_str().map(str::to_owned))
+            .unwrap_or_default();
+        let avatar = env.new_string(avatar)?;
+        let channel = match post.channel {
+            Channel::Direct => 0,
+            Channel::Group => 1,
+            Channel::Mention => 2,
+            Channel::Other => 3,
+        };
         env.call_method(
             object,
             jni_str!("show"),
             jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZ)V"
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZILjava/lang/String;Z)V"
             ),
             &[
                 JValue::Object(&conv),
@@ -586,6 +733,9 @@ fn show(post: &Post, silent: bool) {
                 JValue::Bool(post.actions),
                 JValue::Bool(post.alert),
                 JValue::Bool(silent),
+                JValue::Int(channel),
+                JValue::Object(&avatar),
+                JValue::Bool(post.named),
             ],
         )?;
         Ok(())
@@ -764,6 +914,8 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         // Here, not on the next frame, which may only come when the user returns. The UI then
         // keeps the recording as a preview. Calls record through `CallAudio`, not this.
         zalor_audio::release_microphones();
+        // What the home screen shows is seen next.
+        sync_home(true);
         let save = SAVE_ON_PAUSE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -810,6 +962,43 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
             sender.send(ShellRequest::OpenConversation(conv));
         }
     });
+}
+
+/// A Zalo link another app opened, or an app shortcut.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ZalorActivity_nativeLink<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    link: JString<'local>,
+) {
+    with_string(env, &link, |link| {
+        let Some(intent) = launch_of(&link) else {
+            return;
+        };
+        let now = hub(|h| {
+            let sender = h.model.as_ref().map(|m| m.1.clone());
+            if sender.is_none() {
+                h.link = Some(intent.clone());
+            }
+            sender
+        });
+        if let Some(sender) = now {
+            sender.send(ShellRequest::Launch(intent));
+        }
+    });
+}
+
+fn launch_of(link: &str) -> Option<LaunchIntent> {
+    if link == "zalor://new" {
+        return Some(LaunchIntent::NewMessage);
+    }
+    Some(match parse_link(link)? {
+        Link::Group(link) => LaunchIntent::JoinGroup(link),
+        // The find page takes a username as it takes a number.
+        Link::Phone(who) | Link::Username(who) => LaunchIntent::FindPhone(who),
+        Link::CreateGroup => LaunchIntent::CreateGroup,
+    })
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

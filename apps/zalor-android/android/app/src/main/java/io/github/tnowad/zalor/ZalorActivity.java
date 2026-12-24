@@ -34,10 +34,14 @@ public class ZalorActivity extends NativeActivity {
         guard = new Guard(this);
         if (savedInstanceState == null) {
             files.receive(getIntent());
+            link(getIntent());
         }
+        getWindow().getDecorView().setOnDragListener((view, event) -> files.drag(event));
         ime = new ImeView(this, files);
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
+        // Focused, it hears a hardware keyboard's modifiers (ImeView.onKeyPreIme).
+        ime.requestFocus();
         Notify.attach(this, savedInstanceState == null);
     }
 
@@ -56,6 +60,20 @@ public class ZalorActivity extends NativeActivity {
                 c.screenWidthDp,
                 c.screenHeightDp);
     }
+
+    /** A tapped Zalo link or app shortcut; Rust reads it (zalor_model::links). */
+    private static void link(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String link = intent.getDataString();
+        if (link != null && link.length() < 2048) {
+            nativeLink(link);
+        }
+    }
+
+    private static native void nativeLink(String link);
 
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(
@@ -86,6 +104,7 @@ public class ZalorActivity extends NativeActivity {
         super.onNewIntent(intent);
         Notify.open(intent);
         files.receive(intent);
+        link(intent);
     }
 
     @Override

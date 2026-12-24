@@ -2409,3 +2409,11 @@ applock.prompt_enable = Xác nhận để bật mở khóa
 applock.prompt_passcode = Dùng mã khóa
 settings.notify_lock_screen = Hiện trên màn hình khóa
 settings.notify_lock_screen_hint = Khi bật khóa ứng dụng, thông báo tin nhắn không bao giờ hiện trên màn hình khóa.
+notify.channel_groups = Tin nhắn nhóm
+notify.channel_mentions = Được nhắc đến
+notify.channel_other = Nhắc hẹn, cảm xúc và lời mời
+
+# Tiện ích ngoài màn hình chính
+home.signed_out = Đã đăng xuất
+home.none = Không có tin nhắn chưa đọc
+home.unread = Tin nhắn chưa đọc: {n}

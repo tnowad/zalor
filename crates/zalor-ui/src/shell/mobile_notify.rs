@@ -16,7 +16,7 @@ use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 use crate::notify_rules::{Toast, newly_read};
-use crate::shell::MessageNotice;
+use crate::shell::{MessageNotice, NoticeKind};
 
 // ---- the background delivery switch -----------------------------------------------------------
 
@@ -141,6 +141,19 @@ pub struct Line {
     pub ts_ms: i64,
 }
 
+/// Which notification channel a post belongs to, so that each kind can be set up by itself in
+/// the system's settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Channel {
+    #[default]
+    Direct,
+    Group,
+    /// A message that mentions the account or everyone.
+    Mention,
+    /// Reminders, reactions, birthdays and friend requests.
+    Other,
+}
+
 /// A conversation's notification as it should look now.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Post {
@@ -153,6 +166,11 @@ pub struct Post {
     pub actions: bool,
     /// Make a sound (or vibrate); otherwise update quietly.
     pub alert: bool,
+    pub channel: Channel,
+    /// The conversation's picture; none where the chat is not named.
+    pub avatar_url: Option<String>,
+    /// The chat is named and its text shown: it may get a shortcut and a bubble.
+    pub named: bool,
 }
 
 zalo_redact::redacted_debug!(struct Line { ts_ms });
@@ -187,6 +205,16 @@ impl Board {
         let (group, ts_ms) = (notice.group, notice.ts.millis());
         let hidden = locked || notice.private;
         let request = notice.request;
+        let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
+            Channel::Other
+        } else if notice.mention {
+            Channel::Mention
+        } else if group {
+            Channel::Group
+        } else {
+            Channel::Direct
+        };
+        let avatar_url = notice.avatar_url.clone().filter(|_| !hidden);
         let conv_name = notice.conv_name.clone();
         let sender_name = notice.sender_name.clone();
         let (heading, mut text) = Toast::Conversation {
@@ -232,6 +260,9 @@ impl Board {
             lines: thread.lines.iter().cloned().collect(),
             actions: !hidden && !request,
             alert,
+            channel,
+            avatar_url,
+            named: !hidden && !request && preview,
         }
     }
 
@@ -305,7 +336,6 @@ mod tests {
     use zalor_model::{MuteEntry, Timestamp};
 
     use super::*;
-    use crate::shell::NoticeKind;
 
     fn notice(conv: &str, text: &str) -> MessageNotice {
         MessageNotice {
@@ -482,5 +512,38 @@ mod tests {
         assert!(!gate.available(3, t + RECONNECT_GAP * 2));
         assert!(gate.woke(t + RECONNECT_GAP * 3));
         assert!(!gate.woke(t + RECONNECT_GAP * 3 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn posts_say_their_channel_and_keep_hidden_chats_unnamed() {
+        let mut board = Board::default();
+        let push = |board: &mut Board, change: fn(&mut MessageNotice), preview, locked| {
+            let mut n = notice("g", "hi");
+            n.avatar_url = Some("https://example.test/a.jpg".into());
+            change(&mut n);
+            board.push(n, preview, locked, Instant::now())
+        };
+        let post = push(&mut board, |_| {}, true, false);
+        assert_eq!(post.channel, Channel::Group);
+        assert!(post.named && post.avatar_url.is_some());
+        assert_eq!(
+            push(&mut board, |n| n.group = false, true, false).channel,
+            Channel::Direct
+        );
+        assert_eq!(
+            push(&mut board, |n| n.mention = true, true, false).channel,
+            Channel::Mention
+        );
+        assert_eq!(
+            push(&mut board, |n| n.reminder = true, true, false).channel,
+            Channel::Other
+        );
+        assert!(!push(&mut board, |_| {}, false, false).named);
+        for post in [
+            push(&mut board, |n| n.private = true, true, false),
+            push(&mut board, |_| {}, true, true),
+        ] {
+            assert!(!post.named && post.avatar_url.is_none(), "{:?}", post.group);
+        }
     }
 }

@@ -165,6 +165,25 @@ impl Platform for Android {
         });
     }
 
+    fn clipboard_text(&self) -> Option<String> {
+        let mut text = None;
+        self.with_files(|env, files| {
+            let value = env
+                .call_method(
+                    files,
+                    jni_str!("clipboardText"),
+                    jni_sig!(() -> java.lang.String),
+                    &[],
+                )?
+                .l()?;
+            if !value.is_null() {
+                text = Some(env.cast_local::<JString>(value)?.try_to_string(env)?);
+            }
+            Ok(())
+        });
+        text
+    }
+
     fn discard(&self, files: &[PathBuf]) {
         for file in files {
             self.with_path(jni_str!("discard"), file);
@@ -209,15 +228,25 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
     _class: JClass<'local>,
     files: JObjectArray<'local, JString<'local>>,
     text: JString<'local>,
+    target: JString<'local>,
 ) {
     env.with_env(|env| {
+        let target = if target.is_null() {
+            None
+        } else {
+            Some(zalor_model::ConvId::new(target.try_to_string(env)?))
+        };
         let files = paths(env, &files)?;
         let text = if text.is_null() {
             None
         } else {
             shared_text(&text.try_to_string(env)?)
         };
-        deliver(Incoming::Share(Share { files, text }));
+        deliver(Incoming::Share(Share {
+            files,
+            text,
+            target,
+        }));
         Ok::<_, jni::errors::Error>(())
     })
     .resolve::<zalor_ui::jni_policy::Quiet>();
@@ -283,6 +312,32 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local
         ))
     })
     .resolve::<zalor_ui::jni_policy::Quiet>()
+}
+
+/// What was dropped on the window from another app: offered to the chat in view.
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeDropped<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObjectArray<'local, JString<'local>>,
+    text: JString<'local>,
+) {
+    env.with_env(|env| {
+        let files = paths(env, &files)?;
+        let text = if text.is_null() {
+            None
+        } else {
+            shared_text(&text.try_to_string(env)?)
+        };
+        deliver(Incoming::Share(Share {
+            files,
+            text,
+            target: crate::notify::active_chat(),
+        }));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 /// A size in dp; 0 (unknown) for what no screen has.

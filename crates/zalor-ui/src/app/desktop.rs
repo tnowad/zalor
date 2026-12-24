@@ -356,7 +356,11 @@ impl UiApp {
         }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
-        for share in shares {
+        for mut share in shares {
+            // A target from the share sheet may be stale, or hidden since.
+            share.target = share
+                .target
+                .filter(|c| core.state().conversation(c).is_some() && !core.state().is_hidden(c));
             let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),

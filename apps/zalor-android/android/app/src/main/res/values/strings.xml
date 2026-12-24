@@ -6,4 +6,8 @@
     <string name="notify_decline">Decline</string>
     <string name="notify_accept">Accept</string>
     <string name="notify_in_call">Call in progress</string>
+    <string name="widget_open">Open zalor to see chats</string>
+    <string name="widget_description">zalor unread chats</string>
+    <string name="shortcut_new_message">New message</string>
+    <string name="shortcut_new_group">New group</string>
 </resources>

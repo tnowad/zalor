@@ -2409,3 +2409,11 @@ applock.prompt_enable = Confirm to turn on unlocking
 applock.prompt_passcode = Use passcode
 settings.notify_lock_screen = Show on the lock screen
 settings.notify_lock_screen_hint = With app lock on, message notifications are never shown on the lock screen.
+notify.channel_groups = Group messages
+notify.channel_mentions = Mentions
+notify.channel_other = Reminders, reactions and requests
+
+# The home-screen widget
+home.signed_out = Signed out
+home.none = No unread messages
+home.unread = Unread messages: {n}

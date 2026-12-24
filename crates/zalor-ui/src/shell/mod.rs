@@ -8,6 +8,7 @@
 
 pub(crate) mod activation;
 pub(crate) mod extra_notices;
+pub mod home_view;
 #[cfg(target_os = "android")]
 pub mod jni_policy;
 pub(crate) mod media_session;
