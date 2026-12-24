@@ -126,6 +126,11 @@ impl StickerStoreDialog {
                     Make::From(of, path) => (Some(&of) == account)
                         .then(|| crate::sticker_maker::Maker::from_received(path)),
                 };
+                // No more fit: the page says so, rather than lose what would be made.
+                let kept = state.composer().my_stickers();
+                if kept.is_some_and(|k| k.own.len() >= MAX_OWN) {
+                    self.maker = None;
+                }
             }
             if let Some(maker) = &mut self.maker {
                 let shown = maker.show(ctx);

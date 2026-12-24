@@ -304,7 +304,10 @@ pub(super) fn command<T: Transport + 'static>(live: &Live<T>, command: MySticker
     };
     let mut my = None;
     match command {
-        MyStickersCommand::Load => my = Some(load(root, &live.uid)),
+        MyStickersCommand::Load => {
+            let _lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            my = Some(load(root, &live.uid));
+        }
         MyStickersCommand::Edit(change) => {
             let mut saved = true;
             live.fence.write(|| {
