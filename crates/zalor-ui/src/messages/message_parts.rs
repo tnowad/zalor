@@ -815,7 +815,12 @@ mod tests {
     #[test]
     fn expiry_counts_calendar_days_and_stops_once_past() {
         let sent = Timestamp(1_800_000_000_000);
-        let after = |days: i64| Timestamp(sent.millis() + days * 86_400_000);
+        let after = |days: i64| {
+            Timestamp(
+                sent.millis()
+                    .saturating_add(days.saturating_mul(86_400_000)),
+            )
+        };
         let note = |now| expiry_note(sent, 10, now);
         assert_eq!(note(after(12)), Some("Expires in 2 days".to_owned()));
         assert_eq!(note(after(13)), Some("Expires in 1 day".to_owned()));

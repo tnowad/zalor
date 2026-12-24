@@ -376,18 +376,12 @@ fn decode(path: &str) -> Option<egui::ColorImage> {
     if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return None;
     }
-    let mut reader = image::ImageReader::open(path)
-        .and_then(image::ImageReader::with_guessed_format)
-        .ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16_384);
-    limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(MAX_DECODED);
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().ok()?;
-    if decoder.total_bytes() > MAX_DECODED {
-        return None;
-    }
+    let bytes = std::fs::read(path).ok()?;
+    let bounds = crate::picture::Bounds {
+        alloc: MAX_DECODED,
+        ..crate::picture::OWN
+    };
+    let mut decoder = crate::picture::decoder_within(&bytes, bounds).ok()?;
     let orientation = decoder.orientation().ok();
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     if picture.width().max(picture.height()) > MAX_SIDE {

@@ -87,9 +87,7 @@ fn load_images(dir: &Path, draft: &mut StoredDraft) {
     draft.images.retain_mut(|image| {
         let Some(pixels) = image_path(dir, image)
             .and_then(|p| fs::read(p).ok())
-            .and_then(|bytes| {
-                image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()
-            })
+            .and_then(|bytes| zalor_ui::picture::decode_own(&bytes).ok())
             .map(image::DynamicImage::into_rgba8)
             .filter(|p| p.dimensions() == (image.width, image.height))
         else {

@@ -141,7 +141,10 @@ impl Poll {
     #[allow(clippy::cast_precision_loss)] // vote counts are small
     pub fn results(&self) -> PollResults {
         let voters = self.distinct_voters();
-        let total: u32 = self.options.iter().map(|o| o.votes).sum();
+        let total = self
+            .options
+            .iter()
+            .fold(0_u32, |sum, o| sum.saturating_add(o.votes));
         let max = self.options.iter().map(|o| o.votes).max().unwrap_or(0);
         let rows = self
             .options
