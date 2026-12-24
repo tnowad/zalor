@@ -29,6 +29,10 @@ pub(crate) fn use_private_dirs(app: &AndroidApp) -> Result<(), String> {
     set_env("XDG_CONFIG_HOME", &files.join("config"));
     set_env("XDG_CACHE_HOME", &cache);
     set_env("TMPDIR", &tmp);
+    // "System" language in the settings reads the locale variables, which Android leaves unset.
+    if let Some(lang) = app.config().language() {
+        set_env("LANG", Path::new(&lang));
+    }
     Ok(())
 }
 

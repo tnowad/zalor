@@ -1,0 +1,568 @@
+package io.github.tnowad.zalor;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.Application;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Person;
+import android.app.RemoteInput;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.service.notification.StatusBarNotification;
+
+import java.util.UUID;
+
+/**
+ * Notifications, the background service and what the system says about the app and the network.
+ * One instance per process. Rust (src/notify.rs) decides what to show and calls in from its own
+ * threads; nothing here logs, so no message text reaches logcat.
+ */
+public final class Notify implements Application.ActivityLifecycleCallbacks {
+    static final String EXTRA_CONV = "io.github.tnowad.zalor.conv";
+    static final String KEY_REPLY = "reply";
+    static final String ACTION_REPLY = "reply";
+    static final String ACTION_READ = "read";
+    static final String ACTION_DISMISS = "dismiss";
+    static final String ACTION_DECLINE = "decline";
+    static final String EXTRA_CALL = "io.github.tnowad.zalor.call";
+    private static final String EXTRA_ANSWER = "io.github.tnowad.zalor.answer";
+    private static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
+
+    private static final String CHANNEL_MESSAGES = "messages";
+    private static final String CHANNEL_QUIET = "messages_silent";
+    private static final String CHANNEL_CALLS = "calls";
+    static final String CHANNEL_SERVICE = "background";
+    private static final String GROUP = "messages";
+    private static final int ID_MESSAGE = 1;
+    private static final int ID_SUMMARY = 2;
+    private static final int ID_CALL = 3;
+    static final int ID_SERVICE = 4;
+    static final int ID_CALL_SERVICE = 5;
+    private static final long RING_MS = 60_000;
+
+    private static Notify instance;
+
+    private final Context context;
+    private final NotificationManager manager;
+    private Activity activity;
+    private boolean resumed;
+    private boolean serviceWanted;
+    private boolean serviceRunning;
+    private boolean serviceForeground;
+    private boolean permissionWanted;
+    private boolean callWanted;
+    private boolean callRunning;
+    private boolean callForeground;
+    /** The service types the running call service was started for. */
+    private int callTypes;
+
+    // Set by configure(), in the app's language.
+    private String readLabel = "";
+    private String replyLabel = "";
+    private String replyHint = "";
+    private String publicText = "";
+    private String you = "";
+    String serviceText = "";
+
+    private static native void nativeAttach(Notify notify);
+    private static native void nativeForeground(boolean foreground);
+    private static native void nativeOpen(String conv);
+    private static native void nativeAnswer(int callId);
+    static native boolean nativeReply(String conv, String text);
+    static native boolean nativeMarkRead(String conv);
+    static native void nativeDismissed(String conv);
+    static native void nativeDecline(int callId);
+    private static native void nativeNetworkAvailable(long network);
+    private static native void nativeNetworkLost(long network);
+    private static native void nativeWoke();
+
+    private Notify(Context context) {
+        this.context = context.getApplicationContext();
+        manager = this.context.getSystemService(NotificationManager.class);
+    }
+
+    /** Null in a process the activity never started: the native library is not loaded then. */
+    static synchronized Notify get() {
+        return instance;
+    }
+
+    static synchronized void attach(Activity activity, boolean freshStart) {
+        boolean first = instance == null;
+        if (first) {
+            instance = new Notify(activity);
+            // What a previous process left behind cannot be replied to any more.
+            instance.manager.cancelAll();
+        }
+        instance.activity = activity;
+        activity.getApplication().registerActivityLifecycleCallbacks(instance);
+        nativeAttach(instance);
+        if (first) {
+            instance.watchSystem();
+        }
+        // A restored activity still holds the intent it was first started with.
+        if (freshStart) {
+            open(activity.getIntent());
+        }
+    }
+
+    /**
+     * A tap on a notification, or its Accept button. The activity is exported (it is the
+     * launcher's), so any app can send it these extras: only an intent carrying our own token
+     * counts, which would otherwise let it send a read receipt or answer a call. Reopening from
+     * the recent apps repeats the old intent and does nothing.
+     */
+    static void open(Intent intent) {
+        Notify notify = get();
+        if (notify == null || intent == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String conv = intent.getStringExtra(EXTRA_CONV);
+        boolean answer = intent.hasExtra(EXTRA_ANSWER);
+        if (conv == null && !answer) {
+            return;
+        }
+        boolean ours = notify.token().equals(intent.getStringExtra(EXTRA_TOKEN));
+        int callId = intent.getIntExtra(EXTRA_ANSWER, 0);
+        intent.removeExtra(EXTRA_CONV);
+        intent.removeExtra(EXTRA_ANSWER);
+        if (ours && conv != null) {
+            nativeOpen(conv);
+        }
+        if (ours && answer) {
+            nativeAnswer(callId);
+        }
+    }
+
+    /** Random, kept in the app's private preferences so that a tap still works after a restart. */
+    private synchronized String token() {
+        String token = preferences().getString("token", null);
+        if (token == null) {
+            token = UUID.randomUUID().toString();
+            preferences().edit().putString("token", token).apply();
+        }
+        return token;
+    }
+
+    private void watchSystem() {
+        context.getSystemService(ConnectivityManager.class)
+                .registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                    @Override
+                    public void onAvailable(Network network) {
+                        nativeNetworkAvailable(network.getNetworkHandle());
+                    }
+
+                    @Override
+                    public void onLost(Network network) {
+                        nativeNetworkLost(network.getNetworkHandle());
+                    }
+                });
+        PowerManager power = context.getSystemService(PowerManager.class);
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent intent) {
+                if (!power.isDeviceIdleMode()) {
+                    nativeWoke();
+                }
+            }
+        }, new IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED));
+    }
+
+    // ---- called from Rust -----------------------------------------------------------------------
+
+    /** labels: messages, quiet, calls, service channel; service text; read; reply; reply hint;
+     *  lock-screen text; "you". */
+    public synchronized void configure(String[] labels) {
+        serviceText = labels[4];
+        readLabel = labels[5];
+        replyLabel = labels[6];
+        replyHint = labels[7];
+        publicText = labels[8];
+        you = labels[9];
+
+        NotificationChannel messages = new NotificationChannel(
+                CHANNEL_MESSAGES, labels[0], NotificationManager.IMPORTANCE_HIGH);
+        messages.enableVibration(true);
+        NotificationChannel quiet = new NotificationChannel(
+                CHANNEL_QUIET, labels[1], NotificationManager.IMPORTANCE_DEFAULT);
+        quiet.setSound(null, null);
+        NotificationChannel calls = new NotificationChannel(
+                CHANNEL_CALLS, labels[2], NotificationManager.IMPORTANCE_HIGH);
+        Uri ring = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        calls.setSound(ring, new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .build());
+        calls.enableVibration(true);
+        NotificationChannel service = new NotificationChannel(
+                CHANNEL_SERVICE, labels[3], NotificationManager.IMPORTANCE_LOW);
+        service.setShowBadge(false);
+        manager.createNotificationChannel(messages);
+        manager.createNotificationChannel(quiet);
+        manager.createNotificationChannel(calls);
+        manager.createNotificationChannel(service);
+        syncService();
+        syncCallService();
+    }
+
+    public void show(String conv, String title, boolean group, String[] senders, String[] texts,
+            long[] times, boolean actions, boolean alert, boolean silent) {
+        Notification.MessagingStyle style;
+        if (Build.VERSION.SDK_INT >= 28) {
+            style = new Notification.MessagingStyle(new Person.Builder().setName(you).build());
+            style.setGroupConversation(group);
+        } else {
+            style = new Notification.MessagingStyle(you);
+        }
+        if (group) {
+            style.setConversationTitle(title);
+        }
+        for (int i = 0; i < texts.length; i++) {
+            style.addMessage(texts[i], times[i], senders[i]);
+        }
+        Notification.Builder builder = base(silent ? CHANNEL_QUIET : CHANNEL_MESSAGES)
+                .setStyle(style)
+                .setContentTitle(title)
+                .setContentText(texts[texts.length - 1])
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setGroup(GROUP)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(!alert)
+                .setContentIntent(openIntent(conv))
+                .setDeleteIntent(broadcast(ACTION_DISMISS, conv, false));
+        if (actions) {
+            RemoteInput input = new RemoteInput.Builder(KEY_REPLY).setLabel(replyHint).build();
+            // Mutable: the system writes the typed reply into it. The intent is explicit.
+            Notification.Action.Builder reply = new Notification.Action.Builder(
+                    null, replyLabel, broadcast(ACTION_REPLY, conv, true))
+                    .addRemoteInput(input);
+            Notification.Action.Builder read = new Notification.Action.Builder(
+                    null, readLabel, broadcast(ACTION_READ, conv, false));
+            if (Build.VERSION.SDK_INT >= 31) {
+                reply.setAuthenticationRequired(true);
+                read.setAuthenticationRequired(true);
+            }
+            builder.addAction(reply.build()).addAction(read.build());
+        }
+        manager.notify(conv, ID_MESSAGE, builder.build());
+        Notification summary = base(CHANNEL_QUIET)
+                .setGroup(GROUP)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(null))
+                .build();
+        manager.notify(ID_SUMMARY, summary);
+    }
+
+    public void cancel(String conv) {
+        manager.cancel(conv, ID_MESSAGE);
+        // The group's summary goes with its last conversation.
+        for (StatusBarNotification shown : manager.getActiveNotifications()) {
+            if (shown.getId() == ID_MESSAGE && !conv.equals(shown.getTag())) {
+                return;
+            }
+        }
+        manager.cancel(ID_SUMMARY);
+    }
+
+    public void cancelAll() {
+        manager.cancelAll();
+    }
+
+    /** The reply or "mark as read" did not reach the model: say so where the user typed it. */
+    void failed(String conv) {
+        Notification failed = base(CHANNEL_QUIET)
+                .setContentTitle("zalor")
+                .setContentText(context.getString(R.string.notify_failed))
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(conv))
+                .build();
+        manager.notify(conv, ID_MESSAGE, failed);
+    }
+
+    /** A reply typed into a notification that outlived its process. */
+    static void replyLost(Context context, NotificationManager manager) {
+        Intent open = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        manager.notify(ID_MESSAGE, new Notification.Builder(context, CHANNEL_QUIET)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(context.getString(R.string.notify_failed))
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(context, 0, open,
+                        PendingIntent.FLAG_IMMUTABLE))
+                .build());
+    }
+
+    public void call(int id, String title, String text, boolean silent) {
+        Notification.Builder builder = base(silent ? CHANNEL_QUIET : CHANNEL_CALLS)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setCategory(Notification.CATEGORY_CALL)
+                .setOngoing(true)
+                .setTimeoutAfter(RING_MS)
+                .setContentIntent(openIntent(null));
+        Intent decline = new Intent(context, NotificationActionReceiver.class)
+                .setAction(ACTION_DECLINE)
+                .putExtra(EXTRA_CALL, id);
+        builder.addAction(new Notification.Action.Builder(null,
+                context.getString(R.string.notify_decline),
+                PendingIntent.getBroadcast(context, id, decline,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+        // Opens the app, which answers once it is in front: the microphone is only given there.
+        Intent accept = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setData(Uri.fromParts("zalor-call", Integer.toString(id), null))
+                .putExtra(EXTRA_ANSWER, id)
+                .putExtra(EXTRA_TOKEN, token());
+        builder.addAction(new Notification.Action.Builder(null,
+                context.getString(R.string.notify_accept),
+                PendingIntent.getActivity(context, id, accept,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
+        Notification notification = builder.build();
+        if (!silent) {
+            // Rings until cancelled or timed out.
+            notification.flags |= Notification.FLAG_INSISTENT;
+        }
+        manager.notify(ID_CALL, notification);
+    }
+
+    /** The call stopped ringing; missed is the line to leave behind, or empty. */
+    public void callOver(String title, String missed) {
+        manager.cancel(ID_CALL);
+        if (!missed.isEmpty()) {
+            manager.notify("missed", ID_CALL, base(CHANNEL_QUIET)
+                    .setContentTitle(title)
+                    .setContentText(missed)
+                    .setCategory(Notification.CATEGORY_MISSED_CALL)
+                    .setAutoCancel(true)
+                    .setContentIntent(openIntent(null))
+                    .build());
+        }
+    }
+
+    public synchronized void service(boolean wanted) {
+        serviceWanted = wanted;
+        syncService();
+    }
+
+    public synchronized void callService(boolean wanted) {
+        callWanted = wanted;
+        syncCallService();
+    }
+
+    /** The foreground service types a call may use: those whose permission is held. */
+    static int callServiceTypes(Context context) {
+        int types = 0;
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
+        if (context.checkSelfPermission(Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED) {
+            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+        }
+        return types;
+    }
+
+    private synchronized void syncCallService() {
+        Intent intent = new Intent(context, CallService.class);
+        int types = callWanted ? callServiceTypes(context) : 0;
+        if (types != 0 && resumed && !serviceText.isEmpty()
+                && (!callRunning || types != callTypes)) {
+            // Android 14 gives these types only to an app in the foreground. A permission
+            // granted mid-call restarts it with the new type, when its dialog closes.
+            context.startForegroundService(intent);
+            callRunning = true;
+            callTypes = types;
+        } else if (!callWanted && callRunning && callForeground) {
+            context.stopService(intent);
+            callRunning = false;
+            callForeground = false;
+        }
+    }
+
+    synchronized void callServiceStarted() {
+        callRunning = true;
+        callForeground = true;
+        syncCallService();
+    }
+
+    synchronized void callServiceStopped() {
+        callRunning = false;
+        callForeground = false;
+    }
+
+    synchronized boolean resumed() {
+        return resumed;
+    }
+
+    /** Asks for POST_NOTIFICATIONS (Android 13) once; again when the user turns delivery on. */
+    public synchronized void askPermission(boolean again) {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (again) {
+            preferences().edit().remove("asked").apply();
+        }
+        permissionWanted = true;
+        syncPermission();
+    }
+
+    /** Back on the chat list: leave without quitting. */
+    public void background() {
+        Activity a = activity;
+        if (a != null) {
+            a.runOnUiThread(() -> a.moveTaskToBack(true));
+        }
+    }
+
+    // ---- helpers --------------------------------------------------------------------------------
+
+    private Notification.Builder base(String channel) {
+        Notification generic = new Notification.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("zalor")
+                .setContentText(publicText)
+                .build();
+        // The lock screen shows names and text only if the user lets it show private content.
+        return new Notification.Builder(context, channel)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(generic);
+    }
+
+    PendingIntent openIntent(String conv) {
+        Intent intent = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        if (conv != null) {
+            // The data makes one PendingIntent per conversation.
+            intent.setData(Uri.fromParts("zalor-conv", conv, null))
+                    .putExtra(EXTRA_CONV, conv)
+                    .putExtra(EXTRA_TOKEN, token());
+        }
+        return PendingIntent.getActivity(context, 0, intent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    private PendingIntent broadcast(String action, String conv, boolean mutable) {
+        Intent intent = new Intent(context, NotificationActionReceiver.class)
+                .setAction(action)
+                .setData(Uri.fromParts("zalor-conv", conv, null))
+                .putExtra(EXTRA_CONV, conv);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (!mutable) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        } else if (Build.VERSION.SDK_INT >= 31) {
+            flags |= PendingIntent.FLAG_MUTABLE;
+        }
+        return PendingIntent.getBroadcast(context, 0, intent, flags);
+    }
+
+    private synchronized void syncService() {
+        Intent intent = new Intent(context, DeliveryService.class);
+        if (serviceWanted && !serviceRunning && resumed && !serviceText.isEmpty()) {
+            // Only from the foreground: Android 12 refuses a start from the background.
+            context.startForegroundService(intent);
+            serviceRunning = true;
+        } else if (!serviceWanted && serviceRunning && serviceForeground) {
+            // Not before the service is in the foreground: stopping a started one that never
+            // called startForeground crashes the app.
+            context.stopService(intent);
+            serviceRunning = false;
+            serviceForeground = false;
+        }
+    }
+
+    synchronized void serviceStarted() {
+        serviceRunning = true;
+        serviceForeground = true;
+        syncService();
+    }
+
+    synchronized void serviceStopped() {
+        serviceRunning = false;
+        serviceForeground = false;
+    }
+
+    private SharedPreferences preferences() {
+        return context.getSharedPreferences("notify", Context.MODE_PRIVATE);
+    }
+
+    private synchronized void syncPermission() {
+        Activity a = activity;
+        if (Build.VERSION.SDK_INT < 33 || !permissionWanted || !resumed || a == null) {
+            return;
+        }
+        permissionWanted = false;
+        if (a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED || preferences().getBoolean("asked", false)) {
+            return;
+        }
+        preferences().edit().putBoolean("asked", true).apply();
+        // Through the queue: the microphone or camera question may be up.
+        Permissions.request(a, Manifest.permission.POST_NOTIFICATIONS, granted -> {});
+    }
+
+    // ---- the activity's lifecycle ---------------------------------------------------------------
+
+    @Override
+    public void onActivityResumed(Activity a) {
+        synchronized (this) {
+            activity = a;
+            resumed = true;
+        }
+        nativeForeground(true);
+        syncService();
+        syncCallService();
+        syncPermission();
+    }
+
+    @Override
+    public void onActivityPaused(Activity a) {
+        synchronized (this) {
+            resumed = false;
+        }
+        nativeForeground(false);
+    }
+
+    @Override
+    public void onActivityDestroyed(Activity a) {
+        a.getApplication().unregisterActivityLifecycleCallbacks(this);
+        synchronized (this) {
+            if (activity == a) {
+                activity = null;
+            }
+        }
+    }
+
+    @Override
+    public void onActivityCreated(Activity a, Bundle state) {}
+
+    @Override
+    public void onActivityStarted(Activity a) {}
+
+    @Override
+    public void onActivityStopped(Activity a) {}
+
+    @Override
+    public void onActivitySaveInstanceState(Activity a, Bundle state) {}
+}
