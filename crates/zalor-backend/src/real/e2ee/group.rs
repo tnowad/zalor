@@ -332,7 +332,7 @@ pub(in crate::real) async fn send_rich<T: Transport + 'static>(
 
 /// Gives every member device our sender key, then posts the entry `build` makes to
 /// `/api/e2ee/pc/group/<kind>`. Returns the server's message id.
-async fn send_entry<T: Transport + 'static>(
+pub(super) async fn send_entry<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     kind: E2eeKind,

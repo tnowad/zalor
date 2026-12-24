@@ -134,10 +134,26 @@ async fn send<T: Transport + 'static>(
         id: id.clone(),
     };
     if super::e2ee::attach::encrypted(&live, &dest) {
-        return live.emit(ClientEvent::SendFailed {
-            conv,
-            local_id,
-            reason: "GIFs cannot be sent in an end-to-end encrypted chat yet".into(),
+        let fields = zalo_e2ee::outgoing::GifFields {
+            href: gif.original_url,
+            thumb: gif.normal_url,
+            width: gif.width,
+            height: gif.height,
+            source: SOURCE_CHATBAR,
+        };
+        let sent = super::e2ee::attach::send_gif(&live, &dest, client_id(local_id), fields).await;
+        return live.emit(match sent {
+            Ok(server_id) => ClientEvent::SendAcked {
+                conv,
+                local_id,
+                server_id,
+                ts: map::now(),
+            },
+            Err(reason) => ClientEvent::SendFailed {
+                conv,
+                local_id,
+                reason,
+            },
         });
     }
     if super::e2ee::trust::refused_plain(&live, &conv, local_id) {

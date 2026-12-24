@@ -26,6 +26,7 @@
 //! plain 0600 file (with a warning in the log).
 
 pub(super) mod attach;
+pub(super) mod contact;
 pub(super) mod group;
 pub(super) mod off;
 mod send;

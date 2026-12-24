@@ -1,28 +1,54 @@
-//! Stickers, replies, photos and files in E2EE 1-1 chats (`docs/re/e2ee.md` §5.4, §6.1).
+//! What is not plain text in encrypted chats, 1-1 and group (`docs/re/e2ee.md` §5.4-5.6, §6.1).
 //!
-//! The composer and attachment flows call these when the peer is on E2EE; the rest of the
-//! flow (preparing photos, chunked upload, progress, the optimistic row) is the plain one.
-//! Photos and files are encrypted (AES-256-GCM) before upload, uploaded with `isE2EE`, and
-//! the URL the upload returns gets `?e2esession=<key>`; that key value is what each device's
-//! entry carries encrypted.
-//!
-//! zalor does not upload a separate thumbnail for a photo (PC draws one and uploads it with
-//! its own key): the server cannot make thumbnails of encrypted data, so `thumbUrl` is the
-//! photo itself with its key.
+//! The composer and attachment flows call these when the chat is encrypted; the rest of the
+//! flow (preparing photos, chunked upload, progress, cancel, the optimistic row) is the plain
+//! one. Media is encrypted (AES-256-GCM) before upload, and the URL the upload returns gets
+//! `?e2esession=<key>`; that key value is what each entry carries encrypted. Files are
+//! encrypted into an unnamed temporary file, so a large one is never held in memory.
+//! **Unverified against Zalo.**
 
+use std::io::{Read, Seek};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use md5::{Digest, Md5};
 use zalo_client::Transport;
 use zalo_client::api::e2ee::{E2eeKind, EncryptUserIds, id_map};
-use zalo_client::api::upload::{Dest, PhotoUrls};
+use zalo_client::api::upload::{
+    CHUNK_SIZE, CancelToken, Dest, PhotoUrls, UploadData, UploadJob, UploadKind, Uploaded,
+};
 use zalo_e2ee::media::{self, MediaKey};
-use zalo_e2ee::outgoing::{self, FileFields, PhotoFields, QuoteFields};
+use zalo_e2ee::outgoing::{
+    self, Entry, FileFields, Forward, GifFields, LinkFields, PhotoFields, QuoteFields, Tail,
+};
 use zalo_e2ee::protocol::E2eeExt;
 use zalor_model::{AttachEvent, ClientEvent, ConvId, LocalId, MsgId};
 
-use super::{Live, send_to_peer};
+use super::group::Enc;
+use super::{Live, group, send_to_peer};
 
-/// The peer of `dest` when it is an E2EE 1-1 chat.
-pub(in crate::real) fn peer<T: Transport + 'static>(live: &Live<T>, dest: &Dest) -> Option<String> {
-    (!dest.group && live.e2ee.is_peer(&dest.id)).then(|| dest.id.clone())
+/// One message's entry, for a device of a 1-1 chat or for a group.
+pub(in crate::real) type Build<'a> =
+    dyn FnMut(&mut Enc<'_>, Tail<'_>) -> zalo_e2ee::Result<Entry> + Send + 'a;
+
+/// Sends the message `build` makes to the encrypted chat `dest`.
+pub(in crate::real) async fn send<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    client_id: i64,
+    kind: E2eeKind,
+    build: &mut Build<'_>,
+) -> Result<MsgId, String> {
+    if dest.group {
+        let grid = dest.id.as_str();
+        let mut entry = |enc: &mut Enc<'_>| build(enc, Tail::Group { grid, client_id });
+        group::send_entry(live, grid, kind, client_id, &mut entry).await
+    } else {
+        let mut entry = |enc: &mut Enc<'_>, ext: &E2eeExt, to: &str, device: u32| {
+            build(enc, Tail::Device { ext, to, device })
+        };
+        send_to_peer(live, &dest.id, client_id, kind, &mut entry).await
+    }
 }
 
 /// Whether `dest` is an encrypted chat, 1-1 or group: what has no encrypted form must not be
@@ -42,10 +68,6 @@ pub(in crate::real) fn encrypted_group<T: Transport + 'static>(
 ) -> bool {
     live.e2ee.store().is_group(group)
 }
-
-/// What is said when photos or files are sent to an encrypted group.
-pub(in crate::real) const NO_GROUP_MEDIA: &str =
-    "photos, videos and files cannot be sent in an end-to-end encrypted group yet";
 
 /// Whether `peer` is on E2EE.
 pub(in crate::real) fn is_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) -> bool {
@@ -67,8 +89,8 @@ pub(in crate::real) fn still_plain<T: Transport + 'static>(
     }
 }
 
-/// Encrypts a file for an E2EE upload: the ciphertext and its key.
-pub(in crate::real) fn encrypt_file(data: &[u8]) -> (Vec<u8>, MediaKey) {
+/// Encrypts bytes for an upload: the ciphertext and its key.
+pub(in crate::real) fn encrypt_bytes(data: &[u8]) -> (Vec<u8>, MediaKey) {
     media::encrypt(&mut rand_core::OsRng, data)
 }
 
@@ -79,6 +101,115 @@ pub(in crate::real) fn keyed_url(url: &str, key: &MediaKey) -> String {
     } else {
         media::url_with_key(url, key)
     }
+}
+
+/// What is to be encrypted for an upload.
+pub(in crate::real) enum Plain {
+    Bytes(Arc<[u8]>),
+    Path(PathBuf),
+}
+
+/// A file encrypted and waiting in a temporary file.
+pub(in crate::real) struct Encrypted {
+    pub data: UploadData,
+    pub key: MediaKey,
+    /// Of the plaintext.
+    pub md5: String,
+    pub size: u64,
+}
+
+/// Encrypts `plain` a piece at a time into a file without a name, in the data folder.
+pub(in crate::real) async fn encrypt_to_disk<T: Transport + 'static>(
+    live: &Live<T>,
+    plain: Plain,
+    cancel: &CancelToken,
+) -> Result<Encrypted, String> {
+    let dir = live.sync_root.clone().unwrap_or_else(std::env::temp_dir);
+    let cancel = cancel.clone();
+    tokio::task::spawn_blocking(move || {
+        let stopped = || cancel.is_cancelled();
+        let mut from: Box<dyn Read> = match plain {
+            Plain::Bytes(b) => Box::new(std::io::Cursor::new(b)),
+            Plain::Path(p) => Box::new(std::fs::File::open(p).map_err(|e| e.to_string())?),
+        };
+        let cannot = |e: std::io::Error| {
+            if stopped() {
+                "cancelled".to_owned()
+            } else {
+                format!("cannot encrypt the file: {e}")
+            }
+        };
+        std::fs::create_dir_all(&dir).map_err(cannot)?;
+        let mut out = tempfile::tempfile_in(&dir).map_err(cannot)?;
+        let mut md5 = Md5::new();
+        let mut size = 0u64;
+        let key = media::encrypt_stream(
+            &mut rand_core::OsRng,
+            &mut from,
+            &mut out,
+            |piece| {
+                md5.update(piece);
+                size += piece.len() as u64;
+            },
+            stopped,
+        )
+        .map_err(cannot)?;
+        out.rewind().map_err(cannot)?;
+        Ok(Encrypted {
+            data: UploadData::from_file(out).map_err(cannot)?,
+            key,
+            md5: md5.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            size,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Encrypts `jpeg` (a thumbnail or a video's poster) and uploads it: its keyed URL.
+pub(in crate::real) async fn upload_preview<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    kind: UploadKind,
+    client_id: i64,
+    jpeg: &[u8],
+    cancel: &CancelToken,
+) -> Result<String, String> {
+    let (data, key) = encrypt_bytes(jpeg);
+    let job = UploadJob {
+        e2ee: true,
+        kind,
+        dest: dest.clone(),
+        file_name: "thumb.jpg".to_owned(),
+        // A fresh id: the message's own client id waits for its upload to finish.
+        client_id: client_id.saturating_add(1),
+        data: data.into(),
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = zalo_client::api::upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        |_, _| {},
+    )
+    .await
+    .map_err(|e| {
+        if zalo_client::api::upload::is_cancelled(&e) {
+            "cancelled".to_owned()
+        } else {
+            e.to_string()
+        }
+    })?;
+    let Uploaded::Photo { urls, .. } = uploaded else {
+        return Err(zalor_ui::i18n::t("err.poster_back").to_owned());
+    };
+    [urls.normal, urls.hd, urls.thumb]
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .map(|u| keyed_url(&u, &key))
+        .ok_or_else(|| "the thumbnail upload answered without a link".into())
 }
 
 /// The photo URLs an E2EE upload answered, keyed: the original for every size (the server
@@ -103,21 +234,24 @@ pub(in crate::real) struct UploadedPhoto<'a> {
     pub height: u32,
     pub urls: &'a PhotoUrls,
     pub key: &'a MediaKey,
+    /// The separately encrypted thumbnail, when one went up.
+    pub thumb_url: Option<String>,
 }
 
 /// The optimistic row gets the keyed URLs (fetched and decrypted like any E2EE picture), then
-/// `/api/e2ee/pc/message/photo` goes out.
+/// the photo message goes out.
 pub(in crate::real) async fn send_photo<T: Transport + 'static>(
     live: &Live<T>,
-    peer: &str,
+    dest: &Dest,
     photo: UploadedPhoto<'_>,
 ) -> Result<MsgId, String> {
     let (org, hd) = keyed_photo_urls(photo.urls, photo.key);
+    let thumb = photo.thumb_url.unwrap_or_else(|| org.clone());
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: photo.conv.clone(),
         local_id: photo.local_id,
         url: org.clone(),
-        thumb_url: org.clone(),
+        thumb_url: thumb.clone(),
         full_url: hd.clone(),
     }));
     let client_id = photo.client_id;
@@ -128,30 +262,57 @@ pub(in crate::real) async fn send_photo<T: Transport + 'static>(
         width: photo.width,
         height: photo.height,
         raw_url: org.clone(),
-        thumb_url: org.clone(),
+        thumb_url: thumb,
         normal_url: org,
         hd_url: hd,
     };
-    let mut build =
-        |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
-         ext: &E2eeExt,
-         to: &str,
-         device: u32| outgoing::photo(enc, &fields, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::Photo, &mut build).await
+    let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::photo(enc, &fields, tail);
+    send(live, dest, client_id, E2eeKind::Photo, &mut build).await
 }
 
-/// `/api/e2ee/pc/message/file` for an uploaded encrypted file.
+/// An uploaded encrypted file.
 pub(in crate::real) async fn send_file<T: Transport + 'static>(
     live: &Live<T>,
-    peer: &str,
+    dest: &Dest,
     fields: FileFields,
 ) -> Result<MsgId, String> {
     let client_id = fields.client_id;
-    let mut build = |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
-                     ext: &E2eeExt,
-                     to: &str,
-                     device: u32| outgoing::file(enc, &fields, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::File, &mut build).await
+    let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::file(enc, &fields, tail);
+    send(live, dest, client_id, E2eeKind::File, &mut build).await
+}
+
+/// A link with its preview card.
+pub(in crate::real) async fn send_link<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    client_id: i64,
+    link: LinkFields,
+) -> Result<MsgId, String> {
+    let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::link(enc, &link, tail);
+    send(live, dest, client_id, E2eeKind::Link, &mut build).await
+}
+
+/// A GIF of the picker.
+pub(in crate::real) async fn send_gif<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    client_id: i64,
+    gif: GifFields,
+) -> Result<MsgId, String> {
+    let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::gif(enc, &gif, tail);
+    send(live, dest, client_id, E2eeKind::Gif, &mut build).await
+}
+
+/// What goes as an encrypted forward: a contact card, a video, a voice message, a place.
+pub(in crate::real) async fn send_forward<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    client_id: i64,
+    what: Forward,
+) -> Result<MsgId, String> {
+    let kind = E2eeKind::Forward(what.msg_type());
+    let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::forward(enc, &what, tail);
+    send(live, dest, client_id, kind, &mut build).await
 }
 
 /// `/api/e2ee/pc/message/sticker`.
