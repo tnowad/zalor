@@ -13,20 +13,26 @@
 //! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
 
 use std::collections::HashMap;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::{ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use image::codecs::gif::GifDecoder;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use image::{AnimationDecoder, DynamicImage};
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frames are scaled to fit this many pixels on their longer side (the bubble is at most 368 pt).
 pub const MAX_SIDE: u32 = 400;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frame bytes kept per GIF (RGBA).
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 /// Animations kept at most; the least recently shown go first.
 const MAX_ANIMATIONS: usize = 24;
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// A delay of this many ms or less plays as [`SLOW`]: what browsers do with `0` and `1` cs.
 const MIN_DELAY_MS: u32 = 10;
 const SLOW_DELAY_MS: u32 = 100;
@@ -83,6 +89,7 @@ pub fn bubble_size(width: u32, height: u32, container: f32) -> egui::Vec2 {
     egui::vec2(d, u)
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// Whether `bytes` start like a GIF file.
 pub fn is_gif(bytes: &[u8]) -> bool {
     bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
@@ -127,6 +134,7 @@ impl Frames {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// A browser's delay for a GIF frame of `cs` hundredths of a second.
 fn delay_ms(numer: u32, denom: u32) -> u32 {
     let ms = numer.checked_div(denom).unwrap_or(0);
@@ -137,6 +145,7 @@ fn delay_ms(numer: u32, denom: u32) -> u32 {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// Decodes every frame of the GIF in `bytes`, scaled to `max_side`, up to [`MAX_BYTES`]. `None`
 /// for a picture that is not a GIF or has a single frame (nothing to play).
 pub fn decode(bytes: &[u8], max_side: u32) -> Option<Frames> {
@@ -187,6 +196,7 @@ struct Store {
     anims: HashMap<String, Anim>,
     /// Decoded by a worker, not yet in `anims`.
     arrived: Vec<(String, Frames)>,
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     /// URLs that decoded to a single frame or failed: not asked again.
     still: std::collections::HashSet<String>,
     frame: u64,
@@ -201,6 +211,7 @@ fn shared(ctx: &Context) -> Shared {
     })
 }
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 /// Called on a decoder thread with the bytes of `url`: decodes the animation, if it is one, and
 /// hands it to the UI.
 pub fn decode_into(ctx: &Context, url: &str, bytes: &[u8]) {

@@ -162,6 +162,8 @@ jobs:
       contents: read
     timeout-minutes: 20
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -182,6 +184,8 @@ jobs:
       contents: read
     timeout-minutes: 20
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -279,6 +283,15 @@ jobs:
       - run: shellcheck packaging/*/*.sh .github/scripts/*.sh
       # PKGBUILD variables are read by makepkg, and its functions run in $srcdir.
       - run: shellcheck --shell=bash --exclude=SC2034,SC2154,SC2164 packaging/arch/PKGBUILD
+      - name: PKGBUILD has the workspace version
+        shell: bash
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          packaged=$(sed -n 's/^_version=//p' packaging/arch/PKGBUILD)
+          if [ -z "$version" ] || [ "$packaged" != "$version" ]; then
+            echo "::error::packaging/arch/PKGBUILD has _version=$packaged, the workspace is at ${version:-unknown}"
+            exit 1
+          fi
       - name: Rendered icons are present
         # packaging/icons/render.sh writes these from the SVG; they are committed.
         shell: python3 {0}

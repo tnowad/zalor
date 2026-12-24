@@ -1,7 +1,6 @@
 [package]
 name = "zalor"
 description = "zalor desktop app (egui)"
-homepage = "https://github.com/tnowad/zalor"
 repository = "https://github.com/tnowad/zalor"
 version.workspace = true
 edition.workspace = true

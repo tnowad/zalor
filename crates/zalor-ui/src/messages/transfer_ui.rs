@@ -13,7 +13,9 @@ use crate::i18n::{t, tf};
 /// Icons of the transfer and viewer controls (Phosphor regular code points).
 pub(crate) mod icons {
     pub const ARROW_COUNTER_CLOCKWISE: &str = "\u{E038}";
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub const COPY: &str = "\u{E1CA}";
+    #[cfg(any(not(target_arch = "wasm32"), test))]
     pub const FOLDER_OPEN: &str = "\u{E256}";
 
     /// Every icon above, for the coverage test.
