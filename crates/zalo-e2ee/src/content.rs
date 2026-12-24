@@ -400,12 +400,10 @@ mod tests {
             assert!(decrypt_message(&mut m, dec).is_err());
         }
         // Which fields of a recall are ciphertexts is not known.
-        for kind in ["chat.undo"] {
-            assert!(!is_checked_kind(kind));
-            assert!(!clear(
-                json!({"msgType": kind, "content": {"href": "https://f/a", "title": "X:t"}})
-            ));
-        }
+        assert!(!is_checked_kind("chat.undo"));
+        assert!(!clear(
+            json!({"msgType": "chat.undo", "content": {"href": "https://f/a", "title": "X:t"}})
+        ));
     }
 
     #[test]

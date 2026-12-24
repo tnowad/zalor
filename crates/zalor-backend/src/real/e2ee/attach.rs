@@ -7,6 +7,7 @@
 //! encrypted into an unnamed temporary file, so a large one is never held in memory.
 //! **Unverified against Zalo.**
 
+use std::fmt::Write as _;
 use std::io::{Read, Seek};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -158,7 +159,10 @@ pub(in crate::real) async fn encrypt_to_disk<T: Transport + 'static>(
         Ok(Encrypted {
             data: UploadData::from_file(out).map_err(cannot)?,
             key,
-            md5: md5.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            md5: md5.finalize().iter().fold(String::new(), |mut hex, b| {
+                let _ = write!(hex, "{b:02x}");
+                hex
+            }),
             size,
         })
     })

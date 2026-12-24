@@ -87,6 +87,7 @@ fn keyed(name: &str, plain: &[u8]) -> (String, Vec<u8>) {
 }
 
 /// Each kind with what its receiver must see, and the uploaded bytes of its media.
+#[allow(clippy::type_complexity, clippy::too_many_lines)] // a table of cases
 fn cases() -> Vec<(
     &'static str,
     Build,

@@ -206,13 +206,7 @@ async fn forward_one<T: Transport + 'static>(
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
-        let result = match &text {
-            Some(text) => super::e2ee::send_text_to(live, &target, text)
-                .await
-                .map(drop),
-            None => super::forward_e2ee::forward(live, &target, &source, drop_caption).await,
-        };
-        match result {
+        match send_again(live, &target, &source, text.as_deref(), drop_caption).await {
             Ok(()) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),
         }
@@ -265,6 +259,22 @@ async fn forward_one<T: Transport + 'static>(
         }
     }
     (sent.into_iter().map(|(c, _)| c).collect(), failed)
+}
+
+/// A forward into an encrypted chat: the text, or the message by its kind.
+async fn send_again<T: Transport + 'static>(
+    live: &Live<T>,
+    target: &ConvId,
+    source: &GroupMsg,
+    text: Option<&str>,
+    drop_caption: bool,
+) -> Result<(), String> {
+    match text {
+        Some(text) => super::e2ee::send_text_to(live, target, text)
+            .await
+            .map(drop),
+        None => super::forward_e2ee::forward(live, target, source, drop_caption).await,
+    }
 }
 
 /// The note that goes with a forward: a text to the same conversation (encrypted in an E2EE

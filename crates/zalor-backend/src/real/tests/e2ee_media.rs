@@ -123,7 +123,7 @@ fn serve_until(
             h.events
                 .try_iter()
                 .filter_map(|e| match e {
-                    ClientEvent::Forwarded { failed, .. } => Some(format!("{:?}", failed)),
+                    ClientEvent::Forwarded { failed, .. } => Some(format!("{failed:?}")),
                     ClientEvent::SendFailed { reason, .. } => Some(reason),
                     _ => None,
                 })
@@ -190,6 +190,7 @@ fn picture() -> Vec<u8> {
 
 /// Sends one of every kind to `conv` and checks what each reader makes of it. `entry` turns
 /// the request's params into one reader's fields.
+#[allow(clippy::too_many_lines, clippy::similar_names)] // one exchange per kind
 fn send_all(
     h: &mut Harness,
     conn: &mut ServerConn,
@@ -545,6 +546,7 @@ fn what_a_member_sends_is_shown() {
 
 /// Messages of a plain group forwarded to an encrypted peer are sent again, encrypted.
 #[test]
+#[allow(clippy::too_many_lines)] // one exchange per kind
 fn forwards_into_an_encrypted_chat_go_by_kind() {
     let (phone, mut mine) = devices();
     let bundle = phone.local.as_ref().unwrap().bundle().unwrap();

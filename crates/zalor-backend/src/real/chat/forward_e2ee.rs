@@ -80,6 +80,62 @@ async fn media<T: Transport + 'static>(
     resend(live, conv, &path, kind).await
 }
 
+/// A contact card or a link card.
+async fn card<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+    m: &GroupMsg,
+    client_id: i64,
+) -> Result<MsgId, String> {
+    match text(m, "action") {
+        "recommened.user" | "recommend.user" => {
+            let info = object(m, "description");
+            if info.get("gUid").and_then(Value::as_str).is_some() {
+                let what = Forward::Contact {
+                    title: text(m, "title").to_owned(),
+                    thumb: text(m, "thumb").to_owned(),
+                    info: info.to_string(),
+                    href: text(m, "href").to_owned(),
+                };
+                attach::send_forward(live, dest, client_id, what).await
+            } else {
+                // The card names a uid of this account: look the person up again.
+                let uid = match m.content.get("params") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Number(n)) => n.to_string(),
+                    _ => return Err(cannot()),
+                };
+                let qr = info["qrCodeUrl"].as_str().unwrap_or_default();
+                contact::send(live, dest, client_id, &uid, qr).await
+            }
+        }
+        "recommened.link" | "" if !text(m, "href").is_empty() => {
+            let href = text(m, "href").to_owned();
+            let params = object(m, "params");
+            let src = url::Url::parse(&href)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default();
+            let link = LinkFields {
+                msg: href.clone(),
+                src,
+                title: text(m, "title").to_owned(),
+                desc: text(m, "description").to_owned(),
+                thumb: text(m, "thumb").to_owned(),
+                params: if params.is_object() {
+                    params.to_string()
+                } else {
+                    "{}".to_owned()
+                },
+                kind: params["type"].as_i64().unwrap_or_default(),
+                href,
+            };
+            attach::send_link(live, dest, client_id, link).await
+        }
+        _ => Err(cannot()),
+    }
+}
+
 async fn send<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
@@ -91,7 +147,7 @@ async fn send<T: Transport + 'static>(
         group: kind == ThreadKind::Group,
         id: id.to_owned(),
     };
-    let sent = match m.msg_type.as_str() {
+    match m.msg_type.as_str() {
         "chat.photo" | "chat.photo.2" | "chat.doodle" => {
             return media(live, conv, m, Resend::Photo).await.map(MsgId::new);
         }
@@ -116,7 +172,8 @@ async fn send<T: Transport + 'static>(
                 params
                     .get(k)
                     .and_then(number)
-                    .map_or(0, |n| n.clamp(0.0, 65_535.0) as u32)
+                    .and_then(|n| format!("{n:.0}").parse().ok())
+                    .unwrap_or(0)
             };
             let gif = GifFields {
                 href: text(m, "href").to_owned(),
@@ -138,56 +195,9 @@ async fn send<T: Transport + 'static>(
             };
             attach::send_forward(live, &dest, client_id, what).await
         }
-        "chat.recommended" | "chat.link" => match text(m, "action") {
-            "recommened.user" | "recommend.user" => {
-                let info = object(m, "description");
-                if info.get("gUid").and_then(Value::as_str).is_some() {
-                    let what = Forward::Contact {
-                        title: text(m, "title").to_owned(),
-                        thumb: text(m, "thumb").to_owned(),
-                        info: info.to_string(),
-                        href: text(m, "href").to_owned(),
-                    };
-                    attach::send_forward(live, &dest, client_id, what).await
-                } else {
-                    // The card names a uid of this account: look the person up again.
-                    let uid = match m.content.get("params") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(Value::Number(n)) => n.to_string(),
-                        _ => return Err(cannot()),
-                    };
-                    let qr = info["qrCodeUrl"].as_str().unwrap_or_default();
-                    contact::send(live, &dest, client_id, &uid, qr).await
-                }
-            }
-            "recommened.link" | "" if !text(m, "href").is_empty() => {
-                let href = text(m, "href").to_owned();
-                let params = object(m, "params");
-                let src = url::Url::parse(&href)
-                    .ok()
-                    .and_then(|u| u.host_str().map(str::to_owned))
-                    .unwrap_or_default();
-                let link = LinkFields {
-                    msg: href.clone(),
-                    src,
-                    title: text(m, "title").to_owned(),
-                    desc: text(m, "description").to_owned(),
-                    thumb: text(m, "thumb").to_owned(),
-                    params: if params.is_object() {
-                        params.to_string()
-                    } else {
-                        "{}".to_owned()
-                    },
-                    kind: params["type"].as_i64().unwrap_or_default(),
-                    href,
-                };
-                attach::send_link(live, &dest, client_id, link).await
-            }
-            _ => return Err(cannot()),
-        },
-        _ => return Err(cannot()),
-    };
-    sent
+        "chat.recommended" | "chat.link" => card(live, &dest, m, client_id).await,
+        _ => Err(cannot()),
+    }
 }
 
 /// Forwards `source` (not a plain text) to the encrypted chat `conv`, adding the row as our
