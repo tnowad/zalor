@@ -120,6 +120,15 @@ pub(crate) fn picture_only(
             )
             .truncate(),
         );
+        // Where there is a picture to have and none may show, a plain tile holds its place.
+        if picture.is_none() && (call.video || call.group.is_some()) {
+            let room = ui.available_size() - vec2(0.0, space::M);
+            if room.x > 0.0 && room.y > 0.0 {
+                let (tile, _) = ui.allocate_exact_size(room, egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(tile, CornerRadius::same(radius::CARD), overlay::FILL);
+            }
+        }
         if let Some(tex) = picture {
             let size = tex.size_vec2();
             let room = ui.available_size() - vec2(0.0, space::M);

@@ -2323,6 +2323,7 @@ err.what.unblock_this_person = unblock this person
 err.polls_group_only = Polls are only available in groups.
 err.notes_group_only = Notes are only available in groups.
 err.not_signed_in = not signed in
+err.group_call_info = Couldn't load the group, so nobody was rung. Try again.
 err.no_such_conv = unknown conversation
 err.no_message_id = the server returned no message id
 err.no_call_server = no call server answered

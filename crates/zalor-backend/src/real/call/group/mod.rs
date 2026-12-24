@@ -30,6 +30,7 @@ use zalor_model::{
 };
 
 use super::{AudioIo, CallDriver, bind_udp, random_u32, start_audio, wall_ms};
+use crate::real::composer::GROUP_TYPE_COMMUNITY;
 use crate::video::{Downlink, Uplink, screen_config};
 use zalo_call_media::loudness::boost;
 
@@ -711,6 +712,45 @@ pub(super) fn key_channel() -> (UnboundedSender<u32>, UnboundedReceiver<u32>) {
     mpsc::unbounded_channel()
 }
 
+/// Whom to ring for a group call of `me`: `picked`, or every member when nobody was picked. A
+/// community that hides its member list (or does not say) lets a member ring its owner and
+/// deputies only. `None` when that leaves nobody because of the rule.
+fn to_ring(
+    info: &zalo_client::api::GroupInfo,
+    me: &str,
+    picked: Vec<String>,
+) -> Option<Vec<String>> {
+    let admins: Vec<&str> = std::iter::once(&info.creator_id)
+        .chain(&info.admin_ids)
+        .map(zalo_client::api::NumStr::as_str)
+        .filter(|a| !a.is_empty())
+        .collect();
+    let hidden = info.kind == GROUP_TYPE_COMMUNITY
+        && info
+            .setting
+            .as_ref()
+            .is_none_or(|s| s.lock_view_member != 0)
+        && !admins.contains(&me);
+    let mut ids = picked;
+    if hidden {
+        if ids.is_empty() {
+            ids = admins.iter().map(|a| (*a).to_owned()).collect();
+        }
+        ids.retain(|u| admins.contains(&u.as_str()));
+    } else if ids.is_empty() {
+        ids = info
+            .mem_ver_list
+            .iter()
+            .filter_map(|e| e.split('_').next())
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    ids.retain(|u| u != me);
+    ids.dedup();
+    (!hidden || !ids.is_empty()).then_some(ids)
+}
+
 /// [`zalor_model::CallCommand::StartGroupCall`]: the group's name and picture (and its members
 /// when the model knew none) from `getmg-v2`, then the dial for the call task.
 pub async fn prepare_group_dial<T: zalo_client::Transport + 'static>(
@@ -727,32 +767,32 @@ pub async fn prepare_group_dial<T: zalo_client::Transport + 'static>(
         .await
         .ok()
         .and_then(|r| r.grid_info_map.get(&group).cloned());
-    let mut ids: Vec<String> = invitees.iter().map(|u| u.as_str().to_owned()).collect();
-    if ids.is_empty()
-        && let Some(i) = &info
-    {
-        ids = i
-            .mem_ver_list
-            .iter()
-            .filter_map(|e| e.split('_').next())
-            .filter(|u| !u.is_empty())
-            .map(str::to_owned)
-            .collect();
-    }
-    ids.retain(|u| *u != live.uid);
-    let (name, avatar) = info.map_or_else(
-        || (String::new(), String::new()),
-        |i| {
-            (
-                i.name,
-                if i.full_avt.is_empty() {
-                    i.avt
-                } else {
-                    i.full_avt
-                },
-            )
-        },
-    );
+    let picked = invitees.iter().map(|u| u.as_str().to_owned()).collect();
+    let Some((info, ids)) = info.and_then(|i| {
+        let ids = to_ring(&i, &live.uid, picked)?;
+        Some((i, ids))
+    }) else {
+        // Without the group's settings nobody is rung: it may hide its member list.
+        live.emit(ClientEvent::CallEnded {
+            call_id: None,
+            conv,
+            peer: UserId::new(""),
+            outgoing: true,
+            video,
+            outcome: zalor_model::CallOutcome::Failed(
+                zalor_ui::i18n::t("err.group_call_info").to_owned(),
+            ),
+            duration_s: 0,
+            ts: super::super::map::now(),
+        });
+        return;
+    };
+    let avatar = if info.full_avt.is_empty() {
+        info.avt
+    } else {
+        info.full_avt
+    };
+    let name = info.name;
     let invitees = ids
         .into_iter()
         .map(|id| Invitee {
@@ -785,5 +825,40 @@ fn member_outcome(why: MemberOutcome) -> CallMemberOutcome {
         MemberOutcome::Blocked => CallMemberOutcome::Blocked,
         MemberOutcome::LostConnection => CallMemberOutcome::LostConnection,
         MemberOutcome::NotJoined => CallMemberOutcome::NotJoined,
+    }
+}
+
+#[cfg(test)]
+mod dial_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_member_list_is_never_rung_as_a_whole() {
+        let info = |kind: i64, setting: serde_json::Value| -> zalo_client::api::GroupInfo {
+            serde_json::from_value(serde_json::json!({
+                "type": kind, "creatorId": "1", "adminIds": ["2"], "setting": setting,
+                "memVerList": ["1_0", "2_0", "3_0", "4_0"],
+            }))
+            .expect("group info")
+        };
+        let ids = |u: &[&str]| u.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+        let hidden = info(2, serde_json::json!({"lockViewMember": 1}));
+        assert_eq!(to_ring(&hidden, "3", Vec::new()), Some(ids(&["1", "2"])));
+        // The whole roster handed over by a caller that did not know.
+        let all = ids(&["1", "2", "4"]);
+        assert_eq!(to_ring(&hidden, "3", all), Some(ids(&["1", "2"])));
+        assert_eq!(to_ring(&hidden, "3", ids(&["4"])), None);
+        // No settings in the answer: not known to be open.
+        let unsaid = info(2, serde_json::Value::Null);
+        assert_eq!(to_ring(&unsaid, "3", Vec::new()), Some(ids(&["1", "2"])));
+        // The owner sees the list, and so does a member of an open community or a group.
+        let everyone = Some(ids(&["2", "3", "4"]));
+        assert_eq!(to_ring(&hidden, "1", Vec::new()), everyone);
+        for open in [
+            info(2, serde_json::json!({"lockViewMember": 0})),
+            info(1, serde_json::Value::Null),
+        ] {
+            assert_eq!(to_ring(&open, "3", Vec::new()), Some(ids(&["1", "2", "4"])));
+        }
     }
 }
