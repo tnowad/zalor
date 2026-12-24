@@ -191,7 +191,8 @@ const HOME_GAP: Duration = Duration::from_secs(2);
 
 /// Gives the widget and the launcher what they may show now.
 fn sync_home(at_once: bool) {
-    let Some((model, ..)) = model() else {
+    // Before the activity's Java side is there, nothing could be given to it.
+    let Some((model, ..)) = model().filter(|_| hub(|h| h.java.is_some())) else {
         return;
     };
     let now = Instant::now();
@@ -217,6 +218,9 @@ fn sync_home(at_once: bool) {
             .is_some_and(|a| app_lock.get(a.user_id.as_str()).is_some());
         home_view::home(state, &mutes, now_ms, passcode)
     };
+    if home.pending {
+        return;
+    }
     let headline = if !home.signed_in {
         t("home.signed_out").to_owned()
     } else if home.total == 0 {
@@ -405,8 +409,9 @@ impl DesktopHooks for Hooks {
             i18n::set_language(prefs.effective_language());
             publish_labels();
         }
-        // A passcode set just now takes the names off the home screen.
-        sync_home(true);
+        // A passcode set just now takes the names off the home screen. Not here: the caller
+        // may hold the model's lock. The next `app_prefs` does it.
+        hub(|h| h.home_looked = None);
     }
 
     fn status_changed(&mut self, status: &ShellStatus) {

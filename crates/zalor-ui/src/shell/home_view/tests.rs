@@ -48,7 +48,8 @@ fn hidden_and_muted_chats_stay_off_the_home_screen() {
     mutes.mute("muted", i64::MAX);
     // The hidden ones are not known yet: nothing is named.
     let before = home(&state, &mutes, 0, false);
-    assert!(before.unread.is_empty() && before.recent.is_empty() && before.total == 0);
+    assert!(before.pending && before.recent.is_empty() && before.total == 0);
+    assert!(!home(&state, &mutes, 0, true).pending);
     hide(&mut state, &["secret"]);
     let shown = home(&state, &mutes, 0, false);
     assert_eq!(shown.total, 1);

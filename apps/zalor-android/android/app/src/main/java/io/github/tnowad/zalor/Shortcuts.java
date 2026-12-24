@@ -97,8 +97,8 @@ final class Shortcuts {
                 ids.add(shortcut.getId());
             }
             if (!ids.isEmpty()) {
+                // Not disabled: the same chat's shortcut may be published again.
                 manager.removeLongLivedShortcuts(ids);
-                manager.disableShortcuts(ids);
             }
         }
         manager.removeAllDynamicShortcuts();

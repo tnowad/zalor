@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
+  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore
+  newest". Android can wait for unmetered Wi-Fi or the charger.
+- Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
+  recent apps while app lock is on; keep message notifications off the lock screen.
+- Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and
+  share targets; an unread widget; Zalo links open in the app; hardware keyboard shortcuts and drag
+  and drop from other apps.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

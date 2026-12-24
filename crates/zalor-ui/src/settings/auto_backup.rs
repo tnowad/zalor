@@ -127,6 +127,7 @@ pub enum Waiting {
 
 /// What the card shows, for the signed-in account.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct View {
     pub schedule: Schedule,
     /// The chosen folder's name, for people.

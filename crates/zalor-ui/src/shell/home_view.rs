@@ -24,6 +24,8 @@ zalo_redact::redacted_debug!(struct HomeChat { conv, unread });
 pub struct Home {
     pub signed_in: bool,
     pub locked: bool,
+    /// The hidden chats are not known yet: what was shown before stays.
+    pub pending: bool,
     /// Unread messages, muted and hidden chats left out.
     pub total: u32,
     pub unread: Vec<HomeChat>,
@@ -41,6 +43,8 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
         ..Home::default()
     };
     if !state.hidden_known() {
+        // A passcode takes the names away whatever else is known.
+        home.pending = !passcode;
         return home;
     }
     let mut unread = Vec::new();
@@ -52,8 +56,8 @@ pub fn home(state: &State, mutes: &MuteList, now_ms: i64, passcode: bool) -> Hom
             unread: c.unread,
             avatar_url: c.avatar_url.clone().filter(|u| !u.is_empty()),
         };
-        let muted = mutes.is_muted(c.id.as_str(), now_ms) && !state.has_mention(&c.id);
-        if c.unread > 0 && !muted {
+        let quiet = mutes.is_muted(c.id.as_str(), now_ms) && !state.has_mention(&c.id);
+        if c.unread > 0 && !quiet {
             home.total = home.total.saturating_add(c.unread);
             unread.push((c.last_activity, chat()));
         }

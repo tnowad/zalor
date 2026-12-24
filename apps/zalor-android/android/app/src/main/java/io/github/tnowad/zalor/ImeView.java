@@ -73,6 +73,15 @@ final class ImeView extends View {
         return false;
     }
 
+    /** A key let go in another window is never reported: nothing stays held. */
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) {
+            nativeModifiers(false, false, false);
+        }
+    }
+
     void start(int newEpoch, String text, int start, int end, boolean isPassword, int newKind) {
         epoch = newEpoch;
         password = isPassword;

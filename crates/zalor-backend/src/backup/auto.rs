@@ -59,12 +59,14 @@ pub trait Host: Send + Sync {
     fn failed(&self) {}
 }
 
+type Restore = Box<dyn Fn(&str, Snapshot) + Send + Sync>;
+
 /// The running app, as far as backups need it.
 pub struct App {
     /// The signed-in account.
     pub account: Box<dyn Fn() -> Option<String> + Send + Sync>,
     /// Puts a restored chat cache into the running app.
-    pub restore: Box<dyn Fn(&str, Snapshot) + Send + Sync>,
+    pub restore: Restore,
     /// Draws a frame: the status changed.
     pub wake: Box<dyn Fn() + Send + Sync>,
 }
@@ -186,8 +188,8 @@ fn setup_path(data: &Path, uid: &str) -> Option<PathBuf> {
 fn name_prefix(uid: &str) -> String {
     use md5::{Digest, Md5};
     let hash = Md5::digest(uid.as_bytes());
-    let tag: String = hash.iter().take(4).map(|b| format!("{b:02x}")).collect();
-    format!("{PREFIX}{tag}-")
+    let tag = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
+    format!("{PREFIX}{tag:08x}-")
 }
 
 /// The names among `names` that are `uid`'s backups, the newest first.
@@ -255,9 +257,10 @@ impl AutoBackup {
     /// Changes `uid`'s setup and writes it, if `uid` is still signed in: nothing of an account
     /// is written after it signed out.
     fn change(&self, uid: &str, change: impl FnOnce(&mut Setup)) {
+        // Asked before locking: it locks the model, under which the UI calls `view`.
+        let signed_in = (self.0.app.account)();
         let mut shared = self.shared();
-        if shared.account.as_deref() != Some(uid) || (self.0.app.account)().as_deref() != Some(uid)
-        {
+        if shared.account.as_deref() != Some(uid) || signed_in.as_deref() != Some(uid) {
             return;
         }
         change(&mut shared.setup);
@@ -539,28 +542,21 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
 }
 
 impl AutoBackup {
-    /// A change from the UI thread, which may hold the model's lock: not [`Self::change`].
-    fn edit(&self, uid: &str, edit: impl FnOnce(&mut Setup) + Send + 'static) {
-        // Shown at once.
-        let mut setup = {
+    /// A change from the UI thread, which may hold the model's lock: it shows at once and is
+    /// written on a thread of its own ([`Self::change`] asks the model who is signed in).
+    fn edit(&self, uid: &str, edit: impl FnOnce(&mut Setup)) {
+        {
             let mut shared = self.shared();
             if shared.account.as_deref() != Some(uid) {
                 return;
             }
             edit(&mut shared.setup);
-            shared.setup.clone()
-        };
+        }
         let backups = self.clone();
         let uid = uid.to_owned();
         let spawned = std::thread::Builder::new()
             .name("zalor-autobackup-save".into())
-            .spawn(move || {
-                backups.change(&uid, |s| {
-                    // Not over how a job that ended meanwhile went.
-                    setup.last = s.last.filter(|_| setup.last.is_some());
-                    *s = setup;
-                });
-            });
+            .spawn(move || backups.change(&uid, |_| {}));
         if let Err(e) = spawned {
             log::warn!("the backup settings are not saved: {e}");
         }

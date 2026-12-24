@@ -156,6 +156,10 @@ pub enum Channel {
 
 /// A conversation's notification as it should look now.
 #[derive(Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one post"
+)]
 pub struct Post {
     pub conv: ConvId,
     pub title: String,

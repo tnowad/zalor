@@ -354,6 +354,26 @@ or by egui's focus handling on some setups, which is why `Ctrl+PageDown` is boun
 
 ## Backup and restore
 
+### Automatic backup
+
+Settings, Sync & backup, "Automatic backup" (`crates/zalor-backend/src/backup/auto.rs`), desktop
+and Android. Choose a folder (Android: the system's folder picker, no storage permission), set a
+passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 days, keeping 3, 5,
+10 or 30. Android can wait for unmetered Wi-Fi and for the charger; Linux for mains power.
+
+- The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
+  (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
+- The passphrase is not kept: the key derived from it is, with its salt, in
+  `<data>/auto-backup/<uid>.json`, which sign-out removes. That file is as readable as the chat
+  cache next to it.
+- After writing, the file is read back and opened; one that differs is removed. Only this
+  account's automatic backups beyond the number kept are deleted.
+- "Restore newest" brings back the chat cache and drafts of the signed-in account; "Test restore"
+  changes nothing.
+- It runs while zalor runs (on Android, while its process does, which background delivery keeps
+  alive). A missed backup is made at the next start. A failure is notified once, then retried
+  hourly.
+
 Settings, Sync & backup. Jobs run on a thread of their own; the page shows the step, a progress bar
 and the result, and its buttons are off while one runs.
 
