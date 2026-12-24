@@ -788,8 +788,11 @@ pub fn mode_picker(ui: &mut Ui, state: &State) -> Option<UserMode> {
     let current = state.user_mode().verified();
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
+        // As tall as the choices, so the words are centred on them.
+        let height = input_mode::target(ui.ctx(), 18.0);
+        ui.set_min_height(height);
         ui.allocate_ui_with_layout(
-            vec2(100.0, 18.0),
+            vec2(100.0, height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.set_min_width(100.0);

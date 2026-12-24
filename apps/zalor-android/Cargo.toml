@@ -29,7 +29,9 @@ zalor-ui = { workspace = true, features = ["android-native-activity"] }
 zalor-fake.workspace = true
 log.workspace = true
 android_logger = { version = "0.15", default-features = false }
-# Saving the login QR picture to the gallery (the version android-activity already uses).
+# The notification settings file.
+serde_json.workspace = true
+# The gallery and notification calls (the version android-activity already uses).
 jni = "0.22"
 
 [lints]

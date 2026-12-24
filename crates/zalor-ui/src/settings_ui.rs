@@ -592,6 +592,22 @@ fn notification_switches(
         Some(t("settings.follow_system_dnd_hint")),
         on,
     );
+    if cfg!(target_os = "android") {
+        background_delivery_switch(ui);
+    }
+}
+
+/// Android only: the foreground service that keeps messages arriving.
+fn background_delivery_switch(ui: &mut Ui) {
+    let mut on = crate::mobile_notify::background_delivery();
+    switch::setting(
+        ui,
+        &mut on,
+        t("settings.background_delivery"),
+        Some(t("settings.background_delivery_hint")),
+        true,
+    );
+    crate::mobile_notify::set_background_delivery(on);
 }
 
 pub(crate) fn notifications(
@@ -672,6 +688,9 @@ fn time_field(ui: &mut Ui, id: &str, text: &mut Option<String>, minute: &mut u16
 
 // ---- shortcuts -------------------------------------------------------------------------------
 
+/// Narrower than this, a shortcut's keys go under its name.
+const SHORTCUTS_ONE_LINE: f32 = 320.0;
+
 /// The list of shortcuts, grouped by where they work. Shown by the Shortcuts page and by the
 /// help dialog (Ctrl+/).
 pub(crate) fn shortcut_list(ui: &mut Ui) {
@@ -713,7 +732,13 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
             continue;
         }
         section::title(ui, t(scope.label_key()));
+        let stacked = ui.available_width() < SHORTCUTS_ONE_LINE;
         for (label, keys) in rows {
+            if stacked {
+                ui.add(egui::Label::new(label).wrap());
+                ui.label(RichText::new(keys).monospace().color(p.text_secondary));
+                continue;
+            }
             // The keys first: a long name wraps short of them.
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
