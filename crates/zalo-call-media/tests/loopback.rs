@@ -258,3 +258,119 @@ fn loopback_through_fake_devices_and_relay() {
     assert!(p440 > 30.0 * power(tail, 1000.0, 44_100), "{p440}");
     assert!(p440 > 30.0 * power(tail, 220.0, 44_100), "{p440}");
 }
+
+/// One end of a call with its own socket.
+struct Peer {
+    session: RelaySession,
+    socket: std::net::UdpSocket,
+    sender: AudioSender,
+    receiver: AudioReceiver,
+    /// Its voice, so each side can tell it hears the other.
+    hz: f64,
+    sent: usize,
+    heard: Vec<f64>,
+}
+
+fn local_socket() -> std::net::UdpSocket {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    // Every read below follows a send over loopback; the limit is for a broken machine only.
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s
+}
+
+/// Two peers talk at once over local UDP sockets through a relay that loses, delays and
+/// reorders: both still hear each other.
+#[test]
+fn two_peers_over_local_sockets_hear_each_other_on_a_bad_network() {
+    let t0 = Instant::now();
+    let relay = local_socket();
+    let relay_at = relay.local_addr().unwrap();
+    let mut peers = [
+        (Role::Caller, 111_222_333, 444_555_666, 0x1111, 440.0),
+        (Role::Callee, 444_555_666, 111_222_333, 0x2222, 660.0),
+    ]
+    .map(|(role, local, peer, token, hz)| {
+        let mut s = session(role, local, peer);
+        connect(&mut s, token, t0);
+        Peer {
+            session: s,
+            socket: local_socket(),
+            sender: AudioSender::new(EncoderConfig::default()).unwrap(),
+            receiver: AudioReceiver::new(JitterConfig {
+                min_delay: Duration::from_millis(100),
+                ..JitterConfig::default()
+            })
+            .unwrap(),
+            hz,
+            sent: 0,
+            heard: Vec::new(),
+        }
+    });
+
+    // (due tick, to which peer, datagram): what is on its way through the relay.
+    let mut in_flight: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+    let mut buf = [0u8; 2048];
+    let ticks = 200; // 4 s
+    for tick in 0..ticks {
+        let now = t0 + Duration::from_millis(20 * tick as u64);
+        for from in 0..2 {
+            let p = &mut peers[from];
+            let at = tick * FRAME_SAMPLES;
+            let voice = tone_frame(p.hz, at, SAMPLE_RATE, FRAME_SAMPLES, 0.3);
+            let opus = p.sender.encode(&frame_of(&voice)).unwrap();
+            p.session.send_audio(&opus).unwrap();
+            while let Some(t) = p.session.poll_transmit() {
+                p.socket.send_to(&t.data, relay_at).unwrap();
+                let (n, _) = relay.recv_from(&mut buf).unwrap();
+                let Some(Packet::Media {
+                    msg_type: msg_type::AUDIO_RTP,
+                    payload,
+                    ..
+                }) = zrtp::unwrap_packet(&buf[..n])
+                else {
+                    continue;
+                };
+                p.sent += 1;
+                // One in eleven lost; 40 to 120 ms late, so later packets overtake.
+                if p.sent % 11 == 0 {
+                    continue;
+                }
+                let delay = 2 + p.sent * 7 % 5;
+                let mut down = vec![msg_type::AUDIO_RTP_DOWN];
+                down.extend_from_slice(payload);
+                in_flight.push((tick + delay, 1 - from, down));
+            }
+        }
+        let (due, later): (Vec<_>, Vec<_>) = in_flight.into_iter().partition(|d| d.0 <= tick);
+        in_flight = later;
+        for (_, to, data) in due {
+            let p = &mut peers[to];
+            relay
+                .send_to(&data, p.socket.local_addr().unwrap())
+                .unwrap();
+            let (n, _) = p.socket.recv_from(&mut buf).unwrap();
+            p.session.handle_datagram(relay_addr(), &buf[..n], now);
+        }
+        for p in &mut peers {
+            while let Some(e) = p.session.poll_event() {
+                if let RelayEvent::Audio(a) = e {
+                    p.receiver.push(a.index, a.payload, now);
+                }
+            }
+            let out = p.receiver.pull();
+            p.heard.extend(out.iter().map(|&s| f64::from(s) / 32768.0));
+        }
+    }
+
+    for (p, other) in [(&peers[0], 660.0), (&peers[1], 440.0)] {
+        let stats = p.receiver.stats();
+        assert!(stats.played > 140, "{stats:?}");
+        assert!(stats.fec + stats.concealed > 0, "{stats:?}");
+        assert_eq!(p.receiver.decode_errors(), 0);
+        assert_eq!(p.session.stats().rx_bad, 0);
+        let tail = &p.heard[p.heard.len() - SAMPLE_RATE as usize..];
+        let theirs = power(tail, other, SAMPLE_RATE);
+        assert!(rms(tail) > 0.1, "rms {}", rms(tail));
+        assert!(theirs > 20.0 * power(tail, p.hz, SAMPLE_RATE), "{theirs}");
+    }
+}
