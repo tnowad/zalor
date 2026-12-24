@@ -51,6 +51,7 @@ fn signed_in() -> State {
         direct("a", "alice", 100),
         direct("b", "bob", 200),
     ]));
+    s.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
     s
 }
 

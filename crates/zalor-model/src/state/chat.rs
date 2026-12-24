@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod busy_tests;
+#[cfg(test)]
+mod hidden_tests;
 pub(super) mod list_actions;
 mod notices;
 #[cfg(test)]

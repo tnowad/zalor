@@ -54,6 +54,11 @@ pub struct Snapshot {
     /// ([`crate::vanish`]). Absent in caches written before they existed.
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
+    /// The hidden chats, so that they stay out from the first frame. `None` while they are not
+    /// known, and in caches written before they were kept: the restored chats are then withheld.
+    /// Private: the ids must not be logged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<ConvId>>,
 }
 
 zalo_redact::redacted_debug!(struct Snapshot { version });
@@ -116,6 +121,7 @@ impl State {
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
             vanish: self.vanish_snapshot(),
+            hidden: self.hidden_snapshot(),
         })
     }
 
@@ -132,6 +138,7 @@ impl State {
             Session::SignedIn(_) => {}
             _ => self.session = Session::SignedIn(snapshot.account.clone()),
         }
+        self.restore_hidden(snapshot.hidden);
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
         self.restore_vanish(snapshot.vanish);

@@ -231,6 +231,10 @@ impl ChatList {
     )]
     fn show_inner(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         self.header_row(ui, HEADER_INSET);
+        if state.hidden_withheld() {
+            self.withheld_notice(ui, state);
+            return None;
+        }
         if state.is_hidden_pin(self.search.trim()) {
             return self.show_hidden(ui, state);
         }
@@ -513,11 +517,26 @@ impl ChatList {
         std::mem::take(&mut self.mute_requests)
     }
 
+    /// In place of the chats while nothing says which of them are hidden.
+    fn withheld_notice(&mut self, ui: &mut Ui, state: &State) {
+        if !state.hidden_check_failed() {
+            EmptyState::new(t("chats.hidden_checking")).show(ui);
+            return;
+        }
+        EmptyState::new(t("chats.hidden_failed")).show(ui);
+        ui.vertical_centered(|ui| {
+            if Button::secondary(t("common.retry")).show(ui).clicked() {
+                self.out.intents.push(ListIntent::RetryHidden);
+            }
+        });
+    }
+
     /// The conversations as listed now, top to bottom (the folded strangers line has none).
     fn listed(&self, state: &State) -> Vec<ConvId> {
         if !self.search.is_empty() {
             return state
                 .conversations()
+                .filter(|c| !state.is_hidden(&c.id))
                 .filter(|c| zalor_model::text::matches_search(&c.name, &self.search))
                 .map(|c| c.id.clone())
                 .collect();

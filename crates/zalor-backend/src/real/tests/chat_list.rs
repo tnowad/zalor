@@ -409,3 +409,38 @@ fn stored_history_is_searchable() {
     assert_eq!(query, "báo cáo");
     assert!(hits.is_empty());
 }
+
+/// A hidden-list call that fails, or answers something unreadable, is not "nothing is hidden":
+/// on a start without a stored set no chat is shown, and the user can ask again.
+#[test]
+fn a_failed_hidden_list_fetch_reveals_no_chat() {
+    for answer in [api_error(160), encrypted(&json!({"threads": 7}))] {
+        let device = device();
+        let session = stored_session(&device);
+        let mut h = Harness::start(Some(session), &device, |http| {
+            me_reply(http);
+            http.push_ok(&url::<ListHidden>(), 200, &answer);
+            chat_replies_after_hidden(http);
+        });
+        h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+        assert!(h.state.hidden_check_failed());
+        assert!(!h.state.hidden_known());
+        assert!(h.state.chat_list(ChatTab::Focused).is_empty());
+        assert!(h.state.is_hidden(&u3()));
+        assert_eq!(h.state.total_unread(), 0);
+
+        // Asking again, with an answer this time.
+        h.http.push_ok(
+            &url::<ListHidden>(),
+            200,
+            &encrypted(&json!({"pin": null, "threads": [{"thread_id": "u3", "is_group": 0}]})),
+        );
+        chat_replies_after_hidden(&h.http);
+        let command = h.state.retry_hidden().unwrap();
+        assert!(!h.state.hidden_check_failed(), "asking");
+        h.send(command);
+        h.run_until("the hidden chats", |s, _| s.hidden_known());
+        assert!(h.state.is_hidden(&u3()));
+        assert!(!h.state.is_hidden(&g1()));
+    }
+}

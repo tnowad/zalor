@@ -64,6 +64,9 @@ impl State {
 
     /// Conversations of `tab` with something unread (for the tab's dot).
     pub fn unread_in(&self, tab: ChatTab) -> usize {
+        if self.hidden_withheld() {
+            return 0;
+        }
         self.conversations
             .values()
             .filter(|c| self.in_tab(c, tab) && c.has_unread())
@@ -71,6 +74,9 @@ impl State {
     }
 
     pub fn total_unread(&self) -> u32 {
+        if self.hidden_withheld() {
+            return 0;
+        }
         self.conversations.values().map(|c| c.unread).sum()
     }
 
@@ -122,6 +128,10 @@ impl State {
     /// Opens `conv`: clears its unread count and asks for history and a read receipt as needed.
     pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
         let mut commands = Vec::new();
+        // Its history could be that of a hidden chat.
+        if self.hidden_withheld() {
+            return commands;
+        }
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };

@@ -418,6 +418,15 @@ fn me_reply(http: &ScriptedTransport) {
 /// The four calls of the chat list: group `g1` (2 unread), the 1-1 thread with friend `u3`.
 fn chat_list_replies(http: &ScriptedTransport) {
     http.push_ok(
+        &url::<ListHidden>(),
+        200,
+        &encrypted(&json!({"pin": null, "threads": []})),
+    );
+    chat_replies_after_hidden(http);
+}
+
+fn chat_replies_after_hidden(http: &ScriptedTransport) {
+    http.push_ok(
         &url::<GetGroupList>(),
         200,
         &ok(&json!({"version": "1", "gridVerMap": {"g1": "3"}})),
@@ -494,6 +503,11 @@ fn chat_list_follows_the_pc_rules() {
     let mut h = Harness::start(Some(session), &device, |http| {
         me_reply(http);
         http.push_ok(
+            &url::<ListHidden>(),
+            200,
+            &ok(&json!({"pin": "x", "threads": [{"thread_id": "u8", "is_group": 0}]})),
+        );
+        http.push_ok(
             &url::<GetGroupList>(),
             200,
             &ok(&json!({"version": "1", "gridVerMap": {"g1": "3", "g2": "1"}})),
@@ -534,11 +548,6 @@ fn chat_list_follows_the_pc_rules() {
             &url::<ListPinned>(),
             200,
             &ok(&json!({"conversations": ["gg1", "m1"], "otherTabConvs": [], "version": 1})),
-        );
-        http.push_ok(
-            &url::<ListHidden>(),
-            200,
-            &ok(&json!({"pin": "x", "threads": [{"thread_id": "u8", "is_group": 0}]})),
         );
         http.push_ok(
             &url::<ListArchived>(),

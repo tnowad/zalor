@@ -780,18 +780,15 @@ async fn reload_unread_marks<T: Transport + 'static>(live: Arc<Live<T>>) {
     }
 }
 
-/// What the chat-list load tells the model beyond the rows: the hidden chats, and the labels.
-pub(super) fn after_load<T: Transport + 'static>(
-    live: &Arc<Live<T>>,
-    hidden: &std::collections::HashSet<(bool, String)>,
-    hidden_raw: &serde_json::Value,
+/// Tells the model which chats are hidden, as soon as the server said so. `None`: the call
+/// failed, so the model keeps not knowing (or what it knew).
+pub(super) fn report_hidden<T: Transport + 'static>(
+    live: &Live<T>,
+    hidden: Option<&std::collections::HashSet<(bool, String)>>,
 ) {
-    row_sync::after_load(live, hidden_raw);
-    // `Null`: the call failed, so the model keeps not knowing (or what it knew).
-    if !hidden_raw.is_null() {
-        live.emit(ClientEvent::List(ListEvent::HiddenSet(
-            hidden
-                .iter()
+    let event = match hidden {
+        Some(keys) => ListEvent::HiddenSet(
+            keys.iter()
                 .map(|(g, id)| {
                     map::conv_id(
                         if *g {
@@ -803,8 +800,18 @@ pub(super) fn after_load<T: Transport + 'static>(
                     )
                 })
                 .collect(),
-        )));
-    }
+        ),
+        None => ListEvent::HiddenUnavailable,
+    };
+    live.emit(ClientEvent::List(event));
+}
+
+/// What the chat-list load tells the model beyond the rows: the hidden-chat PIN and the labels.
+pub(super) fn after_load<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    hidden_raw: &serde_json::Value,
+) {
+    row_sync::after_load(live, hidden_raw);
     let live = live.clone();
     tokio::spawn(async move { load_labels(&live).await });
 }

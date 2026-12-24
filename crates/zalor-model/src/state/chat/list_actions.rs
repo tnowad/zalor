@@ -53,14 +53,61 @@ impl State {
             })
     }
 
-    /// Whether the hidden chats have arrived. Until then [`Self::is_hidden`] says no for all.
+    /// Whether the client has said which chats are hidden since the account signed in.
     pub fn hidden_known(&self) -> bool {
         self.list.hidden_known
     }
 
-    /// Whether `conv` is hidden from the list.
+    /// Whether every chat is kept from view because nothing says which ones are hidden: no
+    /// answer yet and no stored set.
+    pub fn hidden_withheld(&self) -> bool {
+        self.list.hidden_withheld
+    }
+
+    /// Whether the chats are withheld because reading the hidden ones failed.
+    pub fn hidden_check_failed(&self) -> bool {
+        self.list.hidden_withheld && self.list.hidden_failed
+    }
+
+    /// Asks again for the chat list, and with it the hidden chats.
+    pub fn retry_hidden(&mut self) -> Option<Command> {
+        self.account()?;
+        self.list.hidden_failed = false;
+        Some(Command::LoadConversations)
+    }
+
+    /// Whether `conv` must not be shown: it is hidden, or [`Self::hidden_withheld`].
     pub fn is_hidden(&self, conv: &ConvId) -> bool {
-        self.list.hidden.contains(conv)
+        self.list.hidden_withheld || self.list.hidden.contains(conv)
+    }
+
+    fn withhold_unless_hidden_is_known(&mut self) {
+        if !self.list.hidden_known && !self.list.hidden_cached {
+            self.list.hidden_withheld = true;
+            self.active = None;
+        }
+    }
+
+    /// The set a snapshot stores; `None` while it is not known.
+    pub(in crate::state) fn hidden_snapshot(&self) -> Option<Vec<ConvId>> {
+        (self.list.hidden_known || self.list.hidden_cached).then(|| {
+            let mut ids: Vec<ConvId> = self.list.hidden.iter().cloned().collect();
+            ids.sort();
+            ids
+        })
+    }
+
+    /// Takes the set stored with a snapshot; a snapshot without one withholds the chats.
+    pub(in crate::state) fn restore_hidden(&mut self, stored: Option<Vec<ConvId>>) {
+        match stored {
+            Some(ids) if !self.list.hidden_known => {
+                self.list.hidden = ids.into_iter().collect();
+                self.list.hidden_cached = true;
+                self.list.hidden_withheld = false;
+            }
+            Some(_) => {}
+            None => self.withhold_unless_hidden_is_known(),
+        }
     }
 
     /// The labels, in their sort order.
@@ -268,6 +315,7 @@ impl State {
             self.list.hidden.remove(conv);
         }
         self.bump(conv);
+        self.changes += 1;
         let ticket = self.ticket(Undo::Hide {
             conv: conv.clone(),
             was_hidden,
@@ -556,8 +604,24 @@ impl State {
                 }
             }
             ListEvent::HiddenSet(convs) => {
-                self.list.hidden = convs.into_iter().collect();
+                let hidden: std::collections::HashSet<ConvId> = convs.into_iter().collect();
+                // Found to be hidden while it was open (hidden on another device).
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|a| hidden.contains(a) && !self.list.hidden.contains(a))
+                {
+                    self.active = None;
+                }
+                self.list.hidden = hidden;
                 self.list.hidden_known = true;
+                self.list.hidden_withheld = false;
+                self.list.hidden_failed = false;
+            }
+            ListEvent::HiddenPending => self.withhold_unless_hidden_is_known(),
+            ListEvent::HiddenUnavailable => {
+                self.withhold_unless_hidden_is_known();
+                self.list.hidden_failed = true;
             }
             ListEvent::StoredHits { query, hits } => {
                 self.list.stored = Some((query, hits));

@@ -309,7 +309,7 @@ fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
         .id_salt("auto-reply-people")
         .max_height(PICKER_HEIGHT)
         .show(ui, |ui| {
-            for c in state.conversations() {
+            for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
                 let ConversationKind::Direct { peer } = &c.kind else {
                     continue;
                 };

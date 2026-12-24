@@ -343,7 +343,8 @@ fn add_blocked(
     };
     if !typed.is_empty() {
         let needle = typed.to_lowercase();
-        let friends = state.conversations().filter_map(|c| match &c.kind {
+        let listed = state.conversations().filter(|c| !state.is_hidden(&c.id));
+        let friends = listed.filter_map(|c| match &c.kind {
             ConversationKind::Direct { peer }
                 if !c.stranger
                     && c.special == SpecialChat::None

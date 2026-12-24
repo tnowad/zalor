@@ -263,6 +263,30 @@ fn optional(what: &str, r: Result<Value>) -> Value {
     })
 }
 
+/// The threads of a `hiddenconvers/get-all` answer; `None` for a failed call (`Null`) or an
+/// answer of an unexpected shape.
+fn hidden_keys(hidden: &Value) -> Option<HashSet<ConvKey>> {
+    if hidden.is_null() {
+        return None;
+    }
+    match parse::<HiddenConvs>(hidden.clone()) {
+        Ok(h) => Some(
+            h.threads
+                .iter()
+                .filter(|t| !t.thread_id.is_empty())
+                .map(|t| (t.is_group != 0, t.thread_id.to_string()))
+                .collect(),
+        ),
+        Err(e) => {
+            log::warn!(
+                "chat list: unexpected hiddenconvers/get-all shape: {}",
+                zalo_redact::scrub(&e.to_string())
+            );
+            None
+        }
+    }
+}
+
 /// [`optional`] that keeps the last good answer in `kept` and returns it when the call fails
 /// (the PC client reads these lists from its local tables; a failed call does not empty them).
 fn optional_kept(what: &str, r: Result<Value>, kept: &mut Option<Value>) -> Value {
@@ -294,21 +318,8 @@ impl ConvState {
                 ),
             }
         }
-        if !hidden.is_null() {
-            match parse::<HiddenConvs>(hidden.clone()) {
-                Ok(h) => {
-                    s.hidden = h
-                        .threads
-                        .iter()
-                        .filter(|t| !t.thread_id.is_empty())
-                        .map(|t| (t.is_group != 0, t.thread_id.to_string()))
-                        .collect();
-                }
-                Err(e) => log::warn!(
-                    "chat list: unexpected hiddenconvers/get-all shape: {}",
-                    zalo_redact::scrub(&e.to_string())
-                ),
-            }
+        if let Some(keys) = hidden_keys(hidden) {
+            s.hidden = keys;
         }
         if !archived.is_null() {
             match parse::<ArchivedChats>(archived.clone()) {
@@ -364,6 +375,24 @@ pub async fn fetch_chat_list_cached<T: Transport>(
     prior: &ListCache,
     now_ms: u64,
 ) -> Result<(ChatList, ListCache)> {
+    fetch_chat_list_reporting(client, codec, prior, now_ms, |_| {}).await
+}
+
+/// [`fetch_chat_list_cached`] that asks for the hidden chats before everything else and hands
+/// them to `on_hidden` at once, also when a later call then fails. `None`: the call failed or
+/// its answer could not be read, which is not the same as "nothing is hidden".
+pub async fn fetch_chat_list_reporting<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    prior: &ListCache,
+    now_ms: u64,
+    on_hidden: impl FnOnce(Option<&HashSet<ConvKey>>),
+) -> Result<(ChatList, ListCache)> {
+    let hidden = optional(
+        "hiddenconvers/get-all",
+        client.call_api_raw(&ListHidden, codec).await,
+    );
+    on_hidden(hidden_keys(&hidden).as_ref());
     let mut cache = prior.clone().compatible();
     let mut group_list = Value::Null;
     let mut group_info = Value::Null;
@@ -389,10 +418,6 @@ pub async fn fetch_chat_list_cached<T: Transport>(
         "pinconvers/list",
         client.call_api_raw(&ListPinned, codec).await,
         &mut cache.pinned,
-    );
-    let hidden = optional(
-        "hiddenconvers/get-all",
-        client.call_api_raw(&ListHidden, codec).await,
     );
     let archived = optional_kept(
         "archivedchat/list",

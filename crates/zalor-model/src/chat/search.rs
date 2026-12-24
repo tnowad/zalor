@@ -271,6 +271,10 @@ pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResul
     // Contacts: every known person, and a person's row without a profile.
     let mut seen: Vec<UserId> = Vec::new();
     for p in state.profiles() {
+        let chat = state.direct_conversation(&p.user_id).cloned();
+        if state.is_hidden(&chat.unwrap_or_else(|| crate::direct_conv_id(&p.user_id))) {
+            continue;
+        }
         if let Some(score) = q.score(&p.display_name) {
             seen.push(p.user_id.clone());
             out.contacts.push(NameHit {
@@ -316,7 +320,9 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
     let mut hits: Vec<MessageHit> = Vec::new();
     let mut push =
         |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
-            if body.is_notice()
+            // Stored hits come from the synced store, hidden chats and all.
+            if state.is_hidden(conv)
+                || body.is_notice()
                 || !filter.allows(sender, ts)
                 || !filter.allows_mentions(body)
                 || filter.conv.as_ref().is_some_and(|c| c != conv)
