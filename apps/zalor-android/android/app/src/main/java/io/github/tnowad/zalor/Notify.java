@@ -133,15 +133,24 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
             return;
         }
-        String conv = intent.getStringExtra(EXTRA_CONV);
-        boolean answer = intent.hasExtra(EXTRA_ANSWER);
-        if (conv == null && !answer) {
+        String conv;
+        boolean answer;
+        boolean ours;
+        int callId;
+        // Another app's extras may hold what cannot be unpacked, which throws.
+        try {
+            conv = intent.getStringExtra(EXTRA_CONV);
+            answer = intent.hasExtra(EXTRA_ANSWER);
+            if (conv == null && !answer) {
+                return;
+            }
+            ours = notify.token().equals(intent.getStringExtra(EXTRA_TOKEN));
+            callId = intent.getIntExtra(EXTRA_ANSWER, 0);
+            intent.removeExtra(EXTRA_CONV);
+            intent.removeExtra(EXTRA_ANSWER);
+        } catch (RuntimeException e) {
             return;
         }
-        boolean ours = notify.token().equals(intent.getStringExtra(EXTRA_TOKEN));
-        int callId = intent.getIntExtra(EXTRA_ANSWER, 0);
-        intent.removeExtra(EXTRA_CONV);
-        intent.removeExtra(EXTRA_ANSWER);
         if (ours && conv != null) {
             nativeOpen(conv);
         }
