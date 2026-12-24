@@ -292,6 +292,23 @@ impl Harness {
         script: impl FnOnce(&ScriptedTransport),
         prepare: impl FnOnce(&std::path::Path),
     ) -> Self {
+        Self::start_over(
+            Arc::new(MemoryQueueStore::new()),
+            stored,
+            device,
+            script,
+            prepare,
+        )
+    }
+
+    /// [`Self::start_with`] over the queue cursors an earlier run left.
+    fn start_over(
+        queues: Arc<MemoryQueueStore>,
+        stored: Option<Session>,
+        device: &DeviceId,
+        script: impl FnOnce(&ScriptedTransport),
+        prepare: impl FnOnce(&std::path::Path),
+    ) -> Self {
         let http = Arc::new(ScriptedTransport::new());
         // Opening a conversation loads its pin board; answered by route so the scripted queue
         // keeps its order.
@@ -350,7 +367,7 @@ impl Harness {
             device: device.clone(),
             http: http.clone(),
             connector,
-            queues: Arc::new(MemoryQueueStore::new()),
+            queues,
             sync_root: dir.path().to_owned(),
         };
         let (sink, events) = zalor_ui::event_channel();
@@ -622,6 +639,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
 }
 
 mod chat_list;
+mod delivery;
 mod e2ee;
 mod e2ee_trust;
 mod expiry;

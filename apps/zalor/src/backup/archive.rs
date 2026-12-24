@@ -155,7 +155,13 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
     }
     if let Some(data) = &dirs.data {
         for name in super::scope::account_files(uid) {
-            if let Some(bytes) = read_if_there(&data.join(&name))? {
+            // The chat cache is a folder; the archive holds it as one document.
+            let bytes = if name.starts_with("chat-cache/") {
+                export_cache(data, uid)?
+            } else {
+                read_if_there(&data.join(&name))?
+            };
+            if let Some(bytes) = bytes {
                 files.push((name, bytes));
             }
         }
@@ -173,6 +179,30 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)
         }
     }
     Ok(files)
+}
+
+/// The account's chat cache as one document; `None` when it has none. One that is there and
+/// gives nothing is an error.
+fn export_cache(data: &Path, uid: &str) -> io::Result<Option<Vec<u8>>> {
+    if let Some(bytes) = crate::cache::export(data, uid) {
+        return Ok(Some(bytes));
+    }
+    let Some(folder) = crate::cache::path_for(data, uid) else {
+        return Ok(None);
+    };
+    let single = folder.with_extension("json");
+    for path in [folder, single] {
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} cannot be read", path.display()),
+                ));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The bytes of `path`; `None` when there is no such file.

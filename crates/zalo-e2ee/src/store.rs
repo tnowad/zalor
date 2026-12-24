@@ -86,6 +86,9 @@ pub struct E2eeStore {
     /// Remembered identity keys and unread notices.
     #[serde(default = "Trust::before")]
     pub trust: Trust,
+    /// Plaintexts by [`crate::journal::envelope_id`], with their order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) journal: BTreeMap<String, (u64, String)>,
 }
 
 impl std::fmt::Debug for E2eeStore {

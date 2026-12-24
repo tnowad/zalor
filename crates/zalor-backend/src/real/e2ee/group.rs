@@ -79,8 +79,10 @@ pub(in crate::real) fn incoming<T: Transport + 'static>(
         .and_then(|d| {
             let mut store = live.e2ee.store();
             let mut raw = m.raw.clone();
-            let out =
-                content::decrypt_message(&mut raw, |c| store.group_decrypt(&group, &sender, d, c))?;
+            let out = content::decrypt_message(&mut raw, |c| {
+                live.e2ee
+                    .once(&mut store, c, |s| s.group_decrypt(&group, &sender, d, c))
+            })?;
             live.e2ee.save(&store);
             m.raw = raw;
             Ok(out)
@@ -103,8 +105,11 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
     let new_group = !live.e2ee.store().is_group(&group);
     let stored = {
         let mut store = live.e2ee.store();
-        let r = store
-            .decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
+        let r = live
+            .e2ee
+            .once(&mut store, &item.data, |s| {
+                s.decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
+            })
             .and_then(|dist| {
                 store.process_distribution(&group, &item.uid_from, item.device, &dist)
             });

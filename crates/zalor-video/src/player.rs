@@ -20,7 +20,6 @@ const AUDIO_AHEAD_MS: u64 = 400;
 /// The longest the thread sleeps while waiting for a picture's time (so a seek or a pause is
 /// answered quickly even though they also wake it).
 const MAX_WAIT: Duration = Duration::from_millis(20);
-const IDLE_WAIT: Duration = Duration::from_millis(100);
 
 /// One picture, RGBA.
 #[derive(Debug)]
@@ -43,6 +42,9 @@ struct Shared {
     /// Whether the sound card took the audio; when it did not the picture runs on the wall clock.
     audio_ok: AtomicBool,
     error: Mutex<Option<String>>,
+    /// Turns of the decode thread.
+    #[cfg(test)]
+    turns: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -390,7 +392,10 @@ impl Engine {
         };
         self.seek(&mut run, 0);
         loop {
-            let mut wait = Duration::ZERO;
+            #[cfg(test)]
+            self.shared.turns.fetch_add(1, Ordering::SeqCst);
+            // `None`: nothing moves until a control arrives, so the thread sleeps until then.
+            let mut wait = Some(Duration::ZERO);
             self.refill_audio(&mut run);
             self.fetch(&mut run);
             if run.clock.running() {
@@ -405,7 +410,7 @@ impl Engine {
                     self.shared.position_ms.store(f.pts_ms, Ordering::SeqCst);
                 } else if !run.clock.running() {
                     run.pending = Some(f);
-                    wait = IDLE_WAIT;
+                    wait = None;
                 } else {
                     let now = Instant::now();
                     let clock = run.clock.read(self.audio_clock(), now);
@@ -417,7 +422,7 @@ impl Engine {
                         Verdict::Drop => run.drops += 1,
                         Verdict::Wait(d) => {
                             run.pending = Some(f);
-                            wait = d.min(MAX_WAIT);
+                            wait = Some(d.min(MAX_WAIT));
                         }
                     }
                 }
@@ -429,7 +434,7 @@ impl Engine {
                     self.shared.position_ms.store(clock, Ordering::SeqCst);
                     let sound_left = self.audio_clock().is_some();
                     if sound_left {
-                        wait = MAX_WAIT;
+                        wait = Some(MAX_WAIT);
                     } else {
                         run.clock.stop(now);
                         self.shared
@@ -440,16 +445,16 @@ impl Engine {
                         (self.wake)();
                     }
                 } else {
-                    wait = IDLE_WAIT;
+                    wait = None;
                 }
             }
-            let ctl = if wait.is_zero() {
-                self.rx.try_recv().map_err(|e| match e {
+            let ctl = match wait {
+                Some(Duration::ZERO) => self.rx.try_recv().map_err(|e| match e {
                     mpsc::TryRecvError::Empty => RecvTimeoutError::Timeout,
                     mpsc::TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
-                })
-            } else {
-                self.rx.recv_timeout(wait)
+                }),
+                Some(wait) => self.rx.recv_timeout(wait),
+                None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match ctl {
                 Ok(c) => {
@@ -461,5 +466,41 @@ impl Engine {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{TempClip, sample_clip};
+    use zalor_audio::FakeOutput;
+
+    /// The turns the decode thread has made once it has stopped making them.
+    fn settled(player: &VideoPlayer) -> u64 {
+        let turns = || player.shared.turns.load(Ordering::SeqCst);
+        for _ in 0..50 {
+            let before = turns();
+            std::thread::sleep(Duration::from_millis(300));
+            if turns() == before {
+                return before;
+            }
+        }
+        panic!("the thread keeps turning");
+    }
+
+    #[test]
+    fn a_paused_player_sleeps() {
+        let file = TempClip::new(&sample_clip(10, 20, 5, true));
+        let mut player = VideoPlayer::open(
+            file.path(),
+            Box::new(FakeOutput::default()),
+            Arc::new(|| {}),
+        )
+        .unwrap();
+        let opened = settled(&player);
+        assert!(player.generation() > 0, "the first picture is up");
+        // A control wakes it, and it goes back to sleep.
+        player.seek_ms(300);
+        assert!(settled(&player) > opened);
     }
 }

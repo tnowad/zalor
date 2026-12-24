@@ -9,6 +9,8 @@
 //! The in-chat search bar (`docs/re/message-actions.md` §5) uses [`find_matches`]: the query
 //! as one phrase over one message. Both fold text with [`crate::text::fold_vietnamese`].
 
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
@@ -55,9 +57,13 @@ impl Query {
     /// missing. Order: the whole text equals the query, starts with it, a word starts with it,
     /// it occurs inside, every word occurs.
     pub fn score(&self, text: &str) -> Option<u32> {
-        let (folded, _) = fold_with_map(text);
+        let folded = fold_vietnamese(text);
         let words = || folded.split(|c: char| !c.is_alphanumeric());
-        if folded.split_whitespace().collect::<Vec<_>>().join(" ") == self.folded {
+        // The same as joining the words with one space, without building that string.
+        if folded
+            .split_whitespace()
+            .eq(self.tokens.iter().map(String::as_str))
+        {
             return Some(100);
         }
         if !self.tokens.iter().all(|t| folded.contains(t.as_str())) {
@@ -172,18 +178,23 @@ pub fn find_matches(text: &str, query: &str) -> Vec<Range<usize>> {
 /// The text of `body` that search looks in (`None` for bodies without words: system lines,
 /// recalls, stickers, voice).
 pub fn searchable_text(body: &MessageBody) -> Option<String> {
+    searchable(body).map(Cow::into_owned)
+}
+
+/// [`searchable_text`], borrowed where the body holds the text as it is.
+fn searchable(body: &MessageBody) -> Option<Cow<'_, str>> {
     match body {
-        MessageBody::Text(t) | MessageBody::Todo(t) => Some(t.clone()),
-        MessageBody::RichText(r) => Some(r.text.clone()),
+        MessageBody::Text(t) | MessageBody::Todo(t) => Some(t.into()),
+        MessageBody::RichText(r) => Some(r.text.as_str().into()),
         MessageBody::Attachment(a) => match &a.kind {
-            AttachmentKind::File if !a.name.trim().is_empty() => Some(a.name.clone()),
-            _ => a.caption().map(str::to_owned),
+            AttachmentKind::File if !a.name.trim().is_empty() => Some(a.name.as_str().into()),
+            _ => a.caption().map(Cow::from),
         },
-        MessageBody::Link(l) => Some(format!("{} {} {}", l.title, l.description, l.url)),
-        MessageBody::Contact(c) => Some(format!("{} {}", c.name, c.detail)),
-        MessageBody::Location(l) => Some(l.label.clone()),
-        MessageBody::Poll(p) => Some(p.question.clone()),
-        MessageBody::Template(t) => Some(t.preview_text()),
+        MessageBody::Link(l) => Some(format!("{} {} {}", l.title, l.description, l.url).into()),
+        MessageBody::Contact(c) => Some(format!("{} {}", c.name, c.detail).into()),
+        MessageBody::Location(l) => Some(l.label.as_str().into()),
+        MessageBody::Poll(p) => Some(p.question.as_str().into()),
+        MessageBody::Template(t) => Some(t.preview_text().into()),
         _ => None,
     }
 }
@@ -268,24 +279,39 @@ pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResul
     };
     let mut out = SearchResults::default();
 
+    // Each person's 1-1 chat, the first in chat-list order as `State::direct_conversation`
+    // finds it: asked once per person, that walks the whole list every time.
+    let mut direct: HashMap<&UserId, &ConvId> = HashMap::new();
+    for c in state.conversations() {
+        if let ConversationKind::Direct { peer } = &c.kind {
+            direct.entry(peer).or_insert(&c.id);
+        }
+    }
+
     // Contacts: every known person, and a person's row without a profile.
-    let mut seen: Vec<UserId> = Vec::new();
+    let mut seen: HashSet<&UserId> = HashSet::new();
     for p in state.profiles() {
-        let chat = state.direct_conversation(&p.user_id).cloned();
-        if state.is_hidden(&chat.unwrap_or_else(|| crate::direct_conv_id(&p.user_id))) {
+        // The name first: most people do not match, and the rest costs more.
+        let Some(score) = q.score(&p.display_name) else {
+            continue;
+        };
+        let chat = direct.get(&p.user_id).copied();
+        let hidden = match chat {
+            Some(chat) => state.is_hidden(chat),
+            None => state.is_hidden(&crate::direct_conv_id(&p.user_id)),
+        };
+        if hidden {
             continue;
         }
-        if let Some(score) = q.score(&p.display_name) {
-            seen.push(p.user_id.clone());
-            out.contacts.push(NameHit {
-                conv: state.direct_conversation(&p.user_id).cloned(),
-                user: Some(p.user_id.clone()),
-                name: p.display_name.clone(),
-                avatar_url: p.avatar_url.clone(),
-                ranges: q.ranges(&p.display_name),
-                score,
-            });
-        }
+        seen.insert(&p.user_id);
+        out.contacts.push(NameHit {
+            conv: chat.cloned(),
+            user: Some(p.user_id.clone()),
+            name: p.display_name.clone(),
+            avatar_url: p.avatar_url.clone(),
+            ranges: q.ranges(&p.display_name),
+            score,
+        });
     }
     for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
         let Some(score) = q.score(&c.name) else {
@@ -319,7 +345,7 @@ pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResul
 fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, Vec<ConvCount>) {
     let mut hits: Vec<MessageHit> = Vec::new();
     let mut push =
-        |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
+        |conv: &ConvId, conv_name: &str, id: &MsgId, sender: &UserId, ts, body: &MessageBody| {
             // Stored hits come from the synced store, hidden chats and all.
             if state.is_hidden(conv)
                 || body.is_notice()
@@ -341,7 +367,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
             {
                 return;
             }
-            let Some(text) = searchable_text(body) else {
+            let Some(text) = searchable(body) else {
                 return;
             };
             let Some(score) = q.score(&text) else {
@@ -353,7 +379,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
                 conv_name: conv_name.to_owned(),
                 sender_name: state.display_name(sender).to_owned(),
                 outgoing: state.account().is_some_and(|a| &a.user_id == sender),
-                msg: id,
+                msg: id.clone(),
                 sender: sender.clone(),
                 snippet,
                 ranges,
@@ -368,7 +394,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
         };
         for m in window.iter() {
             if let Some(id) = &m.server_id {
-                push(&c.id, &c.name, id.clone(), &m.sender, m.ts, &m.body);
+                push(&c.id, &c.name, id, &m.sender, m.ts, &m.body);
             }
         }
     }
@@ -384,7 +410,7 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, 
                 continue;
             }
             let name = state.conversation(&h.conv).map_or("", |c| c.name.as_str());
-            push(&h.conv, name, m.server_id.clone(), &m.sender, m.ts, &m.body);
+            push(&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
         }
     }
     let mut counts: Vec<ConvCount> = Vec::new();

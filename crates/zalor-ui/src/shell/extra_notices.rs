@@ -148,6 +148,7 @@ mod tests {
             msg: mine.clone(),
             user: other.clone(),
             emoji: Some("👍".into()),
+            action: None,
         });
         assert!(reaction(&s, &conv, &mine, &other, "👍").is_none());
     }

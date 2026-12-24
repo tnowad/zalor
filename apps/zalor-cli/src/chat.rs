@@ -331,7 +331,8 @@ fn cached_hidden(uid: &str) -> Vec<(bool, String)> {
         .unwrap_or_default()
 }
 
-/// The `(is_group, id)` keys of a chat cache file's hidden set (`g:<id>` and `u:<id>`).
+/// The `(is_group, id)` keys of the hidden set in `chat-cache/<uid>.json`: the app's stub, or
+/// the whole cache of an earlier version (docs/chat-cache.md) (`g:<id>` and `u:<id>`).
 fn hidden_in_cache(bytes: &[u8]) -> Vec<(bool, String)> {
     /// The one field of `zalor_model::Snapshot` that matters here.
     #[derive(serde::Deserialize)]
@@ -534,6 +535,9 @@ mod tests {
             hidden_in_cache(&bytes),
             [(false, "1".to_owned()), (true, "2".to_owned())]
         );
+        // What the app leaves at that path now: the stub beside the account's cache folder.
+        let stub = br#"{"format":"folder","hidden":["g:7"]}"#;
+        assert_eq!(hidden_in_cache(stub), [(true, "7".to_owned())]);
         assert!(hidden_in_cache(b"not json").is_empty());
     }
 }

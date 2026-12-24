@@ -159,7 +159,8 @@ impl State {
                 msg,
                 user,
                 emoji,
-            } => self.reaction_changed(&conv, &msg, &user, emoji),
+                action,
+            } => self.reaction_changed(&conv, &msg, &user, emoji, action.as_deref()),
             ClientEvent::ReactionFailed {
                 conv,
                 msg,

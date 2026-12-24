@@ -548,6 +548,30 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// The cache is a folder now; the archive holds it as one document, and one that gives nothing
+/// stops the export.
+#[test]
+fn an_export_reads_the_cache_folder_or_fails() {
+    let root = temp("export-folder");
+    let dirs = Dirs {
+        data: Some(root.join("data")),
+        config: Some(root.join("config")),
+    };
+    let data = dirs.data.as_ref().unwrap();
+    let folder = crate::cache::path_for(data, "me").unwrap();
+    fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    crate::cache::save(&folder, &serde_json::from_slice(&snapshot("me")).unwrap()).unwrap();
+    let files = collect_files(&dirs, "me").unwrap();
+    let (name, bytes) = &files[0];
+    assert_eq!(name, "chat-cache/me.json");
+    let exported: zalor_model::Snapshot = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(exported.account.user_id.as_str(), "me");
+
+    fs::write(folder.join("index"), "?").unwrap();
+    assert!(collect_files(&dirs, "me").is_err());
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// An archive of an earlier version holds every account's data.
 #[test]
 fn a_restore_takes_the_signed_in_accounts_part_and_touches_no_other() {
@@ -587,7 +611,7 @@ fn a_restore_takes_the_signed_in_accounts_part_and_touches_no_other() {
     fs::write(&file, write_archive(&files, 0).unwrap()).unwrap();
     let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
     mine.update(|s| s.app_lock.set("me", lock_entry()));
-    let (runner, _model) = new_runner(&dirs, &mine);
+    let (runner, model) = new_runner(&dirs, &mine);
     runner.start(BackupRequest::Restore {
         path: file,
         password: zalor_ui::Password::default(),
@@ -602,11 +626,15 @@ fn a_restore_takes_the_signed_in_accounts_part_and_touches_no_other() {
     );
     assert_eq!(fs::read(data.join("drafts/other.json")).unwrap(), b"keep");
     assert_eq!(fs::read(data.join("drafts/me.json")).unwrap(), b"mine");
+    // Its chats went into the running app, which saves them: a file written here would
+    // pass for the newest cache at the next start.
+    let restored: zalor_model::Snapshot = serde_json::from_slice(&snapshot("me")).unwrap();
     assert_eq!(
-        fs::read(data.join("chat-cache/me.json")).unwrap(),
-        snapshot("me")
+        model.lock().state().conversations().len(),
+        restored.conversations.len()
     );
     for absent in [
+        "chat-cache/me.json",
         "chat-cache/other.json",
         "imported-history/other.json",
         CACHE_FILE,

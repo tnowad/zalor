@@ -213,6 +213,7 @@ fn reactions_count_every_tap_and_clear_per_user() {
         msg: MsgId::new("m1"),
         user: UserId::new(user),
         emoji: emoji.map(str::to_owned),
+        action: None,
     };
     let reactions = |s: &State| {
         s.messages(&conv("a"))
@@ -252,6 +253,7 @@ fn reactions_count_every_tap_and_clear_per_user() {
         msg: MsgId::new("nope"),
         user: UserId::new("bob"),
         emoji: Some("❤".into()),
+        action: None,
     });
 }
 
@@ -292,6 +294,7 @@ fn own_reactions_are_optimistic_and_settled_by_the_echo() {
         msg: MsgId::new("m1"),
         user: me(),
         emoji: emoji.map(str::to_owned),
+        action: None,
     };
     s.apply(echo(Some("👍")));
     assert_eq!(mine(&s), vec![("👍".to_owned(), 1)]);

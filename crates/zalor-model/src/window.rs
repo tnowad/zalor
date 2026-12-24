@@ -1,6 +1,7 @@
 //! The loaded slice of one conversation's history.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::domain::Message;
 use crate::ids::{LocalId, MsgId, Timestamp};
@@ -28,7 +29,12 @@ pub struct MessageWindow {
     /// page is current and opening the conversation needs no history request (the PC client
     /// reads the same page from its local store, `MessageCache.getLastMessagesAndLoadVerify`).
     pub(crate) restored_tip: Option<Timestamp>,
+    /// Set when the window was restored from a full cache: the time of the oldest message kept.
+    /// Anything older that arrives again was saved, and counted, before.
+    pub(crate) saved_floor: Option<Timestamp>,
     pub(crate) rev: u64,
+    /// See [`Self::stamp`].
+    stamp: u64,
     pub(crate) notice: Option<String>,
 }
 
@@ -66,6 +72,13 @@ impl MessageWindow {
     /// Bumped on every change in this window (insert, reconcile, status, reaction).
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// Identifies the messages held: a number no other set of messages of this process has had,
+    /// unlike [`Self::rev`], which starts over when a window is dropped and made again. Equal
+    /// stamps mean equal messages, so what was built from them (the chat cache) is still right.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     pub fn last(&self) -> Option<&Message> {
@@ -144,15 +157,22 @@ impl MessageWindow {
             self.by_local.insert(id, message.uid);
         }
         self.items.insert(key, message);
-        self.rev += 1;
+        self.changed();
     }
 
     pub(crate) fn remove(&mut self, uid: u64) -> Option<Message> {
         let key = *self.by_uid.get(&uid)?;
         let message = self.items.remove(&key)?;
         self.unindex(&message);
-        self.rev += 1;
+        self.changed();
         Some(message)
+    }
+
+    /// The messages changed.
+    fn changed(&mut self) {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.stamp = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.rev += 1;
     }
 
     fn unindex(&mut self, message: &Message) {
@@ -183,7 +203,7 @@ impl MessageWindow {
         let dropped = before - self.items.len();
         if dropped > 0 {
             self.has_older = true;
-            self.rev += 1;
+            self.changed();
         }
         dropped
     }

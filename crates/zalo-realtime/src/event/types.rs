@@ -36,6 +36,10 @@ pub enum RealtimeEvent {
     /// The client stopped. Always the last event.
     Terminated(TerminalReason),
 
+    /// Everything a frame with queue cursors brought is before this: commit it
+    /// once that is saved.
+    Checkpoint(crate::delivery::Checkpoint),
+
     /// A queue container (push or pull answer), emitted before its items.
     /// Verified.
     Batch(Box<QueueBatch>),
@@ -95,6 +99,7 @@ zalo_redact::redacted_debug!(
     },
     nested {
         Terminated,
+        Checkpoint,
         Batch,
         Message,
         Undo,
@@ -133,6 +138,10 @@ pub enum DisconnectReason {
     /// [`crate::RealtimeHandle::reconnect_now`] while connected. Reconnects
     /// at once and does not count as a failure.
     Requested,
+    /// The consumer fell too far behind while an answer was waited for (see
+    /// [`crate::EventReceiver`]). Reconnects once it has caught up and pulls
+    /// from the saved cursors.
+    Backlog,
     /// The server closed the socket with a non-terminal code.
     Closed { code: Option<u16>, reason: String },
     /// The stream ended without a close frame.

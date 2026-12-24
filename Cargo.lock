@@ -7957,6 +7957,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "directories",
+ "egui",
  "flate2",
  "fs4",
  "image",

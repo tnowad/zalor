@@ -506,6 +506,9 @@ impl PendingNotice {
         if me.is_none_or(|me| me == &message.sender) {
             return None;
         }
+        if state.is_old_news(conv, &message.server_id, message.ts) {
+            return None;
+        }
         if let Some(window) = state.messages(conv)
             && (window.by_server_id(&message.server_id).is_some()
                 || message

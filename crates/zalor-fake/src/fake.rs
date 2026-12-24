@@ -320,6 +320,7 @@ impl Backend for FakeBackend {
                         msg,
                         user: UserId::new(ME),
                         emoji,
+                        action: None,
                     });
                 }
                 c @ (Command::LoadPins { .. }

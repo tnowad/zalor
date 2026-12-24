@@ -1004,6 +1004,14 @@ async fn pending_request_fails_when_socket_closes() {
     ));
 }
 
+/// The next event, which must be a checkpoint: commit it.
+async fn commit(h: &mut Harness) {
+    match h.event().await {
+        RealtimeEvent::Checkpoint(c) => c.commit(),
+        other => panic!("expected a checkpoint, got {other:?}"),
+    }
+}
+
 /// A pull answer with `more` and a new cursor triggers a follow-up pull; the
 /// cursor survives a reconnect through the store.
 #[tokio::test(start_paused = true)]
@@ -1028,6 +1036,7 @@ async fn queue_pull_follow_up_and_cursor_persistence() {
     };
     conn.send(&push(511, 1, 2, &answer(&v["reqId"], 1, "50"), &KEY));
     assert!(matches!(h.event().await, RealtimeEvent::Batch(b) if b.more));
+    commit(&mut h).await;
     let (f, v2) = conn.next_json().await;
     assert_eq!(f.cmd, 511);
     assert_eq!(
@@ -1037,6 +1046,9 @@ async fn queue_pull_follow_up_and_cursor_persistence() {
     assert_ne!(v2["reqId"], v["reqId"]);
     conn.send(&push(511, 1, 2, &answer(&v2["reqId"], 0, "60"), &KEY));
     assert!(matches!(h.event().await, RealtimeEvent::Batch(b) if !b.more));
+    // Saved when the consumer says so, not on receipt.
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("50"));
+    commit(&mut h).await;
     assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("60"));
 
     // Reconnect: the first pull starts from the stored cursor.
@@ -1307,6 +1319,7 @@ async fn reconnect_now_resumes_queues() {
         &KEY,
     ));
     assert!(matches!(h.event().await, RealtimeEvent::Batch(_)));
+    commit(&mut h).await;
 
     // Dropped: the retry would wait 2 s; reconnect_now starts it at once.
     drop(conn);
@@ -1555,4 +1568,296 @@ async fn other_failures_do_not_trigger_the_check() {
         next_disconnect(&mut h).await;
     }
     assert_eq!(check.calls(), 0);
+}
+
+// ---- delivery: nothing is lost between receiving and handling --------------
+
+/// A server queue that serves what is newer than the pull's `lastId`, the worst
+/// case: nothing older than the client's cursor ever comes back.
+async fn serve_pull(conn: &mut ServerConn, held: &[u64]) {
+    let (f, v) = conn.next_json().await;
+    assert_eq!(
+        (f.cmd, f.sub_cmd),
+        (511, 1),
+        "expected the group pull, got {v}"
+    );
+    let from: u64 = match &v["lastId"] {
+        Value::String(s) => s.parse().unwrap(),
+        other => other.as_u64().unwrap(),
+    };
+    let newer: Vec<u64> = held.iter().copied().filter(|&id| id > from).collect();
+    let last = newer.last().copied().unwrap_or(from);
+    conn.send(&push(
+        511,
+        1,
+        2,
+        &queue_data(&newer, last, 0, Some(&v["reqId"])),
+        &KEY,
+    ));
+}
+
+/// A queue answer (or push, without `req`) holding group messages `ids`.
+fn queue_data(ids: &[u64], last: u64, more: u8, req: Option<&Value>) -> Value {
+    let msgs: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({"msgId": id.to_string(), "cliMsgId": "1", "uidFrom": "9", "idTo": "g",
+                "msgType": "webchat", "content": format!("m{id}"), "ts": "5"})
+        })
+        .collect();
+    let mut data = json!({"lastActionId": last.to_string(), "more": more, "groupMsgs": msgs,
+        "queueStatus": {"511_1": {"ids": [], "lastId": last.to_string()}}});
+    if let Some(req) = req {
+        data["reqId"] = req.clone();
+    }
+    data
+}
+
+async fn next_message(h: &mut Harness) -> String {
+    loop {
+        if let RealtimeEvent::Message(m) = h.event().await {
+            return m.msg_id.clone();
+        }
+    }
+}
+
+/// The consumer takes a message out of the client and the process dies before
+/// handling it: after the restart the message comes again.
+#[tokio::test(start_paused = true)]
+async fn a_message_received_but_not_handled_comes_again_after_a_restart() {
+    let store = Arc::new(MemoryQueueStore::new());
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut cfg = config();
+    cfg.queue_store = store.clone();
+
+    let mut h = start(cfg.clone());
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    serve_pull(&mut conn, &[]).await;
+    conn.send(&push(521, 0, 2, &queue_data(&[101], 101, 0, None), &KEY));
+    assert_eq!(next_message(&mut h).await, "101");
+    drop((h, conn)); // killed here
+
+    let mut h = start(cfg);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    serve_pull(&mut conn, &[101]).await;
+    let again = tokio::time::timeout(Duration::from_secs(5), next_message(&mut h)).await;
+    assert_eq!(again.as_deref(), Ok("101"), "message 101 is lost");
+}
+
+/// Nothing is ready: the client has stopped reading or there is nothing to read.
+async fn assert_quiet(h: &mut Harness) {
+    let next = tokio::time::timeout(Duration::from_secs(1), h.client.recv()).await;
+    assert!(next.is_err(), "unexpected event: {next:?}");
+}
+
+/// A frame's batch, message and checkpoint.
+async fn frame(h: &mut Harness) -> (String, zalo_realtime::Checkpoint) {
+    assert!(matches!(h.event().await, RealtimeEvent::Batch(_)));
+    let id = match h.event().await {
+        RealtimeEvent::Message(m) => m.msg_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    match h.event().await {
+        RealtimeEvent::Checkpoint(c) => (id, c),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A push that arrives while the backlog is being pulled does not move the
+/// saved cursor past what is still to be pulled.
+#[tokio::test(start_paused = true)]
+async fn a_push_during_the_backlog_does_not_skip_it() {
+    let store = Arc::new(MemoryQueueStore::new());
+    let mut cfg = config();
+    cfg.queue_store = store.clone();
+    let mut h = start(cfg);
+    let mut conn = h
+        .connected_with(&KEY, &auth_data(&[queue::MSG_GROUP], &[]))
+        .await;
+    let (_, v) = conn.next_json().await;
+    conn.send(&push(521, 0, 2, &queue_data(&[900], 900, 0, None), &KEY));
+    conn.send(&push(
+        511,
+        1,
+        2,
+        &queue_data(&[10], 10, 1, Some(&v["reqId"])),
+        &KEY,
+    ));
+    let (id, first) = frame(&mut h).await;
+    assert_eq!((id.as_str(), first.cursors().len()), ("900", 0));
+    first.commit();
+    assert_eq!(store.last_id(queue::MSG_GROUP), None);
+    let (id, second) = frame(&mut h).await;
+    second.commit();
+    assert_eq!(id, "10");
+    // Killed here, the next run pulls from 10 and gets the rest.
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("10"));
+    let (_, v) = conn.next_json().await;
+    assert_eq!(v["lastId"], json!("10"), "the follow-up pull");
+    conn.send(&push(
+        511,
+        1,
+        2,
+        &queue_data(&[20], 20, 0, Some(&v["reqId"])),
+        &KEY,
+    ));
+    let (_, last) = frame(&mut h).await;
+    last.commit();
+    // The backlog is in: the push's cursor counts now.
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("900"));
+}
+
+/// Committing an older checkpoint after a newer one does not move a cursor back.
+#[tokio::test(start_paused = true)]
+async fn an_older_checkpoint_does_not_move_a_cursor_back() {
+    let store = Arc::new(MemoryQueueStore::new());
+    let mut cfg = config();
+    cfg.queue_store = store.clone();
+    let mut h = start(cfg);
+    let conn = h.connected(&KEY).await;
+    conn.send(&push(521, 0, 2, &queue_data(&[1], 1, 0, None), &KEY));
+    conn.send(&push(521, 0, 2, &queue_data(&[2], 2, 0, None), &KEY));
+    let (_, first) = frame(&mut h).await;
+    let (_, second) = frame(&mut h).await;
+    second.commit();
+    first.commit();
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("2"));
+}
+
+fn bounded(events: usize, bytes: usize) -> (RealtimeConfig, Arc<MemoryQueueStore>) {
+    let store = Arc::new(MemoryQueueStore::new());
+    let mut cfg = config();
+    cfg.queue_store = store.clone();
+    cfg.max_pending_events = events;
+    cfg.max_pending_bytes = bytes;
+    (cfg, store)
+}
+
+/// At the bound the socket is not read; releasing reads on. Nothing is dropped,
+/// and the pings not read meanwhile are not missed ones.
+#[tokio::test(start_paused = true)]
+async fn a_full_client_stops_reading_until_the_consumer_catches_up() {
+    for (events, bytes) in [(2, 1 << 30), (1000, 1)] {
+        let (cfg, _) = bounded(events, bytes);
+        let mut h = start(cfg);
+        let conn = h.connected(&KEY).await;
+        for id in 1..=4 {
+            conn.send(&push(521, 0, 2, &queue_data(&[id], id, 0, None), &KEY));
+        }
+        for id in 1..=4 {
+            let (got, checkpoint) = frame(&mut h).await;
+            assert_eq!(got, id.to_string());
+            assert_quiet(&mut h).await;
+            // Longer than every keepalive timeout.
+            tokio::time::sleep(Duration::from_secs(600)).await;
+            assert_quiet(&mut h).await;
+            checkpoint.release();
+        }
+    }
+}
+
+/// A consumer that awaits a request in its event loop, with the client full,
+/// gets the answer.
+#[tokio::test(start_paused = true)]
+async fn a_full_client_still_reads_the_answer_to_a_request() {
+    let (cfg, _) = bounded(2, 1 << 30);
+    let mut h = start(cfg);
+    let mut conn = h.connected(&KEY).await;
+    conn.send(&push(521, 0, 2, &queue_data(&[1], 1, 0, None), &KEY));
+    let (_, first) = frame(&mut h).await;
+    let handle = h.client.handle();
+    let answered = tokio::spawn(async move { handle.request(590, 0, json!({})).await });
+    let (f, v) = conn.next_json().await;
+    assert_eq!(f.cmd, 590);
+    conn.send(&push(
+        590,
+        0,
+        2,
+        &json!({"reqId": v["reqId"], "err": 0}),
+        &KEY,
+    ));
+    assert!(answered.await.unwrap().is_ok());
+    drop(first);
+}
+
+/// Past twice the bound the waiting request is given up: the client reconnects
+/// once the consumer has caught up, and pulls from the saved cursor.
+#[tokio::test(start_paused = true)]
+async fn an_overrun_reconnects_from_the_saved_cursor() {
+    let (cfg, store) = bounded(2, 1 << 30);
+    let mut h = start(cfg);
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    serve_pull(&mut conn, &[1]).await;
+    let (_, first) = frame(&mut h).await;
+    first.commit();
+    let handle = h.client.handle();
+    let answered = tokio::spawn(async move { handle.request(590, 0, json!({})).await });
+    assert_eq!(conn.next_frame().await.cmd, 590);
+    for id in 2..=9 {
+        conn.send(&push(521, 0, 2, &queue_data(&[id], id, 0, None), &KEY));
+    }
+    assert!(matches!(
+        answered.await.unwrap(),
+        Err(RequestError::SocketClosed)
+    ));
+    // What was read is delivered; then the disconnect.
+    let mut held = Vec::new();
+    let reason = loop {
+        match h.event().await {
+            RealtimeEvent::Checkpoint(c) => held.push(c),
+            RealtimeEvent::Disconnected { reason, .. } => break reason,
+            _ => {}
+        }
+    };
+    assert_eq!(reason, DisconnectReason::Backlog);
+    assert!(held.len() < 8, "the whole burst was read");
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(h.accepted.try_recv().is_err(), "reconnected while full");
+    // Killed now, or caught up: the cursor is still the committed one.
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("1"));
+    for c in held {
+        c.release();
+    }
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    let (_, v) = conn.next_json().await;
+    assert_eq!(v["lastId"], json!("1"));
+}
+
+/// Sleep and wake, or a network change: reconnecting before the consumer has
+/// saved pulls from the last saved cursor, so nothing it may still lose is
+/// behind it.
+#[tokio::test(start_paused = true)]
+async fn reconnect_now_before_the_save_pulls_again() {
+    let (cfg, _) = bounded(1000, 1 << 30);
+    let mut h = start(cfg);
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    serve_pull(&mut conn, &[]).await;
+    conn.send(&push(521, 0, 2, &queue_data(&[101], 101, 0, None), &KEY));
+    assert_eq!(next_message(&mut h).await, "101");
+    h.client.handle().reconnect_now();
+    while !matches!(h.event().await, RealtimeEvent::Disconnected { .. }) {}
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    serve_pull(&mut conn, &[101]).await;
+    assert_eq!(next_message(&mut h).await, "101");
+}
+
+/// A long backlog drains on one connection: the pulls do not stop after some pages.
+#[tokio::test(start_paused = true)]
+async fn a_long_backlog_drains_on_one_connection() {
+    let (cfg, store) = bounded(100_000, 1 << 30);
+    let mut h = start(cfg);
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    for page in 1..=300 {
+        let (f, v) = conn.next_json().await;
+        assert_eq!(f.cmd, 511);
+        let data = queue_data(&[page], page, u8::from(page < 300), Some(&v["reqId"]));
+        conn.send(&push(511, 1, 2, &data, &KEY));
+        let (id, checkpoint) = frame(&mut h).await;
+        assert_eq!(id, page.to_string());
+        checkpoint.commit();
+    }
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("300"));
 }

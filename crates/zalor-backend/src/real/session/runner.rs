@@ -2,8 +2,9 @@
 
 use crate::real::files::sign_out;
 use crate::real::{
-    Arc, ClientEvent, Command, ConnectionState, EventSink, LOGGED_OUT, Platform, RealtimeEvent,
-    Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to, mpsc, t,
+    Arc, ClientEvent, Command, ConnectionState, EventReceiver, EventSink, LOGGED_OUT, Platform,
+    RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
+    mpsc, t,
 };
 
 impl<P: Platform> Runner<P> {
@@ -179,6 +180,11 @@ impl<P: Platform> Runner<P> {
         for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
             fence.mute();
         }
+        // Session items still being handled may write the key store after the files are
+        // removed: without the plaintexts.
+        if let Some(live) = &self.live {
+            live.e2ee.drop_plaintexts();
+        }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
@@ -223,7 +229,7 @@ impl<P: Platform> Runner<P> {
 }
 
 pub(in crate::real) async fn next_realtime(
-    rx: &mut Option<UnboundedReceiver<RealtimeEvent>>,
+    rx: &mut Option<EventReceiver>,
 ) -> Option<RealtimeEvent> {
     match rx {
         Some(rx) => rx.recv().await,

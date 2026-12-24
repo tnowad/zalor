@@ -157,7 +157,9 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
         let dir = config.join(zalor_ui::account_prefs::DIR);
         files.push(dir.join(format!("{uid}.json")));
     }
-    let mut paths = Vec::new();
+    // The chat cache is more than its `<uid>.json`.
+    let mut paths = crate::cache::account_paths(data, uid);
+    files.retain(|file| !paths.contains(file));
     for file in files {
         // What a killed process left while writing it, and what was set aside as damaged.
         let [first, last] = zalo_client::seal::ASIDE_SUFFIXES;
@@ -411,6 +413,8 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
     if !plain(account) {
         return Err(io::Error::other("no account is signed in"));
     }
+    // Not under a cache write that is still of an account signed in a moment ago.
+    let _files = crate::cache::files();
     let mut paths: Vec<PathBuf> = known_accounts(dirs)
         .iter()
         .filter(|uid| *uid != account)
@@ -627,6 +631,7 @@ mod tests {
         put(&d.data.join("recent-search").join("old.json"), 5);
         put(&d.data.join("sticker-store").join("old.json"), 60);
         put(&d.data.join("chat-cache").join("old.json"), 90);
+        put(&d.data.join("chat-cache").join("old").join("index"), 7);
         put(
             &d.data
                 .join("media")
@@ -658,7 +663,7 @@ mod tests {
         assert_eq!(r.other_account_count, 1);
         assert_eq!(
             r.other_accounts,
-            60 + 90 + 400 + 5,
+            60 + 90 + 7 + 400 + 5,
             "the old account's files; its keys stay"
         );
         // System: session, drafts, both chat caches' own (me.json is the snapshot), index, e2ee.
@@ -789,8 +794,9 @@ mod tests {
         let d = dirs(&root);
         setup(&d);
         let freed = clear_other_accounts(&d, "me").unwrap();
-        assert_eq!(freed, 60 + 90 + 400 + 5);
+        assert_eq!(freed, 60 + 90 + 7 + 400 + 5);
         assert!(!d.data.join("chat-cache").join("old.json").exists());
+        assert!(!d.data.join("chat-cache").join("old").exists());
         assert!(!d.data.join("recent-search").join("old.json").exists());
         assert!(!d.data.join("media").join("old").exists());
         assert!(d.data.join("e2ee").join("old.json").exists());
@@ -829,7 +835,7 @@ mod tests {
             status.outcome,
             Some(StorageOutcome::Cleared {
                 job: StorageJobKind::OtherAccounts,
-                bytes: 555
+                bytes: 562
             })
         );
         assert_eq!(status.report.unwrap().other_account_count, 0);

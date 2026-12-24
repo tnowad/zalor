@@ -111,6 +111,7 @@ mod tests {
             msg: MsgId::new("m2"),
             user: UserId::new("bob"),
             emoji: Some("❤".into()),
+            action: None,
         });
         let targets = s.jump_targets(&conv);
         assert_eq!(targets.mentions.len(), 1);

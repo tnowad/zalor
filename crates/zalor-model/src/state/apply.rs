@@ -15,7 +15,9 @@ impl State {
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         self.end_upload(&event);
-        self.changes += u64::from(Self::is_cached(&event));
+        if Self::is_cached(&event) {
+            self.mark_changed();
+        }
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -33,6 +35,13 @@ impl State {
                 avatar_url,
             }),
             ClientEvent::QrExpired => self.set_qr_phase(QrPhase::Expired),
+            ClientEvent::SaveMark(mark) => {
+                if self.keeps_save_marks {
+                    self.save_marks.push(mark);
+                    // Nothing to write, but the writer has a mark to call.
+                    self.wake_writer();
+                }
+            }
             ClientEvent::LoginFailed { reason } => {
                 if let Session::QrLogin(qr) = &mut self.session {
                     qr.phase = QrPhase::Failed { reason };
@@ -93,6 +102,7 @@ impl State {
             ClientEvent::MessageDeleted { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_deleted(&conv, &msg);
+                self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
@@ -181,6 +191,7 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.expired_in.insert(conv);
             }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
@@ -286,7 +297,15 @@ impl State {
 
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
+        self.expired_in.clear();
+        // What the account's marks cover goes with it: never acknowledged.
+        self.save_marks.clear();
+        self.recalled_early.clear();
         self.pins.clear();
+        // These are merged with what the next account has stored, not replaced by it.
+        self.drafts = crate::drafts::Drafts::default();
+        self.recent_searches.clear();
+        self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
@@ -333,6 +352,7 @@ impl State {
         !matches!(
             event,
             ClientEvent::Connection(_)
+                | ClientEvent::SaveMark(_)
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
@@ -369,7 +389,6 @@ impl State {
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
-                | ClientEvent::Unencrypted { .. }
                 | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)

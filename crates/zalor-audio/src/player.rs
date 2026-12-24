@@ -75,6 +75,11 @@ impl Feed {
             .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
+    #[cfg(any(feature = "cpal", test))]
+    pub(crate) fn playing(&self) -> bool {
+        self.lock().playing
+    }
+
     pub(crate) fn lock(&self) -> MutexGuard<'_, Playing> {
         // A panic in an audio callback must not silence the app for good.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -150,6 +155,78 @@ pub trait Output {
     fn open(&mut self, feed: Arc<Feed>) -> Result<(), OutputError>;
     /// Stops pulling.
     fn close(&mut self);
+    /// Whether it still has the device it opened. An output may let go of it after a while with
+    /// nothing to play, and [`Player::play`] then opens it again.
+    fn holds_device(&self) -> bool {
+        true
+    }
+}
+
+/// The device stream of an output, which another thread lets go of when it has had nothing to
+/// play: an open stream keeps the sound card awake.
+#[cfg(any(feature = "cpal", test))]
+#[derive(Debug)]
+pub(crate) struct DeviceSlot<S>(Arc<Mutex<Option<S>>>);
+
+#[cfg(any(feature = "cpal", test))]
+impl<S> Clone for DeviceSlot<S> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+#[cfg(any(feature = "cpal", test))]
+impl<S> Default for DeviceSlot<S> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+#[cfg(any(feature = "cpal", test))]
+impl<S> DeviceSlot<S> {
+    fn lock(&self) -> MutexGuard<'_, Option<S>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set(&self, stream: Option<S>) {
+        *self.lock() = stream;
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// Drops the stream unless `feed` is playing again; `true` when it did. Checked under the
+    /// slot's lock, so [`Player::play`] either keeps the stream or sees it gone.
+    pub(crate) fn release_if_idle(&self, feed: &Feed) -> bool {
+        let mut stream = self.lock();
+        let idle = !feed.playing();
+        if idle {
+            *stream = None;
+        }
+        idle
+    }
+}
+
+/// Counts, in the device's callback, how long there has been nothing to play.
+#[cfg(any(feature = "cpal", test))]
+#[derive(Debug, Default)]
+pub(crate) struct IdleTime {
+    frames: u64,
+}
+
+#[cfg(any(feature = "cpal", test))]
+impl IdleTime {
+    /// `true` once, when a second has passed without anything to play.
+    pub(crate) fn passed(&mut self, playing: bool, frames: usize, rate: u32) -> bool {
+        if playing {
+            self.frames = 0;
+            return false;
+        }
+        let before = self.frames;
+        self.frames = before.saturating_add(frames as u64);
+        before < u64::from(rate) && self.frames >= u64::from(rate)
+    }
 }
 
 /// No sound output: [`Output::open`] always fails.
@@ -226,6 +303,10 @@ impl Output for FakeOutput {
     fn close(&mut self) {
         *self.feed.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    fn holds_device(&self) -> bool {
+        self.is_open()
+    }
 }
 
 /// Plays one decoded voice message at a time.
@@ -295,11 +376,17 @@ impl Player {
             self.out.close();
             self.open = false;
         }
-        if !self.open {
-            self.out.open(feed.clone())?;
+        // Playing first: an output idle until now keeps its device, or has let it go by the
+        // time it is asked.
+        feed.lock().playing = true;
+        if !self.open || !self.out.holds_device() {
+            if let Err(e) = self.out.open(feed.clone()) {
+                feed.lock().playing = false;
+                self.open = false;
+                return Err(e);
+            }
             self.open = true;
         }
-        feed.lock().playing = true;
         Ok(())
     }
 
@@ -513,5 +600,38 @@ mod tests {
         let mut empty = Player::new(Box::new(NullOutput));
         assert!(empty.play().is_ok());
         assert!(!empty.is_loaded());
+    }
+
+    #[test]
+    fn a_second_with_nothing_to_play_is_reported_once() {
+        let mut idle = IdleTime::default();
+        assert!(!idle.passed(true, 1_000, 1000));
+        assert!(!idle.passed(false, 999, 1000));
+        assert!(idle.passed(false, 1, 1000));
+        assert!(!idle.passed(false, 1_000, 1000));
+        // Playing again starts it over.
+        assert!(!idle.passed(true, 10, 1000));
+        assert!(idle.passed(false, 2_000, 1000));
+    }
+
+    #[test]
+    fn an_idle_device_is_let_go_and_opened_again() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 100));
+        p.play().unwrap();
+        out.pull(10, 1000, 1);
+        let feed = out.feed.lock().unwrap().clone().unwrap();
+        let slot = DeviceSlot::default();
+        slot.set(Some(()));
+        assert!(!slot.release_if_idle(&feed), "kept while playing");
+        p.pause();
+        assert!(slot.release_if_idle(&feed));
+        assert!(!slot.is_held());
+        // What a real output does then.
+        out.clone().close();
+        p.play().unwrap();
+        assert_eq!(out.opens(), 2);
+        assert_eq!(p.position_ms(), 10, "resumes where it was");
     }
 }

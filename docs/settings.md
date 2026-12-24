@@ -394,7 +394,7 @@ direct chats keyed by the id in the backup; a conversation the account already h
 ### Export and restore zalor's own data
 
 Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
-(`chat-cache/<uid>.json`), drafts, the imported history, the account's `accounts/<uid>.json` and
+(as one `chat-cache/<uid>.json` document), drafts, the imported history, the account's `accounts/<uid>.json` and
 `settings.json`. The login session and anything else
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply

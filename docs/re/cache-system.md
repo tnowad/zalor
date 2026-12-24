@@ -322,7 +322,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 
 | Layer | zalor | Status |
 |---|---|---|
-| Conversation list + previews on disk | `chat-cache/<uid>.json` (`crates/zalor-backend/src/cache.rs`, `Snapshot` in `crates/zalor-model/src/state/snapshot.rs`): chat list, names, avatar urls, mention markers, profiles, the cloud segment log; restored before the window opens (the stored session's account, else the file written last), saved at most every 2 s, that account's file removed on sign-out. The single `chat-cache.json` of earlier versions is adopted once. The refresh at login still makes the 8 list calls (pins, hidden, Other, unread marks, last msgs). | **partial** (instant start: yes; refresh cost: unchanged for the five small calls) |
+| Conversation list + previews on disk | `chat-cache/<uid>/` ([docs/chat-cache.md](../chat-cache.md); `crates/zalor-backend/src/cache/`, `Snapshot` in `crates/zalor-model/src/state/snapshot.rs`): chat list, names, avatar urls, mention markers, profiles, the cloud segment log; restored before the window opens (the stored session's account, else the file written last), looked at every 2 s and only the files that changed written, that account's files removed on the user's sign-out. The single files of earlier versions are moved into the folder once. The refresh at login still makes the 8 list calls (pins, hidden, Other, unread marks, last msgs). | **partial** (instant start: yes; refresh cost: unchanged for the five small calls) |
 | Messages: memory + store | the model's `MessageWindow` (capped at 500); the snapshot keeps the newest **68** (`new_msgcache.msgs_per_conv`) of every conversation that has a window, at most 1000 conversations (`max_conv`). Per account. No per-conversation DB, so no `preload: 15` (everything cached is restored at once; only opened conversations are cached). | **partial** |
 | Opening a conversation | a restored group window is not fetched on open when the server's chat list ends at the cached newest message **and** the segment log proves the cached messages contiguous (`State::verify_restored_windows`, `SegmentLog::covers` = `isVerifiedSegment`); paging back still works. | **matches** for the open path; a cached page older than the in-memory 68 is refetched (no message DB to serve it from) |
 | Cloud segments / `hasMore` / `lastGetMaxRecentTs` / 5-min polling rule | `zalor_model::segments::SegmentLog` (`cloudSegmentCheck` ranges merged like `mergeNewSegment`, `cloudFirstSmsLocalId`, `hasMore`, `maxCloudMsgId`, `lastGetMaxRecentTs`), fed by `ClientEvent::CloudPageLoaded` from `getrecentv2` pages and by tail-adjacent realtime messages, persisted in the snapshot, bounded to 1000 conversations; `request_older_at` applies `checkVerifyId` (scroll-top, `hasMore == 0 && id <= first` and the `preventCloudLoadPolling` 5 min rule); the `reset_cloud_old` control sets `hasMore = 1` (`crates/zalor-backend/src/real/chat/cloud_segments.rs`). Not kept: `cloudSegmentCheckAutoFetch`, `lastCloudVerifiedDttm`, `lastDeletedMsgID`, the 10 s `preventCloudLoadSameParams` dedupe (the model already never has two page requests in flight). | **matches** (rules); **deviation**: a verified range does not stop a scroll-top fetch, because there is no local DB to serve it |
@@ -343,7 +343,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Drafts | in memory in the composer (`conversation/composer/mod.rs`), like the original | **matches** |
 | Negative cache (`resp_cache`) | (this change) `crates/zalor-backend/src/real/files/resp_cache.rs`: a media URL that answered 404 is not asked again for 120 s, kept in `<cache dir>/resp_cache/404.json` (capped at 20 000), user-started downloads bypass it (`srcAction.Manual`). The `.zdn.vn/default` placeholder check needs the final URL, which `Transport::get_bytes` does not return: only `resp_cache::is_placeholder` exists. | **partial** |
 | Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache; a background save of the cache in flight at that moment can no longer recreate the file (`list_store::Writer`: ticketed writes, closed at sign-out). The original keeps its databases. | **deliberate deviation** (privacy) |
-| Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`, `chat-cache/<uid>.json`, `queues/<uid>.json` | **matches** |
+| Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`, `chat-cache/<uid>/`, `queues/<uid>.json` | **matches** |
 
 ## 6. Rules zalor now follows, and deliberate deviations
 
@@ -371,7 +371,7 @@ Implemented (this change; tests in `crates/zalor-backend/src/real/tests/list_cac
    `checkVerifyId` for scroll-top (nothing older when `hasMore == 0` and the cursor is at or below
    `cloudFirstSmsLocalId`; no cloud call within 5 minutes of learning the newest id when the cursor
    is newer than it), `reset_cloud_old` re-opens it, persisted per account.
-6. `chat-cache/<uid>.json` per account, 68 messages per conversation, 1000 conversations;
+6. `chat-cache/<uid>/` per account, 68 messages per conversation, 1000 conversations;
    `queues/<uid>.json` per account.
 7. Friend list verified with `friend/verify` after 24 h (`time_interval_verify_fr_list`), details of a
    contact read as a `getprofiles/v2` delta and throttled to one request per 60 s.
@@ -450,7 +450,7 @@ Deviations:
 10. **Persistent search index**: DONE for the synced history: per-account `search-index/<uid>.json`,
     removed on logout. Not SQLite (not in the workspace). Left: index live/incoming messages as they
     arrive (the original's `indexSearch` on store), and the cached group windows.
-11. **Per-account `chat-cache.json`** (done): `chat-cache/<uid>.json`, 68 messages, 1000
+11. **Per-account chat cache** (done): `chat-cache/<uid>/`, 68 messages, 1000
     conversations. Remaining: a per-conversation message DB (`Core/Message/<conv>.db`) instead of
     one JSON per account, which would also allow the `preload: 15` start-up read.
 12. **Queue cursor per account** (done): it was one `queues.json` with the uid inside (another

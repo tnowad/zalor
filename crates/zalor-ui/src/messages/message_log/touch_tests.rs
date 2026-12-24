@@ -743,6 +743,7 @@ fn reaction_targets_are_apart_for_a_finger() {
         msg: MsgId::new("m0"),
         user: UserId::new("lan"),
         emoji: Some("👍".into()),
+        action: None,
     });
     let mut rig = Rig::new(Platform::Winit, state);
     rig.tap(Pos2::new(350.0, 100.0));
@@ -842,6 +843,7 @@ fn the_status_pill_is_under_the_react_button() {
                 msg: MsgId::new("m0"),
                 user: UserId::new("lan"),
                 emoji: Some("👍".into()),
+                action: None,
             });
         }
         let mut rig = Rig::new(Platform::Winit, state);

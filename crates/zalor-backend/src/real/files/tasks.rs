@@ -79,6 +79,26 @@ impl Fence {
         (!closed).then(write)
     }
 
+    /// Runs `write` (which blocks), unless signed out. Unlike [`Self::write`] it also runs for
+    /// a sign-in that ended otherwise (the app closing, an expired session): what it writes
+    /// then is still the account's, and [`Self::wait`] still waits for it.
+    pub(in crate::real) fn write_unless_signed_out<R>(
+        &self,
+        write: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let _writing = self
+            .0
+            .writing
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let signed_out = *self
+            .0
+            .signed_out
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        (!signed_out).then(write)
+    }
+
     /// Runs `send` (an event of this sign-in, which must not block), unless signed out: the
     /// model has forgotten the account, and would keep what comes late for the next one.
     pub(in crate::real) fn send(&self, send: impl FnOnce()) {

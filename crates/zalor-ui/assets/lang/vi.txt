@@ -1122,6 +1122,7 @@ sync.done = Đã đồng bộ {messages} tin nhắn trong {conversations} hội 
 sync.part_failed = {n} phần bị lỗi trên điện thoại.
 sync.stopped_early = Dừng sớm: {why}.
 sync.not_saved = Chưa lưu trên máy này: {error}.
+cache.not_saved = Không thể lưu tin nhắn trên máy này (ổ đĩa có thể đã đầy hoặc chỉ đọc). Việc nhận tin tạm dừng cho đến khi lưu được.
 parts.in_cloud = Đã lưu trên Cloud
 info.cloud_description = Nơi riêng của bạn để lưu ghi chú, file và link
 emoji.tab_sticker = STICKER

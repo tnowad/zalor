@@ -9,6 +9,8 @@ mod group;
 mod media;
 mod message;
 mod messaging;
+#[cfg(test)]
+mod order_random_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;
@@ -23,7 +25,9 @@ mod todo;
 mod todo_tests;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
-pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
+pub use snapshot::{
+    CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -179,6 +183,11 @@ pub struct State {
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
+    /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
+    pub(crate) keeps_save_marks: bool,
+    pub(crate) save_marks: Vec<crate::SaveMark>,
+    /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
+    pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
@@ -250,6 +259,10 @@ pub struct State {
     data_epoch: u64,
     /// See [`State::signed_out_by_user`].
     signed_out: Option<UserId>,
+    /// See [`State::expired_in`].
+    expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::on_change`].
+    listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
@@ -347,7 +360,7 @@ impl State {
             image: None,
             phase: QrPhase::Requesting,
         });
-        self.changes += 1;
+        self.mark_changed();
         Some(Command::LogInAgain)
     }
 

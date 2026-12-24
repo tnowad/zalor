@@ -166,6 +166,7 @@ fn react(s: &mut State, msg: &str, user: &str, emoji: Option<&str>) {
         msg: MsgId::new(msg),
         user: UserId::new(user),
         emoji: emoji.map(str::to_owned),
+        action: None,
     });
 }
 

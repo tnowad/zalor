@@ -148,6 +148,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
+    // A paused app may be ended without another word: save at once.
+    notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;
     let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), Some(notices))?;
 
@@ -157,6 +159,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     };
     let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));
     notify::stop();
+    notify::on_pause(None);
 
     model.lock().dispatch(Command::Shutdown);
     client.join(Duration::from_secs(3));
