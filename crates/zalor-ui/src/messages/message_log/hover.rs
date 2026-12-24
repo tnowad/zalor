@@ -12,6 +12,7 @@ use super::paint::tapped;
 use crate::i18n::t;
 use crate::icons;
 use crate::input_mode;
+use crate::look::Density;
 use crate::msg_select;
 use crate::reactions;
 use crate::theme;
@@ -38,13 +39,19 @@ pub(super) fn react_rect(bubble: Rect) -> Rect {
 }
 
 /// What takes the react button's clicks: the button itself, or for a finger 44 pt around it that
-/// start at the bubble's bottom padding, so they stay off the file card's button.
-pub(super) fn react_target(ctx: &egui::Context, bubble: Rect) -> Rect {
+/// start at the bubble's bottom padding, so they stay off the file card's button. A compact row
+/// without reactions keeps no room under its bubble: there the target only widens, as whatever
+/// reached further down would take the taps of the next message, unseen.
+pub(super) fn react_target(ctx: &egui::Context, bubble: Rect, reacted: bool) -> Rect {
     let button = react_rect(bubble);
     if !input_mode::is_touch(ctx) {
         return button;
     }
-    let pad = crate::look::density(ctx).pad().y;
+    let density = crate::look::density(ctx);
+    if !reacted && density == Density::Compact {
+        return Rect::from_center_size(button.center(), vec2(size::TOUCH_TARGET, REACT_SIZE));
+    }
+    let pad = density.pad().y;
     Rect::from_center_size(
         Pos2::new(
             button.center().x,
@@ -188,7 +195,7 @@ pub(super) fn hover_actions(
         react_buttons.push(ReactButton {
             uid: m.uid,
             rect: like,
-            target: react_target(ui.ctx(), bubble),
+            target: react_target(ui.ctx(), bubble, !m.reactions.is_empty()),
             current: current.map(str::to_owned),
             has_mine,
         });

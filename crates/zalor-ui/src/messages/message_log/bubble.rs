@@ -67,10 +67,12 @@ fn paint_fold(ui: &Ui, uid: u64, layout: &RowLayout, pos: Pos2) -> f32 {
     };
     ui.painter().galley(pos, fold.clone(), Color32::PLACEHOLDER);
     let rect = Rect::from_min_size(pos, fold.size());
-    let grow = (crate::input_mode::target(ui.ctx(), rect.height()) - rect.height()) / 2.0;
+    // A finger's target grows downward only: above are the text's last line and its links. What
+    // is below the bubble is registered later and takes its own taps.
+    let height = crate::input_mode::target(ui.ctx(), rect.height());
     let click = ui
         .interact(
-            rect.expand2(vec2(0.0, grow)),
+            Rect::from_min_size(pos, vec2(rect.width(), height)),
             ui.scope_id().with(("fold", uid)),
             egui::Sense::click(),
         )
@@ -78,6 +80,8 @@ fn paint_fold(ui: &Ui, uid: u64, layout: &RowLayout, pos: Pos2) -> f32 {
     click.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, fold.text())
     });
+    let color = theme::palette(ui).primary;
+    crate::components::focus_ring(ui, &click, rect, egui::CornerRadius::ZERO, color);
     if click.clicked() {
         ui.data_mut(|d| d.insert_temp(fold_id(), uid));
         ui.ctx().request_repaint();

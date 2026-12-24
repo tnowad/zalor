@@ -497,7 +497,7 @@ pub(super) fn paint_below(
             ui.scope_id().with(("reactions", m.uid)),
             &m.reactions,
             if spec.touch {
-                react_target(ui.ctx(), bubble).min.x - 2.0
+                react_target(ui.ctx(), bubble, true).min.x - 2.0
             } else {
                 react_rect(bubble).min.x - 4.0
             },

@@ -195,6 +195,23 @@ impl Rig {
             .map(|r| r.center())
     }
 
+    /// The left edge of the first painted text containing `want`.
+    fn at_left(&self, want: &str) -> f32 {
+        fn walk(shape: &egui::Shape, want: &str) -> Option<f32> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains(want) => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()).min.x)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| walk(s, want)),
+                _ => None,
+            }
+        }
+        self.shapes
+            .iter()
+            .find_map(|s| walk(&s.shape, want))
+            .unwrap_or_else(|| panic!("{want:?} is not painted"))
+    }
+
     fn at(&self, want: &str) -> Pos2 {
         self.find(want)
             .unwrap_or_else(|| panic!("{want:?} is not painted"))
@@ -420,6 +437,48 @@ fn a_tap_reaches_the_react_button() {
         assert_eq!(buttons.len(), 2, "{platform:?}: a tap on a bubble shows it");
         rig.tap(buttons[0]);
         assert!(rig.reacted(), "{platform:?}: and a tap on it reacts");
+    }
+}
+
+/// Compact bubbles keep no room for the react button: what a tap on the next message hits is that
+/// message, not a target of the one above that is not seen.
+#[test]
+fn a_tap_on_the_next_message_does_not_react_to_the_one_above() {
+    for platform in PLATFORMS {
+        let next = "the second, a good deal longer than the first";
+        let mut rig = Rig::new(platform, state_of(vec![text("first one"), text(next)]));
+        let first = rig.at("first one");
+        rig.tap(first);
+        let top = first.y;
+        let button = rig
+            .react_buttons()
+            .into_iter()
+            .find(|p| p.y > top)
+            .expect("the tapped bubble's button");
+        rig.actions.clear();
+        rig.tap(Pos2::new(button.x, rig.at(next).y));
+        assert!(!rig.reacted(), "{platform:?}");
+    }
+}
+
+/// "Show more" stands right under the folded text: its target must not take the last line's taps.
+#[test]
+fn a_tap_on_a_link_in_the_last_shown_line_opens_it() {
+    for platform in PLATFORMS {
+        let mut lines: Vec<String> = (0..30).map(|i| format!("line {i}")).collect();
+        lines[14] = "https://a.vn/last".into();
+        let mut rig = Rig::new(platform, one(&lines.join("\n")));
+        let middle = rig.at("line 0");
+        let more = rig.at("Show more");
+        let left = rig.at_left("line 0");
+        // A first touch, beside the bubble, so that the targets are a finger's.
+        rig.tap(Pos2::new(390.0, 300.0));
+        // The galley is 15 lines; a tap low on its last one.
+        let line = 22.0;
+        rig.tap(Pos2::new(left + 30.0, middle.y + 7.5 * line - 4.0));
+        assert!(rig.opened("https://a.vn/last"), "{platform:?}");
+        rig.tap(more);
+        assert!(rig.find("line 29").is_some(), "{platform:?}: unfolded");
     }
 }
 
@@ -748,7 +807,7 @@ fn reaction_targets_are_apart_for_a_finger() {
     let mut rig = Rig::new(Platform::Winit, state);
     rig.tap(Pos2::new(350.0, 100.0));
     let bubble = Rect::from_min_size(Pos2::new(66.0, 100.0), vec2(120.0, 60.0));
-    let react = super::hover::react_target(&rig.ctx, bubble);
+    let react = super::hover::react_target(&rig.ctx, bubble, true);
     assert!(react.width() >= 44.0 && react.height() >= 44.0);
     assert!(react.min.y >= bubble.max.y - 13.0);
     assert!(
