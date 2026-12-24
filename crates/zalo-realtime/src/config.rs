@@ -58,6 +58,11 @@ pub struct RealtimeConfig {
     /// Frames queued by [`crate::RealtimeHandle::send`] while not
     /// authenticated; further frames are dropped.
     pub max_pending_frames: usize,
+    /// Received events the consumer may have waiting before the client stops
+    /// reading (see [`crate::EventReceiver`]).
+    pub max_pending_events: usize,
+    /// The same bound in (estimated) bytes.
+    pub max_pending_bytes: usize,
     /// Default timeout of [`crate::RealtimeHandle::request`] (official 590: 10 s).
     pub request_timeout: Duration,
     /// Pull the AUTHEN queues after each handshake (official behaviour).
@@ -98,6 +103,8 @@ impl std::fmt::Debug for RealtimeConfig {
             .field("max_retries", &self.max_retries)
             .field("terminal_close_codes", &self.terminal_close_codes)
             .field("max_pending_frames", &self.max_pending_frames)
+            .field("max_pending_events", &self.max_pending_events)
+            .field("max_pending_bytes", &self.max_pending_bytes)
             .field("request_timeout", &self.request_timeout)
             .field("pull_queues", &self.pull_queues)
             .field("max_pull_rounds", &self.max_pull_rounds)
@@ -144,6 +151,8 @@ impl RealtimeConfig {
             max_retries: None,
             terminal_close_codes: Vec::new(),
             max_pending_frames: 256,
+            max_pending_events: 8192,
+            max_pending_bytes: 32 * 1024 * 1024,
             request_timeout: Duration::from_secs(10),
             pull_queues: true,
             max_pull_rounds: 20,

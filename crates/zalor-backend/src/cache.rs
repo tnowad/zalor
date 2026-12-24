@@ -17,6 +17,7 @@
 //! (else the most recently written one) is restored at start-up. The single
 //! `<data dir>/chat-cache.json` of earlier versions is adopted once and removed.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use zalor_model::{ClientEvent, Snapshot};
+use zalor_model::{ClientEvent, SaveMark, Snapshot};
 use zalor_ui::SharedModel;
 
 /// Messages kept per conversation: `new_msgcache.msgs_per_conv` of the original (68), the depth
@@ -118,7 +119,13 @@ pub fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
         fs::create_dir_all(dir)?;
     }
     let bytes = serde_json::to_vec(snapshot).map_err(io::Error::other)?;
-    zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
+    // On the disk before the server is told: see [`Unacknowledged`].
+    zalo_client::session::write_private_with(path, &bytes, true).map_err(io::Error::other)?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
 }
 
 pub fn remove(path: &Path) {
@@ -148,6 +155,29 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
     Some(uid)
 }
 
+/// The marks of what was applied but not yet acknowledged to the server, oldest first. Each is
+/// called once a snapshot that holds its events is on disk (`docs/re/delivery.md`).
+#[derive(Default)]
+struct Unacknowledged {
+    /// Taken from the model, their snapshot not written yet.
+    unsaved: Vec<SaveMark>,
+    /// Saved, but waiting for something else ([`zalor_model::AfterSave::saved`]).
+    saved: VecDeque<SaveMark>,
+}
+
+impl Unacknowledged {
+    fn on_disk(&mut self) {
+        for mark in self.unsaved.drain(..) {
+            mark.0.on_disk();
+            self.saved.push_back(mark);
+        }
+        // In order: none passes an earlier one that still waits.
+        while self.saved.front().is_some_and(|mark| mark.0.saved()) {
+            self.saved.pop_front();
+        }
+    }
+}
+
 /// The background writer.
 pub struct CacheSaver {
     stop: Sender<()>,
@@ -162,17 +192,20 @@ impl CacheSaver {
         restored: Option<String>,
     ) -> io::Result<Self> {
         let (stop, rx) = mpsc::channel::<()>();
+        // Before any event is applied: nothing is acknowledged that was not handed here.
+        model.lock().state_mut().keep_save_marks();
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
                 let mut written = None;
                 let mut account = restored;
+                let mut marks = Unacknowledged::default();
                 loop {
                     let done = !matches!(
                         rx.recv_timeout(SAVE_INTERVAL),
                         Err(RecvTimeoutError::Timeout)
                     );
-                    Self::tick(&model, &data_dir, &mut account, &mut written);
+                    Self::tick(&model, &data_dir, &mut account, &mut written, &mut marks);
                     if done {
                         break;
                     }
@@ -186,34 +219,57 @@ impl CacheSaver {
         data_dir: &Path,
         account: &mut Option<String>,
         written: &mut Option<u64>,
+        marks: &mut Unacknowledged,
     ) {
         let (changes, snapshot) = {
-            let core = model.lock();
+            let mut core = model.lock();
+            // With the snapshot, under one lock: what a mark covers is in it.
+            marks.unsaved.extend(core.state_mut().take_save_marks());
             let state = core.state();
-            if *written == Some(state.changes()) {
-                return;
-            }
-            (state.changes(), state.snapshot(MESSAGES_PER_CONVERSATION))
+            let changes = state.changes();
+            let snapshot =
+                (*written != Some(changes)).then(|| state.snapshot(MESSAGES_PER_CONVERSATION));
+            (changes, snapshot)
         };
-        if let Some(snapshot) = snapshot {
-            let uid = snapshot.account.user_id.as_str().to_owned();
-            let Some(path) = path_for(data_dir, &uid) else {
-                *written = Some(changes);
-                return;
-            };
-            match save(&path, &snapshot) {
-                Ok(()) => {
+        match snapshot {
+            None => marks.on_disk(),
+            Some(Some(snapshot)) => {
+                let uid = snapshot.account.user_id.as_str().to_owned();
+                let Some(path) = path_for(data_dir, &uid) else {
                     *written = Some(changes);
+                    return;
+                };
+                // Another account than the last one written: what its file holds (the chats
+                // of an earlier run) comes back first, not to be written over.
+                if account.as_deref() != Some(uid.as_str())
+                    && let Some(earlier) = load(&path)
+                {
+                    model
+                        .lock()
+                        .state_mut()
+                        .apply(ClientEvent::Restored(Box::new(earlier)));
                     *account = Some(uid);
+                    return;
                 }
-                Err(e) => log::warn!("cannot save the chat cache: {e}"),
+                match save(&path, &snapshot) {
+                    Ok(()) => {
+                        *written = Some(changes);
+                        *account = Some(uid);
+                        marks.on_disk();
+                    }
+                    // Nothing is acknowledged, and the client stops reading at its bound.
+                    Err(e) => log::warn!("cannot save the chat cache: {e}"),
+                }
             }
-        } else {
-            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
-            if let Some(path) = account.take().and_then(|uid| path_for(data_dir, &uid)) {
-                remove(&path);
+            Some(None) => {
+                // Nobody is signed in: forget the account's chats (other accounts keep
+                // theirs), and acknowledge nothing more.
+                if let Some(path) = account.take().and_then(|uid| path_for(data_dir, &uid)) {
+                    remove(&path);
+                }
+                *marks = Unacknowledged::default();
+                *written = Some(changes);
             }
-            *written = Some(changes);
         }
     }
 
@@ -356,12 +412,13 @@ mod tests {
         let path = path_for(&d, "me").unwrap();
         let model = populated();
         let (mut written, mut account) = (None, None);
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        let mut marks = Unacknowledged::default();
+        CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
         assert!(load(&path).is_some());
         assert_eq!(account.as_deref(), Some("me"));
         // Nothing changed: nothing is written again.
         fs::remove_file(&path).unwrap();
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
         assert!(!path.exists());
         model
             .lock()
@@ -369,7 +426,7 @@ mod tests {
             .apply(ClientEvent::LoggedOut { reason: None });
         // Re-create to see the removal.
         save(&path, &populated().lock().state().snapshot(1).unwrap()).unwrap();
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
         assert!(!path.exists());
         fs::remove_dir_all(d).unwrap();
     }
@@ -425,6 +482,119 @@ mod tests {
         let path = d.join("x.json");
         fs::write(&path, b"{ nope").unwrap();
         assert!(load(&path).is_none());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Records, when called, whether the message `last` was in the file by then.
+    struct Mark {
+        path: PathBuf,
+        ready: std::sync::atomic::AtomicBool,
+        calls: Arc<Mutex<Vec<(u32, bool)>>>,
+        id: u32,
+    }
+
+    impl zalor_model::AfterSave for Mark {
+        fn saved(&self) -> bool {
+            let ready = self.ready.load(std::sync::atomic::Ordering::SeqCst);
+            if ready {
+                let on_disk = fs::read_to_string(&self.path).is_ok_and(|f| f.contains("new one"));
+                self.calls.lock().unwrap().push((self.id, on_disk));
+            }
+            ready
+        }
+    }
+
+    fn receive(model: &SharedModel, mark: &Arc<Mark>) {
+        let mut core = model.lock();
+        let s = core.state_mut();
+        s.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("g1"),
+            message: IncomingMessage {
+                server_id: MsgId::new("new"),
+                local_id: None,
+                sender: UserId::new("an"),
+                ts: Timestamp(1_000),
+                body: MessageBody::Text("new one".into()),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        s.apply(ClientEvent::SaveMark(SaveMark(mark.clone())));
+    }
+
+    /// A mark is called once the file holds what came before it, in order, and not at all
+    /// while the file cannot be written.
+    #[test]
+    fn marks_are_called_after_the_write_and_in_order() {
+        let d = dir("marks");
+        let path = path_for(&d, "me").unwrap();
+        let model = populated();
+        model.lock().state_mut().keep_save_marks();
+        let calls: Arc<Mutex<Vec<(u32, bool)>>> = Arc::default();
+        let mark = |id, ready: bool| {
+            Arc::new(Mark {
+                path: path.clone(),
+                ready: ready.into(),
+                calls: calls.clone(),
+                id,
+            })
+        };
+        let (mut written, mut account) = (None, None);
+        let mut marks = Unacknowledged::default();
+        let mut tick = || CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
+
+        // A folder where the file goes: the write fails.
+        fs::create_dir_all(&path).unwrap();
+        let first = mark(1, false);
+        receive(&model, &first);
+        tick();
+        first.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        tick();
+        assert!(calls.lock().unwrap().is_empty());
+        fs::remove_dir(&path).unwrap();
+
+        // The first is not ready (something else of it is still being saved).
+        first
+            .ready
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::SaveMark(SaveMark(mark(2, true))));
+        tick();
+        assert!(calls.lock().unwrap().is_empty(), "2 does not pass 1");
+        first.ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        tick();
+        assert_eq!(*calls.lock().unwrap(), [(1, true), (2, true)]);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Another account signs in without the first signing out: its chats from earlier are
+    /// brought back before anything is written over its file.
+    #[test]
+    fn a_switch_of_account_keeps_the_other_accounts_cache() {
+        let d = dir("switch");
+        let mut earlier = populated().lock().state().snapshot(10).unwrap();
+        earlier.account.user_id = UserId::new("other");
+        let path = path_for(&d, "other").unwrap();
+        save(&path, &earlier).unwrap();
+        let count = earlier.conversations.len();
+
+        let (model, _) = quiet_model();
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::LoggedIn(Account {
+                user_id: UserId::new("other"),
+                display_name: "Other".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+        let (mut written, mut account) = (None, Some("me".to_owned()));
+        let mut marks = Unacknowledged::default();
+        CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
+        CacheSaver::tick(&model, &d, &mut account, &mut written, &mut marks);
+        assert_eq!(model.lock().state().conversations().count(), count);
+        assert_eq!(load(&path).unwrap().conversations.len(), count);
         fs::remove_dir_all(d).unwrap();
     }
 }

@@ -69,6 +69,10 @@ pub async fn run(ctx: &Ctx, args: &TailArgs) -> anyhow::Result<()> {
         let Some(event) = event else {
             return Ok(());
         };
+        // Printing is not saving: the queue cursors stay where the app left them.
+        if matches!(event, RealtimeEvent::Checkpoint(_)) {
+            continue;
+        }
         if args.json {
             println!("{}", event_json(&event));
         } else {
@@ -175,6 +179,7 @@ fn disconnect_text(reason: &DisconnectReason) -> String {
         DisconnectReason::Handshake(e) => format!("bad handshake: {e}"),
         DisconnectReason::PingTimeout => "no pong in time".to_owned(),
         DisconnectReason::StalePong => "no pong for too long (after a suspend?)".to_owned(),
+        DisconnectReason::Backlog => "this terminal is too far behind".to_owned(),
         DisconnectReason::Requested => "reconnect requested".to_owned(),
         DisconnectReason::Closed { code, reason } => match code {
             Some(c) if reason.is_empty() => format!("closed by the server (code {c})"),

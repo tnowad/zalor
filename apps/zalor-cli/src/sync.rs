@@ -22,7 +22,7 @@ use zalo_client::sync2::{
     HistoryStore, LiveSyncIo, SyncEvent, SyncIdentity, SyncOptions, SyncResult, SyncRun,
     batch_error_name, sync_control, temp_key,
 };
-use zalo_realtime::{RealtimeClient, RealtimeEvent, RealtimeHandle, TerminalReason};
+use zalo_realtime::{EventReceiver, RealtimeClient, RealtimeEvent, RealtimeHandle, TerminalReason};
 
 use crate::account::now_ms;
 use crate::chat::Ctx;
@@ -82,11 +82,7 @@ fn worth_printing(event: &SyncEvent) -> bool {
 async fn connect(
     ctx: &Ctx,
     cfg: zalo_realtime::RealtimeConfig,
-) -> anyhow::Result<(
-    RealtimeHandle,
-    mpsc::UnboundedReceiver<RealtimeEvent>,
-    Option<String>,
-)> {
+) -> anyhow::Result<(RealtimeHandle, EventReceiver, Option<String>)> {
     let client = RealtimeClient::connect(cfg).context("starting the realtime client")?;
     let (handle, mut events) = client.into_parts();
 

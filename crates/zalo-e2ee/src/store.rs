@@ -82,6 +82,9 @@ pub struct E2eeStore {
     /// E2EE groups by raw group id.
     #[serde(default)]
     pub(crate) groups: BTreeMap<String, GroupInfo>,
+    /// Plaintexts by [`crate::journal::envelope_id`], with their order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) journal: BTreeMap<String, (u64, String)>,
 }
 
 impl std::fmt::Debug for E2eeStore {

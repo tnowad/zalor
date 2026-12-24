@@ -18,6 +18,34 @@ use crate::my_profile::MyProfileEvent;
 use crate::pins::PinnedMessage;
 use crate::state::presence::Activity;
 
+/// What has to happen once every event before a [`ClientEvent::SaveMark`] is on disk: the
+/// client then tells the server it has them ([`crate::State::take_save_marks`]).
+pub trait AfterSave: Send + Sync {
+    /// The events before the mark are saved: what they hold in memory can be let go. Called
+    /// at once, whether or not an earlier mark still waits.
+    fn on_disk(&self) {}
+
+    /// The events before the mark are saved and no earlier mark waits. `false`: something else
+    /// of them is not saved yet, so call again later, before any mark that came after this one.
+    fn saved(&self) -> bool;
+}
+
+/// An [`AfterSave`] travelling among the events.
+#[derive(Clone)]
+pub struct SaveMark(pub std::sync::Arc<dyn AfterSave>);
+
+impl PartialEq for SaveMark {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SaveMark {}
+
+zalo_redact::redacted_debug!(
+    struct SaveMark {}
+);
+
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum ClientEvent {
@@ -33,6 +61,9 @@ pub enum ClientEvent {
     },
     /// The QR code expired before it was confirmed.
     QrExpired,
+    /// Everything before this is in the state: see [`AfterSave`]. Dropped, and so never
+    /// acknowledged to the server, unless someone saves the state.
+    SaveMark(SaveMark),
     LoginFailed {
         reason: String,
     },
@@ -95,6 +126,9 @@ pub enum ClientEvent {
         msg: MsgId,
         user: UserId,
         emoji: Option<String>,
+        /// The server's id of this reaction (or removal), when it has one: one that was
+        /// already applied, as after a restart, changes nothing.
+        action: Option<String>,
     },
     /// A [`Command::React`] failed: the optimistic change is rolled back and `reason` shown.
     ReactionFailed {
@@ -478,6 +512,7 @@ zalo_redact::redacted_debug!(
         QrScanned,
         QrExpired,
         LoginFailed,
+        SaveMark,
         LoggedOut,
         Connection,
         ProfilesLoaded,

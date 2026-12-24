@@ -263,7 +263,13 @@ impl ModelCore {
                 msg,
                 user,
                 emoji: Some(emoji),
-            } => crate::extra_notices::reaction(&self.state, conv, msg, user, emoji),
+                action,
+            } if !action
+                .as_deref()
+                .is_some_and(|a| self.state.reaction_applied(conv, msg, a)) =>
+            {
+                crate::extra_notices::reaction(&self.state, conv, msg, user, emoji)
+            }
             ClientEvent::Contacts(zalor_model::ContactsEvent::BirthdaysLoaded(list)) => {
                 let today = crate::extra_notices::today();
                 if self.birthdays_noticed == Some(today) {

@@ -135,7 +135,9 @@ enum FailureClass {
 impl FailureClass {
     fn of(reason: &DisconnectReason) -> Self {
         match reason {
-            DisconnectReason::Requested | DisconnectReason::StalePong => Self::Immediate,
+            DisconnectReason::Requested
+            | DisconnectReason::StalePong
+            | DisconnectReason::Backlog => Self::Immediate,
             DisconnectReason::Connect(_)
             | DisconnectReason::HttpStatus(_)
             | DisconnectReason::EstablishTimeout

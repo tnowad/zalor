@@ -32,7 +32,9 @@ mod vault;
 
 pub(in crate::real) use send::*;
 pub(in crate::real) use sessions::*;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 pub(in crate::real) use vault::*;
 
@@ -46,6 +48,7 @@ use zalo_client::api::e2ee::{
 use zalo_client::session::SecretBackend;
 use zalo_e2ee::content;
 use zalo_e2ee::identity::{PrekeyAction, PrekeyRequest};
+use zalo_e2ee::journal::envelope_id;
 use zalo_e2ee::media::{self, MediaKey};
 use zalo_e2ee::outgoing::{self, Entry};
 use zalo_e2ee::protocol::{self, BundleError, DeleteKind, SessionControl, SessionItem, cmd};
@@ -84,6 +87,10 @@ pub(super) struct E2ee {
     register: bool,
     /// Why this computer cannot take part (one of the texts above), when it cannot.
     blocked: Mutex<Option<&'static str>>,
+    /// Envelopes decrypted since the last checkpoint ([`Self::once`]).
+    decrypted: Mutex<Vec<String>>,
+    /// The session items being handled: a checkpoint waits for those that began before it.
+    jobs: Mutex<Vec<Arc<AtomicBool>>>,
     /// One session setup or send at a time.
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
@@ -93,6 +100,19 @@ pub(super) struct E2ee {
     /// Server id to `cliMsgId` of what this computer sent encrypted: those are not echoed
     /// back, and a recall or delete has to name them.
     sent: Mutex<std::collections::HashMap<String, i64>>,
+}
+
+/// Marks a job that panicked as handled: run again after a restart it would panic again, and
+/// nothing after it would ever be acknowledged. One cancelled because the app is closing stays
+/// not done.
+struct Done(Arc<AtomicBool>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 impl E2ee {
@@ -137,6 +157,8 @@ impl E2ee {
             realtime: Mutex::new(None),
             register: register && !locked,
             blocked: Mutex::new(locked.then_some(STORE_LOCKED)),
+            decrypted: Mutex::default(),
+            jobs: Mutex::default(),
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
@@ -162,6 +184,66 @@ impl E2ee {
 
     fn store(&self) -> MutexGuard<'_, E2eeStore> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `decrypt`, once per envelope: an envelope that comes again before its message was saved
+    /// (the queue is pulled again after a restart) gives the plaintext kept the first time, not
+    /// a "duplicate message" error. Save the store afterwards: the plaintext and the ratchet
+    /// state then reach the disk in one write.
+    fn once(
+        &self,
+        store: &mut E2eeStore,
+        envelope: &str,
+        decrypt: impl FnOnce(&mut E2eeStore) -> zalo_e2ee::Result<Vec<u8>>,
+    ) -> zalo_e2ee::Result<Vec<u8>> {
+        let plain = if let Some(plain) = store.kept_plaintext(envelope) {
+            plain
+        } else {
+            let plain = decrypt(store)?;
+            store.keep_plaintext(envelope, &plain);
+            plain
+        };
+        self.decrypted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(envelope_id(envelope));
+        Ok(plain)
+    }
+
+    /// The envelopes decrypted and the jobs still running, for a checkpoint.
+    pub(super) fn checkpoint(&self) -> (Vec<String>, Vec<Arc<AtomicBool>>) {
+        let decrypted = std::mem::take(
+            &mut *self
+                .decrypted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.retain(|done| !done.load(Ordering::SeqCst));
+        (decrypted, jobs.clone())
+    }
+
+    /// The messages those envelopes were in are saved.
+    pub(super) fn forget_decrypted(&self, ids: &[String]) {
+        let mut store = self.store();
+        if store.forget_plaintexts(ids) {
+            self.save(&store);
+        }
+    }
+
+    /// Runs `job`, the handling of a session item. Checkpoints made while it runs wait for it,
+    /// and one that never finishes (the app is closing) is never acknowledged.
+    fn spawn_job(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let done = Arc::new(AtomicBool::new(false));
+        self.jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(done.clone());
+        let done = Done(done);
+        tokio::spawn(async move {
+            job.await;
+            done.0.store(true, Ordering::SeqCst);
+        });
     }
 
     fn save(&self, store: &E2eeStore) {
@@ -551,8 +633,10 @@ pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut Chat
             let addr = Address::new(sender.as_str(), d);
             let now = map::now().millis();
             let mut raw = m.raw.clone();
-            let out =
-                content::decrypt_message(&mut raw, |c| store.decrypt(&mut OsRng, &addr, c, now))?;
+            let out = content::decrypt_message(&mut raw, |c| {
+                live.e2ee
+                    .once(&mut store, c, |s| s.decrypt(&mut OsRng, &addr, c, now))
+            })?;
             live.e2ee.save(&store);
             m.raw = raw;
             Ok(out)

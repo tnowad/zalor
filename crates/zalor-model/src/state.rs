@@ -179,6 +179,9 @@ pub struct State {
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
+    /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
+    pub(crate) keeps_save_marks: bool,
+    pub(crate) save_marks: Vec<crate::SaveMark>,
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,

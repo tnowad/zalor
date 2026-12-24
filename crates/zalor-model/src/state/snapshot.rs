@@ -204,6 +204,18 @@ impl State {
         }
     }
 
+    /// Call when something writes [`Self::snapshot`]s to disk: the marks of what was applied
+    /// are then kept for it.
+    pub fn keep_save_marks(&mut self) {
+        self.keeps_save_marks = true;
+    }
+
+    /// The marks of what has been applied since the last call, oldest first. Take them with
+    /// the snapshot they belong to, and call each once that snapshot is on disk.
+    pub fn take_save_marks(&mut self) -> Vec<crate::SaveMark> {
+        std::mem::take(&mut self.save_marks)
+    }
+
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.
     pub fn changes(&self) -> u64 {
         self.changes

@@ -2,8 +2,9 @@
 
 use crate::real::files::sign_out;
 use crate::real::{
-    Arc, ClientEvent, Command, ConnectionState, EventSink, LOGGED_OUT, Platform, RealtimeEvent,
-    Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to, mpsc, t,
+    Arc, ClientEvent, Command, ConnectionState, EventReceiver, EventSink, LOGGED_OUT, Platform,
+    RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
+    mpsc, t,
 };
 
 impl<P: Platform> Runner<P> {
@@ -221,7 +222,7 @@ impl<P: Platform> Runner<P> {
 }
 
 pub(in crate::real) async fn next_realtime(
-    rx: &mut Option<UnboundedReceiver<RealtimeEvent>>,
+    rx: &mut Option<EventReceiver>,
 ) -> Option<RealtimeEvent> {
     match rx {
         Some(rx) => rx.recv().await,

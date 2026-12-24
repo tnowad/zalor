@@ -128,7 +128,7 @@ pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, uns
 pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
-pub use event::{ClientEvent, Command};
+pub use event::{AfterSave, ClientEvent, Command, SaveMark};
 pub use gif::{GifCommand, GifEvent, GifItem, Gifs};
 pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;

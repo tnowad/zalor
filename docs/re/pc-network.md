@@ -474,6 +474,8 @@ handlers (`onAuthenticated`) pull the AUTHEN queues with the stored `lastId`. Pe
 sends queued while closed are flushed (`_executePending`), but pings are dropped, not
 queued.
 
+When zalor saves that `lastId`, and what Zalo PC does, is in [`delivery.md`](./delivery.md).
+
 **Network change and resume [C]** (`onNetworkChanged`, `onUserActiveChanged`):
 - Network back from DISCONNECT: if the socket is closed, start at once (or, within 3 s of a
   resume, retry with `system_resume`). If it is open, ping.

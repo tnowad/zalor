@@ -1,5 +1,6 @@
 //! Realtime events.
 
+use crate::real::session::delivery;
 use crate::real::{
     Arc, ClientEvent, Live, MsgId, Platform, RealtimeEvent, Runner, Sync2Control, Transport,
     attach, call, chat_list, cloud_segments, contacts, e2ee, group_admin, group_cache,
@@ -46,6 +47,7 @@ impl<P: Platform> Runner<P> {
             return;
         }
         match event {
+            RealtimeEvent::Checkpoint(checkpoint) => delivery::mark(&live, checkpoint),
             RealtimeEvent::Message(m) if remote_delete::is_delete(&m) => {
                 for event in remote_delete::events_for(&live, &m) {
                     self.emit(event);

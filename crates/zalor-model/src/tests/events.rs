@@ -15,6 +15,7 @@ fn recalls_replace_the_body_and_the_preview() {
         msg: MsgId::new("m1"),
         user: UserId::new("bob"),
         emoji: Some("❤".into()),
+        action: None,
     });
     s.apply(ClientEvent::MessageRecalled {
         conv: conv("a"),

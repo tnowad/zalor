@@ -1,0 +1,313 @@
+//! A received message is not lost when the app stops between receiving and saving it: the
+//! queue cursor is saved only afterwards (docs/re/delivery.md), and what the server then
+//! sends again changes nothing. A kill is a harness dropped without its marks being called.
+
+use std::sync::Arc;
+
+use rand_core::OsRng;
+use zalo_e2ee::{Address, E2eeStore, LocalIdentity, protocol};
+use zalo_realtime::{MemoryQueueStore, QueueId, QueueStore};
+use zalor_model::{SaveMark, Snapshot};
+
+use super::*;
+use crate::real::e2ee::store_path;
+
+const MSG: QueueId = QueueId {
+    cmd: 510,
+    sub_cmd: 1,
+};
+const PEER: &str = "u3";
+
+/// What one run leaves on disk.
+#[derive(Default)]
+struct Disk {
+    queues: Arc<MemoryQueueStore>,
+    cache: Option<Snapshot>,
+    e2ee: Option<E2eeStore>,
+}
+
+/// A run over `disk`, online, keeping the save marks as the cache saver does.
+fn run(disk: &Disk) -> (Harness, ServerConn) {
+    let device = device();
+    let session = stored_session(&device);
+    let mut h = Harness::start_over(
+        disk.queues.clone(),
+        Some(session),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+            http.route(&url::<GroupDelivered>(), |_| Ok(reply(ok(&json!("")))));
+            http.route(&url::<SubtabSeen>(), |_| {
+                Ok(reply(ok(&json!({"status": 0}))))
+            });
+        },
+        |dir| {
+            if let Some(store) = &disk.e2ee {
+                store.save(&store_path(dir, UID)).unwrap();
+            }
+        },
+    );
+    h.state.keep_save_marks();
+    if let Some(cache) = disk.cache.clone() {
+        h.state.apply(ClientEvent::Restored(Box::new(cache)));
+    }
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    let conn = h.accept();
+    h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
+    (h, conn)
+}
+
+fn text(id: &str, content: &str) -> Value {
+    json!({"msgId": id, "cliMsgId": id, "uidFrom": PEER, "idTo": UID, "msgType": "webchat",
+        "content": content, "ts": "1800000000100"})
+}
+
+/// A push of 1-1 messages and the queue cursor after them.
+fn push_messages(conn: &ServerConn, msgs: &[Value], last: &str) {
+    assert!(conn.push(
+        501,
+        0,
+        &json!({"msgs": msgs, "queueStatus": {"510_1": {"ids": [], "lastId": last}}}),
+    ));
+}
+
+/// The marks of the first frame whose message is `msg`, once both are there.
+fn received(h: &mut Harness, msg: &str) -> Vec<SaveMark> {
+    let msg = MsgId::new(msg);
+    h.run_until("the message and its mark", |s, seen| {
+        let at = seen.iter().position(|e| {
+            matches!(e, ClientEvent::MessageReceived { message, .. }
+                if message.server_id == msg)
+        });
+        s.messages(&u3()).is_some()
+            && at.is_some_and(|at| {
+                seen[at..]
+                    .iter()
+                    .any(|e| matches!(e, ClientEvent::SaveMark(_)))
+            })
+    });
+    h.state.take_save_marks()
+}
+
+/// The next frame's mark.
+fn next_mark(h: &mut Harness) -> Vec<SaveMark> {
+    let from = h.seen.len();
+    h.run_until("a mark", |_, seen| {
+        seen[from..]
+            .iter()
+            .any(|e| matches!(e, ClientEvent::SaveMark(_)))
+    });
+    h.state.take_save_marks()
+}
+
+fn save(marks: &[SaveMark]) {
+    for mark in marks {
+        mark.0.on_disk();
+        assert!(mark.0.saved());
+    }
+}
+
+fn texts(h: &Harness) -> Vec<String> {
+    h.state
+        .messages(&u3())
+        .map(|w| w.iter().map(|m| m.body.preview_text()).collect())
+        .unwrap_or_default()
+}
+
+fn unread(h: &Harness) -> u32 {
+    h.state.conversation(&u3()).unwrap().unread
+}
+
+#[test]
+fn a_cursor_is_saved_only_after_the_message() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, &[text("71", "xin chào")], "900");
+    let marks = received(&mut h, "71");
+    assert_eq!(disk.queues.last_id(MSG), None, "received is not saved");
+    save(&marks);
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
+}
+
+#[test]
+fn a_kill_before_the_save_leaves_the_cursor_behind() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, &[text("71", "xin chào")], "900");
+    drop(received(&mut h, "71"));
+    drop((h, conn));
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
+/// Killed after the cache was written and before the cursor was: the message comes again.
+#[test]
+fn a_message_sent_again_is_shown_and_counted_once() {
+    let mut disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    let before = unread(&h);
+    push_messages(&conn, &[text("71", "một")], "900");
+    drop(received(&mut h, "71"));
+    assert_eq!(unread(&h), before + 1);
+    disk.cache = h.state.snapshot(68);
+    let count = unread(&h);
+    drop((h, conn));
+
+    let (mut h, conn) = run(&disk);
+    let restored = unread(&h);
+    push_messages(&conn, &[text("71", "một"), text("72", "hai")], "901");
+    save(&received(&mut h, "72"));
+    assert_eq!(texts(&h), ["một", "hai"]);
+    assert_eq!(unread(&h), restored + 1, "was {count} before the restart");
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("901"));
+}
+
+#[test]
+fn a_reaction_sent_again_is_counted_once() {
+    let mut disk = Disk::default();
+    let reaction = json!({"reacts": [{"msgId": "555", "uidFrom": PEER, "idTo": UID,
+        "content": {"rType": 5, "rIcon": "/-heart", "rCnt": 1, "rSource": 6,
+            "rMsg": [{"gMsgID": "71", "cMsgID": "71", "msgType": 1}]},
+        "ts": "1800000000200"}]});
+    let total = |h: &Harness| {
+        h.state
+            .messages(&u3())
+            .and_then(|w| w.by_server_id(&MsgId::new("71")))
+            .map(|m| m.reactions.total())
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, &[text("71", "một")], "900");
+    drop(received(&mut h, "71"));
+    assert!(conn.push(612, 0, &reaction));
+    h.run_until("the reaction", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_server_id(&MsgId::new("71")))
+            .is_some_and(|m| m.reactions.total() == 1)
+    });
+    disk.cache = h.state.snapshot(68);
+    drop((h, conn));
+
+    let (mut h, conn) = run(&disk);
+    assert_eq!(total(&h), Some(1));
+    assert!(conn.push(612, 0, &reaction));
+    push_messages(&conn, &[text("72", "hai")], "901");
+    save(&received(&mut h, "72"));
+    assert_eq!(total(&h), Some(1));
+}
+
+/// The ratchet has moved and the message is not saved: the same envelope still reads.
+#[test]
+fn an_e2ee_message_sent_again_is_still_readable() {
+    let mut phone = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    let mut local = LocalIdentity::generate(&mut OsRng, 2, 0);
+    local.registered = true;
+    let mut mine = E2eeStore::with_identity(local);
+    let to_pc = Address::new(UID, 2);
+    let bundle = mine.local.as_ref().unwrap().bundle().unwrap();
+    phone.build_session(&mut OsRng, &to_pc, &bundle, 1).unwrap();
+    let init = phone
+        .encrypt(&to_pc, protocol::init_plaintext(&[]).as_bytes())
+        .unwrap();
+    mine.decrypt(&mut OsRng, &Address::new(PEER, 0), &init.envelope, 2)
+        .unwrap();
+    let sealed = phone.encrypt(&to_pc, "bí mật".as_bytes()).unwrap();
+    let mut message = text("61", &sealed.envelope);
+    message["cmd"] = json!(501);
+    message["paramsExt"] = json!({"platformType": 0});
+    message["e2ee"] = json!(format!(
+        r#"{{"version":0,"compat_version":0,"iid":{}}}"#,
+        mine.local.as_ref().unwrap().registration_id
+    ));
+
+    let mut disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    assert_eq!(texts(&h), ["bí mật"]);
+    // Killed here: the ratchet state is on disk, the message is not.
+    let path = store_path(h.dir.path(), UID);
+    disk.e2ee = Some(E2eeStore::load(&path).unwrap());
+    drop(marks);
+    drop((h, conn));
+    assert_eq!(disk.queues.last_id(MSG), None);
+
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    assert_eq!(texts(&h), ["bí mật"]);
+    // Once it is saved, the kept plaintext goes.
+    save(&marks);
+    let store = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
+    assert_eq!(store.kept_plaintext(&sealed.envelope), None);
+}
+
+#[test]
+fn nothing_is_acknowledged_after_sign_out() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, &[text("71", "một")], "900");
+    let marks = received(&mut h, "71");
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    for mark in &marks {
+        mark.0.on_disk();
+        mark.0.saved();
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
+/// The app closes: the saver's last write still acknowledges what it saved.
+#[test]
+fn what_is_saved_while_closing_is_acknowledged() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, &[text("71", "một")], "900");
+    let marks = received(&mut h, "71");
+    drop((h, conn));
+    save(&marks);
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
+}
+
+/// The phone's session init is handled by a task of its own: the cursor of its frame, and of
+/// every later one, waits for it.
+#[test]
+fn a_cursor_waits_for_the_session_item_of_its_frame() {
+    let mut phone = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    let mut local = LocalIdentity::generate(&mut OsRng, 2, 0);
+    local.registered = true;
+    let mine = E2eeStore::with_identity(local);
+    let to_pc = Address::new(UID, 2);
+    let bundle = mine.local.as_ref().unwrap().bundle().unwrap();
+    phone.build_session(&mut OsRng, &to_pc, &bundle, 1).unwrap();
+    let init = phone
+        .encrypt(&to_pc, protocol::init_plaintext(&[]).as_bytes())
+        .unwrap();
+    let disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    // The job sends requests that nothing here answers, so it stays running.
+    assert!(conn.push(
+        544,
+        1,
+        &json!({"eesession": [{"cmd": 543, "subCmd": 0, "msgId": "9001", "sessionData": {
+            "uidFrom": PEER, "uidTo": UID, "reqServerTs": "1800000000000", "forwardTs": "1",
+            "data": init.envelope, "deviceId": 0, "msgId": "9001", "type": 1}}],
+            "queueStatus": {"510_1": {"ids": [], "lastId": "800"}}}),
+    ));
+    let session = next_mark(&mut h);
+    push_messages(&conn, &[text("71", "một")], "900");
+    let message = received(&mut h, "71");
+    for mark in session.iter().chain(&message) {
+        mark.0.on_disk();
+    }
+    assert!(!session[0].0.saved(), "the item is still being handled");
+    assert_eq!(disk.queues.last_id(MSG), None);
+}

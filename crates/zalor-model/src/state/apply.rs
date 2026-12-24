@@ -33,6 +33,11 @@ impl State {
                 avatar_url,
             }),
             ClientEvent::QrExpired => self.set_qr_phase(QrPhase::Expired),
+            ClientEvent::SaveMark(mark) => {
+                if self.keeps_save_marks {
+                    self.save_marks.push(mark);
+                }
+            }
             ClientEvent::LoginFailed { reason } => {
                 if let Session::QrLogin(qr) = &mut self.session {
                     qr.phase = QrPhase::Failed { reason };
@@ -267,6 +272,8 @@ impl State {
     }
 
     pub(super) fn clear_account_data(&mut self) {
+        // What the account's marks cover goes with it: never acknowledged.
+        self.save_marks.clear();
         self.pins.clear();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();
@@ -314,6 +321,7 @@ impl State {
         !matches!(
             event,
             ClientEvent::Connection(_)
+                | ClientEvent::SaveMark(_)
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
