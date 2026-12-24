@@ -268,6 +268,10 @@ impl State {
 
     pub(super) fn clear_account_data(&mut self) {
         self.pins.clear();
+        // These are merged with what the next account has stored, not replaced by it.
+        self.drafts = crate::drafts::Drafts::default();
+        self.recent_searches.clear();
+        self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
