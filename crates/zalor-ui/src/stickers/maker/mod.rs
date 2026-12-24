@@ -34,11 +34,11 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 /// Steps that can be undone.
 const UNDO: usize = 12;
 /// The preview of the result.
-const PREVIEW: f32 = 96.0;
+const PREVIEW: f32 = 88.0;
 /// The side of a square of the pattern that shows what is clear.
 const CHECK: f32 = 12.0;
 /// What of the window's height is not the canvas's.
-const CHROME: f32 = 300.0;
+const CHROME: f32 = 390.0;
 /// The same with the picture beside its tools: the title, the buttons and the margins.
 const CHROME_BESIDE: f32 = 170.0;
 /// The dialog's width, and with the picture beside its tools.
@@ -465,29 +465,44 @@ fn controls(ui: &mut Ui, e: &mut Editing) {
                 .labelled_by(label.id);
         }
     }
-    let outline = Checkbox::new(
-        egui::Id::unique("sticker-maker-outline"),
-        e.outline,
-        t("maker.outline"),
-    );
-    if outline.show(ui).clicked() {
-        e.outline = !e.outline;
-        e.preview_stale = true;
-    }
-    ui.add_space(space::S);
-    ui.horizontal_wrapped(|ui| {
-        if Button::secondary(t("maker.undo"))
-            .enabled(!e.undo.is_empty())
-            .show(ui)
-            .clicked()
-        {
-            e.undo();
-        }
-        if Button::secondary(t("maker.reset")).show(ui).clicked() {
-            e.start_over();
-        }
+    // The result beside its choices, so that it is in view on a small screen.
+    ui.horizontal_top(|ui| {
+        preview(ui, e);
+        ui.add_space(space::M);
+        ui.vertical(|ui| {
+            let outline = Checkbox::new(
+                egui::Id::unique("sticker-maker-outline"),
+                e.outline,
+                t("maker.outline"),
+            );
+            if outline.show(ui).clicked() {
+                e.outline = !e.outline;
+                e.preview_stale = true;
+            }
+            ui.add_space(space::S);
+            ui.horizontal_wrapped(|ui| {
+                if Button::secondary(t("maker.undo"))
+                    .enabled(!e.undo.is_empty())
+                    .show(ui)
+                    .clicked()
+                {
+                    e.undo();
+                }
+                if Button::secondary(t("maker.reset")).show(ui).clicked() {
+                    e.start_over();
+                }
+            });
+            ui.add_space(space::S);
+            let p = theme::palette(ui);
+            let (words, colour) = if e.empty {
+                (t("maker.empty"), p.error)
+            } else {
+                (t("maker.sent_note"), p.text_secondary)
+            };
+            let note = RichText::new(words).size(text::SMALL).color(colour);
+            ui.add(egui::Label::new(note).wrap());
+        });
     });
-    preview(ui, e);
 }
 
 fn open_id() -> egui::Id {
@@ -628,35 +643,24 @@ fn preview(ui: &mut Ui, e: &mut Editing) {
         } else {
             e.preview = None;
         }
+        // The line beside it and the save button follow.
+        ui.ctx().request_repaint();
     }
+    // On white, as it arrives: a photo has nothing clear.
     let p = theme::palette(ui);
-    if e.empty {
-        ui.label(RichText::new(t("maker.empty")).color(p.error));
-        return;
-    }
+    let (paper, _) = ui.allocate_exact_size(vec2(PREVIEW, PREVIEW), Sense::hover());
+    ui.painter()
+        .rect_filled(paper, radius::HAIR, egui::Color32::WHITE);
+    ui.painter().rect_stroke(
+        paper,
+        CornerRadius::same(radius::HAIR),
+        Stroke::new(1.0, p.divider),
+        StrokeKind::Inside,
+    );
     if let Some(texture) = &e.preview {
-        ui.add_space(space::M);
-        ui.vertical_centered(|ui| {
-            let size = texture.size_vec2();
-            let size = size * (PREVIEW / size.x.max(size.y)).min(1.0);
-            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            // On white, as it arrives: a photo has nothing clear.
-            let paper = rect.expand(space::XS);
-            ui.painter()
-                .rect_filled(paper, radius::HAIR, egui::Color32::WHITE);
-            ui.painter().rect_stroke(
-                paper,
-                CornerRadius::same(radius::HAIR),
-                Stroke::new(1.0, p.divider),
-                StrokeKind::Outside,
-            );
-            egui::Image::new(texture).paint_at(ui, rect);
-            ui.add_space(space::S);
-            let note = RichText::new(t("maker.sent_note"))
-                .size(text::SMALL)
-                .color(p.text_secondary);
-            ui.add(egui::Label::new(note).wrap());
-        });
+        let size = texture.size_vec2();
+        let size = size * ((PREVIEW - 2.0 * space::XS) / size.x.max(size.y)).min(1.0);
+        egui::Image::new(texture).paint_at(ui, Rect::from_center_size(paper.center(), size));
     }
 }
 

@@ -5,6 +5,8 @@
 ### Stickers and GIFs
 - Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
   outline. It is kept on this device per account, is in the backup, and is sent as a picture.
+  A picture can also be dropped or pasted on the maker, or taken from a chat's picture (not in
+  chats that are or may be encrypted, block sharing, or for disappearing messages).
 - Hide sticker sets on this device.
 - The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
   an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
