@@ -280,3 +280,65 @@ fn what_is_not_on_screen_is_not_in_the_tree() {
         "{after:#?}"
     );
 }
+
+/// Text in the smallest window that is cut at a side, or by an ellipsis.
+fn cut_off(s: &Screen) -> Vec<String> {
+    fn walk(shape: &egui::Shape, clip: egui::Rect, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => {
+                let at = t.galley.rect.translate(t.pos.to_vec2());
+                let shown = at.intersect(clip);
+                let sideways = shown.is_positive()
+                    && (at.left() < clip.left() - 1.0 || at.right() > clip.right() + 1.0);
+                if sideways || shown.is_positive() && t.galley.elided {
+                    out.push(format!("{:?} {at:?} in {clip:?}", t.galley.text()));
+                }
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, clip, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in s.painted() {
+        walk(&c.shape, c.clip_rect, &mut out);
+    }
+    out
+}
+
+#[test]
+fn the_largest_text_fits_the_smallest_window() {
+    for lang in [crate::i18n::Lang::En, crate::i18n::Lang::Vi] {
+        crate::i18n::with_lang(lang, || {
+            let large = || {
+                let mut s = mixed((320.0, 568.0));
+                s.rig.app.app_prefs.chat.text_size = 3;
+                s.settle();
+                s
+            };
+            let mut found = BTreeSet::new();
+            let mut look = |s: &mut Screen, what: &str| {
+                s.settle();
+                found.extend(cut_off(s).into_iter().map(|c| format!("{what}: {c}")));
+            };
+            let mut s = large();
+            look(&mut s, "list");
+            s.open_chat();
+            look(&mut s, "chat");
+            for page in [
+                Page::General,
+                Page::Notifications,
+                Page::Privacy,
+                Page::Shortcuts,
+                Page::Calls,
+                Page::Storage,
+                Page::Sync,
+                Page::Help,
+                Page::About,
+            ] {
+                s.rig.app.dialog = Some(Dialog::Settings(page));
+                look(&mut s, &format!("{page:?}"));
+            }
+            assert!(found.is_empty(), "{found:#?}");
+        });
+    }
+}

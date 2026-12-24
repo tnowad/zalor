@@ -211,7 +211,24 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 },
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
-            Some(ui.painter().layout_job(job))
+            let mut line = ui.painter().layout_job(job.clone());
+            // Where the words do not fit, the person and the number say it.
+            if line.elided {
+                job.text.truncate(crate::icons::USER.len());
+                job.sections.truncate(1);
+                job.append(
+                    &format!(" {member_count}"),
+                    0.0,
+                    egui::TextFormat {
+                        font_id: crate::theme::regular(text::BODY),
+                        color: p.text,
+                        valign: egui::Align::Center,
+                        ..egui::TextFormat::default()
+                    },
+                );
+                line = ui.painter().layout_job(job);
+            }
+            Some(line)
         }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
             let mut job = egui::text::LayoutJob::simple_singleline(
@@ -227,21 +244,17 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         egui::pos2(text_left, rect.min.y),
         egui::vec2(text_width.max(1.0), rect.height()),
     );
-    crate::components::say(
-        ui,
-        ui.scope_id().with("chat-title"),
-        title_at,
-        || match &subtitle {
-            Some(subtitle) => {
-                let below = subtitle
-                    .text()
-                    .trim_start_matches(crate::icons::USER)
-                    .trim();
-                format!("{}, {below}", c.name)
+    crate::components::say(ui, ui.scope_id().with("chat-title"), title_at, || {
+        match (&subtitle, &c.kind) {
+            // In words, also where only the number fits on screen.
+            (_, ConversationKind::Group { member_count }) if live.is_none() => {
+                let count = tf("conv.members", &[("n", &member_count.to_string())]);
+                format!("{}, {count}", c.name)
             }
-            None => c.name.clone(),
-        },
-    );
+            (Some(subtitle), _) => format!("{}, {}", c.name, subtitle.text().trim()),
+            (None, _) => c.name.clone(),
+        }
+    });
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
     let mut y = rect.center().y - total / 2.0 + 2.25;
     crate::emoji_art::paint_galley(ui.painter(), egui::pos2(text_left, y), &name, p.text);
