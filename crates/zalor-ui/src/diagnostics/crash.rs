@@ -3,7 +3,7 @@
 //! A panic writes its place and stack, never its message. The record is dropped again when
 //! the run ends normally ([`clean_exit`]), and a panic that is caught
 //! ([`zalo_redact::catching`]) writes none: it is in the log but is not a crash. At the next
-//! start what is left becomes the last crash, to be offered ([`keep_previous`]). The
+//! start what is left becomes the last crash, to be offered (`keep_previous`). The
 //! system's own reason for the last exit (Android) is added by [`system_exit`].
 
 use std::fmt::Write as _;

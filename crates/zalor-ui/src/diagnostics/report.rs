@@ -14,6 +14,7 @@ use super::{crash, live, lock, now_secs, read, ring, save, stamp};
 
 pub(super) const LAST_SYNC: &str = "last-sync";
 /// The copy handed to Android's export.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) const SAVED: &str = "zalor-report.txt";
 const LOG_LINES: usize = 400;
 
