@@ -170,6 +170,8 @@ pub struct UiApp {
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
     catalog_ui: crate::catalog_ui::CatalogUi,
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::export_ui::ExportUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -335,6 +337,8 @@ impl UiApp {
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
             catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -701,6 +705,8 @@ impl UiApp {
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.lock();
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -910,6 +916,8 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.reset();
             discard_copies(&crate::platform::drop_shares());
             self.drop_send_to();
             self.drop_send_files();

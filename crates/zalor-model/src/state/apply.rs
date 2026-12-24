@@ -188,6 +188,7 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::FileKept { url, path } => self.file_kept(url, path),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),

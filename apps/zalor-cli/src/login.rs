@@ -16,13 +16,13 @@ use zalo_client::{
     Params, ReqwestTransport, SignedPlainCodec, Transport,
 };
 
-use crate::LoginArgs;
+use crate::cli::LoginArgs;
 use crate::qr::{self, Shown};
 
 pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     let device = device(args)?;
     let mut info = ClientInfo::new(&device.imei, &device.computer_name);
-    info.zpw_type = args.zpw_type;
+    info.zpw_type = zpw_type(args);
     let trust_store = if args.dry_run {
         None
     } else {
@@ -151,10 +151,15 @@ fn on_event(event: &QrEvent, light_terminal: bool) {
 
 /// The user agent to present: `--user-agent`, else Zalo PC's own
 /// `ZaloPC-<platform>-<zpw_type>v<zpw_ver>` for the chosen `zpw_type`.
+fn zpw_type(args: &LoginArgs) -> u32 {
+    args.zpw_type
+        .unwrap_or_else(zalo_client::http::native_zpw_type)
+}
+
 fn user_agent(args: &LoginArgs) -> String {
     args.user_agent
         .clone()
-        .unwrap_or_else(|| default_user_agent(args.zpw_type))
+        .unwrap_or_else(|| default_user_agent(zpw_type(args)))
 }
 
 /// The stored device id, or a new one when there is none or it was derived
@@ -326,7 +331,7 @@ mod tests {
     )]
     fn a_stored_session_says_who_is_expected_and_both_accounts_are_noted() {
         let args = LoginArgs {
-            zpw_type: 25,
+            zpw_type: Some(25),
             user_agent: None,
             qr_payload: false,
             light_terminal: false,

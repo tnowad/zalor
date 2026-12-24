@@ -267,6 +267,7 @@ impl UiApp {
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
+            | DialogAction::Export
             | DialogAction::Storage(_)
             | DialogAction::EditProfile
             | DialogAction::ChangeAvatar => None,

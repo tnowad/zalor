@@ -3,78 +3,26 @@
 //! `data` as JSON with `--json`. Session secrets (`zpw_enk`, cookies, imei)
 //! are never printed.
 
+pub use crate::cli::OutputArgs;
 use anyhow::{Context as _, bail};
-use chrono::{Local, TimeZone as _};
-use clap::Args;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zalo_client::api::{
-    ApiCall, GetFriends, GetGroupRecent, GetMe, GroupInfo, GroupMsg, GroupRecent, JsonString,
-    MeResp, Profile, from_value_lenient,
+    ApiCall, GetFriends, GetMe, GroupInfo, MeResp, Profile, from_value_lenient,
 };
 use zalo_client::compose::{
     ChatRow, ListContext, Names, collapse_strangers, fetch_chat_list, fetch_groups, fetch_names,
-    is_self, retry_cursor, unwrap_json_string,
+    is_self,
 };
 use zalo_client::imei::DeviceId;
 use zalo_client::session::default_store;
-use zalo_client::sync2::{HistoryStore, merge_synced_rows, to_group_msg};
+use zalo_client::sync2::{HistoryStore, merge_synced_rows};
 use zalo_client::{ApiClient, CookieJar, ReqwestTransport, Session, SessionCodec};
 
 use crate::table::Table;
 
-/// The answer to `zalor history --user` when nothing was synced for that user.
-pub const ONE_TO_ONE_HISTORY: &str = "Zalo has no HTTP call for 1-1 history; it comes from the \
-     phone. Run `zalor sync` (you confirm on the phone), then `zalor history --user <ID>` reads \
-     the synced copy.";
-
 /// Most messages `getrecentv2` is asked for (the web uses 50).
 pub const MAX_HISTORY: u32 = 50;
-
-#[derive(Args)]
-pub struct OutputArgs {
-    /// Print the decrypted response data as JSON instead of a table
-    #[arg(long)]
-    pub json: bool,
-}
-
-#[derive(Args)]
-pub struct ChatsArgs {
-    /// Show at most N conversations
-    #[arg(long, value_name = "N")]
-    pub limit: Option<usize>,
-    /// List chats with strangers (non-friends you never wrote to) one by one instead of as a
-    /// single "Strangers (n)" row
-    #[arg(long)]
-    pub expand_strangers: bool,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct HistoryArgs {
-    /// Group id (see `zalor groups`)
-    #[arg(
-        long,
-        value_name = "ID",
-        required_unless_present = "user",
-        conflicts_with = "user"
-    )]
-    pub group: Option<String>,
-    /// User id: shows the 1-1 history copied from the phone by `zalor sync`
-    #[arg(long, value_name = "ID")]
-    pub user: Option<String>,
-    /// Number of newest messages to show (1-50 from the server; up to 10000 from the synced copy)
-    #[arg(long, value_name = "N", default_value_t = MAX_HISTORY,
-          value_parser = clap::value_parser!(u32).range(1..=10_000))]
-    pub limit: u32,
-    /// Fetch the page before this message id (a previous page's `minMsgId`) instead of the
-    /// newest one
-    #[arg(long, value_name = "MSG_ID")]
-    pub before: Option<String>,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
 
 /// The API client for the stored session.
 pub struct Ctx {
@@ -154,24 +102,24 @@ pub(crate) fn parse<T: DeserializeOwned>(what: &str, v: Value) -> anyhow::Result
 }
 
 pub(crate) fn print_json(v: &Value) -> anyhow::Result<()> {
-    println!("{}", serde_json::to_string_pretty(v)?);
+    println!("{}", for_terminal(&serde_json::to_string_pretty(v)?));
     Ok(())
 }
 
-/// `HH:MM` today, `YYYY-MM-DD HH:MM` otherwise (local time).
-fn fmt_time(ms: Option<u64>, short_today: bool) -> String {
-    let Some(t) = ms
-        .and_then(|m| i64::try_from(m).ok())
-        .and_then(|m| Local.timestamp_millis_opt(m).single())
-    else {
-        return String::new();
-    };
-    let fmt = if short_today && t.date_naive() == Local::now().date_naive() {
-        "%H:%M"
-    } else {
-        "%Y-%m-%d %H:%M"
-    };
-    t.format(fmt).to_string()
+/// `json` with the characters a terminal acts on written as `\u` escapes, so that it means the
+/// same and cannot steer the terminal. JSON itself only escapes those below U+0020; the others
+/// can only stand inside a string.
+fn for_terminal(json: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if crate::table::steers(c) {
+            let _ = write!(out, "\\u{:04x}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 pub async fn me(ctx: &Ctx, out: &OutputArgs) -> anyhow::Result<()> {
@@ -237,7 +185,8 @@ pub async fn groups(ctx: &Ctx, out: &OutputArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
+/// The chat list as Zalo has it now (`chats --online`), hidden chats left out.
+pub async fn online_rows(ctx: &Ctx, expand_strangers: bool) -> anyhow::Result<Vec<ChatRow>> {
     let mut list = fetch_chat_list(&ctx.client, &ctx.codec)
         .await
         .map_err(|e| api_error(&e))
@@ -248,18 +197,6 @@ pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
              those the app's chat cache knows of are left out."
         );
         list.state.hidden.extend(cached_hidden(&ctx.uid));
-    }
-    if args.out.json {
-        return print_json(&json!({
-            "groupList": list.group_list,
-            "groupInfo": list.group_info,
-            "lastMsgs": list.last_msgs,
-            "friends": list.friend_list,
-            "pinned": list.pinned,
-            "hidden": list.hidden,
-            "archived": list.archived,
-            "unreadMarks": list.unread_marks,
-        }));
     }
     let send2me = ctx.session.send2me_id.as_deref();
     let mut names = Names::new();
@@ -297,29 +234,11 @@ pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
             names: &names,
         },
     );
-    let mut rows = if args.expand_strangers {
+    Ok(if expand_strangers {
         rows
     } else {
         collapse_strangers(rows)
-    };
-    let total = rows.len();
-    if let Some(n) = args.limit {
-        rows.truncate(n);
-    }
-    print_chat_rows(&rows);
-    println!(
-        "{} of {total} conversation(s): the ones with a last message (get-last-msgs, realtime, \
-         or `zalor sync`; {} synced conversation(s) stored), pinned first.",
-        rows.len(),
-        synced.len()
-    );
-    if send2me.is_none() {
-        println!(
-            "The session has no send2me_id (saved before it was kept); `zalor login` again to \
-             get the My Documents row."
-        );
-    }
-    Ok(())
+    })
 }
 
 /// The hidden chats the app last stored for `uid` (its chat cache); none if there is no cache.
@@ -352,180 +271,22 @@ fn hidden_in_cache(bytes: &[u8]) -> Vec<(bool, String)> {
         .collect()
 }
 
-/// The `zalor chats` table.
-fn print_chat_rows(rows: &[ChatRow]) {
-    let mut t = Table::new(&[
-        "TYPE",
-        "ID",
-        "NAME",
-        "TAB",
-        "PIN",
-        "LAST",
-        "UNREAD",
-        "LAST MESSAGE",
-    ]);
-    for r in rows {
-        let preview = if r.from == "me" {
-            format!("You: {}", r.preview)
-        } else if r.group && !r.from.is_empty() {
-            format!("{}: {}", r.from, r.preview)
-        } else {
-            r.preview.clone()
-        };
-        let kind = if r.send_to_me {
-            "self"
-        } else if r.id.is_empty() {
-            "strangers"
-        } else if r.group {
-            "group"
-        } else if r.stranger {
-            "stranger"
-        } else {
-            "user"
-        };
-        let unread = match (r.unread, r.marked_unread) {
-            (Some(n), _) if n > 0 => n.to_string(),
-            (_, true) => "marked".to_owned(),
-            (n, false) => n.map(|n| n.to_string()).unwrap_or_default(),
-        };
-        t.row(vec![
-            kind.into(),
-            r.id.clone(),
-            r.name.clone(),
-            if r.other_tab { "other" } else { "focused" }.into(),
-            if r.pin_ts.is_some() { "pin" } else { "" }.into(),
-            fmt_time(r.ts, true),
-            unread,
-            preview,
-        ]);
-    }
-    print!("{}", t.render());
-}
-
-pub async fn history(ctx: &Ctx, args: &HistoryArgs) -> anyhow::Result<()> {
-    let Some(group) = &args.group else {
-        let user = args.user.as_deref().unwrap_or_default();
-        if !print_synced(ctx, false, user, args)? {
-            println!("No synced history for user {user}.");
-            println!("{ONE_TO_ONE_HISTORY}");
-        }
-        return Ok(());
-    };
-    let call = match &args.before {
-        Some(id) => GetGroupRecent::before(group, id, args.limit.min(MAX_HISTORY)),
-        None => GetGroupRecent::newest(group, args.limit.min(MAX_HISTORY)),
-    };
-    let raw = ctx.raw(&call).await?;
-    // `data` is a JSON document inside a string.
-    let raw = unwrap_json_string(raw);
-    if args.out.json {
-        return print_json(&raw);
-    }
-    let page: GroupRecent = parse::<JsonString<GroupRecent>>("getrecentv2", raw)?.into_inner();
-    let mut msgs = page.group_msgs.clone();
-    msgs.sort_by_key(|m| (m.msg_id.as_u64(), m.ts_ms()));
-    let skip = msgs.len().saturating_sub(args.limit as usize);
-    let msgs = &msgs[skip..];
-    if msgs.is_empty() {
-        println!(
-            "The server returned no messages for group {group} (hasMore {}, isFiltered {}).",
-            page.has_more, page.is_filtered
-        );
-        if print_synced(ctx, true, group, args)? {
-            return Ok(());
-        }
-        if page.is_filtered != 0 {
-            println!(
-                "isFiltered 1: the server hides this group's history from this account. \
-                 `zalor sync` copies it from the phone."
-            );
-        } else if retry_cursor(&page, args.before.as_deref()).is_some() {
-            println!(
-                "Older messages may exist: try `--before {}` (the desktop app follows such empty \
-                 pages on its own).",
-                page.last_msg_id
-            );
-        }
-        return Ok(());
-    }
-    print_messages(ctx, msgs);
-    if page.has_more != 0 {
-        println!("(older messages exist; paging back is not implemented yet)");
-    }
-    Ok(())
-}
-
-fn print_messages(ctx: &Ctx, msgs: &[GroupMsg]) {
-    let mut t = Table::new(&["TIME", "MSG ID", "FROM", "MESSAGE"]);
-    for m in msgs {
-        let from = if is_self(m.uid_from.as_str(), &ctx.uid) {
-            "me".to_owned()
-        } else if m.d_name.is_empty() {
-            m.uid_from.to_string()
-        } else {
-            m.d_name.clone()
-        };
-        t.row(vec![
-            fmt_time(m.ts_ms(), false),
-            m.msg_id.to_string(),
-            from,
-            m.preview(),
-        ]);
-    }
-    print!("{}", t.render());
-}
-
-/// Prints the synced copy of a conversation (`zalor sync`). Returns `false` when there is none.
-/// `--before` takes a message id of the synced copy and shows what is older.
-fn print_synced(ctx: &Ctx, group: bool, id: &str, args: &HistoryArgs) -> anyhow::Result<bool> {
-    let store = HistoryStore::at_default_path(&ctx.uid).context("opening the history store")?;
-    let Some(stored) = store
-        .load(group, id)
-        .context("reading the synced history")?
-    else {
-        return Ok(false);
-    };
-    let conv = stored.to_synced();
-    let mut msgs: Vec<GroupMsg> = stored
-        .messages
-        .iter()
-        .map(|m| to_group_msg(&conv, m, &ctx.uid))
-        .collect();
-    if let Some(before) = &args.before {
-        let cutoff = msgs
-            .iter()
-            .find(|m| m.msg_id.as_str() == before)
-            .and_then(GroupMsg::ts_ms)
-            .with_context(|| format!("message {before} is not in the synced copy"))?;
-        msgs.retain(|m| m.ts_ms().is_some_and(|t| t < cutoff));
-    }
-    let skip = msgs.len().saturating_sub(args.limit as usize);
-    let shown = &msgs[skip..];
-    if args.out.json {
-        print_json(&serde_json::to_value(shown)?)?;
-        return Ok(true);
-    }
-    println!(
-        "From the copy synced from the phone ({} message(s), last synced {}):",
-        stored.messages.len(),
-        fmt_time(Some(stored.synced_at), false)
-    );
-    print_messages(ctx, shown);
-    if skip > 0 {
-        println!(
-            "({skip} older message(s): use `--limit` or `--before {}`)",
-            shown
-                .first()
-                .map(|m| m.msg_id.to_string())
-                .unwrap_or_default()
-        );
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_keeps_its_value_and_no_terminal_control() {
+        let value = json!({"name": "a\u{9b}2J\u{202e}b\u{7f}\u{1b}"});
+        let text = for_terminal(&value.to_string());
+        assert!(
+            !text
+                .chars()
+                .any(|c| c.is_control() || crate::table::steers(c)),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
 
     #[test]
     fn the_chat_cache_says_which_chats_are_hidden() {

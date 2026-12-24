@@ -4,10 +4,13 @@
 //! on the wire yet (`docs/re/api-verification.md`), so every failure prints the server's
 //! `error_code` and message as is.
 
+pub use crate::cli::{
+    MsgArgs, ReactArgs, ReactIcon, ReadArgs, RecallArgs, SendArgs, TargetType, ThreadArgs,
+    TypingArgs,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail};
-use clap::{Args, ValueEnum};
 use serde_json::Value;
 use zalo_client::api::unverified::{
     ClientMsgType, GroupReact, GroupUndo, React, ReactTarget, Reaction, SeenV2, SendText,
@@ -21,18 +24,6 @@ use zalo_client::{ApiCode, Error};
 
 use crate::chat::{Ctx, MAX_HISTORY, OutputArgs, parse, print_json};
 
-/// The chat a command acts on.
-#[derive(Args)]
-#[group(required = true, multiple = false)]
-pub struct ThreadArgs {
-    /// User id (a 1-1 chat; see `zalor friends`)
-    #[arg(long, value_name = "ID")]
-    pub user: Option<String>,
-    /// Group id (see `zalor groups`)
-    #[arg(long, value_name = "ID")]
-    pub group: Option<String>,
-}
-
 impl ThreadArgs {
     /// `(group, id)`.
     fn thread(&self) -> (bool, &str) {
@@ -42,69 +33,6 @@ impl ThreadArgs {
             (None, None) => (false, ""),
         }
     }
-}
-
-#[derive(Args)]
-pub struct SendArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    /// Message text (several words are joined with spaces)
-    #[arg(required = true, num_args = 1.., value_name = "TEXT")]
-    pub text: Vec<String>,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct TypingArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct ReadArgs {
-    /// User id of the 1-1 chat to mark read
-    #[arg(long, value_name = "ID")]
-    pub user: String,
-    /// How many of the peer's newest synced messages to mark read
-    #[arg(long, value_name = "N", default_value_t = 20,
-          value_parser = clap::value_parser!(u32).range(1..=500))]
-    pub limit: u32,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-/// Where a command finds the message it acts on, and overrides for one that is not stored.
-#[derive(Args)]
-pub struct MsgArgs {
-    #[command(flatten)]
-    pub to: ThreadArgs,
-    /// The message's server id (`msgId`; `zalor history` with `--json`, or what `zalor send`
-    /// printed)
-    #[arg(long = "msg", value_name = "MSG_ID")]
-    pub msg_id: String,
-    /// The message's client id (`cliMsgId`), for a message that is not in the synced copy or
-    /// the group's recent history (e.g. one just sent: `zalor send` prints it)
-    #[arg(long, value_name = "ID")]
-    pub cli_msg_id: Option<u64>,
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum ReactIcon {
-    /// `/-strong` (rType 3)
-    Like,
-    /// `/-heart` (rType 5)
-    Heart,
-    /// `:>` (rType 0)
-    Haha,
-    /// `:o` (rType 32)
-    Wow,
-    /// `:-((` (rType 2)
-    Cry,
-    /// `:-h` (rType 20)
-    Angry,
 }
 
 impl ReactIcon {
@@ -126,14 +54,6 @@ impl ReactIcon {
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum TargetType {
-    Text,
-    Photo,
-    Sticker,
-    File,
-}
-
 impl From<TargetType> for ClientMsgType {
     fn from(t: TargetType) -> Self {
         match t {
@@ -143,28 +63,6 @@ impl From<TargetType> for ClientMsgType {
             TargetType::File => Self::File,
         }
     }
-}
-
-#[derive(Args)]
-pub struct ReactArgs {
-    #[command(flatten)]
-    pub msg: MsgArgs,
-    /// The reaction
-    #[arg(long, value_enum, default_value = "like")]
-    pub icon: ReactIcon,
-    /// The target's type, for a message that is not stored (else taken from the message)
-    #[arg(long = "type", value_enum, value_name = "TYPE")]
-    pub kind: Option<TargetType>,
-    #[command(flatten)]
-    pub out: OutputArgs,
-}
-
-#[derive(Args)]
-pub struct RecallArgs {
-    #[command(flatten)]
-    pub msg: MsgArgs,
-    #[command(flatten)]
-    pub out: OutputArgs,
 }
 
 fn now_ms() -> i64 {
@@ -455,6 +353,7 @@ pub async fn recall(ctx: &Ctx, args: &RecallArgs) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser as _;
 
     #[test]
     fn errors_spell_out_the_server_code() {
@@ -483,7 +382,6 @@ mod tests {
 
     #[test]
     fn thread_args_parse() {
-        use clap::Parser as _;
         #[derive(clap::Parser)]
         struct T {
             #[command(flatten)]
