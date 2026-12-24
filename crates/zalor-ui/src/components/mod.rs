@@ -14,6 +14,7 @@ pub mod icon_button;
 pub mod list_row;
 pub mod loading;
 pub mod radio;
+pub mod scroll;
 pub mod section;
 pub mod switch;
 pub mod tabs;
@@ -49,13 +50,14 @@ pub(crate) fn touch_rows(ui: &mut egui::Ui) {
 pub(crate) fn menu_body<T>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> T) -> T {
     touch_rows(ui);
     let room = ui.ctx().content_rect().height() - 2.0 * crate::tokens::space::XL;
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .max_height(room)
         .show(ui, |ui| {
             touch_rows(ui);
             body(ui)
-        })
-        .inner
+        });
+    scroll::finger_scroll(ui, &scrolled);
+    scrolled.inner
 }
 
 /// A widget at `rect` inside room a painted layout already set aside: the cursor stays put.
