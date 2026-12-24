@@ -62,6 +62,8 @@ pub enum FileAction {
     ScanQr,
     /// Make the picture the open group's avatar.
     GroupAvatar,
+    /// Scan the sheet of paper in the picture, to send it to the open conversation.
+    ScanDocument,
     /// The rest are offered where there is a [`Platform`] (a phone).
     Share,
     SaveToGallery,
@@ -83,6 +85,8 @@ enum Job {
     Export(ExportTo),
     /// Open the picture in the photo editor, to send it to this conversation.
     Edit(ConvId),
+    /// Open the picture in the document scanner, for this conversation.
+    Scan(ConvId),
 }
 
 struct Pending {
@@ -153,6 +157,7 @@ impl FileJobs {
             FileAction::CopyImage => Job::CopyImage,
             FileAction::ScanQr => Job::ScanQr,
             FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
+            FileAction::ScanDocument => Job::Scan(state.active()?.clone()),
         };
         self.begin(state, url, name, job)
     }
@@ -253,6 +258,15 @@ pub(crate) fn take_edit_request(ctx: &Context) -> Option<(ConvId, PathBuf)> {
     ctx.data_mut(|d| d.remove_temp(edit_request_id()))
 }
 
+fn scan_request_id() -> egui::Id {
+    egui::Id::unique("zalor-scan-file")
+}
+
+/// The downloaded picture waiting to be opened in the document scanner, if any.
+pub(crate) fn take_scan_request(ctx: &Context) -> Option<(ConvId, PathBuf)> {
+    ctx.data_mut(|d| d.remove_temp(scan_request_id()))
+}
+
 /// Carries out `p.job` on the downloaded file; the banner text to show, if any.
 fn run(
     ctx: &Context,
@@ -305,6 +319,12 @@ fn run(
         Job::Edit(conv) => {
             let request = (conv.clone(), path.to_path_buf());
             ctx.data_mut(|d| d.insert_temp(edit_request_id(), request));
+            ctx.request_repaint();
+            Ok(None)
+        }
+        Job::Scan(conv) => {
+            let request = (conv.clone(), path.to_path_buf());
+            ctx.data_mut(|d| d.insert_temp(scan_request_id(), request));
             ctx.request_repaint();
             Ok(None)
         }

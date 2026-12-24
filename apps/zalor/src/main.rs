@@ -22,6 +22,8 @@ mod fake;
 mod launcher_search;
 mod media;
 mod notify;
+#[cfg(feature = "call-camera")]
+mod scan_camera;
 mod settings;
 mod speech;
 mod startup;
@@ -276,6 +278,8 @@ fn main() -> ExitCode {
     // The microphone, speaker and camera picked in Settings > Calls.
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
+    #[cfg(feature = "call-camera")]
+    scan_camera::register();
     zalor_ui::call_devices_ui::load();
     if loaded.autostart && autostart::sandbox().is_none() {
         // Keeps the entry's program path current; a failure only means it may point elsewhere.

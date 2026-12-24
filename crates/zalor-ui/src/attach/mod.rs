@@ -19,6 +19,7 @@ pub mod editor;
 #[cfg(test)]
 mod layout_tests;
 pub mod pick;
+pub mod scan;
 pub mod store;
 
 use crate::components::button::Button;
@@ -66,6 +67,8 @@ pub enum AttachRequest {
     EditPhotos,
     /// Draw on a blank canvas and send it as a photo.
     Doodle,
+    /// Scan a sheet of paper from a photo or the camera.
+    Scan,
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
@@ -98,6 +101,7 @@ pub struct AttachUi {
     docs: Option<(ConvId, MyDocsPicker)>,
     bank: Option<(ConvId, BankDialog)>,
     editing: Option<editing::Editing>,
+    scanning: Option<(ConvId, scan::ScanDialog)>,
     notice: Option<String>,
     /// The picked and shared files being uploaded.
     pub(crate) sent: SentCopies,
@@ -127,6 +131,7 @@ impl AttachUi {
             docs: None,
             bank: None,
             editing: None,
+            scanning: None,
             notice: None,
             sent: SentCopies::default(),
             show_toolbar: true,
@@ -143,6 +148,8 @@ impl AttachUi {
         self.unowned = self.store.unowned();
         // An open dialog is about the account that left.
         self.bank = None;
+        self.editing = None;
+        self.scanning = None;
     }
 
     /// Starts `request` for `conv`. Returns commands to dispatch (the bank list).
@@ -162,6 +169,9 @@ impl AttachUi {
             }
             AttachRequest::EditPhotos => self.open_dialog(conv, PickKind::EditPhotos),
             AttachRequest::Doodle => self.doodle(conv),
+            AttachRequest::Scan => {
+                self.scanning = Some((conv.clone(), scan::ScanDialog::default()));
+            }
             AttachRequest::ShareContact => {
                 self.contacts = Some((conv.clone(), ContactPicker::default()));
             }
@@ -272,6 +282,7 @@ impl AttachUi {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()
+            || self.scanning.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
         let (dropped, pasted) = ctx.input_mut(|i| {
             #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -381,6 +392,10 @@ impl AttachUi {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((conv, path)) = crate::files::take_edit_request(ctx) {
             self.edit_downloaded(&conv, path);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((conv, path)) = crate::files::take_scan_request(ctx) {
+            self.scanning = Some((conv, scan::ScanDialog::with_file(path)));
         }
         let mut done = Vec::new();
         for (i, (conv, kind, rx)) in self.dialogs.iter().enumerate() {
@@ -538,6 +553,7 @@ impl AttachUi {
             }
         }
         self.editor_ui(ctx, core);
+        self.scanner_ui(ctx, core);
         if let Some((conv, picker)) = &mut self.contacts {
             match picker.show(ctx, core.state()) {
                 ContactOutcome::Open => {}
@@ -614,6 +630,43 @@ impl AttachUi {
                 }
             }
         }
+    }
+
+    fn scanner_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let Some((conv, dialog)) = &mut self.scanning else {
+            return;
+        };
+        let conv = conv.clone();
+        match dialog.show(ctx) {
+            scan::ScanOutcome::Open => return,
+            scan::ScanOutcome::Cancel => {}
+            scan::ScanOutcome::Pictures(pages) => {
+                for batch in pages.chunks(MAX_PER_SEND) {
+                    let photos = batch
+                        .iter()
+                        .cloned()
+                        .map(|(name, png, dims)| pick::photo_from_png(&name, png, dims))
+                        .collect();
+                    let now = time_fmt::now();
+                    let cmd =
+                        core.state_mut()
+                            .send_photos(&conv, photos, self.prefs.hd_photos, now);
+                    core.dispatch_all(cmd);
+                }
+            }
+            scan::ScanOutcome::Pdf(bytes) => {
+                let size = bytes.len() as u64;
+                let source = zalor_model::MediaSource::Bytes {
+                    name: "scan.pdf".to_owned(),
+                    data: Arc::from(bytes),
+                };
+                let cmd = core
+                    .state_mut()
+                    .send_files(&conv, vec![(source, size)], time_fmt::now());
+                core.dispatch_all(cmd);
+            }
+        }
+        self.scanning = None;
     }
 
     /// The saved bank accounts that wait for their owner.

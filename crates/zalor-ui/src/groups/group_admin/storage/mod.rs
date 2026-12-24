@@ -52,10 +52,9 @@ impl Tab {
     fn empty(self) -> &'static str {
         match self {
             Self::Media => t("info.no_photos"),
-            Self::Files => t("info.no_files"),
+            Self::Files | Self::Largest => t("info.no_files"),
             Self::Links => t("info.no_links"),
             Self::Voices => t("info.no_voices"),
-            Self::Largest => t("info.no_files"),
         }
     }
 }
