@@ -89,6 +89,10 @@ pollster = "1.0"
 # notifications and the launcher badge. Same zbus 5 and flavour notify-rust and ksni already use.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
+# ShellExecute for opening received files, without a command interpreter in between (MIT).
+[target.'cfg(windows)'.dependencies]
+open = "5"
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
 

@@ -117,8 +117,11 @@ fn a_downloaded_file_is_reopened_without_downloading_again() {
         })
         .collect();
     assert_eq!(paths[0], paths[1]);
+    // Compared as path components: the separator differs on Windows.
     assert!(
-        paths[0].contains(&format!("media/{UID}/ZaloDownloads")),
+        std::path::Path::new(&paths[0])
+            .parent()
+            .is_some_and(|p| p.ends_with(format!("media/{UID}/ZaloDownloads"))),
         "{}",
         paths[0]
     );

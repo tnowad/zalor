@@ -1299,6 +1299,8 @@ mod tests {
     #[test]
     fn the_shortcuts_page_lists_the_registry() {
         let mut h = Harness::new(Page::Shortcuts);
+        // Key names differ on macOS (checked in `shortcuts`).
+        h.ctx.set_os(egui::os::OperatingSystem::Nix);
         let shapes = with_lang(Lang::En, || {
             h.frame(Vec::new());
             h.frame(Vec::new())
@@ -1318,6 +1320,7 @@ mod tests {
     #[test]
     fn the_shortcut_list_covers_the_registry() {
         let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Nix);
         crate::fonts::install(&ctx);
         let mut output = ctx.run_ui(
             egui::RawInput {
