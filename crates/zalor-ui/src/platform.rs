@@ -116,6 +116,12 @@ pub enum Incoming {
 /// was not meant for whoever signs in later.
 pub(crate) const SIGNED_OUT_SHARE_MS: i64 = 5 * 60 * 1000;
 
+/// Whether what has waited since `since` for a sign-in has waited too long. A clock set back
+/// must not keep it for longer.
+pub(crate) fn share_too_old(since: i64, now: i64) -> bool {
+    !(0..SIGNED_OUT_SHARE_MS).contains(&(now - since))
+}
+
 /// A share not looked at yet.
 struct Waiting {
     share: Share,
@@ -127,8 +133,7 @@ struct Waiting {
 
 impl Waiting {
     fn expired(&self, now: i64) -> bool {
-        // A clock set back must not keep it for longer.
-        self.signed_out && !(0..SIGNED_OUT_SHARE_MS).contains(&(now - self.at))
+        self.signed_out && share_too_old(self.at, now)
     }
 }
 

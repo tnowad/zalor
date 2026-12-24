@@ -992,11 +992,11 @@ impl UiApp {
             .any(|l| matches!(l, LaunchIntent::SendFiles(_)));
         if waiting {
             let since = *self.send_files_since.get_or_insert(now);
-            let left = since + crate::platform::SIGNED_OUT_SHARE_MS - now;
-            if left > 0 {
-                next = Some(next.map_or(left, |n| n.min(left)));
-            } else {
+            if crate::platform::share_too_old(since, now) {
                 self.drop_send_files();
+            } else {
+                let left = since + crate::platform::SIGNED_OUT_SHARE_MS - now;
+                next = Some(next.map_or(left, |n| n.min(left)));
             }
         }
         if let Some(ms) = next {
@@ -1099,7 +1099,7 @@ impl UiApp {
         if self
             .send_files_since
             .take()
-            .is_some_and(|since| now - since >= crate::platform::SIGNED_OUT_SHARE_MS)
+            .is_some_and(|since| crate::platform::share_too_old(since, now))
         {
             self.drop_send_files();
         }
@@ -1134,10 +1134,13 @@ impl UiApp {
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
         for share in shares {
+            let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),
                 None => self.send_to = SendToDialog::shared(share),
             }
+            // Past the dialog's limit: nothing will send them.
+            discard_copies(&left_out(files, self.send_to.as_ref()));
         }
         let Some(dialog) = &mut self.send_to else {
             return;
@@ -2573,6 +2576,15 @@ struct HeldOpen {
 /// How long a notification's conversation is waited for.
 const OPEN_WAIT_MS: i64 = 30_000;
 
+/// The `files` the "Send to..." picker did not take.
+fn left_out(
+    mut files: Vec<std::path::PathBuf>,
+    dialog: Option<&SendToDialog>,
+) -> Vec<std::path::PathBuf> {
+    files.retain(|f| !dialog.is_some_and(|d| d.files().contains(f)));
+    files
+}
+
 /// Deletes the private copies among `files`, where the platform makes any.
 fn discard_copies(files: &[std::path::PathBuf]) {
     if !files.is_empty()
@@ -3450,6 +3462,12 @@ mod tests {
         h.frame(&mut rig, vec![]);
         assert_eq!(rig.app.launches, [LaunchIntent::NewMessage]);
 
+        // A clock set back does not keep them.
+        rig.app.launches = vec![files()];
+        rig.app.send_files_since = Some(time_fmt::now().millis() + 60_000);
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.launches.is_empty());
+
         // Expired between the last signed-out frame and the sign-in.
         rig.app.launches = vec![files()];
         rig.app.send_files_since = Some(past);
@@ -3669,6 +3687,16 @@ mod tests {
                 assert!(!painted.contains_key(gone), "{gone}: {painted:?}");
             }
         }
+    }
+
+    #[test]
+    fn files_past_the_pickers_limit_are_left_out() {
+        let own = std::env::current_exe().unwrap();
+        let gone = std::path::PathBuf::from("not-taken");
+        let files = vec![own.clone(), gone.clone()];
+        let dialog = SendToDialog::new(files.clone());
+        assert_eq!(left_out(files.clone(), dialog.as_ref()), [gone]);
+        assert_eq!(left_out(files.clone(), None), files);
     }
 
     fn nothing_hidden() -> ClientEvent {
