@@ -1,0 +1,474 @@
+//! The platform-independent half of the Android app's notifications and background delivery:
+//! what a conversation's notification holds, when the network is worth a reconnect, the
+//! "background delivery" switch and the settings the rules need between runs. The Java and JNI
+//! half is `apps/zalor-android`. It lives here so it is tested on the desktop.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use zalor_model::{ConvId, MuteUpdate};
+
+use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
+use crate::i18n::Lang;
+use crate::mute::{ExceptionList, MuteList};
+use crate::notify_rules::{Toast, newly_read};
+use crate::shell::MessageNotice;
+
+// ---- the background delivery switch -----------------------------------------------------------
+
+static BACKGROUND_DELIVERY: AtomicBool = AtomicBool::new(true);
+
+type Leave = Box<dyn Fn() -> bool + Send>;
+static LEAVE: Mutex<Option<Leave>> = Mutex::new(None);
+
+/// Whether the user wants messages to keep arriving while the app is in the background.
+pub fn background_delivery() -> bool {
+    BACKGROUND_DELIVERY.load(Ordering::Relaxed)
+}
+
+pub fn set_background_delivery(on: bool) {
+    BACKGROUND_DELIVERY.store(on, Ordering::Relaxed);
+}
+
+/// What Back on the chat list does instead of quitting: `handler` returns `true` when it put the
+/// app in the background (quitting ends the connection).
+pub fn set_leave_handler(handler: Leave) {
+    *LEAVE.lock().unwrap_or_else(PoisonError::into_inner) = Some(handler);
+}
+
+/// Runs the handler of [`set_leave_handler`].
+pub fn leave_to_background() -> bool {
+    LEAVE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(|handler| handler())
+}
+
+// ---- settings kept between runs ---------------------------------------------------------------
+
+/// The part of the preferences that decides notifications (and the theme and language, which
+/// would otherwise override the saved ones on start). The Android app keeps it in a private file.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredPrefs {
+    pub background_off: bool,
+    pub theme: ThemeChoice,
+    pub language: String,
+    pub notify: NotifyPrefs,
+    pub mutes: MuteList,
+    pub mute_exceptions: ExceptionList,
+    pub muted_callers: BTreeSet<String>,
+    pub mutes_synced: bool,
+    pub app_lock: zalor_model::app_lock::LockStore,
+}
+
+impl StoredPrefs {
+    pub fn from_prefs(prefs: &AppPrefs, background: bool) -> Self {
+        Self {
+            background_off: !background,
+            theme: prefs.theme,
+            language: prefs
+                .language
+                .map(|l| l.code().to_owned())
+                .unwrap_or_default(),
+            notify: prefs.notify,
+            mutes: (*prefs.mutes).clone(),
+            mute_exceptions: (*prefs.mute_exceptions).clone(),
+            muted_callers: (*prefs.muted_callers).clone(),
+            mutes_synced: prefs.mutes_synced,
+            app_lock: (*prefs.app_lock).clone(),
+        }
+    }
+
+    pub fn to_prefs(&self) -> AppPrefs {
+        AppPrefs {
+            theme: self.theme,
+            language: Lang::from_code(&self.language),
+            notify: self.notify,
+            mutes: Arc::new(self.mutes.clone()),
+            mute_exceptions: Arc::new(self.mute_exceptions.clone()),
+            muted_callers: Arc::new(self.muted_callers.clone()),
+            mutes_synced: self.mutes_synced,
+            app_lock: Arc::new(self.app_lock.clone()),
+            ..AppPrefs::default()
+        }
+    }
+}
+
+/// `mutes` with the server's changes the window has not applied yet: it draws nothing in the
+/// background, and a chat muted on another device must stay quiet there too.
+pub fn mutes_with_pending(mutes: &MuteList, pending: &[MuteUpdate], synced: bool) -> MuteList {
+    let mut mutes = mutes.clone();
+    for update in pending {
+        match update {
+            MuteUpdate::Replace(entries) => {
+                if synced {
+                    mutes = MuteList::default();
+                }
+                for e in entries {
+                    mutes.mute(e.conv.as_str(), e.until_ms);
+                }
+            }
+            MuteUpdate::One {
+                conv,
+                until_ms: Some(until),
+            } => mutes.mute(conv.as_str(), *until),
+            MuteUpdate::One { conv, .. } => mutes.unmute(conv.as_str()),
+        }
+    }
+    mutes
+}
+
+// ---- conversation notifications ---------------------------------------------------------------
+
+/// Lines kept per conversation (Android shows the last few).
+const MAX_LINES: usize = 8;
+/// A conversation that just made a sound stays quiet this long.
+const ALERT_GAP: Duration = Duration::from_secs(5);
+
+/// One message of a conversation's notification.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Line {
+    pub sender: String,
+    pub text: String,
+    pub ts_ms: i64,
+}
+
+/// A conversation's notification as it should look now.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Post {
+    pub conv: ConvId,
+    pub title: String,
+    pub group: bool,
+    /// Oldest first.
+    pub lines: Vec<Line>,
+    /// Offer "Reply" and "Mark as read".
+    pub actions: bool,
+    /// Make a sound (or vibrate); otherwise update quietly.
+    pub alert: bool,
+}
+
+zalo_redact::redacted_debug!(struct Line { ts_ms });
+zalo_redact::redacted_debug!(struct Post { conv, group, actions, alert });
+
+#[derive(Default)]
+struct Thread {
+    lines: VecDeque<Line>,
+    alerted: Option<Instant>,
+    /// Whether the last message's text could show.
+    preview: bool,
+}
+
+/// The conversation notifications on screen.
+#[derive(Default)]
+pub struct Board {
+    threads: BTreeMap<ConvId, Thread>,
+    /// The conversations with unread messages at the last report, sorted.
+    unread: Vec<ConvId>,
+}
+
+impl Board {
+    /// Adds `notice`. `preview`: its text may be shown; `locked`: the app lock is on.
+    pub fn push(
+        &mut self,
+        notice: MessageNotice,
+        preview: bool,
+        locked: bool,
+        now: Instant,
+    ) -> Post {
+        let conv = notice.conv.clone();
+        let (group, ts_ms) = (notice.group, notice.ts.millis());
+        let hidden = locked || notice.private;
+        let request = notice.request;
+        let conv_name = notice.conv_name.clone();
+        let sender_name = notice.sender_name.clone();
+        let (heading, mut text) = Toast::Conversation {
+            latest: notice,
+            count: 1,
+        }
+        .content(preview);
+        // `content` reads the global lock; the parameter covers a caller that knows better.
+        if locked {
+            crate::i18n::t("notify.locked").clone_into(&mut text);
+        }
+        let (title, sender) = if hidden {
+            ("Zalo".to_owned(), "Zalo".to_owned())
+        } else if request {
+            (heading.clone(), heading)
+        } else {
+            (conv_name, sender_name)
+        };
+        let thread = self.threads.entry(conv.clone()).or_default();
+        // Nothing written before the lock, or before previews were turned off, stays readable.
+        if hidden || (thread.preview && !preview) {
+            thread.lines.clear();
+        }
+        thread.preview = preview;
+        thread.lines.push_back(Line {
+            sender,
+            text,
+            ts_ms,
+        });
+        while thread.lines.len() > MAX_LINES {
+            thread.lines.pop_front();
+        }
+        let alert = thread
+            .alerted
+            .is_none_or(|at| now.duration_since(at) >= ALERT_GAP);
+        if alert {
+            thread.alerted = Some(now);
+        }
+        Post {
+            conv,
+            title,
+            group: group && !hidden,
+            lines: thread.lines.iter().cloned().collect(),
+            actions: !hidden && !request,
+            alert,
+        }
+    }
+
+    /// Takes the report of which conversations have unread messages (sorted) and returns those
+    /// whose notifications should go: they were read, here or on another device.
+    pub fn unread(&mut self, now: &[ConvId]) -> Vec<ConvId> {
+        let read = newly_read(&self.unread, now);
+        self.unread = now.to_vec();
+        read.into_iter().filter(|conv| self.remove(conv)).collect()
+    }
+
+    /// Forgets every notification (the app lock engaged).
+    pub fn clear(&mut self) {
+        self.threads.clear();
+    }
+
+    /// Forgets `conv` (dismissed, read or replied to). Returns whether it was there.
+    pub fn remove(&mut self, conv: &ConvId) -> bool {
+        self.threads.remove(conv).is_some()
+    }
+}
+
+// ---- reconnecting -----------------------------------------------------------------------------
+
+/// The least time between two reconnects asked for by the platform.
+const RECONNECT_GAP: Duration = Duration::from_secs(10);
+
+/// Decides which network reports are worth a reconnect: a different default network than before
+/// (Wi-Fi to mobile data, or back after none), or leaving Doze.
+#[derive(Default)]
+pub struct NetworkGate {
+    /// The default network; `None` after it was lost.
+    current: Option<i64>,
+    /// A network has been reported: the next different one is a change.
+    started: bool,
+    asked: Option<Instant>,
+}
+
+impl NetworkGate {
+    /// The default network is now `id`. The first report is the network the app started on.
+    pub fn available(&mut self, id: i64, now: Instant) -> bool {
+        let changed = self.started && self.current != Some(id);
+        (self.current, self.started) = (Some(id), true);
+        changed && self.ask(now)
+    }
+
+    pub fn lost(&mut self, id: i64) {
+        if self.current == Some(id) {
+            self.current = None;
+        }
+    }
+
+    /// The device left Doze.
+    pub fn woke(&mut self, now: Instant) -> bool {
+        self.ask(now)
+    }
+
+    fn ask(&mut self, now: Instant) -> bool {
+        let due = self
+            .asked
+            .is_none_or(|at| now.duration_since(at) >= RECONNECT_GAP);
+        if due {
+            self.asked = Some(now);
+        }
+        due
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{MuteEntry, Timestamp};
+
+    use super::*;
+    use crate::shell::NoticeKind;
+
+    fn notice(conv: &str, text: &str) -> MessageNotice {
+        MessageNotice {
+            conv: ConvId::new(conv),
+            conv_name: "Nhóm".into(),
+            group: true,
+            sender_name: "Lan".into(),
+            preview: text.into(),
+            ts: Timestamp(1),
+            request: false,
+            mention: false,
+            everyone: false,
+            reminder: false,
+            avatar_url: None,
+            private: false,
+            kind: NoticeKind::Message,
+        }
+    }
+
+    #[test]
+    fn a_conversation_groups_its_messages_and_sounds_once_in_a_burst() {
+        let mut board = Board::default();
+        let start = Instant::now();
+        let first = board.push(notice("g", "one"), true, false, start);
+        assert!(first.alert && first.actions && first.group);
+        assert_eq!(first.title, "Nhóm");
+        let second = board.push(
+            notice("g", "two"),
+            true,
+            false,
+            start + Duration::from_secs(1),
+        );
+        assert!(!second.alert);
+        let texts: Vec<_> = second.lines.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["one", "two"]);
+        assert!(
+            board
+                .push(notice("g", "three"), true, false, start + ALERT_GAP)
+                .alert
+        );
+        for i in 0..20 {
+            board.push(notice("g", &i.to_string()), true, false, start);
+        }
+        assert_eq!(
+            board.push(notice("g", "x"), true, false, start).lines.len(),
+            MAX_LINES
+        );
+    }
+
+    #[test]
+    fn previews_off_keep_the_text_out() {
+        let mut board = Board::default();
+        let post = board.push(notice("g", "secret"), false, false, Instant::now());
+        assert!(!post.lines[0].text.contains("secret"));
+        // Turned off later: the text already held does not come back with the next message.
+        board.push(notice("h", "secret"), true, false, Instant::now());
+        let post = board.push(notice("h", "secret"), false, false, Instant::now());
+        assert!(post.lines.iter().all(|l| !l.text.contains("secret")));
+    }
+
+    #[test]
+    fn clearing_forgets_the_text() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        board.push(notice("g", "one"), true, false, now);
+        board.clear();
+        assert_eq!(
+            board.push(notice("g", "two"), true, false, now).lines.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn locked_or_hidden_tells_nothing_and_offers_no_actions() {
+        for (locked, private) in [(true, false), (false, true)] {
+            let mut board = Board::default();
+            let now = Instant::now();
+            board.push(notice("g", "secret"), true, false, now);
+            let mut n = notice("g", "secret");
+            n.private = private;
+            let post = board.push(n, true, locked, now);
+            assert_eq!(post.title, "Zalo");
+            assert!(!post.actions && !post.group);
+            assert_eq!(post.lines.len(), 1, "older text is dropped");
+            assert!(
+                post.lines
+                    .iter()
+                    .all(|l| l.sender == "Zalo" && !l.text.contains("secret"))
+            );
+        }
+    }
+
+    #[test]
+    fn a_friend_request_has_no_actions() {
+        let mut board = Board::default();
+        let mut n = notice("u", "hi");
+        n.request = true;
+        assert!(!board.push(n, true, false, Instant::now()).actions);
+    }
+
+    #[test]
+    fn reading_a_conversation_clears_only_its_notification() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        let (a, b) = (ConvId::new("a"), ConvId::new("b"));
+        board.push(notice("a", "1"), true, false, now);
+        board.push(notice("b", "2"), true, false, now);
+        assert!(board.unread(&[a.clone(), b.clone()]).is_empty());
+        assert_eq!(
+            board.unread(std::slice::from_ref(&b)),
+            std::slice::from_ref(&a)
+        );
+        assert!(!board.remove(&a) && board.remove(&b));
+        // Never on screen: nothing to take away.
+        assert!(board.unread(&[]).is_empty());
+    }
+
+    #[test]
+    fn pending_server_mutes_apply_before_the_window_does() {
+        let mut mutes = MuteList::default();
+        mutes.mute("a", i64::MAX);
+        let one = |conv: &str, until_ms| MuteUpdate::One {
+            conv: ConvId::new(conv),
+            until_ms,
+        };
+        let got = mutes_with_pending(&mutes, &[one("b", Some(i64::MAX)), one("a", None)], true);
+        assert!(got.is_muted("b", 0) && !got.is_muted("a", 0));
+        let replace = MuteUpdate::Replace(vec![MuteEntry {
+            conv: ConvId::new("c"),
+            until_ms: i64::MAX,
+        }]);
+        let first = mutes_with_pending(&mutes, std::slice::from_ref(&replace), false);
+        assert!(first.is_muted("a", 0) && first.is_muted("c", 0));
+        let synced = mutes_with_pending(&mutes, &[replace], true);
+        assert!(!synced.is_muted("a", 0) && synced.is_muted("c", 0));
+    }
+
+    #[test]
+    fn stored_prefs_round_trip() {
+        let mut prefs = AppPrefs::default();
+        prefs.notify.preview = false;
+        prefs.language = Some(Lang::Vi);
+        Arc::make_mut(&mut prefs.mutes).mute("a", i64::MAX);
+        let stored = StoredPrefs::from_prefs(&prefs, false);
+        let json = serde_json::to_string(&stored).unwrap();
+        let back: StoredPrefs = serde_json::from_str(&json).unwrap();
+        assert!(back == stored && back.background_off);
+        assert_eq!(back.to_prefs(), prefs);
+        // A missing file or field keeps delivery on.
+        let empty: StoredPrefs = serde_json::from_str("{}").unwrap();
+        assert!(!empty.background_off && empty.notify.enabled);
+    }
+
+    #[test]
+    fn only_a_changed_network_or_a_wake_reconnects() {
+        let mut gate = NetworkGate::default();
+        let t = Instant::now();
+        assert!(!gate.available(1, t), "the network the app started on");
+        assert!(!gate.available(1, t));
+        assert!(gate.available(2, t));
+        assert!(!gate.available(3, t + Duration::from_secs(1)), "too soon");
+        gate.lost(3);
+        assert!(gate.available(3, t + RECONNECT_GAP), "back after a loss");
+        gate.lost(99);
+        assert!(!gate.available(3, t + RECONNECT_GAP * 2));
+        assert!(gate.woke(t + RECONNECT_GAP * 3));
+        assert!(!gate.woke(t + RECONNECT_GAP * 3 + Duration::from_secs(1)));
+    }
+}

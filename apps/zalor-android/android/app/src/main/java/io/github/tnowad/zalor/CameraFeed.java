@@ -17,6 +17,7 @@ import android.media.ImageReader;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.util.Size;
 import android.view.Surface;
 
@@ -82,6 +83,14 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
         thread.start();
         handler = new Handler(thread.getLooper());
         activity.getApplication().registerActivityLifecycleCallbacks(this);
+        // Started while the app is paused: wait for the resume. Asked on the main thread, where
+        // the callbacks above run, so that a resume cannot slip in between.
+        new Handler(Looper.getMainLooper()).post(() -> {
+            Notify notify = Notify.get();
+            if (notify != null && !notify.resumed()) {
+                handler.post(() -> paused = true);
+            }
+        });
         Permissions.request(activity, Manifest.permission.CAMERA, granted -> {
             if (granted) {
                 handler.post(this::open);

@@ -27,6 +27,11 @@ impl State {
         })
     }
 
+    /// The mute changes from the server that [`Self::take_mute_updates`] has not taken yet.
+    pub fn pending_mute_updates(&self) -> &[MuteUpdate] {
+        &self.list.mute_inbox
+    }
+
     /// The mute changes the server reported since the last call, for the settings to apply.
     pub fn take_mute_updates(&mut self) -> Vec<MuteUpdate> {
         std::mem::take(&mut self.list.mute_inbox)

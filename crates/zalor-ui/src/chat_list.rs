@@ -2,16 +2,22 @@
 //! (docs/ui-reference.md §3).
 
 use crate::components::badge::{self, Badge};
+use crate::components::button::Button;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
+use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::{focus_ring, menu_body, place};
 use crate::i18n::{t, tf};
 use crate::tokens::size::AVATAR;
+use crate::tokens::{radius, size, space, text};
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, ScrollArea, Sense, TextFormat, Ui,
-    vec2,
+    Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, Response, Role, ScrollArea, Sense,
+    TextFormat, Ui, WidgetInfo, vec2,
 };
 use zalor_model::search::search_filtered;
 use zalor_model::{
@@ -22,11 +28,10 @@ use crate::chat_list_menu::{self, LabelManager, ListIntent, MenuOutput};
 use crate::model::ModelCore;
 use crate::search_panel::{SearchPanel, SearchPick};
 use crate::theme::{self, Palette};
-use crate::{icons, time_fmt};
+use crate::{icons, input_mode, time_fmt};
 
 /// Row pitch: the 70 px selection fill plus a 4 px gap above and below.
-const ROW_HEIGHT: f32 = 78.0;
-const SEARCH_HEIGHT: f32 = 32.0;
+const ROW_HEIGHT: f32 = size::ROW_CHAT;
 /// The margin of the list's frame in `app.rs` (`list_frame`). The list bleeds over it so its
 /// rows and dividers run edge to edge like the reference; set both to 0 if that margin goes.
 const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
@@ -34,7 +39,11 @@ const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
 const HEADER_INSET: f32 = 16.0;
 /// Space above the search field: the reference puts it 16 px from the top.
 const HEADER_TOP: f32 = 16.0;
-const TAB_HEIGHT: f32 = 32.0;
+
+/// The height of the tab row and the "Strangers" line.
+fn tab_height(ui: &Ui) -> f32 {
+    input_mode::target(ui.ctx(), size::CONTROL)
+}
 
 /// The people the global search's sender chip offers for a query and model revision.
 type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
@@ -157,40 +166,41 @@ impl ChatList {
     /// `inset` px from the column's edges, starting [`HEADER_TOP`] from its top.
     fn header_row(&mut self, ui: &mut Ui, inset: f32) {
         ui.add_space(HEADER_TOP - FRAME_MARGIN.y);
+        let side = input_mode::target(ui.ctx(), size::CONTROL);
         let row = ui.horizontal(|ui| {
             let spacing = ui.spacing_mut();
             spacing.item_spacing.x = 0.0;
             ui.add_space(inset);
-            let width = (ui.available_width() - inset - 6.0 - 2.0 * SEARCH_HEIGHT - 2.0).max(80.0);
-            ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
-                let field = search_field(ui, "zalor-chat-search", &mut self.search);
+            let width = (ui.available_width() - inset - space::S - 2.0 * side - 2.0).max(80.0);
+            ui.allocate_ui(vec2(width, side), |ui| {
+                let field = TextField::search("zalor-chat-search", &mut self.search)
+                    .hint(t("chats.search"))
+                    .style(FieldStyle::Filled)
+                    .show(ui);
                 self.search_focused = field.has_focus();
                 if std::mem::take(&mut self.focus_search) {
                     field.request_focus();
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             // The add-friend flow lives on the Contacts page: the window opens it.
-            if crate::widgets::thin_icon_button(
-                ui,
-                SEARCH_HEIGHT,
-                t("chats.add_friend"),
-                false,
-                &|p, c, color| crate::widgets::thin_glyph(p, c, icons::USER_PLUS, 20.0, color),
-            )
-            .clicked()
+            let add_friend = |p: &egui::Painter, c, color| {
+                crate::widgets::thin_glyph(p, c, icons::USER_PLUS, 20.0, color);
+            };
+            if IconButton::painted(t("chats.add_friend"), &add_friend)
+                .show(ui)
+                .clicked()
             {
                 self.add_friend = true;
             }
             ui.add_space(2.0);
-            if crate::widgets::thin_icon_button(
-                ui,
-                SEARCH_HEIGHT,
-                t("chats.create_group"),
-                self.new_group.is_some(),
-                &|p, c, color| crate::widgets::paint_users_plus(p, c, 20.0, color),
-            )
-            .clicked()
+            let create = |p: &egui::Painter, c, color| {
+                crate::widgets::paint_users_plus(p, c, 20.0, color);
+            };
+            if IconButton::painted(t("chats.create_group"), &create)
+                .active(self.new_group.is_some())
+                .show(ui)
+                .clicked()
             {
                 self.new_group = Some(crate::new_group::NewGroupDialog::default());
             }
@@ -321,24 +331,22 @@ impl ChatList {
                 .collect()
         };
         if rows.is_empty() && favorite.is_none() {
-            ui.add_space(16.0);
-            ui.vertical_centered(|ui| {
-                ui.weak(if mentions.is_some() {
-                    t("list.no_mention_conversations")
-                } else if unread_only {
-                    t("list.no_unread_conversations")
-                } else if filter.is_some() {
-                    t("list.no_label_conversations")
-                } else {
-                    t("chats.no_conversations")
-                });
-            });
+            EmptyState::new(if mentions.is_some() {
+                t("list.no_mention_conversations")
+            } else if unread_only {
+                t("list.no_unread_conversations")
+            } else if filter.is_some() {
+                t("list.no_label_conversations")
+            } else {
+                t("chats.no_conversations")
+            })
+            .show(ui);
             return None;
         }
 
         let now = time_fmt::now();
         let mut clicked = favorite;
-        ScrollArea::vertical().auto_shrink(false).show_rows(
+        let scrolled = ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             ROW_HEIGHT,
             rows.len(),
@@ -392,6 +400,7 @@ impl ChatList {
                 }
             },
         );
+        finger_scroll(ui, &scrolled);
         clicked
     }
 
@@ -799,12 +808,13 @@ fn looks_like_phone(query: &str) -> bool {
 
 /// "Find friend via phone number": the server is asked only on the click.
 fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.button(tf("search.find_phone", &[("phone", phone)]))
-            .clicked()
-    })
-    .inner
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            let label = tf("search.find_phone", &[("phone", phone)]);
+            Button::secondary(&label).full_width().show(ui).clicked()
+        })
+        .inner
 }
 
 /// Whether the "Mentions me" filter lets `conv` through; the open conversation stays.
@@ -849,47 +859,39 @@ fn label_filter(
         None => t("list.filter_title").to_owned(),
     };
     let centre_y = tab_row.center().y - 1.0;
-
-    // "…": 24 points wide, its right edge at the header's inset.
-    let dots = Rect::from_center_size(
-        Pos2::new(tab_row.max.x - HEADER_INSET - 12.0, centre_y),
-        vec2(24.0, 24.0),
-    );
-    let response = ui
-        .interact(dots, ui.scope_id().with("list-more"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(t("common.more"));
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(dots, CornerRadius::same(4), p.row_hover);
-    }
-    for dx in [-6.0, 0.0, 6.0] {
-        ui.painter()
-            .circle_filled(dots.center() + vec2(dx, 0.0), 1.6, p.text);
-    }
+    let response = more_button(ui, tab_row.max.x - HEADER_INSET, centre_y);
     egui::Popup::menu(&response).show(|ui| {
         ui.set_min_width(170.0);
-        if ui.button(t("list.mark_all_read")).clicked() {
-            picked = Some(FilterPick::MarkAllRead);
-            ui.close();
-        }
+        menu_body(ui, |ui| {
+            if ui.button(t("list.mark_all_read")).clicked() {
+                picked = Some(FilterPick::MarkAllRead);
+                ui.close();
+            }
+        });
     });
 
-    // "Labels" with its caret, left of the dots.
-    let galley = ui
-        .painter()
-        .layout_no_wrap(title, theme::regular(14.0), p.text);
+    // "Labels" with its caret, left of the dots; a long label name is cut short of the tabs.
+    let right = response.rect.min.x - 10.0;
     let caret = ui.painter().layout_no_wrap(
         icons::CARET_DOWN.to_owned(),
-        FontId::proportional(18.0),
+        FontId::proportional(size::ICON),
         p.text,
     );
-    let right = dots.min.x - 10.0;
-    let width = galley.size().x + 8.0 + caret.size().x;
-    let area = Rect::from_min_size(Pos2::new(right - width, centre_y - 12.0), vec2(width, 24.0));
+    let room = right - tab_row.min.x - space::M - caret.size().x;
+    let mut job = LayoutJob::default();
+    job.append(&title, 0.0, format(theme::regular(text::BODY), p.text));
+    let galley = elided(ui, job, room.max(20.0));
+    let width = galley.size().x + space::M + caret.size().x;
+    let height = input_mode::target(ui.ctx(), 24.0);
+    let area = Rect::from_min_size(
+        Pos2::new(right - width, centre_y - height / 2.0),
+        vec2(width, height),
+    );
     let response = ui
         .interact(area, ui.scope_id().with("list-labels"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+    focus_ring(ui, &response, area, radius::SMALL, p.primary);
     ui.painter().galley(
         Pos2::new(area.min.x, centre_y - galley.size().y / 2.0),
         galley.clone(),
@@ -897,15 +899,38 @@ fn label_filter(
     );
     ui.painter().galley(
         Pos2::new(
-            area.min.x + galley.size().x + 8.0,
+            area.min.x + galley.size().x + space::M,
             centre_y - caret.size().y / 2.0 + 1.0,
         ),
         caret,
         Color32::PLACEHOLDER,
     );
-    egui::Popup::menu(&response)
-        .show(|ui| filter_menu(ui, state, current, unread_only, mention_days, &mut picked));
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(170.0);
+        menu_body(ui, |ui| {
+            filter_menu(ui, state, current, unread_only, mention_days, &mut picked);
+        });
+    });
     picked
+}
+
+/// The "…" button, its right edge at `right`.
+fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
+    let side = input_mode::target(ui.ctx(), 24.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(right - side, centre_y - side / 2.0),
+        vec2(side, side),
+    );
+    let dots = |painter: &egui::Painter, centre: Pos2, color: Color32| {
+        for dx in [-6.0, 0.0, 6.0] {
+            painter.circle_filled(centre + vec2(dx, 0.0), 1.6, color);
+        }
+    };
+    place(
+        ui,
+        rect,
+        IconButton::painted(t("common.more"), &dots).size(24.0),
+    )
 }
 
 /// The entries of the "Labels" dropdown: all, unread, each label, manage.
@@ -957,26 +982,7 @@ fn filter_menu(
     }
     ui.separator();
     for l in state.labels() {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());
-        let p = theme::palette(ui);
-        if response.hovered() || current == Some(l.id) {
-            ui.painter().rect_filled(rect, 4.0, p.row_hover);
-        }
-        chat_list_menu::tag_glyph(
-            ui.painter(),
-            rect.left_center() + vec2(10.0, 0.0),
-            13.0,
-            chat_list_menu::label_color(&l.color),
-        );
-        ui.painter().text(
-            rect.left_center() + vec2(26.0, 0.0),
-            Align2::LEFT_CENTER,
-            l.display_name(),
-            theme::regular(14.0),
-            p.text,
-        );
-        if response.clicked() {
+        if chat_list_menu::label_entry(ui, l, current == Some(l.id), false).clicked() {
             *picked = Some(FilterPick::Label(l.id));
             ui.close();
         }
@@ -1006,7 +1012,8 @@ fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Re
 /// The "Focused" / "Other" tabs. Returns the tab clicked and the row's rectangle.
 fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect) {
     let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
+    let height = tab_height(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let mut clicked = None;
     let mut x = rect.min.x + HEADER_INSET;
     let mut shown = vec![
@@ -1020,18 +1027,17 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect)
     for (tab, label) in shown {
         let active = tab == current;
         let color = if active { p.primary } else { p.text_secondary };
-        let galley = ui
-            .painter()
-            .layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), theme::semibold(text::BODY), color);
         let unread = tab != current && state.unread_in(tab) > 0;
         let width = galley.size().x + if unread { 10.0 } else { 0.0 };
-        let hit = Rect::from_min_size(
-            Pos2::new(x - 6.0, rect.min.y),
-            vec2(width + 12.0, TAB_HEIGHT),
-        );
+        let hit = Rect::from_min_size(Pos2::new(x - 6.0, rect.min.y), vec2(width + 12.0, height));
         let response = ui
             .interact(hit, ui.scope_id().with(("chat-tab", label)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, label));
+        focus_ring(ui, &response, hit, radius::SMALL, p.primary);
         ui.painter().galley(
             Pos2::new(x, rect.center().y - galley.size().y / 2.0),
             galley.clone(),
@@ -1061,7 +1067,8 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect)
         rect.max.y - 0.5,
         egui::Stroke::new(1.0, p.divider),
     );
-    (clicked, rect)
+    // What is left of the row, past the tabs.
+    (clicked, rect.with_min_x(x))
 }
 
 enum StrangersAction {
@@ -1073,9 +1080,12 @@ enum StrangersAction {
 /// "< Strangers" above the stranger conversations, with the folder's "…" menu.
 fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
     let p = theme::palette(ui);
+    let height = tab_height(ui);
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("chats.strangers")));
+    focus_ring(ui, &response, rect, radius::SMALL, p.primary);
     let mut job = LayoutJob::default();
     job.append(
         icons::CARET_LEFT,
@@ -1094,39 +1104,22 @@ fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
         Color32::PLACEHOLDER,
     );
     let mut action = response.clicked().then_some(StrangersAction::Back);
-    let dots = Rect::from_center_size(
-        Pos2::new(rect.max.x - HEADER_INSET - 12.0, rect.center().y),
-        vec2(24.0, 24.0),
-    );
-    let more = ui
-        .interact(dots, ui.scope_id().with("strangers-more"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(t("common.more"));
-    for dx in [-6.0, 0.0, 6.0] {
-        ui.painter()
-            .circle_filled(dots.center() + vec2(dx, 0.0), 1.6, p.text);
-    }
+    let more = more_button(ui, rect.max.x - HEADER_INSET, rect.center().y);
     egui::Popup::menu(&more).show(|ui| {
         ui.set_min_width(170.0);
-        if ui.button(t("list.mark_all_read")).clicked() {
-            action = Some(StrangersAction::MarkAllRead);
-            ui.close();
-        }
-        let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
-        if ui.button(delete).clicked() {
-            action = Some(StrangersAction::DeleteAll);
-            ui.close();
-        }
+        menu_body(ui, |ui| {
+            if ui.button(t("list.mark_all_read")).clicked() {
+                action = Some(StrangersAction::MarkAllRead);
+                ui.close();
+            }
+            let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
+            if ui.button(delete).clicked() {
+                action = Some(StrangersAction::DeleteAll);
+                ui.close();
+            }
+        });
     });
     action
-}
-
-/// A filled search [`TextField`].
-pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) -> egui::Response {
-    TextField::search(id, search)
-        .hint(t("chats.search"))
-        .style(FieldStyle::Filled)
-        .show(ui)
 }
 
 /// One line of text cut with an ellipsis to `max_width`.
@@ -1233,10 +1226,24 @@ fn row(
         return false;
     }
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::Button, true, &conv.name);
+        info.selected = selected.then_some(true);
+        info
+    });
     response.context_menu(|ui| {
-        chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
+        menu_body(ui, |ui| {
+            chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
+        });
     });
     let p = theme::palette(ui);
+    focus_ring(
+        ui,
+        &response,
+        row_geometry(rect).fill,
+        radius::CARD,
+        p.primary,
+    );
     let painter = ui.painter();
     let RowGeometry {
         fill: fill_rect,
@@ -1247,9 +1254,9 @@ fn row(
         line2,
     } = row_geometry(rect);
     if selected {
-        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_selected);
+        painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_selected);
     } else if response.hovered() {
-        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_hover);
+        painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);
     }
 
     crate::special_chat::avatar(ui, state, conv, center, AVATAR);
@@ -1296,13 +1303,10 @@ fn row(
     // hand), or the bell-slash of a muted one, with the "@" marker to its left.
     let mut preview_right = right;
     if conv.unread > 0 {
-        let badge_rect = paint_badge(
-            painter,
-            p,
-            conv.unread,
-            Pos2::new(right - 4.0, line2),
-            muted,
-        );
+        let badge_rect = Badge::new(conv.unread)
+            .cap(badge::CAP_CHAT_LIST)
+            .muted(muted)
+            .paint(painter, p, Pos2::new(right - 4.0, line2));
         preview_right = badge_rect.min.x - 8.0;
     } else if conv.marked_unread {
         painter.circle_filled(Pos2::new(right - 5.0, line2), 5.0, p.badge);
@@ -1412,6 +1416,17 @@ fn strangers_row(
         return false;
     }
     let p = theme::palette(ui);
+    response.widget_info(|| {
+        let label = tf("chats.strangers_n", &[("count", &count.to_string())]);
+        WidgetInfo::labeled(Role::Button, true, label)
+    });
+    focus_ring(
+        ui,
+        &response,
+        row_geometry(rect).fill,
+        radius::CARD,
+        p.primary,
+    );
     let painter = ui.painter();
     let RowGeometry {
         fill: fill_rect,
@@ -1422,7 +1437,7 @@ fn strangers_row(
         line2,
     } = row_geometry(rect);
     if response.hovered() {
-        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_hover);
+        painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);
     }
     painter.circle_filled(center, AVATAR / 2.0, p.input_bg);
     painter.text(
@@ -1457,7 +1472,10 @@ fn strangers_row(
     );
     let mut preview_right = right;
     if has_unread {
-        let badge_rect = paint_badge(painter, p, unread, Pos2::new(right, line2), false);
+        let badge_rect =
+            Badge::new(unread)
+                .cap(badge::CAP_CHAT_LIST)
+                .paint(painter, p, Pos2::new(right, line2));
         preview_right = badge_rect.min.x - 8.0;
     }
     let color = if has_unread { p.text } else { p.text_secondary };
@@ -1558,21 +1576,6 @@ fn paint_time_and_pin(
     x
 }
 
-/// Paints an unread badge whose right edge is at `right_center.x`, vertically centred on it.
-/// `muted` draws the grey variant (for when the model knows muted conversations).
-pub(crate) fn paint_badge(
-    painter: &egui::Painter,
-    p: &Palette,
-    unread: u32,
-    right_center: Pos2,
-    muted: bool,
-) -> Rect {
-    Badge::new(unread)
-        .cap(badge::CAP_CHAT_LIST)
-        .muted(muted)
-        .paint(painter, p, right_center)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1600,7 +1603,11 @@ mod tests {
         let mut rect = Rect::NOTHING;
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = theme::palette(ui);
-            rect = paint_badge(ui.painter(), p, 120, Pos2::new(300.0, 50.0), true);
+            rect = Badge::new(120).cap(badge::CAP_CHAT_LIST).muted(true).paint(
+                ui.painter(),
+                p,
+                Pos2::new(300.0, 50.0),
+            );
         });
         out.textures_delta.clear();
         assert!((rect.max.x - 300.0).abs() < 0.01);
@@ -1742,3 +1749,7 @@ mod tests {
 #[cfg(test)]
 #[path = "chat_list_tests.rs"]
 mod list_tests;
+
+#[cfg(test)]
+#[path = "lists_size_tests.rs"]
+mod size_tests;

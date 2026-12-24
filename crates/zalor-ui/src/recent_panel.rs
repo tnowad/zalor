@@ -1,13 +1,18 @@
 //! The "Recent searches" list under the focused, empty search box (the original's recent-search
 //! panel): a row opens the conversation, the cross takes it off the list.
 
-use egui::{Align2, CornerRadius, Pos2, Rect, ScrollArea, Sense, Ui, vec2};
+use crate::components::scroll::finger_scroll;
+use egui::{ScrollArea, Ui};
 use zalor_model::{ConvId, State};
 
+use crate::components::button::Button;
+use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
 use crate::i18n::t;
+use crate::tokens::{space, text};
 use crate::{icons, special_chat, theme};
 
-const ROW: f32 = 52.0;
+const AVATAR: f32 = 36.0;
 
 /// What a click in the list asked for.
 pub enum Pick {
@@ -28,89 +33,64 @@ pub fn known(state: &State) -> impl Iterator<Item = &zalor_model::Conversation> 
 }
 
 pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
-    let p = theme::palette(ui);
     let mut pick = None;
     ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.label(egui::RichText::new(t("search.recent")).font(theme::semibold(14.0)));
+        ui.add_space(space::XL);
+        ui.label(egui::RichText::new(t("search.recent")).font(theme::semibold(text::BODY)));
     });
     let history = state.search_words();
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         let pause = if history.paused {
             "search.resume_history"
         } else {
             "search.pause_history"
         };
-        if ui.small_button(t(pause)).clicked() {
+        if Button::text(t(pause)).show(ui).clicked() {
             pick = Some(Pick::Pause(!history.paused));
         }
-        if ui.small_button(t("search.clear_history")).clicked() {
+        if Button::text(t("search.clear_history")).show(ui).clicked() {
             pick = Some(Pick::ClearAll);
         }
     });
     if history.paused {
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             ui.weak(t("search.history_paused"));
         });
     }
     if !history.words.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             for word in &history.words {
-                if ui.button(word).clicked() {
+                if Button::secondary(word).show(ui).clicked() {
                     pick = Some(Pick::Search(word.clone()));
                 }
             }
         });
     }
-    ui.add_space(6.0);
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    ui.add_space(space::S);
+    let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for c in known(state) {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-            let cross = Rect::from_center_size(
-                Pos2::new(rect.max.x - 28.0, rect.center().y),
-                vec2(24.0, 24.0),
-            );
-            let remove = ui.interact(cross, ui.scope_id().with(("recent", &c.id)), Sense::click());
-            if response.hovered() || remove.hovered() {
-                ui.painter().rect_filled(
-                    rect.shrink2(vec2(8.0, 1.0)),
-                    CornerRadius::same(8),
-                    p.row_hover,
-                );
-            }
-            special_chat::avatar(
-                ui,
-                state,
-                c,
-                Pos2::new(rect.min.x + 34.0, rect.center().y),
-                36.0,
-            );
-            ui.painter()
-                .with_clip_rect(rect.with_max_x(cross.min.x - 4.0))
-                .text(
-                    Pos2::new(rect.min.x + 62.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    &c.name,
-                    theme::regular(15.0),
-                    p.text,
-                );
-            ui.painter().text(
-                cross.center(),
-                Align2::CENTER_CENTER,
-                icons::X,
-                egui::FontId::proportional(14.0),
-                p.text_secondary,
-            );
-            if remove.clicked() {
+            let id = ui.scope_id().with(("recent", &c.id));
+            let mut remove = false;
+            let row = ListRow::new(id, &c.name)
+                .avatar_sized(AVATAR, &|ui, center| {
+                    special_chat::avatar(ui, state, c, center, AVATAR);
+                })
+                .show_with(ui, |ui| {
+                    remove = IconButton::new(icons::X, t("common.remove"))
+                        .size(24.0)
+                        .show(ui)
+                        .clicked();
+                });
+            if remove {
                 pick = Some(Pick::Remove(c.id.clone()));
-            } else if response.clicked() {
+            } else if row.clicked() {
                 pick = Some(Pick::Open(c.id.clone()));
             }
         }
     });
+    finger_scroll(ui, &scrolled);
     pick
 }

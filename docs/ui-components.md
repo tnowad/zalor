@@ -11,8 +11,8 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | Any other text action | `Button::secondary(label)` |
 | Remove, block, delete | `Button::danger(label)` |
 | A minor action in a header or line of text | `Button::text(label)` |
-| An icon on its own | `IconButton::new(glyph, hint)`; `.round()`; `.overlay()` on pictures and video |
-| A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons |
+| An icon on its own | `IconButton::new(glyph, hint)`, `::painted(hint, paint)` for a drawn icon; `.round()`; `.overlay()` on pictures and video |
+| A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons, `.avatar_sized` for a shorter row |
 | "Are you sure?" and other one-action dialogs | `ConfirmDialog::new(id, title, confirm)`, `.danger()`, `.busy()` |
 | The Cancel / OK row of a longer modal | `Footer::new(confirm)` inside `modal::show` |
 | A titled group on a settings page | `section::card(ui, title, ..)` |
@@ -20,6 +20,8 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | A title inside a card; a title with actions | `section::title`; `section::header` |
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
 | Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
+| Text of more than one line | `TextArea::new(id, name, &mut s)`; `.hint()`, `.rows(n)`, `.char_limit(n)`, `.counter()`, `.enabled(bool)`, `.width(w)` |
+| Switching between many views on a narrow screen | `tabs::show_scrolling(ui, id, &[(tab, icon, label, waiting)], &mut current)`: one line that scrolls sideways |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
 | Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
@@ -29,6 +31,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | Ticking things in a list, or an option that a button then applies | `Checkbox::new(id, on, label)`, `.show(ui)` inline or `.show_row(ui, hint)`; `.hide_label()` for the box alone |
 | One of a few choices, all in view | `radio::show(ui, id, &[(value, label)], &mut current)`; `Radio::new(id, selected, label)` for one line |
 | One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
+| The padded body of a modal with its own buttons | `dialog::body(ui, ..)` |
 | A setting bound to a `bool` | `switch::setting(ui, &mut value, label, hint, enabled)` |
 | A settings line with a dropdown or a button | `section::setting(ui, label, hint, control_width, ..)`: the control drops under the words where narrow |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
@@ -49,7 +52,8 @@ them. `ListRow`'s title and subtitle are cut to one line each: for a two-button 
 Every component has an accessible name and shows keyboard focus; a hand-painted control needs
 `response.widget_info` and `components::focus_ring`.
 
-Multi-line editors, the composer and message bubbles have no component.
+The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
+The composer and message bubbles have no component.
 
 ## Touch and size
 
@@ -61,6 +65,13 @@ Multi-line editors, the composer and message bubbles have no component.
   `input_mode::target` too.
 - egui's own `checkbox`, `radio_value`, `selectable_value`, `ComboBox` and menu items stay small
   under a finger: use `Switch`, `Checkbox`, `radio`, `Dropdown`, `tabs` or a `ListRow`.
+- Call `scroll::finger_scroll(ui, &output)` after every `ScrollArea` you show: without it the
+  first finger drag of a session does not scroll. `modal::show`, `menu_body` and `Dropdown`
+  already do.
+- A widget inside a layout you painted yourself goes through `components::place(ui, rect, w)`,
+  which leaves the cursor where it is.
+- A popup or context menu puts its items in `components::menu_body` (finger-sized, scrolls in a
+  short window). `components::touch_rows` alone enlarges egui's buttons in an inline row.
 - Hover must not be the only way to reach an action.
 - Modals go through `modal::show`; below 600 pt wide they are full-screen sheets.
 

@@ -56,6 +56,10 @@ impl State {
     pub(in crate::state) fn apply_transfer(&mut self, event: ClientEvent) {
         match event {
             ClientEvent::FileProgress { url, done, total } => {
+                // The player may be waiting for a download of its video that already runs.
+                if let Some(slot @ VideoLoad::Downloading { .. }) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Downloading { done, total };
+                }
                 if self.downloads.contains(&url) {
                     self.transfers.insert(url, Transfer::new(done, total));
                 }
@@ -184,5 +188,26 @@ mod tests {
             bytes: vec![1],
         });
         assert_eq!(s.transfer(pic), None);
+    }
+
+    /// The player waiting for an auto-download of the video hears its `FileProgress`.
+    #[test]
+    fn a_video_waiting_for_a_running_download_shows_its_progress() {
+        let mut s = signed_in();
+        let url = "https://f.test/a.mp4";
+        assert!(s.request_video(url).is_some());
+        s.apply(ClientEvent::FileProgress {
+            url: url.into(),
+            done: 5,
+            total: Some(10),
+        });
+        assert_eq!(s.transfer(url), Some(Transfer::new(5, Some(10))));
+        assert_eq!(
+            s.video(url),
+            Some(&VideoLoad::Downloading {
+                done: 5,
+                total: Some(10)
+            })
+        );
     }
 }
