@@ -20,15 +20,16 @@ use std::ops::Range;
 
 use chrono::{Datelike, NaiveDate};
 use egui::text::LayoutJob;
-use egui::{Align2, Rect, RichText, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, vec2};
+use egui::{
+    Align2, Rect, Response, RichText, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, vec2,
+};
 use zalor_model::starred::{STAR_PAGE, StarredMessage};
 use zalor_model::{ConvId, Conversation, MsgId, State, Timestamp};
 
 use crate::components::empty_state::EmptyState;
-use crate::components::icon_button::IconButton;
-use crate::components::{focus_ring, menu_body, place};
+use crate::components::{focus_ring, menu_body};
 use crate::i18n::t;
-use crate::tokens::{radius, space, text};
+use crate::tokens::{radius, size, space, text};
 use crate::{avatar, icons, input_mode, theme, time_fmt};
 
 const ROW_HEIGHT: f32 = 88.0;
@@ -226,22 +227,7 @@ impl StarredList {
         let foot = painter.layout(footer(conv), theme::regular(12.0), p.text_secondary, width);
         painter.galley(egui::pos2(left, rect.max.y - 22.0), foot, p.text_secondary);
 
-        // The unstar button: on hover or keyboard focus with a mouse, always under a finger.
-        let button = Rect::from_min_size(
-            rect.right_top() + vec2(-side - space::XS, space::XS),
-            vec2(side, side),
-        );
-        let unstarred = (input_mode::is_touch(ui.ctx())
-            || response.contains_pointer()
-            || response.context_menu_opened())
-            && place(
-                ui,
-                button,
-                IconButton::new(icons::STAR, t("msg.unstar"))
-                    .size(24.0)
-                    .color(Some(p.primary)),
-            )
-            .clicked();
+        let unstarred = unstar_button(ui, rect, &response);
         if unstarred {
             out.push(StarAction::Unstar(
                 item.conv.clone(),
@@ -269,6 +255,42 @@ impl StarredList {
             });
         });
     }
+}
+
+/// The unstar button at the row's top right, and whether it was pressed. It is always there for
+/// the keyboard to reach, and painted while the row or the button is hovered or focused, or
+/// under a finger.
+fn unstar_button(ui: &mut Ui, row: Rect, response: &Response) -> bool {
+    let p = theme::palette(ui);
+    let side = input_mode::target(ui.ctx(), 24.0);
+    let area = Rect::from_min_size(
+        row.right_top() + vec2(-side - space::XS, space::XS),
+        vec2(side, side),
+    );
+    let button = ui
+        .interact(area, response.id.with("unstar"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("msg.unstar"));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("msg.unstar")));
+    let shown = input_mode::is_touch(ui.ctx())
+        || response.contains_pointer()
+        || response.has_focus()
+        || button.has_focus()
+        || response.context_menu_opened();
+    if shown {
+        if button.hovered() {
+            ui.painter().rect_filled(area, radius::CONTROL, p.row_hover);
+        }
+        ui.painter().text(
+            area.center(),
+            Align2::CENTER_CENTER,
+            icons::STAR,
+            theme::regular(size::ICON),
+            p.primary,
+        );
+        focus_ring(ui, &button, area, radius::CONTROL, p.primary);
+    }
+    button.clicked()
 }
 
 #[cfg(test)]
