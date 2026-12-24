@@ -36,6 +36,8 @@
 - A flood of events or a slow disk no longer grows memory without limit: zalor stops reading from
   the server until it has caught up. If messages cannot be saved (disk full or read-only), zalor
   says so.
+- A group change, recall or reaction that cannot be handled no longer stops the app, and messages
+  that cannot be shown are announced once, not again in every session, and not for hidden chats.
 - A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.
 - A recall that arrives before its message is applied, an expired disappearing message no longer
   comes back, and an old group call invitation no longer rings.

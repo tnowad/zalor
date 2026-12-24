@@ -105,6 +105,10 @@ pub struct Snapshot<M = Vec<CachedMessages>> {
     /// written before they existed.
     #[serde(default, skip_serializing_if = "Organizer::is_empty")]
     pub organizer: Organizer,
+    /// The messages the user was already told could not be shown, so that they are not told
+    /// again in every session. Ids only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshown: Vec<(ConvId, MsgId)>,
     /// Disappearing messages: the conversations' ttl and that of the cached messages
     /// ([`crate::vanish`]). Absent in caches written before they existed.
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
@@ -166,6 +170,7 @@ impl State {
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
             organizer: self.organizer.clone(),
+            unshown: self.announced(),
             vanish: self.vanish_snapshot(),
             hidden: self.hidden_snapshot(),
         })
@@ -188,6 +193,8 @@ impl State {
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
         self.restore_organizer(snapshot.organizer);
+        // Before the messages: a cached one that panics again is not news.
+        self.restore_announced(snapshot.unshown);
         self.restore_vanish(snapshot.vanish);
         self.mark_unencrypted(snapshot.unencrypted);
         for p in snapshot.profiles {
@@ -307,6 +314,7 @@ impl State {
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
             organizer: self.organizer.clone(),
+            unshown: self.announced(),
             vanish,
             hidden: self.hidden_snapshot(),
         })

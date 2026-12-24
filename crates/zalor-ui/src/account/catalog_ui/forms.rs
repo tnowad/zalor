@@ -28,7 +28,7 @@ pub(super) struct Photo {
 }
 
 impl Photo {
-    fn poll(&mut self, ctx: &Context) {
+    fn poll(&mut self, ctx: &Context, platform: Option<&dyn crate::platform::Platform>) {
         let Some(rx) = &self.pick else { return };
         let Ok(paths) = rx.try_recv() else {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -49,7 +49,9 @@ impl Photo {
             self.chosen = Some((name, data));
         }
         // Android hands out a copy of what was picked.
-        crate::platform::get().inspect(|p| p.discard(&paths));
+        if let Some(platform) = platform {
+            platform.discard(&paths);
+        }
     }
 }
 
@@ -147,7 +149,7 @@ impl Form {
                 draft,
                 photo,
             } => {
-                photo.poll(ctx);
+                photo.poll(ctx, crate::platform::get().as_deref());
                 product_form(ctx, catalog, product.as_deref(), draft, photo)
             }
             Self::Move { from, items } => move_form(ctx, state, from, items),
@@ -305,4 +307,35 @@ fn move_form(ctx: &Context, state: &State, from: &str, items: &[Product]) -> Don
         }));
     }
     closed.then_some(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::tests::Recorder;
+
+    /// Android hands out a private copy of what was picked: it goes, whether it was taken
+    /// into the form or refused.
+    #[test]
+    fn a_picked_photo_copy_is_discarded() {
+        let dir = std::env::temp_dir().join(format!("zalor-catalog-photo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png: &[u8] = b"\x89PNG\r\n\x1a\n";
+        for (name, bytes, refused) in [("a.png", png, false), ("b.txt", b"text", true)] {
+            let file = dir.join(name);
+            std::fs::write(&file, bytes).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(vec![file]).unwrap();
+            let mut photo = Photo {
+                pick: Some(rx),
+                ..Photo::default()
+            };
+            let recorder = Recorder::default();
+            photo.poll(&Context::default(), Some(&recorder));
+            assert_eq!(recorder.calls(), ["discard 1"], "{name}");
+            assert_eq!(photo.refused, refused, "{name}");
+            assert_eq!(photo.chosen.is_some(), !refused, "{name}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

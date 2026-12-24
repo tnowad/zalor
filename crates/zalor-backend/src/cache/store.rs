@@ -53,6 +53,9 @@ pub(super) struct Index {
     pub starred: Vec<StarredMessage>,
     #[serde(default, skip_serializing_if = "Saved::is_empty")]
     pub notices: Saved,
+    /// Lost under an older version, which costs one repeated notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshown: Vec<(ConvId, MsgId)>,
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
 }
@@ -67,6 +70,7 @@ impl Index {
             hidden: head.hidden,
             starred: head.starred,
             notices: head.notices,
+            unshown: head.unshown,
             vanish: head.vanish,
         }
     }
@@ -602,6 +606,7 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
             starred: index.starred,
             notices: index.notices,
             organizer,
+            unshown: index.unshown,
             vanish,
             hidden: index.hidden,
         },

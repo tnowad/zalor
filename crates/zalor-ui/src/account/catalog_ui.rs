@@ -437,4 +437,113 @@ mod tests {
             out.textures_delta.clear();
         }
     }
+
+    /// A frame of `screen`; returns what was painted as text, and where.
+    fn painted(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        screen: &mut dyn FnMut(&mut egui::Ui),
+    ) -> Vec<(String, egui::Pos2)> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| screen(ui));
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()).center(),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        ctx
+    }
+
+    #[test]
+    fn the_delete_confirmations_say_delete_not_delete_conversation() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let core = model.lock();
+        let catalog = zalor_model::Catalog {
+            id: "1".into(),
+            name: "A".into(),
+        };
+        for mut form in [
+            Form::delete_catalog(&catalog),
+            Form::delete_products("1", vec!["p".into()]),
+        ] {
+            let ctx = context();
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = painted(&ctx, Vec::new(), &mut |ui| {
+                    form.show(ui.ctx(), core.state());
+                });
+            }
+            let said = |want: &str| texts.iter().any(|(t, _)| t == want);
+            assert!(said(t("common.delete")), "{texts:?}");
+            assert!(!said(t("list.delete")), "{texts:?}");
+        }
+    }
+
+    /// Renaming sends the first product's photo as the cover: before the products have
+    /// arrived, the button does nothing.
+    #[test]
+    fn a_catalog_is_renamed_only_once_its_products_are_loaded() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let mut core = model.lock();
+        core.state_mut()
+            .apply(ClientEvent::Catalog(zalor_model::CatalogEvent::Listed(
+                Some(vec![zalor_model::Catalog {
+                    id: "1".into(),
+                    name: "A".into(),
+                }]),
+            )));
+        let mut catalogs = CatalogUi {
+            open: true,
+            ..CatalogUi::default()
+        };
+        let ctx = context();
+        let mut click_rename = |catalogs: &mut CatalogUi, core: &mut ModelCore| {
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = painted(&ctx, Vec::new(), &mut |ui| catalogs.show(ui.ctx(), core));
+            }
+            let at = texts.iter().find(|(s, _)| s == t("catalog.rename"));
+            let pos = at.expect("the rename button").1;
+            for pressed in [true, false] {
+                let events = vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ];
+                painted(&ctx, events, &mut |ui| catalogs.show(ui.ctx(), core));
+            }
+        };
+        click_rename(&mut catalogs, &mut core);
+        assert!(catalogs.form.is_none(), "the products are still loading");
+        core.state_mut()
+            .apply(ClientEvent::Catalog(zalor_model::CatalogEvent::Products {
+                catalog: "1".into(),
+                items: Some(Vec::new()),
+            }));
+        click_rename(&mut catalogs, &mut core);
+        assert!(matches!(catalogs.form, Some(Form::Name { .. })));
+    }
 }

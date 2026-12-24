@@ -58,6 +58,9 @@ The writer holds one lock from its look at the model to its last file, and sign-
 "Remove other accounts' data" remove under it. A signed-out account is not written again until
 it signs in.
 
+The Media Box settings, collections and notes are in `organizer`, written after `index`. It is a
+file of its own so that an earlier version, which writes `index` anew, leaves it in place.
+
 ## Queue cursors
 
 A mark (`docs/re/delivery.md`) is called only after a write that covers it has succeeded: the
