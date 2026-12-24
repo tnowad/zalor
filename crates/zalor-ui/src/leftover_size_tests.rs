@@ -92,3 +92,129 @@ fn the_short_dialogs_fit_a_finger() {
         time.show(ui, "size-test");
     });
 }
+
+#[test]
+fn the_group_call_and_send_to_dialogs_fit_a_finger() {
+    use zalor_model::{
+        CallPhase, CallUpdate, ConvId, Conversation, ConversationKind, GroupMembers, Timestamp,
+    };
+
+    let mut state = signed_in_state();
+    let conv = ConvId::new("g:1");
+    let members: Vec<_> = (0..20).map(|i| UserId::new(i.to_string())).collect();
+    state.apply(ClientEvent::ConversationsLoaded(
+        (0..20)
+            .map(|i| {
+                Conversation::new(
+                    ConvId::new(format!("g:{i}")),
+                    ConversationKind::Group { member_count: 21 },
+                    "A group with a rather long name, for the narrow windows",
+                )
+            })
+            .collect(),
+    ));
+    state.apply(ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+        call_id: 9,
+        conv: conv.clone(),
+        title: "Team".into(),
+        video: false,
+    }));
+    state.apply(ClientEvent::GroupMembersLoaded {
+        conv,
+        members: GroupMembers {
+            members,
+            ..GroupMembers::default()
+        },
+        profiles: Vec::new(),
+    });
+    state.apply(ClientEvent::CallPhase {
+        call_id: 9,
+        phase: CallPhase::Connected,
+        at: Timestamp(1),
+    });
+    assert_eq!(state.group_call_candidates().len(), 20);
+    let mut picker = crate::group_call_add::AddPicker::default();
+    picker.open(Some(9));
+    fits_a_finger("add to the call", |ui| {
+        picker.show(ui.ctx(), &state);
+    });
+
+    let mut send = crate::send_to::SendToDialog::shared(crate::platform::Share {
+        files: Vec::new(),
+        text: Some("Shared text that goes on for a while. ".repeat(10)),
+    })
+    .expect("something to send");
+    fits_a_finger("send to", |ui| {
+        send.show(ui.ctx(), &state);
+    });
+}
+
+#[test]
+fn the_busy_summary_and_maintenance_notice_fit_a_finger() {
+    use zalor_model::maintenance::Maintenance;
+    use zalor_model::{
+        ConvId, Conversation, ConversationKind, IncomingMessage, MessageBody, MsgId, Timestamp,
+        UserMode,
+    };
+
+    let (model, _commands) = crate::responsive_tests::signed_in_model();
+    let mut core = model.lock();
+    let state = core.state_mut();
+    let conversations = (0..12)
+        .map(|i| {
+            Conversation::new(
+                ConvId::new(format!("g:{i}")),
+                ConversationKind::Group { member_count: 3 },
+                "A group with a rather long name, for the narrow windows",
+            )
+        })
+        .collect();
+    state.apply(ClientEvent::ConversationsLoaded(conversations));
+    assert!(state.set_user_mode(UserMode::Busy).is_some());
+    for i in 0..12 {
+        state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new(format!("g:{i}")),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("m{i}")),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1),
+                body: MessageBody::Text("hi".into()),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+    }
+    assert!(state.set_user_mode(UserMode::Available).is_some());
+    fits_a_finger("busy summary", |ui| {
+        crate::busy_ui::show(ui.ctx(), &mut core);
+    });
+
+    core.state_mut()
+        .apply(ClientEvent::Maintenance(Maintenance {
+            underway: true,
+            ..Maintenance::default()
+        }));
+    let mut notice = crate::maintenance_ui::MaintenanceUi::default();
+    fits_a_finger("maintenance", |ui| {
+        notice.show(ui.ctx(), core.state(), Timestamp(1));
+    });
+}
+
+#[test]
+fn the_report_and_task_dialogs_fit_a_finger() {
+    let state = signed_in_state();
+    let mut reason = zalor_model::ReportReason::Other;
+    let mut text = "What happened, at some length. ".repeat(8);
+    fits_a_finger("report", |ui| {
+        crate::modal::show(ui.ctx(), "report-size", "Report", 380.0, true, |ui| {
+            crate::row_dialogs::report_body(ui, &state, &mut reason, &mut text)
+        });
+    });
+
+    let (model, _commands) = crate::responsive_tests::signed_in_model();
+    let mut todo = crate::todo_ui::TodoUi::default();
+    todo.open_editor(None);
+    fits_a_finger("new task", |ui| {
+        todo.dialogs(ui.ctx(), &mut model.lock());
+    });
+}
