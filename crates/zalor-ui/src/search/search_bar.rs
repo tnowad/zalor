@@ -7,7 +7,7 @@
 
 use egui::{Align, Layout, RichText, Ui};
 use zalor_model::search_filter::Filter;
-use zalor_model::{ConvId, MsgId, State};
+use zalor_model::{ConvId, HistoryTarget, MsgId, State};
 
 use crate::search_filter_ui::{Chips, FilterRow};
 
@@ -193,6 +193,9 @@ pub struct SearchBar {
     /// answers about the stored history.
     computed: Option<(String, u64, Filter, u64)>,
     nav: SearchNav,
+    /// The stored match being loaded, and those that turned out not to be there.
+    wanted: Option<MsgId>,
+    missing: Vec<MsgId>,
     focus: bool,
     /// The sender and date filters, and the row that edits them.
     filter: Filter,
@@ -262,12 +265,24 @@ impl SearchBar {
             return Vec::new();
         }
         let query = self.query.trim().to_owned();
+        if !same_query {
+            self.missing.clear();
+            self.wanted = None;
+        }
+        // Asking again for one that is gone would never end.
+        if let Some(id) = self.wanted.take_if(|id| {
+            state.history_located(conv, &HistoryTarget::Message(id.clone())) == Some(None)
+        }) {
+            self.missing.push(id);
+        }
         let oldest = window.iter().next().map(|m| m.ts);
         let older: Vec<&MsgId> = state
             .history_hits(conv, &query, &self.filter)
             .iter()
             .filter(|(id, ts)| {
-                oldest.is_some_and(|oldest| *ts <= oldest) && window.by_server_id(id).is_none()
+                oldest.is_some_and(|oldest| *ts <= oldest)
+                    && window.by_server_id(id).is_none()
+                    && !self.missing.contains(id)
             })
             .map(|(id, _)| id)
             .collect();
@@ -278,11 +293,14 @@ impl SearchBar {
             .into_iter()
             .map(|h| h.uid)
             .collect();
-        if same_query {
-            return self.nav.update(hits, has_older).into_iter().collect();
-        }
-        let mut moves = vec![Move::SearchStored(query, self.filter.clone())];
-        moves.extend(self.nav.restart(hits, has_older));
+        let mut moves = Vec::new();
+        let step = if same_query {
+            self.nav.update(hits, has_older)
+        } else {
+            moves.push(Move::SearchStored(query, self.filter.clone()));
+            self.nav.restart(hits, has_older)
+        };
+        moves.extend(step);
         moves
     }
 
@@ -392,6 +410,12 @@ impl SearchBar {
                 }
             });
         });
+        if let Some(id) = moves.iter().rev().find_map(|m| match m {
+            Move::LoadUntil(id) => Some(id),
+            _ => None,
+        }) {
+            self.wanted = Some(id.clone());
+        }
         if let Some(status) = below.filter(|_| !self.query.trim().is_empty()) {
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);

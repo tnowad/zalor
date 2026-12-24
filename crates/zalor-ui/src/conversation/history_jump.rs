@@ -19,6 +19,8 @@ pub(crate) enum Step {
 #[derive(Default)]
 pub(crate) struct HistoryJump {
     wait: Option<(ConvId, HistoryTarget)>,
+    /// The history was asked for the wait: until then an answer is one to an earlier request.
+    asked: bool,
     /// The open "Go to date" dialog.
     date: Option<(ConvId, DateJump)>,
 }
@@ -26,6 +28,7 @@ pub(crate) struct HistoryJump {
 impl HistoryJump {
     pub fn find_message(&mut self, conv: &ConvId, msg: &MsgId) {
         self.wait = Some((conv.clone(), HistoryTarget::Message(msg.clone())));
+        self.asked = false;
     }
 
     pub fn pick_date(&mut self, conv: &ConvId) {
@@ -50,13 +53,14 @@ impl HistoryJump {
                 }
                 Some(DateChoice::Go(at)) => {
                     self.wait = Some((conv.clone(), HistoryTarget::Since(at)));
+                    self.asked = false;
                 }
                 None => {}
             }
         }
         let (_, target) = self.wait.as_ref()?;
         let window = state.messages(conv)?;
-        let found = state.history_located(conv, target);
+        let found = state.history_located(conv, target).filter(|_| self.asked);
         match target {
             HistoryTarget::Message(id) => {
                 if let Some(m) = window.by_server_id(id) {
@@ -106,9 +110,11 @@ impl HistoryJump {
         None
     }
 
-    fn load(&self, ctx: &Context, loading: bool) -> Option<Step> {
+    fn load(&mut self, ctx: &Context, loading: bool) -> Option<Step> {
         ctx.request_repaint_after(Duration::from_millis(100));
         let (_, target) = self.wait.as_ref()?;
-        (!loading).then(|| Step::Load(target.clone()))
+        let target = (!loading).then(|| target.clone())?;
+        self.asked = true;
+        Some(Step::Load(target))
     }
 }

@@ -479,6 +479,7 @@ fn restoring_asks_first() {
             texts(&shapes)
         );
         assert!(h.actions.is_empty());
+        h.scroll_to_end();
         h.click("Restore");
     });
     assert_eq!(
@@ -504,13 +505,14 @@ fn a_running_job_shows_progress_and_locks_the_buttons() {
         unowned_history: false,
     };
     with_lang(Lang::En, || {
+        h.click("Import messages");
+        h.scroll_to_end();
         let shapes = h.settle();
         assert!(
             painted(&shapes, "Reading messages…"),
             "{:?}",
             texts(&shapes)
         );
-        h.click("Import messages");
         h.click("Export…");
     });
     assert!(h.actions.is_empty());
