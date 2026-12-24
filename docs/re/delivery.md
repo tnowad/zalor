@@ -23,8 +23,9 @@ one.
 2. `zalor-backend` turns the checkpoint into a `SaveMark` that follows the events into the model.
    The end-to-end session state is written by then, together with the plaintext of each envelope
    it decrypted (`zalo-e2ee` journal), so an envelope that comes again is still readable.
-3. The cache saver (every 2 s, and at exit) takes the marks with the snapshot, writes the file
-   and syncs it, and only then calls them, in order. A mark waits for session items (keys) that
+3. The cache saver (woken by a change or a mark, then after 2 s, and at exit) takes the marks
+   with its look at the model, writes the changed files, syncs them and their folders
+   (`docs/chat-cache.md`), and only then calls them, in order. A mark waits for session items (keys) that
    were still being handled (given up after 2 minutes). The kept plaintexts are dropped, the key
    store is written, and then the cursor is saved.
 4. Nothing is acknowledged while the cache or the key store cannot be written (a banner says so

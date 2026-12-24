@@ -57,6 +57,14 @@ The writer holds one lock from its look at the model to its last file, and sign-
 "Remove other accounts' data" remove under it. A signed-out account is not written again until
 it signs in.
 
+## Queue cursors
+
+A mark (`docs/re/delivery.md`) is called only after a write that covers it has succeeded: the
+conversation files, `index`, `rows`, `people` and the folders are on the disk, and during the
+move from a single file, the stub is in place. A power cut therefore leaves no empty or torn file
+whose messages the server was told to drop. Marks of what will not be written (signed out,
+account data dropped) are never called.
+
 ## Reading
 
 `index` first, then `rows`, `people` and the conversation files (on several threads). A file
