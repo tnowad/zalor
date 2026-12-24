@@ -340,6 +340,15 @@ impl Composer {
 
         // The input row.
         let suggesting = trig.is_some() || cmd.is_some();
+        // Where Tab is not for a suggestion, a sticker or a list's indent, it leaves the box.
+        let takes_tab = suggesting
+            || shown.is_some()
+            || self.format
+            || draft.list_of(&sel).is_some()
+            || draft
+                .line_styles()
+                .get(draft.lines_of(&sel).start)
+                .is_some_and(|l| l.indent > 0);
         let old = draft.text.clone();
         let mut like = false;
         let mut input_rect = ui.available_rect_before_wrap();
@@ -409,7 +418,7 @@ impl Composer {
                         .font(crate::theme::regular(FONT))
                         .desired_rows(1)
                         .event_filter(egui::EventFilter {
-                            tab: true,
+                            tab: takes_tab,
                             horizontal_arrows: true,
                             vertical_arrows: true,
                             // Escape closes the suggestions instead of leaving the input.

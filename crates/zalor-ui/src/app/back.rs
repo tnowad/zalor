@@ -168,6 +168,45 @@ impl UiApp {
         u32::try_from(self.layers(ctx).len()).unwrap_or(u32::MAX)
     }
 
+    /// A press of Escape on the keyboard goes to what is on top and to nothing under it.
+    pub(crate) fn escape(&mut self, ctx: &egui::Context) {
+        if !ctx.input(plain_escape) {
+            return;
+        }
+        let Some(&top) = self.layers(ctx).first() else {
+            return;
+        };
+        match top {
+            // These read the key themselves. Sent on as Back's, so that the modes under
+            // them, which read [`plain_escape`], leave it alone.
+            Layer::Menu | Layer::Dialog | Layer::Viewer | Layer::Picker => ctx.input_mut(|i| {
+                for event in &mut i.events {
+                    if let egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key,
+                        ..
+                    } = event
+                    {
+                        *physical_key = Some(egui::Key::BrowserBack);
+                    }
+                }
+            }),
+            Layer::Details
+            | Layer::SelectText
+            | Layer::MultiSelect
+            | Layer::ChatSearch
+            | Layer::ListSearch
+            | Layer::ListSelect
+            | Layer::CallStage
+            | Layer::Notifications => {
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                self.back(ctx);
+            }
+            // A recording asks its own question; Escape does not leave a chat or a page.
+            Layer::Recording | Layer::Conversation | Layer::Section => {}
+        }
+    }
+
     /// Closes the topmost layer.
     pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
         let Some(&top) = self.layers(ctx).first() else {
@@ -364,6 +403,11 @@ pub(super) mod tests {
         pub(in crate::app) fn tree(&self) -> egui::accesskit::TreeUpdate {
             let update = self.output.platform_output.accesskit_update.clone();
             update.expect("accesskit is on")
+        }
+
+        /// What the last frame painted.
+        pub(in crate::app) fn painted(&self) -> &[egui::epaint::ClippedShape] {
+            &self.output.shapes
         }
 
         pub(in crate::app) fn chat_open(&self) -> bool {

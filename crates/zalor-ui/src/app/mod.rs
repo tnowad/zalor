@@ -805,6 +805,7 @@ impl UiApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
+        self.escape(ui.ctx());
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -1251,6 +1252,8 @@ struct HeldOpen {
 /// How long a notification's conversation is waited for.
 const OPEN_WAIT_MS: i64 = 30_000;
 
+#[cfg(test)]
+mod a11y_keys_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
 #[cfg(test)]
