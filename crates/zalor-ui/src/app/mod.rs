@@ -702,6 +702,8 @@ impl UiApp {
             self.run_launches(ui.ctx(), &mut core);
         }
         discard_copies(&self.attach.sent.take_done(core.state()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.discard_trimmed(core.state());
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);

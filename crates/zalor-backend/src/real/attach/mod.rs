@@ -89,8 +89,12 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
         AttachCommand::SendFiles { conv, items } => {
             tokio::spawn(send_files(live.clone(), conv, items));
         }
-        AttachCommand::SendVideos { conv, items } => {
-            tokio::spawn(video::send_videos(live.clone(), conv, items));
+        AttachCommand::SendVideos {
+            conv,
+            items,
+            cover_ms,
+        } => {
+            tokio::spawn(video::send_videos(live.clone(), conv, items, cover_ms));
         }
         AttachCommand::SendVoice { conv, item, .. } => {
             tokio::spawn(send_voice(live.clone(), conv, item));
@@ -134,7 +138,7 @@ pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reaso
     };
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
-        | AttachCommand::SendVideos { conv, items }
+        | AttachCommand::SendVideos { conv, items, .. }
         | AttachCommand::SendFiles { conv, items } => {
             for i in items {
                 fail(conv.clone(), i.local_id);

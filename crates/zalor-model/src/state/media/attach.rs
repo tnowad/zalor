@@ -135,7 +135,24 @@ impl State {
         Some(Command::Attach(AttachCommand::SendVideos {
             conv: conv.clone(),
             items,
+            cover_ms: 0,
         }))
+    }
+
+    /// [`State::send_videos`] for one video whose cover the user chose: its poster is the
+    /// picture at `cover_ms`.
+    pub fn send_video_with_cover(
+        &mut self,
+        conv: &ConvId,
+        video: PickedVideo,
+        cover_ms: u32,
+        now: Timestamp,
+    ) -> Option<Command> {
+        let mut command = self.send_videos(conv, vec![video], now)?;
+        if let Command::Attach(AttachCommand::SendVideos { cover_ms: at, .. }) = &mut command {
+            *at = cover_ms;
+        }
+        Some(command)
     }
 
     /// Sends a recorded voice message (`mp3` bytes, `duration_ms` long) to `conv`. The pending
@@ -408,6 +425,20 @@ mod tests {
         let chip = s.uploads(&conv).next().unwrap();
         assert_eq!(chip.name, "holiday.mp4");
         assert!(s.send_videos(&conv, Vec::new(), Timestamp(11)).is_none());
+        let video = PickedVideo {
+            source: MediaSource::Path("clip.mp4".into()),
+            size: 1,
+            width: 2,
+            height: 2,
+            duration_ms: 2_000,
+        };
+        assert!(matches!(
+            s.send_video_with_cover(&conv, video, 1_500, Timestamp(12)),
+            Some(Command::Attach(AttachCommand::SendVideos {
+                cover_ms: 1_500,
+                ..
+            }))
+        ));
     }
 
     #[test]

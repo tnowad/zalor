@@ -22,6 +22,8 @@ mod layout_tests;
 pub mod pick;
 pub mod scan;
 pub mod store;
+#[cfg(not(target_arch = "wasm32"))]
+mod video_edit;
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
@@ -102,6 +104,11 @@ pub struct AttachUi {
     docs: Option<(ConvId, MyDocsPicker)>,
     bank: Option<(ConvId, BankDialog)>,
     editing: Option<editing::Editing>,
+    #[cfg(not(target_arch = "wasm32"))]
+    video_edit: Option<video_edit::VideoEdit>,
+    /// Trimmed copies of videos on their way out, removed once nothing is uploading them.
+    #[cfg(not(target_arch = "wasm32"))]
+    trimmed: crate::platform::SentCopies,
     scanning: Option<(ConvId, scan::ScanDialog)>,
     notice: Option<String>,
     /// The picked and shared files being uploaded.
@@ -132,6 +139,10 @@ impl AttachUi {
             docs: None,
             bank: None,
             editing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            video_edit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            trimmed: crate::platform::SentCopies::default(),
             scanning: None,
             notice: None,
             sent: SentCopies::default(),
@@ -151,6 +162,10 @@ impl AttachUi {
         self.bank = None;
         self.editing = None;
         self.scanning = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.video_edit = None;
+        }
     }
 
     /// Starts `request` for `conv`. Returns commands to dispatch (the bank list).
@@ -284,6 +299,7 @@ impl AttachUi {
             || self.bank.is_some()
             || self.editing.is_some()
             || self.scanning.is_some()
+            || self.editing_video()
             || matches!(self.shot.1, Shot::Cropping(_));
         let (dropped, pasted) = ctx.input_mut(|i| {
             #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -555,6 +571,8 @@ impl AttachUi {
         }
         self.editor_ui(ctx, core);
         self.scanner_ui(ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.video_edit_ui(ctx, core);
         if let Some((conv, picker)) = &mut self.contacts {
             match picker.show(ctx, core.state()) {
                 ContactOutcome::Open => {}
@@ -630,6 +648,61 @@ impl AttachUi {
                     self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 }
             }
+        }
+    }
+
+    fn editing_video(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.video_edit.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// Removes the trimmed copies nothing is uploading any more.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn discard_trimmed(&mut self, state: &State) {
+        for file in self.trimmed.take_done(state) {
+            video_edit::remove_copy(&file);
+        }
+    }
+
+    /// The video editor: photos picked with it go first.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn video_edit_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if self.editing.is_some() {
+            return;
+        }
+        let Some(edit) = &mut self.video_edit else {
+            return;
+        };
+        match edit.show(ctx) {
+            video_edit::Outcome::Open => return,
+            video_edit::Outcome::Cancel => {
+                self.sent.add(&edit.conv, &[edit.path().to_path_buf()]);
+            }
+            video_edit::Outcome::Failed(e) => {
+                self.notice = Some(tf("video_edit.failed", &[("e", e.as_str())]));
+                self.sent.add(&edit.conv, &[edit.path().to_path_buf()]);
+            }
+            video_edit::Outcome::Send { file, cover_ms } => {
+                let copy = file != edit.path();
+                if let Some(video) = pick::video_from_path(&file) {
+                    let cmd = core.state_mut().send_video_with_cover(
+                        &edit.conv,
+                        video,
+                        cover_ms,
+                        time_fmt::now(),
+                    );
+                    core.dispatch_all(cmd);
+                }
+                self.sent.add(&edit.conv, &[edit.path().to_path_buf()]);
+                if copy {
+                    self.trimmed.add(&edit.conv, &[file]);
+                }
+            }
+        }
+        if !edit.next() {
+            self.video_edit = None;
         }
     }
 

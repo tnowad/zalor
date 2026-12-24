@@ -38,10 +38,11 @@ pub(super) struct Prepared {
     pub poster_jpeg: Vec<u8>,
 }
 
-/// Opens `path`, reads its size and length and encodes its first picture as the poster.
-pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
+/// Opens `path`, reads its size and length and encodes the picture at `cover_ms` as the poster.
+pub(super) fn prepare(path: &Path, cover_ms: u32) -> Result<Prepared, String> {
     let mut clip = Clip::open(path).map_err(|e| e.to_string())?;
-    let (w, h, rgba) = zalor_video::poster::first_frame(&mut clip).map_err(|e| e.to_string())?;
+    let (w, h, rgba) =
+        zalor_video::poster::frame_at(&mut clip, u64::from(cover_ms)).map_err(|e| e.to_string())?;
     let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the poster has a bad size")?;
     let mut img = DynamicImage::ImageRgba8(img);
     if w.max(h) > POSTER_MAX_SIDE {
@@ -60,10 +61,11 @@ pub(super) async fn send_videos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
+    cover_ms: u32,
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one(&live, &conv, &item, &token).await;
+        let result = send_one(&live, &conv, &item, cover_ms, &token).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
@@ -73,6 +75,7 @@ async fn send_one<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,
+    cover_ms: u32,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
@@ -89,7 +92,7 @@ async fn send_one<T: Transport + 'static>(
         Err("an encrypted chat".to_owned())
     } else {
         let p = path.clone();
-        tokio::task::spawn_blocking(move || prepare(&p))
+        tokio::task::spawn_blocking(move || prepare(&p, cover_ms))
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
     };
@@ -215,7 +218,7 @@ mod tests {
     #[test]
     fn a_clip_is_prepared_with_its_size_length_and_a_jpeg_poster() {
         let file = TempClip::new(&sample_clip(10, 10, 5, false));
-        let p = prepare(file.path()).unwrap();
+        let p = prepare(file.path(), 0).unwrap();
         assert_eq!((p.width, p.height), (WIDTH, HEIGHT));
         assert!(
             p.duration_ms >= 900 && p.duration_ms <= 1100,
@@ -228,6 +231,6 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_video_is_not_prepared() {
         let file = TempClip::new(b"plain text");
-        assert!(prepare(file.path()).is_err());
+        assert!(prepare(file.path(), 0).is_err());
     }
 }

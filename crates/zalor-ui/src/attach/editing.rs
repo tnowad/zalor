@@ -133,6 +133,17 @@ impl AttachUi {
         let (edit, rest): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| {
             pick::is_photo(p) && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
         });
+        // A video that can be sent as one opens in the video editor.
+        #[cfg(not(target_arch = "wasm32"))]
+        let rest = {
+            let (videos, rest): (Vec<_>, Vec<_>) = rest
+                .into_iter()
+                .partition(|p| pick::video_from_path(p).is_some());
+            if !videos.is_empty() {
+                self.video_edit = Some(super::video_edit::VideoEdit::new(conv, videos));
+            }
+            rest
+        };
         if !rest.is_empty() {
             Self::send_paths(core, conv, rest, self.prefs.hd_photos);
         }

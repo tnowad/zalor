@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Media
+- Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
+  to save, forward or delete for you, and lists the chat's largest files.
+- Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
+  colour, grey or black and white, several pages, sent as pictures or one PDF.
+- Videos in a chat can play muted by themselves (Settings, General; off by default).
+- Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text
+  and emoji stickers.
+- "Edit and send" also takes videos: trim them and choose the cover picture.
+- The video player has playback speeds and can shrink into a corner of the window.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
