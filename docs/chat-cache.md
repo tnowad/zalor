@@ -27,9 +27,12 @@ chat-cache/<uid>/            0700
     <32 hex digits>.chat     one conversation: its row, segment, mention mark, ttls, messages
 ```
 
-A file name is the MD5 of a random salt (kept in `index`) and the conversation id, so it names
-no contact, group or id; it is valid on every system. All files are 0600. Symbolic links are
-not followed.
+A file name is the MD5 of a random salt (kept in `index`) and the conversation id. It is valid on
+every system, which an id is not (`u:1`), and a list of the names (a log, a file manager's
+recents) says nothing about who the account talks to. It protects nothing from whoever reads the
+files: the salt and the ids are in them. Files are 0600 and folders 0700 on Linux and macOS;
+Windows and Android rely on the data folder being the user's or the app's own. Symbolic links
+are not followed.
 
 ## Writing
 
@@ -40,10 +43,19 @@ is no longer the size it wrote. Each file is written beside itself and renamed; 
 and `people` change rarely and are also synced. A clean exit writes the rest; so does the Android
 app when it is paused. A write that fails is tried again after 2 s.
 
+Conversation files are written beside themselves, synced together in batches of 64 and then
+renamed; the folders are synced once at the end of the write. One new message costs one file
+sync and one folder sync (Windows has no folder sync; NTFS journals names).
+
 The order keeps a crash at any point harmless: stub and `index` first (the hidden set is never
-older than the chats), then `people`, changed conversations, then files of removed conversations, then
-`rows`, then the files of conversations that moved into `rows`. A full disk leaves the old
-files.
+older than the chats), then `people`, changed conversations, then files of removed
+conversations, then `rows`, then the files of conversations that moved into `rows`. Between the
+last two steps the old file of such a conversation still wins over its new row. A full disk
+leaves the old files.
+
+The writer holds one lock from its look at the model to its last file, and sign-out and
+"Remove other accounts' data" remove under it. A signed-out account is not written again until
+it signs in.
 
 ## Reading
 
@@ -62,11 +74,12 @@ model before anything is written, and what the writer remembered of it is forgot
 the account and `State::data_epoch`). After `zalor logout` in a terminal the next start shows
 nothing of that account.
 
-When a disappearing message expires, its conversation file and `rows` are written without it,
-and every copy that was set aside and could hold its text is removed: those of that file and of
-`rows`, and those of the whole cache. This lasts while the account stays loaded
-(`State::expired_in`). Temporary files of an interrupted write are removed when the folder is
-next opened.
+When a disappearing message expires, or a message is recalled or deleted, its conversation file
+and `rows` are written without it, and every copy that was set aside and could hold its text is
+removed: that conversation's own copies, and any other copy (of `rows` or of a whole cache) that
+names the conversation or cannot be read. This happens once per conversation each time the
+folder is opened (`State::expired_in`). Temporary files of an interrupted write are removed at
+the next start or when the folder is next opened.
 
 ## Earlier versions
 
@@ -82,16 +95,24 @@ session that failed) removes the stub. A folder without its stub is then set asi
 `<uid>.unreadable` at the next start: nothing of it is shown, and it is deleted with the
 account's other files.
 
+Stars exist only on this computer, and an earlier version starts without them. When its file is
+taken over, the folder's stars are kept, except those of disappearing messages and of messages
+recalled since.
+
 A backup archive still holds the chat cache as one `chat-cache/<uid>.json` document. A restore
 into the signed-in account goes into the running app, which saves it.
 
 ## Limits
 
 - Start-up opens up to about 1000 files.
-- An expired message's text stays in a set-aside copy until the message has been swept by a
-  running zalor; after one expiry, unrelated set-aside copies of the whole cache go too.
+- The text of an expired or recalled message stays in a set-aside copy until a running zalor
+  hears of it; one that expired or was recalled in an earlier run is not looked for again.
+- A damaged `chat-cache.json` of the earliest versions, set aside, stays until a message of a
+  conversation it names is expired, recalled or deleted: it names no account to remove it with.
 - A change to names rewrites `people` (about 1 MiB on a heavy account).
 - After a sign-out with an earlier version, the folder stays on disk (set aside) until the
   account signs out again here or "Remove other accounts' data" is used.
-- A power cut can leave a conversation file empty on some file systems; it is set aside and
-  the conversation is fetched again.
+- Downgrading to 0.1.0, which knows only `chat-cache.json`, and signing out there leaves the
+  folder; upgrading again shows that account's cache.
+- Start-up with 1000 cached conversations (18 MiB) takes about 0.2 s on a desktop with two
+  cores, and reads about 1000 files (measured: `perf_heavy_account`).
