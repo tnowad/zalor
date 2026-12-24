@@ -564,6 +564,7 @@ impl ChatList {
             self.stored_for.clone_from(&query);
             self.out.commands.extend(state.search_stored(&query));
         }
+        self.search_filter.conv = self.panel.only.clone();
         // The sender filters the "All results" tab, the type the "Files" tab; the date both.
         let mut filter = self.search_filter.clone();
         if self.panel.files {
@@ -608,8 +609,14 @@ impl ChatList {
             .show(ui, &mut self.search_filter, chips, &people);
         let results = &self.cached.as_ref()?.1;
         let pick = self.panel.show(ui, state, results)?;
+        if let SearchPick::Narrow(conv) = pick {
+            self.panel.only = conv;
+            return None;
+        }
         self.search.clear();
+        self.panel.only = None;
         match pick {
+            SearchPick::Narrow(_) => None,
             SearchPick::Conv { conv, msg } => {
                 self.out.searched = Some(conv.clone());
                 if let Some(msg) = msg {

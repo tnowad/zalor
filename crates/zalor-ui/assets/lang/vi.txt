@@ -1901,3 +1901,7 @@ search.yesterday = Hôm qua
 search.last_7_days = 7 ngày qua
 search.last_30_days = 30 ngày qua
 search.mention = Nhắc đến…
+search.in = Tìm trong
+search.in_count = {name} ({n})
+search.in_one = Trong {name}
+search.in_all = Tất cả trò chuyện

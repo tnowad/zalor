@@ -31,7 +31,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Search history: searched keywords, delete all, pause saving — 🟡 — zalor keeps opened conversations only, removable one by one (`recent_search.rs`) — S — yes — `str_search_global_pre_state_searched_queries`, `str_search_global_ask_pause_search_history`
 - [x] Filter search by "mentions" — ✅ — "Mention…" beside the sender filter, in global and in-chat search (@All counts) — `str_prefix_search_filter_by_mention_full`
 - [x] Date presets (yesterday, last 7 / 30 days) — ✅ — Yesterday, last 7 days, last 30 days in the date filter — `str_chat_filter_date_last_7_days`
-- [ ] "Search in" summary: result count per conversation, then open it — 🟡 — zalor lists message hits — S — yes — `str_search_global_section_search_in`
+- [x] "Search in" summary: result count per conversation, then open it — ✅ — "Search in" lists the matching messages per chat with counts; picking one shows only its hits — `str_search_global_section_search_in`
 - [ ] Settings and features as search results — ❌ — type "dark" or "privacy" and jump to it — M — yes — `str_search_global_section_setting`, `str_search_setting_theme_dark`, `str_search_global_section_feature`
 - [ ] Quick access items and "most accessed" before typing — ❌ — user-pinned friends, groups, OAs, utilities — M — yes — `str_search_global_pre_state_quick_access`, `str_search_global_section_top_most_results`
 - [ ] Find Official Accounts by name / @username — ❌ — discover OAs not yet chatted with — M — yes — `global_search_tab_explore_oa_username_section_title`, `str_search_global_section_discover_oa`

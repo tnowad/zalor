@@ -9,7 +9,7 @@
 
 use crate::compose::MentionKind;
 use crate::domain::MessageBody;
-use crate::ids::{Timestamp, UserId};
+use crate::ids::{ConvId, Timestamp, UserId};
 
 /// Who sent it, when, and (for files) what type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub struct Filter {
     pub file_type: Option<FileType>,
     /// Only messages that mention this person (or everyone).
     pub mention: Option<UserId>,
+    /// Only messages of this conversation (picked under "Search in").
+    pub conv: Option<ConvId>,
 }
 
 impl Filter {
@@ -32,6 +34,7 @@ impl Filter {
             || self.to.is_some()
             || self.file_type.is_some()
             || self.mention.is_some()
+            || self.conv.is_some()
     }
 
     /// Whether `body` passes the mention filter.

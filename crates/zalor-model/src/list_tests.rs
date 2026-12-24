@@ -682,3 +682,31 @@ fn mentioned_since_looks_back_over_loaded_messages() {
     assert!(s.mentioned_since(&conv("g"), ts));
     assert!(!s.mentioned_since(&conv("g"), Timestamp(ts.millis() + 1)));
 }
+
+#[test]
+fn search_counts_hits_per_conversation_and_narrows_to_one() {
+    use crate::search::search_filtered;
+    use crate::search_filter::Filter;
+
+    let mut s = state();
+    for (c, ids) in [("a", ["m1", "m2"].as_slice()), ("g", &["m3"])] {
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: conv(c),
+            messages: ids
+                .iter()
+                .map(|id| text(id, "alice", 10, "báo cáo"))
+                .collect(),
+            has_older: false,
+        });
+    }
+    let all = search_filtered(&s, "bao cao", &Filter::default());
+    let counts: Vec<usize> = all.per_conv.iter().map(|c| c.count).collect();
+    assert_eq!(counts, [2, 1]);
+    let one = Filter {
+        conv: Some(conv("g")),
+        ..Filter::default()
+    };
+    let narrowed = search_filtered(&s, "bao cao", &one);
+    assert_eq!(narrowed.messages.len(), 1);
+    assert_eq!(narrowed.per_conv.len(), 1);
+}
