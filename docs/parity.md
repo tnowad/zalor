@@ -92,7 +92,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Hide conversation behind a 4-digit PIN, hidden chats viewer, change PIN — ✅ — — — Modal HIDDEN_CHAT, INPUT_PIN_HIDDEN_CONVS_RES_MNT
 - [x] Delete conversation (for me) — ✅ — E2EE conversations are not covered — — STR_CONV_DEL_CONFIRM_L_2; `/api/message/deleteconver` 11778
 - [x] Row menu: nickname, add to group, unfriend, leave group, report — ✅ — docs/re/chat-list-actions.md §12-13 — — STR_RENAME_ALIAS__PROFILE; `/api/alias/update`
-- [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
+- [x] Strangers row and stranger banner (block / add friend / delete) — ✅ — banner: add, accept or cancel the request, block, report, delete — — STR_STRANGER_*, STR_BLOCK_STRANGER_BANNER
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
 - [ ] Draft preview ("Draft: ...") in the row — ❌ — drafts exist per conversation but only in memory and are not shown in the list — S — STR_DRAFT_*

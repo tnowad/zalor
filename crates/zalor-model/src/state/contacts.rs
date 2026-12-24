@@ -1,7 +1,7 @@
 //! Contacts intents on [`State`] (`crate::contacts`) and opening a chat with anyone.
 
 use super::State;
-use crate::contacts::{Contacts, ContactsCommand, ContactsEvent, Notice};
+use crate::contacts::{Contacts, ContactsCommand, ContactsEvent, Notice, Resolution};
 use crate::domain::{Conversation, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
@@ -22,10 +22,36 @@ impl State {
     }
 
     pub(super) fn apply_contacts(&mut self, event: ContactsEvent) {
+        // A new friend is no stranger any more: their chat leaves the "Strangers" row.
+        match &event {
+            ContactsEvent::RequestResolved {
+                user,
+                resolution: Resolution::Accepted,
+                ..
+            }
+            | ContactsEvent::FriendshipChanged {
+                user,
+                friends: true,
+            } => self.clear_stranger(user),
+            _ => {}
+        }
         match self.contacts.apply(event) {
             Notice::None => {}
             Notice::Info(text) => self.info = Some(text),
             Notice::Error(message) => self.last_error = Some(message),
+        }
+    }
+
+    fn clear_stranger(&mut self, user: &UserId) {
+        let id = self
+            .direct_conversation(user)
+            .cloned()
+            .unwrap_or_else(|| direct_conv_id(user));
+        if let Some(c) = self.conversations.get_mut(&id)
+            && c.stranger
+        {
+            c.stranger = false;
+            c.rev += 1;
         }
     }
 

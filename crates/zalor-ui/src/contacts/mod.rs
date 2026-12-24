@@ -113,6 +113,10 @@ pub enum ContactsAction {
     MarkSeen,
     AcceptInvite(String),
     DeclineInvite(String),
+    /// Ask why, then report the chat (the chat list's dialog).
+    Report(ConvId),
+    /// Ask, then delete the chat (the chat list's dialog).
+    DeleteChat(ConvId),
 }
 
 #[derive(Default)]
@@ -367,6 +371,8 @@ impl ContactsView {
                 ContactsAction::MarkSeen => state.mark_requests_seen(),
                 ContactsAction::AcceptInvite(group) => state.accept_invite(&group),
                 ContactsAction::DeclineInvite(group) => state.decline_invite(&group, false),
+                // The chat list owns those dialogs; the app routes them there.
+                ContactsAction::Report(_) | ContactsAction::DeleteChat(_) => continue,
             };
             core.dispatch_all(command);
         }

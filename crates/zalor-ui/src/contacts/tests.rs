@@ -717,3 +717,44 @@ fn group_invitations_page_lists_and_answers() {
         texts(&output)
     );
 }
+
+#[test]
+fn a_stranger_chat_warns_and_offers_the_actions() {
+    let (mut bench, commands) = bench();
+    click(&mut bench, "Minh");
+    {
+        let mut core = bench.app.model().lock();
+        let conv = ConvId::new("u:minh");
+        let mut chat = core.state().conversation(&conv).unwrap().clone();
+        chat.stranger = true;
+        core.state_mut()
+            .apply(ClientEvent::ConversationsLoaded(vec![chat]));
+    }
+    let output = frames(&mut bench, 3);
+    for text in [
+        "User is not in contact list",
+        "Add friend",
+        "Block",
+        "Report",
+    ] {
+        assert!(painted(&output, text), "{text}: {:?}", texts(&output));
+    }
+    drain(&commands);
+    click(&mut bench, "Block");
+    let sent = drain(&commands);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ContactsCommand::Block { user } if user.as_str() == "minh")),
+        "{sent:?}"
+    );
+    // A new friend is no stranger: the warning goes.
+    apply(
+        &bench,
+        ContactsEvent::FriendshipChanged {
+            user: UserId::new("minh"),
+            friends: true,
+        },
+    );
+    let output = frames(&mut bench, 3);
+    assert!(!painted(&output, "User is not in contact list"));
+}
