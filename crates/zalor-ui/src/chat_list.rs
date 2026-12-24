@@ -123,6 +123,8 @@ pub struct ChatList {
     dialogs: crate::row_dialogs::RowDialogs,
     /// Several conversations picked for one action.
     select: crate::chat_select::Selection,
+    /// Deletions that can still be undone.
+    undo: crate::undo_delete::Held,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
     out: ListOutput,
 }
@@ -298,6 +300,7 @@ impl ChatList {
         }
 
         self.select.bar(ui, state, self.tab, &mut self.out.intents);
+        self.undo.bar(ui);
 
         let (filter, unread_only) = (self.filter, self.unread_only);
         let mentions = self.mention_days;
@@ -684,10 +687,13 @@ impl ChatList {
                 self.dialogs.open_pin(Some(conv.clone()));
                 continue;
             }
-            if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now) {
+            if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now)
+                && let Some(c) = self.undo.hold(ctx, core.state(), c)
+            {
                 core.dispatch(c);
             }
         }
+        self.undo.drive(ctx, core);
         core.dispatch_all(std::mem::take(&mut self.out.commands));
         if let Some((user, name, avatar)) = self.out.person.take()
             && let Some((_, commands)) =

@@ -17,6 +17,8 @@ pub struct ChatPrefs {
     pub play_voices_in_sequence: bool,
     /// Received voice messages are converted to text as they are shown.
     pub auto_voice_text: bool,
+    /// A deleted conversation can be taken back for a few seconds ([`crate::undo_delete`]).
+    pub undo_delete: bool,
 }
 
 impl Default for ChatPrefs {
@@ -26,6 +28,7 @@ impl Default for ChatPrefs {
             hd_photos: false,
             play_voices_in_sequence: false,
             auto_voice_text: false,
+            undo_delete: false,
         }
     }
 }

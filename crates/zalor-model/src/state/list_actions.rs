@@ -298,6 +298,14 @@ impl State {
         }))
     }
 
+    /// Takes back a [`Self::delete_conversation`] whose command was not sent; `ticket` is the
+    /// command's.
+    pub fn undo_delete(&mut self, ticket: u64) {
+        if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
+            self.roll_back(undo);
+        }
+    }
+
     fn bump(&mut self, conv: &ConvId) {
         if let Some(c) = self.conversations.get_mut(conv) {
             c.rev += 1;

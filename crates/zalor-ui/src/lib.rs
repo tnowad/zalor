@@ -134,6 +134,7 @@ mod tools_menu;
 mod transfer_tests;
 mod transfer_ui;
 mod translate_ui;
+mod undo_delete;
 mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]

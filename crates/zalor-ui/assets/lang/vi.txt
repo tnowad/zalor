@@ -1906,3 +1906,7 @@ search.in_count = {name} ({n})
 search.in_one = Trong {name}
 search.in_all = Tất cả trò chuyện
 search.find_phone = Tìm bạn qua số điện thoại {phone}
+settings.undo_delete = Hoàn tác xóa trò chuyện
+settings.undo_delete_hint = Có thể lấy lại trò chuyện vừa xóa trong 5 giây.
+list.deleted = Đã xóa trò chuyện
+list.undo = Hoàn tác

@@ -1906,3 +1906,7 @@ search.in_count = {name} ({n})
 search.in_one = In {name}
 search.in_all = All chats
 search.find_phone = Find friend via phone number {phone}
+settings.undo_delete = Undo delete conversation
+settings.undo_delete_hint = A deleted conversation can be taken back for 5 seconds.
+list.deleted = Conversation deleted
+list.undo = Undo

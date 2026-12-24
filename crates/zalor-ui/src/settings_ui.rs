@@ -406,6 +406,13 @@ fn messages_card(
             Some(t("settings.auto_voice_text_hint")),
             true,
         );
+        switch(
+            ui,
+            &mut prefs.chat.undo_delete,
+            t("settings.undo_delete"),
+            Some(t("settings.undo_delete_hint")),
+            true,
+        );
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(

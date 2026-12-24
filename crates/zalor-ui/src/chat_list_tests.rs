@@ -646,3 +646,50 @@ fn only_phone_numbers_offer_the_phone_search() {
     assert!(!looks_like_phone("2024"));
     assert!(!looks_like_phone("0912345678 An"));
 }
+
+#[test]
+fn a_delete_waits_for_undo_when_the_setting_is_on() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let ctx = rig.ctx.clone();
+    crate::chat_prefs::set(
+        &ctx,
+        crate::chat_prefs::ChatPrefs {
+            undo_delete: true,
+            ..Default::default()
+        },
+    );
+    let drive = |rig: &mut Rig, time: f64| {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = rig.ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                list.drive(ui.ctx(), &mut model.lock());
+            },
+        );
+        out.textures_delta.clear();
+    };
+    let has = |rig: &Rig, id: &str| rig.model.lock().state().conversation(&conv(id)).is_some();
+    rig.commands.try_iter().for_each(drop);
+
+    rig.list.out.intents.push(ListIntent::Delete(conv("a")));
+    drive(&mut rig, 1.0);
+    assert!(!has(&rig, "a"));
+    assert!(rig.commands.try_iter().next().is_none(), "not sent yet");
+    rig.list.undo.press_undo();
+    drive(&mut rig, 2.0);
+    assert!(has(&rig, "a"));
+
+    rig.list.out.intents.push(ListIntent::Delete(conv("b")));
+    drive(&mut rig, 3.0);
+    drive(&mut rig, 9.0);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(
+        matches!(sent.as_slice(), [Command::List(ListCommand::Delete { .. })]),
+        "{sent:?}"
+    );
+}
