@@ -72,9 +72,25 @@ impl ProfileDialog {
             .or_else(|| profile.and_then(|p| p.avatar_url.clone()));
         let is_me = state.account().is_some_and(|a| a.user_id == user);
 
+        if let Some(url) = details.and_then(|d| d.cover_url.as_deref())
+            && crate::profile_media_ui::cover_banner(ui, state, url).clicked()
+        {
+            crate::profile_media_ui::view(ui.ctx(), url, "zalo-cover.jpg");
+            return true;
+        }
+        let full = details
+            .and_then(|d| d.full_avatar.clone())
+            .or_else(|| avatar_url.clone());
+        let mut view_picture = false;
         ui.add_space(16.0);
         ui.vertical_centered(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+            let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::click());
+            if full.is_some() {
+                view_picture = response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(t("myprofile.view_picture"))
+                    .clicked();
+            }
             avatar::show(
                 ui,
                 state,
@@ -93,13 +109,21 @@ impl ProfileDialog {
                 ui.label(RichText::new(status).color(p.text_secondary));
             }
         });
+        if view_picture && let Some(url) = &full {
+            crate::profile_media_ui::view(ui.ctx(), url, "zalo-avatar.jpg");
+            return true;
+        }
         ui.add_space(12.0);
 
         // What the person shares.
         let birthday = contacts
             .birthday(&user)
             .or_else(|| card.and_then(|c| c.birthday));
+        let username = details
+            .map(|d| d.username.clone())
+            .filter(|u| !u.is_empty());
         let rows = [
+            (t("profile.username"), username),
             (t("account.phone"), card.and_then(|c| c.phone.clone())),
             (t("profile.birthday"), birthday.map(|b| b.text())),
             (
@@ -211,6 +235,7 @@ impl ProfileDialog {
                     }
                 }
                 Relation::RequestReceived => {
+                    crate::profile_media_ui::activities_box(ui, state, &user, actions);
                     if button(ui, t("contacts.decline"), false, !busy).clicked() {
                         actions.push(ContactsAction::Decline(user.clone()));
                     }
@@ -233,6 +258,7 @@ impl ProfileDialog {
                     .desired_rows(3)
                     .desired_width(f32::INFINITY),
             );
+            crate::profile_media_ui::activities_box(ui, state, &user, actions);
             let mut cancel = false;
             ui.horizontal(|ui| {
                 if button(ui, t("contacts.send_request"), true, !busy).clicked() {
@@ -276,6 +302,12 @@ impl ProfileDialog {
                 });
             }
         });
+        if let Some(conv) = state.direct_conversation(&user)
+            && ui.link(t("row.report")).clicked()
+        {
+            actions.push(ContactsAction::Report(conv.clone()));
+            close = true;
+        }
         if blocked {
             ui.add_space(4.0);
             ui.weak(t("profile.blocked_note"));

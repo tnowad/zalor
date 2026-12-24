@@ -104,6 +104,7 @@ pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
 };
+pub use my_profile::{AvatarCursor, AvatarHistory, OldAvatar};
 pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,

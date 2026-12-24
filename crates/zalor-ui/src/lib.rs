@@ -87,6 +87,7 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
+mod profile_media_ui;
 mod qr;
 mod rail;
 mod reactions;

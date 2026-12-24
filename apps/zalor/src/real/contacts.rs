@@ -8,8 +8,8 @@
 //! | `SendRequest` | `sendreq` |
 //! | `Accept` / `Decline` / `Undo` | `accept` / `reject` / `undo` |
 //! | `Block` / `Unblock` | `block` / `unblock` |
-//! | `SetFeedBlocked` | `feed/block` |
-//! | `LoadDetails` | `getprofiles/v2` and `group/related` |
+//! | `SetFeedBlocked` | `feed/block` (also after `sendreq`/`accept` with the box unticked) |
+//! | `LoadDetails` | `getprofiles/v2`, `group/related` and `profile/avatar` |
 //!
 //! Realtime: the `fr` controls (`req_v2`, `reject`, `undo_req`, `add`, `remove`, `block`,
 //! `unblock`) refresh the lists; a `req_v2` from someone else raises a request notice.
@@ -28,6 +28,7 @@ use zalo_client::api::contacts::{
     ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend, SendFriendRequest, UnblockOa,
     UnblockUser, UndoFriendRequest, normalize_phone,
 };
+use zalo_client::api::profile_media::GetFullAvatar;
 use zalo_client::api::{GetFriends, GroupInfo, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
@@ -78,6 +79,11 @@ pub(super) fn owned_groups(
         .filter(|(_, g)| g.creator_id.as_str() == me)
         .map(|(id, _)| map::conv_id(ThreadKind::Group, id))
         .collect()
+}
+
+/// A profile's cover, unless it is Zalo's default picture.
+pub(super) fn cover(url: &str) -> Option<String> {
+    non_empty(url).filter(|u| !u.contains("cover.talk.zdn.vn/default"))
 }
 
 fn gender(g: i64) -> Option<Gender> {
@@ -301,6 +307,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
             user,
             message,
             source,
+            hide_activities,
         } => {
             let call = SendFriendRequest {
                 to: user.to_string(),
@@ -321,22 +328,31 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                             source: Some(source),
                         }),
                     });
+                    if hide_activities {
+                        set_feed_blocked(&live, user, true).await;
+                    }
                     load_requests(&live, None).await;
                 }
                 Err(e) => request_failed(&live, &user, "send the friend request", &e),
             }
         }
-        ContactsCommand::Accept { user } => {
+        ContactsCommand::Accept {
+            user,
+            hide_activities,
+        } => {
             let call = AcceptFriend {
                 from: user.to_string(),
             };
             match live.api.call_api_raw(&call, &live.codec).await {
                 Ok(_) => {
                     live.contact(ContactsEvent::RequestResolved {
-                        user,
+                        user: user.clone(),
                         resolution: Resolution::Accepted,
                         request: None,
                     });
+                    if hide_activities {
+                        set_feed_blocked(&live, user, true).await;
+                    }
                     reload_friends(&live).await;
                 }
                 Err(e) => request_failed(&live, &user, "accept the friend request", &e),
@@ -402,16 +418,21 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
             }
         }
         ContactsCommand::SetFeedBlocked { user, blocked } => {
-            let call = BlockFeed {
-                uid: user.to_string(),
-                block: blocked,
-            };
-            match live.api.call_api_raw(&call, &live.codec).await {
-                Ok(_) => live.contact(ContactsEvent::FeedBlockChanged { user, blocked }),
-                Err(e) => call_err(user.as_str(), "change who sees your diary", &e),
-            }
+            set_feed_blocked(&live, user, blocked).await;
         }
         ContactsCommand::LoadDetails { user } => details(&live, user).await,
+    }
+}
+
+/// Keeps `user` from the account's diary, or lets them see it again (`feed/block`).
+async fn set_feed_blocked<T: Transport + 'static>(live: &Live<T>, user: UserId, blocked: bool) {
+    let call = BlockFeed {
+        uid: user.to_string(),
+        block: blocked,
+    };
+    match live.api.call_api_raw(&call, &live.codec).await {
+        Ok(_) => live.contact(ContactsEvent::FeedBlockChanged { user, blocked }),
+        Err(e) => live.contact_failed(user.as_str(), "change who sees your diary", &e),
     }
 }
 
@@ -775,10 +796,19 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
     let related_call = RelatedGroups {
         friend_ids: vec![uid.clone()],
     };
-    let (profiles, related) = tokio::join!(
+    let full_call = GetFullAvatar { uid: uid.clone() };
+    let (profiles, related, full) = tokio::join!(
         live.profile_for_details(&uid),
         live.api.call_api_raw(&related_call, &live.codec),
+        live.api.call_api(&full_call, &live.codec),
     );
+    let full_avatar = match full {
+        Ok(f) => non_empty(&f.full_avatar),
+        Err(e) => {
+            log::debug!("full-size picture unavailable: {e}");
+            None
+        }
+    };
     let profile = match profiles {
         Ok(p) => p,
         Err(e) => {
@@ -794,6 +824,11 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
             blocked: true,
         });
     }
+    let cover_url = profile.as_ref().and_then(|p| cover(&p.cover));
+    let username = profile
+        .as_ref()
+        .map(|p| p.username.clone())
+        .unwrap_or_default();
     let relation = if profile.is_some_and(|p| p.is_fr == 1) {
         Relation::Friend
     } else {
@@ -817,6 +852,9 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
             relation,
             loaded: true,
             official,
+            cover_url,
+            full_avatar,
+            username,
         },
     });
 }

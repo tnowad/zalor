@@ -135,13 +135,22 @@ impl State {
             user: user.clone(),
             message: message.trim().to_owned(),
             source: self.contacts.source_of(user),
+            hide_activities: self.contacts.hides_activities_from(user),
         }))
     }
 
+    /// The "Allow them to view my activities" box of the requests with `user`.
+    pub fn set_hide_activities_from(&mut self, user: &UserId, hide: bool) {
+        self.contacts.set_hide_activities_from(user, hide);
+    }
+
     pub fn accept_friend_request(&mut self, user: &UserId) -> Option<Command> {
-        self.contacts
-            .begin(user)
-            .then(|| Command::Contacts(ContactsCommand::Accept { user: user.clone() }))
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::Accept {
+                user: user.clone(),
+                hide_activities: self.contacts.hides_activities_from(user),
+            })
+        })
     }
 
     pub fn decline_friend_request(&mut self, user: &UserId) -> Option<Command> {

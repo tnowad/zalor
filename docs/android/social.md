@@ -11,29 +11,29 @@ and get the account flagged) or not doing the feed. Spike this before planning a
 The same applies to a future zalor Android build. The video channel (REST) and contact/privacy calls do not depend on it.
 
 ## Contacts and friend discovery
-- [ ] Scan a QR code (camera, or from a picture) — ❌ — Android scans to add friend, join group, open link; zalor only shows "My QR code" (and already confirms nothing by scanning). Desktop: decode an image file, clipboard or screen grab; camera on Android needs CAMERA — M — adapted — STR qrcode_scan_qrcode, qrcode_gallery; `zqrcode`, ScanQRCodeView
-- [ ] My QR: save, share, change/revoke the code — 🟡 — zalor shows it (`friend/mget-qr`), no save/share/change — S — yes — qrcode_save_to_gallery, qrcode_share, qrcode_change_code_warning; MyQRView
-- [ ] "Allow them to view my activities" choice when sending/accepting a request — ❌ — zalor sends and accepts without it — S — yes — friend_request_allow_view_activity; SettingAllowViewSocialView
-- [ ] Reject all requests / delete several or all suggestions — ❌ — zalor dismisses one at a time — S — yes — suggestfriend_ask_to_delete_all; `/api/friend/rejectall`, `/api/friend/removeallsuggest`
-- [ ] Least-interacted friends review (no contact 90 days; bulk unfriend or block from activities) — ❌ — ACCOUNT RISK if bulk unfriend is unthrottled — M — yes — relation_review_*; RelationReviewView
+- [ ] Scan a QR code (camera, or from a picture) — ❌ — Android scans to add friend, join group, open link; zalor only shows "My QR code" (and already confirms nothing by scanning). Desktop: decode an image file, clipboard or screen grab; camera on Android needs CAMERA — M — adapted — STR qrcode_scan_qrcode, qrcode_gallery; `zqrcode`, ScanQRCodeView — **Left: another agent owns QR reading.**
+- [ ] My QR: save, share, change/revoke the code — 🟡 — zalor shows it (`friend/mget-qr`), no save/share/change — S — yes — qrcode_save_to_gallery, qrcode_share, qrcode_change_code_warning; MyQRView — **Save and copy done (click the code, the picture viewer opens). Change/revoke left: no call read for it.**
+- [x] "Allow them to view my activities" choice when sending/accepting a request — ✅ — zalor sends and accepts without it — S — yes — friend_request_allow_view_activity; SettingAllowViewSocialView — **Done: box on send and accept; unticked sends `friend/feed/block` afterwards, as the PC does (unverified).**
+- [ ] Reject all requests / delete several or all suggestions — ❌ — zalor dismisses one at a time — S — yes — suggestfriend_ask_to_delete_all; `/api/friend/rejectall`, `/api/friend/removeallsuggest` — **Left: `rejectall`/`removeallsuggest` are signed with mobile-login keys; looping single rejects would be automation.**
+- [ ] Least-interacted friends review (no contact 90 days; bulk unfriend or block from activities) — ❌ — ACCOUNT RISK if bulk unfriend is unthrottled — M — yes — relation_review_*; RelationReviewView — **Left: needs full message history to be truthful, and bulk unfriend needs a user decision.**
 - [ ] Phonebook sync: upload contacts, find friends from them, "From phone contacts" list, filter strangers — ❌ — zalor has no address book. READ_CONTACTS; sends third parties' numbers to the server — L — android-only (desktop could import vCard: adapted) — PhoneBookView; `/api/contact/{submitContact,getCurrentPhonebook,discoverContact}` on tapi.api.zaloapp.com
 - [ ] Zalo entries in the phone's contacts app, write alias back to phonebook, auto-add phonebook friends, "you deleted N numbers, unfriend?" — ❌ — WRITE_CONTACTS, GET_ACCOUNTS, sync adapter — M — android-only — `service.SyncService`, alias_sgg_save_to_phonebook, suggest_delete_friend_*, setting_privacy_auto_add_friend_from_native_phone_book
 - [ ] Invite non-users by SMS / from phonebook — ❌ — uses the server's SMS quota; spam ban risk — S — android-only — invite_sms_title; `/api/sms/{getListInvitationMsg,getQuota,sendInvite}`
 - [ ] People nearby (list, gender/age filter, visibility), nearby groups and OAs — ❌ — location permission; publishes own position — L — android-only (desktop coarse location: adapted) — nearby_*; UserNearbyListView, OANearbyZView; socket cmd 504 (S)
 - [ ] Friend radar (scan people around) — ❌ — parity notes `/api/lan/*` shapes unknown; sends hardware addresses — M — android-only — friend_radar, friend_radar_desc
-- [ ] Official Accounts: follow from profile, followed list, bot info — 🟡 — zalor has block/unblock and profile; follow is over socket (S) — M — yes — suggest_func_follow_page; `km` FollowOAProfile cmd 623
-- [ ] Close friends badge/list — ❌ — Android shows the badge in birthday hub; the management screen was not found [I] — S — yes — birthday_hub_friend_birthday_close_friend_badge; key "isclosefriend"
+- [ ] Official Accounts: follow from profile, followed list, bot info — 🟡 — zalor has block/unblock and profile; follow is over socket (S) — M — yes — suggest_func_follow_page; `km` FollowOAProfile cmd 623 — **Left: follow goes over the mobile socket.**
+- [ ] Close friends badge/list — ❌ — Android shows the badge in birthday hub; the management screen was not found [I] — S — yes — birthday_hub_friend_birthday_close_friend_badge; key "isclosefriend" — **Left: answer shape of the PC call (`getclosedfriends`) not read.**
 
 ## Profile, cover, birthdays
-- [ ] View a profile picture / cover full size — ❌ — zalor's profile avatar is not clickable (`contacts/profile.rs` allocates it with `Sense::hover`) — S — yes — profile_avataralbum
-- [ ] Profile cover: show, change, "change cover" from an album — ❌ — zalor has no cover at all — M — yes (upload shape not traced) — profile_changecover; ProfileBaseView, PreviewUpdateCoverView, ProfileCoverBottomSheet
-- [ ] Bio / "About me" (view and edit) — ❌ — parity says PC has none; zalor shows only the status line of others — S — yes — bio_hint, bio_view_title; UpdateUserInfoBioView
-- [ ] Avatar history: list, reuse, delete old pictures — ❌ — endpoints are in zalor's table only, nothing calls them — S — yes — `/api/social/avatar-list`, `del-avatars`, `reuse-avatar`
-- [ ] Report a person from the profile page — 🟡 — zalor reports from the chat-list row menu only — S — yes — profile_reportabuse
-- [ ] Extended info (hometown, school, company, position, relationship) — ❌ — may be legacy strings [I]; `GET_EXTRA_PROFILE` is live — S — yes — profile_hometown etc.; `/api/v1/ext-profile` on profile-userplatform.zaloapp.com
-- [ ] Username: see and create — ❌ — zalor searches by username but never shows or sets one; creation screen not traced [I] — S — yes — des_username_title, btn_create_username
-- [ ] Birthday hub: month calendar, recent/upcoming, message or sticker shortcuts — 🟡 — zalor has a birthdays page and e-card; no calendar, no "past" list — S — yes — BirthdayHubView, BirthdayCalendarView
-- [ ] Birthday wishes memory (wishes received, by year, delete) — ❌ — zalor has none — M — yes — birthday_memory_*; BirthdayMemoryView
+- [x] View a profile picture / cover full size — ✅ — zalor's profile avatar is not clickable (`contacts/profile.rs` allocates it with `Sense::hover`) — S — yes — profile_avataralbum — **Done: profile dialog avatar (`profile/avatar`, unverified) and cover open in the viewer.**
+- [ ] Profile cover: show, change, "change cover" from an album — ❌ — zalor has no cover at all — M — yes (upload shape not traced) — profile_changecover; ProfileBaseView, PreviewUpdateCoverView, ProfileCoverBottomSheet — **Showing done (profile dialog and account window). Changing left: upload shape not traced, the PC has no such call.**
+- [ ] Bio / "About me" (view and edit) — ❌ — parity says PC has none; zalor shows only the status line of others — S — yes — bio_hint, bio_view_title; UpdateUserInfoBioView — **Left: Android saves it over its socket and reads it with mobile-signed HTTP (`ext-profile`); not reachable from this session.**
+- [ ] Avatar history: list, reuse, delete old pictures — ❌ — endpoints are in zalor's table only, nothing calls them — S — yes — `/api/social/avatar-list`, `del-avatars`, `reuse-avatar` — **List, view and reuse done (unverified). Delete left: needs user decision (deletes server-side history).**
+- [x] Report a person from the profile page — ✅ — zalor reports from the chat-list row menu only — S — yes — profile_reportabuse — **Done: in the profile dialog, when there is a chat with the person.**
+- [ ] Extended info (hometown, school, company, position, relationship) — ❌ — may be legacy strings [I]; `GET_EXTRA_PROFILE` is live — S — yes — profile_hometown etc.; `/api/v1/ext-profile` on profile-userplatform.zaloapp.com — **Left: `ext-profile` needs the mobile-signed scheme.**
+- [ ] Username: see and create — ❌ — zalor searches by username but never shows or sets one; creation screen not traced [I] — S — yes — des_username_title, btn_create_username — **Seeing done (profile dialog and account window). Creating left: screen and call not traced.**
+- [ ] Birthday hub: month calendar, recent/upcoming, message or sticker shortcuts — 🟡 — zalor has a birthdays page and e-card; no calendar, no "past" list — S — yes — BirthdayHubView, BirthdayCalendarView — **Added "Recent birthdays" (7 days). Month calendar left.**
+- [ ] Birthday wishes memory (wishes received, by year, delete) — ❌ — zalor has none — M — yes — birthday_memory_*; BirthdayMemoryView — **Left: where Android gets the wishes was not traced.**
 - [ ] AI birthday card / send a gift — ⛔ — AI service; gift MOVES MONEY — M — no — birthday_hub_friend_birthday_send_card_button, ..._send_gift_button
 - [ ] Profile music — ⛔ — Zing MP3 (third party) and zStyle (paid) — M — adapted — profile_music_*
 - [ ] zStyle profile themes, call background, decorated avatar/frames — ⛔ — paid, zinstant/mini-app runtime — L — no — feed_style_*, decorate_your_avatar; `ZBProfileCoverView`, `/zapps/...`
@@ -49,8 +49,8 @@ The same applies to a future zalor Android build. The video channel (REST) and c
 - [ ] Post audience: all friends / some / friends except; allow strangers, visible time window (S) — ❌ — zalor has none — M — yes — privacy_except_friends, FeedVisibleTimeLimitOptions; SettingTimeLineView; cmd 1239
 - [ ] Edit and delete own post, delete several (S) — ❌ — zalor has none — M — yes — feed_edited, profile_delete_feed; EditFeedView; cmds 1234/1913/2034/2036/2041/2042 edit, 296 delete, 197 delete several
 - [ ] Share a post to chat, re-share to timeline, share from a group chat with limited viewers (S) — ❌ — zalor has none — M — yes — profile_share_feed, feed_share_from_group_chat_*; ShareProfileView cmd 1238
-- [ ] Hide a post, hide a person's activities, hidden list — ❌ — HTTP, no socket needed — S — yes — feed_hide_*; `/api/feed/hide/{add,delete,getList}`
-- [ ] Block-from-my-activities list in settings — 🟡 — zalor toggles per profile (`friend/feed/block`); no list page — S — yes — setting_privacy_block_timeline, SettingFeedPrivacyView; `/api/feed/blacklist/getList`
+- [ ] Hide a post, hide a person's activities, hidden list — ❌ — HTTP, no socket needed — S — yes — feed_hide_*; `/api/feed/hide/{add,delete,getList}` — **Left: `api-talk` `/api/feed/hide/*` is signed with mobile-login keys (`session_key`, `sign`), which this session does not have.**
+- [ ] Block-from-my-activities list in settings — 🟡 — zalor toggles per profile (`friend/feed/block`); no list page — S — yes — setting_privacy_block_timeline, SettingFeedPrivacyView; `/api/feed/blacklist/getList` — **Left: the list call is mobile-signed, and no PC profile field says who is blocked. Per-person toggle stays.**
 - [ ] Report a post or comment (S) — ❌ — zalor has none — S — yes — feed_reportabuse, feed_comment_report_dialog_msg
 - [ ] "Interested" / "Other" tabs and moving friends between them (S) — ❌ — zalor has none — M — yes — timeline_tab_*, setting_filter_timeline_title
 - [ ] Shared timeline with one friend (S) — ❌ — zalor has none — M — yes — MutualFeedView, status_mutual_feed_empty; cmd 1244 [I]
@@ -62,7 +62,7 @@ The same applies to a future zalor Android build. The video channel (REST) and c
 - [ ] Sponsored posts, suggested apps/games, zinstant feed cards — ⛔ — ads and zinstant runtime; do not port — L — no — feed_suggest_*, FeedItemZInstantView
 
 ## Stories and status
-- [ ] View friends' stories bar and viewer (24 h) (S) — ❌ — zalor has none — L — yes — StoryViewPager, StoryBarZinstantItemView; fetch cmd NOT traced (`ilp` parses `story[]`)
+- [ ] View friends' stories bar and viewer (24 h) (S) — ❌ — zalor has none — L — yes — StoryViewPager, StoryBarZinstantItemView; friends' stories fetch is socket cmd 1341 (`ilp` parses `story[]`), see `docs/re/social-feed.md`
 - [ ] React or reply to a story (reply goes to chat) (S) — ❌ — zalor has none — M — yes — story_reaction_*, story_message_template
 - [ ] Post a photo/video/text story, with stickers/doodle (S) — ❌ — upload file on desktop; camera on Android (CAMERA) — L — adapted — StoryRepositoryImpl, Story{Photo,Video,Status}Operation; cmd 1799 (text status story)
 - [ ] Emoji status ("New status") shown on friends (S) — ❌ — zalor has none — S — yes — update_emoji_status_success, story_owner_create_emoji_status_prompt; `bua` cmds 10290, 10291
@@ -73,6 +73,10 @@ The same applies to a future zalor Android build. The video channel (REST) and c
 - [ ] Story music and ads — ⛔ — Zing MP3 / ads — M — no — story_music_*, story_ads_*
 
 ## Video channel (Zalo Video)
+**Checked, not built.** Every sign-in needs the Android login's secrets: `GET zsp.zaloapp.com/token` is signed with the mobile
+`api_key`, `session_key` and `sign` (`k8m.java`, `x8s.java`), takes no cookie and no `zpw_enk`, and the PC bundle has no Zalo Video
+client. Whether the feed answers without any `session` header is untested; trying it would present zalor as the Android app, so
+it needs a user decision.
 Own REST platform, independent of the chat socket, so it is the cheapest "feed" to build. Native UI. Base `https://api.zalo.video/`, uploads `https://uploadapi.zalo.video`.
 Sign-in: `{zsp.zaloapp.com}/token` (needs the Zalo session) then `v1/auth/my/login/by_token` with `accessToken`, `refreshToken`, `authenSource`
 (`k8m.java`). Whether a PC-type session is accepted by `/token` is untested.
@@ -97,6 +101,8 @@ Sign-in: `{zsp.zaloapp.com}/token` (needs the Zalo session) then `v1/auth/my/log
 - Not listed: "Matches" (people_discovery_*) dating strings exist (also in a lookup table, `n4l`) but no screen was found; likely retired [I].
 
 ## Appendix: endpoints and request shapes
+The timeline, story, comment and album commands, and how to test them, are in `docs/re/social-feed.md`.
+
 HTTP (signed, `session_key`; params as passed to `t0m.h`; hosts in `a37.java`):
 - `api-talk.api.zaloapp.com/api/feed/blacklist/add` and `hide/add`: `userIds, sourceType, sourceParams, lang`; `.../delete`: `userId, sourceType, sourceParams`; `.../getList`: `avtSize=75, page, records` (gfv, dqc, b72)
 - `tapi.api.zaloapp.com/api/contact/submitContact`: `check_sum, c, phone_book_status, type, phone_book_timestamp, device_status, submit_type, client_version, client_type`
@@ -106,7 +112,7 @@ HTTP (signed, `session_key`; params as passed to `t0m.h`; hosts in `a37.java`):
 - zinstant story/friend-repost cards: `channel-zinstant.api.zaloapp.com/api/channel/zinstant-data`
 
 Socket (binary, little-endian; int=4, short=2, long=8 bytes (`vl20`); header f=3, g=cmd, h=sub; replies are JSON `{data:...}`):
-- 1230/6 timeline: `u8 1, int clientVersion, int X(lang?), u8 tab, int page, int 20, long lastServerFeedId, long lastLocalFeedId, long feedVersion, long maxFeedId, short` (`de9.d`)
+- 1230/6 timeline: `u8 1, int clientVersion, int X(device type), u8 tab, int page, int 20, long lastServerFeedId, long lastLocalFeedId, long feedVersion, long maxFeedId, short` (`de9.d`)
 - 1232/7 post detail: `long feedId, int 2, int X, trackingSource, long, long ownerUid` (`h2a.e`)
 - 1248/4 detail/comment page: `long feedId, long lastId|0, int X, int n, trackingSource, long ts, u8, short 0, u8 1, int clientVersion, short 0, long ownerUid` (`h2a.h`)
 - 1236 `long feedId, int n, int X, short src, short len, bytes` (`h2a.f`); 1231/9 list: count 20, uid (`h2a.i`)

@@ -186,7 +186,21 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
     // The cover, then the strip the avatar overhangs: the avatar's top 15 px sit on the cover.
     let (strip, _) = ui.allocate_exact_size(vec2(width, COVER_HEIGHT + 80.0), Sense::hover());
     let cover = strip.with_max_y(strip.min.y + COVER_HEIGHT);
-    brand::paint_gradient(ui.painter(), cover);
+    match &state.my_profile().profile().cover_url {
+        Some(url) => {
+            crate::profile_media_ui::paint_cover_picture(ui, state, cover, url);
+            if ui
+                .interact(cover, ui.scope_id().with("account-cover"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t("profile.view_cover"))
+                .clicked()
+            {
+                crate::profile_media_ui::view(ui.ctx(), url, "zalo-cover.jpg");
+                actions.push(DialogAction::EditProfile);
+            }
+        }
+        None => brand::paint_gradient(ui.painter(), cover),
+    }
     let center = Pos2::new(
         strip.min.x + 16.0 + AVATAR / 2.0,
         cover.max.y + AVATAR / 2.0 - 15.0,
@@ -311,6 +325,13 @@ fn profile_fields(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
         .birthday
         .map_or_else(|| t("myprofile.not_set").to_owned(), |b| b.text());
     field(ui, t("myprofile.birthday"), &birthday);
+    if !mine.username.is_empty() {
+        field(ui, t("profile.username"), &mine.username);
+    }
+    if ui.link(t("myprofile.old_pictures")).clicked() {
+        crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::AvatarHistory);
+        actions.push(DialogAction::EditProfile);
+    }
     if let Some(mode) = crate::my_profile_ui::mode_picker(ui, state) {
         actions.push(DialogAction::SetUserMode(mode));
     }

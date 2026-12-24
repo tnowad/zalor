@@ -434,10 +434,19 @@ impl Backend for FakeBackend {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {
                         MyProfileCommand::Update(_) => MyProfileEvent::Saved { avatar: false },
-                        MyProfileCommand::SetAvatar { .. } => {
+                        MyProfileCommand::SetAvatar { .. }
+                        | MyProfileCommand::ReuseAvatar { .. } => {
                             MyProfileEvent::Saved { avatar: true }
                         }
                         MyProfileCommand::SetMode(mode) => MyProfileEvent::ModeSet(mode),
+                        MyProfileCommand::LoadAvatarHistory(_) => MyProfileEvent::AvatarHistory {
+                            photos: vec![zalor_model::OldAvatar {
+                                id: "1".into(),
+                                thumb_url: String::new(),
+                                url: String::new(),
+                            }],
+                            next: None,
+                        },
                     }));
                 }
                 Command::CreateGroup(group) => {

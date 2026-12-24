@@ -2245,6 +2245,7 @@ mod list_cache;
 mod media_rules;
 mod message_actions;
 mod password_login;
+mod profile_social;
 mod row_sync;
 mod versions;
 

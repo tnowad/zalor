@@ -15,7 +15,7 @@
 //! ([`zalor_model::State::open_direct`]). The profile dialog ([`profile`]) can be opened from
 //! here and from the chat header.
 
-mod pages;
+pub(crate) mod pages;
 mod profile;
 pub(crate) mod strip;
 
@@ -105,6 +105,11 @@ pub enum ContactsAction {
     Undo(UserId),
     DismissSuggestion(UserId),
     LoadMyQr,
+    /// The "Allow them to view my activities" box of the requests with a person.
+    HideActivities {
+        user: UserId,
+        hide: bool,
+    },
     BlockOa {
         user: UserId,
         blocked: bool,
@@ -144,6 +149,7 @@ pub struct ContactsView {
     greeting: Option<String>,
     loaded: bool,
     profile: Option<profile::ProfileDialog>,
+    report: crate::row_dialogs::RowDialogs,
 }
 
 /// How the friends page sorts.
@@ -497,6 +503,10 @@ impl ContactsView {
                     state.send_friend_request(&user, &message)
                 }
                 ContactsAction::Accept(user) => state.accept_friend_request(&user),
+                ContactsAction::HideActivities { user, hide } => {
+                    state.set_hide_activities_from(&user, hide);
+                    None
+                }
                 ContactsAction::Decline(user) => state.decline_friend_request(&user),
                 ContactsAction::Undo(user) => state.undo_friend_request(&user),
                 ContactsAction::DismissSuggestion(user) => state.dismiss_suggestion(&user),
@@ -511,8 +521,14 @@ impl ContactsView {
                 ContactsAction::MarkSeen => state.mark_requests_seen(),
                 ContactsAction::AcceptInvite(group) => state.accept_invite(&group),
                 ContactsAction::DeclineInvite(group) => state.decline_invite(&group, false),
-                // The chat list owns those dialogs; the app routes them there.
-                ContactsAction::Report(_) | ContactsAction::DeleteChat(_) => continue,
+                // Reported from the profile dialog: the chat list's report dialog, here.
+                ContactsAction::Report(chat) => {
+                    self.report
+                        .open(crate::row_dialogs::Extra::Report, &chat, state);
+                    continue;
+                }
+                // The chat list owns that dialog; the app routes it there.
+                ContactsAction::DeleteChat(_) => continue,
             };
             core.dispatch_all(command);
         }
@@ -521,6 +537,7 @@ impl ContactsView {
 
     /// The profile dialog, when open; call every frame. Returns a conversation to show.
     pub fn dialog(&mut self, ctx: &egui::Context, core: &mut ModelCore) -> Option<ConvId> {
+        self.report.show(ctx, core);
         let dialog = self.profile.as_mut()?;
         let (actions, closed) = dialog.show(ctx, core.state());
         if closed {

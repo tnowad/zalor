@@ -115,6 +115,18 @@ impl Birthday {
         u32::try_from(target - now).unwrap_or(0)
     }
 
+    /// Days since the last occurrence before `today`: 1 = yesterday (today counts as a year ago).
+    pub fn days_since(&self, today: Date) -> u32 {
+        let on = |year: i32| {
+            let day = self.day.min(days_in_month(year, self.month));
+            Date::new(year, self.month, day).ordinal()
+        };
+        let now = today.ordinal();
+        let this = on(today.year);
+        let last = if this < now { this } else { on(today.year - 1) };
+        u32::try_from(now - last).unwrap_or(0)
+    }
+
     /// The age they turn at the next occurrence, when the year is known.
     pub fn turning(&self, today: Date) -> Option<u32> {
         let year = i32::from(self.year?);
@@ -291,6 +303,12 @@ pub struct Details {
     pub loaded: bool,
     /// `Some` for an Official Account.
     pub official: Option<OfficialInfo>,
+    /// The profile cover; `None` for Zalo's default one.
+    pub cover_url: Option<String>,
+    /// The picture at full size.
+    pub full_avatar: Option<String>,
+    /// Empty when the person has none.
+    pub username: String,
 }
 
 /// What came of a request action ([`ContactsEvent::RequestResolved`]).
@@ -308,6 +326,7 @@ pub enum Resolution {
 
 /// Something about contacts the client reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // one event at a time, never stored in bulk
 pub enum ContactsEvent {
     /// Both request lists (the whole lists).
     RequestsLoaded {
@@ -438,9 +457,13 @@ pub enum ContactsCommand {
         user: UserId,
         message: String,
         source: RequestSource,
+        /// Do not let them see the account's activities.
+        hide_activities: bool,
     },
     Accept {
         user: UserId,
+        /// Do not let them see the account's activities.
+        hide_activities: bool,
     },
     Decline {
         user: UserId,
@@ -495,6 +518,9 @@ pub struct Contacts {
     blocked: Vec<BlockedUser>,
     blocked_loaded: bool,
     feed_blocked: HashSet<UserId>,
+    /// People who are not to see the account's activities once the request to or from them
+    /// goes out (the "Allow them to view my activities" box unticked).
+    hide_from: HashSet<UserId>,
     birthdays: HashMap<UserId, Birthday>,
     lookup: Lookup,
     lookup_relation: Relation,
@@ -610,6 +636,19 @@ impl Contacts {
     }
 
     /// Whether the account hides its diary from `user`.
+    /// Whether the next request to (or acceptance of) `user` keeps them from the activities.
+    pub fn hides_activities_from(&self, user: &UserId) -> bool {
+        self.hide_from.contains(user)
+    }
+
+    pub fn set_hide_activities_from(&mut self, user: &UserId, hide: bool) {
+        if hide {
+            self.hide_from.insert(user.clone());
+        } else {
+            self.hide_from.remove(user);
+        }
+    }
+
     pub fn is_feed_blocked(&self, user: &UserId) -> bool {
         self.feed_blocked.contains(user)
     }
@@ -645,6 +684,23 @@ impl Contacts {
                 user,
                 birthday: *b,
                 days: b.days_until(today),
+            })
+            .filter(|e| e.days <= within_days)
+            .collect();
+        list.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.user.cmp(b.user)));
+        list
+    }
+
+    /// Friends whose birthday passed in the last `within_days` days, latest first; `days` is
+    /// how long ago.
+    pub fn recent_birthdays(&self, today: Date, within_days: u32) -> Vec<BirthdayEntry<'_>> {
+        let mut list: Vec<BirthdayEntry<'_>> = self
+            .birthdays
+            .iter()
+            .map(|(user, b)| BirthdayEntry {
+                user,
+                birthday: *b,
+                days: b.days_since(today),
             })
             .filter(|e| e.days <= within_days)
             .collect();
