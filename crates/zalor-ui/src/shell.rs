@@ -112,24 +112,34 @@ pub(crate) fn quit_acknowledged() {
     QUIT_PENDING.store(false, Ordering::SeqCst);
 }
 
+/// What [`apply_conversation_request`] did with a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Applied {
+    /// Not one that only touches the model.
+    Other,
+    Done,
+    /// Behind the app lock.
+    Refused,
+}
+
 /// Applies the requests that only touch the model (notification "Mark as read" and the inline
-/// reply) to `model`. Returns whether `request` was one of them. Needs no window and no frame.
+/// reply) to `model`. Needs no window and no frame.
 /// Behind the app lock (`locked`) they are refused, as Android refuses them: the button may be
 /// on a notification shown before the lock.
 pub(crate) fn apply_conversation_request(
     model: &SharedModel,
     request: &ShellRequest,
     locked: bool,
-) -> bool {
+) -> Applied {
     if !matches!(
         request,
         ShellRequest::MarkRead(_) | ShellRequest::Reply { .. }
     ) {
-        return false;
+        return Applied::Other;
     }
     if locked {
         log::info!("zalor is locked; ignoring a notification button");
-        return true;
+        return Applied::Refused;
     }
     let mut core = model.lock();
     let commands = match request {
@@ -141,10 +151,10 @@ pub(crate) fn apply_conversation_request(
             commands.extend(state.mark_conversation_read(conv));
             commands
         }
-        _ => return false,
+        _ => return Applied::Other,
     };
     core.dispatch_all(commands);
-    true
+    Applied::Done
 }
 
 /// The desktop side's handle for sending [`ShellRequest`]s. Wakes the UI after each send.
@@ -193,10 +203,29 @@ impl ShellSender {
         self.send(request)
     }
 
+    /// Sends a notification's inline reply. Returns `false` when the app lock refused it: the
+    /// caller then tells the user that it was not sent.
+    #[must_use]
+    pub fn reply(&self, conv: ConvId, text: String) -> bool {
+        self.reply_locked(conv, text, crate::app_lock_ui::is_locked())
+    }
+
+    fn reply_locked(&self, conv: ConvId, text: String, locked: bool) -> bool {
+        let request = ShellRequest::Reply { conv, text };
+        let Some(model) = self.model.get() else {
+            self.send(request);
+            return true;
+        };
+        let applied = apply_conversation_request(model, &request, locked);
+        self.waker.wake();
+        applied != Applied::Refused
+    }
+
     /// Returns `false` once the UI is gone.
     pub fn send(&self, request: ShellRequest) -> bool {
         if let Some(model) = self.model.get()
             && apply_conversation_request(model, &request, crate::app_lock_ui::is_locked())
+                != Applied::Other
         {
             // The window shows the change on its next frame.
             self.waker.wake();
@@ -588,6 +617,38 @@ mod tests {
     };
 
     use super::*;
+
+    /// A reply refused behind the app lock is reported to the caller, so the user can be told.
+    #[test]
+    fn a_reply_refused_by_the_lock_is_reported() {
+        let (commands, sent) = mpsc::channel();
+        let model = SharedModel::new(Box::new(commands), &crate::ModelOptions::default());
+        {
+            let mut core = model.lock();
+            for event in [
+                ClientEvent::LoggedIn(Account {
+                    user_id: UserId::new("me"),
+                    display_name: "Tôi".into(),
+                    phone: None,
+                    avatar_url: None,
+                }),
+                ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                    ConvId::new("g"),
+                    ConversationKind::Group { member_count: 3 },
+                    "g",
+                )]),
+            ] {
+                core.apply(event);
+            }
+        }
+        let (shell, _requests) = shell_channel(&Waker::new());
+        shell.attach_model(model);
+        sent.try_iter().for_each(drop);
+        assert!(!shell.reply_locked(ConvId::new("g"), "ok".into(), true));
+        assert_eq!(sent.try_iter().count(), 0, "nothing is sent");
+        assert!(shell.reply_locked(ConvId::new("g"), "ok".into(), false));
+        assert!(sent.try_iter().count() > 0);
+    }
 
     fn state() -> State {
         let mut state = State::new();

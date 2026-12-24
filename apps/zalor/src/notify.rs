@@ -504,6 +504,22 @@ fn lock(shown: &SharedShown) -> std::sync::MutexGuard<'_, Shown> {
     shown.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Says that a notification's reply was refused behind the app lock. It names neither the chat
+/// nor what was typed. Runs on the reply listener's thread.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn tell_reply_refused() {
+    let shown = notify_rust::Notification::new()
+        .appname("zalor")
+        .icon(DESKTOP_ENTRY)
+        .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()))
+        .summary(t("notify.reply_not_sent"))
+        .body(t("notify.reply_locked"))
+        .show();
+    if let Err(e) = shown {
+        log::warn!("cannot say that the reply was not sent: {e}");
+    }
+}
+
 /// [`Toaster`] over notify-rust.
 pub struct SystemToaster {
     /// Where notification clicks, buttons and replies go (XDG only).
@@ -596,7 +612,9 @@ impl SystemToaster {
                     if let Some(conv) = conv
                         && !text.is_empty()
                     {
-                        shell.send(zalor_ui::ShellRequest::Reply { conv, text });
+                        if !shell.reply(conv, text) {
+                            tell_reply_refused();
+                        }
                     }
                 });
             }
