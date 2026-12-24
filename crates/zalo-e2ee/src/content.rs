@@ -126,7 +126,7 @@ pub fn decrypt_message(
                 c.insert("extInfo".into(), Value::String(v.to_string()));
             }
         }
-        "chat.voice" => {
+        "chat.voice" | "chat.doodle" => {
             let c = content_obj(o)?;
             url_key(c.entry("href").or_insert(Value::Null), &mut dec)?;
             field(c.entry("params").or_insert(Value::Null), &mut dec)?;
@@ -184,11 +184,6 @@ pub fn decrypt_message(
             for k in ["description", "params", "title"] {
                 field(c.entry(k).or_insert(Value::Null), &mut dec)?;
             }
-        }
-        "chat.doodle" => {
-            let c = content_obj(o)?;
-            url_key(c.entry("href").or_insert(Value::Null), &mut dec)?;
-            field(c.entry("params").or_insert(Value::Null), &mut dec)?;
         }
         _ => {
             // Text, plain or formatted.
