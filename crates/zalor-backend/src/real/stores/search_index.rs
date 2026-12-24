@@ -29,7 +29,7 @@ const VERSION: u32 = 1;
 
 /// One indexed message.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Doc {
+pub(in crate::real) struct Doc {
     /// The store's message key (`SyncedMessage::key`).
     pub key: String,
     pub ts: u64,
@@ -49,7 +49,7 @@ struct ConvEntry {
 
 /// A message the index found.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Found {
+pub(in crate::real) struct Found {
     pub group: bool,
     pub thread: String,
     pub key: String,
@@ -59,7 +59,7 @@ pub(super) struct Found {
 zalo_redact::redacted_debug!(struct Found { group, ts });
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub(super) struct SearchIndex {
+pub(in crate::real) struct SearchIndex {
     version: u32,
     /// Keyed `g:<id>` / `u:<id>`.
     convs: BTreeMap<String, ConvEntry>,
@@ -73,7 +73,7 @@ pub(super) struct SearchIndex {
 }
 
 /// The key of a conversation in the index.
-pub(super) fn conv_key(group: bool, thread: &str) -> String {
+pub(in crate::real) fn conv_key(group: bool, thread: &str) -> String {
     format!("{}:{thread}", if group { 'g' } else { 'u' })
 }
 
@@ -205,7 +205,7 @@ fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 }
 
 /// The stored index; an empty one when the file is missing, unreadable or of another version.
-pub(super) fn load(root: &Path, uid: &str) -> SearchIndex {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> SearchIndex {
     let Some(path) = path(root, uid) else {
         return SearchIndex::new();
     };
@@ -232,7 +232,7 @@ pub(super) fn load(root: &Path, uid: &str) -> SearchIndex {
     index
 }
 
-pub(super) fn save(root: &Path, uid: &str, index: &SearchIndex) {
+pub(in crate::real) fn save(root: &Path, uid: &str, index: &SearchIndex) {
     let Some(path) = path(root, uid) else {
         return;
     };
@@ -248,7 +248,7 @@ pub(super) fn save(root: &Path, uid: &str, index: &SearchIndex) {
 }
 
 /// Removes the account's index, on disk and in memory.
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     loaded()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -268,7 +268,7 @@ fn loaded() -> &'static Mutex<HashMap<String, SearchIndex>> {
 }
 
 /// Runs `f` on the account's index (loaded from disk on first use).
-pub(super) fn with<R>(root: &Path, uid: &str, f: impl FnOnce(&mut SearchIndex) -> R) -> R {
+pub(in crate::real) fn with<R>(root: &Path, uid: &str, f: impl FnOnce(&mut SearchIndex) -> R) -> R {
     let mut all = loaded().lock().unwrap_or_else(PoisonError::into_inner);
     let index = all.entry(uid.to_owned()).or_insert_with(|| load(root, uid));
     f(index)

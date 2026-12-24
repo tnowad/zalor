@@ -29,7 +29,7 @@ pub(crate) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 type Map = BTreeMap<String, StoredDraft>;
 
 /// The stored drafts; empty when the file is missing or unreadable.
-pub(super) fn load(root: &Path, uid: &str) -> Map {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> Map {
     let Some(path) = path(root, uid) else {
         return Map::new();
     };
@@ -69,7 +69,7 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
     }
 }
 
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     if let Some(path) = path(root, uid)
         && let Err(e) = fs::remove_file(&path)
         && e.kind() != io::ErrorKind::NotFound
@@ -80,13 +80,13 @@ pub(super) fn remove(root: &Path, uid: &str) {
 
 /// The signed-in account's drafts: the map in memory and the ordered writes of it.
 #[derive(Default)]
-pub(super) struct Store {
+pub(in crate::real) struct Store {
     map: Mutex<Map>,
     writer: Writer,
 }
 
 impl Store {
-    pub(super) fn with(map: Map) -> Self {
+    pub(in crate::real) fn with(map: Map) -> Self {
         Self {
             map: Mutex::new(map),
             writer: Writer::default(),
@@ -94,7 +94,7 @@ impl Store {
     }
 
     /// What was stored, as the model's event wants it.
-    pub(super) fn list(&self) -> Vec<(ConvId, StoredDraft)> {
+    pub(in crate::real) fn list(&self) -> Vec<(ConvId, StoredDraft)> {
         self.lock()
             .iter()
             .map(|(c, d)| (ConvId::new(c.as_str()), d.clone()))
@@ -105,12 +105,12 @@ impl Store {
         self.map.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn writer(&self) -> Writer {
+    pub(in crate::real) fn writer(&self) -> Writer {
         self.writer.clone()
     }
 
     /// Records `draft` for `conv` (`None` removes it) and writes the file in the background.
-    pub(super) fn set(
+    pub(in crate::real) fn set(
         &self,
         root: Option<PathBuf>,
         uid: &str,

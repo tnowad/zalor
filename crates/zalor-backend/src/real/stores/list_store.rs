@@ -21,7 +21,7 @@ fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 }
 
 /// The stored cache; an empty one when the file is missing, unreadable or of another version.
-pub(super) fn load(root: &Path, uid: &str) -> ListCache {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> ListCache {
     let Some(path) = path(root, uid) else {
         return ListCache::new();
     };
@@ -45,7 +45,7 @@ pub(super) fn load(root: &Path, uid: &str) -> ListCache {
     }
 }
 
-pub(super) fn save(root: &Path, uid: &str, cache: &ListCache) {
+pub(in crate::real) fn save(root: &Path, uid: &str, cache: &ListCache) {
     let Some(path) = path(root, uid) else {
         return;
     };
@@ -67,7 +67,7 @@ pub(super) fn save(root: &Path, uid: &str, cache: &ListCache) {
 /// file the sign-out just removed. Every snapshot gets a ticket when it is taken; a write is
 /// skipped when a newer ticket was written already or the writer is [closed](Self::close).
 #[derive(Clone, Default)]
-pub(super) struct Writer(Arc<WriterState>);
+pub(in crate::real) struct Writer(Arc<WriterState>);
 
 #[derive(Default)]
 struct WriterState {
@@ -83,19 +83,19 @@ struct WriterInner {
 
 impl Writer {
     /// A ticket for a snapshot taken now; take it while holding the cache lock.
-    pub(super) fn ticket(&self) -> u64 {
+    pub(in crate::real) fn ticket(&self) -> u64 {
         self.0.next.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// Writes `cache` unless a newer snapshot is on disk or the writer is closed.
-    pub(super) fn save(&self, root: &Path, uid: &str, cache: &ListCache, ticket: u64) {
+    pub(in crate::real) fn save(&self, root: &Path, uid: &str, cache: &ListCache, ticket: u64) {
         self.run(ticket, || save(root, uid, cache));
     }
 
     /// Runs `write` (a file write of the snapshot that got `ticket`) unless a newer snapshot was
     /// written already or the writer is closed. Writes are serialised, so a late one cannot
     /// replace newer data or bring back a file removed at sign-out.
-    pub(super) fn run(&self, ticket: u64, write: impl FnOnce()) {
+    pub(in crate::real) fn run(&self, ticket: u64, write: impl FnOnce()) {
         let mut inner = self.0.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if inner.closed || ticket <= inner.written {
             return;
@@ -106,7 +106,7 @@ impl Writer {
 
     /// No write starts after this returns (one in flight has finished): call before removing
     /// the file at sign-out.
-    pub(super) fn close(&self) {
+    pub(in crate::real) fn close(&self) {
         self.0
             .inner
             .lock()
@@ -114,7 +114,7 @@ impl Writer {
             .closed = true;
     }
 
-    pub(super) fn is_closed(&self) -> bool {
+    pub(in crate::real) fn is_closed(&self) -> bool {
         self.0
             .inner
             .lock()
@@ -123,7 +123,7 @@ impl Writer {
     }
 }
 
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     if let Some(path) = path(root, uid)
         && let Err(e) = fs::remove_file(&path)
         && e.kind() != io::ErrorKind::NotFound

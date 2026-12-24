@@ -18,7 +18,7 @@ use super::map::now_ms;
 use super::{Live, versions_store};
 
 /// The stored versioned cache of the account and the server versions of this sign-in.
-pub(super) async fn open(
+pub(in crate::real) async fn open(
     root: Option<std::path::PathBuf>,
     session: &zalo_client::Session,
 ) -> (VersionCache, ServerVersions) {
@@ -37,12 +37,12 @@ pub(super) async fn open(
 }
 
 impl<T: Transport + 'static> Live<T> {
-    pub(super) fn versions(&self) -> MutexGuard<'_, VersionCache> {
+    pub(in crate::real) fn versions(&self) -> MutexGuard<'_, VersionCache> {
         self.versions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Writes the versioned settings cache in the background.
-    pub(super) fn save_versions(&self) {
+    pub(in crate::real) fn save_versions(&self) {
         let Some(root) = self.sync_root.clone() else {
             return;
         };
@@ -59,46 +59,46 @@ impl<T: Transport + 'static> Live<T> {
 
     /// The stored labels when the server's `conv_label` version (login `extra_ver`) is not
     /// ahead of them: `convlabel/get` is then not called (the label manager's `getAll`).
-    pub(super) fn labels_to_reuse(&self) -> Option<Labels> {
+    pub(in crate::real) fn labels_to_reuse(&self) -> Option<Labels> {
         let v = self.versions();
         let raw = v.labels_if_current(&self.server_versions)?;
         serde_json::from_value(raw.clone()).ok()
     }
 
-    pub(super) fn keep_labels(&self, labels: &Labels) {
+    pub(in crate::real) fn keep_labels(&self, labels: &Labels) {
         self.versions().labels = serde_json::to_value(labels).ok();
         self.save_versions();
     }
 
     /// The last stored labels, for when the call failed.
-    pub(super) fn stored_labels(&self) -> Option<Labels> {
+    pub(in crate::real) fn stored_labels(&self) -> Option<Labels> {
         serde_json::from_value(self.versions().labels.clone()?).ok()
     }
 
-    pub(super) fn keep_quick(&self, list: &QuickMessageList) {
+    pub(in crate::real) fn keep_quick(&self, list: &QuickMessageList) {
         self.versions().quick = serde_json::to_value(list).ok();
         self.save_versions();
     }
 
-    pub(super) fn stored_quick(&self) -> Option<QuickMessageList> {
+    pub(in crate::real) fn stored_quick(&self) -> Option<QuickMessageList> {
         serde_json::from_value(self.versions().quick.clone()?).ok()
     }
 
-    pub(super) fn keep_mutes(&self, list: &MuteList) {
+    pub(in crate::real) fn keep_mutes(&self, list: &MuteList) {
         self.versions().mutes = Some(list.clone());
         self.save_versions();
     }
 
-    pub(super) fn stored_mutes(&self) -> Option<MuteList> {
+    pub(in crate::real) fn stored_mutes(&self) -> Option<MuteList> {
         self.versions().mutes.clone()
     }
 
-    pub(super) fn keep_aliases(&self, list: &AliasList) {
+    pub(in crate::real) fn keep_aliases(&self, list: &AliasList) {
         self.versions().aliases = Some(list.clone());
         self.save_versions();
     }
 
-    pub(super) fn stored_aliases(&self) -> Option<AliasList> {
+    pub(in crate::real) fn stored_aliases(&self) -> Option<AliasList> {
         self.versions().aliases.clone()
     }
 
@@ -108,7 +108,7 @@ impl<T: Transport + 'static> Live<T> {
     /// `phonebook_version`; when the server answers `unchanged_profiles` the stored profile
     /// is used. A stored profile requested less than [`FRESH_PROFILE_REFRESH_THROTTLE_MS`] ago
     /// is not requested at all. Anyone else is asked for in full (`<uid>_0`).
-    pub(super) async fn profile_for_details(
+    pub(in crate::real) async fn profile_for_details(
         &self,
         uid: &str,
     ) -> zalo_client::Result<Option<ApiProfile>> {

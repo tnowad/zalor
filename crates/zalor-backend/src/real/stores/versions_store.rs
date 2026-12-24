@@ -19,7 +19,7 @@ fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 }
 
 /// The stored cache; an empty one when the file is missing, unreadable or of another version.
-pub(super) fn load(root: &Path, uid: &str) -> VersionCache {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> VersionCache {
     let Some(path) = path(root, uid) else {
         return VersionCache::new();
     };
@@ -43,7 +43,7 @@ pub(super) fn load(root: &Path, uid: &str) -> VersionCache {
     }
 }
 
-pub(super) fn save(root: &Path, uid: &str, cache: &VersionCache) {
+pub(in crate::real) fn save(root: &Path, uid: &str, cache: &VersionCache) {
     let Some(path) = path(root, uid) else {
         return;
     };
@@ -58,7 +58,7 @@ pub(super) fn save(root: &Path, uid: &str, cache: &VersionCache) {
     }
 }
 
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     if let Some(path) = path(root, uid)
         && let Err(e) = fs::remove_file(&path)
         && e.kind() != io::ErrorKind::NotFound

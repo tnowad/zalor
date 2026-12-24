@@ -17,7 +17,7 @@ fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 }
 
 /// The stored list; empty when the file is missing or unreadable.
-pub(super) fn load(root: &Path, uid: &str) -> Vec<ConvId> {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<ConvId> {
     let Some(path) = path(root, uid) else {
         return Vec::new();
     };
@@ -40,7 +40,7 @@ pub(super) fn load(root: &Path, uid: &str) -> Vec<ConvId> {
     ids.into_iter().map(ConvId::new).collect()
 }
 
-pub(super) fn save(root: &Path, uid: &str, list: &[ConvId]) {
+pub(in crate::real) fn save(root: &Path, uid: &str, list: &[ConvId]) {
     let Some(path) = path(root, uid) else {
         return;
     };
@@ -61,14 +61,14 @@ fn words_path(root: &Path, uid: &str) -> Option<PathBuf> {
     path(root, uid).map(|p| p.with_extension("words.json"))
 }
 
-pub(super) fn load_words(root: &Path, uid: &str) -> SearchWords {
+pub(in crate::real) fn load_words(root: &Path, uid: &str) -> SearchWords {
     words_path(root, uid)
         .and_then(|p| fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-pub(super) fn save_words(root: &Path, uid: &str, words: &SearchWords) {
+pub(in crate::real) fn save_words(root: &Path, uid: &str, words: &SearchWords) {
     let Some(path) = words_path(root, uid) else {
         return;
     };
@@ -83,7 +83,7 @@ pub(super) fn save_words(root: &Path, uid: &str, words: &SearchWords) {
     }
 }
 
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     for path in [path(root, uid), words_path(root, uid)]
         .into_iter()
         .flatten()
