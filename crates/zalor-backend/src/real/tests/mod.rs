@@ -124,6 +124,9 @@ fn stored_session(device: &DeviceId) -> Session {
 /// A file in the data directory naming the folder the user chose to save files to.
 const SAVE_DIR_FILE: &str = "save-dir";
 
+/// While this file is in the data directory, sign-out waits before the account's files.
+const HOLD_FILE: &str = "hold-sign-out";
+
 struct TestPlatform {
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
@@ -190,6 +193,11 @@ impl Platform for TestPlatform {
     }
 
     fn handoff_dirs(&self) -> Vec<PathBuf> {
+        // A test keeps the removal half way while this file exists.
+        let deadline = Instant::now() + WAIT;
+        while self.sync_root.join(HOLD_FILE).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         vec![self.sync_root.join("shared-out")]
     }
 

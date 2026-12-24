@@ -183,7 +183,8 @@ impl<P: Platform> Runner<P> {
         }
         let ended = std::mem::take(&mut self.ended);
         let p = self.platform.clone();
-        let cleared = blocking(move || {
+        let account = uid.clone();
+        let forgotten = blocking(move || {
             // What is being written finishes first, then goes with the rest; a background save
             // still to run must not bring a file back.
             for (fence, writers) in &ended {
@@ -192,19 +193,30 @@ impl<P: Platform> Runner<P> {
                     writer.close();
                 }
             }
-            sign_out::run(&*p, uid.as_deref());
+            // Noted first: should the app end while the files are being removed, the next
+            // start finishes.
+            if let Some(uid) = &account {
+                sign_out::owe(&*p, uid);
+            }
             p.clear_session()
         })
         .await;
-        if let Err(e) = cleared {
+        if let Err(e) = forgotten {
             self.emit(ClientEvent::Error {
                 message: format!("Could not remove the stored session: {e}"),
             });
         }
         self.connection = ConnectionState::Offline;
+        // Before the files: the window shows signed out while large folders are removed.
+        // Whatever is asked for meanwhile waits in the queue until they are gone.
         self.emit(ClientEvent::LoggedOut {
             reason: Some(LOGGED_OUT.into()),
         });
+        let p = self.platform.clone();
+        let removed = tokio::task::spawn_blocking(move || sign_out::run(&*p, uid.as_deref()));
+        if let Err(e) = removed.await {
+            log::warn!("removing the account's files failed: {e}");
+        }
     }
 }
 

@@ -115,6 +115,18 @@ fn sign_out(h: &mut Harness) {
         seen.iter()
             .any(|e| matches!(e, ClientEvent::LoggedOut { reason: Some(_) }))
     });
+    wait_for_removal(h);
+}
+
+/// The files go after the event; what is asked next is answered once they have. (The script has
+/// no reply for a QR code, so the answer is a failure.)
+fn wait_for_removal(h: &mut Harness) {
+    h.send(Command::StartQrLogin);
+    h.run_until("the files removed", |_, seen| {
+        seen.iter()
+            .skip_while(|e| !matches!(e, ClientEvent::LoggedOut { reason: Some(_) }))
+            .any(|e| matches!(e, ClientEvent::LoginFailed { .. }))
+    });
 }
 
 #[test]
@@ -144,6 +156,29 @@ fn the_sync_key_of_another_account_stays() {
     .unwrap();
     sign_out(&mut h);
     assert!(key.exists());
+}
+
+/// The window is told before the files are removed, which can take long, and the note of what
+/// is left to remove is there from the start in case the app ends half way.
+#[test]
+fn the_window_is_signed_out_before_the_files_are_removed() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    std::fs::write(h.dir.path().join(HOLD_FILE), b"").unwrap();
+    h.send(Command::Logout);
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    assert!(h.store.lock().unwrap().is_none(), "the login is gone");
+    assert!(h.dir.path().join("signed-out/100").exists());
+    assert!(h.dir.path().join("media/100/ZaloDownloads/secret.pdf").exists());
+    std::fs::remove_file(h.dir.path().join(HOLD_FILE)).unwrap();
+    wait_for_removal(&mut h);
+    assert_eq!(
+        present(h.dir.path(), &account_files_of(UID)),
+        Vec::<String>::new()
+    );
+    assert!(!h.dir.path().join("signed-out/100").exists());
 }
 
 /// The session expires while running: nothing is removed until the user signs out.

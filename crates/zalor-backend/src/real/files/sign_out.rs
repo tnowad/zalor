@@ -16,9 +16,10 @@
 //! Nothing is emptied that is not an absolute path below a root, or that holds the folder the
 //! user saves files to. In the picture cache only files are removed, never a folder.
 //!
-//! A file that cannot be removed (Windows, while a player has it open) does not stop sign-out:
-//! passing copies are removed at the next start anyway, and for the rest the account is noted in
-//! `signed-out/<uid>` to be tried again then. Links are never followed, and nothing is logged
+//! The account is noted in `signed-out/<uid>` before anything is removed, and the note goes when
+//! all of its files have: a file that cannot be removed (Windows, while a player has it open) or
+//! an app that ends half way leaves it for the next start. Passing copies are removed at the next
+//! start anyway. Links are never followed, and nothing is logged
 //! about a file but the kind of error.
 
 use std::fs;
@@ -254,6 +255,19 @@ pub(in crate::real) fn remove_temporary<P: Platform>(platform: &P) {
     }
 }
 
+/// Notes that the files of `uid` are to be removed, until [`run`] has removed them all. Blocks.
+pub(in crate::real) fn owe<P: Platform>(platform: &P, uid: &str) {
+    let Ok(root) = platform.sync_root() else {
+        return;
+    };
+    if plain(uid)
+        && let Err(e) =
+            zalo_client::session::write_private_with(&root.join(OWED).join(uid), b"", false)
+    {
+        log::warn!("cannot note what is to be removed: {e}");
+    }
+}
+
 /// Everything sign-out removes, after the account's writes have stopped. `uid` is `None` when
 /// no account is known. Blocks.
 pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
@@ -267,11 +281,8 @@ pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
         return;
     };
     all &= remove_account(platform, &root, uid, true);
-    if !all && plain(uid) {
-        let note = root.join(OWED).join(uid);
-        if let Err(e) = zalo_client::session::write_private_with(&note, b"", false) {
-            log::warn!("cannot note what is left to remove: {e}");
-        }
+    if all && plain(uid) {
+        remove_below(&root, &root.join(OWED).join(uid));
     }
 }
 
