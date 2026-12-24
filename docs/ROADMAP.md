@@ -73,7 +73,7 @@ What is verified against captures (session `web-1`, redacted; fixtures under
   `docs/re/capture-2026-12-06-qr-login.md`; `login_flow.json` is not test-driven yet.
 - Realtime event shapes: the queue container, group messages, delivery receipts,
   clear-unread, E2EE session items, controls, 537 actions, 621
-  (`zalo-realtime/src/event.rs`).
+  (`zalo-realtime/src/event.rs`, `event/types.rs`).
 - Ciphers (`ParamCipher`, session cipher, ws key) are checked against JS vectors
   from zca-js/the official bundle; raw-capture known-answer vectors are still to do.
 
