@@ -62,11 +62,14 @@ async fn video_call_carries_pictures_both_ways_and_toggles_the_camera() {
     rig.inputs.send(CallInput::Camera(false)).unwrap();
     let feed = rig.feed.clone();
     assert!(wait_for(&mut rig, 5, |_| feed.latest(VideoSource::Local).1.is_none()).await);
+    // The signal goes out through the signal task, so it can trail the preview.
     assert!(
-        rig.signals
+        wait_for(&mut rig, 5, |r| r
+            .signals
             .sent()
             .iter()
-            .any(|(id, p)| *id == 12006 && p["isOnCam"] == 0)
+            .any(|(id, p)| *id == 12006 && p["isOnCam"] == 0))
+        .await
     );
     rig.inputs.send(CallInput::Camera(true)).unwrap();
     let feed = rig.feed.clone();
