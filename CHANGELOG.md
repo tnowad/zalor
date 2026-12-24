@@ -3,15 +3,18 @@
 ## Unreleased
 
 ### End-to-end encrypted chats
-- A message that arrives without encryption in an encrypted chat or group is marked "Not
-  encrypted", also in replies that quote it, search results and notifications.
+- A message that arrives live without encryption in an encrypted chat or group is marked "Not
+  encrypted", also in replies that quote it, search results and notifications. Older messages
+  loaded from history are not marked.
 - If encryption is turned off other than by you, the chat says so and nothing is sent to it until
-  you confirm. Nothing is sent either while it is not yet known which chats are encrypted, or when
-  encryption is turned on during an upload.
+  you confirm. Encryption changing while a file uploads stops the send.
+- A contact the server's list of encrypted chats omits stays encrypted.
 - zalor remembers the security key of each device and says once when a key changes or a new
   device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
   not show one.
-- A message sync from the phone says when the phone's key differs from earlier syncs.
+- Pinning an encrypted photo, video or file no longer sends its key to the server.
+- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
+  reminders, pins, reports, link previews, forwards and My Documents.
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with

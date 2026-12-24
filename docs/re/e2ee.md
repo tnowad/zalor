@@ -550,26 +550,39 @@ show that a message to or from an official PC (device 2) reaches that PC.
 
 ### 13.3 Encryption turned off
 
-A 580 from the peer or another device, a 563 list without a peer we had, or a 582 downgrade
-marks the chat off. Sends to it (messages, attachments, stickers, GIFs, forwards, tasks) fail
-with a reason until the user confirms in the chat. Turning it on again clears this. Turning it
-off from this computer (after a 550) does not hold anything.
+A 580 from the peer or another device, or a 582 downgrade, marks the chat off **[V-bundle]**
+(§2.4, §9). The 563 list does not: PC merges it (`mergeMetaListFromServer` sets every listed
+user, waiting ones included, to enabled and never disables one that is missing) **[V-bundle]**,
+and zalor does the same, so a known chat that a list omits stays encrypted and the omission is
+only logged.
+
+Sends to a chat that is off (texts, replies, attachments, voice, stickers, GIFs, links, cards,
+forwards, tasks) fail with a reason until the user confirms in the chat. The message stays in
+the chat as failed, to be retried by hand. Turning it on again clears this. Turning it off from
+this computer (after a 550) does not hold anything. Each send without encryption asks again
+right before it goes, so a change during an upload stops it.
 
 With a key store that cannot be opened, nothing is sent through those paths until the 563 list
 has arrived.
 
 ### 13.4 Not covered
 
-On a computer with no stored list yet, a send before the first 563 answer (or after it fails)
-goes in the clear without a lock. An unregistered computer does not learn E2EE groups (`getlg`
-is asked only when registered). Creating a task, pins, polls, notes, reminders and the link
-preview lookup send their text in the clear from encrypted chats, as before. Forwarding a
-decrypted message to a chat that is not encrypted sends it in the clear.
+- A chat this computer has never seen as encrypted (first start, a removed key store) is sent
+  as plain until the 563 list or an encrypted message says otherwise. Nothing is delayed.
+- With a key store that cannot be opened, what it remembers (E2EE groups, chats turned off and
+  not confirmed) is missing for that run.
+- An unregistered computer does not learn E2EE groups (`getlg` is asked only when registered).
+- A group left (or removed from) is forgotten; added again, it counts as encrypted only once
+  the list, a 561 or a 552 says so.
+- Creating a task, reminders, polls, notes, pins, reports and the link preview lookup send
+  their text in the clear from encrypted chats, as PC does (its task creation posts the
+  message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
+  says so where it copies an encrypted message. Translation is not offered in encrypted chats
+  (PC hides it), nor voice-to-text for encrypted audio.
+- Forwarding a decrypted text to a chat that is not encrypted sends it in the clear.
 
 ### 13.5 Sync V2
 
-The phone's sync identity (`docs/re/sync-v2-flow.md` §1.3) is remembered; a different one at a
-later sync adds a sentence to the sync result. The messages are still imported. It is not known
-whether the phone keeps this key between app runs or how it relates to its E2EE identity, so it
-is compared only with earlier syncs and with the account's known E2EE keys.
-
+The phone's sync identity (`docs/re/sync-v2-flow.md` §1.3) is remembered and a different one
+at a later sync is logged, without the key. It is not shown: no bundle reads it, and whether
+the phone keeps it between app runs or how it relates to its E2EE identity is not known.

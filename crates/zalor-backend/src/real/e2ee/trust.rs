@@ -224,18 +224,19 @@ pub(in crate::real) fn known_encrypted<T: Transport + 'static>(
 }
 
 impl<T: Transport + 'static> Live<T> {
-    /// The keys the phone signed a message sync with: remembered in the key store. Returns
-    /// whether one differs from what is known (`docs/re/e2ee.md` §13.5).
-    pub(in crate::real) fn note_sync_keys(&self, keys: &[Vec<u8>]) -> bool {
+    /// The keys the phone signed a message sync with: remembered in the key store. Nothing
+    /// shows that the phone keeps the key between app runs, so a different one is only logged
+    /// (`docs/re/e2ee.md` §13.5).
+    pub(in crate::real) fn note_sync_keys(&self, keys: &[Vec<u8>]) {
         if keys.is_empty() {
-            return false;
+            return;
         }
         let mut store = self.e2ee.store();
-        let mut changed = false;
         for key in keys {
-            changed |= store.trust.observe_sync_sender(&self.uid, key);
+            if store.trust.observe_sync_sender(&self.uid, key) {
+                log::info!("e2ee: the phone's sync key differs from the last sync");
+            }
         }
         self.e2ee.save(&store);
-        changed
     }
 }

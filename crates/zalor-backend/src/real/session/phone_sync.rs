@@ -113,9 +113,7 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
             tf("sync.stopped_early", &[("why", &why.clone())])
         );
     }
-    if live.note_sync_keys(&result.sender_keys) {
-        let _ = write!(text, " {}", t("sync.key_changed"));
-    }
+    live.note_sync_keys(&result.sender_keys);
     if let Err(e) = saved {
         let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }

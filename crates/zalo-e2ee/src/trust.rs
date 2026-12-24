@@ -136,7 +136,10 @@ impl Trust {
             None => (peer.listed && !peer.devices.is_empty()).then_some(KeyChange::NewDevice),
         };
         peer.devices.insert(device, key);
-        if let Some(c) = change {
+        // Bounded like the chats it will be told in.
+        if let Some(c) = change
+            && (self.pending.len() < MAX_CHATS || self.pending.contains_key(uid))
+        {
             let entry = self.pending.entry(uid.to_owned()).or_insert(c);
             if c == KeyChange::Changed {
                 *entry = c;
@@ -366,6 +369,29 @@ mod tests {
         }
         // A held send is never forgotten to keep the bound.
         assert_eq!(t.notices.len(), MAX_CHATS + 5);
+    }
+
+    #[test]
+    fn a_device_that_leaves_and_returns_is_silent_with_the_same_key() {
+        let mut t = Trust::default();
+        t.observe_list("p", [(0, &b"a"[..]), (1, b"w")]);
+        t.observe_list("p", [(0, &b"a"[..])]);
+        assert_eq!(t.observe("p", 1, b"w"), None);
+        t.observe_list("p", [(0, &b"a"[..])]);
+        assert_eq!(t.observe("p", 1, b"w2"), Some(KeyChange::Changed));
+    }
+
+    #[test]
+    fn migration_and_dismissal_survive_a_restart() {
+        let mut t = Trust::default();
+        t.observe_list("p", [(0, &b"a"[..])]);
+        t.observe("p", 0, b"b");
+        t.deliver("me", None, &[], one);
+        t.acknowledge("u:p", false);
+        let t2: Trust = serde_json::from_slice(&serde_json::to_vec(&t).unwrap()).unwrap();
+        assert!(t2.notice("u:p").is_empty());
+        let mut t2 = t2;
+        assert_eq!(t2.observe("p", 0, b"b"), None);
     }
 
     #[test]
