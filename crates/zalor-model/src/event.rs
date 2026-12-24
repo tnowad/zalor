@@ -473,6 +473,8 @@ pub enum ClientEvent {
     Unencrypted {
         msgs: Vec<MsgId>,
     },
+    /// Where setting this device up for encrypted chats stands ([`crate::e2ee`]).
+    E2eeSetup(crate::e2ee::E2eeSetup),
     /// What `conv` has to tell about its encryption; empty when there is nothing any more.
     E2eeNotice {
         conv: ConvId,
@@ -629,6 +631,7 @@ zalo_redact::redacted_debug!(
         E2eeDowngradeOffer,
         Unencrypted,
         E2eeNotice,
+        E2eeSetup,
         EmojiSheetLoaded,
         GroupCreated,
         GroupTopMembers,

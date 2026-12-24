@@ -782,6 +782,223 @@ fn the_security_notice_fits_a_finger() {
     }
 }
 
+/// The five window sizes of the project.
+const WINDOWS: [[usize; 2]; 5] = [[320, 568], [360, 800], [800, 360], [768, 1024], [1280, 800]];
+
+/// Every state of setting a computer up for encrypted chats: (name, view, keys, step, online,
+/// a text that has to be painted).
+#[allow(clippy::type_complexity, clippy::too_many_lines, reason = "a table")]
+fn setup_states() -> Vec<(
+    &'static str,
+    shell::SetupView,
+    zalor_model::e2ee::SetupKeys,
+    zalor_model::e2ee::SetupStep,
+    bool,
+    &'static str,
+)> {
+    use shell::SetupView::{Card, Dialog, Notice};
+    use zalor_model::e2ee::{SetupKeys as K, SetupProblem as P, SetupStep as S};
+    let registered = K::Registered {
+        since: Some(zalor_model::Timestamp(1_790_000_000_000)),
+        devices: vec![0, 1],
+    };
+    let failed = |p| S::Failed(p);
+    let soon = P::TooSoon(zalor_model::Timestamp(1_790_000_000_000));
+    vec![
+        (
+            "notice_new",
+            Notice,
+            K::None,
+            S::Idle,
+            true,
+            "e2ee.setup_button",
+        ),
+        (
+            "notice_replaced",
+            Notice,
+            K::Replaced,
+            S::Idle,
+            true,
+            "e2ee.setup_again",
+        ),
+        (
+            "confirm",
+            Dialog,
+            K::None,
+            S::Idle,
+            true,
+            "e2ee.setup_confirm",
+        ),
+        (
+            "offline",
+            Dialog,
+            K::None,
+            S::Idle,
+            false,
+            "e2ee.setup_connect_first",
+        ),
+        (
+            "refused",
+            Dialog,
+            K::Replaced,
+            failed(P::Refused(-5)),
+            true,
+            "e2ee.setup_confirm",
+        ),
+        (
+            "no_answer",
+            Dialog,
+            K::None,
+            failed(P::NoAnswer),
+            true,
+            "e2ee.setup_confirm",
+        ),
+        (
+            "storage",
+            Dialog,
+            K::None,
+            failed(P::Storage),
+            true,
+            "e2ee.setup_confirm",
+        ),
+        (
+            "too_soon",
+            Dialog,
+            K::None,
+            failed(soon),
+            true,
+            "e2ee.setup_confirm",
+        ),
+        ("locked", Dialog, K::Locked, S::Idle, true, "common.close"),
+        ("sending", Dialog, K::None, S::Sending, true, "common.close"),
+        (
+            "asking",
+            Dialog,
+            registered.clone(),
+            S::AskingPhone,
+            true,
+            "common.close",
+        ),
+        (
+            "waiting",
+            Dialog,
+            registered.clone(),
+            S::WaitingForPhone,
+            true,
+            "e2ee.setup_ask_again",
+        ),
+        (
+            "phone",
+            Dialog,
+            registered.clone(),
+            failed(P::Phone),
+            true,
+            "e2ee.setup_ask_again",
+        ),
+        (
+            "done",
+            Dialog,
+            registered.clone(),
+            S::Done,
+            true,
+            "common.close",
+        ),
+        (
+            "card_new",
+            Card,
+            K::None,
+            S::Idle,
+            true,
+            "e2ee.setup_button",
+        ),
+        (
+            "card_replaced",
+            Card,
+            K::Replaced,
+            S::Idle,
+            true,
+            "e2ee.setup_again",
+        ),
+        (
+            "card_waiting",
+            Card,
+            registered.clone(),
+            S::WaitingForPhone,
+            true,
+            "e2ee.setup_progress",
+        ),
+        (
+            "card_set",
+            Card,
+            registered,
+            S::Idle,
+            true,
+            "e2ee.setup_card",
+        ),
+    ]
+}
+
+/// Each state shows what it is for at every size and in both languages. With
+/// `ZALOR_SNAPSHOT_DIR` set, one sheet of all states per size, language and theme is saved.
+#[test]
+fn e2ee_setup_states_show_at_every_size() {
+    let dir = std::env::var_os("ZALOR_SNAPSHOT_DIR").map(std::path::PathBuf::from);
+    let mut failed = Vec::new();
+    for lang in crate::i18n::Lang::ALL {
+        crate::i18n::with_lang(lang, || {
+            for size in WINDOWS {
+                let mut sheets = [false, true].map(|_| Vec::new());
+                for (name, view, keys, step, online, shows) in setup_states() {
+                    let setup = zalor_model::e2ee::E2eeSetup { keys, step };
+                    // The settings' categories take the whole of a small window first.
+                    let mut shell = shell::e2ee_setup(setup, online, view, size);
+                    let want = crate::i18n::t(shows);
+                    if shell.text_at(want).is_none() {
+                        failed.push(format!("{name} {size:?} {lang:?}: no {want:?}"));
+                    }
+                    if dir.is_some() {
+                        for (sheet, dark) in sheets.iter_mut().zip([false, true]) {
+                            shell.set_dark(dark);
+                            sheet.push(shell.canvas());
+                        }
+                    }
+                }
+                if let Some(dir) = &dir {
+                    std::fs::create_dir_all(dir).expect("create the snapshot folder");
+                    for (sheet, theme) in sheets.iter().zip(["light", "dark"]) {
+                        let name = format!("setup_{}x{}_{lang:?}_{theme}.png", size[0], size[1]);
+                        save_sheet(sheet, size, &dir.join(name));
+                    }
+                }
+            }
+        });
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The pictures side by side, six in a row.
+fn save_sheet(pictures: &[Canvas], size: [usize; 2], path: &std::path::Path) {
+    const COLUMNS: usize = 6;
+    const GAP: usize = 8;
+    let rows = pictures.len().div_ceil(COLUMNS);
+    let mut sheet = image::RgbImage::from_pixel(
+        (COLUMNS * (size[0] + GAP)) as u32,
+        (rows * (size[1] + GAP)) as u32,
+        image::Rgb([255, 0, 255]),
+    );
+    for (i, picture) in pictures.iter().enumerate() {
+        let (left, top) = (i % COLUMNS * (size[0] + GAP), i / COLUMNS * (size[1] + GAP));
+        for y in 0..size[1] {
+            for x in 0..size[0] {
+                let c = picture.pixel(x, y);
+                let px = image::Rgb([c.r(), c.g(), c.b()]);
+                sheet.put_pixel((left + x) as u32, (top + y) as u32, px);
+            }
+        }
+    }
+    sheet.save(path).expect("write the sheet");
+}
+
 #[test]
 fn snapshot_full_shell() {
     let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {

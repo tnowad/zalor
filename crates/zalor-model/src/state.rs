@@ -267,6 +267,7 @@ pub struct State {
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
+    pub(crate) e2ee_setup: crate::e2ee::E2eeSetup,
     /// Messages of encrypted chats that came in the clear; kept in the snapshot.
     pub(crate) unencrypted: std::collections::BTreeSet<crate::MsgId>,
     /// Notices about keys and encryption, kept by the backend.
@@ -315,6 +316,14 @@ impl State {
     }
 
     /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
+    /// Encryption state belongs to one account.
+    pub(crate) fn forget_e2ee(&mut self) {
+        self.e2ee.clear();
+        self.e2ee_offer = None;
+        self.e2ee_notices.clear();
+        self.e2ee_setup = crate::e2ee::E2eeSetup::default();
+    }
+
     pub fn e2ee(&self, conv: &ConvId) -> Option<&crate::E2eeStatus> {
         self.e2ee.get(conv)
     }

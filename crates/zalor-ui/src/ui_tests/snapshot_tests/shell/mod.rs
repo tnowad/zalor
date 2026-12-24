@@ -2,11 +2,11 @@ mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
 mod scenes;
 pub(super) use scenes::{
-    account, add_members, cloud, contacts, direct, emoji, emoji_inline, emoji_recent, empty,
-    encrypted_hint, group, login, manage_group, members, message_hover, message_menu, name_card,
-    panel_bottom, poll_card, poll_card_vi, poll_create, poll_create_advanced,
-    poll_create_advanced_vi, poll_create_filled, poll_details, poll_panel, polls, rich, settings,
-    stickers, stickers_filled, storage, trust_key, trust_off, viewer,
+    SetupView, account, add_members, cloud, contacts, direct, e2ee_setup, emoji, emoji_inline,
+    emoji_recent, empty, encrypted_hint, group, login, manage_group, members, message_hover,
+    message_menu, name_card, panel_bottom, poll_card, poll_card_vi, poll_create,
+    poll_create_advanced, poll_create_advanced_vi, poll_create_filled, poll_details, poll_panel,
+    polls, rich, settings, stickers, stickers_filled, storage, trust_key, trust_off, viewer,
 };
 use std::sync::mpsc;
 
@@ -292,6 +292,12 @@ impl Shell {
             .state()
             .security_notice(&ConvId::new(conv))
             .cloned()
+    }
+
+    pub(super) fn open_privacy_page(&mut self) {
+        self.app
+            .set_dialog(Some(Dialog::Settings(crate::dialogs::Page::Privacy)));
+        self.frames(30);
     }
 
     pub(super) fn dialog(&self) -> Option<Dialog> {

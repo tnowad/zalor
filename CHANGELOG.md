@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Setting up encrypted chats
+- Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
+  that does; the same button is in the notice of an encrypted chat that cannot be read, and of
+  one whose keys another Zalo PC replaced. It shows the wait for your phone and why it failed,
+  and picks up where it was after a restart. Android can now set up too. Experimental: never
+  tried against Zalo.
+- Settings shows since when this device is set up and which other devices Zalo listed. Another
+  Zalo PC's replacing the keys is remembered after a restart.
+- A group seen encrypted is remembered also on a device that is not set up.
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.

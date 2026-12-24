@@ -41,6 +41,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.dnd", Page::Notifications),
     ("settings.muted", Page::Notifications),
     ("settings.page_privacy", Page::Privacy),
+    ("e2ee.setup_button", Page::Privacy),
     ("settings.page_shortcuts", Page::Shortcuts),
     ("settings.page_calls", Page::Calls),
     ("settings.page_storage", Page::Storage),

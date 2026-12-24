@@ -130,6 +130,70 @@ pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
     )
 }
 
+/// Where an encrypted chat's setup is looked at from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui_tests::snapshot_tests) enum SetupView {
+    /// The chat's notice.
+    Notice,
+    /// The dialog over the chat.
+    Dialog,
+    /// The card on the privacy page.
+    Card,
+}
+
+/// An encrypted chat on a computer whose setup stands at `setup`.
+pub(in crate::ui_tests::snapshot_tests) fn e2ee_setup(
+    setup: zalor_model::e2ee::E2eeSetup,
+    online: bool,
+    view: SetupView,
+    size: [usize; 2],
+) -> Shell {
+    let ready = matches!(setup.keys, zalor_model::e2ee::SetupKeys::Registered { .. });
+    let replaced = setup.keys == zalor_model::e2ee::SetupKeys::Replaced;
+    let mut shell = Shell::build(
+        |core| {
+            main_shell(core);
+            let id = ConvId::new("u:1");
+            open(core, "u:1");
+            core.apply(ClientEvent::Connection(if online {
+                zalor_model::ConnectionState::Online
+            } else {
+                zalor_model::ConnectionState::Offline
+            }));
+            core.apply(ClientEvent::E2eeStatus {
+                conv: id,
+                status: Some(if ready {
+                    zalor_model::E2eeStatus::Ready
+                } else {
+                    let key = if replaced {
+                        "e2ee.replaced"
+                    } else {
+                        "e2ee.not_set_up"
+                    };
+                    zalor_model::E2eeStatus::NotReady(key.into())
+                }),
+            });
+            core.apply(ClientEvent::E2eeSetup(setup));
+        },
+        &[],
+        size,
+    );
+    // A narrow window starts on the chat list.
+    if size[0] < 700 {
+        shell.click_text("Dang Quan");
+    }
+    match view {
+        SetupView::Notice => {}
+        SetupView::Dialog => {
+            let state = shell.model.lock().state().clone();
+            crate::e2ee_setup_ui::open(&shell.ctx, &state);
+        }
+        SetupView::Card => shell.open_privacy_page(),
+    }
+    shell.frames(40);
+    shell
+}
+
 pub(in crate::ui_tests::snapshot_tests) fn login() -> Shell {
     Shell::new(|core| {
         let command = core.state_mut().start_qr_login();

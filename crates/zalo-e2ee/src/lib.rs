@@ -48,7 +48,7 @@ mod error;
 
 pub use error::Error;
 pub use identity::{LocalIdentity, PreKeyBundle};
-pub use store::{Address, E2eeStore, Encrypted};
+pub use store::{Address, E2eeStore, Encrypted, SetupRecord};
 
 /// Result alias for this crate.
 pub type Result<T, E = Error> = std::result::Result<T, E>;

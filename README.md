@@ -50,8 +50,8 @@ embedded browser.
   group calls have not been placed live.
 - **End-to-end encryption.** Signal-protocol E2EE chats (1-1 and group) with text, photos,
   files, stickers and replies; keys are kept in the system keyring. The shapes come from the
-  official PC bundle (**unverified**), and registering this computer's keys requires
-  `ZALOR_E2EE=register`.
+  official PC bundle (**unverified**). Settings > Privacy > Set up encrypted chats registers
+  this device's keys, after asking (experimental).
 - **Groups and contacts.** Create groups, roles, settings, invite links, join requests, polls,
   reminders, notes and pinned messages; find people by phone, friend requests, blocking,
   birthdays, nicknames. Group creation, administration, tools and contact changes are

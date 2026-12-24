@@ -502,7 +502,7 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
 | Step | Behaviour |
 |---|---|
 | connect | 563 (read-only, as Zalo Web does on start); when registered, `getlg/e2ee` (read-only); peers and E2EE groups get a lock; status `NotReady` with the "not set up" notice unless registered. If registered: 564; a different `keyId` → "another Zalo PC registered" notice. |
-| register | Only with `ZALOR_E2EE=register`: new identity, 540 (`delSS` 1), then 541/543 with own devices, then 563 again. |
+| register | When the user confirms it (Settings > Privacy, or the button in a chat's notice; `ZALOR_E2EE=register` does it unasked, for development): the new identity is stored as *pending*, 540 (`delSS` 1), adopted on success, then 541/543 with own devices (a new session and init even where one exists), then 563. A refusal drops the pending keys. No answer keeps them: 564 then, and at the next connection, adopts them when `keyId` matches (at a connection, a non-match drops them). The wait for the phone's 544/543 is stored and survives a restart; "ask again" repeats 541/543, never 540. Limits (zalor's own): one 540 in 10 minutes, three in a day. On Android only with the key store sealed. 549 type 2 renewals are not counted. |
 | 549 | type 1: 20 new one-time prekeys (ids continue), 542; type 2 (not from the offline queue): a new bundle for the same identity (new registration id, signed prekey, prekeys), 540 `delSS` 0, then re-init with own devices; the old bundle's keys stay (2 bundles) for messages on their way. Acked 545 (cmd 549). Also: 542 on its own when fewer than 5 unused prekeys are left locally. Stored prekeys are capped at 400. |
 | signed prekey | Not rotated on a timer, as PC (§2.4). |
 | 548 | type 0/1: the device's session is archived (still decrypts what was sent with it; the next send rebuilds it with 541/543); type 3: rebuilt now. The device's sender keys are dropped. Acked 545 with cmd 547, as PC. |
@@ -540,8 +540,10 @@ Nothing here was run live. Each step changes account state as noted. Keep
    starts with `{"sealed":1` and the keyring has `e2ee:<uid>` under `zalor`). Risk: none beyond
    563 (read-only).
 2. **Register** (changes state): quit the official Zalo PC first (same device slot 2; see the
-   previous plan). `ZALOR_E2EE=register zalor`. Expected: bundle accepted, init to the phone.
-   Rollback: start the official Zalo PC (it re-registers).
+   previous plan). Settings > Privacy > "Set up encrypted chats", then confirm. Expected:
+   bundle accepted, init to the phone, the phone's answer. Rollback: start the official Zalo PC
+   (it re-registers) **[I]**. No command that only removes a registration was found, so zalor
+   offers no "remove from this computer".
 3. **Receive** text, a photo, a file, a sticker and a reply from the contact. Expected: all
    readable; the photo loads; the file saves and opens. Risk: none (receiving).
 4. **Send** a text, a formatted text, a reply, a sticker, a photo and a file. Expected: the

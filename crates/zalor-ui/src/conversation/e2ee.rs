@@ -263,11 +263,22 @@ fn titled_in_clear(body: &MessageBody) -> bool {
 /// The notice strips under the header: a chat this computer cannot take part in yet, and
 /// what changed about its encryption.
 pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
-    if let Some(text) = state.e2ee(conv).and_then(E2eeStatus::notice) {
-        let text = t_dyn(text).to_owned();
+    if let Some(key) = state.e2ee(conv).and_then(E2eeStatus::notice) {
+        // Where setting up is what helps.
+        let button = match key {
+            "e2ee.not_set_up" => Some("e2ee.setup_button"),
+            "e2ee.replaced" => Some("e2ee.setup_again"),
+            _ => None,
+        };
+        let text = t_dyn(key).to_owned();
         strip(ui, "zalor-e2ee-notice", |ui, p| {
             ui.label(egui::RichText::new(icons::LOCK).color(p.warn));
             ui.weak(text);
+            if let Some(button) = button
+                && Button::secondary(t(button)).show(ui).clicked()
+            {
+                crate::e2ee_setup_ui::open(ui.ctx(), state);
+            }
         });
     }
     let Some(notice) = state.security_notice(conv) else {
