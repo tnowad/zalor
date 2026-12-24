@@ -50,6 +50,11 @@ pub trait Platform: Send + Sync + 'static {
         None
     }
 
+    /// How the queue of unsent messages paces itself.
+    fn outbox_limits(&self) -> super::outbox::Limits {
+        super::outbox::Limits::default()
+    }
+
     /// Knobs for the QR flow on `device`.
     fn qr_options(&self, device: &DeviceId) -> QrOptions {
         QrOptions {

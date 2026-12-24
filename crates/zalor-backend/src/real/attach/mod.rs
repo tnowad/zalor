@@ -34,7 +34,7 @@ use super::{Live, map};
 
 mod folder;
 pub(super) mod photo;
-mod video;
+pub(super) mod video;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
@@ -254,7 +254,7 @@ fn error_text(e: &zalo_client::Error) -> String {
     }
 }
 
-async fn send_photos<T: Transport + 'static>(
+pub(in crate::real) async fn send_photos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
@@ -422,7 +422,7 @@ async fn send_one_photo<T: Transport + 'static>(
     })
 }
 
-async fn send_files<T: Transport + 'static>(
+pub(in crate::real) async fn send_files<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
@@ -438,7 +438,7 @@ async fn send_files<T: Transport + 'static>(
 /// A recorded voice message: one multipart POST (`voicemp3` / `sendmp3`, unverified, see
 /// [`zalo_client::api::voice`]). The answer's message id acks the row; without one it stays
 /// pending until the realtime echo (matched by `clientId`) settles it.
-async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
+pub(in crate::real) async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         if super::e2ee::attach::encrypted(&live, &dest) {
@@ -605,7 +605,7 @@ fn file_len(path: &Path) -> u64 {
     std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
-async fn send_contact<T: Transport + 'static>(
+pub(in crate::real) async fn send_contact<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -649,7 +649,7 @@ async fn send_contact<T: Transport + 'static>(
     report(&live, &conv, local_id, result);
 }
 
-async fn send_bank<T: Transport + 'static>(
+pub(in crate::real) async fn send_bank<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,

@@ -17,7 +17,7 @@ pub const MAX_URL_CHARACTERS: usize = 500;
 
 /// A card PC would send: what `parselink` returned (`LinkParser.parse` of the server parser:
 /// `href, title, desc, thumb, src, media`).
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutLink {
     /// `getUrlWithHttpProtocol(url)`: the URL with `https://` when it had no scheme.
     pub href: String,

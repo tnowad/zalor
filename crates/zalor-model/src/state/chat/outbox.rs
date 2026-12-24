@@ -19,7 +19,7 @@ impl State {
     /// Whether `local_id` is waiting for its turn (rather than on its way).
     pub fn outbox_waiting(&self, local_id: LocalId) -> bool {
         self.outbox_entry(local_id)
-            .is_some_and(|e| matches!(e.state, OutboxState::Waiting | OutboxState::Phone))
+            .is_some_and(|e| e.state == OutboxState::Waiting)
     }
 
     /// How many messages go by themselves once they can.

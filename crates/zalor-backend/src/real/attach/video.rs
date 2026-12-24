@@ -56,7 +56,7 @@ pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
     })
 }
 
-pub(super) async fn send_videos<T: Transport + 'static>(
+pub(in crate::real) async fn send_videos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,

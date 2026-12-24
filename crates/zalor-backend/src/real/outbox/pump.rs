@@ -1,0 +1,634 @@
+//! Takes the send commands into the queue and sends from it.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use zalo_client::Transport;
+use zalo_client::compose::fetch_group_history;
+use zalo_realtime::ThreadKind;
+use zalor_model::gif::GifCommand;
+use zalor_model::link_preview::LinkCommand;
+use zalor_model::{
+    AttachCommand, ClientEvent, Command, ConvId, LocalId, MediaSource, MsgId, OutgoingItem,
+};
+
+use super::{FULL, Item, Live, MAX_QUEUED, Outbox, Saved, WAS_ENCRYPTED, map};
+use crate::real::attach;
+use crate::real::composer::{self, gif, link};
+use crate::real::e2ee;
+use crate::real::stores::outbox_store::{self as store, Payload, QueuedFile};
+
+/// Why a queued file cannot go.
+const FILE_GONE: &str = "outbox.reason_file_gone";
+/// Messages looked through when a lost answer is checked against a group's history.
+const CHECK_PAGE: u32 = 50;
+
+pub(super) fn known_encrypted<T: Transport + 'static>(live: &Live<T>, conv: &ConvId) -> bool {
+    e2ee::is_e2ee_chat(live, conv) || e2ee::trust::held(live, conv).is_some()
+}
+
+fn queued_file(item: &OutgoingItem) -> (QueuedFile, Option<Arc<[u8]>>) {
+    let (path, pasted, data) = match &item.source {
+        MediaSource::Path(path) => (path.clone(), false, None),
+        MediaSource::Bytes { data, .. } => (PathBuf::new(), true, Some(data.clone())),
+    };
+    let file = QueuedFile {
+        local_id: item.local_id.0,
+        name: item.source.name(),
+        size: item.size,
+        path,
+        pasted,
+        width: 0,
+        height: 0,
+    };
+    (file, data)
+}
+
+type Bytes = Vec<Option<Arc<[u8]>>>;
+
+/// What the send command `command` asks for, or gives it back when it is no send.
+fn payload(command: Command) -> Result<(ConvId, Vec<u64>, Payload, Bytes), Box<Command>> {
+    let one = |conv, local_id: LocalId, payload| Ok((conv, vec![local_id.0], payload, Vec::new()));
+    let files = |conv, items: Vec<OutgoingItem>, wrap: &dyn Fn(Vec<QueuedFile>) -> Payload| {
+        let ids = items.iter().map(|i| i.local_id.0).collect();
+        let (files, bytes) = items.iter().map(queued_file).unzip();
+        Ok((conv, ids, wrap(files), bytes))
+    };
+    match command {
+        Command::SendText {
+            conv,
+            local_id,
+            text,
+        } => one(conv, local_id, Payload::Text(text)),
+        Command::SendRich {
+            conv,
+            local_id,
+            text,
+            quote,
+        } => one(
+            conv,
+            local_id,
+            Payload::Rich {
+                text,
+                quote,
+                urgency: None,
+            },
+        ),
+        Command::SendUrgent {
+            conv,
+            local_id,
+            text,
+            quote,
+            urgency,
+        } => one(
+            conv,
+            local_id,
+            Payload::Rich {
+                text,
+                quote,
+                urgency: Some(urgency),
+            },
+        ),
+        Command::SendSticker {
+            conv,
+            local_id,
+            sticker,
+            source,
+        } => one(conv, local_id, Payload::Sticker { sticker, source }),
+        Command::Link(LinkCommand::Send {
+            conv,
+            local_id,
+            text,
+            link,
+        }) => one(
+            conv,
+            local_id,
+            Payload::Link {
+                text: *text,
+                link: *link,
+            },
+        ),
+        Command::Gif(GifCommand::Send {
+            conv,
+            local_id,
+            gif,
+        }) => one(conv, local_id, Payload::Gif(gif)),
+        Command::Attach(command) => match command {
+            AttachCommand::SendPhotos { conv, items, hd } => {
+                files(conv, items, &|files| Payload::Photos { files, hd })
+            }
+            AttachCommand::SendFiles { conv, items } => files(conv, items, &Payload::Files),
+            AttachCommand::SendVideos { conv, items } => files(conv, items, &Payload::Videos),
+            AttachCommand::SendVoice {
+                conv,
+                item,
+                duration_ms,
+            } => {
+                let (file, bytes) = queued_file(&item);
+                Ok((
+                    conv,
+                    vec![item.local_id.0],
+                    Payload::Voice { file, duration_ms },
+                    vec![bytes],
+                ))
+            }
+            AttachCommand::SendContactCard {
+                conv,
+                local_id,
+                contact,
+            } => one(conv, local_id, Payload::ContactCard { contact: contact.0 }),
+            AttachCommand::SendBankCard {
+                conv,
+                local_id,
+                card,
+            } => one(conv, local_id, Payload::BankCard(card)),
+            other => Err(Box::new(Command::Attach(other))),
+        },
+        other => Err(Box::new(other)),
+    }
+}
+
+/// Takes a send (and the queue's own commands) out of the runner's hands. Gives back every
+/// other command.
+pub(in crate::real) fn intercept<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    command: Command,
+) -> Option<Command> {
+    match command {
+        Command::Outbox(command) => {
+            live.outbox.command(live, command);
+            return None;
+        }
+        Command::Attach(AttachCommand::Cancel { local_id })
+            if live.outbox.cancel_waiting(live, local_id) =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    match payload(command) {
+        Ok((conv, ids, payload, bytes)) => {
+            queue(live, &conv, ids, payload, bytes);
+            None
+        }
+        Err(command) => Some(*command),
+    }
+}
+
+fn queue<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    conv: &ConvId,
+    ids: Vec<u64>,
+    payload: Payload,
+    bytes: Bytes,
+) {
+    let Some(&key) = ids.first() else {
+        return;
+    };
+    let encrypted = known_encrypted(live, conv);
+    let outbox = &live.outbox;
+    let mut inner = outbox.lock();
+    // The same id again is the same message.
+    if ids.iter().any(|id| inner.find(*id).is_some()) {
+        return;
+    }
+    if inner.items.len() >= MAX_QUEUED {
+        drop(inner);
+        for id in ids {
+            live.emit(ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id: LocalId(id),
+                reason: FULL.to_owned(),
+            });
+        }
+        return;
+    }
+    let now = map::now().millis();
+    let has_files = !payload.files().is_empty();
+    let backlog = !inner.online || inner.items.iter().any(|i| i.backlog && i.state == Saved::Waiting);
+    inner.items.push(Item {
+        conv: conv.as_str().to_owned(),
+        ids,
+        queued_at: now,
+        waiting_since: now,
+        encrypted,
+        backlog,
+        state: Saved::Waiting,
+        payload: payload.clone(),
+    });
+    let copy = has_files && outbox.root.is_some();
+    if copy {
+        inner.preparing.insert(key);
+    }
+    // A pasted picture is only in memory until it is copied, so it waits for that.
+    drop(outbox.save(&inner));
+    outbox.announce(&inner, &live.events, &live.fence);
+    drop(inner);
+    if copy {
+        tokio::spawn(prepare(live.clone(), key, payload, bytes));
+    } else {
+        outbox.wake.notify_one();
+    }
+}
+
+/// Copies `file` (or writes its `data`) into the queue's folder. A file too large to copy, or
+/// one that cannot be, keeps its path.
+fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
+    // The name is the sender's own, and becomes one path component.
+    let folder = dir.join(file.local_id.to_string());
+    let to = folder.join(zalor_model::storage::disk_name(&file.name));
+    let kept = (|| -> std::io::Result<bool> {
+        if let Some(data) = data {
+            zalo_client::session::write_private_with(&to, data, true)
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            return Ok(true);
+        }
+        if std::fs::metadata(&file.path)?.len() > store::MAX_COPY_BYTES {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(&folder)?;
+        std::fs::copy(&file.path, &to)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600))?;
+        }
+        Ok(true)
+    })();
+    match kept {
+        Ok(true) => file.path = to,
+        Ok(false) => {}
+        Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
+    }
+    if let Ok((w, h)) = image::image_dimensions(&file.path) {
+        (file.width, file.height) = (w, h);
+    }
+}
+
+async fn prepare<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    key: u64,
+    mut payload: Payload,
+    bytes: Bytes,
+) {
+    let outbox = live.outbox.clone();
+    let dir = outbox
+        .root
+        .as_deref()
+        .and_then(|r| store::files_dir(r, &outbox.uid));
+    let copied = tokio::task::spawn_blocking(move || {
+        if let Some(dir) = dir {
+            for (i, file) in payload.files_mut().iter_mut().enumerate() {
+                let data = bytes.get(i).and_then(Option::as_deref);
+                keep(&dir, file, data);
+            }
+        }
+        payload
+    })
+    .await;
+    let mut inner = outbox.lock();
+    inner.preparing.remove(&key);
+    if let (Ok(payload), Some(item)) = (copied, inner.by_key(key)) {
+        item.payload = payload;
+        drop(outbox.save(&inner));
+        outbox.announce(&inner, &live.events, &live.fence);
+    }
+    drop(inner);
+    outbox.wake.notify_one();
+}
+
+/// What the pump does next.
+enum Step {
+    Send {
+        item: Box<Item>,
+        attempt: u64,
+        written: Option<JoinHandle<()>>,
+    },
+    /// Look for the lost message `id` in the newest history of `group`.
+    Check { group: String, id: u64 },
+    Wait(Option<Instant>),
+}
+
+fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
+    let now = Instant::now();
+    let wall = map::now().millis();
+    let mut inner = outbox.lock();
+    if !inner.online {
+        return Step::Wait(None);
+    }
+    let mut wake: Option<Instant> = None;
+    let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
+    let due: Vec<u64> = inner
+        .check
+        .iter()
+        .filter(|(_, at)| **at <= now)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in due {
+        inner.check.remove(&id);
+        let group = inner
+            .find(id)
+            .map(|at| &inner.items[at])
+            .filter(|i| i.state == Saved::Unconfirmed && !i.encrypted)
+            .and_then(|i| map::parse_conv(&ConvId::new(i.conv.as_str())).map(own))
+            .filter(|(kind, _)| *kind == ThreadKind::Group);
+        if let Some((_, group)) = group {
+            return Step::Check { group, id };
+        }
+    }
+    inner.check.values().for_each(|at| sooner(*at));
+
+    let max_wait = i64::try_from(outbox.limits.max_wait.as_millis()).unwrap_or(i64::MAX);
+    let mut blocked: Vec<String> = Vec::new();
+    let mut changed = false;
+    let mut picked = None;
+    for at in 0..inner.items.len() {
+        let item = &inner.items[at];
+        let Some(&key) = item.ids.first() else {
+            continue;
+        };
+        let (conv, backlog) = (item.conv.clone(), item.backlog);
+        match item.state {
+            Saved::Held | Saved::Sending => {
+                blocked.push(conv);
+                continue;
+            }
+            Saved::Unconfirmed | Saved::Failed(_) => continue,
+            Saved::Waiting => {}
+        }
+        if blocked.contains(&conv) {
+            continue;
+        }
+        if backlog && wall.saturating_sub(item.waiting_since) > max_wait {
+            inner.items[at].state = Saved::Held;
+            blocked.push(conv);
+            changed = true;
+            continue;
+        }
+        let retry_at = inner.tries.get(&key).map(|t| t.1).filter(|at| *at > now);
+        if inner.preparing.contains(&key) || retry_at.is_some() {
+            if let Some(at) = retry_at {
+                sooner(at);
+            }
+            blocked.push(conv);
+            // What waited keeps its order across chats too.
+            if backlog {
+                break;
+            }
+            continue;
+        }
+        if backlog {
+            if !inner.running.is_empty() {
+                break;
+            }
+            let free = inner.last_backlog.map(|t| t + outbox.limits.gap);
+            if let Some(free) = free.filter(|t| *t > now) {
+                sooner(free);
+                break;
+            }
+        }
+        if item.encrypted && !e2ee::is_e2ee_chat(live, &ConvId::new(conv.as_str())) {
+            // Encryption went since it was written: the user decides, never the queue.
+            inner.items[at].state = Saved::Failed(WAS_ENCRYPTED.to_owned());
+            changed = true;
+            continue;
+        }
+        picked = Some(at);
+        break;
+    }
+    let Some(at) = picked else {
+        if changed {
+            drop(outbox.save(&inner));
+            outbox.announce(&inner, &live.events, &live.fence);
+        }
+        return Step::Wait(wake);
+    };
+    inner.items[at].state = Saved::Sending;
+    let item = inner.items[at].clone();
+    if item.backlog {
+        inner.last_backlog = Some(now);
+    }
+    inner.sends += 1;
+    let attempt = inner.sends;
+    if let Some(&key) = item.ids.first() {
+        inner.running.insert(key, (attempt, None));
+    }
+    // On disk as being sent before anything leaves: a kill now is a lost answer, not a resend.
+    let written = outbox.save(&inner);
+    outbox.announce(&inner, &live.events, &live.fence);
+    Step::Send {
+        item: Box::new(item),
+        attempt,
+        written,
+    }
+}
+
+fn own((kind, id): (ThreadKind, &str)) -> (ThreadKind, String) {
+    (kind, id.to_owned())
+}
+
+/// The queue's sending task, one per sign-in.
+pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> JoinHandle<()> {
+    let weak = Arc::downgrade(live);
+    let outbox = live.outbox.clone();
+    tokio::spawn(async move {
+        loop {
+            let Some(live) = weak.upgrade() else {
+                return;
+            };
+            match step(&live, &outbox) {
+                Step::Send {
+                    item,
+                    attempt,
+                    written,
+                } => {
+                    tokio::spawn(deliver(live, *item, attempt, written));
+                }
+                Step::Check { group, id } => {
+                    tokio::spawn(check(live, group, id));
+                }
+                Step::Wait(until) => {
+                    drop(live);
+                    let woken = outbox.wake.notified();
+                    match until {
+                        Some(at) => {
+                            tokio::select! {
+                                () = woken => {}
+                                () = tokio::time::sleep_until(at) => {}
+                            }
+                        }
+                        None => woken.await,
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Sends one item and settles it by what its send reported.
+async fn deliver<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    item: Item,
+    attempt: u64,
+    written: Option<JoinHandle<()>>,
+) {
+    if let Some(written) = written {
+        let _ = written.await;
+    }
+    // In its own task, so that a send that panics leaves its message unconfirmed, not stuck.
+    if let Err(e) = tokio::spawn(send(live.clone(), item)).await {
+        log::warn!("a queued send ended badly: {e}");
+    }
+    let outbox = live.outbox.clone();
+    let mut inner = outbox.lock();
+    // Still this try's mark: not settled already, and not tried again since.
+    let Some(key) = inner
+        .running
+        .iter()
+        .find(|(_, (n, _))| *n == attempt)
+        .map(|(key, _)| *key)
+    else {
+        drop(inner);
+        outbox.wake.notify_one();
+        return;
+    };
+    let mark = inner.running.remove(&key).and_then(|(_, mark)| mark);
+    if inner.find(key).is_none() {
+        // All of it arrived.
+        drop(inner);
+        outbox.wake.notify_one();
+        return;
+    }
+    // Nothing said either way.
+    let outcome = mark.unwrap_or(super::Outcome::Lost);
+    outbox.apply(&mut inner, key, outcome);
+    drop(outbox.save(&inner));
+    outbox.announce(&inner, &live.events, &live.fence);
+    drop(inner);
+    outbox.wake.notify_one();
+}
+
+/// The files of `files` as the send takes them; `None` when one is gone or changed.
+async fn sources(files: Vec<QueuedFile>) -> Option<Vec<OutgoingItem>> {
+    tokio::task::spawn_blocking(move || {
+        files
+            .into_iter()
+            .map(|f| {
+                let source = if f.pasted {
+                    MediaSource::Bytes {
+                        data: std::fs::read(&f.path).ok()?.into(),
+                        name: f.name,
+                    }
+                } else {
+                    let meta = std::fs::metadata(&f.path).ok()?;
+                    (meta.len() == f.size || f.size == 0).then(|| MediaSource::Path(f.path))?
+                };
+                Some(OutgoingItem {
+                    local_id: LocalId(f.local_id),
+                    source,
+                    size: f.size,
+                })
+            })
+            .collect()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
+    let conv = ConvId::new(item.conv.as_str());
+    let Some(&key) = item.ids.first() else {
+        return;
+    };
+    let local_id = LocalId(key);
+    let fail = |reason: &str| {
+        for id in &item.ids {
+            live.emit(ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id: LocalId(*id),
+                reason: reason.to_owned(),
+            });
+        }
+    };
+    // The chat may have changed while the message waited.
+    if let Some(why) = e2ee::trust::held(&live, &conv) {
+        return fail(why);
+    }
+    let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
+        return fail("err.no_such_conv");
+    };
+    let conv2 = conv.clone();
+    match item.payload.clone() {
+        Payload::Text(text) => match kind {
+            ThreadKind::Group => {
+                e2ee::group::send_text(live.clone(), conv2, id, local_id, text).await;
+            }
+            ThreadKind::User => {
+                e2ee::send_user_text(live.clone(), conv2, id, local_id, text).await;
+            }
+        },
+        Payload::Rich {
+            text,
+            quote,
+            urgency,
+        } => {
+            composer::send_rich(live.clone(), conv2, local_id, text, quote, urgency).await;
+        }
+        Payload::Sticker { sticker, source } => {
+            composer::send_sticker(live.clone(), conv2, local_id, sticker, source).await;
+        }
+        Payload::Link { text, link } => {
+            link::send(live.clone(), conv2, local_id, text, link).await;
+        }
+        Payload::Gif(g) => gif::send(live.clone(), conv2, local_id, g).await,
+        Payload::ContactCard { contact } => {
+            attach::send_contact(live.clone(), conv2, local_id, contact).await;
+        }
+        Payload::BankCard(card) => attach::send_bank(live.clone(), conv2, local_id, card).await,
+        Payload::Photos { files, hd } => match sources(files).await {
+            Some(items) => attach::send_photos(live.clone(), conv2, items, hd).await,
+            None => fail(FILE_GONE),
+        },
+        Payload::Files(files) => match sources(files).await {
+            Some(items) => attach::send_files(live.clone(), conv2, items).await,
+            None => fail(FILE_GONE),
+        },
+        Payload::Videos(files) => match sources(files).await {
+            Some(items) => attach::video::send_videos(live.clone(), conv2, items).await,
+            None => fail(FILE_GONE),
+        },
+        Payload::Voice { file, .. } => match sources(vec![file]).await {
+            Some(mut items) => {
+                if let Some(item) = items.pop() {
+                    attach::send_voice(live.clone(), conv2, item).await;
+                }
+            }
+            None => fail(FILE_GONE),
+        },
+    }
+}
+
+/// A group's newest history, looked through for a message whose answer was lost.
+async fn check<T: Transport + 'static>(live: Arc<Live<T>>, group: String, id: u64) {
+    let page = fetch_group_history(&live.api, &live.codec, &group, None, CHECK_PAGE).await;
+    let found = match page {
+        Ok(page) => page.group_msgs.into_iter().find(|m| {
+            m.cli_msg_id.as_u64() == Some(id) && zalo_client::compose::is_self(m.uid_from.as_str(), &live.uid)
+        }),
+        Err(e) => {
+            log::info!("cannot check for a sent message: {e}");
+            None
+        }
+    };
+    if let Some(found) = found {
+        live.emit(ClientEvent::SendAcked {
+            conv: map::conv_id(ThreadKind::Group, &group),
+            local_id: LocalId(id),
+            server_id: MsgId::new(found.msg_id.as_str()),
+            ts: map::now(),
+        });
+    }
+}

@@ -4,6 +4,7 @@
 //! |---|---|
 //! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
 //! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
+//! | messages waiting to be sent, and their files | `outbox/<uid>.json`, `outbox/<uid>/` |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
 //! | pictures, avatars and the "not found" list, **of every account** (they are kept by URL, so whose they are is not known; they are downloaded again) | `<cache>/media/`, `<cache>/resp_cache/` |
@@ -35,7 +36,9 @@ use super::download_index;
 use crate::real::composer::sticker_store;
 use crate::real::e2ee;
 use crate::real::platform::Platform;
-use crate::real::stores::{draft_store, list_store, recent_store, search_index, versions_store};
+use crate::real::stores::{
+    draft_store, list_store, outbox_store, recent_store, search_index, versions_store,
+};
 use crate::real::todo::todo_store;
 
 fn is_real_dir(path: &Path) -> bool {
@@ -146,6 +149,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         sticker_store::path(root, uid),
         versions_store::path(root, uid),
         draft_store::path(root, uid),
+        outbox_store::path(root, uid),
         recent_store::path(root, uid),
         recent_store::words_path(root, uid),
         todo_store::path(root, uid),
@@ -164,6 +168,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         paths.push(HistoryStore::dir_in(root, uid));
     }
     paths.extend(download_index::downloads_dir(root, uid));
+    paths.extend(outbox_store::files_dir(root, uid));
     paths
 }
 

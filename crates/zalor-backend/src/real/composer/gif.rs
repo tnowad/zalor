@@ -120,7 +120,7 @@ pub fn command<T: Transport + 'static>(
     }
 }
 
-async fn send<T: Transport + 'static>(
+pub(in crate::real) async fn send<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,

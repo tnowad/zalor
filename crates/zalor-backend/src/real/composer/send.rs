@@ -75,7 +75,7 @@ async fn send_group_e2ee<T: Transport + 'static>(
     .await
 }
 
-pub(super) async fn send_rich<T: Transport + 'static>(
+pub(in crate::real) async fn send_rich<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,
@@ -170,7 +170,7 @@ pub(super) async fn send_rich<T: Transport + 'static>(
     ack(&live, conv, local_id, result);
 }
 
-pub(super) async fn send_sticker<T: Transport + 'static>(
+pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     local_id: LocalId,

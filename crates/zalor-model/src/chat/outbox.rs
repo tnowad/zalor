@@ -21,8 +21,6 @@ pub enum OutboxState {
     Waiting,
     /// Being sent now.
     Sending,
-    /// The phone has to answer first (end-to-end encryption).
-    Phone,
     /// The request went out and no answer came: it may or may not have arrived. Sent again only
     /// when the user says so.
     Unconfirmed,
@@ -36,7 +34,6 @@ zalo_redact::redacted_debug!(
     enum OutboxState {
         Waiting,
         Sending,
-        Phone,
         Unconfirmed,
         Held,
         Failed,
@@ -46,7 +43,7 @@ zalo_redact::redacted_debug!(
 impl OutboxState {
     /// Whether it goes without the user doing anything.
     pub fn is_automatic(&self) -> bool {
-        matches!(self, Self::Waiting | Self::Sending | Self::Phone)
+        matches!(self, Self::Waiting | Self::Sending)
     }
 
     pub(crate) fn delivery(&self) -> DeliveryStatus {
@@ -54,7 +51,7 @@ impl OutboxState {
             reason: reason.to_owned(),
         };
         match self {
-            Self::Waiting | Self::Sending | Self::Phone => DeliveryStatus::Pending,
+            Self::Waiting | Self::Sending => DeliveryStatus::Pending,
             Self::Unconfirmed => failed(REASON_UNCONFIRMED),
             Self::Held => failed(REASON_HELD),
             Self::Failed(reason) => failed(reason),

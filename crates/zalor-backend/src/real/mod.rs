@@ -45,6 +45,7 @@ mod files;
 mod groups;
 mod live;
 mod map;
+mod outbox;
 mod phrases;
 mod platform;
 mod session;
@@ -204,6 +205,8 @@ struct Live<T> {
     versions: Mutex<zalo_client::versions::VersionCache>,
     /// Orders the settings cache's background writes and stops them at sign-out.
     versions_writer: list_store::Writer,
+    /// The messages not yet at the server ([`outbox`]).
+    outbox: Arc<outbox::Outbox>,
     /// The composer drafts ([`draft_store`]).
     drafts: draft_store::Store,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
@@ -264,9 +267,10 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 3])>,
+    ended: Vec<(files::Fence, [list_store::Writer; 4])>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
+    outbox_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,

@@ -5,7 +5,7 @@ use crate::real::{
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
     fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
     link, load_conversations, load_group_history, load_synced_history, map, mark_group_read,
-    my_profile, presence, privacy, recent_store, social, t, todo, translate, vanish, voice_text,
+    my_profile, outbox, presence, privacy, recent_store, social, t, todo, translate, vanish, voice_text,
 };
 
 impl<P: Platform> Runner<P> {
@@ -19,6 +19,14 @@ impl<P: Platform> Runner<P> {
         {
             return;
         }
+        // Sends go through the queue.
+        let command = match &live {
+            Some(live) => match outbox::intercept(live, command) {
+                Some(command) => command,
+                None => return,
+            },
+            None => command,
+        };
         match command {
             Command::StartQrLogin if live.is_some() => {
                 log::info!("already signed in; not starting a QR login");
@@ -300,7 +308,8 @@ impl<P: Platform> Runner<P> {
                     }
                 }
             }
-            Command::Shutdown => {}
+            // Signed out: there is no queue.
+            Command::Shutdown | Command::Outbox(_) => {}
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
             | Command::Recall { .. }
