@@ -191,8 +191,9 @@ pub fn reaction_events<T: Transport + 'static>(
     live: &Live<T>,
     r: &ReactionEvent,
 ) -> Vec<ClientEvent> {
-    if let Some(id) = &r.msg_id
-        && live.social().seen_reaction(&format!("{}:{id}", r.uid_from))
+    let action = r.msg_id.as_ref().map(|id| format!("{}:{id}", r.uid_from));
+    if let Some(action) = &action
+        && live.social().seen_reaction(action)
     {
         return Vec::new();
     }
@@ -215,6 +216,7 @@ pub fn reaction_events<T: Transport + 'static>(
             msg: MsgId::new(msg),
             user: user.clone(),
             emoji: emoji.clone(),
+            action: action.clone(),
         })
         .collect()
 }

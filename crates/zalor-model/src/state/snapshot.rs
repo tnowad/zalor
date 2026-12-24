@@ -18,6 +18,10 @@ use crate::window::MessageWindow;
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
 
+/// `new_msgcache.msgs_per_conv` of the original: the newest messages a stored snapshot keeps
+/// per conversation.
+pub const CACHED_MESSAGES: usize = 68;
+
 /// `new_msgcache.max_conv` of the original: conversations whose messages a snapshot keeps.
 pub const MAX_CACHED_CONVERSATIONS: usize = crate::segments::MAX_SEGMENT_CONVERSATIONS;
 
@@ -187,6 +191,9 @@ impl State {
             if !self.conversations.contains_key(&cached.conv) {
                 continue;
             }
+            let floor = (cached.messages.len() >= CACHED_MESSAGES)
+                .then(|| cached.messages.first().map(|m| m.ts))
+                .flatten();
             for message in cached.messages {
                 self.ingest(&cached.conv, message, false);
             }
@@ -196,6 +203,7 @@ impl State {
             // (`restored_tip`, see `State::verify_restored_windows`).
             let window = self.windows.entry(cached.conv).or_default();
             window.has_older = true;
+            window.saved_floor = floor;
             window.restored_tip = window.newest_server_ts();
         }
         self.mark_changed();
@@ -304,6 +312,18 @@ impl State {
         self.expired_in.iter()
     }
 
+    /// Call when something writes [`Self::snapshot`]s to disk: the marks of what was applied
+    /// are then kept for it.
+    pub fn keep_save_marks(&mut self) {
+        self.keeps_save_marks = true;
+    }
+
+    /// The marks of what has been applied since the last call, oldest first. Take them with
+    /// the snapshot they belong to, and call each once that snapshot is on disk.
+    pub fn take_save_marks(&mut self) -> Vec<crate::SaveMark> {
+        std::mem::take(&mut self.save_marks)
+    }
+
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.
     pub fn changes(&self) -> u64 {
         self.changes
@@ -318,6 +338,11 @@ impl State {
 
     pub(super) fn mark_changed(&mut self) {
         self.changes += 1;
+        self.wake_writer();
+    }
+
+    /// Calls the listener of [`Self::on_change`].
+    pub(super) fn wake_writer(&self) {
         if let Some(listener) = &self.listener {
             listener();
         }

@@ -29,6 +29,9 @@ pub struct MessageWindow {
     /// page is current and opening the conversation needs no history request (the PC client
     /// reads the same page from its local store, `MessageCache.getLastMessagesAndLoadVerify`).
     pub(crate) restored_tip: Option<Timestamp>,
+    /// Set when the window was restored from a full cache: the time of the oldest message kept.
+    /// Anything older that arrives again was saved, and counted, before.
+    pub(crate) saved_floor: Option<Timestamp>,
     pub(crate) rev: u64,
     /// See [`Self::stamp`].
     stamp: u64,

@@ -11,7 +11,8 @@
 //!
 //! Kept: files the user saved, settings of the app, other accounts' files, the device identity,
 //! trusted-device links and the end-to-end encryption key store (`e2ee/`: without it old
-//! encrypted messages may not be readable again).
+//! encrypted messages may not be readable again; the plaintexts it keeps for messages not yet
+//! saved are removed from it).
 //!
 //! Nothing is emptied that is not an absolute path below a root, or that holds the folder the
 //! user saves files to. In the picture cache only files are removed, never a folder.
@@ -32,6 +33,7 @@ use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
 use crate::real::composer::sticker_store;
+use crate::real::e2ee;
 use crate::real::platform::Platform;
 use crate::real::stores::{draft_store, list_store, recent_store, search_index, versions_store};
 use crate::real::todo::todo_store;
@@ -278,6 +280,8 @@ pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
         return;
     };
     all &= remove_account(platform, &root, uid, true);
+    let keyring = platform.e2ee_keyring();
+    all &= e2ee::purge_journal(&root, uid, keyring.as_deref());
     if all && plain(uid) {
         remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
     }
@@ -306,7 +310,9 @@ pub(in crate::real) fn retry<P: Platform>(platform: &P, signed_in: Option<&str>)
         }
         platform.clear_queue_store(Some(uid));
         let cache = remove_shared_cache(platform);
-        if remove_account(platform, &root, uid, signed_in.is_none()) && cache {
+        let keyring = platform.e2ee_keyring();
+        let journal = e2ee::purge_journal(&root, uid, keyring.as_deref());
+        if remove_account(platform, &root, uid, signed_in.is_none()) && cache && journal {
             remove(&entry.path());
         }
     }

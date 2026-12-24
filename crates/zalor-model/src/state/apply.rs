@@ -35,6 +35,13 @@ impl State {
                 avatar_url,
             }),
             ClientEvent::QrExpired => self.set_qr_phase(QrPhase::Expired),
+            ClientEvent::SaveMark(mark) => {
+                if self.keeps_save_marks {
+                    self.save_marks.push(mark);
+                    // Nothing to write, but the writer has a mark to call.
+                    self.wake_writer();
+                }
+            }
             ClientEvent::LoginFailed { reason } => {
                 if let Session::QrLogin(qr) = &mut self.session {
                     qr.phase = QrPhase::Failed { reason };
@@ -286,6 +293,9 @@ impl State {
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
         self.expired_in.clear();
+        // What the account's marks cover goes with it: never acknowledged.
+        self.save_marks.clear();
+        self.recalled_early.clear();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
@@ -337,6 +347,7 @@ impl State {
         !matches!(
             event,
             ClientEvent::Connection(_)
+                | ClientEvent::SaveMark(_)
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }

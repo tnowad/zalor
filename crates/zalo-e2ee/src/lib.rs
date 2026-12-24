@@ -32,6 +32,7 @@
 pub mod content;
 pub mod group;
 pub mod identity;
+pub mod journal;
 pub mod kdf;
 pub mod media;
 pub mod outgoing;

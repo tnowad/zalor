@@ -176,3 +176,21 @@ async fn load_falls_back_to_the_built_in_table() {
     assert_eq!(upgraded.index.cells.len(), 25);
     assert_eq!(upgraded.index.cells["/-heart"], (43, 5));
 }
+
+/// The window searched for `JSON.parse(` must not cut a character in half.
+#[test]
+fn a_multibyte_character_at_the_window_edge() {
+    let body = format!(r#"emojiRC:n("12") 12:function({}é"#, "a".repeat(63));
+    assert_eq!(cell_table(&body), None);
+}
+
+#[test]
+fn truncated_bundles_never_panic() {
+    let bundle = "emojiRC:n(\"12\") emojiImg:\"assets/é.png?v=1\" \
+                  12:function(e){e.exports=JSON.parse('{\"é\":\"1 2\",\"\\u\\x\\ud800\":\"é\"}')}";
+    for (end, _) in bundle.char_indices() {
+        let _ = cell_table(&bundle[..end]);
+        let _ = sheet_path(&bundle[..end]);
+        let _ = cell_table(&format!("{}{}", &bundle[..end], "é".repeat(40)));
+    }
+}

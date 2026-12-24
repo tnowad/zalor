@@ -12,6 +12,7 @@ use zalor_model::{
 };
 use zalor_ui::SharedModel;
 
+use super::marks::Unacknowledged;
 use super::store::{
     self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
     write_file, write_files,
@@ -507,7 +508,10 @@ pub(super) struct Writer {
     account: Option<(String, u64)>,
     /// [`State::changes`] that is on disk.
     pub(super) written: Option<u64>,
+    /// The same, when the files hold it: `written` also moves past what is not to be written.
+    durable: Option<u64>,
     disk: Option<Disk>,
+    marks: Unacknowledged,
 }
 
 impl Writer {
@@ -515,7 +519,9 @@ impl Writer {
         Self {
             account,
             written: None,
+            durable: None,
             disk: None,
+            marks: Unacknowledged::default(),
         }
     }
 
@@ -550,17 +556,34 @@ impl Writer {
         true
     }
 
-    /// Brings the files up to date. `false` when that failed and has to be tried again.
+    /// Brings the files up to date and calls the marks of what they hold. `false` when that
+    /// is not done and has to be tried again.
     pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
         // Somebody else touched the files: look at them again.
         if self.disk.as_ref().is_some_and(|disk| !disk.intact()) {
             self.disk = None;
             self.written = None;
+            self.durable = None;
         }
-        if self.written == Some(model.lock().state().changes()) {
-            return true;
+        {
+            let mut core = model.lock();
+            let state = core.state_mut();
+            if self.written == Some(state.changes()) {
+                // Marks of events that changed nothing: covered by what is on the disk, or
+                // by nothing that will ever be written.
+                let marks = state.take_save_marks();
+                let durable = self.durable == self.written;
+                drop(core);
+                if durable {
+                    self.marks.take(self.account.as_ref(), marks);
+                    return self.marks.on_disk();
+                }
+                self.marks.clear();
+                return true;
+            }
         }
         if !self.read_back(model, data_dir) {
+            self.marks.report(model, true);
             return false;
         }
         let (changes, account, signed_out) = {
@@ -583,50 +606,69 @@ impl Writer {
             }
             self.account = None;
             self.disk = None;
-            self.written = Some(changes);
-            return true;
+            return self.skip(model, changes);
         };
         // Its cache is not in the model: nothing to write it from. Or not a plain id: nothing
         // can be stored.
         let folder = path_for(data_dir, &account.0);
         let Some(folder) = folder.filter(|_| self.account.as_ref() == Some(&account)) else {
-            self.written = Some(changes);
-            return true;
+            return self.skip(model, changes);
         };
         // Held from the look to the last file: a removal is before the one or after the other.
         let files = super::files();
         if files.contains(&folder) {
             self.disk = None;
-            self.written = Some(changes);
-            return true;
+            drop(files);
+            return self.skip(model, changes);
         }
         if self.disk.as_ref().is_none_or(|d| d.account != account) {
             // Outside the lock: it reads every file once.
             self.disk = Disk::open(data_dir, &account);
         }
         let Some(disk) = self.disk.as_mut() else {
+            drop(files);
+            self.marks.report(model, true);
             return false;
         };
         let (changes, look) = {
-            let core = model.lock();
-            let state = core.state();
+            let mut core = model.lock();
+            let state = core.state_mut();
+            // With the look, under one lock: what a mark covers is in it.
+            let marks = state.take_save_marks();
             let head = state.cache_head().filter(|head| {
                 head.account.user_id.as_str() == account.0 && state.data_epoch() == account.1
             });
             let Some(head) = head else {
                 return false;
             };
+            self.marks.take(self.account.as_ref(), marks);
             (state.changes(), disk.look(state, head))
         };
-        match disk.write(look) {
+        let written = disk.write(look);
+        drop(files);
+        match written {
             Ok(()) => {
                 self.written = Some(changes);
-                true
+                self.durable = self.written;
+                self.marks.report(model, false);
+                self.marks.on_disk()
             }
+            // Nothing is acknowledged, and the client stops reading at its bound.
             Err(e) => {
                 log::warn!("cannot save the chat cache: {}", e.kind());
+                self.marks.report(model, true);
                 false
             }
         }
+    }
+
+    /// What the model holds is not to be written: its marks are never called, and nothing is
+    /// left to do until it changes.
+    fn skip(&mut self, model: &SharedModel, changes: u64) -> bool {
+        drop(model.lock().state_mut().take_save_marks());
+        self.marks.clear();
+        self.written = Some(changes);
+        self.durable = None;
+        true
     }
 }

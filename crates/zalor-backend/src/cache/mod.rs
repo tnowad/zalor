@@ -21,6 +21,7 @@
 //! recently written one) is restored at start-up. The files of earlier versions,
 //! `chat-cache/<uid>.json` and `chat-cache.json`, are moved into the folder.
 
+mod marks;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -48,7 +49,7 @@ use writer::Writer;
 /// [`zalor_model::MAX_CACHED_CONVERSATIONS`] (`new_msgcache.max_conv`, 1000). The original's
 /// `preload` (15 conversations read into memory at start) has no counterpart: the cache holds
 /// only conversations that were opened, all restored at once.
-pub const MESSAGES_PER_CONVERSATION: usize = 68;
+pub const MESSAGES_PER_CONVERSATION: usize = zalor_model::CACHED_MESSAGES;
 /// The file of the earliest versions, one for every account.
 const LEGACY_FILE: &str = "chat-cache.json";
 const DIR_NAME: &str = "chat-cache";
@@ -449,6 +450,8 @@ impl CacheSaver {
         let ticks = Arc::<std::sync::atomic::AtomicUsize>::default();
         #[cfg(test)]
         let counted = Arc::clone(&ticks);
+        // Before any event is applied: nothing is acknowledged that was not handed here.
+        model.lock().state_mut().keep_save_marks();
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {

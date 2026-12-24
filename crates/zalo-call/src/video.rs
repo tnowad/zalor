@@ -37,6 +37,9 @@ pub const FEC_PT: u8 = 100;
 pub const VIDEO_CLOCK_HZ: u32 = 90_000;
 /// Bytes of the access unit in one fragment (the phone's size; 1070 with the header).
 pub const MAX_CHUNK: usize = 1068;
+/// Most packets one received frame is collected from (4 MiB at [`MAX_CHUNK`]; key frames are
+/// well under a tenth of that).
+const MAX_FRAME_PACKETS: usize = 4096;
 
 /// First byte of a fragment's 2-byte header.
 const FRAG_TAG: u8 = 0x1c;
@@ -221,8 +224,8 @@ pub fn sps_size(nal_unit: &[u8]) -> Option<(u32, u32)> {
     }
     r.ue()?; // max_num_ref_frames
     r.bit()?; // gaps allowed
-    let w_mbs = r.ue()? + 1;
-    let h_map = r.ue()? + 1;
+    let w_mbs = r.ue()?.checked_add(1)?;
+    let h_map = r.ue()?.checked_add(1)?;
     let frame_mbs_only = u32::from(r.bit()?);
     if frame_mbs_only == 0 {
         r.bit()?;
@@ -237,8 +240,13 @@ pub fn sps_size(nal_unit: &[u8]) -> Option<(u32, u32)> {
     }
     let cx = if chroma == 0 { 1 } else { 2 };
     let cy = (if chroma == 1 { 2 } else { 1 }) * (2 - frame_mbs_only);
-    let w = (w_mbs * 16).checked_sub(cx * (cl + cr))?;
-    let h = ((2 - frame_mbs_only) * h_map * 16).checked_sub(cy * (ct + cb))?;
+    // Every number here is the sender's.
+    let w = w_mbs
+        .checked_mul(16)?
+        .checked_sub(cl.checked_add(cr)?.checked_mul(cx)?)?;
+    let h = h_map
+        .checked_mul((2 - frame_mbs_only) * 16)?
+        .checked_sub(ct.checked_add(cb)?.checked_mul(cy)?)?;
     Some((w, h))
 }
 
@@ -443,6 +451,11 @@ impl FrameAssembler {
         }
         if f.parts.insert(pkt.index, pkt.payload).is_some() {
             self.stats.late += 1;
+        }
+        if f.parts.len() > MAX_FRAME_PACKETS {
+            self.pending.remove(&ts);
+            self.stats.dropped += 1;
+            return;
         }
         if f.end.is_some() {
             self.try_complete(ts, now);
@@ -715,5 +728,47 @@ mod tests {
         assert_eq!(units, vec![&[0x67, 9][..], &[0x68, 8][..], &[0x65, 7][..]]);
         assert!(is_key_frame(&au));
         assert!(!is_key_frame(&[0, 0, 1, 0x41, 5]));
+    }
+
+    /// A peer that never sets the marker bit must not grow one frame without end.
+    #[test]
+    fn an_endless_frame_is_dropped() {
+        let mut a = FrameAssembler::default();
+        let now = std::time::Instant::now();
+        for index in 0..10_000 {
+            a.push(
+                VideoPacket {
+                    index,
+                    ts: 1,
+                    pt: DELTA_PT,
+                    marker: false,
+                    ssrc: 1,
+                    payload: vec![0x41; 1000],
+                },
+                now,
+            );
+        }
+        let held: usize = a.pending.values().map(|f| f.parts.len()).sum();
+        assert!(held <= MAX_FRAME_PACKETS, "{held}");
+        assert!(a.stats().dropped >= 1);
+    }
+
+    #[test]
+    fn an_sps_with_absurd_sizes_is_refused() {
+        // Baseline SPS up to the width, then `pic_width_in_mbs_minus1` near 2^32.
+        let head = "01000010".to_owned() + &"0".repeat(16) + "1" + "1" + "011" + "1" + "0";
+        let bits = head + &"0".repeat(31) + "1" + &"1".repeat(31) + "11100";
+        let mut nal = vec![0x67];
+        for c in bits.as_bytes().chunks(8) {
+            let byte = (0..8).fold(0u8, |b, i| {
+                (b << 1) | u8::from(c.get(i).is_some_and(|&x| x == b'1'))
+            });
+            // Emulation prevention, as an encoder writes it.
+            if byte <= 3 && nal.ends_with(&[0, 0]) {
+                nal.push(3);
+            }
+            nal.push(byte);
+        }
+        assert_eq!(sps_size(&nal), None);
     }
 }

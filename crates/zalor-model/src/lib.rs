@@ -128,7 +128,7 @@ pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, uns
 pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
-pub use event::{ClientEvent, Command};
+pub use event::{AfterSave, ClientEvent, Command, SaveMark};
 pub use gif::{GifCommand, GifEvent, GifItem, Gifs};
 pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
@@ -161,9 +161,9 @@ pub use state::presence::{
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES,
-    Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,
-    SendState, Session, Snapshot, State, VideoLoad, forwardable,
+    CACHED_MESSAGES, CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS,
+    MAX_WINDOW_MESSAGES, Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster,
+    SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad, forwardable,
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};

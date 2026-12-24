@@ -1093,6 +1093,7 @@ sync.done = Synced {messages} message(s) in {conversations} conversation(s) from
 sync.part_failed = {n} part(s) failed on the phone.
 sync.stopped_early = Stopped early: {why}.
 sync.not_saved = Not saved on this computer: {error}.
+cache.not_saved = Messages can't be saved on this device (the disk may be full or read-only). Receiving pauses until they can.
 parts.in_cloud = In cloud
 info.cloud_description = Your private space for notes, files and links
 emoji.tab_sticker = STICKER

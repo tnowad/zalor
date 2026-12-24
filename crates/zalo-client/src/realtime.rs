@@ -71,6 +71,11 @@ pub fn config_from_session(
                 url.host_str().unwrap_or(first)
             ))
         })?;
+    // The one header is sent to every URL of the rotation: keep those it belongs to.
+    let urls: Vec<String> = urls
+        .into_iter()
+        .filter(|u| Url::parse(u).is_ok_and(|u| jar.get(&u, "zpw_sek").is_some()))
+        .collect();
     let info = device.client_info();
     let mut cfg = RealtimeConfig::new(
         urls,
@@ -391,6 +396,25 @@ mod tests {
                 .last_id(q)
                 .as_deref(),
             Some("1")
+        );
+    }
+
+    /// One `Cookie` header goes to whichever URL the socket rotates to.
+    #[test]
+    fn the_session_cookie_only_goes_to_urls_it_belongs_to() {
+        let s = session(
+            &[
+                "wss://ws1-msg.chat.zalo.me/",
+                "wss://elsewhere.example/",
+                "ws://ws2-msg.chat.zalo.me/",
+                "wss://ws3-msg.chat.zalo.me/",
+            ],
+            vec![cookie("zpw_sek", "chat.zalo.me")],
+        );
+        let cfg = config_from_session(&s, &device(), None).unwrap();
+        assert_eq!(
+            cfg.ws_urls,
+            ["wss://ws1-msg.chat.zalo.me", "wss://ws3-msg.chat.zalo.me"]
         );
     }
 }

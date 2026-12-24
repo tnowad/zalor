@@ -1,6 +1,7 @@
 mod calls;
 mod events;
 mod history;
+mod replay;
 mod sending;
 mod snapshot;
 

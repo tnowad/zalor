@@ -29,7 +29,7 @@ pub fn decompress(compressed: &[u8]) -> Result<Vec<u8>> {
 /// [`decompress`] with an explicit output cap (in bytes, over all frames).
 /// The cap is enforced while streaming, so a bomb never gets allocated;
 /// ruzstd >= 0.9.1 also bounds each block's output (RUSTSEC-2026-0344).
-fn decompress_capped(compressed: &[u8], max: u64) -> Result<Vec<u8>> {
+pub fn decompress_capped(compressed: &[u8], max: u64) -> Result<Vec<u8>> {
     let mut input = compressed;
     let mut out = Vec::new();
     while !input.is_empty() {

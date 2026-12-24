@@ -244,7 +244,7 @@ impl<P: Platform> Runner<P> {
             fence: files::Fence::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
-            e2ee,
+            e2ee: Arc::new(e2ee),
             vanish: vanish::Ttls::default(),
             call_task: group_cards::CallTask::default(),
         });

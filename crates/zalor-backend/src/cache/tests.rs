@@ -6,7 +6,7 @@ use zalor_model::group_admin::AdminEvent;
 use zalor_model::vanish::VanishEvent;
 use zalor_model::{
     Account, Command, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
-    MessageBody, MsgId, Profile, Reactions, Timestamp, UserId,
+    MessageBody, MsgId, Profile, Reactions, SaveMark, Timestamp, UserId,
 };
 use zalor_ui::{CommandSink, ModelOptions};
 
@@ -972,6 +972,7 @@ fn the_folder_is_always_the_full_snapshot() {
                     msg,
                     user: UserId::new("an"),
                     emoji: (below(2) == 0).then(|| "❤️".into()),
+                    action: (below(2) == 0).then(|| format!("a{}", below(50))),
                 })),
                 7 => {
                     if let Some(Command::SendText { local_id, .. }) =
@@ -1197,4 +1198,143 @@ fn stars_outlive_a_run_of_an_earlier_version() {
         .map(|s| s.server_id.as_str().to_owned())
         .collect();
     assert_eq!(stars, ["777"]);
+}
+
+/// Records, when called, whether what it covers could be read from the disk by then.
+struct Mark {
+    data: PathBuf,
+    text: &'static str,
+    ready: std::sync::atomic::AtomicBool,
+    calls: Arc<Mutex<Vec<(&'static str, bool)>>>,
+}
+
+impl zalor_model::AfterSave for Mark {
+    fn saved(&self) -> bool {
+        let ready = self.ready.load(Ordering::SeqCst);
+        if ready {
+            let on_disk = load(&folder(&self.data)).is_some_and(|snapshot| {
+                serde_json::to_string(&snapshot).is_ok_and(|s| s.contains(self.text))
+            });
+            self.calls.lock().unwrap().push((self.text, on_disk));
+        }
+        ready
+    }
+}
+
+type Calls = Arc<Mutex<Vec<(&'static str, bool)>>>;
+
+fn mark(data: &Path, calls: &Calls, text: &'static str, ready: bool) -> Arc<Mark> {
+    Arc::new(Mark {
+        data: data.to_owned(),
+        text,
+        ready: ready.into(),
+        calls: Arc::clone(calls),
+    })
+}
+
+/// Message `id` of `g:2`, then the mark that covers it.
+fn deliver(model: &SharedModel, id: &str, mark: &Arc<Mark>) {
+    receive(model, "g:2", id);
+    apply(model, ClientEvent::SaveMark(SaveMark(mark.clone())));
+}
+
+/// A mark is called once the files hold what came before it, in order, and not at all while a
+/// conversation file cannot be written.
+#[test]
+fn marks_are_called_after_the_write_and_in_order() {
+    let d = dir("marks");
+    let model = populated();
+    model.lock().state_mut().keep_save_marks();
+    let calls = Calls::default();
+    let mut writer = save_model(&model, d.path());
+
+    // A folder where the conversation's next file goes: the write fails.
+    let blocked = beside(&chat_file(d.path(), "g:2"), ".tmp");
+    fs::create_dir(&blocked).unwrap();
+    let first = mark(d.path(), &calls, "hello 940", true);
+    deliver(&model, "940", &first);
+    assert!(!writer.tick(&model, d.path()));
+    assert!(!writer.tick(&model, d.path()));
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(model.lock().state().last_error().is_some());
+
+    // Written now, but something else of the first is still being saved.
+    first.ready.store(false, Ordering::SeqCst);
+    fs::remove_dir(&blocked).unwrap();
+    deliver(&model, "941", &mark(d.path(), &calls, "hello 941", true));
+    assert!(!writer.tick(&model, d.path()), "a mark waits: look again");
+    assert!(calls.lock().unwrap().is_empty(), "the second does not pass");
+    assert_eq!(model.lock().state().last_error(), None);
+    first.ready.store(true, Ordering::SeqCst);
+    assert!(writer.tick(&model, d.path()));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [("hello 940", true), ("hello 941", true)]
+    );
+}
+
+/// The marks of events that were never written are never called: the account signed out, is
+/// being removed, or its data was dropped and read again after a write had failed.
+#[test]
+fn marks_of_what_is_not_written_are_dropped() {
+    for case in ["signed out", "removed", "session failed"] {
+        let d = dir("dropped");
+        let model = populated();
+        model.lock().state_mut().keep_save_marks();
+        let calls = Calls::default();
+        let mut writer = save_model(&model, d.path());
+        let blocked = beside(&chat_file(d.path(), "g:2"), ".tmp");
+        fs::create_dir(&blocked).unwrap();
+        deliver(&model, "950", &mark(d.path(), &calls, "hello 950", true));
+        writer.tick(&model, d.path());
+        fs::remove_dir(&blocked).unwrap();
+        match case {
+            "signed out" => apply(&model, ClientEvent::LoggedOut { reason: None }),
+            "removed" => drop(signing_out(d.path(), "me")),
+            _ => {
+                apply(&model, ClientEvent::SessionUnavailable { reason: None });
+                apply(&model, ClientEvent::LoggedIn(account("me")));
+            }
+        }
+        // Something to write after it, with its own mark.
+        if case == "removed" {
+            receive(&model, "g:2", "951");
+        }
+        writer.tick(&model, d.path());
+        writer.tick(&model, d.path());
+        assert!(calls.lock().unwrap().is_empty(), "{case}");
+        signed_in(d.path(), "me");
+    }
+}
+
+/// Says when it is called.
+struct Tell(mpsc::Sender<()>);
+
+impl zalor_model::AfterSave for Tell {
+    fn saved(&self) -> bool {
+        self.0.send(()).is_ok()
+    }
+}
+
+/// A mark that comes with no change (a frame of repeats) is still called, by a saver that
+/// sleeps until something happens.
+#[test]
+fn a_mark_alone_wakes_the_saver() {
+    let d = dir("wake");
+    let model = populated();
+    let saver = CacheSaver::spawn_every(
+        Duration::from_millis(1),
+        model.clone(),
+        d.path().to_owned(),
+        Some("me".into()),
+    )
+    .unwrap();
+    saver.flusher().flush(Duration::from_secs(30));
+    let (called, calls) = mpsc::channel();
+    apply(
+        &model,
+        ClientEvent::SaveMark(SaveMark(Arc::new(Tell(called)))),
+    );
+    calls.recv_timeout(Duration::from_secs(30)).expect("called");
+    saver.finish();
 }

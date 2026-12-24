@@ -213,6 +213,7 @@ fn step(
                 msg,
                 user,
                 emoji: r.flag().then(|| "❤️".into()),
+                action: r.flag().then(|| format!("a{}", r.below(50))),
             });
         }
         6 => {

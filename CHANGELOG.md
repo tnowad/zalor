@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Reliability
+- A message is no longer lost when zalor stops right after receiving it: the server is told a
+  message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
+  Repeats change nothing: no second message, notification, unread count or reaction, and an
+  encrypted message stays readable.
+- A flood of events or a slow disk no longer grows memory without limit: zalor stops reading from
+  the server until it has caught up. If messages cannot be saved (disk full or read-only), zalor
+  says so.
+- A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.
+- A recall that arrives before its message is applied, an expired disappearing message no longer
+  comes back, and an old group call invitation no longer rings.
+- `zalor tail` and `zalor sync` no longer mark what they receive as received for the app; `tail`
+  may show earlier messages again.
+- Signing in to another account without signing out no longer overwrites that account's cached
+  chats.
+
 ### Changed
 - The chat cache is a folder per account with one file per conversation, and only what changed is
   written: one new message writes about 17 KiB on a heavy account, not 18 MiB every two seconds

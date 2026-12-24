@@ -291,3 +291,57 @@ async fn members_added_to_a_group_call_are_rung_with_12435() {
     assert_eq!(add.1["callId"], call_id);
     assert_eq!(add.1["partners"], "[\"900\"]\n");
 }
+
+/// An invitation the queue delivers again after a restart does not ring.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_old_group_invitation_does_not_ring() {
+    use zalo_call::group::{GroupCallSetting, GroupControl, GroupInvite};
+    use zalo_call::signal::RelayServer;
+    let mut rig = Rig::new().await;
+    let invite = |call_id: u32, age_ms: i64| {
+        let (act, data) = GroupControl::Request(Box::new(GroupInvite {
+            call_id,
+            host_call: 111,
+            group_id: "5".into(),
+            receiver_uid: 222,
+            kind: CallKind::Voice,
+            setting: GroupCallSetting {
+                servers: vec![RelayServer {
+                    rtp_addr: "127.0.0.1:9".into(),
+                    rtcp_addr: "127.0.0.1:9".into(),
+                    rtp_ipv6: String::new(),
+                    rtcp_ipv6: String::new(),
+                }],
+                session: "S".repeat(40),
+                zrtc_config: json!({}),
+            },
+            members: Vec::new(),
+            ping_interval_ms: None,
+            group_name: "Team".into(),
+            group_avatar: String::new(),
+            inviter_name: "Host".into(),
+        }))
+        .to_act_data();
+        CallInput::Control {
+            act,
+            data,
+            ts: Some(wall_ms() - age_ms),
+        }
+    };
+    rig.inputs.send(invite(1_500_000_001, 120_000)).unwrap();
+    rig.inputs.send(invite(1_500_000_002, 0)).unwrap();
+    let incoming = |e: &ClientEvent| match e {
+        ClientEvent::CallUpdate(zalor_model::CallUpdate::GroupIncoming { call_id, .. }) => {
+            Some(*call_id)
+        }
+        _ => None,
+    };
+    let seen = rig.until(|e| incoming(e).is_some()).await;
+    let rung: Vec<u32> = seen.iter().filter_map(incoming).collect();
+    assert_eq!(rung, [1_500_000_002]);
+}
+
+/// The wall clock in milliseconds, as the call task reads it.
+fn wall_ms() -> i64 {
+    super::super::wall_ms()
+}

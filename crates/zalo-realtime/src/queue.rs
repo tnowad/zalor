@@ -4,8 +4,9 @@
 //! the AUTHEN `data` (`qCmds`, `ctrl_qCmds`; `bk_cmds` names a subset) with
 //! `{first, reqId, lastId, preIds}`, sent on the queue's own `(cmd, subCmd)`
 //! (capture web-1 §2.4, §3.6). Cursors come back in `queueStatus` on pull
-//! answers and on pushes; [`QueueStore`] keeps them between connections (and,
-//! with a persistent implementation, between runs).
+//! answers and on pushes; [`QueueStore`] keeps those the consumer committed
+//! ([`crate::Checkpoint`]) between connections (and, with a persistent
+//! implementation, between runs).
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -13,12 +14,12 @@ use std::sync::Mutex;
 use serde::Serialize;
 use zalo_proto::ws::QueueId;
 
-/// Where queue cursors live. Implementations must be cheap and must not
-/// block: they are called from the connection task.
+/// Where queue cursors live. Implementations must be cheap: they are called
+/// from the connection task and from whoever commits a checkpoint.
 pub trait QueueStore: Send + Sync + 'static {
     /// The last `lastId` seen for `queue`, if any.
     fn last_id(&self, queue: QueueId) -> Option<String>;
-    /// Remember `lastId` for `queue` (from `queueStatus`).
+    /// Remember `lastId` for `queue` (from `queueStatus`, once committed).
     fn set_last_id(&self, queue: QueueId, last_id: &str);
 }
 
