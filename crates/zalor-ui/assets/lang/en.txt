@@ -1462,3 +1462,7 @@ viewer.older = Older photo
 viewer.newer = Newer photo
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+settings.messages = Messages
+settings.show_typing = Typing indicator from your friends
+settings.show_typing_hint = You can see who is typing in your current conversations.
+settings.double_click_reply = Double-click a message to reply

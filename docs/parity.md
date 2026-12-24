@@ -352,16 +352,16 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Start at login, start minimised, close to tray — ✅ — — — STR_SETTINGS_REMINDER
 - [x] Keyboard shortcuts: view list — ✅ — Ctrl+/ — — STR_MENU_HOTKEYS
 - [ ] Customise shortcuts (screenshot shortcut, conflicts) — ❌ — fixed bindings — S — Modal SHORTCUT @5711190, STR_SHORTCUT_OTHER_KEY
-- [ ] Privacy: show "seen" status (`display_seen_status`) — ❌ — the setting exists on the server; zalor has no toggle — S — STR_PRIVACY_SHOW_SEEN @8722038; `/api/setting/update` 12033
-- [ ] Privacy: show online status ("last active") — ❌ — — S — STR_PRIVACY_SHOW_STATUS @8720267
-- [ ] Privacy: show birthday (all / day and month / none) — ❌ — — S — STR_PRIVACY_SHOW_BIRTHDAY @8719757
-- [ ] Privacy: who can message me (everyone / friends and contacted strangers) and who can call me — ❌ — — S — STR_PRIVACY_ALLOW_MESSAGE_FROM @8722126, STR_PRIVACY_ALLOW_CALL_FROM
-- [ ] Privacy: how others find me (phone, QR, group, name card) and friend-request sources — ❌ — — S — STR_PRIVACY_SEARCH_SOURCE_TITLE @8723611, STR_PRIVACY_ALLOW_FR_REQ_TITLE
-- [ ] Privacy: "people you may know" suggestions on/off — ❌ — — S — STR_PRIVACY_RECCOMEND
+- [x] Privacy: show "seen" status (`display_seen_status`) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_SEEN @8722038; `/api/setting/update` 12033 (unverified)
+- [x] Privacy: show online status ("last active") — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_STATUS @8720267
+- [x] Privacy: show birthday (all / day and month / none) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_BIRTHDAY @8719757
+- [x] Privacy: who can message me (everyone / friends and contacted strangers) and who can call me — ✅ — Settings > Privacy — — STR_PRIVACY_ALLOW_MESSAGE_FROM @8722126, STR_PRIVACY_ALLOW_CALL_FROM
+- [x] Privacy: how others find me (phone, QR, group, name card) and friend-request sources — ✅ — Settings > Privacy — — STR_PRIVACY_SEARCH_SOURCE_TITLE @8723611, STR_PRIVACY_ALLOW_FR_REQ_TITLE
+- [x] Privacy: "people you may know" suggestions on/off — ✅ — Settings > Privacy — — STR_PRIVACY_RECCOMEND
 - [ ] Privacy: blocked-messages list and add to block list — 🟡 — block list page exists; blocking by search and the block-messages-only list do not — S — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
-- [ ] Typing indicator toggle, double-click reply, mention suggestions, sticker suggestions, link preview toggles — ❌ — fixed behaviour — S — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_SETTING_MSG_PREVIEW
+- [x] Typing indicator toggle, double-click reply, sticker suggestions — ✅ — Settings > General; mention suggestions and link previews have no switch in Zalo PC 26.12.10 either — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY
 - [ ] "Separate Focused and Other tabs" setting — ❌ — always on — S — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
-- [ ] App lock / passcode (Zalo Lock, lock screen shortcut) — ❌ — — M — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
+- [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
 - [ ] Change or create login password — ❌ — — S — Modal CHANGE_PW @74163; `/api/update/password`
 - [ ] Edit profile (name, avatar, birthday, gender, bio) — ❌ — the account dialog is read-only — M — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`

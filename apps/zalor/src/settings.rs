@@ -63,6 +63,10 @@ pub struct Settings {
     pub lock_with_screen: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
+    /// Friends' typing indicators are shown.
+    pub show_typing: bool,
+    /// Double-clicking a message replies to it.
+    pub double_click_reply: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -116,6 +120,8 @@ impl Settings {
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
+            show_typing: self.show_typing,
+            double_click_reply: self.double_click_reply,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -148,6 +154,8 @@ impl Settings {
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.sticker_suggest = prefs.sticker_suggest;
+        self.show_typing = prefs.show_typing;
+        self.double_click_reply = prefs.double_click_reply;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -217,6 +225,8 @@ impl Default for Settings {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            show_typing: true,
+            double_click_reply: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -393,6 +403,8 @@ mod tests {
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,
+            show_typing: false,
+            double_click_reply: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

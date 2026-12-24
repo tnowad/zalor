@@ -288,6 +288,22 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
         zalo_lock_row(ui, prefs, state);
         lock_with_screen_row(ui, prefs);
     });
+    card(ui, t("settings.messages"), |ui| {
+        switch(
+            ui,
+            &mut prefs.show_typing,
+            t("settings.show_typing"),
+            Some(t("settings.show_typing_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.double_click_reply,
+            t("settings.double_click_reply"),
+            None,
+            true,
+        );
+    });
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {

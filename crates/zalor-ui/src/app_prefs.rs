@@ -158,6 +158,10 @@ pub struct AppPrefs {
     pub lock_with_screen: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
+    /// Show that friends are typing (PC's "Typing indicator from your friends").
+    pub show_typing: bool,
+    /// Double-clicking a message replies to it (PC's `STR_DOUBLE_CLICK_REPLY`).
+    pub double_click_reply: bool,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -198,6 +202,8 @@ impl Default for AppPrefs {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            show_typing: true,
+            double_click_reply: true,
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,

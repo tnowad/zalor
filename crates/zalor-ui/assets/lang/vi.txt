@@ -1462,3 +1462,7 @@ viewer.older = Ảnh cũ hơn
 viewer.newer = Ảnh mới hơn
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+settings.messages = Tin nhắn
+settings.show_typing = Hiển thị trạng thái đang soạn tin của bạn bè
+settings.show_typing_hint = Bạn thấy được ai đang soạn tin trong các cuộc trò chuyện.
+settings.double_click_reply = Nhấp đúp tin nhắn để trả lời

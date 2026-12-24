@@ -819,6 +819,9 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        core.state_mut()
+            .set_typing_shown(self.app_prefs.show_typing);
+        crate::message_log::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),

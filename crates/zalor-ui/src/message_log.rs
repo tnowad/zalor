@@ -2597,10 +2597,31 @@ fn paint_row(
         msg_select::row_overlay(ui, m.uid, rect, bubble);
         return actions;
     }
+    if matches!(layout.visual, Visual::Text)
+        && m.server_id.is_some()
+        && response.double_clicked()
+        && double_click_reply(ui.ctx())
+    {
+        actions.push(LogAction::Reply(m.uid));
+    }
     actions.extend(hover_actions(
         ui, state, conv, m, bubble, &response, buttons,
     ));
     actions
+}
+
+fn double_click_reply_id() -> egui::Id {
+    egui::Id::unique("zalor-double-click-reply")
+}
+
+/// The "Double-click to reply" setting, handed in by the app each frame (on by default).
+pub(crate) fn set_double_click_reply(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(double_click_reply_id(), on));
+}
+
+fn double_click_reply(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(double_click_reply_id()))
+        .unwrap_or(true)
 }
 
 /// The role of `m`'s sender when `conv` highlights the owner's and admins' messages
@@ -4746,6 +4767,39 @@ mod tests {
             has_older: false,
         });
         state
+    }
+
+    #[test]
+    fn a_double_click_on_a_text_bubble_replies_unless_switched_off() {
+        let state = text_state("hello there, this is a line of text");
+        let replies = |on: bool| {
+            let ctx = harness();
+            set_double_click_reply(&ctx, on);
+            let mut log = MessageLog::default();
+            for _ in 0..4 {
+                frame_with(&ctx, &mut log, &state, vec![]);
+            }
+            let mut replied = false;
+            for y in (270_u16..330).step_by(4) {
+                let at = Pos2::new(90.0, f32::from(y));
+                let click = vec![pointer(at, true), pointer(at, false)];
+                for events in [vec![egui::Event::PointerMoved(at)], click.clone(), click] {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        let actions = log.show(ui, &state, &ConvId::new("a"));
+                        replied |= actions.iter().any(|a| matches!(a, LogAction::Reply(_)));
+                    });
+                    out.textures_delta.clear();
+                }
+            }
+            replied
+        };
+        assert!(replies(true));
+        assert!(!replies(false));
     }
 
     #[test]
