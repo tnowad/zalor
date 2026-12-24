@@ -101,12 +101,12 @@ impl WindowSpec {
 
 mod back;
 mod leave;
-use leave::Leave;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
 #[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 pub(crate) use back::{Back, escape_key};
+use leave::Leave;
 
 #[expect(
     clippy::struct_excessive_bools,

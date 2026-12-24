@@ -123,9 +123,7 @@ impl UiApp {
     /// minimized, or (Android) in the background.
     pub(super) fn release_unseen_mic(&mut self) {
         let background = self.model.lock().take_went_to_background();
-        if (background || !self.lifecycle.visible())
-            && self.conversation.composer().mic_live()
-        {
+        if (background || !self.lifecycle.visible()) && self.conversation.composer().mic_live() {
             self.conversation.composer_mut().hold_recording();
             self.leaving = None;
         }
@@ -246,7 +244,9 @@ mod tests {
     #[test]
     fn a_notification_tap_asks_first() {
         let mut s = recording(1000.0);
-        s.rig.events.send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![])));
+        s.rig
+            .events
+            .send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![])));
         s.settle();
         s.rig.app.held_open = Some(HeldOpen {
             conv: ConvId::new("u:lan"),
