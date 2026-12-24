@@ -26,9 +26,16 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | An unread count | `Badge::new(n)`; `.cap(badge::CAP_CHAT_LIST)` in the chat list only |
 | A settings line that is on / off, with an explanation | `Switch::new(id, on).show_row(ui, label, hint)`: both wrap, the whole line is the target |
 | A switch beside text you draw yourself | `Switch::new(id, on).label(name).show(ui)` |
+| Ticking things in a list, or an option that a button then applies | `Checkbox::new(id, on, label)`, `.show(ui)` inline or `.show_row(ui, hint)`; `.hide_label()` for the box alone |
+| One of a few choices, all in view | `radio::show(ui, id, &[(value, label)], &mut current)`; `Radio::new(id, selected, label)` for one line |
+| One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
 
-Item widgets (`ListRow`, `Switch`) take an `egui::Id`, so lists can build one from the item's key;
+A setting that applies at once is a `Switch`, not a `Checkbox`. `Checkbox` and `Switch` leave the
+value to the caller (flip it when clicked); `radio::show` and `Dropdown` set it and return true.
+`name` of a `Dropdown` is read aloud, not painted: draw a label beside it where one is needed.
+
+Item widgets (`ListRow`, `Switch`, `Checkbox`, `Radio`) take an `egui::Id`, so lists can build one from the item's key;
 screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static `&str`.
 
 `Button::text` is only as wide as its words. A `Footer` whose labels do not fit on one line stacks
@@ -49,7 +56,7 @@ Multi-line editors, the composer and message bubbles have no component.
 - Do not put a 44 pt control in a fixed 32 or 40 pt strip: take the strip's height from
   `input_mode::target` too.
 - egui's own `checkbox`, `radio_value`, `selectable_value`, `ComboBox` and menu items stay small
-  under a finger: use `Switch::show_row`, `tabs` or a `ListRow` where there is one.
+  under a finger: use `Switch`, `Checkbox`, `radio`, `Dropdown`, `tabs` or a `ListRow`.
 - Hover must not be the only way to reach an action.
 - Modals go through `modal::show`; below 600 pt wide they are full-screen sheets.
 
