@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Session, State};
+use super::{Rejected, Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
 use crate::ids::{ConvId, MsgId};
 use crate::organizer::Organizer;
@@ -216,10 +216,22 @@ impl State {
             let floor = (cached.messages.len() >= CACHED_MESSAGES)
                 .then(|| cached.messages.first().map(|m| m.ts))
                 .flatten();
-            for message in cached.messages {
-                self.ingest(&cached.conv, message, false);
+            let conv = cached.conv.clone();
+            let before = self.before(&conv);
+            let added = self.caught(&conv, &before, |s| {
+                for message in cached.messages {
+                    let id = message.server_id.clone();
+                    s.ingest(&conv, message, false);
+                    super::messaging::panic_seam(s.windows.get(&conv), &id);
+                }
+                s.prune_window(&conv);
+            });
+            if added.is_none() {
+                // Its file is set aside whole; the server is asked for it again.
+                self.windows.remove(&cached.conv);
+                self.reject(Rejected::Cached { conv: cached.conv });
+                continue;
             }
-            self.prune_window(&cached.conv);
             // More history may exist. The first open fetches the fresh page and its cursor,
             // unless the server's chat list turns out to end at the cached newest message
             // (`restored_tip`, see `State::verify_restored_windows`).

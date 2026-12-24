@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write as _};
+use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -101,6 +102,38 @@ struct Stub {
     format: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hidden: Option<Vec<ConvId>>,
+}
+
+/// Where the messages that could not be applied are kept, in the account's folder, for a
+/// later version to look at or try again.
+pub(super) const ASIDE: &str = "set-aside";
+/// The most of them kept.
+const MAX_ASIDE: u64 = 32;
+
+/// Writes one set-aside message into `dir`, the account's folder, and drops the oldest beyond
+/// [`MAX_ASIDE`].
+pub(super) fn keep_aside(dir: &Path, conv: &ConvId, message: &IncomingMessage) -> io::Result<()> {
+    #[derive(Serialize)]
+    struct Kept<'a> {
+        conv: &'a ConvId,
+        message: &'a IncomingMessage,
+    }
+    let aside = dir.join(ASIDE);
+    private_dir(&aside)?;
+    let mut numbers: Vec<u64> = fs::read_dir(&aside)?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json")?.parse().ok())
+        .collect();
+    numbers.sort_unstable();
+    let next = numbers.last().map_or(0, |n| n + 1);
+    write_file(
+        &aside.join(format!("{next}.json")),
+        &encode(&Kept { conv, message })?,
+    )?;
+    for old in numbers.iter().filter(|n| **n + MAX_ASIDE <= next) {
+        remove_path(&aside.join(format!("{old}.json")));
+    }
+    sync_dir(&aside)
 }
 
 /// What `<uid>.json` holds.
@@ -413,7 +446,11 @@ pub(super) fn read_index(dir: &Path) -> Result<Index, Unusable> {
 
 /// Parses `dir/<name>`. A file that is not there gives nothing; one that cannot be read or
 /// understood is noted in `damaged`, so that it is not written over.
-fn read_part<T: DeserializeOwned>(dir: &Path, name: &str, damaged: &mut Vec<PathBuf>) -> Option<T> {
+pub(super) fn read_part<T: DeserializeOwned>(
+    dir: &Path,
+    name: &str,
+    damaged: &mut Vec<PathBuf>,
+) -> Option<T> {
     let path = dir.join(name);
     let bytes = match read_file(&path) {
         Ok(bytes) => bytes,
@@ -425,7 +462,10 @@ fn read_part<T: DeserializeOwned>(dir: &Path, name: &str, damaged: &mut Vec<Path
             return None;
         }
     };
-    let part = serde_json::from_slice(&bytes).ok();
+    // A file that makes the parser panic would do so at every start: it is damaged too.
+    let part = catch_unwind(|| serde_json::from_slice(&bytes).ok())
+        .ok()
+        .flatten();
     if part.is_none() {
         log::warn!("part of the chat cache is damaged");
         damaged.push(path);
