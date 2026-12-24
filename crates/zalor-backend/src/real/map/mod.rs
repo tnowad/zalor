@@ -279,7 +279,8 @@ pub fn reaction_emoji(icon: &str, r_type: Option<i64>) -> Option<String> {
         .iter()
         .find(|(i, _)| *i == icon)
         .map_or(icon, |(_, e)| *e);
-    Some(emoji.to_owned())
+    // An icon zalor does not know is shown as it is, and no real one is long.
+    Some(cut(emoji, 16))
 }
 
 /// The reaction to send for a model emoji (or a raw icon text the model shows as it is).
