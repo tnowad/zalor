@@ -654,3 +654,68 @@ fn the_call_bar_and_the_incoming_prompt_fit_every_screen() {
         });
     }
 }
+
+fn cancel(pos: Pos2) -> Vec<Event> {
+    vec![touch(1, TouchPhase::Cancel, pos), Event::PointerGone]
+}
+
+/// A drag or a pinch the system takes away does nothing, and the next finger works at once.
+#[test]
+fn a_cancelled_touch_does_not_spoil_the_next_one() {
+    for size in SIZES {
+        let photos = Photos::new(size);
+        let centre = pos2(size.x / 2.0, size.y / 2.0);
+        photos.run(down(centre));
+        photos.run(moved(centre + vec2(-120.0, 0.0)));
+        photos.run(cancel(centre + vec2(-120.0, 0.0)));
+        photos.idle(2);
+        assert_eq!(photos.view().0, 1, "{size:?}: cancelled");
+        photos.drag(centre, vec2(-120.0, 0.0));
+        assert_eq!(photos.view().0, 2, "{size:?}: the next swipe");
+
+        photos.run(down(centre));
+        photos.run(vec![touch(2, TouchPhase::Start, centre + vec2(40.0, 0.0))]);
+        let mut both = cancel(centre);
+        both.insert(1, touch(2, TouchPhase::Cancel, centre + vec2(40.0, 0.0)));
+        photos.run(both);
+        photos.idle(2);
+        photos.drag(centre, vec2(-120.0, 0.0));
+        assert_eq!(photos.view().0, 0, "{size:?}: the swipe after a cancelled pinch");
+    }
+}
+
+/// Two fingers on a video are no swipe down, whichever lifts first, and no tap.
+#[test]
+fn a_pinch_on_a_video_neither_closes_nor_hides() {
+    video_viewer::use_output(|| Box::new(zalor_audio::FakeOutput::default()));
+    let screen = Screen::new(SIZES[1]);
+    let mut state = signed_in();
+    let _ = video_viewer::open(&screen.ctx, &mut state, "https://cdn.test/p.mp4", "p.mp4");
+    let mut run = |events| {
+        screen.run(events, &mut |ui| {
+            video_viewer::show(ui.ctx(), &mut state);
+        })
+    };
+    let a = pos2(180.0, 300.0);
+    let b = pos2(180.0, 500.0);
+    for first_up in [1, 2] {
+        run(down(a));
+        run(vec![touch(2, TouchPhase::Start, b)]);
+        for step in [60.0, 120.0] {
+            let mut events = moved(a + vec2(0.0, step));
+            events.push(touch(2, TouchPhase::Move, b));
+            run(events);
+        }
+        let end = a + vec2(0.0, 120.0);
+        if first_up == 1 {
+            run(up(end));
+            run(vec![touch(2, TouchPhase::End, b)]);
+        } else {
+            run(vec![touch(2, TouchPhase::End, b)]);
+            run(up(end));
+        }
+        run(Vec::new());
+        assert!(video_viewer::is_open(), "finger {first_up} first");
+    }
+    let _ = video_viewer::close(&screen.ctx, &mut state);
+}

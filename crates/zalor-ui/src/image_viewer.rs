@@ -634,7 +634,8 @@ fn touch_input(
     // The first finger of a pinch may lift as a click: it is not a tap.
     let pinched = v.touch.pinched || multi.is_some();
     let mut close = false;
-    if swipe::cancelled(ctx) {
+    let cancelled = swipe::cancelled(ctx);
+    if cancelled {
         v.touch.swipe = None;
     }
     if let Some(m) = multi {
@@ -650,7 +651,10 @@ fn touch_input(
                 v.pan = clamp_pan(v.pan + backdrop.drag_delta(), picture, area.size());
             }
         } else {
-            if backdrop.drag_started()
+            // Not `drag_started`: after a cancelled touch egui still counts the drag as running.
+            if v.touch.swipe.is_none()
+                && down
+                && backdrop.dragged()
                 && let Some(start) = origin.or(at)
             {
                 v.touch.swipe = Some(Swipe::new(start, now));
@@ -663,7 +667,7 @@ fn touch_input(
             }
         }
     }
-    if !down && !backdrop.is_pointer_button_down_on() {
+    if !down && (cancelled || !backdrop.is_pointer_button_down_on()) {
         // Lifted: the pinch settles, or the swipe is judged.
         if v.touch.pinched {
             v.touch.pinched = false;

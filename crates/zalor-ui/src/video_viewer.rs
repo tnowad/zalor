@@ -79,6 +79,8 @@ struct Gesture {
     /// A tap waiting to see that it is not the first half of a double tap.
     tap: Option<f64>,
     swipe: Option<Swipe>,
+    /// Two fingers touched: the rest of this touch is neither a swipe nor a tap.
+    pinched: bool,
 }
 
 struct Viewer {
@@ -337,39 +339,55 @@ pub(crate) fn layout_for(screen: Rect, size: f32, touch: bool) -> Layout {
 
 /// A finger on the backdrop: taps and the swipe down. Returns whether to close.
 fn touch_input(ctx: &Context, s: &mut Session, backdrop: &egui::Response) -> bool {
-    let (now, origin, at, down) = ctx.input(|i| {
+    let (multi, now, origin, at, down) = ctx.input(|i| {
         (
+            i.multi_touch().is_some(),
             i.time,
             i.pointer.press_origin(),
             i.pointer.interact_pos(),
             i.any_touches(),
         )
     });
-    if backdrop.drag_started()
-        && let Some(start) = origin.or(at)
-    {
-        s.touch.swipe = Some(Swipe::new(start, now));
+    // The first finger of a pinch may lift as a click: it is not a tap.
+    let pinched = s.touch.pinched || multi;
+    s.touch.pinched = pinched;
+    if pinched {
+        s.touch.swipe = None;
         s.touch.tap = None;
+    } else {
+        // Not `drag_started`: after a cancelled touch egui still counts the drag as running.
+        if s.touch.swipe.is_none()
+            && down
+            && backdrop.dragged()
+            && let Some(start) = origin.or(at)
+        {
+            s.touch.swipe = Some(Swipe::new(start, now));
+            s.touch.tap = None;
+        }
+        if let Some(swipe) = &mut s.touch.swipe
+            && let Some(pos) = at
+        {
+            swipe.update(pos);
+        }
     }
-    if let Some(swipe) = &mut s.touch.swipe
-        && let Some(pos) = at
-    {
-        swipe.update(pos);
-    }
-    if swipe::cancelled(ctx) {
+    let cancelled = swipe::cancelled(ctx);
+    if cancelled {
         s.touch.swipe = None;
     }
     let mut close = false;
-    if !down
-        && !backdrop.is_pointer_button_down_on()
-        && let Some(swipe) = s.touch.swipe.take()
-    {
-        close = swipe.release(now) == Some(Direction::Down);
+    if !down && (cancelled || !backdrop.is_pointer_button_down_on()) {
+        s.touch.pinched = false;
+        if let Some(swipe) = s.touch.swipe.take() {
+            close = swipe.release(now) == Some(Direction::Down);
+        }
     }
 
     let Some(p) = &mut s.player else {
         return close;
     };
+    if pinched {
+        return close;
+    }
     if backdrop.double_clicked() {
         s.touch.tap = None;
         let rect = backdrop.rect;
