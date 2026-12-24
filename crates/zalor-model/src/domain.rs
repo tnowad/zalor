@@ -368,6 +368,15 @@ impl MessageBody {
         }
     }
 
+    /// The chips an Official Account offers with the message.
+    pub fn quick_replies(&self) -> &[crate::QuickReply] {
+        match self {
+            Self::RichText(r) => &r.quick_replies,
+            Self::Template(t) => &t.quick_replies,
+            _ => &[],
+        }
+    }
+
     /// Centred system lines drawn without a bubble: notices, and poll votes and changes.
     pub fn is_notice(&self) -> bool {
         matches!(

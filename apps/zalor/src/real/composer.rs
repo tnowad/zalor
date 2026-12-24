@@ -79,6 +79,7 @@ pub fn rich_text(m: &GroupMsg) -> Option<RichText> {
     };
     Some(
         RichText {
+            quick_replies: Vec::new(),
             text,
             styles,
             mentions,

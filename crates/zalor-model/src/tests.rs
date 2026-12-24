@@ -2244,6 +2244,7 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
             ..TemplateItem::default()
         }),
         buttons: vec![TemplateButton {
+            action: None,
             label: "Open".into(),
             url: Some("https://oa.test".into()),
         }],

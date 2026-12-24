@@ -273,6 +273,7 @@ fn sample_state() -> (State, ConvId) {
             "lan",
             76,
             MessageBody::RichText(RichText {
+                quick_replies: Vec::new(),
                 text: "Is this the right parking lot?".into(),
                 styles: Vec::new(),
                 mentions: Vec::new(),
@@ -2066,6 +2067,7 @@ mod shell {
             }
         }
         MessageBody::RichText(zalor_model::RichText {
+            quick_replies: Vec::new(),
             text: text.into(),
             styles: Vec::new(),
             mentions: found,

@@ -16,6 +16,7 @@
 //! here and from the chat header.
 
 mod pages;
+pub(crate) use pages::button;
 mod profile;
 pub(crate) mod strip;
 

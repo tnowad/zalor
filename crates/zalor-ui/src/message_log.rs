@@ -4179,6 +4179,7 @@ mod tests {
                 ..Attachment::default()
             }),
             MessageBody::RichText(RichText {
+                quick_replies: Vec::new(),
                 text: "Chào @Lan, xem https://ví.dụ".into(),
                 styles: vec![TextStyle {
                     start: 0,

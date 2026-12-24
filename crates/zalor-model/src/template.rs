@@ -26,6 +26,9 @@ pub struct TemplateItem {
     pub thumb_url: Option<String>,
     /// Opened in the browser on click.
     pub url: Option<String>,
+    /// What a click does when it is not a web link.
+    #[serde(default)]
+    pub action: Option<crate::CardAction>,
 }
 
 /// A button under a template.
@@ -34,6 +37,9 @@ pub struct TemplateButton {
     pub label: String,
     /// Opened in the browser on click; `None` for actions only the phone can do.
     pub url: Option<String>,
+    /// What a click does when it is not a web link.
+    #[serde(default)]
+    pub action: Option<crate::CardAction>,
 }
 
 /// A template message.
@@ -53,6 +59,9 @@ pub struct Template {
     /// fields above are its fallback.
     #[serde(default)]
     pub data_url: Option<String>,
+    /// Chips offered with the message.
+    #[serde(default)]
+    pub quick_replies: Vec<crate::QuickReply>,
 }
 
 impl Template {

@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use super::action::{self, CardAction};
 use super::{first, localised, object, pic, s};
 
 /// The kind of template.
@@ -23,6 +24,8 @@ pub struct TemplateItem {
     pub thumb: String,
     /// Opened on click; empty for actions the desktop cannot do.
     pub url: String,
+    /// What a click does when it is not a web link.
+    pub action: Option<CardAction>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub struct TemplateButton {
     pub label: String,
     /// Empty for phone-only actions.
     pub url: String,
+    /// What a click does when it is not a web link.
+    pub action: Option<CardAction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,13 +81,24 @@ fn web(url: String) -> String {
 }
 
 /// The item of an OA part: `href` opens for `action` `""` / `action.open.inapp` (what the official
-/// client does); popups, login-device screens and other phone actions do nothing here.
+/// client does); other known actions read `params.data` (else `href`); popups, login-device
+/// screens and other phone actions do nothing here.
 fn oa_item(part: &Value) -> TemplateItem {
     let action = s(part, "action");
     let opens = matches!(
         action.as_str(),
-        "" | "action.open.inapp" | "action.open.url"
+        "" | "action.open.inapp" | "action.open.outapp" | "action.open.url"
     );
+    let act = if opens {
+        None
+    } else {
+        let params = object(part.get("params"));
+        let data = params
+            .get("data")
+            .or_else(|| part.get("href"))
+            .unwrap_or(&Value::Null);
+        action::parse(&action, data)
+    };
     TemplateItem {
         title: s(part, "title"),
         description: s(part, "description"),
@@ -92,6 +108,7 @@ fn oa_item(part: &Value) -> TemplateItem {
         } else {
             String::new()
         },
+        action: act,
     }
 }
 
@@ -141,6 +158,7 @@ pub fn ecard(content: &Value, params: &Value) -> Template {
         description: s(content, "description"),
         thumb: pic(web(s(content, "href"))),
         url: String::new(),
+        action: None,
     });
     t.avatar = pic(web(s(content, "thumb")));
     t.buttons = buttons(params.get("actions"), &["name", "actionLabel"]);
@@ -167,14 +185,28 @@ fn buttons(actions: Option<&Value>, label_keys: &[&str]) -> Vec<TemplateButton> 
                     if label.trim().is_empty() {
                         return None;
                     }
-                    let data = first(a, &["actionData", "data", "url", "href"]);
-                    let url = if is_web(&data) {
-                        data
-                    } else {
-                        let o = object(Some(&Value::String(data)));
-                        web(first(&o, &["url", "link", "href"]))
+                    let raw = ["actionData", "data", "url", "href"]
+                        .iter()
+                        .filter_map(|k| a.get(*k))
+                        .find(|v| !v.is_null())
+                        .unwrap_or(&Value::Null);
+                    let kind = first(a, &["actionType", "action"]);
+                    let (url, action) = match action::parse(&kind, raw) {
+                        Some(CardAction::Open(url)) => (url, None),
+                        Some(other) => (String::new(), Some(other)),
+                        // An unnamed or unknown action whose data is a web link opens it.
+                        None => {
+                            let data = first(a, &["actionData", "data", "url", "href"]);
+                            let url = if is_web(&data) {
+                                data
+                            } else {
+                                let o = object(Some(&Value::String(data)));
+                                web(first(&o, &["url", "link", "href"]))
+                            };
+                            (url, None)
+                        }
                     };
-                    Some(TemplateButton { label, url })
+                    Some(TemplateButton { label, url, action })
                 })
                 .take(4)
                 .collect()
@@ -245,6 +277,7 @@ pub fn widget(content: &Value, params: &Value, name: &dyn Fn(&str) -> String) ->
         description: text.clone(),
         thumb: pic(web(first(&custom, &["iconUrl"]))),
         url: String::new(),
+        action: None,
     });
     t.preview = text;
     Some(t)
@@ -258,6 +291,7 @@ pub fn generic(content: &Value, params: &Value) -> Option<Template> {
         description: first(content, &["description", "desc", "label"]),
         thumb: pic(web(first(content, &["thumb", "thumbUrl", "image"]))),
         url: web(first(content, &["href", "url", "link"])),
+        action: None,
     };
     let mut t = Template::new(TemplateKind::Generic);
     t.buttons = buttons(

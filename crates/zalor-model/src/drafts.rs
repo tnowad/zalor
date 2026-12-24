@@ -270,6 +270,7 @@ mod tests {
     fn stored_draft_round_trips_through_json() {
         let d = StoredDraft {
             text: RichText {
+                quick_replies: Vec::new(),
                 text: "Chào @An".into(),
                 styles: vec![crate::TextStyle {
                     start: 0,

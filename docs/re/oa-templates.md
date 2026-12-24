@@ -118,3 +118,18 @@ action `action.open.logindevices`.
     buttons. Only parts with a web link are clickable.
   - `crates/zalor-ui/src/special_chat.rs` draws the cloud tile, the verified badge and the
     subtitles.
+
+## 6. Card actions and quick replies
+
+Sources: the PC's zinstant command handler (chunk `54.*.js`, `case SHOW` and after) and Android
+26.12.01 (`defpackage/h04.java`, `jwk.java`, `kku.java`, `gfv.java`). Read only, not captured.
+
+- `action.query.show`: the data string is sent as an ordinary text into the conversation.
+  `.v2` data is `{querySrc, query, content:[{type:"webchat", data:{msg}}]}`; the PC also reports
+  the click (`sendActionShowHide`), which zalor does not.
+- `action.query.hide[.v2]`: a message the sender does not see. Not implemented.
+- `action.open.profile` / `follow.oa` / `open.chat`: an id, or `{id}`. `open.phone` / `open.sms`:
+  `{phoneNumber, content}`. `copy.clipboard`: `{content}`.
+- `quickReply`: a top-level `[{title, actionType, actionData}]` on a message; Android offers at
+  most five, using the same actions.
+- Follow and unfollow are Android socket commands 504 and 505; no HTTP call is known.

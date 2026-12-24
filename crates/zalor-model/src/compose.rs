@@ -163,6 +163,9 @@ pub struct RichText {
     /// The sender marked the message important or urgent.
     #[serde(default)]
     pub urgency: Option<crate::urgency::Urgency>,
+    /// Chips an Official Account offers with the message; received only.
+    #[serde(default)]
+    pub quick_replies: Vec<crate::QuickReply>,
 }
 
 impl RichText {
@@ -605,6 +608,7 @@ mod tests {
     fn rich_send_retry_keeps_styles_and_quote() {
         let (mut s, g) = state();
         let text = RichText {
+            quick_replies: Vec::new(),
             text: "@An ơi".into(),
             styles: vec![TextStyle {
                 start: 4,
@@ -883,6 +887,7 @@ mod tests {
     #[test]
     fn sanitize_drops_out_of_range_entries() {
         let r = RichText {
+            quick_replies: Vec::new(),
             text: "abc".into(),
             styles: vec![
                 TextStyle {

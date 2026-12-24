@@ -602,6 +602,7 @@ impl Draft {
             .collect();
         debug_assert_eq!(acc, utf16_len(&text));
         RichText {
+            quick_replies: Vec::new(),
             text,
             styles,
             mentions,

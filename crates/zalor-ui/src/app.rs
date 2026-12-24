@@ -135,6 +135,7 @@ pub struct UiApp {
     tools: GroupToolsUi,
     admin: GroupAdminUi,
     invite: GroupInviteUi,
+    card_actions: crate::card_actions::CardActions,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -259,6 +260,7 @@ impl UiApp {
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
             invite: GroupInviteUi::default(),
+            card_actions: crate::card_actions::CardActions::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -1459,6 +1461,11 @@ impl UiApp {
         self.invite.show(&ctx, core);
         if let Some(conv) = self.invite.take_copy() {
             self.chat_list.open_copy_group(conv);
+        }
+        match self.card_actions.show(&ctx, core, &mut self.contacts) {
+            Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
+            Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
+            None => {}
         }
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
