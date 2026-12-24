@@ -12,6 +12,22 @@
 
 pub mod last_dir;
 mod portal;
+
+/// Writes `ics` to a new file of this user's and opens it in the calendar app.
+pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let path = dir.join(format!("zalor-reminder-{}.ics", std::process::id()));
+    // `create_new` does not follow a link somebody else put there.
+    let _ = std::fs::remove_file(&path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?
+        .write_all(ics.as_bytes())?;
+    portal::open(&path);
+    Ok(())
+}
 pub mod uri;
 
 use std::path::{Path, PathBuf};

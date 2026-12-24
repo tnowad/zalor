@@ -519,6 +519,37 @@ pub fn next_occurrence(
     Some(Timestamp(s + k * step))
 }
 
+/// A TEXT value of iCalendar (RFC 5545 3.3.11).
+fn ics_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c != '\r')
+        .map(|c| match c {
+            '\\' => "\\\\".to_owned(),
+            ';' => "\\;".to_owned(),
+            ',' => "\\,".to_owned(),
+            '\n' => "\\n".to_owned(),
+            c if c.is_control() => " ".to_owned(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// A content line ending in CRLF, folded so no part is longer than 75 bytes.
+fn ics_fold(line: &str) -> String {
+    let mut out = String::new();
+    let mut len = 0;
+    for c in line.chars() {
+        if len + c.len_utf8() > 75 {
+            out.push_str("\r\n ");
+            len = 1;
+        }
+        out.push(c);
+        len += c.len_utf8();
+    }
+    out.push_str("\r\n");
+    out
+}
+
 /// The account's answer to a group reminder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ReminderResponse {
@@ -560,6 +591,57 @@ pub struct Reminder {
 }
 
 impl Reminder {
+    /// An iCalendar file of this reminder, with local ("floating") times so weekly days stay
+    /// the days that were picked.
+    pub fn to_ics(&self, utc_offset_s: i32, stamp: Timestamp) -> String {
+        let id: String = self
+            .id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let local = |t: Timestamp| {
+            let ms = t.millis() + i64::from(utc_offset_s) * 1000;
+            let (y, m, d) = civil_from_days(ms.div_euclid(DAY_MS));
+            let s = ms.rem_euclid(DAY_MS) / 1000;
+            format!(
+                "{y:04}{m:02}{d:02}T{:02}{:02}{:02}",
+                s / 3600,
+                s / 60 % 60,
+                s % 60
+            )
+        };
+        let mut lines = vec![
+            "BEGIN:VCALENDAR".to_owned(),
+            "VERSION:2.0".to_owned(),
+            "PRODID:-//zalor//reminder//EN".to_owned(),
+            "BEGIN:VEVENT".to_owned(),
+            format!("UID:{id}@zalor"),
+            format!(
+                "DTSTAMP:{}Z",
+                local(Timestamp(stamp.millis() - i64::from(utc_offset_s) * 1000))
+            ),
+            format!("DTSTART:{}", local(self.start)),
+            format!("SUMMARY:{}", ics_text(&self.title)),
+        ];
+        let rule = self.repeat.rule();
+        if let Some(rule) = rule.strip_prefix("RRULE:") {
+            lines.push(format!("RRULE:{}", rule.trim_end_matches(';')));
+        }
+        lines.extend(
+            [
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "DESCRIPTION:Reminder",
+                "TRIGGER:PT0S",
+                "END:VALARM",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ]
+            .map(str::to_owned),
+        );
+        lines.iter().map(|l| ics_fold(l)).collect()
+    }
+
     pub fn next(&self, after: Timestamp, utc_offset_s: i32) -> Option<Timestamp> {
         next_occurrence(self.start, self.repeat, after, utc_offset_s)
     }
@@ -1463,5 +1545,39 @@ mod not_voted_tests {
         poll.voter_count = 1;
         poll.anonymous = true;
         assert_eq!(poll.not_voted(&members), None);
+    }
+}
+
+#[cfg(test)]
+mod ics_tests {
+    use super::*;
+
+    #[test]
+    fn a_reminder_becomes_a_calendar_event() {
+        let r = Reminder {
+            id: "../7".into(),
+            title: "Họp, nhóm;\nphòng \\2".into(),
+            // 2026-12-07 09:00 UTC.
+            start: Timestamp(1_796_634_000_000),
+            repeat: Repeat::WeeklyOn(0b10001),
+            ..Reminder::default()
+        };
+        let ics = r.to_ics(7 * 3600, Timestamp(1_796_634_000_000));
+        assert!(ics.contains("UID:7@zalor\r\n"), "{ics}");
+        assert!(ics.contains("DTSTAMP:20261207T090000Z\r\n"), "{ics}");
+        assert!(ics.contains("DTSTART:20261207T160000\r\n"), "{ics}");
+        assert!(
+            ics.contains("SUMMARY:Họp\\, nhóm\\;\\nphòng \\\\2\r\n"),
+            "{ics}"
+        );
+        assert!(
+            ics.contains("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR\r\n"),
+            "{ics}"
+        );
+        assert!(
+            ics_fold(&"á".repeat(80))
+                .split("\r\n")
+                .all(|l| l.len() <= 75)
+        );
     }
 }

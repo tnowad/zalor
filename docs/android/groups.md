@@ -83,7 +83,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Board screen with tabs (all, pinned, polls, notes and reminders) — 🟡 — zalor has separate info-panel sections — M — yes — `str_board_tab_all_title`, `str_group_board`
 - [ ] Calendar: month view of reminders across chats and per group — ❌ — Zalo Calendar (not in Zalo PC, so `parity.md` excludes it) — L — yes — `str_calendar_titlebar`, `str_group_board_tab_calendar`; layout `group_calendar_overview_layout` — left: not reached (large)
 - [ ] Group and personal anniversaries — ❌ — yearly dates on the calendar — S (after calendar) — yes — `str_create_anni_event`, `str_calendar_create_new_anniversary`
-- [ ] Add a Zalo event to the system calendar — ❌ — `.ics` on desktop, Android `CalendarContract` intent — S — adapted — `str_calendar_event_to_native_desc`, `str_add_to_zalo_calendar`
+- [x] Add a Zalo event to the system calendar — ✅ — "Add to calendar" on a reminder writes an `.ics` file and opens it in the calendar app — S — adapted — `str_calendar_event_to_native_desc`, `str_add_to_zalo_calendar`
 - [ ] Follow Official Account event feeds in personal or group calendar — ❌ — niche — M — yes — `str_oa_event_following_title_group`
 - [ ] Group memories (weekly old photos from chosen groups) — ❌ — low value, may belong to the media audit — M — yes — `str_media_store_mange_group_memory_title`
 

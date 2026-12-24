@@ -458,6 +458,8 @@ pub enum ReminderAction {
     Delete,
     /// Who joined / declined.
     Details,
+    /// Open it in the system's calendar app.
+    Calendar,
 }
 
 /// `"Weekly · next 09:00 08/12/2026"`.
@@ -535,6 +537,16 @@ pub fn reminder_card(
             if ui.small_button(t("tools.who")).clicked() {
                 action = Some(ReminderAction::Details);
             }
+        }
+        // A rule zalor does not understand would be lost.
+        if cfg!(not(target_arch = "wasm32"))
+            && r.repeat != Repeat::Custom
+            && ui
+                .small_button(t("tools.to_calendar"))
+                .on_hover_text(t("tools.to_calendar_hint"))
+                .clicked()
+        {
+            action = Some(ReminderAction::Calendar);
         }
         if ui
             .small_button(format!("{} {}", icons::PENCIL_SIMPLE, t("tools.edit")))
@@ -712,6 +724,7 @@ pub fn reminder_intent(conv: &ConvId, r: &Reminder, action: ReminderAction) -> I
         },
         ReminderAction::Edit => Intent::Open(ToolDialog::edit_reminder(&conv, r)),
         ReminderAction::Delete => Intent::Open(ToolDialog::ConfirmDelete { conv, id }),
+        ReminderAction::Calendar => Intent::AddToCalendar { conv, id },
         ReminderAction::Details => Intent::Open(ToolDialog::ReminderInfo { conv, id }),
     }
 }

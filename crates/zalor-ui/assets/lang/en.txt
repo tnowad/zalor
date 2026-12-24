@@ -1923,3 +1923,5 @@ gadmin.leave_owner_random = A member chosen at random
 gadmin.leave_mute_instead = Mute the group instead
 gadmin.leave_mute_hint = You stay in the group and get no notifications until you turn them back on.
 ginvite.create_with = Create group with this person
+tools.to_calendar = Add to calendar
+tools.to_calendar_hint = Opens this reminder in your calendar app. Later changes here are not copied.

@@ -180,6 +180,10 @@ pub enum Intent {
         conv: ConvId,
         id: String,
     },
+    AddToCalendar {
+        conv: ConvId,
+        id: String,
+    },
     /// Reload the board of `conv`.
     Reload {
         conv: ConvId,
@@ -318,6 +322,10 @@ impl GroupToolsUi {
                 .state_mut()
                 .group_tools_mut()
                 .remove_reminder(&conv, &id),
+            Intent::AddToCalendar { conv, id } => {
+                add_to_calendar(core, &conv, &id, now);
+                None
+            }
             Intent::Reload { conv } => core.state_mut().group_tools_mut().load(&conv, true),
             Intent::DismissDue(i) => {
                 core.state_mut().group_tools_mut().dismiss_due(i);
@@ -364,6 +372,21 @@ impl GroupToolsUi {
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn add_to_calendar(core: &ModelCore, conv: &ConvId, id: &str, now: Timestamp) {
+    let board = core.state().group_tools().board(conv);
+    let Some(r) = board.and_then(|b| b.reminder(id)) else {
+        return;
+    };
+    let ics = r.to_ics(time::utc_offset_s(), now);
+    if let Err(e) = crate::files::open_calendar_file(&ics) {
+        log::warn!("could not write the calendar file: {e}");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn add_to_calendar(_: &ModelCore, _: &ConvId, _: &str, _: Timestamp) {}
 
 /// Cards for due reminders, bottom right, until dismissed.
 fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {

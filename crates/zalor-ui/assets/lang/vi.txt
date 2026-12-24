@@ -1923,3 +1923,5 @@ gadmin.leave_owner_random = Một thành viên ngẫu nhiên
 gadmin.leave_mute_instead = Tắt thông báo thay vì rời nhóm
 gadmin.leave_mute_hint = Bạn vẫn ở trong nhóm và không nhận thông báo cho đến khi bật lại.
 ginvite.create_with = Tạo nhóm với người này
+tools.to_calendar = Thêm vào lịch
+tools.to_calendar_hint = Mở nhắc hẹn này trong ứng dụng lịch. Thay đổi sau này ở đây không được sao chép.

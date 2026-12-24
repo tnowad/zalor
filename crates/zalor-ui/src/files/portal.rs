@@ -35,6 +35,16 @@ pub fn open_with(path: &Path) {
     });
 }
 
+/// Opens `path` in the desktop's default app for it.
+pub fn open(path: &Path) {
+    let path = path.to_owned();
+    spawn("zalor-open", move || {
+        if let Err(e) = open_default(&path) {
+            log::warn!("could not open the file: {e}");
+        }
+    });
+}
+
 fn spawn(name: &str, job: impl FnOnce() + Send + 'static) {
     if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(job) {
         log::warn!("cannot start {name}: {e}");
