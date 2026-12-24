@@ -600,6 +600,8 @@ fn message_history(dir: &std::path::Path) {
     frames.frame(Vec::new());
     let mut before = None;
     let mut loaded = 0;
+    let live = || LIVE.load(Relaxed) / (1024 * 1024);
+    let held_before = live();
     measure(
         "scroll up: page 100 000 messages into the window, 500 at a time",
         || {
@@ -628,4 +630,26 @@ fn message_history(dir: &std::path::Path) {
     frames.median("scrolling up, 100 000 messages loaded", 31, |_| {
         wheel(400.0, chat)
     });
+    let held = live();
+    // Another chat is opened: the window goes back to its usual size.
+    let other = chat_id(2);
+    {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            other.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("u2"),
+            },
+            "Khác",
+        )]));
+        drop(state.open_conversation(&other));
+    }
+    for _ in 0..3 {
+        frames.frame(Vec::new());
+    }
+    eprintln!(
+        "PERF memory: {held_before} MiB before, {held} MiB with 100 000 loaded, {} MiB after leaving",
+        live()
+    );
 }
