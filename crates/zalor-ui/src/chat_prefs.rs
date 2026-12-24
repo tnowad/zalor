@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Kept in [`crate::AppPrefs::chat`] and `settings.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct ChatPrefs {
     /// Enter sends the message; off, Enter starts a new line and Ctrl+Enter sends.
     pub enter_sends: bool,
