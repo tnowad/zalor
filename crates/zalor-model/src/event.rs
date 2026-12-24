@@ -537,6 +537,13 @@ pub enum ClientEvent {
         added: Vec<UserId>,
         refused: Vec<crate::group_invite::Refusal>,
     },
+    /// A message of `conv` arrived that could not be read; `raw` is it as it came, to be
+    /// set aside ([`crate::State::take_rejected`]).
+    MessageUnreadable {
+        conv: ConvId,
+        msg: MsgId,
+        raw: String,
+    },
     /// Phone lookups and invitations ([`crate::group_invite`]).
     Invite(crate::group_invite::InviteEvent),
 }
@@ -560,6 +567,7 @@ zalo_redact::redacted_debug!(
         CloudPageLoaded,
         CloudSegmentsReset,
         MessageReceived,
+        MessageUnreadable,
         SendAcked,
         SendFailed,
         ReactionChanged,

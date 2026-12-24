@@ -4,34 +4,62 @@
 //! ([`State::take_rejected`]). Needs `panic = "unwind"` (the crate refuses to build without it,
 //! except on the web). Aborts, such as a stack overflow or running out of memory, are not caught.
 
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::State;
-use crate::domain::{Conversation, IncomingMessage};
+use crate::domain::{Conversation, IncomingMessage, Message, MessageBody};
 use crate::ids::{ConvId, MsgId};
 use crate::segments::CloudSegment;
 
-/// The most set-aside messages held until a writer takes them.
-const MAX_REJECTED: usize = 32;
+/// The most set-aside messages held until a writer takes them, by number and by size.
+const MAX_REJECTED: usize = 2048;
+const MAX_REJECTED_BYTES: usize = 16 << 20;
+/// The most messages told apart for the count the user is shown.
+const MAX_SEEN: usize = 4096;
 
 /// What could not be applied.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Rejected {
-    /// A message that arrived.
+    /// A message that arrived, or one of the cache.
     Live {
         conv: ConvId,
         message: Box<IncomingMessage>,
     },
-    /// The cached messages of a conversation.
-    Cached { conv: ConvId },
+    /// A message that could not even be read, as it came.
+    Unparsed {
+        conv: ConvId,
+        msg: MsgId,
+        raw: String,
+    },
 }
 
 zalo_redact::redacted_debug!(
     enum Rejected {
         Live,
-        Cached,
+        Unparsed,
     }
 );
+
+impl Rejected {
+    /// Roughly what it holds in memory.
+    fn size(&self) -> usize {
+        match self {
+            Self::Live { message, .. } => 512 + message.body.preview_text().len(),
+            Self::Unparsed { raw, .. } => 512 + raw.len(),
+        }
+    }
+}
+
+/// The messages that could not be shown, as far as the user has not been told.
+#[derive(Clone, Default)]
+pub(super) struct Unshown {
+    /// Each is counted once, however often it comes back.
+    seen: HashSet<(ConvId, MsgId)>,
+    count: u32,
+    /// Set aside and then dropped to stay within the limits.
+    lost: u32,
+}
 
 /// What a message may change, as it was before.
 pub(super) struct Before {
@@ -40,6 +68,9 @@ pub(super) struct Before {
     mentioned: bool,
     /// How much was logged for the history.
     logged: usize,
+    /// The row of the log the message would change: what a redelivery, the echo of an own
+    /// message or the server's line of a call finds there.
+    held: Option<Message>,
 }
 
 impl State {
@@ -48,16 +79,60 @@ impl State {
         std::mem::take(&mut self.rejected)
     }
 
-    pub(super) fn reject(&mut self, rejected: Rejected) {
-        log::warn!("a message could not be applied and was set aside");
-        if self.rejected.len() == MAX_REJECTED {
-            self.rejected.remove(0);
-        }
-        self.rejected.push(rejected);
+    /// The messages that could not be shown since this was last dismissed, and how many set
+    /// aside were then dropped. `None` when there is nothing to say.
+    pub fn unshown(&self) -> Option<(u32, u32)> {
+        let Unshown { count, lost, .. } = self.unshown;
+        (count > 0 || lost > 0).then_some((count, lost))
     }
 
-    pub(super) fn before(&self, conv: &ConvId) -> Before {
+    pub fn dismiss_unshown(&mut self) {
+        self.unshown.count = 0;
+        self.unshown.lost = 0;
+    }
+
+    /// `dropped` set-aside messages were thrown away to stay within the limits.
+    pub fn note_unkept(&mut self, dropped: u32) {
+        self.unshown.lost = self.unshown.lost.saturating_add(dropped);
+    }
+
+    pub(super) fn note_unshown(&mut self, conv: &ConvId, id: &MsgId) {
+        if self.unshown.seen.len() == MAX_SEEN {
+            self.unshown.seen.clear();
+        }
+        if self.unshown.seen.insert((conv.clone(), id.clone())) {
+            self.unshown.count = self.unshown.count.saturating_add(1);
+        }
+    }
+
+    pub(super) fn reject(&mut self, rejected: Rejected) {
+        log::warn!("a message could not be applied and was set aside");
+        match &rejected {
+            Rejected::Live { conv, message } => self.note_unshown(conv, &message.server_id),
+            Rejected::Unparsed { conv, msg, .. } => self.note_unshown(conv, msg),
+        }
+        self.rejected.push(rejected);
+        let mut size: usize = self.rejected.iter().map(Rejected::size).sum();
+        while self.rejected.len() > MAX_REJECTED || size > MAX_REJECTED_BYTES {
+            size -= self.rejected.remove(0).size();
+            self.note_unkept(1);
+        }
+    }
+
+    pub(super) fn before(&self, conv: &ConvId, message: &IncomingMessage) -> Before {
+        let held = self.windows.get(conv).and_then(|w| {
+            let uid = w
+                .uid_for_server(&message.server_id)
+                .or_else(|| message.local_id.and_then(|id| w.uid_for_local(id)))
+                .or_else(|| {
+                    let outgoing = self.my_id() == Some(&message.sender);
+                    matches!(message.body, MessageBody::Call(_))
+                        .then(|| w.call_line_near(outgoing, message.ts, false))?
+                })?;
+            w.by_uid(uid).cloned()
+        });
         Before {
+            held,
             row: self.conversations.get(conv).cloned(),
             segment: self.segments.get(conv).cloned(),
             mentioned: self.list.mentions.contains(conv),
@@ -97,12 +172,18 @@ impl State {
         result
     }
 
-    /// Takes the message `id` out of the window of `conv`, if it got there.
-    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId) {
-        if let Some(window) = self.windows.get_mut(conv)
-            && let Some(uid) = window.uid_for_server(id)
-        {
+    /// Takes what a message that panicked left in the window of `conv` out again; the copy
+    /// that was there before stays as it was.
+    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId, before: Before) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        if let Some(uid) = window.uid_for_server(id) {
             window.remove(uid);
+        }
+        if let Some(held) = before.held {
+            window.remove(held.uid);
+            window.insert(held);
         }
     }
 
@@ -189,17 +270,63 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_conversation_that_panics_is_left_out_and_named() {
+    fn a_panic_on_a_redelivery_or_an_echo_keeps_the_copy_that_was_there() {
+        let mut s = signed_in();
+        receive(&mut s, incoming("1", "alice", 100, "hi"));
+        let before = state_of_a(&s);
+        // The same id again, and this time applying it panics.
+        receive(&mut s, incoming("1", "alice", 100, PANIC_SEAM));
+        assert_eq!(state_of_a(&s), before);
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: conv("a"),
+            messages: vec![incoming("1", "alice", 100, PANIC_SEAM)],
+            has_older: false,
+        });
+        assert_eq!(state_of_a(&s).1, before.1);
+    }
+
+    #[test]
+    fn the_user_is_told_once_per_message_and_of_what_was_dropped() {
+        let mut s = signed_in();
+        assert_eq!(s.unshown(), None);
+        let page = |s: &mut State| {
+            s.apply(ClientEvent::HistoryLoaded {
+                conv: conv("a"),
+                messages: vec![incoming("8", "alice", 80, PANIC_SEAM)],
+                has_older: false,
+            });
+        };
+        page(&mut s);
+        page(&mut s);
+        assert_eq!(s.unshown(), Some((1, 0)), "the same one again");
+        receive(&mut s, incoming("2", "alice", 200, PANIC_SEAM));
+        assert_eq!(s.unshown(), Some((2, 0)));
+        s.dismiss_unshown();
+        assert_eq!(s.unshown(), None);
+        for i in 0..=MAX_REJECTED {
+            receive(&mut s, incoming(&format!("9{i}"), "alice", 300, PANIC_SEAM));
+        }
+        let count = u32::try_from(MAX_REJECTED).unwrap() + 1;
+        assert_eq!(s.unshown(), Some((count, 2)));
+        assert_eq!(s.take_rejected().len(), MAX_REJECTED);
+    }
+
+    #[test]
+    fn a_cached_message_that_panics_is_the_only_one_set_aside() {
         let mut saved = signed_in();
         receive(&mut saved, incoming("1", "alice", 100, "hi"));
         let mut snapshot = saved.snapshot(10).expect("signed in");
-        snapshot.messages[0]
-            .messages
-            .push(incoming("2", "alice", 200, PANIC_SEAM));
+        snapshot.messages[0].messages.extend([
+            incoming("2", "alice", 200, PANIC_SEAM),
+            incoming("3", "alice", 300, "there"),
+        ]);
         let mut s = State::new();
         s.apply(ClientEvent::Restored(Box::new(snapshot)));
         assert!(s.conversations.contains_key(&conv("a")), "the row stays");
-        assert!(!s.windows.contains_key(&conv("a")));
-        assert!(matches!(&s.take_rejected()[..], [Rejected::Cached { .. }]));
+        assert_eq!(state_of_a(&s).1.len(), 2);
+        assert!(
+            matches!(&s.take_rejected()[..], [Rejected::Live { message, .. }]
+                if message.server_id.as_str() == "2")
+        );
     }
 }

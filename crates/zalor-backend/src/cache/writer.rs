@@ -399,27 +399,19 @@ impl Disk {
         }
     }
 
-    /// Puts away what the model could not apply: a message is written to the folder's
-    /// set-aside files, a conversation's cached file is renamed. Each leaves `rejected` once
-    /// that is done.
-    fn set_aside_rejected(&mut self, rejected: &mut Vec<Rejected>) -> io::Result<()> {
+    /// Puts away what the model could not apply, into the folder's set-aside files. Each
+    /// leaves `rejected` once it is written; `dropped` counts the older ones that made room.
+    fn set_aside_rejected(
+        &mut self,
+        rejected: &mut Vec<Rejected>,
+        dropped: &mut u32,
+    ) -> io::Result<()> {
         while let Some(next) = rejected.first() {
             store::private_dir(&self.dir)?;
-            match next {
-                Rejected::Live { conv, message } => {
-                    store::keep_aside(&self.dir, conv, message)?;
-                    // A copy that a recall or a deletion has to take away again.
-                    self.forgotten.remove(conv);
-                }
-                Rejected::Cached { conv } => {
-                    let name = self.name(conv);
-                    let file = self.dir.join(&name);
-                    if fs::symlink_metadata(&file).is_ok() && !store::set_aside(&file) {
-                        return Err(io::Error::other("a chat cache file is in the way"));
-                    }
-                    self.chats.remove(&name);
-                }
-            }
+            *dropped += store::keep_aside(&self.dir, next)?;
+            // A copy that a recall or a deletion has to take away again.
+            let (Rejected::Live { conv, .. } | Rejected::Unparsed { conv, .. }) = next;
+            self.forgotten.remove(conv);
             self.unsynced = true;
             rejected.remove(0);
         }
@@ -606,12 +598,12 @@ impl Unstored {
 /// acknowledged while one of the three fails, and the cursors pass what the history holds too.
 fn put_away(
     disk: &mut Disk,
-    rejected: &mut Vec<Rejected>,
+    (rejected, dropped): (&mut Vec<Rejected>, &mut u32),
     look: Look,
     history: Option<&History>,
     unstored: &mut Unstored,
 ) -> io::Result<()> {
-    disk.set_aside_rejected(rejected)?;
+    disk.set_aside_rejected(rejected, dropped)?;
     disk.write(look)?;
     history.map_or(Ok(()), |history| unstored.write(history))
 }
@@ -660,6 +652,8 @@ impl Writer {
             return true;
         }
         self.disk = None;
+        // What could not be put away belongs to the account before.
+        self.rejected.clear();
         let Ok(snapshot) = open_account(data_dir, &signed_in.0) else {
             return false;
         };
@@ -780,14 +774,16 @@ impl Writer {
             }
             (state.changes(), disk.look(state, head))
         };
+        let mut dropped = 0;
         let written = put_away(
             disk,
-            &mut self.rejected,
+            (&mut self.rejected, &mut dropped),
             look,
             history.as_ref(),
             &mut self.history,
         );
         drop(files);
+        model.lock().state_mut().note_unkept(dropped);
         match written {
             Ok(()) => {
                 self.written = Some(changes);

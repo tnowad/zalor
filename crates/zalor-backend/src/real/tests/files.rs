@@ -284,8 +284,13 @@ fn a_late_answer_after_sign_out_writes_nothing() {
         h.run_until("signed out", |s, _| {
             matches!(s.session(), ModelSession::SignedOut)
         });
+        // Taken only once the removal of the signed-out account has ended.
+        h.send(Command::StartQrLogin);
+        h.run_until("the login to fail", |_, seen| {
+            seen.iter()
+                .any(|e| matches!(e, ClientEvent::LoginFailed { .. }))
+        });
     });
-    std::thread::sleep(Duration::from_millis(300));
     assert_eq!(account_files(h.dir.path()), Vec::<String>::new());
     // Nor does the model, forgetting the account, hear of them.
     while let Ok(event) = h.events.try_recv() {
