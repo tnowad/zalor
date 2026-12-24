@@ -54,7 +54,7 @@ impl UiApp {
     /// unmuted since the last pass is sent (`SetMute`); then the server's news is applied: its
     /// whole list at sign-in, or a change another device made. The first list that arrives also
     /// pushes the local mutes it lacks, once ([`AppPrefs::mutes_synced`]).
-    pub(super) fn sync_mutes(&mut self, core: &mut ModelCore, now: i64) {
+    fn sync_mutes(&mut self, core: &mut ModelCore, now: i64) {
         use zalor_model::MuteUpdate;
         // 1. The user's decisions.
         if *self.app_prefs.mutes != self.mutes_known {
@@ -240,7 +240,7 @@ impl UiApp {
 
     /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
     /// account has a passcode. Never opens the set-passcode dialog.
-    pub(super) fn lock_with_screen(&mut self) {
+    fn lock_with_screen(&mut self) {
         if !self.app_prefs.lock_with_screen {
             return;
         }
@@ -461,7 +461,7 @@ pub(super) fn counted_unread_with(
 }
 
 /// How many unread conversations the tray menu lists.
-pub(super) const TRAY_UNREAD_LIST: usize = 5;
+const TRAY_UNREAD_LIST: usize = 5;
 
 /// Sends the peer's current video picture to the call's chat as a photo.
 pub(super) fn send_snapshot(core: &mut ModelCore) {

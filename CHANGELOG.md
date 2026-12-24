@@ -42,6 +42,18 @@
 - Restoring a backup no longer takes a chat cache or imported history that is named for the
   signed-in account but holds another's.
 
+### Look and contrast
+- Text and buttons are easier to read in both themes: secondary text, links, errors, badges and
+  the day label reach 4.5:1 contrast. The light theme's links are a step darker (`#0061ec`), and
+  in the dark theme links are lighter while filled buttons use the official `#0068ff`.
+- A main button that has keyboard focus now shows it.
+- The photo editor and the screenshot tool keep their buttons on screen while the rest scrolls,
+  and put the picture beside the tools on a phone held sideways.
+- The editor's colour dots stay together, and a long window name in the share picker is cut to
+  one line.
+- The note on a pinned message that is not loaded, the reactions title, "You" in search results
+  and the screen capture's errors are in the app's language.
+
 ## 0.1.1-nightly.20261224.1
 
 Android and touch screens have not been tried on a real phone, and most of this has not been

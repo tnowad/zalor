@@ -198,18 +198,13 @@ impl UiApp {
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
-    pub(super) fn list_frame(ui: &Ui) -> egui::Frame {
+    fn list_frame(ui: &Ui) -> egui::Frame {
         egui::Frame::new()
             .fill(theme::palette(ui).list_bg)
             .inner_margin(egui::Margin::symmetric(pad::M, pad::L))
     }
 
-    pub(super) fn open_tool(
-        &mut self,
-        ctx: &egui::Context,
-        core: &mut ModelCore,
-        tool: crate::rail::Tool,
-    ) {
+    fn open_tool(&mut self, ctx: &egui::Context, core: &mut ModelCore, tool: crate::rail::Tool) {
         match tool {
             crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
             crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
@@ -223,7 +218,7 @@ impl UiApp {
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).
-    pub(super) fn chat_list_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn chat_list_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         if self.section == Section::Starred {
             self.starred_pane(ui, core);
             return;
@@ -275,7 +270,7 @@ impl UiApp {
 
     /// The notification center, in the chat list's place: a click opens the chat and scrolls to
     /// the message ([`Self::resolve_jump`] waits for it to load).
-    pub(super) fn noti_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn noti_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         for action in self.noti.show(ui, core.state(), time_fmt::now()) {
             match action {
                 NotiAction::Back => self.noti_open = false,
@@ -309,7 +304,7 @@ impl UiApp {
 
     /// The To-do board, in the chat list's place: "Jump to message" opens the task's chat and
     /// scrolls to the message it was made from.
-    pub(super) fn todo_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn todo_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         if let Some(open) = self.todo.pane(ui, core) {
             let to = Leave::chat(open.conv, open.msg, Some(Section::Messages));
             self.leave(core, to);
@@ -318,7 +313,7 @@ impl UiApp {
 
     /// The Starred tab's list, in the chat list's place: a click opens the chat and scrolls to
     /// the message ([`Self::resolve_jump`] waits for it to load).
-    pub(super) fn starred_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn starred_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         for action in self.starred.show(ui, core.state()) {
             match action {
                 StarAction::Jump(conv, msg) => {
@@ -332,7 +327,7 @@ impl UiApp {
     }
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
-    pub(super) fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+    fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
         if let Some(conv) = self.chat_list.take_favorite_toggle() {
             let marked = std::sync::Arc::make_mut(&mut self.app_prefs.favorites);
             if !marked.remove(conv.as_str()) {
@@ -365,7 +360,7 @@ impl UiApp {
 
     /// The resizable left column of the medium and wide layouts. Its width is remembered
     /// ([`UiPrefs::chat_list_width`]) once a drag ends.
-    pub(super) fn left_column(&mut self, ui: &mut Ui, id: &str, mode: LayoutMode) -> egui::Panel {
+    fn left_column(&mut self, ui: &mut Ui, id: &str, mode: LayoutMode) -> egui::Panel {
         let range = layout::list_range(mode, ui.max_rect().width());
         egui::Panel::left(id.to_owned())
             .resizable(true)
@@ -375,14 +370,14 @@ impl UiApp {
     }
 
     /// Remembers the left column's width, unless the user is still dragging it.
-    pub(super) fn note_column_width(&mut self, ui: &Ui, width: f32) {
+    fn note_column_width(&mut self, ui: &Ui, width: f32) {
         if !ui.input(|i| i.pointer.any_down()) && (width - self.prefs.chat_list_width).abs() >= 1.0
         {
             self.prefs.chat_list_width = width.round();
         }
     }
 
-    pub(super) fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
+    fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         crate::presence::tick(ui.ctx(), core);
         let active = core.state().active().cloned();
         if mode.single_pane() {
@@ -461,7 +456,7 @@ impl UiApp {
 
     /// The open conversation, with the docked info panel in the wide layout.
     #[expect(clippy::too_many_lines, reason = "one arm per conversation action")]
-    pub(super) fn conversation_pane(
+    fn conversation_pane(
         &mut self,
         ui: &mut Ui,
         core: &mut ModelCore,
@@ -781,7 +776,7 @@ impl UiApp {
     }
 
     /// The Cloud storage page, in the whole content area.
-    pub(super) fn cloud_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn cloud_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         if self.my_docs.wants_older(core.state())
             && let Some(conv) = zalor_model::my_docs::cloud_conv(core.state())
             && let Some(command) = core.state_mut().request_older(&conv)
@@ -833,7 +828,7 @@ impl UiApp {
         }
     }
 
-    pub(super) fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
+    fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         // Without the nav column (narrow windows, a folded sidebar) its entries sit above the page.
         let column = !mode.single_pane() && !self.prefs.sidebar_collapsed;
         if !column {

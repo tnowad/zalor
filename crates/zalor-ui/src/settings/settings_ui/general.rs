@@ -4,7 +4,7 @@
 use super::*;
 
 /// What pasting copied spreadsheet cells does.
-pub(super) fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.sheet_paste"), |ui| {
         let options = [
             (SheetPaste::Ask, t("settings.sheet_paste_ask")),
@@ -16,7 +16,7 @@ pub(super) fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
 }
 
 /// The sticker suggestions switch.
-pub(super) fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.stickers"), |ui| {
         switch::setting(
             ui,
@@ -134,7 +134,7 @@ pub(crate) fn general(
 }
 
 #[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]
-pub(super) fn messages_card(
+fn messages_card(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
     state: &State,
@@ -248,7 +248,7 @@ pub(super) fn messages_card(
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
 /// service).
-pub(super) fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
+fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
     if cfg!(target_os = "linux") {
         switch::setting(
             ui,
@@ -262,7 +262,7 @@ pub(super) fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
 
 /// "Zalo Lock" (`SET_SETTINGS_LOCK_ZALO`, `SET_SETTINGS_LOCK_CONTENT`): a row showing whether the
 /// passcode is on; a click opens the dialog to set it, or to remove it while it is on.
-pub(super) fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
+fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
     let Some(account) = state.account() else {
         return;
     };

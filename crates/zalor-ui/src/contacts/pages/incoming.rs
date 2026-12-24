@@ -4,7 +4,7 @@
 use super::*;
 
 /// "From phone number" and the like.
-pub(in crate::contacts) fn source_text(source: RequestSource) -> &'static str {
+pub(super) fn source_text(source: RequestSource) -> &'static str {
     match source {
         RequestSource::Phone => t("contacts.src_phone"),
         RequestSource::Username => t("contacts.src_username"),
@@ -17,7 +17,7 @@ pub(in crate::contacts) fn source_text(source: RequestSource) -> &'static str {
 }
 
 /// A request row's second line: where it came from, then the greeting (or `empty`).
-pub(super) fn request_line(r: &FriendRequest, empty: &'static str) -> String {
+fn request_line(r: &FriendRequest, empty: &'static str) -> String {
     let message = if r.message.is_empty() {
         t(empty)
     } else {
@@ -124,7 +124,7 @@ pub(in crate::contacts) fn requests(ui: &mut Ui, state: &State, actions: &mut Ve
 }
 
 /// "Recommended friends": people you may know, with "Not interested" and "Add friend".
-pub(super) fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let contacts = state.contacts();
     if contacts.suggestions().is_empty() {
         return;

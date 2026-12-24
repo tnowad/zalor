@@ -127,7 +127,7 @@ pub(super) fn platform_switch(control: Control) {
 /// A picture uploaded as a texture, and the feed generation it shows.
 #[derive(Default)]
 pub(super) struct Tex {
-    pub(super) generation: u64,
+    generation: u64,
     pub(super) handle: Option<TextureHandle>,
 }
 
@@ -284,7 +284,7 @@ pub fn speaker_layout(area: Rect, n: usize) -> Vec<Rect> {
 
 /// `n` 16:9 tiles in one row, centred in `area`.
 #[allow(clippy::cast_precision_loss)] // a handful of tiles
-pub(super) fn grid_row(area: Rect, n: usize) -> Vec<Rect> {
+fn grid_row(area: Rect, n: usize) -> Vec<Rect> {
     let count = n.max(1) as f32;
     let w = ((area.width() - GAP * (count - 1.0)) / count).min(area.height() * 16.0 / 9.0);
     let total = w * count + GAP * (count - 1.0);

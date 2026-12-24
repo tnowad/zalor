@@ -28,7 +28,7 @@ impl UiApp {
 
     /// The lock screen in place of the window; "Log out" there is the way out of a forgotten
     /// passcode (the original has no other), and drops the passcode with the session.
-    pub(super) fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+    fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let user = core
             .state()
             .account()
@@ -275,7 +275,7 @@ impl UiApp {
         }
     }
 
-    pub(super) fn call_action(&mut self, core: &mut ModelCore, action: CallAction) {
+    fn call_action(&mut self, core: &mut ModelCore, action: CallAction) {
         log::info!("call: {action:?}");
         if action == CallAction::OpenAddMembers {
             if let Some(call) = core.state().call().cloned() {

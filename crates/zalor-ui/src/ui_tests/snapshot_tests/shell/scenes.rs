@@ -129,11 +129,11 @@ pub(super) fn png(w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
     out.into_inner()
 }
 
-pub(super) fn media(_core: &mut ModelCore, url: &str, w: u32, h: u32, a: [u8; 3], b: [u8; 3]) {
+fn media(_core: &mut ModelCore, url: &str, w: u32, h: u32, a: [u8; 3], b: [u8; 3]) {
     PICTURES.with(|p| p.borrow_mut().insert(url.into(), png(w, h, a, b)));
 }
 
-pub(super) fn photo(url: &str, w: u32, h: u32) -> MessageBody {
+fn photo(url: &str, w: u32, h: u32) -> MessageBody {
     MessageBody::Attachment(Attachment {
         kind: AttachmentKind::Image {
             width: w,
@@ -146,7 +146,7 @@ pub(super) fn photo(url: &str, w: u32, h: u32) -> MessageBody {
     })
 }
 
-pub(super) fn react(mut m: IncomingMessage, icon: &str, who: &[&str]) -> IncomingMessage {
+fn react(mut m: IncomingMessage, icon: &str, who: &[&str]) -> IncomingMessage {
     for w in who {
         m.reactions.add(icon, &UserId::new(*w), 1);
     }
@@ -155,7 +155,7 @@ pub(super) fn react(mut m: IncomingMessage, icon: &str, who: &[&str]) -> Incomin
 
 /// Links with a preview and reactions, a name card, a sticker: the official client's
 /// message kinds beyond text and files, in one group.
-pub(super) fn rich_history(core: &mut ModelCore) {
+fn rich_history(core: &mut ModelCore) {
     let base = day_at(0, 11, 20);
     media(
         core,
@@ -231,7 +231,7 @@ pub(super) fn rich_history(core: &mut ModelCore) {
 
 /// A poll notice and card, a recalled message, a reaction chip with several icons, and four
 /// photos (the viewer and the storage view use them).
-pub(super) fn poll_history(core: &mut ModelCore) {
+fn poll_history(core: &mut ModelCore) {
     let base = day_at(0, 21, 5);
     let hues = [
         ([250, 160, 90], [200, 60, 50]),
@@ -294,7 +294,7 @@ pub(super) fn poll_history(core: &mut ModelCore) {
 
 /// Members, an owner and the settings of group `g:0`, as the model would hold them once
 /// the group dialogs asked.
-pub(super) fn group_members(core: &mut ModelCore) {
+fn group_members(core: &mut ModelCore) {
     let ids = ["lan", "an", "binh", "f0", "f1", "f2", "f3", "f4"];
     let names = [
         "Lan Pham", "An Tran", "Binh Le", "An Binh", "Anh Dung", "Bao Chau", "Bich Dao", "Cam Ly",
@@ -334,7 +334,7 @@ pub(super) fn group_members(core: &mut ModelCore) {
     ));
 }
 
-pub(super) fn group_with(history: fn(&mut ModelCore)) -> Shell {
+fn group_with(history: fn(&mut ModelCore)) -> Shell {
     Shell::new(move |core| {
         main_shell(core);
         open(core, "g:0");
@@ -356,7 +356,7 @@ pub(in crate::ui_tests::snapshot_tests) fn rich() -> Shell {
 /// `ZALOR_EMOJI_SPRITE_DIR` (`emoji.png` and `cells.tsv`, lines of `key<TAB>col<TAB>row`).
 /// Without the variable the scenes draw with zalor's own art, as the app does offline. The
 /// sheet is Zalo's and is never part of the repository or the tests.
-pub(super) fn sprite_from_env() -> Option<zalor_model::EmojiSheet> {
+fn sprite_from_env() -> Option<zalor_model::EmojiSheet> {
     let dir = std::path::PathBuf::from(std::env::var_os("ZALOR_EMOJI_SPRITE_DIR")?);
     let image = image::open(dir.join("emoji.png")).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
@@ -390,7 +390,7 @@ pub(in crate::ui_tests::snapshot_tests) fn polls() -> Shell {
 /// screens with made-up people and text: a card left over from a long message, vote notices
 /// that fold into one ("View more"), a join notice, a mention, and on the next day more vote
 /// notices, the close notice and the poll's card with its results.
-pub(super) fn poll_card_history(core: &mut ModelCore) {
+fn poll_card_history(core: &mut ModelCore) {
     use zalor_model::group_tools::{Poll as BoardPoll, PollOption, ToolEvent};
     let day = day_at(1, 22, 57);
     let next = day_at(0, 8, 20);

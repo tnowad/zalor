@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) fn set_commands(rig: &Rig) -> Vec<(String, Option<i64>)> {
+fn set_commands(rig: &Rig) -> Vec<(String, Option<i64>)> {
     rig.commands
         .try_iter()
         .filter_map(|c| match c {
@@ -16,7 +16,7 @@ pub(super) fn set_commands(rig: &Rig) -> Vec<(String, Option<i64>)> {
 }
 
 /// A signed-in app whose settings hold `local` mutes (`synced`: the server list was read).
-pub(super) fn mute_rig(local: &[(&str, i64)], synced: bool) -> Rig {
+fn mute_rig(local: &[(&str, i64)], synced: bool) -> Rig {
     let mut rig = Rig::new();
     rig.signed_in();
     rig.pump();
@@ -35,7 +35,7 @@ pub(super) fn mute_rig(local: &[(&str, i64)], synced: bool) -> Rig {
     rig
 }
 
-pub(super) fn server_mutes(rig: &Rig, entries: &[(&str, i64)]) {
+fn server_mutes(rig: &Rig, entries: &[(&str, i64)]) {
     rig.events
         .send(ClientEvent::List(zalor_model::ListEvent::MutesLoaded(
             entries

@@ -11,7 +11,7 @@ pub(super) struct Tool {
     pub(super) hint: &'static str,
     pub(super) salt: &'static str,
     /// Drawn lit (the photo list toggle while the list shows).
-    pub(super) on: bool,
+    on: bool,
 }
 
 pub(super) const fn tool(icon: &'static str, hint: &'static str, salt: &'static str) -> Tool {
@@ -85,7 +85,7 @@ pub(super) fn footer_groups(multi: bool, strip_on: bool, has_origin: bool) -> Ve
 }
 
 /// A round button on the dark backdrop that can be lit.
-pub(super) fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
+fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
     let response = ui
         .interact(rect, id().with(tool.salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -108,9 +108,9 @@ pub(super) fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
 }
 
 /// How a footer is spaced: between the buttons of a group, and between groups.
-pub(super) const GAPS: [(f32, f32); 2] = [(8.0, 28.0), (4.0, 10.0)];
+const GAPS: [(f32, f32); 2] = [(8.0, 28.0), (4.0, 10.0)];
 
-pub(super) fn footer_width(groups: &[Vec<Tool>], size: f32, (gap, group_gap): (f32, f32)) -> f32 {
+fn footer_width(groups: &[Vec<Tool>], size: f32, (gap, group_gap): (f32, f32)) -> f32 {
     let count: usize = groups.iter().map(Vec::len).sum();
     let inner_gaps: usize = groups.iter().map(|g| g.len().saturating_sub(1)).sum();
     small(count) * size
@@ -120,7 +120,7 @@ pub(super) fn footer_width(groups: &[Vec<Tool>], size: f32, (gap, group_gap): (f
 
 /// The buttons that leave the footer for the "more" menu, first to last, when the window is too
 /// narrow. A finger pinches, so the zoom buttons go first.
-pub(super) const OVERFLOW: [&str; 7] = [
+const OVERFLOW: [&str; 7] = [
     "original",
     "zoom-out",
     "zoom-in",

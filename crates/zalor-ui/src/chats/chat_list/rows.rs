@@ -45,7 +45,7 @@ pub(super) fn mentioned_in(state: &State, days: Option<i64>, conv: &Conversation
 }
 
 /// The look-back choices of "Mentions me", in days; the first one is the default.
-pub(super) const MENTION_DAYS: [i64; 3] = [7, 1, 30];
+const MENTION_DAYS: [i64; 3] = [7, 1, 30];
 
 /// What the label filter dropdown or the "…" menu picked.
 pub(super) enum FilterPick {
@@ -134,7 +134,7 @@ pub(super) fn label_filter(
 }
 
 /// The "…" button, its right edge at `right`.
-pub(super) fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
+fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
     let side = input_mode::target(ui.ctx(), 24.0);
     let rect = Rect::from_min_size(
         Pos2::new(right - side, centre_y - side / 2.0),
@@ -153,7 +153,7 @@ pub(super) fn more_button(ui: &mut Ui, right: f32, centre_y: f32) -> Response {
 }
 
 /// The entries of the "Labels" dropdown: all, unread, each label, manage.
-pub(super) fn filter_menu(
+fn filter_menu(
     ui: &mut Ui,
     state: &State,
     current: Option<i64>,
@@ -215,7 +215,7 @@ pub(super) fn filter_menu(
 
 /// The "@" marker: a small round badge ("you were mentioned") whose right edge is at
 /// `right_center.x`. Returns its rectangle.
-pub(super) fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Rect {
+fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Rect {
     let rect = Rect::from_center_size(right_center - vec2(9.0, 0.0), vec2(18.0, 18.0));
     painter.circle_filled(rect.center(), 9.0, p.badge);
     painter.text(
@@ -342,7 +342,7 @@ pub(super) fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
 }
 
 /// One line of text cut with an ellipsis to `max_width`.
-pub(super) fn elided(ui: &Ui, job: LayoutJob, max_width: f32) -> Arc<Galley> {
+fn elided(ui: &Ui, job: LayoutJob, max_width: f32) -> Arc<Galley> {
     let mut job = job;
     job.wrap = TextWrapping {
         max_width,
@@ -411,13 +411,13 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
 }
 
 /// The detail after a `[Tag]` marker, or `label` without one.
-pub(super) fn or_label(rest: &str, label: &str) -> String {
+fn or_label(rest: &str, label: &str) -> String {
     let rest = rest.trim_start();
     if rest.is_empty() { label } else { rest }.to_owned()
 }
 
 /// Whether `text` looks like `CallRecord::describe` output.
-pub(super) fn is_call_line(text: &str) -> bool {
+fn is_call_line(text: &str) -> bool {
     let first_line = text.lines().next().unwrap_or_default();
     ["Outgoing ", "Incoming ", "Missed ", "Declined "]
         .iter()
@@ -747,7 +747,7 @@ pub(super) fn strangers_row(
     clippy::too_many_arguments,
     reason = "the row's time, pin and mute state"
 )]
-pub(super) fn paint_time_and_pin(
+fn paint_time_and_pin(
     painter: &egui::Painter,
     p: &Palette,
     conv: &Conversation,

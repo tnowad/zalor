@@ -59,7 +59,7 @@ pub(super) fn dim(v: &str) -> Dim {
         .map_or(Dim::Auto, Dim::Px)
 }
 
-pub(super) fn px(v: &str) -> f32 {
+fn px(v: &str) -> f32 {
     match dim(v) {
         Dim::Px(v) => v,
         _ => 0.0,
@@ -204,7 +204,7 @@ impl Style {
     }
 }
 
-pub(super) type Decls = Vec<(String, String)>;
+type Decls = Vec<(String, String)>;
 
 /// The rules of a `<style>` block: class name to declarations (class selectors only; a rule with
 /// several selectors applies to each).
@@ -272,9 +272,9 @@ pub struct Doc {
     pub root: Node,
 }
 
-pub(super) const VOID: &[&str] = &["img", "meta", "br", "hr", "input", "link", "source"];
+const VOID: &[&str] = &["img", "meta", "br", "hr", "input", "link", "source"];
 
-pub(super) fn decode_entities(s: &str) -> String {
+fn decode_entities(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('&') {
@@ -312,7 +312,7 @@ pub(super) fn decode_entities(s: &str) -> String {
 }
 
 /// `name="value"` pairs of a tag's attribute text.
-pub(super) fn attributes(tag: &str) -> Vec<(String, String)> {
+fn attributes(tag: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = tag;
     while let Some(eq) = rest.find('=') {
@@ -337,7 +337,7 @@ pub(super) fn attributes(tag: &str) -> Vec<(String, String)> {
     out
 }
 
-pub(super) fn inline_decls(style: &str) -> Decls {
+fn inline_decls(style: &str) -> Decls {
     style
         .split(';')
         .filter_map(|d| {
@@ -347,7 +347,7 @@ pub(super) fn inline_decls(style: &str) -> Decls {
         .collect()
 }
 
-pub(super) fn element_style(
+fn element_style(
     tag: &str,
     attrs: &[(String, String)],
     rules: &HashMap<String, Decls>,
@@ -496,7 +496,7 @@ pub fn parse(html: &str) -> Option<Doc> {
     has_content(&root).then_some(Doc { root })
 }
 
-pub(super) fn push_text(stack: &mut [Node], text: &str) {
+fn push_text(stack: &mut [Node], text: &str) {
     let t = decode_entities(text);
     let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
     if !t.is_empty()
@@ -506,7 +506,7 @@ pub(super) fn push_text(stack: &mut [Node], text: &str) {
     }
 }
 
-pub(super) fn has_content(n: &Node) -> bool {
+fn has_content(n: &Node) -> bool {
     n.children.iter().any(|c| match c {
         Child::Text(t) => !t.trim().is_empty(),
         Child::Node(n) => (n.tag == "img" && n.light.image.is_some()) || has_content(n),

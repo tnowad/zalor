@@ -4,7 +4,7 @@
 use super::*;
 
 /// A 96 px avatar picture: a diagonal gradient with a head and shoulders silhouette.
-pub(super) fn avatar_png(seed: usize) -> Vec<u8> {
+fn avatar_png(seed: usize) -> Vec<u8> {
     const HUES: [([u8; 3], [u8; 3]); 8] = [
         ([245, 190, 90], [200, 110, 40]),
         ([110, 170, 230], [40, 90, 170]),
@@ -44,7 +44,7 @@ pub(super) fn avatar_url(n: usize) -> String {
     url
 }
 
-pub(super) fn person(id: &str, name: &str, pic: usize) -> Profile {
+fn person(id: &str, name: &str, pic: usize) -> Profile {
     Profile {
         user_id: UserId::new(id),
         display_name: name.into(),
@@ -53,7 +53,7 @@ pub(super) fn person(id: &str, name: &str, pic: usize) -> Profile {
 }
 
 /// One chat-list row of the reference.
-pub(super) struct Row {
+struct Row {
     id: &'static str,
     name: &'static str,
     /// Member count of a group; `None` for a direct chat.
@@ -70,7 +70,7 @@ pub(super) struct Row {
 }
 
 #[expect(clippy::too_many_lines, reason = "one literal per sample chat")]
-pub(super) fn ref_rows(third: bool) -> Vec<Row> {
+fn ref_rows(third: bool) -> Vec<Row> {
     let r = |id, name, group, unread, sender, preview, mins| Row {
         id,
         name,
@@ -245,7 +245,7 @@ pub(super) fn ref_rows(third: bool) -> Vec<Row> {
 
 /// The signed-in account and the chat list shared by the three reference screens.
 #[expect(clippy::too_many_lines, reason = "one literal per sample")]
-pub(super) fn ref_shell(core: &mut ModelCore, third: bool, opened: &str) {
+fn ref_shell(core: &mut ModelCore, third: bool, opened: &str) {
     core.apply(ClientEvent::LoggedIn(Account {
         user_id: me(),
         display_name: "Minh Khoa".into(),
@@ -367,7 +367,7 @@ pub(super) fn ref_shell(core: &mut ModelCore, third: bool, opened: &str) {
 }
 
 /// A 160 px stand-in photo: a gradient with a soft lighter blob.
-pub(super) fn photo_png(a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
+fn photo_png(a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
     let img = image::RgbaImage::from_fn(160, 160, |x, y| {
         let t = (x + y) as f32 / 318.0;
         let (dx, dy) = (x as f32 - 90.0, y as f32 - 70.0);
@@ -385,7 +385,7 @@ pub(super) fn photo_png(a: [u8; 3], b: [u8; 3]) -> Vec<u8> {
 }
 
 /// A shared photo or video message of the group.
-pub(super) fn shared_thumb(n: usize, video: bool, at: Timestamp) -> IncomingMessage {
+fn shared_thumb(n: usize, video: bool, at: Timestamp) -> IncomingMessage {
     const HUES: [([u8; 3], [u8; 3]); 6] = [
         ([240, 170, 170], [180, 90, 100]),
         ([200, 215, 235], [90, 110, 150]),
@@ -423,11 +423,7 @@ pub(super) fn shared_thumb(n: usize, video: bool, at: Timestamp) -> IncomingMess
 }
 
 /// A text with `@name` mentions of `who` (uid, `@name`) and an optional reply quote.
-pub(super) fn mentions(
-    text: &str,
-    who: &[(&str, &str)],
-    quote: Option<(&str, &str)>,
-) -> MessageBody {
+fn mentions(text: &str, who: &[(&str, &str)], quote: Option<(&str, &str)>) -> MessageBody {
     let mut found = Vec::new();
     for (uid, name) in who {
         if let Some(at) = text.find(name) {

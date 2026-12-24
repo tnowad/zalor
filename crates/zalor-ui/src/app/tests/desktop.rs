@@ -86,7 +86,7 @@ fn the_unread_count_skips_muted_conversations_without_a_mention() {
     assert!(top.iter().all(|u| u.conv.as_str() != "f"));
 }
 
-pub(super) fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {
+fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {
     seen.borrow().statuses.last().cloned().unwrap()
 }
 
@@ -590,7 +590,7 @@ fn files_past_the_pickers_limit_are_left_out() {
     assert_eq!(left_out(files.clone(), None), files);
 }
 
-pub(super) fn nothing_hidden() -> ClientEvent {
+fn nothing_hidden() -> ClientEvent {
     ClientEvent::List(zalor_model::ListEvent::HiddenSet(Vec::new()))
 }
 
