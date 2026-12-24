@@ -796,12 +796,7 @@ impl Writer {
         );
         let damaged = history.as_ref().is_some_and(History::take_damaged);
         drop(files);
-        model.lock().state_mut().note_unkept(dropped);
-        if damaged {
-            model.lock().state_mut().apply(ClientEvent::Error {
-                message: zalor_ui::i18n::t("history.damaged").into(),
-            });
-        }
+        tell_losses(model, dropped, damaged);
         match written {
             Ok(()) => {
                 self.written = Some(changes);
@@ -833,5 +828,16 @@ impl Writer {
         self.written = Some(changes);
         self.durable = None;
         true
+    }
+}
+
+/// What a pass could not keep, or found damaged, for the user to be told.
+fn tell_losses(model: &SharedModel, unkept: u32, damaged: bool) {
+    let mut core = model.lock();
+    core.state_mut().note_unkept(unkept);
+    if damaged {
+        core.state_mut().apply(ClientEvent::Error {
+            message: zalor_ui::i18n::t("history.damaged").into(),
+        });
     }
 }
