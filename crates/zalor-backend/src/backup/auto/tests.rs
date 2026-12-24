@@ -252,7 +252,10 @@ fn backups_are_checked_pruned_tested_and_sealed() {
     assert_eq!(rig.run(Request::Test(right())), Outcome::Tested);
     let drafts = rig.root.join("data/drafts/42.json");
     fs::write(&drafts, b"newer").unwrap();
-    assert_eq!(rig.run(Request::Restore(right())), Outcome::Restored);
+    assert_eq!(
+        rig.run(Request::Restore(Password("correct horse".into()))),
+        Outcome::Restored
+    );
     // Given to the running app, which keeps what it has; the file is its own to write.
     assert_eq!(fs::read(&drafts).unwrap(), b"newer");
     assert_eq!(
@@ -498,4 +501,57 @@ fn a_passphrase_set_during_an_account_change_leaves_nothing() {
     let view = rig.backups.view().unwrap();
     assert!(!view.has_passphrase && view.folder.is_none());
     assert!(!rig.root.join("data/auto-backup/43.json").exists());
+}
+
+/// The message history goes only into the backups that asked for it, and comes back with them.
+#[test]
+fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
+    use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Timestamp, UserId};
+
+    let rig = Rig::new("history");
+    let data = rig.root.join("data");
+    let history = crate::cache::history::History::open(&data, "42").unwrap();
+    history
+        .apply(&[HistoryOp::Put {
+            conv: ConvId::new("u:1"),
+            message: Box::new(IncomingMessage {
+                server_id: MsgId::new("1"),
+                local_id: None,
+                sender: UserId::new("1"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("long ago".into()),
+                reactions: zalor_model::Reactions::default(),
+            }),
+            ttl: 0,
+            plain: false,
+        }])
+        .unwrap();
+    rig.backups.follow_account();
+    rig.set_up(3);
+    let held = |rig: &Rig| {
+        let name = rig.files().pop().unwrap();
+        let bytes = fs::read(rig.folder.join(name)).unwrap();
+        let plain = archive::open(&bytes, "correct horse").unwrap();
+        let files = archive::read_archive(&plain).unwrap();
+        files.iter().any(|(n, _)| n.starts_with(MESSAGES_DIR))
+    };
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    assert!(!held(&rig), "off unless asked for");
+    rig.backups.request(Request::Schedule(Schedule {
+        enabled: true,
+        history: true,
+        keep: 3,
+        ..Schedule::default()
+    }));
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    assert!(held(&rig));
+    fs::remove_dir_all(data.join("message-history")).ok();
+    let kept = crate::cache::history::path_for(&data, "42").unwrap();
+    fs::remove_dir_all(kept).unwrap();
+    assert_eq!(
+        rig.run(Request::Restore(Password("correct horse".into()))),
+        Outcome::Restored
+    );
+    let back = crate::cache::history::History::open(&data, "42").unwrap();
+    assert_eq!(back.convs().unwrap(), [ConvId::new("u:1")]);
 }

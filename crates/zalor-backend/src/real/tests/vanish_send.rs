@@ -251,7 +251,7 @@ fn unreadable(how: Broken, stored: Option<i64>) -> Unreadable {
 }
 
 /// The cache of an earlier run, in which the chat with `u3` had the time `ttl`.
-fn write_cache(root: &std::path::Path, ttl: i64) {
+pub(super) fn write_cache(root: &std::path::Path, ttl: i64) {
     let mut s = State::new();
     s.apply(ClientEvent::LoggedIn(zalor_model::Account {
         user_id: UserId::new(UID),
@@ -290,7 +290,7 @@ fn acked(h: &mut Harness, conv: &ConvId, n: usize) {
 }
 
 /// A text of `u3`'s that arrives, with or without a time.
-fn arrives(h: &mut Harness, conn: &ServerConn, ttl: i64) {
+pub(super) fn arrives(h: &mut Harness, conn: &ServerConn, ttl: i64) {
     let now = super::super::map::now().millis().to_string();
     assert!(conn.push(
         501,

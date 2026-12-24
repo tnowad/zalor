@@ -2,11 +2,16 @@
 //!
 //! The list (`getConvers`) is **unverified** against live Zalo, so nothing may depend on it
 //! answering. A send waits for it, or for a change on its way, a few seconds at most
-//! ([`ensure`]). One task reads the list, again after growing pauses while it fails
-//! ([`start`]), and every waiting message shares that one read. Without it, what is known of the
-//! chat decides ([`Ttls::decide`]).
+//! ([`wait`]), while it still counts as waiting; then [`poll`] says at once what it goes with.
+//! One task reads the list, again after growing pauses while it fails ([`start`]), and every
+//! waiting message shares that one read. Without it, what is known of the chat decides
+//! ([`Ttls::decide`]).
+//!
+//! What the user chose for a chat whose time could not be told is kept ([`Ttls::choose`]),
+//! also over a restart, until the list is read or something says the time changed.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
@@ -16,6 +21,8 @@ use zalo_client::Transport;
 use zalor_model::{ClientEvent, ConvId, MessageBody, MsgId, VanishEvent};
 
 use super::{Live, map};
+use crate::real::files::Fence;
+use crate::real::stores::outbox_store::{self as store, Choices};
 
 /// The longest pause between two reads of a list that keeps failing.
 const PAUSE_MAX: Duration = Duration::from_mins(5);
@@ -62,6 +69,8 @@ pub(in crate::real) struct Ttls {
     wanted: Arc<Notify>,
     /// Held while a time is stored and told to the model, so both happen in one order.
     order: Mutex<()>,
+    /// Where the user's choices are kept, when this process may write them.
+    keep: Option<Keep>,
     /// What the chat cache of an earlier run says, read when first needed.
     stored: OnceLock<Signs>,
 }
@@ -71,6 +80,12 @@ impl Drop for Ttls {
     fn drop(&mut self) {
         self.wanted.notify_one();
     }
+}
+
+struct Keep {
+    root: PathBuf,
+    uid: String,
+    fence: Fence,
 }
 
 /// What the cache holds: the times of chats, and the time of each chat's newest text.
@@ -96,6 +111,8 @@ struct Known {
     changing: HashMap<ConvId, (usize, i64)>,
     /// Changes with an unknown outcome: the time to offer, and when.
     unsure: HashMap<ConvId, (i64, u64)>,
+    /// The time the user chose for a chat whose own could not be told, and when.
+    chosen: Choices,
     /// Orders what was told against the lists asked for.
     step: u64,
     /// When the connection was last lost, and when the newest list that was taken was asked for.
@@ -138,10 +155,64 @@ impl Known {
 }
 
 impl Ttls {
-    pub(in crate::real) fn new(waits: Waits) -> Self {
+    /// `chosen` as an earlier run kept it below `root`; without one, nothing is written.
+    pub(in crate::real) fn new(
+        waits: Waits,
+        chosen: Choices,
+        root: Option<PathBuf>,
+        uid: &str,
+        fence: Fence,
+    ) -> Self {
         let mut ttls = Self::default();
         ttls.waits = waits;
+        ttls.lock().chosen = chosen;
+        ttls.keep = root.map(|root| Keep {
+            root,
+            uid: uid.to_owned(),
+            fence,
+        });
         ttls
+    }
+
+    /// Writes the choices. Called with `known` locked, so writes keep their order.
+    fn persist(&self, known: &Known) {
+        if let Some(keep) = &self.keep {
+            keep.fence
+                .write(|| store::save_choices(&keep.root, &keep.uid, &known.chosen));
+        }
+    }
+
+    fn unchoose(&self, known: &mut Known, conv: &ConvId) {
+        if known.chosen.remove(conv).is_some() {
+            self.persist(known);
+        }
+    }
+
+    /// The user said what a message of `conv` goes with: the next ones go so too.
+    pub(in crate::real) fn choose(&self, conv: &ConvId, ttl_ms: i64) {
+        let mut known = self.lock();
+        known.unsure.remove(conv);
+        known
+            .chosen
+            .insert(conv.clone(), (ttl_ms, map::now().millis()));
+        self.persist(&known);
+        drop(known);
+        self.changed.send_replace(());
+    }
+
+    /// Whether a message of `conv` can go without asking or waiting: its time is known, or the
+    /// user chose one.
+    pub(in crate::real) fn is_settled(&self, conv: &ConvId) -> bool {
+        let chose = {
+            let known = self.lock();
+            !known.changing.contains_key(conv) && known.chosen.contains_key(conv)
+        };
+        chose || self.is_known(conv)
+    }
+
+    /// Said when a time is told, read or changed.
+    pub(in crate::real) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
     }
 
     fn lock(&self) -> MutexGuard<'_, Known> {
@@ -160,6 +231,9 @@ impl Ttls {
         known.told_at.insert(conv.clone(), map::now().millis());
         known.unsure.remove(conv);
         known.put(conv.clone(), ttl_ms);
+        self.unchoose(&mut known, conv);
+        drop(known);
+        self.changed.send_replace(());
     }
 
     /// Whether `conv`'s time is known: the server's list has been read, or this conversation's
@@ -190,12 +264,12 @@ impl Ttls {
         self.lock().lost > 0
     }
 
-    fn lost_at(&self) -> u64 {
+    pub(in crate::real) fn lost_at(&self) -> u64 {
         self.lock().lost
     }
 
     /// Asks the task for the list, unless it is at it.
-    fn want(&self) {
+    pub(in crate::real) fn want(&self) {
         let mut known = self.lock();
         if !known.reading {
             known.reading = true;
@@ -229,6 +303,10 @@ impl Ttls {
         known.taken = asked;
         known.listed = true;
         known.list_at = Some(map::now().millis());
+        if !known.chosen.is_empty() {
+            known.chosen.clear();
+            self.persist(&known);
+        }
         known.unsure.retain(|_, (_, at)| *at > asked);
         let newer: Vec<(ConvId, i64)> = known
             .told
@@ -247,6 +325,7 @@ impl Ttls {
         let mut known = self.lock();
         let entry = known.changing.entry(conv.clone()).or_default();
         *entry = (entry.0 + 1, ttl_ms);
+        self.unchoose(&mut known, conv);
     }
 
     pub(super) fn end_change(&self, conv: &ConvId) {
@@ -265,6 +344,7 @@ impl Ttls {
     pub(super) fn doubt(&self, conv: &ConvId, ttl_ms: i64) {
         let mut known = self.lock();
         let offer = if ttl_ms > 0 { ttl_ms } else { known.time(conv) };
+        self.unchoose(&mut known, conv);
         if offer > 0 {
             let step = known.next();
             known.unsure.insert(conv.clone(), (offer, step));
@@ -278,6 +358,14 @@ impl Ttls {
             return;
         }
         let mut known = self.lock();
+        // A newer text that says otherwise: the time changed since the user chose.
+        if known
+            .chosen
+            .get(conv)
+            .is_some_and(|&(chosen, at)| ts > at && chosen != ttl)
+        {
+            self.unchoose(&mut known, conv);
+        }
         let newest = known.recent.entry(conv.clone()).or_insert((ts, ttl));
         if ts >= newest.0 {
             *newest = (ts, ttl);
@@ -297,6 +385,10 @@ impl Ttls {
             if offer > 0 {
                 return (Time::Ask(offer), 0);
             }
+        }
+        if let Some(&(ttl, _)) = known.chosen.get(conv) {
+            known.put(conv.clone(), ttl);
+            return (Time::Send, ttl);
         }
         if let Some(&(offer, _)) = known.unsure.get(conv) {
             return (Time::Ask(offer), 0);
@@ -378,20 +470,15 @@ async fn stored<T: Transport + 'static>(live: &Live<T>) -> &Signs {
     live.vanish.stored.get_or_init(Signs::default)
 }
 
-/// Waits for what is on its way, a few seconds at most, and says what the next message of
-/// `conv` goes with ([`Live::ttl_of`] then has the time).
-pub(in crate::real) async fn ensure<T: Transport + 'static>(live: &Live<T>, conv: &ConvId) -> Time {
+/// Waits for what is on its way, a few seconds at most, or until the connection is lost.
+pub(in crate::real) async fn wait<T: Transport + 'static>(live: &Live<T>, conv: &ConvId) {
     let deadline = Instant::now() + live.vanish.waits.bound;
     let lost = live.vanish.lost_at();
-    let mut changes = live.vanish.changed.subscribe();
-    loop {
-        if live.vanish.lost_at() != lost {
-            return Time::Wait;
-        }
+    let mut changes = live.vanish.changes();
+    // Before anything else: [`poll`] needs it.
+    stored(live).await;
+    while live.vanish.lost_at() == lost && !live.vanish.is_settled(conv) {
         if !live.vanish.is_changing(conv) {
-            if live.vanish.is_known(conv) {
-                return Time::Send;
-            }
             if live.vanish.lock().failing {
                 break;
             }
@@ -404,16 +491,48 @@ pub(in crate::real) async fn ensure<T: Transport + 'static>(live: &Live<T>, conv
             break;
         }
     }
-    let stored = stored(live).await;
+}
+
+/// What the next message of `conv` goes with, at once ([`Live::ttl_of`] then has the time), and
+/// what to tell the model about it. `None`: [`wait`] first. `waited`: it has, so what is known
+/// decides.
+pub(in crate::real) fn poll<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    waited: bool,
+) -> Option<(Time, Option<ClientEvent>)> {
+    let ttls = &live.vanish;
+    if ttls.is_known(conv) {
+        return Some((Time::Send, None));
+    }
+    let decides =
+        waited || ttls.is_settled(conv) || (!ttls.is_changing(conv) && ttls.lock().failing);
+    if !decides {
+        return None;
+    }
+    let stored = ttls.stored.get()?;
+    let (time, ttl) = ttls.decide(conv, stored);
+    let notice = (time == Time::Send && ttls.say_once(conv)).then(|| {
+        ClientEvent::Vanish(VanishEvent::Unchecked {
+            conv: conv.clone(),
+            ttl_ms: ttl,
+        })
+    });
+    Some((time, notice))
+}
+
+/// [`wait`] and [`poll`] in one, for what is written without the queue.
+pub(in crate::real) async fn ensure<T: Transport + 'static>(live: &Live<T>, conv: &ConvId) -> Time {
+    let lost = live.vanish.lost_at();
+    wait(live, conv).await;
     if live.vanish.lost_at() != lost {
         return Time::Wait;
     }
-    let (time, ttl) = live.vanish.decide(conv, stored);
-    if time == Time::Send && live.vanish.say_once(conv) {
-        live.emit(ClientEvent::Vanish(VanishEvent::Unchecked {
-            conv: conv.clone(),
-            ttl_ms: ttl,
-        }));
+    let Some((time, notice)) = poll(live, conv, true) else {
+        return Time::Wait;
+    };
+    if let Some(notice) = notice {
+        live.emit(notice);
     }
     time
 }

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::account_prefs::AccountPrefs;
+use crate::desktop_prefs::DesktopPrefs;
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 
@@ -250,6 +251,8 @@ pub struct AppPrefs {
     pub accounts: Arc<BTreeMap<String, AccountPrefs>>,
     /// What an earlier version kept without saying whose it is.
     pub unowned: Option<Arc<AccountPrefs>>,
+    /// Sounds per kind, global shortcuts and the check for new versions.
+    pub desktop: DesktopPrefs,
 }
 
 /// The keyboard shortcuts the user chose and what makes the window easier to see.
@@ -320,6 +323,7 @@ impl Default for AppPrefs {
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),
+            desktop: DesktopPrefs::default(),
         }
     }
 }

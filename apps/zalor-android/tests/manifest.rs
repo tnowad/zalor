@@ -64,9 +64,11 @@ fn configuration_changes_do_not_recreate_the_activity() {
 /// launcher activity, which also takes shares and Zalo links.
 #[test]
 fn only_the_activity_is_exported() {
+    // A checkout on Windows ends the lines with CR LF.
+    let manifest = MANIFEST.replace("\r\n", "\n");
     let mut components = Vec::new();
     for kind in ["activity", "receiver", "provider", "service"] {
-        for element in MANIFEST.split(&format!("<{kind}\n")).skip(1) {
+        for element in manifest.split(&format!("<{kind}\n")).skip(1) {
             let tag = element.split_once('>').expect("an element").0;
             let attribute = |name: &str| {
                 let start = format!("android:{name}=\"");

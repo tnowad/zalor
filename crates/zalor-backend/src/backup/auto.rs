@@ -25,7 +25,8 @@ use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
-use super::{CACHE_DIR, DRAFTS_DIR};
+use super::{CACHE_DIR, DRAFTS_DIR, HISTORY_BUDGET, MESSAGES_DIR};
+use crate::cache::history::History;
 
 mod files;
 mod host;
@@ -124,6 +125,8 @@ struct Setup {
     used: Option<Used>,
     /// When a backup was last saved.
     saved_ms: Option<i64>,
+    /// That one has only the newest messages of the history.
+    history_cut: bool,
 }
 
 impl Setup {
@@ -167,6 +170,8 @@ struct Shared {
     waiting: Option<Waiting>,
     knows_wifi: bool,
     knows_charging: bool,
+    /// The message history's size, as last looked: the view is asked for at every frame.
+    history_bytes: u64,
 }
 
 struct Inner {
@@ -314,11 +319,20 @@ impl AutoBackup {
         if let Some(before) = shared.account.take() {
             shared.held.remove(&before);
         }
+        shared.history_bytes = account.as_deref().map_or(0, |uid| self.history_size(uid));
         shared.account = account;
         shared.setup = setup.unwrap_or_default();
         shared.waiting = None;
         (shared.knows_wifi, shared.knows_charging) = knows;
         true
+    }
+
+    /// The bytes of `uid`'s message history a backup would hold.
+    fn history_size(&self, uid: &str) -> u64 {
+        let history = self.0.dirs.data.as_deref();
+        history
+            .and_then(|data| History::open(data, uid))
+            .map_or(0, |history| history.size().min(HISTORY_BUDGET as u64))
     }
 
     /// Makes the backup that is due at `now`, if its conditions hold.
@@ -441,12 +455,15 @@ impl AutoBackup {
         match job {
             Job::Passphrase(password) => self.set_passphrase(uid, &password),
             Job::Backup { by_itself } => {
-                let outcome = self.back_up(uid, setup, now);
+                let (outcome, cut) = self.back_up(uid, setup, now);
+                let size = self.history_size(uid);
+                self.shared().history_bytes = size;
                 self.change(uid, |s| {
                     s.last = Some((outcome, at));
                     s.used = None;
                     if outcome == Outcome::Saved {
                         s.saved_ms = Some(at);
+                        s.history_cut = cut;
                     }
                     if outcome == Outcome::NeedPassphrase {
                         s.kept = false;
@@ -480,14 +497,31 @@ impl AutoBackup {
         (self.0.app.wake)();
     }
 
-    fn back_up(&self, uid: &str, setup: &Setup, now: chrono::DateTime<chrono::Utc>) -> Outcome {
+    fn back_up(
+        &self,
+        uid: &str,
+        setup: &Setup,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> (Outcome, bool) {
+        let mut cut = false;
+        let outcome = self.write_backup(uid, setup, now, &mut cut);
+        (outcome, cut)
+    }
+
+    fn write_backup(
+        &self,
+        uid: &str,
+        setup: &Setup,
+        now: chrono::DateTime<chrono::Utc>,
+        cut: &mut bool,
+    ) -> Outcome {
         let Some(folder) = setup.folder.as_deref() else {
             return Outcome::Folder;
         };
         let Some(key) = self.key_of(uid, setup) else {
             return Outcome::NeedPassphrase;
         };
-        let collected = match archive::collect_files(&self.0.dirs, uid) {
+        let mut collected = match archive::collect_files(&self.0.dirs, uid) {
             Ok(files) if !files.is_empty() => files,
             Ok(_) => return Outcome::Data,
             Err(e) => {
@@ -495,6 +529,21 @@ impl AutoBackup {
                 return Outcome::Data;
             }
         };
+        if setup.schedule.history
+            && let Some(data) = self.0.dirs.data.as_deref()
+        {
+            match crate::cache::history::export(data, uid, HISTORY_BUDGET) {
+                Ok(Some(kept)) => {
+                    *cut = kept.cut;
+                    collected.push((format!("{MESSAGES_DIR}/{uid}.json"), kept.data));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::warn!("cannot collect the message history: {}", e.kind());
+                    return Outcome::Data;
+                }
+            }
+        }
         let Some(sealed) = archive::write_archive(&collected, now.timestamp_millis())
             .ok()
             .and_then(|plain| key.seal(&plain))
@@ -563,12 +612,20 @@ impl AutoBackup {
 
     /// Brings back the chats cache and the drafts: only this account's, and only those.
     fn restore(&self, uid: &str, setup: &Setup, password: &Password) -> (Outcome, Option<Used>) {
-        let ((snapshot, drafts), used) = match self.open_newest(uid, setup, password) {
+        let ((snapshot, drafts, messages), used) = match self.open_newest(uid, setup, password) {
             Ok(opened) => opened,
             Err(e) => return (e, None),
         };
         if (self.0.app.account)().as_deref() != Some(uid) {
             return (Outcome::Data, None);
+        }
+        if let (Some(messages), Some(data)) = (messages, self.0.dirs.data.as_deref()) {
+            if let Err(e) = crate::cache::history::import(data, uid, &messages) {
+                log::warn!("cannot restore the message history: {}", e.kind());
+                return (Outcome::Data, None);
+            }
+            // The synced copy may hold what was removed since the backup was made.
+            crate::real::scrub_restored(data, uid);
         }
         (self.0.app.restore)(uid, snapshot, drafts);
         (Outcome::Restored, Some(used))
@@ -576,7 +633,8 @@ impl AutoBackup {
 }
 
 /// What a restore brings back.
-type Contents = (Option<Snapshot>, Drafts);
+/// The chat cache, the drafts and the message history of a backup.
+type Contents = (Option<Snapshot>, Drafts, Option<Vec<u8>>);
 
 /// The chats cache and drafts of `uid` in an archive's files.
 fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
@@ -596,7 +654,9 @@ fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome>
         },
         None => None,
     };
-    Ok((snapshot, drafts))
+    let messages = format!("{MESSAGES_DIR}/{uid}.json");
+    let messages = find(&messages).map(|(_, data)| data.clone());
+    Ok((snapshot, drafts, messages))
 }
 
 /// Whether the setup at `path` says its key is in the secret store.
@@ -646,6 +706,8 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
             waiting: shared.waiting,
             knows_wifi: shared.knows_wifi,
             knows_charging: shared.knows_charging,
+            history_bytes: shared.history_bytes,
+            history_cut: setup.schedule.history && setup.history_cut,
         })
     }
 

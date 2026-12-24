@@ -55,6 +55,7 @@ pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
+pub use settings::desktop_prefs;
 pub use settings::screenshot_keys;
 pub use shell::home_view;
 #[cfg(target_os = "android")]
@@ -106,8 +107,9 @@ use platform::web_back;
 use platform::{android, android_ime};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, e2ee_setup_ui, maintenance_ui,
-    muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, e2ee_setup_ui,
+    maintenance_ui, muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job,
+    storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{

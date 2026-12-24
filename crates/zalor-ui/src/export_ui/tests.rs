@@ -173,3 +173,26 @@ fn what_was_collected_is_not_exported() {
     let source = data::AppSource::new(&loaded, None);
     assert!(source.chat(&conv).is_empty());
 }
+
+/// The dialog exports what only this device's history has, not just what is loaded.
+#[test]
+fn what_is_only_in_the_history_is_exported() {
+    let local = LocalData {
+        history: |_, _| {
+            vec![IncomingMessage {
+                server_id: zalor_model::MsgId::new("9"),
+                local_id: None,
+                sender: UserId::new("2"),
+                ts: zalor_model::Timestamp(1),
+                body: MessageBody::Text("only in the history".into()),
+                reactions: zalor_model::Reactions::default(),
+            }]
+        },
+        file: |_, _| None,
+        temp: || None,
+    };
+    let loaded = data::Loaded::default();
+    let source = data::AppSource::new(&loaded, Some(local));
+    let all = source.chat(&zalor_model::ConvId::new("u:7"));
+    assert_eq!(all.len(), 1);
+}

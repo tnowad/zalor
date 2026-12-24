@@ -13,7 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
-    BankCard, GifItem, OutLink, Quote, RichText, StickerInfo, StickerSource, Urgency,
+    BankCard, ConvId, GifItem, OutLink, Quote, RichText, StickerInfo, StickerSource, Urgency,
 };
 
 /// The directory of the files, in the data directory.
@@ -75,6 +75,51 @@ fn plain(uid: &str) -> bool {
 /// `<root>/outbox/<uid>.json`; `None` for a uid that is not a plain id (never a path).
 pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     plain(uid).then(|| root.join(DIR).join(format!("{uid}.json")))
+}
+
+/// The disappearing time the user chose for a chat whose own could not be told, and when.
+pub(in crate::real) type Choices = HashMap<ConvId, (i64, i64)>;
+
+/// `<root>/outbox/<uid>.times.json`, where those are kept.
+pub(in crate::real) fn choices_path(root: &Path, uid: &str) -> Option<PathBuf> {
+    path(root, uid).map(|p| p.with_extension("times.json"))
+}
+
+/// The kept choices; none when the file is missing or cannot be read (the user is asked again).
+pub(in crate::real) fn read_choices(root: &Path, uid: &str) -> Choices {
+    let kept: Option<Vec<(String, i64, i64)>> = choices_path(root, uid)
+        .and_then(|p| fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    kept.into_iter()
+        .flatten()
+        .map(|(conv, ttl, at)| (ConvId::new(conv), (ttl, at)))
+        .collect()
+}
+
+pub(in crate::real) fn save_choices(root: &Path, uid: &str, choices: &Choices) {
+    let Some(path) = choices_path(root, uid) else {
+        return;
+    };
+    let kept: Vec<(&str, i64, i64)> = choices
+        .iter()
+        .map(|(conv, (ttl, at))| (conv.as_str(), *ttl, *at))
+        .collect();
+    let written = if kept.is_empty() {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    } else {
+        serde_json::to_vec(&kept)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| {
+                zalo_client::session::write_private_with(&path, &bytes, true)
+                    .map_err(|e| e.to_string())
+            })
+    };
+    if let Err(e) = written {
+        log::warn!("cannot keep the chosen disappearing times: {e}");
+    }
 }
 
 /// `<root>/outbox/<uid>/`, where the account's queued files are copied.

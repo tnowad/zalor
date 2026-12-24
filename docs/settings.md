@@ -209,6 +209,20 @@ The tray menu lists the five most recently active unread conversations with thei
 rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
 Windows and macOS trays keep the older menu without these.
 
+### Sounds, quiet and the lock
+
+- Each kind of notification has its own sound (Chime, Knock or Off): direct messages, groups,
+  mentions, reactions, and reminders with birthdays (`desktop.sounds`). "Play a sound" still
+  switches all of them off. On Windows and macOS the sound belongs to the notification, so Focus
+  and Do Not Disturb silence both; there Chime and Knock are two of the system's sounds.
+- When the app lock engages, message notifications already on screen are withdrawn (Linux only;
+  Windows and macOS offer no way to take one back through the library used, and Settings says so),
+  and a ringing call names nobody: one already on screen is replaced (Linux).
+- Reply, "Mark as read", replacing per chat and withdrawing need a freedesktop notification
+  server. Windows and macOS show one notification per batch, without actions.
+- macOS shows the unread count on the Dock icon; Windows in the window title; Linux on the
+  launcher icon. The tray icon carries the count (1 to 9, "9+") on all three.
+
 ### Linux desktop integration
 
 On a freedesktop notification server a notification shows "Sender (Group)" and the text (or "New
@@ -336,6 +350,29 @@ changes:
 `packaging/flatpak/cargo-sources.json` is not committed; the release flow regenerates it whenever
 `Cargo.lock` changes.
 
+## Global shortcuts
+
+Settings > General, off by default (`desktop.global_shortcuts`): show zalor, and mute or unmute the
+running call, while another application has the keyboard (`apps/zalor/src/global_keys/`).
+While zalor is locked the key still mutes, but does not unmute: unlock first.
+
+- Linux: the GlobalShortcuts portal. The desktop asks you and chooses the keys (zalor suggests
+  Ctrl+Alt+Z and Ctrl+Alt+M). Without the portal the card says that it is unavailable.
+- Windows: Ctrl+Alt+Z and Ctrl+Alt+M. macOS: Cmd+Option+Z and Cmd+Option+M. A combination that
+  another program holds is skipped (Windows; macOS may give it to both). On keyboard layouts
+  where AltGr is Ctrl+Alt, zalor takes AltGr+Z and AltGr+M while this is on.
+
+## Check for updates
+
+Settings > About (Help). The button asks GitHub for the project's public releases and compares
+versions; pre-releases count only when you run one. A final release asks only for the latest
+final release, a pre-release for the newest 30. The page offered is the project's own, built from
+the release's tag. "Check automatically" (`desktop.check_updates`,
+off by default) does the same 30 seconds after start and then daily, and shows one notification per
+new version. The request carries `User-Agent: zalor` and nothing about you or your computer.
+Nothing is downloaded or installed; "Open the release page" opens the browser. Code:
+`apps/zalor/src/update/`.
+
 ## Keyboard shortcuts
 
 `crates/zalor-ui/src/app/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
@@ -371,6 +408,9 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
 
 - The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
   (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
+- The message history is left out unless "Include message history" is on; the card shows about
+  how much it adds. As in the manual export only the newest 128 MB of messages go in, and the card
+  says when that cut some off. "Restore" adds what is there to the history on the device.
 - The passphrase is not kept. The key derived from it is, in the system's secret store: the
   keyring the login uses on the desktop (none while "Store login in system keyring" is off), a file
   sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt

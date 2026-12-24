@@ -19,3 +19,7 @@ pub const DRAFTS_DIR: &str = "drafts";
 /// The message history's name in an archive (`message-history/<uid>.json`). On disk it is a
 /// folder of its own, so this entry is read and restored through [`crate::cache::history`].
 pub const MESSAGES_DIR: &str = "message-history";
+
+/// The newest message history a backup holds at most, in bytes: the archive is built in memory
+/// and restoring one unpacks no more than 512 MB.
+pub const HISTORY_BUDGET: usize = 128 * 1024 * 1024;

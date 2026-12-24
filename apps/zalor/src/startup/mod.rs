@@ -16,6 +16,7 @@ pub mod launch;
 pub mod logging;
 pub mod signals;
 pub mod single_instance;
+pub mod usage;
 
 use std::fs;
 use std::path::{Path, PathBuf};
