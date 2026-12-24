@@ -607,6 +607,116 @@ fn select_text_ends_when_its_message_is_deleted() {
     assert_eq!(msg_select::text_mode(&rig.ctx), None);
 }
 
+// ---- swipe to reply -------------------------------------------------------------------------
+
+impl Rig {
+    fn replied(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|a| matches!(a, LogAction::Reply(_)))
+    }
+}
+
+#[test]
+fn a_swipe_towards_the_middle_replies() {
+    for platform in PLATFORMS {
+        for (sender, way) in [("lan", 1.0), ("me", -1.0)] {
+            let mut rig = Rig::new(platform, state_from(sender, vec![text("hello there")]));
+            let from = rig.at("hello there");
+            rig.frame(rig.platform.down(from));
+            let mut p = from;
+            for _ in 0..6 {
+                p.x += way * 15.0;
+                rig.frame(rig.platform.moved(p));
+            }
+            let pulled = rig.at("hello there").x - from.x;
+            assert!(
+                pulled * way > 40.0,
+                "{platform:?} {sender}: it follows ({pulled})"
+            );
+            rig.frame(rig.platform.up(p));
+            rig.idle(2);
+            assert!(rig.replied(), "{platform:?} {sender}");
+            assert!(
+                (rig.at("hello there").x - from.x).abs() < 0.5,
+                "back in place"
+            );
+            // The other way is not a reply.
+            rig.actions.clear();
+            rig.swipe(from, vec2(-way * 90.0, 0.0), 6);
+            assert!(!rig.replied(), "{platform:?} {sender}");
+        }
+    }
+}
+
+#[test]
+fn a_short_slow_swipe_or_a_scroll_does_not_reply() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, long_chat());
+        rig.tap(Pos2::new(350.0, 100.0));
+        let from = rig.at("line number 75");
+        rig.swipe(from, vec2(40.0, 0.0), 40);
+        rig.idle(3);
+        rig.swipe(from, vec2(60.0, 120.0), 8);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}");
+        // A sideways swipe leaves the log where it is.
+        let from = Pos2::new(120.0, 300.0);
+        rig.idle(60);
+        let before = rows(&rig);
+        rig.swipe(from, vec2(100.0, 20.0), 8);
+        rig.idle(3);
+        assert!(rig.replied(), "{platform:?}");
+        assert!(moved(&before, &rows(&rig)).abs() < 8.0, "{platform:?}");
+    }
+}
+
+#[test]
+fn a_swipe_from_the_screen_edge_or_in_select_text_does_nothing() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, one("hello there"));
+        let at = rig.at("hello there");
+        rig.swipe(Pos2::new(12.0, at.y), vec2(120.0, 0.0), 6);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}: the edge is Back's");
+        msg_select::begin_text(&rig.ctx, "a", rig.log.rows.as_ref().unwrap().uids[0]);
+        rig.idle(2);
+        rig.swipe(at, vec2(100.0, 0.0), 6);
+        rig.idle(3);
+        assert!(!rig.replied(), "{platform:?}: the drag selects");
+    }
+}
+
+#[test]
+fn a_pinch_or_a_cancelled_touch_does_not_reply() {
+    let mut rig = Rig::new(Platform::Winit, one("hello there"));
+    let from = rig.at("hello there");
+    let to = from + vec2(100.0, 0.0);
+    let second = |phase| Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(2),
+        phase,
+        pos: Pos2::new(300.0, 100.0),
+        force: None,
+    };
+    rig.frame(rig.platform.down(from));
+    rig.frame(vec![second(TouchPhase::Start)]);
+    rig.frame(rig.platform.moved(to));
+    rig.frame(vec![second(TouchPhase::End)]);
+    rig.frame(rig.platform.up(to));
+    rig.idle(3);
+    assert!(!rig.replied(), "a pinch");
+    rig.frame(rig.platform.down(from));
+    rig.frame(rig.platform.moved(to));
+    rig.frame(vec![touch(TouchPhase::Cancel, to), Event::PointerGone]);
+    rig.idle(3);
+    assert!(!rig.replied(), "cancelled");
+    // And the next swipe works.
+    rig.swipe(from, vec2(100.0, 0.0), 6);
+    rig.idle(3);
+    assert!(rig.replied());
+}
+
 /// The targets under a bubble are 44 pt under a finger and do not overlap each other.
 #[test]
 fn reaction_targets_are_apart_for_a_finger() {

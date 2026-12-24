@@ -42,6 +42,7 @@ mod paint;
 mod picture;
 mod rows;
 mod scroll;
+mod swipe_reply;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -295,6 +296,8 @@ pub struct MessageLog {
     asked_polls: HashSet<PollId>,
     /// The last frame drawn was laid out for a finger: the log took drags, its bubbles did not.
     finger_ready: bool,
+    /// The finger dragging a message to reply to it.
+    swipe: swipe_reply::SwipeReply,
 }
 
 /// Where the log leaves the open search's highlight for the painters of its rows.

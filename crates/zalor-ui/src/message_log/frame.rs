@@ -128,6 +128,7 @@ impl MessageLog {
         };
         let viewport_height = ui.available_height();
         if self.shown.as_ref() != Some(conv) {
+            self.swipe.reset();
             self.to_unread = crate::chat_prefs::get(ui.ctx())
                 .open_at_last_seen
                 .then(|| conv.clone());
@@ -231,6 +232,23 @@ impl MessageLog {
         {
             area = area.vertical_scroll_offset(offset);
         }
+        // A message dragged sideways keeps the log still under it.
+        let scroll_id = view.scroll_id;
+        let swiped = self.swipe.update(ui, scroll_id);
+        if let Some(uid) = swiped.reply {
+            actions.push(LogAction::Reply(uid));
+        }
+        if let Some(offset) = swiped.hold {
+            area = area
+                .vertical_scroll_offset(offset)
+                .stick_to_bottom(false)
+                .scroll_source(egui::scroll_area::ScrollSource {
+                    drag: egui::scroll_area::DragScroll::Never,
+                    ..Default::default()
+                });
+        }
+        let held = view.last_offset;
+        let swipe = &mut self.swipe;
         let settled = view.placed;
         let now = ui.input(|i| i.time);
         let sticky_visible = view.scrolled_at.is_some_and(|at| now - at < STICKY_SECS);
@@ -288,6 +306,7 @@ impl MessageLog {
                 painted.push(m.uid);
                 let album = usize::from(rows.specs[row].album).max(1);
                 let group = &messages[row..(row + album).min(messages.len())];
+                swipe.begin(ui, rect, m, held);
                 let layout = layout_group(ui, state, group, rows.specs[row], width);
                 if !rows.measured[row] {
                     measured_now.push((row, layout.height()));
@@ -299,7 +318,7 @@ impl MessageLog {
                     group,
                     rows.specs[row],
                     &layout,
-                    rect,
+                    rect.translate(vec2(swipe.shift(ui, m.uid, rect), 0.0)),
                     &mut buttons,
                 ));
             }
@@ -355,7 +374,9 @@ impl MessageLog {
                     .zip(i.pointer.latest_pos())
                     .is_some_and(|(from, at)| from.distance(at) < TAP_SLOP)
         });
-        view.at_bottom = offset >= max_offset - 1.0 || resting && view.at_bottom;
+        if swiped.hold.is_none() {
+            view.at_bottom = offset >= max_offset - 1.0 || resting && view.at_bottom;
+        }
         if view.placed && (offset - view.last_offset).abs() > 0.5 {
             view.scrolled_at = Some(now);
         }
