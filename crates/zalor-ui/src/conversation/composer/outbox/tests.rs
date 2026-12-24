@@ -155,8 +155,8 @@ fn pause_sending_is_asked_for_by_its_button() {
         .expect("the button");
     #[allow(clippy::cast_possible_truncation)]
     let pos = egui::pos2(
-        ((at.x0 + at.x1) / 2.0) as f32,
-        ((at.y0 + at.y1) / 2.0) as f32,
+        f64::midpoint(at.x0, at.x1) as f32,
+        f64::midpoint(at.y0, at.y1) as f32,
     );
     let press = |pressed| egui::Event::PointerButton {
         pos,

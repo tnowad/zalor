@@ -59,8 +59,9 @@ fn connection_said_id(ctx: &egui::Context) -> Id {
 /// The window says where the connection stands (its banner): the composer's line leaves that
 /// out, so that there is one connection line.
 pub(crate) fn connection_said(ctx: &egui::Context) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(connection_said_id(ctx), pass));
+    // Both ask the context, which must not be locked then.
+    let (id, pass) = (connection_said_id(ctx), ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.insert_temp(id, pass));
 }
 
 /// Whether the queue has something for the user while no chat is open: the words for it.
@@ -227,7 +228,8 @@ impl Panel {
                 .request_repaint_after(std::time::Duration::from_secs_f64(CALM));
         }
         let pass = ui.ctx().cumulative_pass_nr();
-        let said = ui.data(|d| d.get_temp(connection_said_id(ui.ctx()))) == Some(pass);
+        let id = connection_said_id(ui.ctx());
+        let said = ui.data(|d| d.get_temp(id)) == Some(pass);
         if let Some(words) = line(state, conv, patient, said) {
             let p = crate::theme::palette(ui);
             let view = listed(state, Some(conv)).next().is_some();

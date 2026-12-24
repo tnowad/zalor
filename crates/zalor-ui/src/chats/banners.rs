@@ -152,6 +152,22 @@ fn unshown_banner(count: u32, lost: u32) -> Banner {
     }
 }
 
+/// With no chat open, what waits for chats that are gone is offered here.
+fn queue_banner(state: &State) -> Option<Banner> {
+    if state.active().is_some() || state.account().is_none() {
+        return None;
+    }
+    Some(Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: crate::composer::waiting_words(state)?,
+        hover: None,
+        tone: Tone::Normal,
+        button: Some((BannerAction::ViewOutbox, t("outbox.view"))),
+        close: None,
+        whole: false,
+    })
+}
+
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     let mut out = Vec::new();
     if client_gone {
@@ -213,20 +229,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             }),
         }
     }
-    if state.active().is_none()
-        && state.account().is_some()
-        && let Some(words) = crate::composer::waiting_words(state)
-    {
-        out.push(Banner {
-            icon: Some(icons::WARNING_CIRCLE),
-            text: words,
-            hover: None,
-            tone: Tone::Normal,
-            button: Some((BannerAction::ViewOutbox, t("outbox.view"))),
-            close: None,
-            whole: false,
-        });
-    }
+    out.extend(queue_banner(state));
     out.extend(maintenance_banner(state, now));
     if let Some(error) = state.last_error()
         && state.terminated() != Some(error)
