@@ -58,6 +58,24 @@
 - In a noisy place a call offers "turn up the volume".
 - Call history: all, missed or one chat's calls, with call back, from the Tools menu or
   Settings > Calls.
+### End-to-end encrypted chats
+- Encrypted groups now take photos, files, videos, voice messages, GIFs, links with their card and
+  contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards, links with their
+  card and videos as video messages. Bank cards are still refused. None of this has been checked
+  against Zalo yet.
+- Photos get their own encrypted thumbnail; large files are encrypted and saved without being
+  loaded into memory.
+- Messages can be forwarded into encrypted chats, your own encrypted messages too.
+- The names of photos, files, videos and recordings of encrypted chats are no longer readable by
+  Zalo's upload server.
+- A message that could not be read fills in when the sender's key arrives.
+- A failed photo, file, video, voice message or contact card can be sent again.
+- Forwarding text or a card out of an encrypted chat, saving it to My Documents and pinning a
+  message now ask first: the copy won't be encrypted.
+- Encrypted messages carry the chat's disappearing time (not checked against Zalo).
+- A forwarded caption that fails is retried on its own, without sending the photo or video again.
+- Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
+  folder after a crash: it is removed at the next start.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

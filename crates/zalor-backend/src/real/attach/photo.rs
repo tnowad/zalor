@@ -215,6 +215,24 @@ fn jpeg_name(name: &str) -> String {
     format!("{stem}.jpg")
 }
 
+/// The longest side of an encrypted photo's own thumbnail.
+const THUMB_MAX_SIDE: u32 = 360;
+const THUMB_MAX_BYTES: u64 = 200 * 1024;
+
+/// A small JPEG of a prepared photo, `None` when it is small already or cannot be made. An
+/// encrypted photo needs its own: the server cannot shrink ciphertext.
+pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(data).ok()?;
+    if img.width().max(img.height()) <= THUMB_MAX_SIDE {
+        return None;
+    }
+    encode_jpeg_under(
+        &img.thumbnail(THUMB_MAX_SIDE, THUMB_MAX_SIDE),
+        THUMB_MAX_BYTES,
+    )
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

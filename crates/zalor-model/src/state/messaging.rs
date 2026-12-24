@@ -5,11 +5,14 @@ use crate::window::MessageWindow;
 
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
+use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
+use crate::attach::Upload;
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp};
 use crate::reactions::Reactions;
+use crate::system_line::encode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ingest {
@@ -23,6 +26,28 @@ impl State {
     /// The sender recalled `msg`.
     /// Rewrites a system line (its `rev` moves, so the log lays it out again).
     pub(super) fn notice_updated(&mut self, conv: &ConvId, msg: &MsgId, text: String) {
+        self.replace_body(conv, msg, MessageBody::Notice(text), |old| {
+            matches!(old, MessageBody::Notice(_))
+        });
+    }
+
+    /// Only the placeholder is replaced: a recalled or deleted row stays as it is.
+    pub(super) fn message_revealed(&mut self, conv: &ConvId, msg: &MsgId, body: MessageBody) {
+        self.replace_body(conv, msg, body, |old| {
+            matches!(old, MessageBody::Text(t)
+                if t == UNREADABLE_TEXT || t == GROUP_UNREADABLE_TEXT)
+        });
+    }
+
+    /// Gives the message `msg` the body `body` when `replaces` says so of its old one, and the
+    /// chat list's preview with it.
+    fn replace_body(
+        &mut self,
+        conv: &ConvId,
+        msg: &MsgId,
+        body: MessageBody,
+        replaces: impl Fn(&MessageBody) -> bool,
+    ) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
@@ -31,8 +56,8 @@ impl State {
         };
         let updated = window
             .update(uid, |m| {
-                if matches!(m.body, MessageBody::Notice(_)) {
-                    m.body = MessageBody::Notice(text);
+                if replaces(&m.body) {
+                    m.body = body;
                 }
             })
             .cloned();
@@ -48,7 +73,6 @@ impl State {
             c.rev += 1;
         }
     }
-
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
         let found = self
             .windows
@@ -258,7 +282,7 @@ impl State {
         Some(local_id)
     }
 
-    /// Re-sends a failed text or sticker message with the same local id.
+    /// Re-sends a failed message of our own with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
@@ -312,6 +336,14 @@ impl State {
                     local_id,
                     gif: self.gifs.sent(local_id)?.clone(),
                 })
+            }
+            MessageBody::Attachment(_) | MessageBody::Contact(_) => {
+                let command = self.pending_sends.get(&local_id)?.clone();
+                // The progress chip of an upload comes back with it.
+                if let Some(upload) = Upload::of(conv, &command) {
+                    self.uploads.insert(local_id, upload);
+                }
+                Command::Attach(command)
             }
             _ => return None,
         };
@@ -448,6 +480,23 @@ impl State {
                 .is_some_and(|m| m.status == DeliveryStatus::Pending)
         {
             window.update(uid, |m| m.status = DeliveryStatus::Failed { reason });
+        }
+    }
+
+    pub(super) fn caption_failed(
+        &mut self,
+        conv: &ConvId,
+        text: String,
+        reason: String,
+        at: Timestamp,
+    ) {
+        self.set_error(encode(
+            &format!("The caption was not sent: {reason}"),
+            "err.forward_caption",
+            &[("e", &reason)],
+        ));
+        if let Some(local_id) = self.insert_pending(conv, MessageBody::Text(text), at) {
+            self.send_failed(conv, local_id, reason);
         }
     }
 
