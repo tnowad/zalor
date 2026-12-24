@@ -759,9 +759,7 @@ mod tests {
         let path = d.data.join("media/me/ZaloDownloads/a.pdf");
         put(&path, 4);
         let now = now_ms();
-        let entry = |at_ms: u64| {
-            serde_json::json!({"path": path.display().to_string(), "size": 4, "at_ms": at_ms})
-        };
+        let entry = |at_ms: u64| serde_json::json!({"path": path.display().to_string(), "size": 4, "at_ms": at_ms});
         let index = serde_json::json!({
             "version": 1,
             "files": {"old": entry(now - 60_000), "new": entry(now)},
@@ -775,5 +773,4 @@ mod tests {
         assert_eq!(delete_items(&d, "me", &["new".to_owned()]).unwrap(), 4);
         assert!(!path.exists());
     }
-
 }

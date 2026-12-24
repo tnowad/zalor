@@ -187,15 +187,20 @@ fn same_type(path: &Path, name: &str) -> bool {
             == zalor_model::storage::OpenCheck::Open
 }
 
-/// Creates `dir/name`, or `dir/stem (n).ext` for the first `n` that is free. Creating the file
-/// is what takes the name, so two downloads finishing together never share one.
-fn create_unique(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+/// `name`, then `stem (n).ext` for `n` from 1.
+fn candidates(name: &str) -> impl Iterator<Item = String> {
     let (stem, ext) = match name.rsplit_once('.') {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
     };
-    let numbered = (1..10_000).map(|n| format!("{stem} ({n}){ext}"));
-    for candidate in std::iter::once(name.to_owned()).chain(numbered) {
+    let numbered = (1..10_000).map(move |n| format!("{stem} ({n}){ext}"));
+    std::iter::once(name.to_owned()).chain(numbered)
+}
+
+/// Creates the first of [`candidates`] that is free in `dir`. Creating the file is what takes
+/// the name, so two downloads finishing together never share one.
+fn create_unique(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+    for candidate in candidates(name) {
         let path = dir.join(candidate);
         match File::options().write(true).create_new(true).open(&path) {
             Ok(file) => return Ok((path, file)),
@@ -207,9 +212,46 @@ fn create_unique(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-/// Writes `bytes` to a new file of `dir` called `name` or close to it ([`create_unique`]) and
-/// returns its path. Nothing is overwritten, and a failed write leaves no file.
+/// A hidden file in `dir` to write a download into, removed when dropped.
+fn temp_in(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".zalor-").suffix(".part");
+    // Like any new file (less the umask), not the owner-only default of a temporary one.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    builder.tempfile_in(dir)
+}
+
+/// Writes `bytes` to a new file of `dir` called `name` or close to it ([`candidates`]) and
+/// returns its path. Nothing is overwritten, and a failed write leaves no file. The bytes go to
+/// a temporary file that takes the name once complete, so a killed process leaves no cut-off
+/// file under it.
 pub(super) fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let failed = |e: io::Error| format!("cannot write {}: {e}", dir.join(name).display());
+    let mut temp = temp_in(dir).map_err(failed)?;
+    temp.write_all(bytes).map_err(failed)?;
+    for candidate in candidates(name) {
+        let path = dir.join(candidate);
+        temp = match temp.persist_noclobber(&path) {
+            Ok(_) => return Ok(path),
+            Err(e)
+                if e.error.kind() == io::ErrorKind::AlreadyExists
+                    || path.symlink_metadata().is_ok() =>
+            {
+                e.file
+            }
+            // The file system cannot rename without overwriting.
+            Err(e) => {
+                drop(e);
+                return write_in_place(dir, name, bytes);
+            }
+        };
+    }
+    Err(failed(io::ErrorKind::AlreadyExists.into()))
+}
+
+/// [`write_new`] straight into the file that takes the name.
+fn write_in_place(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let (path, mut file) = create_unique(dir, name)
         .map_err(|e| format!("cannot write {}: {e}", dir.join(name).display()))?;
     let written = file.write_all(bytes);
@@ -622,6 +664,28 @@ mod tests {
         // A folder of that name is in the way too.
         std::fs::create_dir(dir.path().join("noext")).unwrap();
         assert_eq!(write("noext"), dir.path().join("noext (1)"));
+    }
+
+    /// The temporary file is gone, and the download is as readable as any other new file.
+    #[test]
+    fn a_written_file_is_the_only_one_and_has_the_usual_permissions() {
+        let dir = zalo_client::testing::TempDir::new("zalor-written");
+        let path = write_new(dir.path(), "a.pdf", b"x").unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let usual = dir.path().join("usual");
+        std::fs::write(&usual, b"x").unwrap();
+        let permissions = |p: &Path| std::fs::metadata(p).unwrap().permissions();
+        assert_eq!(permissions(&path), permissions(&usual));
+    }
+
+    /// The way for file systems that cannot rename without overwriting.
+    #[test]
+    fn writing_in_place_overwrites_nothing() {
+        let dir = zalo_client::testing::TempDir::new("zalor-in-place");
+        let first = write_in_place(dir.path(), "a.pdf", b"1").unwrap();
+        let second = write_in_place(dir.path(), "a.pdf", b"2").unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(first).unwrap(), b"1");
     }
 
     #[test]

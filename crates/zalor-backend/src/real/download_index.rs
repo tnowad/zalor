@@ -6,7 +6,7 @@
 //! | one JSON file per account, `download-index/<uid>.json`: URL to `{path, size, ...}` | `Media.db` `file(localPath, folderPath, ...)`; "a file with `localPath` that exists is opened, not downloaded again" |
 //! | a file opened with the system's app is kept in `<data>/media/<uid>/ZaloDownloads/` | `media/<uid>/ZaloDownloads/` |
 //! | an entry is used only while the file exists and has the recorded size | the `localPath` existence check (and `verifyChecksum` for a forwarded file) |
-//! | an entry of a kept (not saved) file is dropped, and its file deleted, [`SHELF_LIFE_MS`] after the download | `enable_expired: true`, `min_shelf_life*: 7` days (`getMediaTTL`) |
+//! | an entry of a kept (not saved) file is dropped, and its file deleted, [`SHELF_LIFE_MS`] after the download; the file only while it is still what was downloaded ([`DownloadIndex::may_delete`]) | `enable_expired: true`, `min_shelf_life*: 7` days (`getMediaTTL`) |
 //!
 //! Deviations: the original counts the shelf life from when the server stops serving the file;
 //! zalor counts from the download. A file saved to the user's own downloads folder never expires
@@ -94,8 +94,7 @@ impl DownloadIndex {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
         meta.is_file()
             && meta.len() == entry.size
-            && modified
-                .is_some_and(|m| m.as_millis() <= u128::from(entry.at_ms) + MTIME_SLACK_MS)
+            && modified.is_some_and(|m| m.as_millis() <= u128::from(entry.at_ms) + MTIME_SLACK_MS)
     }
 
     /// Drops the entry of `url` (the caller deletes the file, if it [may](Self::may_delete)).
