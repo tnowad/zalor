@@ -137,5 +137,8 @@ fn a_failed_recall_shows_the_originals_two_errors() {
         code: Some(5),
         reason: String::new(),
     });
-    assert_eq!(s.last_error(), Some("Recall of messages failed (5)"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("Recall of messages failed (5)")
+    );
 }

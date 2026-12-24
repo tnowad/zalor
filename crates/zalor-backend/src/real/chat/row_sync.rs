@@ -243,7 +243,7 @@ pub(in crate::real) async fn report_message<T: Transport + 'static>(
 ) -> Result<(), String> {
     let (kind, id) = map::parse_conv(conv).ok_or_else(|| format!("{conv:?} cannot be reported"))?;
     if kind != ThreadKind::User {
-        return Err("only a person's message can be reported".to_owned());
+        return Err(zalor_ui::i18n::t("err.person_report").to_owned());
     }
     let request = zalo_client::api::report::ReportMessage {
         to_id: id.to_owned(),

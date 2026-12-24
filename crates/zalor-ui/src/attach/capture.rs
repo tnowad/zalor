@@ -197,7 +197,7 @@ pub fn crop_png(img: &RgbaImage, rect: Option<PixelRect>) -> Result<Vec<u8>, Str
         return Err(t("attach.err_capture_empty").into());
     }
     if rect.is_some_and(|r| r.width == 0 || r.height == 0) {
-        return Err("the selection is empty".into());
+        return Err(crate::i18n::t("err.selection_empty").to_owned());
     }
     let view = match rect {
         Some(r) => image::imageops::crop_imm(img, r.x, r.y, r.width, r.height).to_image(),

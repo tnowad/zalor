@@ -140,8 +140,11 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
             icon: Some(icons::WIFI_SLASH),
-            text: tf("banners.disconnected", &[("reason", reason)]),
-            hover: Some(reason.to_owned()),
+            text: tf(
+                "banners.disconnected",
+                &[("reason", &crate::system_line::message(reason))],
+            ),
+            hover: Some(crate::system_line::message(reason)),
             tone: Tone::Error,
             button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
             close: None,
@@ -188,8 +191,8 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     {
         out.push(Banner {
             icon: Some(icons::WARNING_CIRCLE),
-            text: error.to_owned(),
-            hover: Some(error.to_owned()),
+            text: crate::system_line::message(error),
+            hover: Some(crate::system_line::message(error)),
             tone: Tone::Warn,
             button: None,
             close: Some((BannerAction::DismissError, t("common.dismiss"))),
@@ -200,8 +203,8 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     if let Some(info) = state.info() {
         out.push(Banner {
             icon: Some(icons::CHECK),
-            text: info.to_owned(),
-            hover: Some(info.to_owned()),
+            text: crate::system_line::message(info),
+            hover: Some(crate::system_line::message(info)),
             tone: Tone::Normal,
             button: None,
             close: Some((BannerAction::DismissInfo, t("common.dismiss"))),

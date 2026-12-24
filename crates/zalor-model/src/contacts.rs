@@ -327,7 +327,11 @@ impl Contacts {
                 self.unseen.insert(user.clone());
                 self.received.retain(|r| r.user != user);
                 self.received.insert(0, request);
-                Notice::Info(format!("{name} sent you a friend request"))
+                Notice::Info(crate::system_line::encode(
+                    &format!("{name} sent you a friend request"),
+                    "info.friend_request",
+                    &[("name", &name)],
+                ))
             }
             ContactsEvent::RequestResolved {
                 user,
@@ -420,7 +424,7 @@ impl Contacts {
             }
             ContactsEvent::ActionFailed { user, reason } => {
                 self.busy.remove(&user);
-                Notice::Error(reason)
+                Notice::Error(crate::system_line::plain(&reason))
             }
             ContactsEvent::BlockedLoaded(list) => {
                 self.blocked = list;
@@ -496,7 +500,7 @@ impl Contacts {
             }
             ContactsEvent::InviteFailed { group, reason } => {
                 self.invites_busy.remove(&group);
-                Notice::Error(reason)
+                Notice::Error(crate::system_line::plain(&reason))
             }
         }
     }

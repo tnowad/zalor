@@ -67,7 +67,7 @@ pub fn command<T: Transport + 'static>(
         (None, GifCommand::Send { conv, local_id, .. }) => emit(ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "not signed in".into(),
+            reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
         }),
         (
             Some(live),

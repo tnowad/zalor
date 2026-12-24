@@ -515,7 +515,7 @@ impl PendingNotice {
             return None;
         }
         let mut preview = task_preview(state, &message.sender, &message.body)
-            .unwrap_or_else(|| crate::call_text::localize(&message.body.preview_text()));
+            .unwrap_or_else(|| crate::system_line::body_line(&message.body));
         if state.not_encrypted(Some(&message.server_id), &message.body) {
             preview = format!("{}: {preview}", crate::i18n::t("e2ee.plain_mark"));
         }

@@ -162,7 +162,7 @@ impl<P: Platform> Runner<P> {
         });
         if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
-                message: format!("Could not remove the stored session: {e}"),
+                message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
         self.start_qr();
@@ -205,7 +205,7 @@ impl<P: Platform> Runner<P> {
         .await;
         if let Err(e) = forgotten {
             self.emit(ClientEvent::Error {
-                message: format!("Could not remove the stored session: {e}"),
+                message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
         self.connection = ConnectionState::Offline;

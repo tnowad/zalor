@@ -31,7 +31,7 @@ pub(in crate::real) fn on_qr_event(event: &QrEvent, events: &EventSink) {
         QrEvent::Confirmed => return,
         QrEvent::Expired => ClientEvent::QrExpired,
         QrEvent::Declined => ClientEvent::LoginFailed {
-            reason: "The login was declined on the phone.".into(),
+            reason: zalor_ui::i18n::t("err.login_declined").to_owned(),
         },
     };
     emit_to(events, e);
@@ -47,11 +47,15 @@ pub(in crate::real) async fn qr_flow<P: Platform>(
     let p = platform.clone();
     let device = match blocking(move || p.login_device()).await {
         Ok(d) => d,
-        Err(e) => return fail(format!("Cannot prepare the device id: {e}")),
+        Err(e) => {
+            return fail(zalor_ui::i18n::tf("err.device_id", &[("e", &e.clone())]));
+        }
     };
     let transport = match platform.transport(&device.user_agent, CookieJar::new()) {
         Ok(t) => t,
-        Err(e) => return fail(format!("Cannot build the HTTP client: {e}")),
+        Err(e) => {
+            return fail(zalor_ui::i18n::tf("err.http_client", &[("e", &e.clone())]));
+        }
     };
     let client = ApiClient::new(transport, device.client_info(), HostMap::new());
     let pre_login = ParamCodec::new(client.info());
@@ -97,10 +101,7 @@ pub(in crate::real) async fn signed_in<P: Platform>(
         emit_to(
             events,
             ClientEvent::Error {
-                message: format!(
-                    "Signed in, but the session could not be saved ({e}); the next start will \
-                     ask for a QR scan again."
-                ),
+                message: zalor_ui::i18n::tf("err.session_not_saved", &[("e", &e.clone())]),
             },
         );
     }

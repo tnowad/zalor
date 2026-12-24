@@ -262,7 +262,12 @@ async fn send_photos<T: Transport + 'static>(
 ) {
     let Some(dest) = dest(&conv) else {
         for i in items {
-            report(&live, &conv, i.local_id, Err("unknown conversation".into()));
+            report(
+                &live,
+                &conv,
+                i.local_id,
+                Err(zalor_ui::i18n::t("err.no_such_conv").to_owned()),
+            );
         }
         return;
     };
@@ -354,7 +359,7 @@ async fn send_one_photo<T: Transport + 'static>(
     .await
     .map_err(|e| error_text(&e))?;
     let Uploaded::Photo { photo_id, urls } = uploaded else {
-        return Err("the upload answered with a file".into());
+        return Err(zalor_ui::i18n::t("err.file_back").to_owned());
     };
     log::debug!(
         "photo uploaded: urls thumb {} org {} hd {}, sizes {:?}/{:?}/{:?}",
@@ -467,14 +472,14 @@ async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, it
 /// Why a file cannot be sent before uploading it, per the PC defaults.
 pub(super) fn file_refusal(name: &str, size: u64) -> Option<String> {
     if upload::is_blocked_file(name) {
-        Some(format!(
-            "Zalo does not allow sending .{} files",
-            upload::extension(name)
+        Some(zalor_ui::i18n::tf(
+            "err.file_kind",
+            &[("e", upload::extension(name))],
         ))
     } else if size > FILE_MAX_BYTES {
-        Some(format!(
-            "the file is over {} MB",
-            FILE_MAX_BYTES / 1024 / 1024
+        Some(zalor_ui::i18n::tf(
+            "err.file_big",
+            &[("mb", &(FILE_MAX_BYTES / 1024 / 1024).to_string())],
         ))
     } else {
         None
@@ -556,7 +561,7 @@ async fn send_one_file<T: Transport + 'static>(
     .await
     .map_err(|e| error_text(&e))?;
     let Uploaded::File { file_id, url } = uploaded else {
-        return Err("the upload answered with a photo".into());
+        return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
     if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
         let fields = zalo_e2ee::outgoing::FileFields {
@@ -610,7 +615,7 @@ async fn send_contact<T: Transport + 'static>(
         let dest = dest(&conv).ok_or("unknown conversation")?;
         // No E2EE form of this yet; never send it in the clear into an encrypted chat.
         if super::e2ee::attach::encrypted(&live, &dest) {
-            return Err("contact cards cannot be sent in an end-to-end encrypted chat yet".into());
+            return Err(zalor_ui::i18n::t("err.contact_e2ee").to_owned());
         }
         let qr = GetQr {
             uids: vec![contact.clone()],
@@ -654,7 +659,7 @@ async fn send_bank<T: Transport + 'static>(
         let dest = dest(&conv).ok_or("unknown conversation")?;
         // No E2EE form of this yet; never send it in the clear into an encrypted chat.
         if super::e2ee::attach::encrypted(&live, &dest) {
-            return Err("bank cards cannot be sent in an end-to-end encrypted chat yet".into());
+            return Err(zalor_ui::i18n::t("err.bank_e2ee").to_owned());
         }
         super::e2ee::attach::still_plain(&live, &conv)?;
         let send = SendBankCard {

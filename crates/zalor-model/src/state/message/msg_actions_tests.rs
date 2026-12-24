@@ -185,7 +185,10 @@ fn forward_results_show_a_line() {
         sent: vec![ConvId::new("b")],
         failed: vec![],
     });
-    assert_eq!(s.info(), Some("Forwarded to 1 conversation"));
+    assert_eq!(
+        s.info().and_then(|t| t.lines().next()),
+        Some("Forwarded to 1 conversation")
+    );
     s.apply(ClientEvent::Forwarded {
         sent: vec![],
         failed: vec![(ConvId::new("a"), "refused".into())],
@@ -237,7 +240,10 @@ fn delete_for_me_removes_the_message_and_fixes_the_preview() {
         msg: MsgId::new("3"),
         reason: "offline".into(),
     });
-    assert_eq!(s.last_error(), Some("offline"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("offline")
+    );
 }
 
 #[test]

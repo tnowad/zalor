@@ -458,7 +458,13 @@ impl ContactsView {
                                     } else {
                                         "contacts.label_add"
                                     };
-                                    tf(key, &[("name", &l.display_name())])
+                                    tf(
+                                        key,
+                                        &[(
+                                            "name",
+                                            &crate::system_line::sentence(&l.display_name()),
+                                        )],
+                                    )
                                 })
                                 .collect();
                             let block = if blocked {

@@ -432,7 +432,9 @@ impl Service {
                 && at.saturating_duration_since(self.changed_at) < VIDEO_STALE
         });
         match (watching, self.awake.is_some()) {
-            (true, false) => self.awake = Some(inhibit::hold("Playing a video")),
+            (true, false) => {
+                self.awake = Some(inhibit::hold(zalor_ui::i18n::t("system.playing_video")));
+            }
             (false, true) => self.awake = None,
             _ => {}
         }

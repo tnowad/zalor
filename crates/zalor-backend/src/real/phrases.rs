@@ -21,6 +21,43 @@ fn phone_key(status: SyncDeviceStatus) -> &'static str {
     }
 }
 
+/// What could not be done, for [`could_not`]; each has a phrase `err.what.<words_joined>`.
+#[cfg(test)]
+pub(super) const WHAT: [&str; 24] = [
+    "pin the poll",
+    "create the poll",
+    "vote",
+    "add the option",
+    "lock the poll",
+    "send the poll to the group",
+    "create the reminder",
+    "save the reminder",
+    "delete the reminder",
+    "answer the reminder",
+    "create the note",
+    "save the note",
+    "accept the friend request",
+    "block this Official Account",
+    "block this person",
+    "cancel the friend request",
+    "change who sees your diary",
+    "decline the friend request",
+    "decline the invitation",
+    "dismiss this suggestion",
+    "join the group",
+    "remove this friend",
+    "send the friend request",
+    "unblock this person",
+];
+
+/// "Could not {what}: {e}" in the app's language. `what` is the English the log has.
+pub(super) fn could_not(what: &str, e: &zalo_client::Error) -> String {
+    let key = format!("err.what.{}", what.replace(' ', "_"));
+    let words = zalor_ui::i18n::t_dyn(&key);
+    let words = if words == key { what } else { words };
+    tf("err.could_not", &[("what", words), ("e", &e.to_string())])
+}
+
 /// Every key [`sync_event_text`] and the phone-sync task ask for (the tests check each exists in
 /// both languages).
 #[cfg(test)]
@@ -174,6 +211,18 @@ mod tests {
             for lang in [Lang::En, Lang::Vi] {
                 with_lang(lang, || {
                     assert_ne!(tf(key, &[]), *key, "{key} is missing in {lang:?}");
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn every_failed_act_is_translated() {
+        for what in WHAT {
+            let key = format!("err.what.{}", what.replace(' ', "_"));
+            for lang in [Lang::En, Lang::Vi] {
+                with_lang(lang, || {
+                    assert_ne!(zalor_ui::i18n::t_dyn(&key), key, "{lang:?}");
                 });
             }
         }

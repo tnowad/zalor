@@ -4,13 +4,11 @@ use super::{Parsed, action, first, localised, object, or, parse_content, quote, 
 use crate::api::GroupMsg;
 use serde_json::Value;
 
-/// The text of a system or custom line: the phone's rendered label, else the localised `msg`
-/// (`params.msg`, `params.customMsg.msg`, `params.custom_message.msg`).
+/// The text of a system or custom line: the localised `msg` (`params.msg`,
+/// `params.customMsg.msg`, `params.custom_message.msg`), which has a language, else the phone's
+/// rendered label, which has whatever language it was rendered in.
 pub(super) fn notice_text(m: &GroupMsg, c: &Value, p: &Value, names: Names<'_>) -> String {
     let label = s(c, "label");
-    if !label.is_empty() {
-        return label;
-    }
     let custom = p.get("customMsg").cloned().unwrap_or(Value::Null);
     let admin = object(p.get("custom_message"));
     for (found, highlights) in [
@@ -19,11 +17,18 @@ pub(super) fn notice_text(m: &GroupMsg, c: &Value, p: &Value, names: Names<'_>) 
         (admin.get("msg"), admin.get("highLightsV2")),
     ] {
         let Some(msg) = found else { continue };
+        // A bare string is no better than the label.
+        if !msg.is_object() && !label.is_empty() {
+            continue;
+        }
         // `%1$s` placeholders name users and times (`highLightsV2`).
         let line = template::substitute(&localised(msg), highlights, &|uid| known_name(names, uid));
         if !line.is_empty() {
             return line;
         }
+    }
+    if !label.is_empty() {
+        return label;
     }
     let title = first(c, &["title", "description"]);
     if !title.is_empty() {
@@ -286,7 +291,7 @@ pub type Names<'a> = &'a dyn Fn(&str) -> Option<String>;
 pub(super) fn known_name(names: Names<'_>, uid: &str) -> String {
     names(uid)
         .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Someone".to_owned())
+        .unwrap_or_else(|| super::word("Someone", "Ai đó").to_owned())
 }
 
 /// [`parse`], with `names` to fill in the users a system line mentions without naming them.

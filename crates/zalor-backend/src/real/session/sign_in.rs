@@ -311,7 +311,7 @@ impl<P: Platform> Runner<P> {
             Ok(cfg) => cfg,
             Err(e) => {
                 self.emit(ClientEvent::Error {
-                    message: format!("Realtime updates are unavailable: {e}"),
+                    message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
                 });
                 return;
             }

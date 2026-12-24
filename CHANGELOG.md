@@ -47,6 +47,27 @@
 - zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
   reminders, pins, reports, link previews, forwards and My Documents.
 
+### Language
+- System lines in a chat, its chat-list preview and notifications are in the app's language,
+  also after the language is changed. A Vietnamese user no longer reads "Bạn voted in the poll".
+  Lines cached by an earlier version stay as they were written.
+- Previews such as "[Image]", "Message recalled" and "Missed call" are translated in
+  notifications, starred messages, the notification centre and copies.
+- English call lines from the server's chat list ("Missed video call") are translated too, and
+  English no longer says "You was added to the group".
+- Errors and results in banners, history notices, upload and call failures, poll and group-name
+  checks and the desktop's "keeps awake" reasons are in the app's language. The detail after the
+  colon still comes from the library or server in English.
+- Vietnamese wording is consistent: "file" and "link" (not "tệp" and "liên kết"), one tone-mark
+  spelling ("xóa", "hủy"), "phó nhóm" for a group admin, and a few untranslated or wrong strings
+  ("Busy", "Không tồn tại" for a missing camera).
+- A name, a group name or a server's text can no longer be read as a system line or change one.
+  A message that only reads like a marker ("Missed call") is shown as typed in notifications,
+  quotes, forwards, the notification centre and starred messages.
+- The launcher's chat results and the friend-request banner are translated.
+- Android: the notification words "Accept", "Decline", "Not sent" and "Call in progress" follow
+  the app's language.
+
 ### Security
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.

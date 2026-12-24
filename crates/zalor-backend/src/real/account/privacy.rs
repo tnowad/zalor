@@ -39,7 +39,10 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: PrivacyCommand
             Ok(data) => loaded(&data),
             Err(e) => {
                 log::warn!("cannot load the privacy settings: {e}");
-                PrivacyEvent::LoadFailed(format!("Could not load the privacy settings: {e}"))
+                PrivacyEvent::LoadFailed(zalor_ui::i18n::tf(
+                    "err.privacy_load",
+                    &[("e", &e.to_string())],
+                ))
             }
         },
         PrivacyCommand::Set { key, value } => {
@@ -53,7 +56,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: PrivacyCommand
                     log::warn!("cannot change {}: {e}", key.wire());
                     PrivacyEvent::UpdateFailed {
                         key,
-                        reason: format!("Could not change the privacy setting: {e}"),
+                        reason: zalor_ui::i18n::tf("err.privacy_save", &[("e", &e.to_string())]),
                     }
                 }
             }

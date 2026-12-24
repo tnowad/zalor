@@ -24,10 +24,15 @@ use egui::vec2;
 use std::ops::Range;
 use std::sync::Arc;
 use zalor_model::MessageBody;
+use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 
 /// The text of a [`Visual::Text`] body, and whether it is a muted (italic, grey) line.
 pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
     match body {
+        // What this computer could not decrypt is kept as the app's sentence.
+        MessageBody::Text(t) if t == UNREADABLE_TEXT || t == GROUP_UNREADABLE_TEXT => {
+            (crate::system_line::localize(t), true)
+        }
         MessageBody::Text(t) => (t.clone(), false),
         MessageBody::RichText(r) => (r.text.clone(), false),
         MessageBody::Call(c) => (
@@ -48,7 +53,7 @@ pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
             };
             (t(known).to_owned(), true)
         }
-        other => (other.preview_text(), false),
+        other => (crate::system_line::localize(&other.preview_text()), false),
     }
 }
 

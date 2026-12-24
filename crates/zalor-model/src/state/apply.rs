@@ -37,7 +37,7 @@ impl State {
                 if let Session::QrLogin(qr) = &mut self.session {
                     qr.phase = QrPhase::Failed { reason };
                 } else {
-                    self.last_error = Some(reason);
+                    self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
             ClientEvent::Restored(snapshot) => self.restore(*snapshot),
@@ -95,7 +95,7 @@ impl State {
                 self.message_deleted(&conv, &msg);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
-            ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
+            ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
                 conv,
@@ -160,10 +160,12 @@ impl State {
             ClientEvent::LastOnline { users } => self.last_online_loaded(&users),
             ClientEvent::UnreadCleared { conv } => self.unread_cleared(&conv),
             ClientEvent::HistoryUnavailable { conv, reason } => {
-                self.history_unavailable(conv, reason);
+                self.history_unavailable(conv, crate::system_line::plain(&reason));
             }
-            ClientEvent::Terminated { reason } => self.set_terminated(reason),
-            ClientEvent::Error { message } => self.set_error(message),
+            ClientEvent::Terminated { reason } => {
+                self.set_terminated(crate::system_line::plain(&reason));
+            }
+            ClientEvent::Error { message } => self.set_outside_error(message),
             event @ (ClientEvent::MediaLoaded { .. }
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
@@ -278,7 +280,8 @@ impl State {
         self.terminated = None;
         self.session_expired = false;
         self.kept_account = None;
-        self.last_error = reason;
+        // It may quote the server's words: never a kept line.
+        self.last_error = reason.map(|r| crate::system_line::plain(&r));
     }
 
     pub(super) fn clear_account_data(&mut self) {

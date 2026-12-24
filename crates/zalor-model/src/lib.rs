@@ -93,6 +93,7 @@ use message::pins;
 pub use message::quick;
 use message::reactions;
 pub use message::recall;
+pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;

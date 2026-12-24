@@ -170,7 +170,7 @@ pub(in crate::real) fn ack<T: Transport + 'static>(
         Ok(_) => ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "the server returned no message id".into(),
+            reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         },
         Err(e) => ClientEvent::SendFailed {
             conv,

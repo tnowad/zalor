@@ -323,8 +323,8 @@ pub fn parse_event_id(id: &MsgId) -> Option<(i64, i64, UserId)> {
     Some((ttl, sub, UserId::new(parts.next()?)))
 }
 
-/// The English text of the line, kept in the log so the chat list, search and copies read
-/// sensibly; the window draws the line again in the language of the app (`STR_SET_TTL_INFO`,
+/// The English text of the line, the fallback of the line kept in the log
+/// ([`crate::system_line`]); the window words it in the language of the app (`STR_SET_TTL_INFO`,
 /// `STR_STOP_TTL_INFO`).
 pub fn english_line(actor: &str, ttl_ms: i64) -> String {
     match humanize(ttl_ms) {

@@ -344,7 +344,7 @@ async fn send_entry<T: Transport + 'static>(
     let rt = live
         .e2ee
         .realtime()
-        .ok_or("Not connected: encrypted sends need the realtime connection.")?;
+        .ok_or(zalor_ui::i18n::t("err.e2ee_offline"))?;
     let members = members(live, group).await?;
     // Every member device (and our other devices) gets our key before the first message.
     let mut targets = Vec::new();
@@ -390,7 +390,7 @@ async fn send_entry<T: Transport + 'static>(
     sent_msg_id(&data)
         .map(|id| MsgId::new(id.as_str()))
         .inspect(|id| live.e2ee.note_sent(id, client_id))
-        .ok_or_else(|| "the server returned no message id".into())
+        .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned())
 }
 
 /// The group's member uids (`getmg-v2`).

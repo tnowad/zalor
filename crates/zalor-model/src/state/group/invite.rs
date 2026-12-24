@@ -7,6 +7,7 @@ use crate::group_invite::{
     InviteCommand, InviteEvent, InviteReport, Invites, PhoneLookup, ReportLine,
 };
 use crate::ids::{ConvId, UserId};
+use crate::system_line::{encode, plural_s};
 
 impl State {
     pub fn invites(&self) -> &Invites {
@@ -89,10 +90,15 @@ impl State {
                     self.members_joined(conv, std::slice::from_ref(&user));
                 }
                 if refused.is_empty() {
-                    self.info = Some(format!(
-                        "Added to {} group{}",
-                        added.len(),
-                        if added.len() == 1 { "" } else { "s" }
+                    let n = added.len();
+                    self.info = Some(encode(
+                        &format!("Added to {n} group{}", plural_s(n)),
+                        if n == 1 {
+                            "info.added_group"
+                        } else {
+                            "info.added_groups"
+                        },
+                        &[("n", &n.to_string())],
                     ));
                 } else {
                     self.invites.report = Some(InviteReport {
@@ -110,7 +116,7 @@ impl State {
                     self.invites.report = Some(InviteReport::of_people(conv, 0, &refused));
                 }
             }
-            InviteEvent::Failed { reason } => self.set_error(reason),
+            InviteEvent::Failed { reason } => self.set_outside_error(reason),
         }
     }
 }

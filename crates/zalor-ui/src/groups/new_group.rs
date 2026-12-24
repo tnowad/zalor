@@ -232,6 +232,7 @@ impl NewGroupDialog {
             .error
             .as_deref()
             .or(problem.filter(|_| !self.picked.is_empty()))
+            .map(crate::system_line::sentence)
         {
             pad(ui, |ui| {
                 let error = RichText::new(e)

@@ -776,12 +776,14 @@ pub(crate) fn notice_galley(
     painter.layout_job(job)
 }
 
-pub(crate) fn notice_text(body: &MessageBody) -> Option<&str> {
-    match body {
-        MessageBody::Notice(t) => Some(t),
-        MessageBody::Poll(p) => p.event.as_deref(),
-        _ => None,
-    }
+/// The words of a system line or a poll notice, in the app's language.
+pub(crate) fn notice_text(body: &MessageBody) -> Option<std::borrow::Cow<'_, str>> {
+    let kept = match body {
+        MessageBody::Notice(t) => t,
+        MessageBody::Poll(p) => p.event.as_deref()?,
+        _ => return None,
+    };
+    Some(crate::system_line::resolve(kept))
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     ClientEvent, ConvId, MessageBody, MsgId, Reactions, SharingEvent, Timestamp, UserId,
 };
-use zalor_ui::i18n::{t, tf};
+use zalor_ui::system_line::phrase;
 
 use super::{Live, map};
 
@@ -38,10 +38,10 @@ fn flag(v: &Value, key: &str) -> bool {
 /// is on (`isEnabled`, PC `STR_BSHA_MSGINFO_ON_*`).
 fn block_sharing_line(actor: Option<&str>, enabled: bool) -> String {
     match (enabled, actor) {
-        (true, None) => t("notice.sharing_on_self").to_owned(),
-        (false, None) => t("notice.sharing_off_self").to_owned(),
-        (true, Some(name)) => tf("notice.sharing_on_peer", &[("name", name)]),
-        (false, Some(name)) => tf("notice.sharing_off_peer", &[("name", name)]),
+        (true, None) => phrase("notice.sharing_on_self", &[]),
+        (false, None) => phrase("notice.sharing_off_self", &[]),
+        (true, Some(name)) => phrase("notice.sharing_on_peer", &[("name", name)]),
+        (false, Some(name)) => phrase("notice.sharing_off_peer", &[("name", name)]),
     }
 }
 
@@ -63,7 +63,7 @@ fn pending_line(names: &[String], listed: bool) -> String {
         (true, 0, _) => "notice.join_listed_many",
         (true, ..) => "notice.join_listed_more",
     };
-    tf(key, &[("names", &shown), ("n", &others.to_string())])
+    phrase(key, &[("names", &shown), ("n", &others.to_string())])
 }
 
 fn emit_line<T: Transport + 'static>(
@@ -116,7 +116,7 @@ pub(in crate::real) fn block_sharing<T: Transport + 'static>(
     let name = (actor != live.uid).then(|| {
         live.names()
             .user(&actor)
-            .map_or_else(|| t("event.someone").to_owned(), str::to_owned)
+            .map_or_else(|| phrase("event.someone", &[]), str::to_owned)
     });
     let ts = c.ts.map_or_else(map::now, Timestamp);
     let shown = block_sharing_line(name.as_deref(), flag(&c.data, "isEnabled"));
@@ -140,7 +140,7 @@ pub(in crate::real) fn pending_members<T: Transport + 'static>(
             .map(|uid| {
                 live.names()
                     .user(uid)
-                    .map_or_else(|| t("event.someone").to_owned(), str::to_owned)
+                    .map_or_else(|| phrase("event.someone", &[]), str::to_owned)
             })
             .collect();
         if names.is_empty() {

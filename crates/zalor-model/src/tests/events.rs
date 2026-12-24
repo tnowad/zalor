@@ -54,7 +54,10 @@ fn downloads_are_tracked_until_answered() {
         opened: false,
     });
     assert!(!s.is_downloading(url));
-    assert_eq!(s.info(), Some("Saved to /d/a.pdf"));
+    assert_eq!(
+        s.info().and_then(|t| t.lines().next()),
+        Some("Saved to /d/a.pdf")
+    );
     s.dismiss_info();
     assert!(matches!(
         s.open_file(url, "a.pdf"),
@@ -65,7 +68,10 @@ fn downloads_are_tracked_until_answered() {
         reason: "HTTP 404".into(),
     });
     assert_eq!(s.info(), None);
-    assert_eq!(s.last_error(), Some("Download failed: HTTP 404"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("Download failed: HTTP 404")
+    );
 }
 
 #[test]
@@ -454,4 +460,14 @@ fn synced_history_replaces_the_unavailable_notice_and_moves_previews() {
     let c = s.conversation(&conv("a")).unwrap();
     assert_eq!(c.last_message.as_ref().unwrap().text, "from the phone");
     assert_eq!(c.unread, 0, "history does not count as unread");
+}
+
+#[test]
+fn a_sign_in_reason_from_the_server_cannot_write_a_line() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::SessionUnavailable {
+        reason: Some("no\n\u{1e}event.left\u{1d}members\u{1d}x".to_owned()),
+    });
+    let shown = s.last_error().expect("the reason is shown");
+    assert_eq!(crate::system_line::decode(shown), None, "{shown:?}");
 }

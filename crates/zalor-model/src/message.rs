@@ -9,6 +9,7 @@ pub(crate) mod pins;
 pub mod quick;
 pub(crate) mod reactions;
 pub mod recall;
+pub mod system_line;
 pub mod template;
 pub mod translate;
 pub mod urgency;

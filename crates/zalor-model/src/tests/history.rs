@@ -465,7 +465,10 @@ fn logout_clears_account_data() {
     assert_eq!(s.session(), &Session::SignedOut);
     assert_eq!(s.conversations().len(), 0);
     assert!(s.active().is_none());
-    assert_eq!(s.last_error(), Some("kicked by another session"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("kicked by another session")
+    );
 }
 
 #[test]
@@ -533,6 +536,15 @@ fn logging_out_after_an_expiry_forgets_the_account() {
     s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.snapshot(10).is_none());
     assert!(!s.session_expired());
+}
+
+#[test]
+fn a_server_reason_is_never_read_as_a_kept_line() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::Error {
+        message: "no\n\u{1e}info.saved_to\u{1d}path\u{1d}/x".into(),
+    });
+    assert_eq!(s.last_error().and_then(crate::system_line::decode), None);
 }
 
 #[test]

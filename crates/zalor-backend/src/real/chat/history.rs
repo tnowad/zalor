@@ -5,7 +5,7 @@ use crate::real::{
     MAX_HISTORY, MsgId, Profile, RECEIPT_DELAY, SendGroupText, SendText, SubtabSeen, ThreadKind,
     Transport, UnboundedReceiver, UserId, avatar_renew, chat_list, cloud_segments, contacts, e2ee,
     fetch_chat_list_reporting, fetch_group_history, fetch_names, group_avatars, group_cache,
-    is_self, map, merge_synced_rows, presence, tf,
+    is_self, map, merge_synced_rows, presence,
 };
 
 pub(in crate::real) fn text_now_for<T: Transport + 'static>(
@@ -18,7 +18,7 @@ pub(in crate::real) fn text_now_for<T: Transport + 'static>(
         &c.data,
         &live.uid,
         |uid| names.user(uid).map(str::to_owned),
-        &tf,
+        &zalor_ui::system_line::phrase,
     )
 }
 
@@ -136,7 +136,7 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
         }
         Err(e) => {
             live.emit(ClientEvent::Error {
-                message: format!("Could not load the chat list: {e}"),
+                message: zalor_ui::i18n::tf("err.chat_list", &[("e", &e.to_string())]),
             });
             return;
         }
@@ -335,7 +335,7 @@ pub(in crate::real) async fn load_group_history<T: Transport + 'static>(
             log::warn!("history for {conv} failed: {e}");
             live.emit(ClientEvent::HistoryUnavailable {
                 conv,
-                reason: format!("Could not load history: {e}"),
+                reason: zalor_ui::i18n::tf("err.history", &[("e", &e.to_string())]),
             });
         }
     }
@@ -364,7 +364,7 @@ pub(in crate::real) async fn send_group_text<T: Transport + 'static>(
         Ok(_) => live.emit(ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "the server returned no message id".into(),
+            reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         }),
         Err(e) => live.emit(ClientEvent::SendFailed {
             conv,
@@ -399,7 +399,7 @@ pub(in crate::real) async fn send_user_text<T: Transport + 'static>(
         Ok(_) => ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "the server returned no message id".into(),
+            reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         },
         Err(e) => ClientEvent::SendFailed {
             reason: e2ee::on_plain_send_error(&live, &peer, &e),

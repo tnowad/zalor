@@ -70,7 +70,9 @@ impl PollForm {
         } else {
             None
         };
-        let draft = draft.cleaned(now).map_err(|e| e.text())?;
+        let draft = draft
+            .cleaned(now)
+            .map_err(|e| crate::system_line::draft_error(&e))?;
         Ok(Command::GroupTools(ToolCommand::CreatePoll {
             conv: conv.clone(),
             draft,
@@ -128,7 +130,7 @@ impl ReminderForm {
             only_me: self.only_me,
         }
         .cleaned(now)
-        .map_err(|e| e.text())?;
+        .map_err(|e| crate::system_line::draft_error(&e))?;
         let conv = conv.clone();
         Ok(Command::GroupTools(match &self.editing {
             None => ToolCommand::CreateReminder { conv, draft },
@@ -157,7 +159,7 @@ zalo_redact::redacted_debug!(struct NoteForm { was_pinned });
 
 impl NoteForm {
     pub fn submit(&self, conv: &ConvId) -> Result<Command, String> {
-        let text = clean_note(&self.text).map_err(|e| e.text())?;
+        let text = clean_note(&self.text).map_err(|e| crate::system_line::draft_error(&e))?;
         let conv = conv.clone();
         Ok(Command::GroupTools(match &self.editing {
             None => ToolCommand::CreateNote {

@@ -78,11 +78,42 @@ fn object(v: Option<&Value>) -> Value {
     }
 }
 
-/// A localised `{vi, en, ...}` object: English, else Vietnamese, else any.
+thread_local! {
+    static LANGUAGE: std::cell::Cell<&'static str> = const { std::cell::Cell::new("en") };
+}
+
+/// Runs `f` with the server's sentences, and the words the parser adds to them, taken in
+/// `code` (`vi`, else English) on this thread.
+pub fn with_language<R>(code: &str, f: impl FnOnce() -> R) -> R {
+    let code = if code == "vi" { "vi" } else { "en" };
+    let before = LANGUAGE.replace(code);
+    let out = f();
+    LANGUAGE.set(before);
+    out
+}
+
+/// The language of [`with_language`] first, then the other one Zalo sends.
+fn languages() -> [&'static str; 2] {
+    match LANGUAGE.get() {
+        "vi" => ["vi", "en"],
+        _ => ["en", "vi"],
+    }
+}
+
+/// `english` or `vietnamese`, as [`with_language`] says.
+fn word(english: &'static str, vietnamese: &'static str) -> &'static str {
+    match LANGUAGE.get() {
+        "vi" => vietnamese,
+        _ => english,
+    }
+}
+
+/// A localised `{vi, en, ...}` object: the language of [`with_language`] (English without one),
+/// else the other, else any.
 fn localised(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Object(o) => ["en", "vi"]
+        Value::Object(o) => languages()
             .iter()
             .filter_map(|k| o.get(*k).and_then(Value::as_str))
             .chain(o.values().filter_map(Value::as_str))
@@ -702,7 +733,7 @@ fn poll_line(
         .trim()
         .to_owned();
     if anonymous && !has_actor {
-        format!("A member {line}")
+        format!("{} {line}", word("A member", "Một thành viên"))
     } else {
         line
     }

@@ -158,7 +158,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     remember(&live, &url, &path, bytes.len() as u64, !open);
                     path
                 }
-                (None, None) => return Err("nothing to save".to_owned()),
+                (None, None) => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
             };
             // Indexed: the waiters can have it.
             drop(claim);

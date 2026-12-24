@@ -54,7 +54,7 @@ pub(super) async fn load_requests<T: Transport + 'static>(
         }
         (Err(e), Err(_)) => {
             live.emit(ClientEvent::Error {
-                message: format!("Could not load friend requests: {e}"),
+                message: zalor_ui::i18n::tf("err.friend_requests", &[("e", &e.to_string())]),
             });
             return;
         }
@@ -239,6 +239,6 @@ pub(super) fn invite_failed<T: Transport + 'static>(
     log::warn!("could not {what}: {e}");
     live.contact(ContactsEvent::InviteFailed {
         group,
-        reason: format!("Could not {what}: {e}"),
+        reason: crate::real::phrases::could_not(what, e),
     });
 }

@@ -189,14 +189,14 @@ impl BackupRunner {
 
     fn run_import(&self, path: &Path, key: &str) -> BackupOutcome {
         let Some(data_dir) = &self.dirs.data else {
-            return BackupOutcome::Failed("no data directory".into());
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.no_data_dir").to_owned());
         };
         // The import is this account's, whoever is signed in when it ends.
         let Some(uid) = self.account() else {
-            return BackupOutcome::Failed("not signed in".into());
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
         };
         let Some(file) = account_history_path(data_dir, &uid) else {
-            return BackupOutcome::Failed("not an account id".into());
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.bad_account").to_owned());
         };
         let bytes = match fs::read(path) {
             Ok(b) => b,
@@ -226,7 +226,7 @@ impl BackupRunner {
     /// The user says the history without an owner is the signed-in account's.
     fn run_claim(&self) -> BackupOutcome {
         let (Some(data_dir), Some(uid)) = (&self.dirs.data, self.account()) else {
-            return BackupOutcome::Failed("not signed in".into());
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
         };
         let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = adopt_unowned(data_dir, &uid) {
@@ -244,7 +244,7 @@ impl BackupRunner {
     /// Deletes the history that no account can be told to own.
     fn run_delete_unowned(&self) -> BackupOutcome {
         let Some(data_dir) = &self.dirs.data else {
-            return BackupOutcome::Failed("no data directory".into());
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.no_data_dir").to_owned());
         };
         let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         if let Err(e) = delete_unowned_history(data_dir) {
@@ -291,7 +291,9 @@ impl BackupRunner {
         self.step("backup.step_restore", 0.5);
         // The restore is this account's, whoever is signed in when it ends.
         let Some(uid) = self.account() else {
-            return Ok(BackupOutcome::Failed("not signed in".into()));
+            return Ok(BackupOutcome::Failed(
+                zalor_ui::i18n::t("err.not_signed_in").to_owned(),
+            ));
         };
         let mut scoped = super::scope::scope(files, &uid);
         {

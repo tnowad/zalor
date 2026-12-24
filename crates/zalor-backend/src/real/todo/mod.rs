@@ -478,7 +478,7 @@ async fn send_text<T: Transport + 'static>(
     };
     match sent {
         Ok(s) if !s.msg_id.is_empty() => Ok(MsgId::new(s.msg_id.as_str())),
-        Ok(_) => Err("the server returned no message id".into()),
+        Ok(_) => Err(zalor_ui::i18n::t("err.no_message_id").to_owned()),
         Err(e) => Err(e.to_string()),
     }
 }

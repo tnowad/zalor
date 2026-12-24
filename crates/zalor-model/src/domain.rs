@@ -295,6 +295,7 @@ pub enum MessageBody {
     /// ([`crate::template`]).
     Template(Box<crate::template::Template>),
     /// A system line (member joined, group renamed, ...), drawn centred without a bubble.
+    /// Plain text, or a line kept as data ([`crate::system_line`]); so is [`Poll::event`].
     Notice(String),
     /// The sender recalled the message.
     Recalled,
@@ -380,8 +381,8 @@ impl MessageBody {
                 AttachmentKind::Video { .. } => "[Video]".to_owned(),
                 AttachmentKind::Gif { .. } => "[GIF]".to_owned(),
                 AttachmentKind::Voice => "[Voice]".to_owned(),
-                AttachmentKind::File if a.folder => format!("[Folder] {}", a.title()),
-                AttachmentKind::File => format!("[File] {}", a.name),
+                AttachmentKind::File if a.folder => format!("[Folder] {}", first(a.title())),
+                AttachmentKind::File => format!("[File] {}", first(&a.name)),
             },
             Self::Sticker(_) => "[Sticker]".to_owned(),
             Self::Call(c) => c.marker(),
@@ -389,14 +390,14 @@ impl MessageBody {
             Self::Contact(c) => tagged("Contact", &c.name),
             Self::Location(l) => tagged("Location", &l.label),
             Self::Poll(p) => match &p.event {
-                Some(e) => first(e),
+                Some(e) => crate::system_line::preview(e),
                 None => tagged("Poll", &p.question),
             },
             Self::Todo(t) => tagged("To-do", t),
             Self::Task(c) => tagged("To-do", &c.task.content),
             Self::BankAccount(b) => tagged("Bank account", &b.bank_name),
             Self::Template(t) => t.preview_text(),
-            Self::Notice(t) => first(t),
+            Self::Notice(t) => crate::system_line::preview(t),
             Self::Recalled => RECALLED_TEXT.to_owned(),
             Self::Unsupported { msg_type } => unsupported_text(msg_type),
         }

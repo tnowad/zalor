@@ -212,7 +212,7 @@ mod linux {
             &(
                 "shutdown",
                 "zalor",
-                "Saving chats before shutting down",
+                zalor_ui::i18n::t("system.saving_chats"),
                 "delay",
             ),
         )

@@ -39,7 +39,7 @@ pub struct Prepared {
 /// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
 pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
-        return Err("the photo is over 100 MB; send it as a file".into());
+        return Err(zalor_ui::i18n::t("err.photo_bytes").to_owned());
     }
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -49,7 +49,7 @@ pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     let orientation = decoder.orientation().ok();
     let (w, h) = decoder.dimensions();
     if w > PHOTO_MAX_INPUT_DIMENSION || h > PHOTO_MAX_INPUT_DIMENSION {
-        return Err("the photo is over 30000 pixels; send it as a file".into());
+        return Err(zalor_ui::i18n::t("err.photo_pixels").to_owned());
     }
     if format == Some(ImageFormat::Gif) {
         if bytes.len() as u64 > GIF_MAX_BYTES {

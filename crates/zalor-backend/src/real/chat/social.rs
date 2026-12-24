@@ -101,7 +101,7 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
 
 /// The answer to a reaction or pin command while signed out.
 pub fn signed_out(command: Command) -> ClientEvent {
-    let reason = "Not signed in.".to_owned();
+    let reason = zalor_ui::i18n::t("err.signed_out").to_owned();
     match command {
         Command::React { conv, msg, emoji } => ClientEvent::ReactionFailed {
             conv,
@@ -328,11 +328,9 @@ pub async fn load_pins<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId)
 fn pin_error(e: &zalo_client::Error, pin: bool) -> String {
     let code = e.api_code().map(zalo_client::ApiCode::code);
     match code {
-        Some(c) if PIN_BOARD_FULL.contains(&c) => {
-            "The pinned list is full. Unpin a message first.".to_owned()
-        }
-        _ if pin => format!("Could not pin the message: {e}"),
-        _ => format!("Could not unpin the message: {e}"),
+        Some(c) if PIN_BOARD_FULL.contains(&c) => zalor_ui::i18n::t("err.pins_full").to_owned(),
+        _ if pin => zalor_ui::i18n::tf("err.pin", &[("e", &e.to_string())]),
+        _ => zalor_ui::i18n::tf("err.unpin", &[("e", &e.to_string())]),
     }
 }
 
@@ -344,12 +342,10 @@ pub async fn pin<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msg: 
         reason,
     };
     let Some((thread, id)) = map::parse_conv(&conv) else {
-        return live.emit(fail("Unknown conversation.".into()));
+        return live.emit(fail(zalor_ui::i18n::t("err.unknown_conv").to_owned()));
     };
     let Some(m) = live.known().get(&conv, msg.as_str()).cloned() else {
-        return live.emit(fail(
-            "Could not pin the message: its details are not loaded.".into(),
-        ));
+        return live.emit(fail(zalor_ui::i18n::t("err.pin_no_detail").to_owned()));
     };
     let created = match thread {
         ThreadKind::Group => live
@@ -471,7 +467,7 @@ async fn pin_to_top<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, ms
         reason,
     };
     let Some((ThreadKind::Group, group)) = map::parse_conv(&conv) else {
-        return live.emit(fail("Only a group's pins can be reordered.".into()));
+        return live.emit(fail(zalor_ui::i18n::t("err.reorder_group_only").to_owned()));
     };
     let mut retried = false;
     loop {
@@ -481,7 +477,12 @@ async fn pin_to_top<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, ms
             .await;
         let board = match board {
             Ok(board) => board,
-            Err(e) => return live.emit(fail(format!("Could not move the pin: {e}"))),
+            Err(e) => {
+                return live.emit(fail(zalor_ui::i18n::tf(
+                    "err.move_pin",
+                    &[("e", &e.to_string())],
+                )));
+            }
         };
         let found = board.items.iter().find_map(|t| {
             let pin = map::pinned(t, &live.uid).filter(|p| p.msg == msg)?;
@@ -510,7 +511,12 @@ async fn pin_to_top<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, ms
             {
                 retried = true;
             }
-            Err(e) => return live.emit(fail(format!("Could not move the pin: {e}"))),
+            Err(e) => {
+                return live.emit(fail(zalor_ui::i18n::tf(
+                    "err.move_pin",
+                    &[("e", &e.to_string())],
+                )));
+            }
         }
     }
 }
@@ -524,7 +530,7 @@ pub async fn unpin<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msg
         reason,
     };
     let Some((thread, id)) = map::parse_conv(&conv) else {
-        return live.emit(fail("Unknown conversation.".into()));
+        return live.emit(fail(zalor_ui::i18n::t("err.unknown_conv").to_owned()));
     };
     let mut reload = false;
     loop {

@@ -204,11 +204,30 @@ pub fn t_dyn(key: &str) -> &str {
 
 /// [`t`] with `{name}` placeholders replaced by `args`.
 pub fn tf(key: &'static str, args: &[(&str, &str)]) -> String {
-    let mut text = t(key).to_owned();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), value);
+    fill(t(key), args)
+}
+
+/// `template` with its `{slots}` filled in one pass: a value that reads like a slot (a group
+/// named "{actor}") stays as it is.
+pub(crate) fn fill(template: &str, args: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        rest = &rest[open + 1..];
+        let slot = args.iter().find_map(|(name, value)| {
+            let after = rest.strip_prefix(name)?.strip_prefix('}')?;
+            Some((after, value))
+        });
+        if let Some((after, value)) = slot {
+            out.push_str(value);
+            rest = after;
+        } else {
+            out.push('{');
+        }
     }
-    text
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]

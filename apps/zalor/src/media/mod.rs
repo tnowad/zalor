@@ -31,7 +31,7 @@ impl CallMedia {
     /// Starts the call's desktop side. `pause_others`: the setting "Pause media during calls".
     pub fn start(pause_others: bool) -> Self {
         Self {
-            _awake: inhibit::hold("In a call"),
+            _awake: inhibit::hold(zalor_ui::i18n::t("system.in_call")),
             _pause: pause_others.then(pause_thread).flatten(),
         }
     }

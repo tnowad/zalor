@@ -226,7 +226,11 @@ fn notice_lines(state: &State, notice: &SecurityNotice) -> Vec<String> {
     {
         [] => None,
         [uid] if Some(uid) == me => Some(t(own).to_owned()),
-        [uid] => Some(tf(one, &[("name", state.display_name(uid))])),
+        [uid] => {
+            // A name is outside text.
+            let name = zalor_model::system_line::plain(state.display_name(uid));
+            Some(tf(one, &[("name", &name)]))
+        }
         _ => Some(tf(many, &[("count", &who.len().to_string())])),
     };
     notice

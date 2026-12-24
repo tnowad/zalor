@@ -71,7 +71,7 @@ fn qr_events_outside_login_are_ignored() {
     s.apply(ClientEvent::LoginFailed {
         reason: "boom".into(),
     });
-    assert_eq!(s.last_error(), Some("boom"));
+    assert_eq!(s.last_error().and_then(|t| t.lines().next()), Some("boom"));
 }
 
 #[test]

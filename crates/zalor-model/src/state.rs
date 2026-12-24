@@ -438,7 +438,9 @@ impl State {
     }
 
     /// Shows `text` in the info banner.
-    pub fn set_info(&mut self, text: String) {
+    pub fn set_info(&mut self, mut text: String) {
+        // It may name a file, and a sender chose that name.
+        crate::system_line::make_plain(&mut text);
         self.info = Some(text);
     }
 
@@ -487,6 +489,12 @@ impl State {
     }
 
     /// Shows `message` as the current error.
+    pub(crate) fn set_outside_error(&mut self, mut reason: String) {
+        // A server's or a library's words: never a kept line, whatever is in them.
+        crate::system_line::make_plain(&mut reason);
+        self.set_error(reason);
+    }
+
     pub(crate) fn set_error(&mut self, message: String) {
         self.last_error = Some(message);
     }

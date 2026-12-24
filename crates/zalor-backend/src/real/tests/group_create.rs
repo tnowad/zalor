@@ -16,7 +16,7 @@ fn notices(h: &Harness, conv: &ConvId) -> Vec<String> {
         .map(|w| {
             w.iter()
                 .filter_map(|m| match &m.body {
-                    MessageBody::Notice(t) => Some(t.clone()),
+                    MessageBody::Notice(t) => Some(zalor_ui::system_line::resolve(t).into_owned()),
                     _ => None,
                 })
                 .collect()
@@ -172,7 +172,8 @@ fn a_group_line_names_its_actor_once_the_profile_arrives() {
         s.messages(&g1()).is_some_and(|w| {
             w.iter().any(|m| {
                 matches!(&m.body, MessageBody::Notice(t)
-                    if t == "Ba, Tư were added to the group by Bảy")
+                    if zalor_ui::system_line::resolve(t)
+                        == "Ba, Tư were added to the group by Bảy")
             })
         })
     });

@@ -242,12 +242,16 @@ fn outcome(reason: &GroupEndReason, outgoing: bool, connected: bool) -> CallOutc
         GroupEndReason::RequestFailed { status, msg } => CallOutcome::Failed(format!(
             "the server refused the group call ({status} {msg})"
         )),
-        GroupEndReason::NoServer => CallOutcome::Failed("no call server answered".into()),
+        GroupEndReason::NoServer => {
+            CallOutcome::Failed(zalor_ui::i18n::t("err.no_call_server").to_owned())
+        }
         GroupEndReason::Removed { kicked: true } => {
-            CallOutcome::Failed("removed by the host".into())
+            CallOutcome::Failed(zalor_ui::i18n::t("err.call_removed").to_owned())
         }
         GroupEndReason::Removed { kicked: false } | GroupEndReason::Alone => CallOutcome::Completed,
-        GroupEndReason::PingFailed => CallOutcome::Failed("the call was lost".into()),
+        GroupEndReason::PingFailed => {
+            CallOutcome::Failed(zalor_ui::i18n::t("err.call_lost").to_owned())
+        }
         GroupEndReason::MediaFailed(why) => CallOutcome::Failed(why.clone()),
     }
 }

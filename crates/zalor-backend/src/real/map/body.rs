@@ -95,7 +95,9 @@ pub(super) fn mark(body: &mut MessageBody, urgency: Option<Urgency>) {
 #[expect(clippy::too_many_lines, reason = "one arm per kind of content")]
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
     let own = own_name(m, mine, names);
-    let parsed = content::parse_named(m, &own);
+    // The server's sentences for cards follow the app's language as they are now.
+    let code = zalor_ui::i18n::language().code();
+    let parsed = content::with_language(code, || content::parse_named(m, &own));
     let quote = parsed.quote.map(|q| ReplyQuote {
         sender: opt(q.owner).map(UserId::new),
         msg: opt(q.msg_id).map(MsgId::new),
@@ -199,7 +201,10 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             poll_id,
         } => MessageBody::Poll(Poll {
             question,
-            event,
+            event: event.map(|line| {
+                system_line_of(m, mine, names)
+                    .unwrap_or_else(|| zalor_model::system_line::plain(&line))
+            }),
             poll_id,
         }),
         Content::Todo(t) => MessageBody::Todo(t),
@@ -207,7 +212,9 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         Content::Template(t) => {
             MessageBody::Template(Box::new(template(birthday(m, mine, t, &own))))
         }
-        Content::Notice(t) => MessageBody::Notice(t),
+        Content::Notice(t) => MessageBody::Notice(
+            system_line_of(m, mine, names).unwrap_or_else(|| zalor_model::system_line::plain(&t)),
+        ),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
     };
@@ -216,6 +223,26 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         t.quick_replies = quick_replies;
     }
     body
+}
+
+/// The system line or poll notice of `m` in both of the server's languages, with the account
+/// as a word that is put in when the line is shown.
+fn system_line_of(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Option<String> {
+    let actor = move |uid: &str| {
+        if mine && (uid == m.uid_from.as_str() || uid == "0") {
+            Some(zalor_model::system_line::token("chats.you"))
+        } else {
+            names(uid)
+        }
+    };
+    let line = |code| {
+        content::with_language(code, || match content::parse_named(m, &actor).content {
+            Content::Notice(line) => Some(line),
+            Content::Poll { event, .. } => event,
+            _ => None,
+        })
+    };
+    Some(zalor_ui::system_line::bilingual(&line("en")?, &line("vi")?))
 }
 
 /// A birthday e-card says whose birthday it is and offers to greet them (PC

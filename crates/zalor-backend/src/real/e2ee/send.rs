@@ -66,7 +66,7 @@ pub(in crate::real) async fn send_text_to<T: Transport + 'static>(
         Some((ThreadKind::Group, group)) => {
             group::send_encrypted(live, group, client_id, text).await
         }
-        None => Err("unknown conversation".to_owned()),
+        None => Err(zalor_ui::i18n::t("err.no_such_conv").to_owned()),
     }?;
     live.emit(ClientEvent::MessageReceived {
         conv: conv.clone(),
@@ -144,7 +144,7 @@ pub(super) async fn prepare_peer<T: Transport + 'static>(
         let rt = live
             .e2ee
             .realtime()
-            .ok_or("Not connected: encrypted sends need the realtime connection.")?;
+            .ok_or(zalor_ui::i18n::t("err.e2ee_offline"))?;
         if need_peer {
             ensure_sessions(live, &rt, peer).await?;
         }
@@ -217,7 +217,7 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         Ok(data) => sent_msg_id(&data)
             .map(|id| MsgId::new(id.as_str()))
             .inspect(|id| live.e2ee.note_sent(id, client_id))
-            .ok_or_else(|| "the server returned no message id".into()),
+            .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned()),
         Err(e) => Err(on_plain_send_error(live, peer, &e)),
     }
 }

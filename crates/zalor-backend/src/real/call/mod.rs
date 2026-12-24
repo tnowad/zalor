@@ -438,7 +438,7 @@ impl<A: AudioIo> CallDriver<A> {
                     match audio_problem(&e) {
                         Some(problem) => self.problem(problem, false),
                         None => self.emit(ClientEvent::Error {
-                            message: format!("Call audio: {e}"),
+                            message: zalor_ui::i18n::tf("err.call_audio", &[("e", &e.clone())]),
                         }),
                     }
                 }
@@ -456,7 +456,7 @@ impl<A: AudioIo> CallDriver<A> {
                         self.problem(problem, false);
                     } else {
                         self.emit(ClientEvent::Error {
-                            message: format!("Call video: {e}"),
+                            message: zalor_ui::i18n::tf("err.call_video", &[("e", &e.clone())]),
                         });
                     }
                 }
@@ -567,9 +567,15 @@ fn outcome(reason: &EndReason, caller: bool, connected: bool) -> CallOutcome {
         EndReason::RequestFailed { status, msg } => {
             CallOutcome::Failed(format!("the server refused the call ({status} {msg})"))
         }
-        EndReason::NoServer => CallOutcome::Failed("no call relay answered".into()),
-        EndReason::ServerEnded => CallOutcome::Failed("ended by the relay".into()),
-        EndReason::MediaTimeout => CallOutcome::Failed("no audio from the other side".into()),
+        EndReason::NoServer => {
+            CallOutcome::Failed(zalor_ui::i18n::t("err.no_call_relay").to_owned())
+        }
+        EndReason::ServerEnded => {
+            CallOutcome::Failed(zalor_ui::i18n::t("err.relay_ended").to_owned())
+        }
+        EndReason::MediaTimeout => {
+            CallOutcome::Failed(zalor_ui::i18n::t("err.no_call_audio").to_owned())
+        }
         EndReason::MediaFailed(why) => CallOutcome::Failed(why.clone()),
     }
 }
