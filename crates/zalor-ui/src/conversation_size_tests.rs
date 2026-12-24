@@ -330,6 +330,17 @@ fn snapshot_phone_conversation() {
     for size in SIZES {
         let mut screen = Screen::new(size, size.0 < 1000.0, true);
         screen.save("conv");
+        for touch in [false, true] {
+            let mut picker = Screen::new(size, touch, true);
+            with_members(&mut picker);
+            picker.focus_input();
+            picker.type_text("@");
+            picker.save(if touch {
+                "conv-mention-touch"
+            } else {
+                "conv-mention-mouse"
+            });
+        }
         if let Some(at) = screen.find(icons::SMILEY) {
             screen.press(at.center());
             screen.frames(8);
