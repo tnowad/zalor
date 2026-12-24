@@ -23,6 +23,9 @@ use crate::tokens::space;
 /// field's `maxLength` @11785000).
 pub const MAX_KEYWORD: usize = 100;
 
+/// Narrower than this, the match count goes under the field.
+const NARROW_BAR: f32 = 480.0;
+
 /// Pages of older history the search loads by itself looking for a first match.
 pub const AUTO_PAGES: u32 = 20;
 
@@ -287,6 +290,9 @@ impl SearchBar {
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let shift = ui.input(|i| i.modifiers.shift);
         let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // Too narrow for the count beside the field: it goes on its own line.
+        let narrow = ui.available_width() < NARROW_BAR;
+        let mut below = None;
         ui.horizontal(|ui| {
             ui.add_space(space::XL);
             // Right to left: the buttons and the count first, the field takes what is left.
@@ -322,7 +328,12 @@ impl SearchBar {
                 } else {
                     t("common.no_matches").to_owned()
                 };
-                ui.label(RichText::new(status).color(p.text_secondary));
+                let status = RichText::new(status).color(p.text_secondary);
+                if narrow {
+                    below = Some(status);
+                } else {
+                    ui.label(status);
+                }
                 let edit = TextField::new("chat-search-field", &mut self.query)
                     .icon(crate::icons::MAGNIFYING_GLASS)
                     .hint(t("chat.search_hint"))
@@ -343,6 +354,12 @@ impl SearchBar {
                 }
             });
         });
+        if let Some(status) = below.filter(|_| !self.query.trim().is_empty()) {
+            ui.horizontal(|ui| {
+                ui.add_space(space::XL);
+                ui.label(status);
+            });
+        }
         self.show_filters(ui, state, conv);
         if escape {
             self.close();

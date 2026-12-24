@@ -800,3 +800,65 @@ fn details_follow_the_window_width() {
     assert!(!painted(&output, "Group Info"));
     assert_eq!(bench.app.back_depth(&bench.ctx), closed);
 }
+
+/// Whether the header's title, the one painted text equal to `name` right of the chat list, is
+/// whole.
+fn header_title_is_whole(output: &egui::FullOutput, name: &str) -> bool {
+    fn walk(shape: &egui::Shape, name: &str, out: &mut Vec<(f32, f32, bool)>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == name => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                out.push((rect.center().y, rect.min.x, t.galley.elided));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, name, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for s in &output.shapes {
+        walk(&s.shape, name, &mut found);
+    }
+    let header = found
+        .into_iter()
+        .filter(|(y, ..)| *y < crate::conversation::HEADER_HEIGHT)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or_else(|| panic!("no header title: {:?}", texts(output)));
+    !header.2
+}
+
+/// With the chat list beside it, the header gives the name its room first; the buttons that do
+/// not fit are in "More".
+#[test]
+fn a_header_beside_the_chat_list_keeps_a_whole_vietnamese_name() {
+    const NAME: &str = "Nguyễn Thị Minh Khai";
+    for width in [720.0, 768.0, 1024.0] {
+        for touch in [false, true] {
+            for group in [false, true] {
+                let (model, _commands) = model(0, 0);
+                let (id, kind) = if group {
+                    ("g:2", ConversationKind::Group { member_count: 7 })
+                } else {
+                    let peer = UserId::new("khai");
+                    ("u:khai", ConversationKind::Direct { peer })
+                };
+                model
+                    .lock()
+                    .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                        ConvId::new(id),
+                        kind,
+                        NAME,
+                    )]));
+                let mut bench = Bench::new(model, vec2(width, 800.0));
+                if touch {
+                    crate::input_mode::set(&bench.ctx, crate::input_mode::InputMode::Touch);
+                }
+                open(&bench, id);
+                let output = frames(&mut bench, 4);
+                assert!(
+                    header_title_is_whole(&output, NAME),
+                    "{width} touch {touch} group {group}"
+                );
+            }
+        }
+    }
+}

@@ -19,7 +19,10 @@ use zalor_audio::{
 };
 use zalor_model::ConvId;
 
+use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
+use crate::input_mode;
+use crate::tokens::{size, space};
 
 /// What the bar decided this frame.
 #[derive(Debug, PartialEq)]
@@ -174,7 +177,8 @@ impl VoiceRecorder {
             .filter(|p| p.position_ms() > 0)
             .map_or(preview.recorded.duration_ms, Player::position_ms);
         ui.label(egui::RichText::new(clock(at)).monospace().color(p.text));
-        let width = (ui.available_width() - 48.0).max(40.0);
+        let send_side = input_mode::target(ui.ctx(), size::CONTROL);
+        let width = (ui.available_width() - send_side - space::XL).max(40.0);
         let (track, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
         ui.painter().rect_filled(track, 2.0, p.divider);
         let progress = preview.player.as_ref().map_or(0.0, Player::progress);
@@ -234,8 +238,8 @@ impl VoiceRecorder {
                 .monospace()
                 .color(p.text),
         );
-        let buttons_w = 80.0;
-        let width = (ui.available_width() - buttons_w - 8.0).max(40.0);
+        let buttons_w = 2.0 * input_mode::target(ui.ctx(), size::CONTROL) + space::XL;
+        let width = (ui.available_width() - buttons_w - space::M).max(40.0);
         if let Some(why) = &meter.error {
             ui.add_sized(
                 [width, 24.0],
@@ -298,13 +302,13 @@ fn bar_row(ui: &mut Ui) -> Ui {
             .max_rect(rect.shrink2(Vec2::new(10.0, 8.0)))
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    row.spacing_mut().item_spacing.x = 8.0;
+    row.spacing_mut().item_spacing.x = space::M;
     row
 }
 
 /// One of the bar's round buttons; whether it was clicked.
 fn button(ui: &mut Ui, icon: &str, hint: &str, color: Option<Color32>) -> bool {
-    crate::widgets::icon_button_colored(ui, icon, 32.0, hint, true, false, color).clicked()
+    IconButton::new(icon, hint).color(color).show(ui).clicked()
 }
 
 /// The level bars, the newest at the right edge.

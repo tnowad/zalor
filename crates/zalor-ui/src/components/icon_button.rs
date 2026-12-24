@@ -1,9 +1,9 @@
-//! Square or round buttons showing one icon glyph.
+//! Square or round buttons showing one icon glyph (or a picture painted by the caller).
 
 use egui::{Color32, CornerRadius, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo};
 
 use crate::tokens::{overlay, radius, size};
-use crate::widgets::{IconPaint, icon_glyph_size, paint_icon};
+use crate::widgets::{IconPaint, icon_glyph_size, paint_icon, thin_glyph};
 use crate::{input_mode, theme};
 
 #[must_use = "a button does nothing until shown"]
@@ -22,6 +22,7 @@ pub struct IconButton<'a> {
     overlay: bool,
     fixed: bool,
     paint: Option<IconPaint<'a>>,
+    thin: Option<f32>,
 }
 
 impl<'a> IconButton<'a> {
@@ -38,16 +39,22 @@ impl<'a> IconButton<'a> {
             overlay: false,
             fixed: false,
             paint: None,
+            thin: None,
         }
     }
 
-    /// A button whose picture `paint` draws (centre, colour) instead of a glyph: the thin icons
-    /// of the chat list's header.
+    /// A button whose picture `paint` draws (centre, colour) instead of a glyph.
     pub fn painted(hint: &'a str, paint: IconPaint<'a>) -> Self {
         Self {
             paint: Some(paint),
             ..Self::new("", hint)
         }
+    }
+
+    /// The glyph in a single light stroke, `glyph` points tall (headers and toolbars).
+    pub fn thin(mut self, glyph: f32) -> Self {
+        self.thin = Some(glyph);
+        self
     }
 
     /// The side with a mouse; touch mode makes it at least 44. The glyph follows this size, not
@@ -154,6 +161,8 @@ impl Widget for IconButton<'_> {
             };
             if let Some(paint) = self.paint {
                 paint(painter, rect.center(), fg);
+            } else if let Some(glyph) = self.thin {
+                thin_glyph(painter, rect.center(), self.icon, glyph, fg);
             } else {
                 let glyph = icon_glyph_size(self.size);
                 paint_icon(painter, rect.center(), self.icon, glyph, fg);

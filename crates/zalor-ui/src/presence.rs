@@ -12,6 +12,7 @@ use zalor_model::{
 };
 
 use crate::model::ModelCore;
+use crate::tokens::{space, text as font};
 use crate::{avatar, icons, theme, time_fmt};
 
 /// The most items in the seen row under a message, the "+N" chip included (`n=adminConfig.
@@ -247,14 +248,17 @@ pub fn typing_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
         return;
     };
     let format = egui::TextFormat {
-        font_id: theme::regular(12.0),
+        font_id: theme::regular(font::CAPTION),
         color: theme::palette(ui).primary,
         italics: true,
         ..egui::TextFormat::default()
     };
     ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        let galley = ui.painter().layout_job(text_job(&text, &format));
+        ui.add_space(space::L);
+        let mut job = text_job(&text, &format);
+        let room = (ui.available_width() - space::L).max(0.0);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = ui.painter().layout_job(job);
         let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
         paint_text(ui.painter(), rect.min, &galley);
     });

@@ -13,6 +13,7 @@ use zalor_model::{
 
 use crate::group_admin::{GroupAdminUi, Request, StorageTab};
 use crate::group_tools::{GroupToolsUi, ToolDialog, ToolKind};
+use crate::i18n::t;
 use crate::icons;
 use crate::input_mode::{self, InputMode};
 use crate::model::{ModelOptions, SharedModel};
@@ -284,6 +285,23 @@ fn click(bench: &mut Bench, name: &str) -> egui::FullOutput {
     click_at(bench, at)
 }
 
+/// The header's details toggle, which a narrow header keeps in its "More" menu.
+#[track_caller]
+fn open_details(bench: &mut Bench) -> egui::FullOutput {
+    let output = for_mouse(bench);
+    if first_text(&output, icons::SIDEBAR_SIMPLE).is_some() {
+        return click(bench, icons::SIDEBAR_SIMPLE);
+    }
+    let more = buttons(&output)
+        .into_iter()
+        .find(|(_, label, rect)| label == t("common.more") && rect.max.y < 70.0)
+        .expect("the header's More button")
+        .2;
+    click_at(bench, more.center());
+    let entry = format!("{}  {}", icons::SIDEBAR_SIMPLE, t("conv.show_info"));
+    click(bench, &entry)
+}
+
 /// The centre of the first painted text equal to `want`.
 fn first_text(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
     fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
@@ -343,7 +361,7 @@ fn details_fit_every_screen_and_reach_add_members() {
         // Docked from 1180 wide; a toggle in the conversation's header below that.
         if size.x < 1180.0 {
             let before = ids(&output);
-            output = click(&mut bench, icons::SIDEBAR_SIMPLE);
+            output = open_details(&mut bench);
             assert_targets(&output, &before, size, "details");
         }
         assert_inside(&output, &chat, size, "details");
