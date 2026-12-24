@@ -26,7 +26,10 @@
 - Android: the chat cache is saved as soon as the app is paused.
 - Deleting, pinning, archiving, reading and marking a chat unread are saved without waiting for
   the server's answer.
-- A disappeared message's text is also removed from the set-aside copies of the chat cache.
+- The text of a disappeared, recalled or deleted message is also removed from the set-aside
+  copies of the chat cache.
+- Going back to an earlier version and upgrading again keeps the stars and 1-1 messages that only
+  the chat cache folder has.
 
 ### Fixed
 - A sign-in that could not be used no longer deletes the account's chats on this computer or
