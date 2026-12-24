@@ -1522,6 +1522,8 @@ impl UiApp {
         // reaches them this frame.
         self.qr_scan.show(&ctx);
         self.admin.show(&ctx, core);
+        let mutes = self.admin.take_mutes();
+        self.apply_mutes(mutes);
         self.invite.show(&ctx, core);
         if let Some(conv) = self.invite.take_copy() {
             self.chat_list.open_copy_group(conv);

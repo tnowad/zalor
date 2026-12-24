@@ -97,6 +97,10 @@ impl State {
                 Some(user) != self.account().map(|a| &a.user_id)
                     && me.may_manage(Manage::TransferOwner, self.role_of(conv, user))
             }
+            AdminCommand::HandOverAndLeave { conv, user, .. } => {
+                Some(user) != self.account().map(|a| &a.user_id)
+                    && me.may_manage(Manage::TransferOwner, self.role_of(conv, user))
+            }
             AdminCommand::Remove { conv, users } | AdminCommand::Block { conv, users } => {
                 all(conv, users, Manage::Remove)
             }

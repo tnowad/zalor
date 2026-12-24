@@ -32,6 +32,8 @@ pub enum Confirm {
         conv: ConvId,
         silent: bool,
         busy: bool,
+        /// The owner's choice of the next owner; `None` leaves it to the server.
+        successor: Option<UserId>,
     },
     Disband {
         conv: ConvId,
@@ -45,6 +47,7 @@ impl Confirm {
             conv,
             silent: false,
             busy: false,
+            successor: None,
         }
     }
 
@@ -95,7 +98,15 @@ impl Confirm {
             Self::Demote { user, .. } => tf("gadmin.demote_body", &[("name", &name(user))]),
             Self::Leave { conv, .. } => {
                 let mut text = t("gadmin.leave_body").to_owned();
-                if state.my_role(conv) == zalor_model::group_admin::Role::Owner {
+                if state.my_role(conv) == zalor_model::group_admin::Role::Owner
+                    && !matches!(
+                        self,
+                        Self::Leave {
+                            successor: Some(_),
+                            ..
+                        }
+                    )
+                {
                     text.push('\n');
                     text.push_str(t("gadmin.leave_owner"));
                 }
@@ -128,6 +139,16 @@ impl Confirm {
                 user: user.clone(),
                 deputy: false,
             },
+            Self::Leave {
+                conv,
+                silent,
+                successor: Some(user),
+                ..
+            } => AdminCommand::HandOverAndLeave {
+                conv: conv.clone(),
+                user: user.clone(),
+                silent: *silent,
+            },
             Self::Leave { conv, silent, .. } => AdminCommand::Leave {
                 conv: conv.clone(),
                 silent: *silent,
@@ -149,6 +170,7 @@ impl Confirm {
         let (title, label) = (self.title(), self.confirm_label());
         let mut confirmed = false;
         let mut cancelled = false;
+        let mut mute_instead = false;
         let busy = self.busy();
         let ((), closed) = modal::show(ctx, "group-admin-confirm", title, 400.0, true, |ui| {
             ui.add_space(12.0);
@@ -157,10 +179,24 @@ impl Confirm {
                 ui.vertical(|ui| {
                     ui.set_max_width(368.0);
                     ui.label(body.as_str());
-                    if let Self::Leave { silent, .. } = self {
+                    if let Self::Leave {
+                        conv,
+                        silent,
+                        successor,
+                        ..
+                    } = self
+                    {
+                        if state.my_role(conv) == zalor_model::group_admin::Role::Owner {
+                            successor_picker(ui, state, conv, successor);
+                        }
                         ui.add_space(8.0);
                         ui.checkbox(silent, t("gadmin.leave_silent"));
                         ui.weak(t("gadmin.leave_silent_note"));
+                        ui.add_space(8.0);
+                        mute_instead = ui
+                            .link(t("gadmin.leave_mute_instead"))
+                            .on_hover_text(t("gadmin.leave_mute_hint"))
+                            .clicked();
                     }
                 });
             });
@@ -170,7 +206,10 @@ impl Confirm {
             buttons(ui, label, busy, &mut confirmed, &mut cancelled);
             ui.add_space(12.0);
         });
-        if confirmed {
+        if mute_instead {
+            out.mute = Some(self.conv().clone());
+            out.close = true;
+        } else if confirmed {
             out.admin.push(self.command());
             match self {
                 // Leaving and disbanding end with the group leaving the list (or an error that
@@ -202,6 +241,31 @@ impl Confirm {
         }
         out
     }
+}
+
+/// "New owner": a member of the group, or left to the server.
+fn successor_picker(ui: &mut Ui, state: &State, conv: &ConvId, successor: &mut Option<UserId>) {
+    let Some(members) = state.composer().members(conv) else {
+        return;
+    };
+    let me = state.account().map(|a| &a.user_id);
+    ui.add_space(8.0);
+    let random = t("gadmin.leave_owner_random");
+    let chosen = successor
+        .as_ref()
+        .map_or(random, |u| state.display_name(u))
+        .to_owned();
+    ui.horizontal(|ui| {
+        ui.label(t("gadmin.leave_new_owner"));
+        egui::ComboBox::from_id_salt("leave-successor")
+            .selected_text(chosen)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(successor, None, random);
+                for u in members.members.iter().filter(|u| Some(*u) != me) {
+                    ui.selectable_value(successor, Some(u.clone()), state.display_name(u));
+                }
+            });
+    });
 }
 
 fn buttons(ui: &mut Ui, label: &str, busy: bool, confirmed: &mut bool, cancelled: &mut bool) {

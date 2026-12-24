@@ -1918,3 +1918,7 @@ tools.zone_note = Thời gian theo múi giờ của bạn ({zone}).
 contacts.decline_block = Từ chối và chặn lời mời từ nhóm này
 tools.send_again = Gửi lại vào nhóm
 tools.not_voted = Chưa bình chọn ({n})
+gadmin.leave_new_owner = Trưởng nhóm mới:
+gadmin.leave_owner_random = Một thành viên ngẫu nhiên
+gadmin.leave_mute_instead = Tắt thông báo thay vì rời nhóm
+gadmin.leave_mute_hint = Bạn vẫn ở trong nhóm và không nhận thông báo cho đến khi bật lại.

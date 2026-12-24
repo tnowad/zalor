@@ -43,8 +43,8 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [x] Admin deletes another member's message for everyone — ✅ — owner: anybody's; deputy: a member's; within the PC's default 30 minutes; `deletemsg` with `onlyMe` 0; the line then reads as recalled (no separate "Admin deleted" wording), one message at a time. The server flag `enable_DFE_admin` is not read, so the server may refuse — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
 - [ ] Membership question: admin sets it, joiners answer it — ❌ — the answer shows in the approval list; zalor approves/rejects without it — M — yes — `str_join_pending_question_title`, `str_msg_mem_join_group`; `joinQuestion` in `bn2.java`, `j6c.java`; layout `group_members_approval_join_question` — left: the PC bundle has no join question and the Android request that sets or answers it is not readable (only the `joinQuestion` field of group info is); needs a wire capture
 - [ ] Cancel my pending join request — ❌ — S — yes — `str_cancel_request_group_title`
-- [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2`
-- [ ] Owner picks the new owner inside the leave flow — 🟡 — zalor warns in the leave dialog and has a separate "change owner" — S — yes — `str_leave_group_select_owner_title`
+- [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2` — left: PC's `group/leave` sends only `grids, imei, silent, language`; the Android request is not readable (needs a capture)
+- [x] Owner picks the new owner inside the leave flow — ✅ — the owner's leave dialog has "New owner"; the handover is sent first, and nothing is left if it fails (communities too) — S — yes — `str_leave_group_select_owner_title`
 - [ ] Undo "add members" within a time window — ❌ — S — yes — `str_undo_add_member`, `str_undo_add_member_permission_message`
 - [x] Group link as QR code (view, save, share) — ✅ — the link dialog shows the QR code and copies it as a picture (paste into a chat or a file; no separate save-to-file) — `str_qr_share_group_title`, `str_group_link_qr_code`
 - [ ] Member list details: "Added by X", "Joined via link", Owner/admins and Invited tabs — 🟡 — zalor has Members / Requests / Blocked with role badges — S — yes — `str_subtitle_item_group_mem_tab_all`, `str_subtitle_item_group_mem_tab_all_join_by_link`
@@ -54,7 +54,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Suggested new members — ❌ — server suggestions with one-tap add [BAN: mass adds] — M — yes — `str_suggest_invite_to_group`, `str_msg_toast_add_suggest_invite_member_success`
 - [ ] "Set as group avatar" from a photo in the chat or gallery — ❌ — zalor changes it from a file in settings — S — yes — `str_set_as_group_avatar`
 - [ ] "Create group with this person" / new group in common from a profile — 🟡 — zalor has mutual groups and New group, no preselected shortcut — S — yes — `str_create_group_common_with`, `str_group_in_common_create_group`
-- [ ] Offer to mute instead when leaving — ❌ — S — yes — `str_msg_leave_group_with_mute_hint`
+- [x] Offer to mute instead when leaving — ✅ — "Mute the group instead" in the leave dialog — yes — `str_msg_leave_group_with_mute_hint`
 - [ ] Custom group link — ❌ — choose the link text; eligibility unconfirmed (may be paid/business) — S — yes — `str_custom_group_link_title`
 - [ ] Open (public) groups: create with category and tags, search, request to join — ❌ — may be retired server-side, check live first [BAN: content warnings] — L — yes — `str_group_discover_title`, `str_msg_hint_search_open_group`, `str_warning_msg_create_discover_group`
 - [ ] Nearby group by a shared code — ❌ — needs location permission — M — android-only — `str_group_rada_description`, `str_group_nearby_title`
@@ -65,7 +65,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Upgrade a group to a community — ❌ — 100-member limit popup leads here; verification [ID]; zalor table `/api/group/upgrade/community`, `quota/community` — L — yes — `str_popup_title_limit_group_members`, `str_right_menu_upgrade_to_community`
 - [ ] Waiting room before joining a community — ❌ — read, then join to chat — M — yes — `str_community_lobby_hint`
 - [ ] Community limits for ordinary members: call only owner/admins, search only own/admin messages — 🟡 — zalor limits @ mentions, the member list and receipts, not calls or search by sender — S — yes — `str_hide_members_group_call_for_other`, `str_community_search_msg_hide_members_title_for_other`
-- [ ] Leave community: choose new owner, block re-invites, silent — 🟡 — silent leave exists — S — yes — `str_leave_community_select_owner_title`, `str_leave_community_prevent_add_setting_title`
+- [ ] Leave community: choose new owner, block re-invites, silent — 🟡 — new owner and silent leave are in the leave dialog; "block re-invites" is left (PC's `group/leave` has no such parameter, Android's request is not readable) — S — yes — `str_leave_community_select_owner_title`, `str_leave_community_prevent_add_setting_title`
 
 ## 5. Group board, pins, polls, reminders, notes, calendar
 

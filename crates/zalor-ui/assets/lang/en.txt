@@ -1918,3 +1918,7 @@ tools.zone_note = Times are in your time zone ({zone}).
 contacts.decline_block = Decline and block invitations from this group
 tools.send_again = Send to group again
 tools.not_voted = Not voted yet ({n})
+gadmin.leave_new_owner = New owner:
+gadmin.leave_owner_random = A member chosen at random
+gadmin.leave_mute_instead = Mute the group instead
+gadmin.leave_mute_hint = You stay in the group and get no notifications until you turn them back on.
