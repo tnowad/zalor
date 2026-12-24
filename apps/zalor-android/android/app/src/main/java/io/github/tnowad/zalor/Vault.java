@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyStore;
+import java.security.KeyStoreException;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
@@ -73,7 +74,10 @@ public final class Vault {
             try {
                 SecretKey key = key(false);
                 if (key == null) {
-                    return reply(LOST, "the key is gone");
+                    // A key that is listed but not handed out may come back.
+                    return keystore().containsAlias(ALIAS)
+                            ? reply(UNAVAILABLE, "the key is not handed out")
+                            : reply(LOST, "the key is gone");
                 }
                 Cipher cipher = Cipher.getInstance(CIPHER);
                 cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, sealed, 1, iv));
@@ -125,9 +129,14 @@ public final class Vault {
      * which is not the same as having no key.
      */
     private static SecretKey key(boolean create) throws GeneralSecurityException, IOException {
-        Key key = keystore().getKey(ALIAS, null);
+        KeyStore store = keystore();
+        Key key = store.getKey(ALIAS, null);
         if (key != null || !create) {
             return (SecretKey) key;
+        }
+        // Making a key under a name that has one would replace it, and all it sealed.
+        if (store.containsAlias(ALIAS)) {
+            throw new KeyStoreException("the key is not handed out");
         }
         KeyGenerator generator =
                 KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER);

@@ -73,7 +73,11 @@ pub(super) const REPLACED: &str = "e2ee.replaced";
 /// `error_code` 10002 on a send: the chat needs a trusted device.
 pub(super) const TRUSTED_DEVICE: &str = "e2ee.trusted_device";
 /// The key store exists but cannot be opened (keyring locked or unavailable, damaged file).
+#[cfg(not(target_os = "android"))]
 pub(super) const STORE_LOCKED: &str = "e2ee.store_locked";
+/// A phone has no keyring to name.
+#[cfg(target_os = "android")]
+pub(super) const STORE_LOCKED: &str = "e2ee.store_locked_phone";
 
 /// The E2EE state of the signed-in account.
 pub(super) struct E2ee {
@@ -212,6 +216,31 @@ impl E2ee {
 
     fn is_peer(&self, uid: &str) -> bool {
         self.store().is_peer(uid)
+    }
+}
+
+/// Seals the plain stores of every account, not only of the one that signs in. Only where a
+/// kept key is kept for good (a phone). Blocks.
+pub(super) fn seal_stores(root: &Path, keyring: &dyn SecretBackend) {
+    if !keyring.loss_is_final() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root.join("e2ee")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(uid) = path.file_stem().and_then(|uid| uid.to_str()) else {
+            continue;
+        };
+        // What an interrupted plain save left is a copy of the keys.
+        let _ = std::fs::remove_file(path.with_extension("tmp"));
+        if !E2eeStore::is_sealed(&path) {
+            drop(E2ee::open(Some(root), uid, Some(keyring)));
+        }
     }
 }
 

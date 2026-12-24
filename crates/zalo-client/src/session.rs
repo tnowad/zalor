@@ -445,6 +445,8 @@ impl<B: SecretBackend> SplitSessionStore<B> {
         let _guard = lock();
         let Some(f) = self.file.read()? else {
             note_location(None);
+            // A first save that was interrupted holds the secrets with nothing to use them.
+            self.forget_tmp();
             return Ok(Migration::NoSession);
         };
         note_location(Some(f.secrets_in));

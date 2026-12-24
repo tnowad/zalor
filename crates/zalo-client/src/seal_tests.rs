@@ -243,3 +243,14 @@ fn files_set_aside_do_not_pile_up() {
     assert_eq!(read(&names[0]), "0", "the first is kept");
     assert_eq!(read(&names[1]), "4", "and the latest");
 }
+
+/// What an interrupted plain save left beside a key file is a copy of the keys.
+#[test]
+fn startup_removes_plain_leftovers_of_the_key_files() {
+    let dir = TempDir::new("leftovers");
+    for name in KEY_FILES {
+        fs::write(dir.path().join(format!("{name}.tmp")), "secret").unwrap();
+    }
+    seal_key_files_with(&Fake::default(), dir.path());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

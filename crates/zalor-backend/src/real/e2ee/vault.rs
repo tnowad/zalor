@@ -242,4 +242,26 @@ mod vault_tests {
         );
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// On a phone, the stores of accounts that are not signed in are sealed at start-up too.
+    #[test]
+    fn a_phone_seals_every_accounts_store_at_start_up() {
+        let root = dir("startup-seal");
+        let plain = [store_path(&root, "42"), store_path(&root, "43")];
+        for uid in ["42", "43"] {
+            put_identity(&E2ee::open(Some(&root), uid, None));
+        }
+        std::fs::write(plain[0].with_extension("tmp"), "left over").unwrap();
+        // A desktop keyring can be locked or another user's: nothing moves without a sign-in.
+        seal_stores(&root, &FakeKeyring::default());
+        assert!(plain.iter().all(|p| !E2eeStore::is_sealed(p)));
+        let phone = FakeKeyring {
+            final_loss: true,
+            ..FakeKeyring::default()
+        };
+        seal_stores(&root, &phone);
+        assert!(plain.iter().all(|p| E2eeStore::is_sealed(p)));
+        assert!(!plain[0].with_extension("tmp").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

@@ -17,6 +17,13 @@ impl<P: Platform> Runner<P> {
         let p = self.platform.clone();
         let _ = tokio::task::spawn_blocking(move || sign_out::remove_temporary(&*p)).await;
         let p = self.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let (Some(keyring), Ok(root)) = (p.e2ee_keyring(), p.sync_root()) {
+                e2ee::seal_stores(&root, keyring.as_ref());
+            }
+        })
+        .await;
+        let p = self.platform.clone();
         let stored = blocking(move || p.load_session()).await;
         if let Ok(session) = &stored {
             let p = self.platform.clone();

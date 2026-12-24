@@ -232,6 +232,11 @@ pub fn peek_private(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether the file is there and cannot be opened now: its owner is then unknown.
+pub fn is_unopenable(path: &Path) -> bool {
+    path.exists() && peek_private(path).is_none()
+}
+
 /// Writes a private file that holds keys, sealed when there is a sealer.
 pub fn write_secret(path: &Path, bytes: &[u8]) -> Result<()> {
     match installed() {
@@ -245,6 +250,8 @@ const KEY_FILES: [&str; 2] = [TRUST_FILE, IDENTITY_FILE];
 
 fn seal_key_files_with(sealer: &dyn Sealer, root: &Path) {
     for name in KEY_FILES {
+        // What an interrupted plain save left is a copy of the keys.
+        let _ = fs::remove_file(with_suffix(&root.join(name), ".tmp"));
         if let Err(e) = read_private_with(sealer, &root.join(name)) {
             log::warn!("{name} is left as it is: {e}");
         }

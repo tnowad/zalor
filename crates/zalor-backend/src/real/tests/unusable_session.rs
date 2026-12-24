@@ -114,3 +114,29 @@ fn a_rejected_session_deletes_nothing_and_says_why() {
     assert!(says_why(&h), "the reason is shown");
     assert_kept(&h);
 }
+
+/// The sync key of another account may be behind a key store that does not answer.
+#[test]
+fn a_sync_key_that_cannot_be_opened_survives_a_sign_out() {
+    let device = device();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| std::fs::write(dir.join("sync2.json"), "zalor-sealed-1\nabc").unwrap(),
+    );
+    h.run_until("signed in", |s, _| s.account().is_some());
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    // The removal follows the event; the client's shutdown waits for it.
+    h.send(Command::Shutdown);
+    let client = h.client.take().unwrap();
+    client.join(WAIT);
+    assert!(h.dir.path().join("sync2.json").exists());
+}

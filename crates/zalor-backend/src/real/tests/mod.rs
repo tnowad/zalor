@@ -637,7 +637,7 @@ mod reactions;
 mod relink;
 mod row_sync;
 mod sign_out;
-mod unusable_session;
 mod startup;
 mod sync;
+mod unusable_session;
 mod versions;
