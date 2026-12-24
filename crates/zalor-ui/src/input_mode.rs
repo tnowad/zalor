@@ -3,11 +3,12 @@
 //!
 //! The mode starts as touch on Android and mouse elsewhere. A touch switches to touch; pointer
 //! or wheel input with no finger down switches back. A switch takes effect once nothing is
-//! pressed, so targets never grow or shrink under a finger in the middle of a tap.
+//! pressed, so targets never grow or shrink under a finger in the middle of a tap. It takes effect
+//! in a pass of the window that got the input: another window's pass cannot see that press.
 
 use std::sync::Arc;
 
-use egui::{Context, Event, Id};
+use egui::{Context, Event, Id, ViewportId};
 
 use crate::tokens::size::TOUCH_TARGET;
 
@@ -21,6 +22,8 @@ pub enum InputMode {
 struct Tracked {
     mode: InputMode,
     pending: InputMode,
+    /// The viewport whose input asked for `pending`.
+    from: ViewportId,
 }
 
 impl Default for Tracked {
@@ -33,6 +36,7 @@ impl Default for Tracked {
         Self {
             mode,
             pending: mode,
+            from: ViewportId::ROOT,
         }
     }
 }
@@ -67,12 +71,13 @@ fn update(ctx: &Context) {
     });
     let mut tracked: Tracked = ctx.data(|d| d.get_temp(key())).unwrap_or_default();
     // A touch also arrives as pointer events, so it is checked first.
+    let viewport = ctx.viewport_id();
     if touched {
-        tracked.pending = InputMode::Touch;
+        (tracked.pending, tracked.from) = (InputMode::Touch, viewport);
     } else if pointed && !finger_down {
-        tracked.pending = InputMode::Mouse;
+        (tracked.pending, tracked.from) = (InputMode::Mouse, viewport);
     }
-    if !finger_down && !pressed && tracked.mode != tracked.pending {
+    if !finger_down && !pressed && tracked.from == viewport && tracked.mode != tracked.pending {
         tracked.mode = tracked.pending;
         ctx.request_repaint();
     }
@@ -96,6 +101,7 @@ pub fn set(ctx: &Context, mode: InputMode) {
     let tracked = Tracked {
         mode,
         pending: mode,
+        from: ViewportId::ROOT,
     };
     ctx.data_mut(|d| d.insert_temp(key(), tracked));
 }
@@ -107,5 +113,50 @@ pub fn target(ctx: &Context, compact: f32) -> f32 {
         compact.max(TOUCH_TARGET)
     } else {
         compact
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Modifiers, PointerButton, TouchPhase, ViewportInfo, pos2};
+
+    /// A pass of another window cannot see a press in this one, so it must not apply its switch.
+    #[test]
+    fn another_window_does_not_switch_the_mode_under_a_finger() {
+        let ctx = Context::default();
+        install(&ctx);
+        let pass = |viewport: ViewportId, events: Vec<Event>| {
+            let input = egui::RawInput {
+                viewport_id: viewport,
+                viewports: std::iter::once((viewport, ViewportInfo::default())).collect(),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |_| {}).textures_delta.clear();
+        };
+        let tap = |phase, pressed| {
+            let pos = pos2(10.0, 10.0);
+            vec![
+                Event::Touch {
+                    device_id: egui::TouchDeviceId(0),
+                    id: egui::TouchId(1),
+                    phase,
+                    pos,
+                    force: None,
+                },
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        pass(ViewportId::ROOT, tap(TouchPhase::Start, true));
+        pass(ViewportId::from_hash_of("call"), Vec::new());
+        assert_eq!(mode(&ctx), InputMode::Mouse);
+        pass(ViewportId::ROOT, tap(TouchPhase::End, false));
+        assert_eq!(mode(&ctx), InputMode::Touch);
     }
 }
