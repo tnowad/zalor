@@ -124,3 +124,6 @@ switch.** The merge needs:
    `.bad`, `.lock`, `outbox/<uid>/`, `drafts/<uid>/`), and its question should name how many
    unsent messages go.
 4. A send that is cut off by a switch is *unconfirmed* when the account comes back.
+
+feat/accounts keeps its own notes in `docs/accounts.md`, "Merging with the outbox"; where they
+name `docs/outbox.md`, they mean this section.
