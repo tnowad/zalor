@@ -71,6 +71,8 @@
 - The checks to do with a real account are a guided page under Diagnostics.
 - A welcome before the first sign-in, in Vietnamese or English, with the risks.
 - Search in Settings, in Vietnamese or English, with or without accents.
+- The start-up and tray settings are no longer shown on Android or the web, where they did
+  nothing.
 - "What's new" after an update.
 
 ### Reliability
