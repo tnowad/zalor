@@ -368,8 +368,8 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
   cache next to it.
 - After writing, the file is read back and opened; one that differs is removed. Only this
   account's automatic backups beyond the number kept are deleted.
-- "Restore newest" brings back the chat cache and drafts of the signed-in account; "Test restore"
-  changes nothing.
+- "Restore newest" adds back the chat cache and drafts of the signed-in account and keeps what is
+  newer here: a chat that has a draft now keeps it. "Test restore" changes nothing.
 - It runs while zalor runs (on Android, while its process does, which background delivery keeps
   alive). A missed backup is made at the next start. A failure is notified once, then retried
   hourly.

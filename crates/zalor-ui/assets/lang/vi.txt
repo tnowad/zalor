@@ -2395,7 +2395,7 @@ autobackup.now = Sao lưu ngay
 autobackup.test = Thử khôi phục
 autobackup.restore = Khôi phục bản mới nhất
 autobackup.test_hint = Mở bản sao lưu mới nhất bằng cụm mật khẩu và không thay đổi gì.
-autobackup.restore_hint = Khôi phục bộ nhớ đệm trò chuyện và tin nhắn nháp của bản sao lưu mới nhất, thay cho dữ liệu hiện tại của tài khoản này.
+autobackup.restore_hint = Thêm lại bộ nhớ đệm trò chuyện và tin nhắn nháp của bản sao lưu mới nhất. Những gì mới hơn trên máy này được giữ nguyên.
 autobackup.notify_failed = Sao lưu tự động thất bại. Mở Cài đặt, Đồng bộ & sao lưu.
 
 # Phần khóa ứng dụng trên điện thoại

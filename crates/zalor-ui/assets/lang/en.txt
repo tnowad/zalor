@@ -2395,7 +2395,7 @@ autobackup.now = Back up now
 autobackup.test = Test restore
 autobackup.restore = Restore newest
 autobackup.test_hint = Opens the newest backup with the passphrase and changes nothing.
-autobackup.restore_hint = Brings back the chats cache and drafts of the newest backup, replacing this account's.
+autobackup.restore_hint = Adds back the chats and drafts of the newest backup. Anything newer here is kept.
 autobackup.notify_failed = Automatic backup failed. Open Settings, Sync & backup.
 
 # The phone's side of the app lock

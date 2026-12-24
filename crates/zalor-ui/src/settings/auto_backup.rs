@@ -210,12 +210,10 @@ pub(crate) fn show(ui: &mut Ui) {
         app.request(request);
         ui.ctx().request_repaint();
     }
-    // The work and the folder picker answer from other threads.
-    ui.ctx().request_repaint_after(if view.busy {
-        Duration::from_millis(200)
-    } else {
-        Duration::from_secs(1)
-    });
+    // The work answers from another thread; the app wakes the window when it ends.
+    if view.busy {
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+    }
 }
 
 fn hint(ui: &mut Ui, words: &str) {

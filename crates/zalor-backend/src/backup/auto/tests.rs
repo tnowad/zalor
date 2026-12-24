@@ -46,6 +46,18 @@ struct Rig {
     host: Arc<TestHost>,
     account: Arc<Mutex<Option<String>>>,
     backups: AutoBackup,
+    /// What restores gave the app.
+    restored: Arc<Mutex<Drafts>>,
+}
+
+/// The drafts file of one chat.
+fn drafts_file() -> Vec<u8> {
+    let draft = StoredDraft {
+        text: zalor_model::RichText::plain("my draft"),
+        quote: None,
+        time: zalor_model::Timestamp(7),
+    };
+    serde_json::to_vec(&Drafts::from([("u:1".to_owned(), draft)])).unwrap()
 }
 
 impl Rig {
@@ -56,13 +68,15 @@ impl Rig {
         let folder = root.join("out");
         fs::create_dir_all(data.join("drafts")).unwrap();
         fs::create_dir_all(&folder).unwrap();
-        fs::write(data.join("drafts/42.json"), b"my draft").unwrap();
+        fs::write(data.join("drafts/42.json"), drafts_file()).unwrap();
         let host = Arc::new(TestHost::default());
         let account = Arc::new(Mutex::new(Some("42".to_owned())));
         let signed_in = Arc::clone(&account);
+        let restored = Arc::new(Mutex::new(Drafts::new()));
+        let given = Arc::clone(&restored);
         let app = App {
             account: Box::new(move || signed_in.lock().unwrap().clone()),
-            restore: Box::new(|_, _| {}),
+            restore: Box::new(move |_, _, drafts| given.lock().unwrap().extend(drafts)),
             wake: Box::new(|| {}),
         };
         let dirs = Dirs {
@@ -77,6 +91,7 @@ impl Rig {
             host,
             account,
             backups,
+            restored,
         }
     }
 
@@ -176,6 +191,9 @@ fn only_this_accounts_backups_are_counted() {
         "zalor-20260101.zalorbak".into(),
         format!("{mine}20260101-000000000.zalorbak"),
         format!("{mine}notes.txt"),
+        // Copies a sync tool or the user made.
+        format!("{mine}20260101-000000000 (1).zalorbak"),
+        format!("{mine}keep-this.zalorbak"),
     ];
     let found = backups_of(names, "42");
     assert_eq!(found.len(), 2);
@@ -205,9 +223,14 @@ fn backups_are_checked_pruned_tested_and_sealed() {
     let right = || Password("correct horse".into());
     assert_eq!(rig.run(Request::Test(right())), Outcome::Tested);
     let drafts = rig.root.join("data/drafts/42.json");
-    fs::remove_file(&drafts).unwrap();
+    fs::write(&drafts, b"newer").unwrap();
     assert_eq!(rig.run(Request::Restore(right())), Outcome::Restored);
-    assert_eq!(fs::read(&drafts).unwrap(), b"my draft");
+    // Given to the running app, which keeps what it has; the file is its own to write.
+    assert_eq!(fs::read(&drafts).unwrap(), b"newer");
+    assert_eq!(
+        rig.restored.lock().unwrap()["u:1"].text.text,
+        "my draft".to_owned()
+    );
     // The passphrase is not kept.
     let kept = fs::read_to_string(rig.root.join("data/auto-backup/42.json")).unwrap();
     assert!(!kept.contains("correct horse"));
@@ -255,4 +278,20 @@ fn nothing_is_shown_or_written_after_a_sign_out() {
     assert!(!setup.exists());
     rig.backups.follow_account();
     assert!(rig.backups.view().is_none());
+}
+
+#[test]
+fn the_new_backup_stays_when_older_names_sort_after_it() {
+    let rig = Rig::new("clock");
+    rig.set_up(3);
+    let future: Vec<String> = (1..=3)
+        .map(|day| format!("{}2999010{day}-000000000.zalorbak", name_prefix("42")))
+        .collect();
+    for name in &future {
+        fs::write(rig.folder.join(name), b"from a clock that was wrong").unwrap();
+    }
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let files = rig.files();
+    assert_eq!(files.len(), 3, "{files:?}");
+    assert!(files.iter().any(|f| !future.contains(f)), "{files:?}");
 }

@@ -7,9 +7,10 @@
 //! automatic backups of the same account beyond the number kept are removed. Nothing else in the
 //! folder is touched.
 //!
-//! The work runs while the app runs: a thread looks once a second at who is signed in and once a
-//! minute at what is due.
+//! The work runs while the app runs: a thread looks every few seconds at who is signed in and
+//! once a minute at what is due.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
-use zalor_model::{ClientEvent, Snapshot};
+use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft};
 use zalor_ui::auto_backup::{Outcome, Request, Schedule, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
@@ -32,9 +33,10 @@ pub const DIR: &str = "auto-backup";
 const RETRY_MS: i64 = 60 * 60 * 1000;
 const PREFIX: &str = "zalor-auto-";
 const SUFFIX: &str = ".zalorbak";
-/// How often the signed-in account is looked at, and every how many looks what is due.
-const LOOK: Duration = Duration::from_secs(1);
-const LOOKS_PER_CHECK: u32 = 60;
+/// How often the signed-in account is looked at, and every how many looks what is due. Seldom:
+/// on a phone the thread wakes for this as long as the app is delivering messages.
+const LOOK: Duration = Duration::from_secs(5);
+const LOOKS_PER_CHECK: u32 = 12;
 
 /// What the platform does for the backups. The folder is a path on the desktop and a document
 /// tree's address on Android. Every method may block: none is called on the UI thread but
@@ -59,13 +61,17 @@ pub trait Host: Send + Sync {
     fn failed(&self) {}
 }
 
-type Restore = Box<dyn Fn(&str, Snapshot) + Send + Sync>;
+/// The drafts of an archive, by conversation.
+pub type Drafts = BTreeMap<String, StoredDraft>;
+
+type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts) + Send + Sync>;
 
 /// The running app, as far as backups need it.
 pub struct App {
     /// The signed-in account.
     pub account: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    /// Puts a restored chat cache into the running app.
+    /// Puts a restored chat cache and drafts into the running app. Only adds: what the app has
+    /// now is newer than any backup.
     pub restore: Restore,
     /// Draws a frame: the status changed.
     pub wake: Box<dyn Fn() + Send + Sync>,
@@ -81,17 +87,33 @@ impl App {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned())
             }),
-            restore: Box::new(move |uid, snapshot| {
+            restore: Box::new(move |uid, snapshot, drafts| {
                 let mut core = model.lock();
                 if core
                     .state()
                     .account()
                     .is_some_and(|a| a.user_id.as_str() == uid)
                 {
-                    let follow_ups = core
-                        .state_mut()
-                        .apply(ClientEvent::Restored(Box::new(snapshot)));
-                    core.dispatch_all(follow_ups);
+                    if let Some(snapshot) = snapshot {
+                        let follow_ups = core
+                            .state_mut()
+                            .apply(ClientEvent::Restored(Box::new(snapshot)));
+                        core.dispatch_all(follow_ups);
+                    }
+                    for (conv, draft) in drafts {
+                        let conv = ConvId::new(conv);
+                        if core.state().draft(&conv).is_some() {
+                            continue;
+                        }
+                        let save = core.state_mut().save_draft(
+                            &conv,
+                            Some((draft.text, draft.quote)),
+                            draft.time,
+                        );
+                        if let Some(save) = save {
+                            core.dispatch(save);
+                        }
+                    }
                 }
             }),
             wake: Box::new(move || waker.wake()),
@@ -192,12 +214,27 @@ fn name_prefix(uid: &str) -> String {
     format!("{PREFIX}{tag:08x}-")
 }
 
+/// Whether `rest` is what follows the prefix in a name made here. A copy a sync tool or the
+/// user made of a backup is not one, and is never removed.
+fn made_here(rest: &str) -> bool {
+    rest.strip_suffix(SUFFIX).is_some_and(|time| {
+        time.len() == 18
+            && time.bytes().enumerate().all(|(i, b)| {
+                if i == 8 {
+                    b == b'-'
+                } else {
+                    b.is_ascii_digit()
+                }
+            })
+    })
+}
+
 /// The names among `names` that are `uid`'s backups, the newest first.
 fn backups_of(names: Vec<String>, uid: &str) -> Vec<String> {
     let prefix = name_prefix(uid);
     let mut names: Vec<String> = names
         .into_iter()
-        .filter(|n| n.starts_with(&prefix) && n.ends_with(SUFFIX))
+        .filter(|n| n.strip_prefix(&prefix).is_some_and(made_here))
         .collect();
     // The names end in the time they were made.
     names.sort_unstable_by(|a, b| b.cmp(a));
@@ -313,34 +350,37 @@ impl AutoBackup {
         } else {
             None
         };
-        self.shared().waiting = waiting;
+        let changed = std::mem::replace(&mut self.shared().waiting, waiting) != waiting;
         if due && waiting.is_none() {
             self.start(Job::Backup { by_itself: true });
+        } else if !changed {
+            // No frame for nothing: this runs once a minute.
+            return;
         }
         (self.0.app.wake)();
     }
 
     fn start(&self, job: Job) {
-        let uid = {
+        // Together: another account may be followed before the thread runs.
+        let (uid, setup) = {
             let mut shared = self.shared();
             let Some(uid) = shared.account.clone().filter(|_| !shared.busy) else {
                 return;
             };
             shared.busy = true;
-            uid
+            (uid, shared.setup.clone())
         };
         let backups = self.clone();
         let spawned = std::thread::Builder::new()
             .name("zalor-autobackup-job".into())
-            .spawn(move || backups.run(&uid, job));
+            .spawn(move || backups.run(&uid, &setup, job));
         if let Err(e) = spawned {
             log::warn!("cannot start the backup: {e}");
             self.shared().busy = false;
         }
     }
 
-    fn run(&self, uid: &str, job: Job) {
-        let setup = self.shared().setup.clone();
+    fn run(&self, uid: &str, setup: &Setup, job: Job) {
         let now = chrono::Utc::now();
         match job {
             Job::Passphrase(password) => match Key::new(&password.0) {
@@ -354,7 +394,7 @@ impl AutoBackup {
                 None => log::warn!("cannot derive the backup key"),
             },
             Job::Backup { by_itself } => {
-                let outcome = self.back_up(uid, &setup, now);
+                let outcome = self.back_up(uid, setup, now);
                 let at = now.timestamp_millis();
                 self.change(uid, |s| {
                     s.last = Some((outcome, at));
@@ -369,7 +409,7 @@ impl AutoBackup {
                 log::info!("automatic backup: {outcome:?}");
             }
             Job::Test(password) => {
-                let outcome = match self.open_newest(uid, &setup, &password) {
+                let outcome = match self.open_newest(uid, setup, &password) {
                     Ok(_) => Outcome::Tested,
                     Err(e) => e,
                 };
@@ -378,7 +418,7 @@ impl AutoBackup {
                 });
             }
             Job::Restore(password) => {
-                let outcome = self.restore(uid, &setup, &password);
+                let outcome = self.restore(uid, setup, &password);
                 self.change(uid, |s| {
                     s.last = Some((outcome, now.timestamp_millis()));
                 });
@@ -434,7 +474,10 @@ impl AutoBackup {
         let keep = usize::from(setup.schedule.keep.max(1));
         match host.list(folder) {
             Ok(names) => {
-                for old in backups_of(names, uid).into_iter().skip(keep) {
+                // The new one counts among those kept and is never removed, even where a clock
+                // that was wrong left names that sort after it.
+                let older = backups_of(names, uid).into_iter().filter(|n| *n != name);
+                for old in older.skip(keep - 1) {
                     if let Err(e) = host.remove(folder, &old) {
                         log::warn!("an old backup is not removed: {}", e.kind());
                     }
@@ -475,23 +518,21 @@ impl AutoBackup {
         }
         let drafts = format!("{DRAFTS_DIR}/{uid}.json");
         let cache = format!("{CACHE_DIR}/{uid}.json");
-        let mine: Vec<(String, Vec<u8>)> = files
-            .iter()
-            .filter(|(name, _)| *name == drafts)
-            .cloned()
-            .collect();
-        if archive::write_files(&self.0.dirs, &mine).is_err() {
-            return Outcome::Data;
-        }
-        if let Some((_, data)) = files.iter().find(|(name, _)| *name == cache) {
-            match serde_json::from_slice::<Snapshot>(data) {
+        let find = |wanted: &str| files.iter().find(|(name, _)| name == wanted);
+        let drafts = match find(&drafts).map(|(_, data)| serde_json::from_slice::<Drafts>(data)) {
+            Some(Ok(drafts)) => drafts,
+            Some(Err(_)) => return Outcome::Verify,
+            None => Drafts::new(),
+        };
+        let snapshot = match find(&cache) {
+            Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
                 // The name says whose; the cache says it too, and both must.
-                Ok(snapshot) if snapshot.account.user_id.as_str() == uid => {
-                    (self.0.app.restore)(uid, snapshot);
-                }
+                Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
                 _ => return Outcome::Verify,
-            }
-        }
+            },
+            None => None,
+        };
+        (self.0.app.restore)(uid, snapshot, drafts);
         Outcome::Restored
     }
 }
