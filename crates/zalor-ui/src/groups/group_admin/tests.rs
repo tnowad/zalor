@@ -873,7 +873,7 @@ fn an_empty_storage_view_says_so() {
     });
     assert!(has(
         &shown,
-        "No Photos/Videos is shared in this conversation"
+        "No photos or videos are shared in this conversation"
     ));
 }
 

@@ -16,6 +16,12 @@
 - Vietnamese wording is consistent: "file" and "link" (not "tệp" and "liên kết"), one tone-mark
   spelling ("xóa", "hủy"), "phó nhóm" for a group admin, and a few untranslated or wrong strings
   ("Busy", "Không tồn tại" for a missing camera).
+- A name, a group name or a server's text can no longer be read as a system line or change one.
+  A message that only reads like a marker ("Missed call") is shown as typed in notifications,
+  quotes, forwards, the notification centre and starred messages.
+- The launcher's chat results and the friend-request banner are translated.
+- Android: the notification words "Accept", "Decline", "Not sent" and "Call in progress" follow
+  the app's language.
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
