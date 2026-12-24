@@ -2907,9 +2907,6 @@ desktop.check_auto = Tự động kiểm tra
 desktop.check_auto_hint = Mỗi ngày một lần, hỏi GitHub các bản phát hành công khai của zalor. Không gửi thông tin nào về bạn, không tải hay cài đặt gì.
 desktop.update_notice_title = Đã có zalor {v}
 desktop.update_notice_body = Xem Cài đặt, mục Giới thiệu.
-linkask.title = Tra cứu trên Zalo?
-linkask.body = Một liên kết muốn tra cứu {who}. zalor sẽ gửi thông tin này đến Zalo để tìm tài khoản.
-linkask.confirm = Tra cứu
 # Chat export
 export.title = Xuất trò chuyện
 export.open = Xuất trò chuyện

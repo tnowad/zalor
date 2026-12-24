@@ -2907,9 +2907,6 @@ desktop.check_auto = Check automatically
 desktop.check_auto_hint = Once a day, asks GitHub for zalor's public releases. Nothing about you is sent, and nothing is downloaded or installed.
 desktop.update_notice_title = zalor {v} is available
 desktop.update_notice_body = See Settings, About.
-linkask.title = Look this up on Zalo?
-linkask.body = A link asked to look up {who}. zalor sends it to Zalo to find the account.
-linkask.confirm = Look up
 # Chat export
 export.title = Export chat
 export.open = Export chats
