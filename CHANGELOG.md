@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-nightly.20261224
+
+Most of this has not been tried against live Zalo yet.
+
+### Features from Zalo Android and Zalo PC
+- Photo editor, HD photos, favourite stickers and the sticker store, voice preview.
+- Chat list and search: mentions filter, search history, undo delete, quick contacts.
+- Groups: reminder repeats and calendar, group board, admin delete, bulk select, link QR.
+- Calls: ringtones, joining an ongoing group call, hold, speaker view.
+- Official Accounts, profiles, QR reading, block sharing, My Documents.
+
+### Security
+- Risky received files ask before opening, and links are limited to safe schemes.
+- Hidden chats no longer show in notifications, pickers or media controls.
+- Encrypted groups no longer send content in the clear.
 
 ### Logs keep your messages out
 - Debug logs, error texts and panic messages no longer carry message text (end-to-end chats

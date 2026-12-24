@@ -60,6 +60,11 @@
     <content_attribute id="social-contacts">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.1.1~nightly.20261224" date="2026-12-24" type="development">
+      <description>
+        <p>Features from Zalo Android and Zalo PC, and security and privacy fixes.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-06" type="development">
       <description>
         <p>First packaged build.</p>
