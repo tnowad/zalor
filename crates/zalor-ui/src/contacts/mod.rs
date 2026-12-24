@@ -104,6 +104,11 @@ pub enum ContactsAction {
     Decline(UserId),
     Undo(UserId),
     DismissSuggestion(UserId),
+    LoadMyQr,
+    BlockOa {
+        user: UserId,
+        blocked: bool,
+    },
     /// Put the chat with a friend under a label, or take it off (`None`).
     Label {
         conv: ConvId,
@@ -132,6 +137,7 @@ pub struct ContactsView {
     friends_order: FriendOrder,
     friends_filter: FriendFilter,
     owned_only: bool,
+    show_qr: bool,
     groups_search: String,
     groups_sort: pages::GroupSort,
     phone: String,
@@ -263,7 +269,14 @@ impl ContactsView {
             ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
             ContactsTab::Find => {
-                pages::find(ui, state, &mut self.phone, &mut self.greeting, &mut actions);
+                pages::find(
+                    ui,
+                    state,
+                    &mut self.phone,
+                    &mut self.greeting,
+                    &mut self.show_qr,
+                    &mut actions,
+                );
             }
         }
         actions
@@ -314,6 +327,9 @@ impl ContactsView {
                     });
                 });
                 ui.add_space(12.0);
+                if search.is_empty() {
+                    pages::online_strip(ui, state, actions);
+                }
                 if groups.is_empty() {
                     empty(
                         ui,
@@ -483,6 +499,8 @@ impl ContactsView {
                 ContactsAction::Decline(user) => state.decline_friend_request(&user),
                 ContactsAction::Undo(user) => state.undo_friend_request(&user),
                 ContactsAction::DismissSuggestion(user) => state.dismiss_suggestion(&user),
+                ContactsAction::LoadMyQr => state.request_my_qr(),
+                ContactsAction::BlockOa { user, blocked } => state.set_oa_blocked(&user, blocked),
                 ContactsAction::Label { conv, label } => state.assign_label(&conv, label),
                 ContactsAction::Block(user) => state.block_user(&user),
                 ContactsAction::Unblock(user) => state.unblock_user(&user),

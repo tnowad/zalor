@@ -40,6 +40,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 src: 1,
                 kind: 1,
             }]));
+            emit(ContactsEvent::OnlineFriends(vec![UserId::new("demo")]));
             emit(ContactsEvent::UnseenRequests(vec![UserId::new("req-2")]));
             emit(ContactsEvent::BlockedLoaded(Vec::new()));
             emit(ContactsEvent::BirthdaysLoaded(
@@ -63,6 +64,11 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
             phone,
             relation: Relation::Stranger,
         }),
+        // The demo has no QR code to draw.
+        ContactsCommand::LoadMyQr => emit(ContactsEvent::MyQr(String::new())),
+        ContactsCommand::SetOaBlocked { user, blocked } => {
+            emit(ContactsEvent::OaBlockChanged { user, blocked });
+        }
         ContactsCommand::FindByUsername { username } => emit(ContactsEvent::LookupDone {
             card: Some(PersonCard {
                 user: UserId::new("found-2"),
@@ -150,6 +156,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 mutual_groups: Vec::new(),
                 relation: Relation::Stranger,
                 loaded: true,
+                official: None,
             },
         }),
     }

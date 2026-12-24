@@ -23,17 +23,17 @@ use zalo_client::api::contact_tab::{
     DeleteGroupInvites, JoinFromInvites, ListGroupInvites, ReadContactTab, ReadRequests,
 };
 use zalo_client::api::contacts::{
-    AcceptFriend, BlockFeed, BlockUser, DismissRecommendation, FindByUsername, FindUser, FoundUser,
-    GetRequestStatus, ListBlocked, ListRecommendations, ListSentRequests, RejectFriend,
-    RelatedGroups, RemoveFriend, SendFriendRequest, UnblockUser, UndoFriendRequest,
-    normalize_phone,
+    AcceptFriend, BlockFeed, BlockOa, BlockUser, DismissRecommendation, FindByUsername, FindUser,
+    FoundUser, GetQrCodes, GetRequestStatus, ListBlocked, ListOnlineFriends, ListRecommendations,
+    ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend, SendFriendRequest, UnblockOa,
+    UnblockUser, UndoFriendRequest, normalize_phone,
 };
 use zalo_client::api::{GetFriends, GroupInfo, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, ConvId, Details,
-    FriendRequest, Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution,
-    Suggestion, Timestamp, UserId,
+    FriendRequest, Gender, GroupInvitation, OfficialInfo, PersonCard, Relation, RequestSource,
+    Resolution, Suggestion, Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -112,6 +112,32 @@ fn card_of_profile(p: &ApiProfile) -> PersonCard {
     }
 }
 
+/// One `oaInfo` entry: `{label, value}` or a plain string.
+fn oa_text(v: &Value) -> String {
+    v.get("value")
+        .unwrap_or(v)
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// The Official Account half of a profile (`type >= 1`), and whether it is blocked.
+fn official(p: &ApiProfile) -> Option<OfficialInfo> {
+    let info = p.oa_info.as_ref();
+    if p.kind < 1 && info.is_none() {
+        return None;
+    }
+    Some(info.map_or_else(OfficialInfo::default, |i| OfficialInfo {
+        description: oa_text(&i.description),
+        category: oa_text(&i.category),
+        website: oa_text(&i.website),
+        hotline: oa_text(&i.hotline),
+        address: oa_text(&i.address),
+        open_time: oa_text(&i.open_time),
+    }))
+}
+
 /// The group ids in a `group/related` answer. The shape is not known: the ids under the
 /// person's key, else under `groups`/`data`, as strings, numbers or objects with an id.
 pub(super) fn related_group_ids(v: &Value, uid: &str) -> Vec<String> {
@@ -176,6 +202,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         ContactsCommand::Load => {
             load_requests(&live, None).await;
             load_blocked(&live).await;
+            load_onlines(&live).await;
             reload_friends(&live).await;
             load_invites(&live).await;
         }
@@ -223,6 +250,35 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         }
         ContactsCommand::LoadBlocked => load_blocked(&live).await,
         ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
+        ContactsCommand::LoadMyQr => {
+            let me = live.uid.clone();
+            let call = GetQrCodes {
+                uids: vec![me.clone()],
+            };
+            match live.api.call_api(&call, &live.codec).await {
+                Ok(codes) => match codes.get(&me).and_then(Value::as_str) {
+                    Some(url) => live.contact(ContactsEvent::MyQr(url.to_owned())),
+                    None => log::warn!("no QR code in the answer"),
+                },
+                Err(e) => live.emit(ClientEvent::Error {
+                    message: format!("Could not load your QR code: {e}"),
+                }),
+            }
+        }
+        ContactsCommand::SetOaBlocked { user, blocked } => {
+            let oaid = user.to_string();
+            let answer = if blocked {
+                let call = BlockOa { oaid };
+                live.api.call_api_raw(&call, &live.codec).await
+            } else {
+                let call = UnblockOa { oaid };
+                live.api.call_api_raw(&call, &live.codec).await
+            };
+            match answer {
+                Ok(_) => live.contact(ContactsEvent::OaBlockChanged { user, blocked }),
+                Err(e) => call_err(user.as_str(), "block this Official Account", &e),
+            }
+        }
         ContactsCommand::FindByUsername { username } => {
             let call = FindByUsername {
                 username: username.clone(),
@@ -615,6 +671,20 @@ async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
     }
 }
 
+async fn load_onlines<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    match live.api.call_api(&ListOnlineFriends, &live.codec).await {
+        Ok(answer) => live.contact(ContactsEvent::OnlineFriends(
+            answer
+                .onlines
+                .iter()
+                .filter(|f| !f.user_id.as_str().is_empty())
+                .map(|f| UserId::new(f.user_id.as_str()))
+                .collect(),
+        )),
+        Err(e) => log::warn!("cannot load the friends online: {e}"),
+    }
+}
+
 /// Fetches the friend list again (after one was added) and emits profiles and birthdays.
 async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
     match live.api.call_api(&GetFriends::default(), &live.codec).await {
@@ -716,6 +786,13 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
         }
     };
     let card = profile.as_ref().map(card_of_profile);
+    let official = profile.as_ref().and_then(official);
+    if official.is_some() && profile.as_ref().is_some_and(|p| p.is_blocked == 1) {
+        live.contact(ContactsEvent::OaBlockChanged {
+            user: user.clone(),
+            blocked: true,
+        });
+    }
     let relation = if profile.is_some_and(|p| p.is_fr == 1) {
         Relation::Friend
     } else {
@@ -738,6 +815,7 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
             mutual_groups,
             relation,
             loaded: true,
+            official,
         },
     });
 }
@@ -852,6 +930,20 @@ mod tests {
             (list[0].name.as_str(), list[0].src, list[0].kind),
             ("An", 7, 1)
         );
+    }
+
+    #[test]
+    fn official_accounts_are_told_by_type_and_info() {
+        let oa: ApiProfile = serde_json::from_value(json!({
+            "userId": "9", "type": 1,
+            "oaInfo": {"description": {"label": "D", "value": " News "}, "website": "https://x.test"}
+        }))
+        .unwrap();
+        let info = official(&oa).unwrap();
+        assert_eq!(info.description, "News");
+        assert_eq!(info.website, "https://x.test");
+        let person: ApiProfile = serde_json::from_value(json!({"userId": "1", "type": 0})).unwrap();
+        assert_eq!(official(&person), None);
     }
 
     #[test]

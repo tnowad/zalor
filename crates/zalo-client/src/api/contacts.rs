@@ -177,6 +177,96 @@ impl ApiCall for DismissRecommendation {
     }
 }
 
+/// `GET {profile}/api/social/friend/onlines` (11290): the friends online now. Params
+/// `{imei}`; the PC reads `{onlines: [{userId, ...}]}`. Unverified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListOnlineFriends;
+
+impl ApiCall for ListOnlineFriends {
+    const COMMAND_ID: u32 = 11290;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/friend/onlines";
+    const METHOD: Method = Method::Get;
+    type Response = OnlineFriends;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("imei", info.imei.as_str()))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnlineFriends {
+    pub onlines: Vec<OnlineFriend>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OnlineFriend {
+    pub user_id: NumStr,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `POST {friend}/api/friend/mget-qr` (12128): QR code pictures of users. Params
+/// `{fids: [uid]}`; data is a map `uid -> picture URL` (as the PC keeps it). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetQrCodes {
+    pub uids: Vec<String>,
+}
+
+impl ApiCall for GetQrCodes {
+    const COMMAND_ID: u32 = 12128;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/mget-qr";
+    const METHOD: Method = Method::Post;
+    type Response = BTreeMap<String, Value>;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        let fids = self.uids.clone();
+        Some(Params::new().with("fids", Value::from(fids)))
+    }
+}
+
+/// `POST {profile}/api/social/oa/block` (12681) or `unblock` (12682): messages and
+/// notifications of an Official Account. Params `{oaid}` (PC `setBlockOA`). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockOa {
+    pub oaid: String,
+}
+
+impl ApiCall for BlockOa {
+    const COMMAND_ID: u32 = 12681;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/oa/block";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("oaid", self.oaid.as_str()))
+    }
+}
+
+/// See [`BlockOa`]; same params.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnblockOa {
+    pub oaid: String,
+}
+
+impl ApiCall for UnblockOa {
+    const COMMAND_ID: u32 = 12682;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/oa/unblock";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("oaid", self.oaid.as_str()))
+    }
+}
+
 /// `GET {friend}/api/friend/requested/list` (12203): the friend requests the
 /// account sent. Params `{imei}`; data is a map `userId -> SentRequest`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

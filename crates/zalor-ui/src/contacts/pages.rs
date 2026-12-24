@@ -517,6 +517,7 @@ pub(super) fn find(
     state: &State,
     phone: &mut String,
     greeting: &mut Option<String>,
+    show_qr: &mut bool,
     actions: &mut Vec<ContactsAction>,
 ) {
     let title = t("contacts.find_title");
@@ -545,6 +546,15 @@ pub(super) fn find(
                     actions.push(ContactsAction::Find(phone.trim().to_owned()));
                 }
             });
+            if button(ui, t("contacts.my_qr"), false, true).clicked() {
+                *show_qr = !*show_qr;
+                if *show_qr {
+                    actions.push(ContactsAction::LoadMyQr);
+                }
+            }
+            if *show_qr {
+                my_qr(ui, state);
+            }
             ui.add_space(12.0);
             match state.contacts().lookup() {
                 Lookup::Idle => {
@@ -572,6 +582,71 @@ pub(super) fn find(
             }
         });
     });
+}
+
+/// The account's own QR code, for a friend to scan with the phone app.
+fn my_qr(ui: &mut Ui, state: &State) {
+    const SIDE: f32 = 200.0;
+    match state.contacts().my_qr() {
+        None => {
+            ui.spinner();
+        }
+        Some(url) => match crate::media::texture(ui, state, url) {
+            Some(texture) => {
+                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(SIDE, SIDE)));
+                ui.weak(t("contacts.my_qr_hint"));
+            }
+            None => {
+                ui.weak(t("contacts.my_qr_unavailable"));
+            }
+        },
+    }
+}
+
+/// "Recent Updates": the friends online now; a click opens the chat.
+pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let online: Vec<_> = state
+        .contacts()
+        .online()
+        .iter()
+        .filter_map(|u| state.profile(u))
+        .collect();
+    if online.is_empty() {
+        return;
+    }
+    let p = theme::palette(ui);
+    let count = online.len().to_string();
+    ui.label(
+        RichText::new(tf("contacts.online_n", &[("count", &count)]))
+            .font(theme::semibold(14.0))
+            .color(p.text),
+    );
+    ScrollArea::horizontal()
+        .id_salt("zalor-online-friends")
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for person in online {
+                    let (rect, response) =
+                        ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                    avatar::show(
+                        ui,
+                        state,
+                        rect.center(),
+                        44.0,
+                        (&person.display_name, person.user_id.as_str()),
+                        person.avatar_url.as_deref(),
+                    );
+                    if response.on_hover_text(&person.display_name).clicked() {
+                        actions.push(ContactsAction::Message {
+                            user: person.user_id.clone(),
+                            name: person.display_name.clone(),
+                            avatar: person.avatar_url.clone(),
+                        });
+                    }
+                }
+            });
+        });
+    ui.add_space(8.0);
 }
 
 pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {

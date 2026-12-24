@@ -361,6 +361,7 @@ fn details_are_asked_once() {
                 mutual_groups: vec![ConvId::new("g:1")],
                 relation: Relation::Friend,
                 loaded: true,
+                official: None,
             },
         },
     );

@@ -213,7 +213,7 @@ fn avatar_click(
     let ConversationKind::Direct { peer } = &c.kind else {
         return None;
     };
-    if c.special != zalor_model::SpecialChat::None {
+    if c.special == zalor_model::SpecialChat::MyCloud {
         return None;
     }
     let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(size));

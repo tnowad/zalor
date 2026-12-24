@@ -269,6 +269,17 @@ pub enum Lookup {
     },
 }
 
+/// What an Official Account says about itself (the profile's `oaInfo`); empty when unsaid.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfficialInfo {
+    pub description: String,
+    pub category: String,
+    pub website: String,
+    pub hotline: String,
+    pub address: String,
+    pub open_time: String,
+}
+
 /// What is known about a person beyond the profile: for the profile dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Details {
@@ -278,6 +289,8 @@ pub struct Details {
     /// `Stranger` until the server says otherwise.
     pub relation: Relation,
     pub loaded: bool,
+    /// `Some` for an Official Account.
+    pub official: Option<OfficialInfo>,
 }
 
 /// What came of a request action ([`ContactsEvent::RequestResolved`]).
@@ -324,6 +337,15 @@ pub enum ContactsEvent {
     },
     /// The friends that are business accounts (the whole set, with every friend list).
     BusinessFriends(Vec<UserId>),
+    /// The friends online now (the whole set).
+    OnlineFriends(Vec<UserId>),
+    /// The picture of the account's own QR code.
+    MyQr(String),
+    /// Whether the Official Account `user` is blocked.
+    OaBlockChanged {
+        user: UserId,
+        blocked: bool,
+    },
     /// The groups the account owns (the whole set, with the chat list).
     OwnedGroups(Vec<ConvId>),
     /// The "people you may know" suggestions (the whole list).
@@ -394,6 +416,13 @@ pub enum ContactsCommand {
     /// Look up `phone` as typed (the client normalises it).
     FindByPhone {
         phone: String,
+    },
+    /// Ask for the picture of the account's own QR code.
+    LoadMyQr,
+    /// Block or unblock an Official Account's messages and notifications.
+    SetOaBlocked {
+        user: UserId,
+        blocked: bool,
     },
     /// Look a person up by their Zalo username.
     FindByUsername {
@@ -472,6 +501,9 @@ pub struct Contacts {
     lookup_by_username: bool,
     business: HashSet<UserId>,
     owned_groups: HashSet<ConvId>,
+    online: Vec<UserId>,
+    my_qr: Option<String>,
+    oa_blocked: HashSet<UserId>,
     suggestions: Vec<Suggestion>,
     /// The last friend request the server refused, and its error code.
     request_error: Option<(UserId, i64)>,
@@ -676,6 +708,19 @@ impl Contacts {
         self.owned_groups.contains(conv)
     }
 
+    /// The friends online at the last load.
+    pub fn online(&self) -> &[UserId] {
+        &self.online
+    }
+
+    pub fn my_qr(&self) -> Option<&str> {
+        self.my_qr.as_deref()
+    }
+
+    pub fn is_oa_blocked(&self, user: &UserId) -> bool {
+        self.oa_blocked.contains(user)
+    }
+
     pub fn suggestions(&self) -> &[Suggestion] {
         &self.suggestions
     }
@@ -766,6 +811,23 @@ impl Contacts {
                     } else {
                         Relation::Stranger
                     };
+                }
+                Notice::None
+            }
+            ContactsEvent::OnlineFriends(list) => {
+                self.online = list;
+                Notice::None
+            }
+            ContactsEvent::MyQr(url) => {
+                self.my_qr = Some(url);
+                Notice::None
+            }
+            ContactsEvent::OaBlockChanged { user, blocked } => {
+                self.busy.remove(&user);
+                if blocked {
+                    self.oa_blocked.insert(user);
+                } else {
+                    self.oa_blocked.remove(&user);
                 }
                 Notice::None
             }

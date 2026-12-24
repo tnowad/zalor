@@ -299,6 +299,7 @@ fn the_dialog_shows_phone_birthday_and_mutual_groups() {
                 mutual_groups: vec![ConvId::new("g:2"), ConvId::new("g:missing")],
                 relation: Relation::Friend,
                 loaded: true,
+                official: None,
             },
         },
     );
@@ -758,4 +759,35 @@ fn a_stranger_chat_warns_and_offers_the_actions() {
     );
     let output = frames(&mut bench, 3);
     assert!(!painted(&output, "User is not in contact list"));
+}
+
+#[test]
+fn an_official_account_profile_offers_block_not_friendship() {
+    let (mut bench, commands) = bench();
+    open_first_profile(&mut bench);
+    apply(
+        &bench,
+        ContactsEvent::DetailsLoaded {
+            user: UserId::new("lan"),
+            details: zalor_model::Details {
+                loaded: true,
+                official: Some(zalor_model::OfficialInfo {
+                    description: "News of the day".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        },
+    );
+    let output = frames(&mut bench, 3);
+    assert!(painted(&output, "News of the day"), "{:?}", texts(&output));
+    assert!(!painted(&output, "Block messages and calls"));
+    drain(&commands);
+    click(&mut bench, "Block Official Account");
+    let sent = drain(&commands);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ContactsCommand::SetOaBlocked { blocked: true, .. })),
+        "{sent:?}"
+    );
 }

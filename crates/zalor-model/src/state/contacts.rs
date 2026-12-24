@@ -91,6 +91,24 @@ impl State {
         }))
     }
 
+    /// Asks for the account's own QR code, unless it is known.
+    pub fn request_my_qr(&mut self) -> Option<Command> {
+        self.account()?;
+        self.contacts
+            .my_qr()
+            .is_none()
+            .then_some(Command::Contacts(ContactsCommand::LoadMyQr))
+    }
+
+    pub fn set_oa_blocked(&mut self, user: &UserId, blocked: bool) -> Option<Command> {
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::SetOaBlocked {
+                user: user.clone(),
+                blocked,
+            })
+        })
+    }
+
     /// Dismisses the suggestion of `user`.
     pub fn dismiss_suggestion(&mut self, user: &UserId) -> Option<Command> {
         let (src, kind) = self

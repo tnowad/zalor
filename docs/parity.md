@@ -254,8 +254,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Friend suggestions ("people you may know") and dismiss — ✅ — on the Friend requests page; unverified on the wire — — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`, `recommendsv2/remove`
 - [x] Find by phone number and send a request with a greeting — ✅ — — — Modal FIND_FRIEND, ADD_FRIEND
 - [x] Find by username — ✅ — the find field takes a phone number or a username; unverified on the wire — — `/api/friend/search/by-user-name`; STR_FRIEND_REQ_SRC_USERNAME
-- [ ] Find by my QR / scan a friend's QR — ❌ — — M — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
-- [ ] Find friends nearby / on the same network (LAN radar) — ❌ — — M — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
+- [x] Find by my QR / scan a friend's QR — ✅ — "My QR code" on the find page (PC has no scanner; scanning is the phone's job); unverified on the wire — — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
+- [ ] Find friends nearby / on the same network (LAN radar) — ⛔ — sends the network's hardware addresses; request and answer shapes unknown without a capture — — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
 - [ ] Import phonebook contacts — ⛔ — needs the phone's address book — — `/api/social/friend/phonebook`
 - [x] Request source line ("from mutual group", "from name card", "from suggestion") — ✅ — shown on received and sent requests; unverified on the wire — — STR_PROFILE_SRC_REQ_*
 - [x] Block messages and calls / unblock, block list page — ✅ — — — STR_BLOCK_MSG_CALL; `/api/friend/block`
@@ -264,12 +264,12 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Unfriend — ✅ — — — `/api/friend/remove`
 - [x] Profile dialog (avatar, name, status, phone, birthday, gender, mutual groups) — ✅ — — — Modal FRIEND_PROFILE
 - [x] Birthdays page and "today is X's birthday" — ✅ — PC itself has no list; this is a plus — — STR_ECARD_BIRTHDAY_TODAY
-- [ ] Close friends — ❌ — — S — `/api/friend/closefr/update`
+- [ ] Close friends — ⛔ — Zalo PC has the request builders but no screen calls them — — `/api/friend/closefr/update`, `/api/social/friend/getclosedfriends`
 - [x] Friend labels — ✅ — the conversation labels, set from the friend row menu (also before there is a chat) and filtered by — — Modal LABEL_INTRO; STR_LABEL_*
-- [ ] Clean up contacts (remove inactive, duplicate) — ❌ — — S — Modal CLEANUP_CONTACT @2310437
+- [ ] Clean up contacts (remove inactive, duplicate) — ⛔ — on PC this is a business-account limit popup showing a server QR for the phone app, not a cleanup tool — — Modal CLEANUP_CONTACT @2310437
 - [x] Groups and communities list with sort — ✅ — — — STR_MY_GROUP
-- [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — ❌ — templates render; no OA profile actions — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
-- [ ] Recent updates / online friends strip ("Recent Updates", friends online) — ❌ — — S — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
+- [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — 🟡 — block / unblock and the OA profile (description, website, hotline, address, hours), unverified on the wire; PC has no follow request and bot info is not shown — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
+- [x] Recent updates / online friends strip ("Recent Updates", friends online) — ✅ — above the friends list; unverified on the wire — — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
 - [x] Last active / online status in the chat header — ✅ — — — STR_LAST_SEEN @11709521
 - [x] Friend request limits and error mapping (210, 221, 224, 232) — ✅ — — — STR_FRIEND_REQUEST_FAIL_*
 
