@@ -2607,6 +2607,8 @@ mod tests {
         let mut time = 0.0;
         let mut rig = Rig::new();
         assert_eq!(rig.app.app_prefs.language, None);
+        // The first pass lays the stack out; the second centres it.
+        frame_shapes(&ctx, &mut rig, time, Vec::new());
         click(&ctx, &mut rig, &mut time, "English");
         assert_eq!(rig.app.app_prefs.language, Some(Lang::En));
     }

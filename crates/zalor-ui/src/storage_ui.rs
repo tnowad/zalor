@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use chrono::{Local, TimeZone};
-use egui::{RichText, Ui};
+use egui::{Id, RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
@@ -19,10 +19,19 @@ use zalor_model::storage::{
 };
 
 use crate::app_prefs::AppPrefs;
-use crate::dialogs::{DialogAction, card};
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::dropdown::Dropdown;
+use crate::components::section::{self, card};
+use crate::components::switch;
+use crate::components::tabs;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::dialogs::DialogAction;
 use crate::i18n::{t, tf};
 use crate::storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageStatus};
 use crate::theme;
+use crate::tokens::{size, space, text};
 
 /// A clean-up the user is asked to confirm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,9 +105,13 @@ impl PageState {
     }
 }
 
-fn muted(ui: &mut Ui, text: &str) {
+fn muted(ui: &mut Ui, line: &str) {
     let p = theme::palette(ui);
-    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+    ui.label(
+        RichText::new(line)
+            .size(text::CAPTION)
+            .color(p.text_secondary),
+    );
 }
 
 /// The Settings page.
@@ -130,31 +143,40 @@ fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
         files.save_dir = Some(dir.display().to_string());
     }
     card(ui, t("storage.save_in"), |ui| {
-        ui.horizontal(|ui| {
-            let shown = files
-                .save_dir
-                .as_deref()
-                .map_or_else(|| t("storage.default_folder").to_owned(), shorten);
-            ui.label(shown);
-            if ui.button(t("storage.change")).clicked() {
+        let shown = files
+            .save_dir
+            .as_deref()
+            .map_or_else(|| t("storage.default_folder").to_owned(), shorten);
+        ui.add(egui::Label::new(shown).wrap());
+        ui.horizontal_wrapped(|ui| {
+            if Button::secondary(t("storage.change")).show(ui).clicked() {
                 page.pick_folder(ui.ctx(), files.save_dir.as_deref());
             }
-            if files.save_dir.is_some() && ui.button(t("storage.use_default")).clicked() {
+            if files.save_dir.is_some()
+                && Button::secondary(t("storage.use_default"))
+                    .show(ui)
+                    .clicked()
+            {
                 files.save_dir = None;
             }
         });
         muted(ui, t("storage.save_in_hint"));
     });
     card(ui, t("storage.auto_title"), |ui| {
-        ui.checkbox(&mut files.auto_download, t("storage.auto_download"));
-        ui.add_enabled_ui(files.auto_download, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut files.auto_download_videos, t("storage.auto_videos"));
-                ui.add_space(16.0);
-                ui.label(t("storage.auto_max"));
-                for mb in AUTO_DOWNLOAD_SIZES_MB {
-                    ui.radio_value(&mut files.auto_download_max_mb, mb, format!("{mb} MB"));
-                }
+        let label = t("storage.auto_download");
+        switch::setting(ui, &mut files.auto_download, label, None, true);
+        let label = t("storage.auto_videos");
+        let enabled = files.auto_download;
+        switch::setting(ui, &mut files.auto_download_videos, label, None, enabled);
+        ui.add_enabled_ui(enabled, |ui| {
+            let label = t("storage.auto_max");
+            section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+                let options = AUTO_DOWNLOAD_SIZES_MB.map(|mb| (mb, format!("{mb} MB")));
+                Dropdown::new("zalor-storage-auto-max", label).show(
+                    ui,
+                    &options,
+                    &mut files.auto_download_max_mb,
+                );
             });
         });
         muted(ui, t("storage.auto_hint"));
@@ -167,8 +189,8 @@ fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             for ext in &files.trusted_extensions {
-                if ui
-                    .button(format!(".{ext}  ×"))
+                if Button::secondary(&format!(".{ext}  ×"))
+                    .show(ui)
                     .on_hover_text(t("storage.allowed_remove"))
                     .clicked()
                 {
@@ -208,26 +230,28 @@ fn overview(
     actions: &mut Vec<DialogAction>,
 ) {
     card(ui, t("storage.data"), |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             match (&status.report, status.busy) {
                 (_, true) => {
                     ui.add(egui::Spinner::new());
                     ui.label(t("storage.calculating"));
                 }
                 (Some(r), false) => {
-                    ui.label(RichText::new(format_bytes(r.total())).font(theme::semibold(18.0)));
+                    ui.label(
+                        RichText::new(format_bytes(r.total()))
+                            .font(theme::semibold(text::HEADLINE)),
+                    );
                     muted(ui, &tf("storage.updated", &[("time", &clock(r.at_ms))]));
                 }
                 (None, false) => {}
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(!status.busy, egui::Button::new(t("storage.refresh")))
-                    .clicked()
-                {
-                    actions.push(DialogAction::Storage(StorageJob::Scan));
-                }
-            });
+            if Button::secondary(t("storage.refresh"))
+                .enabled(!status.busy)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(DialogAction::Storage(StorageJob::Scan));
+            }
         });
         outcome_line(ui, status);
         let Some(report) = &status.report else { return };
@@ -247,13 +271,13 @@ fn overview(
                 let p = theme::palette(ui);
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(t("storage.disk_low")).color(p.error));
-                    if ui.button(t("storage.free_up")).clicked() {
+                    if Button::secondary(t("storage.free_up")).show(ui).clicked() {
                         page.cleanup = true;
                     }
                 });
             }
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         row(
             ui,
             t("storage.chat_data"),
@@ -310,22 +334,19 @@ fn row(
     button: Option<(&str, bool)>,
     on_click: impl FnOnce(),
 ) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(RichText::new(title).font(theme::semibold(14.0)));
-            muted(ui, desc);
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some((label, enabled)) = button
-                && ui.add_enabled(enabled, egui::Button::new(label)).clicked()
-            {
-                on_click();
-            }
-            ui.label(format_bytes(bytes));
-        });
+    section::setting(ui, title, Some(desc), ROW_CONTROL, |ui| {
+        if let Some((label, enabled)) = button
+            && Button::secondary(label).enabled(enabled).show(ui).clicked()
+        {
+            on_click();
+        }
+        ui.label(format_bytes(bytes));
     });
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
 }
+
+/// About what a button and a size at the right of an overview row take.
+const ROW_CONTROL: f32 = 230.0;
 
 /// `part` of `whole` as "3.2%".
 fn percent(part: u64, whole: u64) -> String {
@@ -378,22 +399,22 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
         return;
     };
     page.view.retain_known(report);
-    if ui.link(format!("‹  {}", t("storage.back"))).clicked() {
+    let back = format!("‹  {}", t("storage.back"));
+    if Button::text(&back).show(ui).clicked() {
         page.cleanup = false;
         return;
     }
     outcome_line(ui, status);
     card(ui, t("storage.chat_data"), |ui| {
         muted(ui, t("storage.chatdata_desc"));
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut page.by_item, false, t("storage.by_chat"));
-            ui.selectable_value(&mut page.by_item, true, t("storage.by_item"));
-        });
+        let ways = [(false, t("storage.by_chat")), (true, t("storage.by_item"))];
+        tabs::show(ui, "storage-by", &ways, &mut page.by_item);
         ui.horizontal_wrapped(|ui| {
             for media in MediaType::ALL {
-                let mut on = page.view.includes(media);
-                if ui.checkbox(&mut on, media_label(media)).changed() {
-                    page.view.set_includes(media, on);
+                let on = page.view.includes(media);
+                let id = Id::NULL.with(("storage-media", media_label(media)));
+                if Checkbox::new(id, on, media_label(media)).show(ui).clicked() {
+                    page.view.set_includes(media, !on);
                 }
             }
         });
@@ -401,19 +422,21 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
             item_list(ui, status, state, page, report);
             return;
         }
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("zalor-storage-filter")
-                .selected_text(filter_label(page.view.filter))
-                .show_ui(ui, |ui| {
-                    for f in ConvFilter::ALL {
-                        ui.selectable_value(&mut page.view.filter, f, filter_label(f));
-                    }
-                });
-            ui.add(
-                egui::TextEdit::singleline(&mut page.view.query)
-                    .hint_text(t("storage.search"))
-                    .desired_width(ui.available_width()),
+        let filters = ConvFilter::ALL.map(|f| (f, filter_label(f)));
+        ui.horizontal_wrapped(|ui| {
+            Dropdown::new("zalor-storage-filter", t("storage.chat_data")).show(
+                ui,
+                &filters,
+                &mut page.view.filter,
             );
+            // Its own line where little is left beside the dropdown.
+            if ui.available_width() < SEARCH_MIN {
+                ui.end_row();
+            }
+            TextField::search("zalor-storage-search", &mut page.view.query)
+                .hint(t("storage.search"))
+                .style(FieldStyle::Filled)
+                .show(ui);
         });
         let shown = page
             .view
@@ -425,27 +448,28 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
         if shown.is_empty() {
             muted(ui, t("storage.cleanup_empty"));
         }
-        let mut all = !shown.is_empty() && shown.iter().all(|c| page.view.is_selected(&c.conv));
-        if !shown.is_empty() && ui.checkbox(&mut all, t("storage.select_all")).changed() {
+        let all = !shown.is_empty() && shown.iter().all(|c| page.view.is_selected(&c.conv));
+        if !shown.is_empty()
+            && Checkbox::new(Id::NULL.with("storage-all"), all, t("storage.select_all"))
+                .show_row(ui, None)
+                .clicked()
+        {
             page.view.toggle_all(&shown);
         }
         egui::ScrollArea::vertical()
             .id_salt("zalor-storage-convs")
-            .max_height(320.0)
+            .max_height(list_height(ui))
             .show(ui, |ui| {
                 for usage in &shown {
-                    let mut on = page.view.is_selected(&usage.conv);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .checkbox(&mut on, conv_name(state, &usage.conv))
-                            .changed()
-                        {
-                            page.view.toggle(&usage.conv);
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(format_bytes(page.view.bytes_of(usage)))
-                        });
-                    });
+                    let on = page.view.is_selected(&usage.conv);
+                    let id = Id::NULL.with(("storage-conv", usage.conv.as_str()));
+                    let bytes = format_bytes(page.view.bytes_of(usage));
+                    if Checkbox::new(id, on, &conv_name(state, &usage.conv))
+                        .show_row(ui, Some(&bytes))
+                        .clicked()
+                    {
+                        page.view.toggle(&usage.conv);
+                    }
                 }
             });
     });
@@ -454,14 +478,15 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
     }
     let picked = page.view.selected_bytes(report);
     let any = !page.view.selected().is_empty();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let label = if any {
             format!("{} ({})", t("storage.delete_data"), format_bytes(picked))
         } else {
             t("storage.delete_data").to_owned()
         };
-        if ui
-            .add_enabled(any && !status.busy, egui::Button::new(label))
+        if Button::danger(&label)
+            .enabled(any && !status.busy)
+            .show(ui)
             .clicked()
         {
             page.confirm = Some(Confirm::Conversations);
@@ -479,6 +504,14 @@ fn media_label(media: MediaType) -> &'static str {
     })
 }
 
+/// The tallest the clean-up lists get; less in a short window.
+fn list_height(ui: &Ui) -> f32 {
+    (ui.ctx().content_rect().height() / 2.0).min(320.0)
+}
+
+/// The least width the search box keeps beside the filter.
+const SEARCH_MIN: f32 = 180.0;
+
 /// The most rows the item list draws.
 const ITEM_ROWS: usize = 200;
 
@@ -490,22 +523,22 @@ fn item_list(
     page: &mut PageState,
     report: &StorageReport,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(t("storage.larger_than"));
-        for mb in ITEM_SIZES_MB {
-            let label = if mb == 0 {
+    let label = t("storage.larger_than");
+    section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+        let sizes = ITEM_SIZES_MB.map(|mb| {
+            let size = if mb == 0 {
                 t("storage.filter_all").to_owned()
             } else {
                 format!("{mb} MB")
             };
-            ui.selectable_value(&mut page.view.min_mb, mb, label);
-        }
+            (mb, size)
+        });
+        Dropdown::new("zalor-storage-larger", label).show(ui, &sizes, &mut page.view.min_mb);
     });
-    ui.add(
-        egui::TextEdit::singleline(&mut page.view.query)
-            .hint_text(t("storage.search"))
-            .desired_width(ui.available_width()),
-    );
+    TextField::search("zalor-storage-item-search", &mut page.view.query)
+        .hint(t("storage.search"))
+        .style(FieldStyle::Filled)
+        .show(ui);
     let mut shown = page
         .view
         .items(report, |c| conv_name(state, c), |c| state.is_hidden(c));
@@ -515,30 +548,34 @@ fn item_list(
     }
     egui::ScrollArea::vertical()
         .id_salt("zalor-storage-items")
-        .max_height(320.0)
+        .max_height(list_height(ui))
         .show(ui, |ui| {
             for item in &shown {
-                let mut on = page.view.is_ticked(&item.url);
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut on, shorten(&item.name)).changed() {
-                        page.view.tick(&item.url, on);
-                    }
-                    muted(ui, &conv_name(state, &item.conv));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(format_bytes(item.size));
-                    });
-                });
+                let on = page.view.is_ticked(&item.url);
+                let id = Id::NULL.with(("storage-item", &item.url));
+                let detail = format!(
+                    "{} · {}",
+                    conv_name(state, &item.conv),
+                    format_bytes(item.size)
+                );
+                if Checkbox::new(id, on, &shorten(&item.name))
+                    .show_row(ui, Some(&detail))
+                    .clicked()
+                {
+                    page.view.tick(&item.url, !on);
+                }
             }
         });
     let (urls, bytes) = page.view.ticked_in(&shown);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let label = if urls.is_empty() {
             t("storage.delete_data").to_owned()
         } else {
             format!("{} ({})", t("storage.delete_data"), format_bytes(bytes))
         };
-        if ui
-            .add_enabled(!urls.is_empty() && !status.busy, egui::Button::new(label))
+        if Button::danger(&label)
+            .enabled(!urls.is_empty() && !status.busy)
+            .show(ui)
             .clicked()
         {
             page.items = urls;
@@ -588,33 +625,16 @@ fn confirm_dialog(
         ),
         _ => confirm_text(which, report, &page.view),
     };
-    let (decision, closed) =
-        crate::modal::show(ctx, "zalor-storage-confirm", title, 420.0, true, |ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    for line in &body {
-                        ui.label(line);
-                    }
-                });
-            });
-            ui.add_space(12.0);
-            let mut decision = None;
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                if ui.button(t("common.cancel")).clicked() {
-                    decision = Some(false);
-                }
-                if ui.button(button).clicked() {
-                    decision = Some(true);
-                }
-            });
-            ui.add_space(12.0);
-            decision
+    let (choice, ()) = ConfirmDialog::new("zalor-storage-confirm", title, button)
+        .width(420.0)
+        .danger()
+        .show(ctx, |ui| {
+            for line in &body {
+                ui.label(line);
+            }
         });
-    match decision {
-        Some(true) => {
+    match choice {
+        Some(Choice::Confirm) => {
             page.confirm = None;
             let job = match which {
                 Confirm::Cache => StorageJob::ClearCache,
@@ -627,8 +647,7 @@ fn confirm_dialog(
             };
             actions.push(DialogAction::Storage(job));
         }
-        Some(false) => page.confirm = None,
-        None if closed => page.confirm = None,
+        Some(Choice::Cancel) => page.confirm = None,
         None => {}
     }
 }
@@ -725,50 +744,25 @@ impl OpenGate {
         files: &mut FilePrefs,
     ) -> Option<(String, String)> {
         let pending = self.pending.as_mut()?;
-        let (answer, closed) = crate::modal::show(
-            ctx,
-            "zalor-open-file",
-            t("storage.open_title"),
-            413.0,
-            true,
-            |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
-                        ui.checkbox(
-                            &mut pending.always,
-                            tf("storage.open_always", &[("ext", &pending.ext)]),
-                        );
-                    });
-                });
-                ui.add_space(12.0);
-                let mut answer = None;
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    if ui.button(t("common.cancel")).clicked() {
-                        answer = Some(false);
-                    }
-                    if ui.button(t("storage.open_btn")).clicked() {
-                        answer = Some(true);
-                    }
-                });
-                ui.add_space(12.0);
-                answer
-            },
-        );
-        self.decide(answer, closed, files)
+        let title = t("storage.open_title");
+        let (choice, ()) = ConfirmDialog::new("zalor-open-file", title, t("storage.open_btn"))
+            .width(413.0)
+            .show(ctx, |ui| {
+                ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
+                let label = tf("storage.open_always", &[("ext", &pending.ext)]);
+                if Checkbox::new(Id::NULL.with("open-always"), pending.always, &label)
+                    .show_row(ui, None)
+                    .clicked()
+                {
+                    pending.always = !pending.always;
+                }
+            });
+        self.decide(choice.map(|c| c == Choice::Confirm), files)
     }
 
     /// What the answer means: agreeing opens the file (and trusts the extension when ticked);
     /// declining or closing forgets the question.
-    fn decide(
-        &mut self,
-        answer: Option<bool>,
-        closed: bool,
-        files: &mut FilePrefs,
-    ) -> Option<(String, String)> {
+    fn decide(&mut self, answer: Option<bool>, files: &mut FilePrefs) -> Option<(String, String)> {
         match answer {
             Some(true) => {
                 let p = self.pending.take()?;
@@ -781,12 +775,7 @@ impl OpenGate {
                 self.pending = None;
                 None
             }
-            None => {
-                if closed {
-                    self.pending = None;
-                }
-                None
-            }
+            None => None,
         }
     }
 }
@@ -821,14 +810,14 @@ mod tests {
         let mut gate = OpenGate::default();
         let mut files = FilePrefs::default();
         assert!(!gate.allows(&files, "https://u/1", "a.run"));
-        assert_eq!(gate.decide(None, false, &mut files), None);
+        assert_eq!(gate.decide(None, &mut files), None);
         assert!(gate.pending.is_some(), "no answer yet");
-        assert_eq!(gate.decide(Some(false), false, &mut files), None);
+        assert_eq!(gate.decide(Some(false), &mut files), None);
         assert!(gate.pending.is_none());
 
         assert!(!gate.allows(&files, "https://u/1", "a.run"));
         assert_eq!(
-            gate.decide(Some(true), false, &mut files),
+            gate.decide(Some(true), &mut files),
             Some(("https://u/1".into(), "a.run".into()))
         );
         assert!(
@@ -838,12 +827,12 @@ mod tests {
 
         assert!(!gate.allows(&files, "https://u/2", "b.run"));
         gate.pending.as_mut().unwrap().always = true;
-        assert!(gate.decide(Some(true), false, &mut files).is_some());
+        assert!(gate.decide(Some(true), &mut files).is_some());
         assert_eq!(files.trusted_extensions, ["run"]);
         assert!(gate.allows(&files, "https://u/3", "c.run"), "asked no more");
 
         assert!(!gate.allows(&FilePrefs::default(), "https://u/4", "d.sh"));
-        assert_eq!(gate.decide(None, true, &mut files), None);
+        assert_eq!(gate.decide(Some(false), &mut files), None);
         assert!(gate.pending.is_none(), "closing forgets it");
     }
 

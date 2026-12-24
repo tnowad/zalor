@@ -1,17 +1,21 @@
 //! The account and settings dialogs (docs/ui-reference.md §2 S5/S6, §5 step 11), in the shared
 //! [`modal`] frame.
 
-use crate::components::section;
+use crate::components::button::Button;
+use crate::components::dropdown::Dropdown;
+use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
+use crate::components::section::card;
+use crate::components::{loading, switch};
 use crate::i18n::{t, tf};
-use egui::{
-    Align2, Color32, Context, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2,
-};
+use egui::{Align2, Context, CornerRadius, Id, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
 use zalor_model::{State, SyncPhase};
 
 use crate::app_prefs::AppPrefs;
 use crate::backup_ui::{BackupRequest, BackupStatus};
 use crate::settings_ui::SettingsState;
-use crate::{avatar, brand, icons, modal, theme};
+use crate::tokens::{radius, space, text};
+use crate::{avatar, brand, icons, input_mode, layout, modal, theme};
 
 /// The open dialog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,14 +170,18 @@ pub fn session_expired(ctx: &Context) -> bool {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(16, 16))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(SESSION_EXPIRED_TEXT).size(14.0).color(p.text));
+                    ui.label(
+                        RichText::new(SESSION_EXPIRED_TEXT)
+                            .size(text::BODY)
+                            .color(p.text),
+                    );
                     ui.label(
                         RichText::new("Your chats stay on this computer.")
-                            .size(12.0)
+                            .size(text::CAPTION)
                             .color(p.text_secondary),
                     );
-                    ui.add_space(12.0);
-                    ui.add(crate::login::primary_button("Log in")).clicked()
+                    ui.add_space(space::L);
+                    Button::primary("Log in").full_width().show(ui).clicked()
                 })
                 .inner
         },
@@ -224,13 +232,17 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
         crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::ChangeAvatar);
         actions.push(DialogAction::ChangeAvatar);
     }
-    ui.painter().text(
-        Pos2::new(center.x + AVATAR / 2.0 + 16.0, cover.max.y + 30.0),
-        Align2::LEFT_CENTER,
-        &account.display_name,
-        theme::semibold(18.0),
+    let name_left = center.x + AVATAR / 2.0 + space::XL;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        account.display_name.clone(),
+        theme::semibold(text::HEADLINE),
         p.text,
     );
+    let room = (strip.max.x - space::XL - name_left).max(20.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+    let name = ui.painter().layout_job(job);
+    let name_at = Pos2::new(name_left, cover.max.y + 30.0 - name.size().y / 2.0);
+    ui.painter().galley(name_at, name, p.text);
     let (band, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
     ui.painter().rect_filled(band, 0.0, p.page_bg);
     egui::Frame::new()
@@ -239,7 +251,7 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.label(
                 RichText::new(t("account.personal_info"))
-                    .font(theme::semibold(15.0))
+                    .font(theme::semibold(text::SUBTITLE))
                     .color(p.text),
             );
             field(
@@ -252,40 +264,27 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
         });
     ui.painter()
         .hline(ui.max_rect().x_range(), ui.cursor().min.y, (1.0, p.divider));
-    ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        let button = |text: String, color: Color32| {
-            egui::Button::new(RichText::new(text).color(color))
-                .frame_when_inactive(false)
-                .min_size(vec2(0.0, 40.0))
-        };
-        if ui
-            .add(button(
-                format!("{} {}", icons::GEAR_SIX, t("rail.settings")),
-                p.text,
-            ))
-            .clicked()
-        {
-            *settings = true;
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(8.0);
-            if ui
-                .add(button(
-                    format!("{} {}", icons::SIGN_OUT, t("account.log_out")),
-                    p.error,
-                ))
-                .clicked()
-            {
-                actions.push(DialogAction::Logout);
-            }
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let label = format!("{} {}", icons::GEAR_SIX, t("rail.settings"));
+                if Button::secondary(&label).show(ui).clicked() {
+                    *settings = true;
+                }
+                let label = format!("{} {}", icons::SIGN_OUT, t("account.log_out"));
+                if Button::danger(&label).show(ui).clicked() {
+                    actions.push(DialogAction::Logout);
+                }
+            });
         });
-    });
 }
 
 /// The cover's height, and the avatar's diameter, in the account modal.
 const COVER_HEIGHT: f32 = 171.0;
 const AVATAR: f32 = 80.0;
+/// The camera button on the avatar's corner.
+const CAMERA_SIDE: f32 = 28.0;
 
 /// Phosphor "camera".
 const CAMERA: &str = "\u{E10E}";
@@ -293,27 +292,15 @@ const CAMERA: &str = "\u{E10E}";
 /// The small camera at the avatar's corner: opens the avatar picker. Returns whether it was
 /// clicked.
 fn camera_badge(ui: &mut Ui, center: Pos2) -> bool {
-    let p = theme::palette(ui);
-    let rect = Rect::from_center_size(center, Vec2::splat(30.0));
-    let response = ui
-        .interact(rect, ui.scope_id().with("account-camera"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(t("myprofile.avatar_title"));
-    let fill = if response.hovered() {
-        p.row_hover
-    } else {
-        p.surface
-    };
-    ui.painter()
-        .circle(center, 13.0, fill, egui::Stroke::new(1.0, p.divider));
-    ui.painter().text(
-        center,
-        Align2::CENTER_CENTER,
-        CAMERA,
-        FontId::proportional(20.0),
-        p.text_secondary,
-    );
-    response.clicked()
+    let side = input_mode::target(ui.ctx(), CAMERA_SIDE);
+    let rect = Rect::from_center_size(center, Vec2::splat(side));
+    ui.put(
+        rect,
+        IconButton::new(CAMERA, t("myprofile.avatar_title"))
+            .size(CAMERA_SIDE)
+            .round(),
+    )
+    .clicked()
 }
 
 /// The account's own fields below the phone and id: gender, birthday, the online / busy switch
@@ -333,18 +320,18 @@ fn profile_fields(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
     if !mine.username.is_empty() {
         field(ui, t("profile.username"), &mine.username);
     }
-    if ui.link(t("myprofile.old_pictures")).clicked() {
+    if Button::text(t("myprofile.old_pictures")).show(ui).clicked() {
         crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::AvatarHistory);
         actions.push(DialogAction::EditProfile);
     }
     if let Some(mode) = crate::my_profile_ui::mode_picker(ui, state) {
         actions.push(DialogAction::SetUserMode(mode));
     }
-    if ui.link(t("myprofile.edit")).clicked() {
+    if Button::text(t("myprofile.edit")).show(ui).clicked() {
         crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::EditProfile);
         actions.push(DialogAction::EditProfile);
     }
-    if ui.link(t("catalog.title")).clicked() {
+    if Button::text(t("catalog.title")).show(ui).clicked() {
         crate::catalog_ui::request(ui.ctx());
         // Closes this dialog, as the editor's link does.
         actions.push(DialogAction::EditProfile);
@@ -362,7 +349,7 @@ fn field(ui: &mut Ui, label: &str, value: &str) {
                 ui.label(RichText::new(label).color(p.text_secondary));
             },
         );
-        ui.label(RichText::new(value).color(p.text));
+        ui.add(egui::Label::new(RichText::new(value).color(p.text)).wrap());
     });
 }
 
@@ -375,16 +362,32 @@ const SETTINGS_WIDTH: f32 = 800.0;
 const SETTINGS_HEIGHT: f32 = 800.0;
 /// The sidebar's width, its rows' height and gap, and where they start below the title.
 const SIDEBAR_WIDTH: f32 = 228.0;
-const NAV_ROW_HEIGHT: f32 = 40.0;
-const NAV_ROW_GAP: f32 = 4.0;
-/// Between two tabs of the stacked settings.
-const TAB_GAP: f32 = 6.0;
-const NAV_TOP: f32 = 60.0;
+const NAV_TOP: f32 = 56.0;
+/// The stacked layout's title row, which the × shares.
+const TITLE_ROW: f32 = 52.0;
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the frame, the nav and the page, in order"
-)]
+/// The pages in the order of the nav.
+fn pages() -> [(Page, &'static str, &'static str); 8] {
+    [
+        (Page::General, icons::GEAR_SIX, t("settings.page_general")),
+        (
+            Page::Notifications,
+            icons::BELL,
+            t("settings.page_notifications"),
+        ),
+        (Page::Privacy, icons::LOCK, t("settings.page_privacy")),
+        (
+            Page::Shortcuts,
+            icons::LIGHTNING,
+            t("settings.page_shortcuts"),
+        ),
+        (Page::Calls, icons::PHONE, t("settings.page_calls")),
+        (Page::Storage, icons::FOLDER, t("settings.page_storage")),
+        (Page::Sync, icons::ARROW_CLOCKWISE, t("settings.page_sync")),
+        (Page::About, icons::INFO, t("settings.page_about")),
+    ]
+}
+
 fn settings(
     ui: &mut Ui,
     state: &State,
@@ -395,7 +398,7 @@ fn settings(
     let p = theme::palette(ui);
     // Room for most of the window, within limits; the page scrolls inside it.
     let screen = ui.ctx().content_rect();
-    let margins = if crate::layout::is_phone_dialog(screen.width()) {
+    let margins = if layout::is_phone_dialog(screen.width()) {
         0.0
     } else {
         24.0
@@ -403,50 +406,10 @@ fn settings(
     let height = (screen.height() - margins).clamp(320.0, SETTINGS_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let stacked = rect.width() < STACKED_SETTINGS;
-    // The title sits at the top of the sidebar; in the stacked layout it has its own row and the
-    // tabs follow it.
-    let title_at = rect.min + vec2(16.0, 30.0);
-    let pages = [
-        (icons::GEAR_SIX, t("settings.page_general"), Page::General),
-        (
-            icons::BELL,
-            t("settings.page_notifications"),
-            Page::Notifications,
-        ),
-        (icons::LOCK, t("settings.page_privacy"), Page::Privacy),
-        (
-            icons::LIGHTNING,
-            t("settings.page_shortcuts"),
-            Page::Shortcuts,
-        ),
-        (icons::PHONE, t("settings.page_calls"), Page::Calls),
-        (icons::FOLDER, t("settings.page_storage"), Page::Storage),
-        (icons::ARROW_CLOCKWISE, t("settings.page_sync"), Page::Sync),
-        (icons::INFO, t("settings.page_about"), Page::About),
-    ];
-    // Stacked, the tabs take as wide as their names and wrap onto as many rows as that needs.
-    let tab_widths: Vec<f32> = pages
-        .iter()
-        .map(|(_, label, _)| {
-            let galley =
-                ui.painter()
-                    .layout_no_wrap((*label).to_owned(), theme::regular(14.0), p.text);
-            galley.size().x + 46.0
-        })
-        .collect();
     let (side, content) = if stacked {
-        let room = rect.width() - 2.0 * 8.0;
-        let (mut rows, mut used) = (1.0_f32, 0.0_f32);
-        for w in &tab_widths {
-            if used > 0.0 && used + TAB_GAP + w > room {
-                rows += 1.0;
-                used = *w;
-            } else {
-                used += if used > 0.0 { TAB_GAP + w } else { *w };
-            }
-        }
-        let tabs = rows * NAV_ROW_HEIGHT + (rows - 1.0) * NAV_ROW_GAP;
-        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0 + tabs + 4.0));
+        // The title, then a dropdown of the pages.
+        let nav = input_mode::target(ui.ctx(), crate::tokens::size::CONTROL) + space::M;
+        let side = Rect::from_min_size(rect.min, vec2(rect.width(), TITLE_ROW + nav));
         (
             side,
             Rect::from_min_max(Pos2::new(rect.min.x, side.max.y), rect.max),
@@ -461,98 +424,40 @@ fn settings(
     ui.painter().rect_filled(
         content,
         CornerRadius {
-            ne: if stacked { 0 } else { 8 },
-            se: 8,
+            ne: if stacked { 0 } else { radius::CARD },
+            se: radius::CARD,
             ..CornerRadius::ZERO
         },
         p.page_bg,
     );
+    // The title sits at the top of the sidebar; stacked, it has its own row.
     ui.painter().text(
-        title_at,
+        rect.min + vec2(space::XL, 30.0),
         Align2::LEFT_CENTER,
         t("rail.settings"),
-        theme::semibold(17.0),
+        theme::semibold(text::HEADLINE),
         p.text,
     );
     if !stacked {
         ui.painter()
             .vline(side.max.x - 0.5, side.y_range(), (1.0, p.divider));
     }
-
-    let layout = if stacked {
-        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)
-    } else {
-        egui::Layout::top_down(egui::Align::Min)
-    };
-    let nav_area = if stacked {
-        Rect::from_min_max(
-            Pos2::new(side.min.x + 8.0, side.min.y + 52.0),
-            Pos2::new(side.max.x - 8.0, side.max.y),
-        )
-    } else {
-        Rect::from_min_max(
-            Pos2::new(side.min.x + 8.0, side.min.y + NAV_TOP),
-            Pos2::new(side.max.x - 8.0, side.max.y),
-        )
-    };
-    let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(nav_area).layout(layout));
-    // Rows 40 tall, 4 apart (tabs side by side when stacked).
-    nav.spacing_mut().item_spacing = if stacked {
-        vec2(TAB_GAP, NAV_ROW_GAP)
-    } else {
-        vec2(0.0, NAV_ROW_GAP)
-    };
-    let column_width = nav.available_width();
-    for ((icon, label, target), tab_width) in pages.into_iter().zip(tab_widths) {
-        let width = if stacked { tab_width } else { column_width };
-        let (row, response) = nav.allocate_exact_size(vec2(width, NAV_ROW_HEIGHT), Sense::click());
-        if *page == target {
-            nav.painter()
-                .rect_filled(row, CornerRadius::same(6), p.row_selected);
-        } else if response.hovered() {
-            nav.painter()
-                .rect_filled(row, CornerRadius::same(6), p.row_hover);
-        }
-        nav.painter().text(
-            Pos2::new(row.min.x + 18.0, row.center().y),
-            Align2::CENTER_CENTER,
-            icon,
-            FontId::proportional(16.0),
-            if *page == target {
-                p.primary
-            } else {
-                p.text_secondary
-            },
-        );
-        nav.painter().text(
-            Pos2::new(row.min.x + 36.0, row.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            theme::regular(14.0),
-            p.text,
-        );
-        if response
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            *page = target;
-        }
-    }
+    nav(ui, side, stacked, page);
 
     // The page starts below the × (top-right) and leaves 12 px at the sides, like the cards'
     // own gutter in the official client.
     let body_area = if stacked {
-        content.shrink(12.0)
+        content.shrink(space::L)
     } else {
         Rect::from_min_max(
-            Pos2::new(content.min.x + 12.0, content.min.y + 71.0),
-            Pos2::new(content.max.x - 12.0, content.max.y),
+            Pos2::new(content.min.x + space::L, content.min.y + 56.0),
+            Pos2::new(content.max.x - space::L, content.max.y),
         )
     };
     let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body_area));
     body.spacing_mut().item_spacing.y = 8.0;
     egui::ScrollArea::vertical()
-        .id_salt("zalor-settings-page")
+        .id_salt("zalor-settings-body")
         .auto_shrink([false, false])
         .show(&mut body, |body| match page {
             Page::General => {
@@ -585,37 +490,60 @@ fn settings(
         });
 }
 
-/// [`section::card`] under its old name, for the pages not yet on the component.
-pub(crate) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    section::card(ui, title, body);
+/// The choice of page: a column of rows beside the page, or a dropdown above it.
+fn nav(ui: &mut Ui, side: Rect, stacked: bool, page: &mut Page) {
+    let top = if stacked { TITLE_ROW } else { NAV_TOP };
+    let area = Rect::from_min_max(
+        Pos2::new(side.min.x + space::M, side.min.y + top),
+        Pos2::new(side.max.x - space::M, side.max.y),
+    );
+    let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    if stacked {
+        let options = pages().map(|(page, _, label)| (page, label));
+        Dropdown::new("zalor-settings-page", t("rail.settings"))
+            .full_width()
+            .show(&mut nav, &options, page);
+        return;
+    }
+    nav.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt("zalor-settings-nav")
+        .show(&mut nav, |ui| {
+            for (target, icon, label) in pages() {
+                let id = Id::NULL.with(("settings-nav", label));
+                let row = ListRow::new(id, label).icon(icon).selected(*page == target);
+                if row.show(ui).clicked() {
+                    *page = target;
+                }
+            }
+        });
 }
 
 /// The UI zoom: smaller, the percentage (click resets), larger. Ctrl +, Ctrl - and Ctrl 0 do
 /// the same anywhere.
 pub(crate) fn zoom_row(ui: &mut Ui) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(t("settings.zoom"))
             .on_hover_text(t("settings.zoom_tip"));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let zoom = ui.ctx().zoom_factor();
-            let mut next = zoom;
-            if ui.button("+").on_hover_text(t("zoom.in")).clicked() {
-                next = crate::layout::zoom_step(zoom, 1);
-            }
-            if ui
-                .add(egui::Button::new(format!("{:.0} %", zoom * 100.0)).min_size(vec2(56.0, 0.0)))
-                .on_hover_text(t("zoom.reset"))
-                .clicked()
-            {
-                next = 1.0;
-            }
-            if ui.button("−").on_hover_text(t("zoom.out")).clicked() {
-                next = crate::layout::zoom_step(zoom, -1);
-            }
-            if (next - zoom).abs() > f32::EPSILON {
-                ui.ctx().set_zoom_factor(next);
-            }
-        });
+        let zoom = ui.ctx().zoom_factor();
+        let mut next = zoom;
+        if IconButton::new("−", t("zoom.out")).show(ui).clicked() {
+            next = layout::zoom_step(zoom, -1);
+        }
+        let percent = format!("{:.0} %", zoom * 100.0);
+        if Button::text(&percent)
+            .show(ui)
+            .on_hover_text(t("zoom.reset"))
+            .clicked()
+        {
+            next = 1.0;
+        }
+        if IconButton::new("+", t("zoom.in")).show(ui).clicked() {
+            next = layout::zoom_step(zoom, 1);
+        }
+        if (next - zoom).abs() > f32::EPSILON {
+            ui.ctx().set_zoom_factor(next);
+        }
     });
 }
 
@@ -628,52 +556,43 @@ fn sync(
     let p = theme::palette(ui);
     card(ui, t("conv.sync_phone"), |ui| {
         ui.label(RichText::new(t("sync.desc")).color(p.text_secondary));
-        ui.add_space(6.0);
-        crate::settings_ui::switch(
+        ui.add_space(space::S);
+        switch::setting(
             ui,
             &mut prefs.sync_suggest,
             t("settings.sync_suggest"),
             Some(t("settings.sync_suggest_hint")),
             true,
         );
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         match state.sync_status() {
             Some(s) if s.is_active() => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    let text = RichText::new(&s.text);
-                    if s.phase == SyncPhase::NeedsPhone {
-                        ui.label(text.color(p.warn).strong());
-                    } else {
-                        ui.label(text);
-                    }
-                    if ui.button(t("common.cancel")).clicked() {
-                        actions.push(DialogAction::CancelSync);
-                    }
-                });
+                loading::show(ui, None);
+                let line = RichText::new(&s.text);
+                if s.phase == SyncPhase::NeedsPhone {
+                    ui.label(line.color(p.warn).strong());
+                } else {
+                    ui.label(line);
+                }
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
+                    actions.push(DialogAction::CancelSync);
+                }
             }
             other => {
                 if let Some(s) = other {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let color = if s.phase == SyncPhase::Failed {
                             p.warn
                         } else {
                             p.text_secondary
                         };
                         ui.colored_label(color, &s.text);
-                        if ui.small_button(t("common.dismiss")).clicked() {
+                        if Button::text(t("common.dismiss")).show(ui).clicked() {
                             actions.push(DialogAction::DismissSync);
                         }
                     });
                 }
-                if ui
-                    .add(
-                        egui::Button::new(RichText::new(t("conv.sync_phone")).color(p.on_primary))
-                            .fill(p.primary)
-                            .min_size(vec2(0.0, 32.0)),
-                    )
-                    .clicked()
-                {
+                if Button::primary(t("conv.sync_phone")).show(ui).clicked() {
                     actions.push(DialogAction::StartSync);
                 }
             }
@@ -691,7 +610,7 @@ fn about(ui: &mut Ui) {
             ui.vertical(|ui| {
                 ui.label(
                     RichText::new("zalor")
-                        .font(theme::semibold(18.0))
+                        .font(theme::semibold(text::HEADLINE))
                         .color(p.text),
                 );
                 ui.label(
@@ -701,7 +620,7 @@ fn about(ui: &mut Ui) {
                 ui.label(RichText::new(t("about.desc")).color(p.text_secondary));
                 ui.label(
                     RichText::new(t("about.licence"))
-                        .size(12.0)
+                        .size(text::CAPTION)
                         .color(p.text_secondary),
                 );
             });

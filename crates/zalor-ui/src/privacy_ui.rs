@@ -11,13 +11,25 @@
 //! A control shows its new value at once and sends it; the model rolls back when the server
 //! refuses ([`zalor_model::Privacy`]). Until the settings load, the controls are disabled.
 
-use egui::{Align, Layout, RichText, Sense, Ui, vec2};
+use egui::{Id, RichText, Ui};
 use zalor_model::{ConversationKind, Lookup, PrivacyKey, SpecialChat, State, UserId};
 
-use crate::dialogs::{DialogAction, card};
+use crate::components::button::Button;
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
+use crate::components::loading;
+use crate::components::section::{self, card};
+use crate::components::switch;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::dialogs::DialogAction;
 use crate::i18n::t;
-use crate::settings_ui::dropdown;
+use crate::tokens::{size, space};
 use crate::{avatar, icons, theme};
+
+/// About what a privacy dropdown takes.
+const CHOICE_WIDTH: f32 = 200.0;
 
 /// What the page remembers between frames.
 #[derive(Default)]
@@ -154,7 +166,9 @@ pub(crate) fn privacy(
         });
     });
     card(ui, t("privacy.block_title"), |ui| {
-        if next_page_row(ui, t("privacy.block_list")) {
+        let row = ListRow::new(Id::NULL.with("privacy-blocked"), t("privacy.block_list"))
+            .note(Some(icons::CARET_RIGHT));
+        if row.show(ui).clicked() {
             view.blocked = true;
         }
     });
@@ -173,22 +187,14 @@ fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
             .and_then(|a| a.phone.as_deref())
             .unwrap_or_default();
         let mut on = settings.flag(PrivacyKey::AddFriendViaPhone);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(t("privacy.search_desc"));
-                if !phone.is_empty() {
-                    ui.label(RichText::new(phone).font(theme::semibold(14.0)));
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.checkbox(&mut on, "").changed() {
-                    actions.push(DialogAction::PrivacySet(
-                        PrivacyKey::AddFriendViaPhone,
-                        on.into(),
-                    ));
-                }
-            });
-        });
+        let phone = (!phone.is_empty()).then_some(phone);
+        let label = t("privacy.search_desc");
+        if switch::setting(ui, &mut on, label, phone, true).changed() {
+            actions.push(DialogAction::PrivacySet(
+                PrivacyKey::AddFriendViaPhone,
+                on.into(),
+            ));
+        }
     });
     card(ui, t("privacy.fr_title"), |ui| {
         for (key, label) in [
@@ -198,7 +204,7 @@ fn find_me(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
             (PrivacyKey::DisplayOnRecommendFriend, t("privacy.recommend")),
         ] {
             let mut on = settings.flag(key);
-            if ui.checkbox(&mut on, label).changed() {
+            if switch::setting(ui, &mut on, label, None, true).changed() {
                 actions.push(DialogAction::PrivacySet(key, on.into()));
             }
         }
@@ -214,7 +220,7 @@ fn toggle_row(
     actions: &mut Vec<DialogAction>,
 ) {
     let mut on = state.privacy().flag(key);
-    if ui.checkbox(&mut on, label).changed() {
+    if switch::setting(ui, &mut on, label, None, true).changed() {
         actions.push(DialogAction::PrivacySet(key, on.into()));
     }
 }
@@ -227,51 +233,18 @@ fn choice_row(
     state: &State,
     actions: &mut Vec<DialogAction>,
 ) {
-    let p = theme::palette(ui);
     let current = state.privacy().get(key);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(title);
-            if let Some(subtitle) = subtitle {
-                ui.label(RichText::new(subtitle).size(12.0).color(p.text_secondary));
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            dropdown(ui, key.wire(), choice_label(choices, current), |ui| {
-                for choice in choices {
-                    if ui
-                        .selectable_label(choice.value == current, t(choice.label))
-                        .clicked()
-                    {
-                        actions.push(DialogAction::PrivacySet(key, choice.value));
-                    }
-                }
-            });
-        });
+    section::setting(ui, title, subtitle, CHOICE_WIDTH, |ui| {
+        let options: Vec<_> = choices.iter().map(|c| (c.value, t(c.label))).collect();
+        let mut chosen = current;
+        if Dropdown::new(key.wire(), title)
+            .width(CHOICE_WIDTH)
+            .placeholder(choice_label(choices, current))
+            .show(ui, &options, &mut chosen)
+        {
+            actions.push(DialogAction::PrivacySet(key, chosen));
+        }
     });
-}
-
-/// A row that opens another page (`si.NextPage`); true when clicked.
-fn next_page_row(ui: &mut Ui, label: &str) -> bool {
-    let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
-    ui.painter().text(
-        rect.left_center(),
-        egui::Align2::LEFT_CENTER,
-        label,
-        theme::regular(14.0),
-        p.text,
-    );
-    ui.painter().text(
-        rect.right_center(),
-        egui::Align2::RIGHT_CENTER,
-        icons::CARET_RIGHT,
-        egui::FontId::proportional(14.0),
-        p.text_secondary,
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
 }
 
 /// The block list: "These people can't message you", each with Unblock
@@ -282,70 +255,42 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
     if !contacts.blocked_loaded() {
         actions.push(DialogAction::PrivacyLoadBlocked);
     }
-    ui.horizontal(|ui| {
-        if ui
-            .button(format!("{} {}", icons::CARET_LEFT, t("privacy.back")))
-            .clicked()
-        {
-            view.blocked = false;
-        }
-        ui.label(
-            RichText::new(t("privacy.block_title"))
-                .font(theme::semibold(15.0))
-                .color(p.text),
-        );
-    });
-    ui.add_space(6.0);
+    let back = format!("{} {}", icons::CARET_LEFT, t("privacy.back"));
+    if Button::text(&back).show(ui).clicked() {
+        view.blocked = false;
+    }
+    section::title(ui, t("privacy.block_title"));
+    ui.add_space(space::S);
     add_blocked(ui, state, view, actions);
-    egui::Frame::new()
-        .fill(p.surface)
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            if contacts.blocked().is_empty() {
-                let text = if contacts.blocked_loaded() {
-                    t("privacy.block_empty")
-                } else {
-                    t("privacy.loading")
-                };
-                ui.vertical_centered(|ui| {
-                    ui.add_space(24.0);
-                    ui.label(RichText::new(text).color(p.text_secondary));
-                    ui.add_space(24.0);
-                });
-                return;
+    card(ui, t("privacy.block_list"), |ui| {
+        if contacts.blocked().is_empty() {
+            if contacts.blocked_loaded() {
+                EmptyState::new(t("privacy.block_empty")).show(ui);
+                ui.add_space(space::XXL);
+            } else {
+                loading::show(ui, Some(t("privacy.loading")));
             }
-            ui.label(RichText::new(t("privacy.block_desc")).color(p.text_secondary));
-            ui.add_space(8.0);
-            for b in contacts.blocked() {
-                let busy = contacts.is_busy(&b.user);
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+            return;
+        }
+        ui.label(RichText::new(t("privacy.block_desc")).color(p.text_secondary));
+        ui.add_space(space::M);
+        for b in contacts.blocked() {
+            let busy = contacts.is_busy(&b.user);
+            let paint = |ui: &Ui, center| {
                 avatar::Avatar::new(&b.name, b.user.as_str())
                     .url(b.avatar_url.as_deref())
-                    .paint(ui, state, rect.left_center() + vec2(20.0, 0.0), 40.0);
-                ui.painter().text(
-                    rect.left_center() + vec2(52.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    &b.name,
-                    theme::regular(14.0),
-                    p.text,
-                );
-                let button = egui::Rect::from_center_size(
-                    rect.right_center() - vec2(40.0, 0.0),
-                    vec2(80.0, 32.0),
-                );
-                if ui
-                    .put(button, egui::Button::new(t("privacy.unblock")))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                    && !busy
-                {
-                    actions.push(DialogAction::PrivacyUnblock(b.user.clone()));
-                }
-            }
-        });
+                    .paint(ui, state, center, size::AVATAR);
+            };
+            ListRow::new(Id::NULL.with(("blocked", b.user.as_str())), &b.name)
+                .avatar(&paint)
+                .show_with(ui, |ui| {
+                    let unblock = Button::secondary(t("privacy.unblock")).enabled(!busy);
+                    if unblock.show(ui).clicked() {
+                        actions.push(DialogAction::PrivacyUnblock(b.user.clone()));
+                    }
+                });
+        }
+    });
 }
 
 /// The most friends the "add to block list" search shows.
@@ -360,40 +305,39 @@ fn add_blocked(
 ) {
     let p = theme::palette(ui);
     let Some(query) = view.adding.as_mut() else {
-        if ui.button(t("privacy.block_add")).clicked() {
+        if Button::secondary(t("privacy.block_add")).show(ui).clicked() {
             view.adding = Some(String::new());
             view.searched = None;
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         return;
     };
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(query)
-                .hint_text(t("privacy.block_add_hint"))
-                .desired_width(ui.available_width() - 40.0),
-        );
-        close = ui.button(icons::X).clicked();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = IconButton::new(icons::X, t("common.close"))
+                .show(ui)
+                .clicked();
+            TextField::new("privacy-block-add", query)
+                .hint(t("privacy.block_add_hint"))
+                .style(FieldStyle::Filled)
+                .show(ui);
+        });
     });
     let typed = query.trim().to_owned();
     let contacts = state.contacts();
     let row = |ui: &mut Ui, actions: &mut Vec<DialogAction>, user: &UserId, name: &str| {
-        ui.horizontal(|ui| {
-            ui.label(name);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if contacts.is_blocked(user) {
-                    ui.label(RichText::new(t("privacy.block_already")).color(p.text_secondary));
-                } else if ui
-                    .add_enabled(
-                        !contacts.is_busy(user),
-                        egui::Button::new(t("privacy.block")),
-                    )
-                    .clicked()
-                {
-                    actions.push(DialogAction::PrivacyBlock(user.clone()));
-                }
-            });
+        let id = Id::NULL.with(("block-match", user.as_str()));
+        ListRow::new(id, name).show_with(ui, |ui| {
+            if contacts.is_blocked(user) {
+                ui.label(RichText::new(t("privacy.block_already")).color(p.text_secondary));
+            } else if Button::danger(t("privacy.block"))
+                .enabled(!contacts.is_busy(user))
+                .show(ui)
+                .clicked()
+            {
+                actions.push(DialogAction::PrivacyBlock(user.clone()));
+            }
         });
     };
     if !typed.is_empty() {
@@ -418,7 +362,10 @@ fn add_blocked(
             .chars()
             .all(|c| c.is_ascii_digit() || " +-.()".contains(c));
     if is_phone {
-        if ui.button(t("privacy.block_find_phone")).clicked() {
+        if Button::secondary(t("privacy.block_find_phone"))
+            .show(ui)
+            .clicked()
+        {
             view.searched = Some(typed.clone());
             actions.push(DialogAction::PrivacyFind(typed.clone()));
         }
@@ -426,7 +373,7 @@ fn add_blocked(
             match contacts.lookup() {
                 Lookup::Found(card) => row(ui, actions, &card.user, &card.name),
                 Lookup::Searching { .. } => {
-                    ui.label(RichText::new(t("privacy.loading")).color(p.text_secondary));
+                    loading::show(ui, Some(t("privacy.loading")));
                 }
                 Lookup::NotFound { .. } => {
                     ui.label(RichText::new(t("privacy.block_none")).color(p.text_secondary));
@@ -441,5 +388,5 @@ fn add_blocked(
     if close {
         view.adding = None;
     }
-    ui.add_space(6.0);
+    ui.add_space(space::S);
 }

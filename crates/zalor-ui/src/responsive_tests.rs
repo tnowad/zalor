@@ -246,19 +246,17 @@ fn narrow_single_pane_navigation() {
     // The bar's settings tile opens the settings modal, which fits the window.
     let output = click(&mut bench, icons::GEAR_SIX);
     assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));
-    for tab in [
-        "General",
-        "Notifications",
-        "Shortcuts",
-        "Sync & backup",
-        "About",
-        "Zoom",
-    ] {
+    for tab in ["General", "Zoom"] {
         let at = text_at(&output, tab).unwrap_or_else(|| panic!("{tab:?}: {:?}", texts(&output)));
         assert!(
             at.x > 0.0 && at.x < 480.0,
             "{tab:?} at {at:?} is off screen"
         );
+    }
+    // The other pages are in the dropdown under the title.
+    let output = click(&mut bench, "General");
+    for tab in ["Notifications", "Shortcuts", "Sync & backup", "About"] {
+        assert!(painted(&output, tab), "{tab:?}: {:?}", texts(&output));
     }
 }
 
