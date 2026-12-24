@@ -146,7 +146,6 @@ pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use link_preview::{LinkCommand, LinkEvent, LinkPreviews, OutLink};
-pub use outbox::{OutboxCommand, OutboxEntry, OutboxRow, OutboxState};
 pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
@@ -156,6 +155,7 @@ pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,
 };
+pub use outbox::{OutboxCommand, OutboxEntry, OutboxRow, OutboxState};
 pub use password_login::{
     PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };

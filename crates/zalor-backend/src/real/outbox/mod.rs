@@ -96,6 +96,13 @@ impl Inner {
     }
 }
 
+/// Tells the model the queue. Called with the lock held, so that what it is told never goes
+/// back in time; `fence` keeps a signed-out account quiet.
+fn announce(inner: &Inner, events: &EventSink, fence: &Fence) {
+    let entries = inner.items.iter().map(rows::entry).collect();
+    fence.send(|| super::emit_to(events, ClientEvent::Outbox(entries)));
+}
+
 /// The queue of one sign-in.
 pub(super) struct Outbox {
     inner: Mutex<Inner>,
@@ -179,18 +186,11 @@ impl Outbox {
         }));
     }
 
-    /// Tells the model the queue. Called with the lock held, so that what it is told never goes
-    /// back in time; `fence` keeps a signed-out account quiet.
-    fn announce(&self, inner: &Inner, events: &EventSink, fence: &Fence) {
-        let entries = inner.items.iter().map(rows::entry).collect();
-        fence.send(|| super::emit_to(events, ClientEvent::Outbox(entries)));
-    }
-
     /// Tells the model the queue, if anything is in it (at sign-in).
     pub(super) fn show(&self, events: &EventSink, fence: &Fence) {
         let inner = self.lock();
         if !inner.items.is_empty() {
-            self.announce(&inner, events, fence);
+            announce(&inner, events, fence);
         }
     }
 
@@ -199,9 +199,7 @@ impl Outbox {
     pub(super) fn observe(&self, event: &ClientEvent, events: &EventSink, fence: &Fence) -> bool {
         match event {
             ClientEvent::SendAcked { local_id, .. } => self.arrived(&[local_id.0], events, fence),
-            ClientEvent::MessageReceived { message, .. }
-                if message.sender.as_str() == self.uid =>
-            {
+            ClientEvent::MessageReceived { message, .. } if message.sender.as_str() == self.uid => {
                 if let Some(id) = message.local_id {
                     self.arrived(&[id.0], events, fence);
                 }
@@ -239,12 +237,11 @@ impl Outbox {
             gone.push(id);
             // A batch keeps its running mark under its new first id.
             let now = item.ids.first().copied();
-            if key != now {
-                if let (Some(old), Some(new)) = (key, now) {
-                    if let Some(mark) = inner.running.remove(&old) {
-                        inner.running.insert(new, mark);
-                    }
-                }
+            if key != now
+                && let (Some(old), Some(new)) = (key, now)
+                && let Some(mark) = inner.running.remove(&old)
+            {
+                inner.running.insert(new, mark);
             }
             if inner.items[at].ids.is_empty() {
                 inner.items.remove(at);
@@ -254,7 +251,7 @@ impl Outbox {
             return;
         }
         drop(self.save(&inner));
-        self.announce(&inner, events, fence);
+        announce(&inner, events, fence);
         drop(inner);
         self.remove_copies(&gone);
         self.wake.notify_one();
@@ -282,7 +279,7 @@ impl Outbox {
         inner.running.remove(&key);
         self.apply(&mut inner, key, outcome);
         drop(self.save(&inner));
-        self.announce(&inner, events, fence);
+        announce(&inner, events, fence);
         drop(inner);
         self.wake.notify_one();
         forward
@@ -335,7 +332,7 @@ impl Outbox {
                 }
             }
         }
-        self.announce(&inner, events, fence);
+        announce(&inner, events, fence);
         drop(inner);
         self.wake.notify_one();
     }
@@ -384,7 +381,7 @@ impl Outbox {
             }
         }
         drop(self.save(&inner));
-        self.announce(&inner, &live.events, &live.fence);
+        announce(&inner, &live.events, &live.fence);
         drop(inner);
         self.remove_copies(&removed);
         self.wake.notify_one();
@@ -417,7 +414,7 @@ impl Outbox {
                 );
             });
         }
-        self.announce(&inner, &live.events, &live.fence);
+        announce(&inner, &live.events, &live.fence);
         drop(inner);
         self.remove_copies(&item.ids);
         true

@@ -14,7 +14,7 @@ use zalor_model::{
     AttachCommand, ClientEvent, Command, ConvId, LocalId, MediaSource, MsgId, OutgoingItem,
 };
 
-use super::{FULL, Item, Live, MAX_QUEUED, Outbox, Saved, WAS_ENCRYPTED, map};
+use super::{FULL, Inner, Item, Live, MAX_QUEUED, Outbox, Saved, WAS_ENCRYPTED, announce, map};
 use crate::real::attach;
 use crate::real::composer::{self, gif, link};
 use crate::real::e2ee;
@@ -207,7 +207,11 @@ fn queue<T: Transport + 'static>(
     }
     let now = map::now().millis();
     let has_files = !payload.files().is_empty();
-    let backlog = !inner.online || inner.items.iter().any(|i| i.backlog && i.state == Saved::Waiting);
+    let backlog = !inner.online
+        || inner
+            .items
+            .iter()
+            .any(|i| i.backlog && i.state == Saved::Waiting);
     inner.items.push(Item {
         conv: conv.as_str().to_owned(),
         ids,
@@ -224,7 +228,7 @@ fn queue<T: Transport + 'static>(
     }
     // A pasted picture is only in memory until it is copied, so it waits for that.
     drop(outbox.save(&inner));
-    outbox.announce(&inner, &live.events, &live.fence);
+    announce(&inner, &live.events, &live.fence);
     drop(inner);
     if copy {
         tokio::spawn(prepare(live.clone(), key, payload, bytes));
@@ -236,9 +240,12 @@ fn queue<T: Transport + 'static>(
 /// Copies `file` (or writes its `data`) into the queue's folder. A file too large to copy, or
 /// one that cannot be, keeps its path.
 fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
-    // The name is the sender's own, and becomes one path component.
+    // The name is the sender's own, and becomes one path component. Kept relative to the
+    // queue's folder, which moves with the data directory.
+    let relative =
+        Path::new(&file.local_id.to_string()).join(zalor_model::storage::disk_name(&file.name));
+    let to = dir.join(&relative);
     let folder = dir.join(file.local_id.to_string());
-    let to = folder.join(zalor_model::storage::disk_name(&file.name));
     let kept = (|| -> std::io::Result<bool> {
         if let Some(data) = data {
             zalo_client::session::write_private_with(&to, data, true)
@@ -258,11 +265,11 @@ fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
         Ok(true)
     })();
     match kept {
-        Ok(true) => file.path = to,
+        Ok(true) => file.path = relative,
         Ok(false) => {}
         Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
     }
-    if let Ok((w, h)) = image::image_dimensions(&file.path) {
+    if let Ok((w, h)) = image::image_dimensions(dir.join(&file.path)) {
         (file.width, file.height) = (w, h);
     }
 }
@@ -293,7 +300,7 @@ async fn prepare<T: Transport + 'static>(
     if let (Ok(payload), Some(item)) = (copied, inner.by_key(key)) {
         item.payload = payload;
         drop(outbox.save(&inner));
-        outbox.announce(&inner, &live.events, &live.fence);
+        announce(&inner, &live.events, &live.fence);
     }
     drop(inner);
     outbox.wake.notify_one();
@@ -307,19 +314,15 @@ enum Step {
         written: Option<JoinHandle<()>>,
     },
     /// Look for the lost message `id` in the newest history of `group`.
-    Check { group: String, id: u64 },
+    Check {
+        group: String,
+        id: u64,
+    },
     Wait(Option<Instant>),
 }
 
-fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
-    let now = Instant::now();
-    let wall = map::now().millis();
-    let mut inner = outbox.lock();
-    if !inner.online {
-        return Step::Wait(None);
-    }
-    let mut wake: Option<Instant> = None;
-    let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
+/// A lost answer of a group text that is now due to be looked for.
+fn due_check(inner: &mut Inner, now: Instant) -> Option<(String, u64)> {
     let due: Vec<u64> = inner
         .check
         .iter()
@@ -335,10 +338,24 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
             .and_then(|i| map::parse_conv(&ConvId::new(i.conv.as_str())).map(own))
             .filter(|(kind, _)| *kind == ThreadKind::Group);
         if let Some((_, group)) = group {
-            return Step::Check { group, id };
+            return Some((group, id));
         }
     }
-    inner.check.values().for_each(|at| sooner(*at));
+    None
+}
+
+fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
+    let now = Instant::now();
+    let wall = map::now().millis();
+    let mut inner = outbox.lock();
+    if !inner.online {
+        return Step::Wait(None);
+    }
+    if let Some((group, id)) = due_check(&mut inner, now) {
+        return Step::Check { group, id };
+    }
+    let mut wake = inner.check.values().min().copied();
+    let mut sooner = |at: Instant| wake = Some(wake.map_or(at, |w| w.min(at)));
 
     let max_wait = i64::try_from(outbox.limits.max_wait.as_millis()).unwrap_or(i64::MAX);
     let mut blocked: Vec<String> = Vec::new();
@@ -401,7 +418,7 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     let Some(at) = picked else {
         if changed {
             drop(outbox.save(&inner));
-            outbox.announce(&inner, &live.events, &live.fence);
+            announce(&inner, &live.events, &live.fence);
         }
         return Step::Wait(wake);
     };
@@ -417,7 +434,7 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     }
     // On disk as being sent before anything leaves: a kill now is a lost answer, not a resend.
     let written = outbox.save(&inner);
-    outbox.announce(&inner, &live.events, &live.fence);
+    announce(&inner, &live.events, &live.fence);
     Step::Send {
         item: Box::new(item),
         attempt,
@@ -505,17 +522,22 @@ async fn deliver<T: Transport + 'static>(
     let outcome = mark.unwrap_or(super::Outcome::Lost);
     outbox.apply(&mut inner, key, outcome);
     drop(outbox.save(&inner));
-    outbox.announce(&inner, &live.events, &live.fence);
+    announce(&inner, &live.events, &live.fence);
     drop(inner);
     outbox.wake.notify_one();
 }
 
-/// The files of `files` as the send takes them; `None` when one is gone or changed.
-async fn sources(files: Vec<QueuedFile>) -> Option<Vec<OutgoingItem>> {
+/// The files of `files` (copies are relative to `dir`) as the send takes them; `None` when one
+/// is gone or changed.
+async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<OutgoingItem>> {
     tokio::task::spawn_blocking(move || {
         files
             .into_iter()
-            .map(|f| {
+            .map(|mut f| {
+                // An absolute path (an original too large to copy) stays as it is.
+                if let Some(dir) = &dir {
+                    f.path = dir.join(&f.path);
+                }
                 let source = if f.pasted {
                     MediaSource::Bytes {
                         data: std::fs::read(&f.path).ok()?.into(),
@@ -523,7 +545,7 @@ async fn sources(files: Vec<QueuedFile>) -> Option<Vec<OutgoingItem>> {
                     }
                 } else {
                     let meta = std::fs::metadata(&f.path).ok()?;
-                    (meta.len() == f.size || f.size == 0).then(|| MediaSource::Path(f.path))?
+                    (meta.len() == f.size || f.size == 0).then_some(MediaSource::Path(f.path))?
                 };
                 Some(OutgoingItem {
                     local_id: LocalId(f.local_id),
@@ -561,6 +583,10 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
         return fail("err.no_such_conv");
     };
     let conv2 = conv.clone();
+    let dir = || {
+        let root = live.outbox.root.as_deref()?;
+        store::files_dir(root, &live.outbox.uid)
+    };
     match item.payload.clone() {
         Payload::Text(text) => match kind {
             ThreadKind::Group => {
@@ -588,19 +614,19 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
             attach::send_contact(live.clone(), conv2, local_id, contact).await;
         }
         Payload::BankCard(card) => attach::send_bank(live.clone(), conv2, local_id, card).await,
-        Payload::Photos { files, hd } => match sources(files).await {
+        Payload::Photos { files, hd } => match sources(dir(), files).await {
             Some(items) => attach::send_photos(live.clone(), conv2, items, hd).await,
             None => fail(FILE_GONE),
         },
-        Payload::Files(files) => match sources(files).await {
+        Payload::Files(files) => match sources(dir(), files).await {
             Some(items) => attach::send_files(live.clone(), conv2, items).await,
             None => fail(FILE_GONE),
         },
-        Payload::Videos(files) => match sources(files).await {
+        Payload::Videos(files) => match sources(dir(), files).await {
             Some(items) => attach::video::send_videos(live.clone(), conv2, items).await,
             None => fail(FILE_GONE),
         },
-        Payload::Voice { file, .. } => match sources(vec![file]).await {
+        Payload::Voice { file, .. } => match sources(dir(), vec![file]).await {
             Some(mut items) => {
                 if let Some(item) = items.pop() {
                     attach::send_voice(live.clone(), conv2, item).await;
@@ -616,7 +642,8 @@ async fn check<T: Transport + 'static>(live: Arc<Live<T>>, group: String, id: u6
     let page = fetch_group_history(&live.api, &live.codec, &group, None, CHECK_PAGE).await;
     let found = match page {
         Ok(page) => page.group_msgs.into_iter().find(|m| {
-            m.cli_msg_id.as_u64() == Some(id) && zalo_client::compose::is_self(m.uid_from.as_str(), &live.uid)
+            m.cli_msg_id.as_u64() == Some(id)
+                && zalo_client::compose::is_self(m.uid_from.as_str(), &live.uid)
         }),
         Err(e) => {
             log::info!("cannot check for a sent message: {e}");

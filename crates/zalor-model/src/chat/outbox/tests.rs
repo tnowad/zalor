@@ -2,6 +2,7 @@ use super::*;
 use crate::domain::{Account, Conversation, ConversationKind, IncomingMessage};
 use crate::reactions::Reactions;
 use crate::{ClientEvent, Command, MsgId, State, UserId};
+use OutboxState::{Sending, Waiting};
 
 fn conv(id: &str) -> ConvId {
     ConvId::new(id)
@@ -69,7 +70,15 @@ fn a_restored_queue_shows_its_rows_once_also_before_the_chats_are_there() {
     s.apply(ClientEvent::ConversationsLoaded(vec![chat("u:1")]));
     s.apply(ClientEvent::Outbox(queue));
     assert_eq!(rows(&s, "u:1"), [("một".into(), DeliveryStatus::Pending)]);
-    assert_eq!(s.conversation(&conv("u:1")).unwrap().last_message.as_ref().unwrap().text, "một");
+    assert_eq!(
+        s.conversation(&conv("u:1"))
+            .unwrap()
+            .last_message
+            .as_ref()
+            .unwrap()
+            .text,
+        "một"
+    );
     assert!(s.outbox_waiting(LocalId(5)));
 }
 
@@ -80,7 +89,12 @@ fn a_typed_send_is_not_doubled_by_the_queue_and_its_ack_and_echo_settle_it() {
     else {
         panic!("no send");
     };
-    s.apply(ClientEvent::Outbox(vec![entry("u:1", local_id.0, "hi", OutboxState::Sending)]));
+    s.apply(ClientEvent::Outbox(vec![entry(
+        "u:1",
+        local_id.0,
+        "hi",
+        OutboxState::Sending,
+    )]));
     assert_eq!(rows(&s, "u:1").len(), 1);
     let echo = ClientEvent::MessageReceived {
         conv: conv("u:1"),
@@ -102,10 +116,17 @@ fn a_typed_send_is_not_doubled_by_the_queue_and_its_ack_and_echo_settle_it() {
 #[test]
 fn an_unconfirmed_message_is_sent_again_only_after_a_yes() {
     let mut s = state();
-    s.apply(ClientEvent::Outbox(vec![entry("u:1", 5, "a", OutboxState::Unconfirmed)]));
+    s.apply(ClientEvent::Outbox(vec![entry(
+        "u:1",
+        5,
+        "a",
+        OutboxState::Unconfirmed,
+    )]));
     assert_eq!(
         rows(&s, "u:1")[0].1,
-        DeliveryStatus::Failed { reason: REASON_UNCONFIRMED.into() }
+        DeliveryStatus::Failed {
+            reason: REASON_UNCONFIRMED.into()
+        }
     );
     assert_eq!(s.retry_send(&conv("u:1"), LocalId(5)), None);
     assert!(s.outbox_question().is_some());
@@ -113,7 +134,9 @@ fn an_unconfirmed_message_is_sent_again_only_after_a_yes() {
     assert_eq!(s.retry_send(&conv("u:1"), LocalId(5)), None);
     assert_eq!(
         s.answer_outbox_question(true),
-        Some(Command::Outbox(OutboxCommand::Retry { local_id: LocalId(5) }))
+        Some(Command::Outbox(OutboxCommand::Retry {
+            local_id: LocalId(5)
+        }))
     );
 }
 
@@ -127,8 +150,16 @@ fn delete_and_edit_take_the_row_out_but_never_one_on_its_way() {
     ]));
     assert_eq!(s.delete_queued(LocalId(5)), None);
     let (c, text, quote, command) = s.edit_queued(LocalId(6)).unwrap();
-    assert_eq!((c, text.text.as_str(), quote.is_none()), (conv("u:1"), "b", true));
-    assert_eq!(command, Command::Outbox(OutboxCommand::Delete { local_id: LocalId(6) }));
+    assert_eq!(
+        (c, text.text.as_str(), quote.is_none()),
+        (conv("u:1"), "b", true)
+    );
+    assert_eq!(
+        command,
+        Command::Outbox(OutboxCommand::Delete {
+            local_id: LocalId(6)
+        })
+    );
     assert!(s.delete_queued(LocalId(7)).is_some());
     assert_eq!(rows(&s, "u:1").len(), 1);
     assert!(rows(&s, "u:2").is_empty());
@@ -145,7 +176,6 @@ fn progress_counts_through_the_backlog_and_starts_again_when_it_is_empty() {
             .map(|(st, i)| entry("u:1", i, "x", st.clone()))
             .collect::<Vec<_>>()
     };
-    use OutboxState::{Sending, Waiting};
     s.apply(ClientEvent::Outbox(all(&[Waiting, Waiting, Waiting])));
     assert_eq!(s.outbox_progress(), None, "nothing is on its way");
     s.apply(ClientEvent::Outbox(all(&[Sending, Waiting, Waiting])));
@@ -163,7 +193,12 @@ fn progress_counts_through_the_backlog_and_starts_again_when_it_is_empty() {
 #[test]
 fn another_account_never_sees_the_queue() {
     let mut s = state();
-    s.apply(ClientEvent::Outbox(vec![entry("u:1", 5, "a", OutboxState::Waiting)]));
+    s.apply(ClientEvent::Outbox(vec![entry(
+        "u:1",
+        5,
+        "a",
+        OutboxState::Waiting,
+    )]));
     s.apply(login("other"));
     assert!(s.outbox().is_empty());
     s.apply(ClientEvent::ConversationsLoaded(vec![chat("u:1")]));

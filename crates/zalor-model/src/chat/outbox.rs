@@ -95,7 +95,7 @@ impl OutboxEntry {
 }
 
 /// What the user does with a queued message.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutboxCommand {
     /// Send it again (or now, when it was held).
     Retry { local_id: LocalId },

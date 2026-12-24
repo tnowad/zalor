@@ -438,7 +438,11 @@ pub(in crate::real) async fn send_files<T: Transport + 'static>(
 /// A recorded voice message: one multipart POST (`voicemp3` / `sendmp3`, unverified, see
 /// [`zalo_client::api::voice`]). The answer's message id acks the row; without one it stays
 /// pending until the realtime echo (matched by `clientId`) settles it.
-pub(in crate::real) async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
+pub(in crate::real) async fn send_voice<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    item: OutgoingItem,
+) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         if super::e2ee::attach::encrypted(&live, &dest) {
