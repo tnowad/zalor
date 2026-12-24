@@ -243,3 +243,17 @@ fn only_zalo_hosts_may_add_cookies() {
         assert_eq!(set(url), 0, "{url}");
     }
 }
+
+#[tokio::test]
+async fn head_reads_the_announced_size_without_the_body() {
+    let (url, requests) = serve(vec![
+        "HTTP/1.1 200 OK\r\ncontent-length: 2300000\r\nconnection: close\r\n\r\n".to_owned(),
+    ]);
+    assert_eq!(
+        local().head(url.clone(), TIMEOUT).await.unwrap(),
+        (200, Some(2_300_000))
+    );
+    assert!(requests.recv().unwrap().starts_with("HEAD "));
+    let guarded = ReqwestTransport::new("test", &[], CookieJar::new()).unwrap();
+    assert!(guarded.head(url, TIMEOUT).await.is_err());
+}

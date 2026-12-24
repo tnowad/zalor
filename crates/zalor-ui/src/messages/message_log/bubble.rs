@@ -59,6 +59,37 @@ pub(super) fn paint_live_poll(
     action.map(|action| LogAction::Poll { poll: id, action })
 }
 
+/// "Show more" or "Show less" at `pos`; a click asks the log to (un)fold the message. Returns
+/// the height taken.
+fn paint_fold(ui: &Ui, uid: u64, layout: &RowLayout, pos: Pos2) -> f32 {
+    let Some(fold) = &layout.fold else {
+        return 0.0;
+    };
+    ui.painter().galley(pos, fold.clone(), Color32::PLACEHOLDER);
+    let rect = Rect::from_min_size(pos, fold.size());
+    let grow = (crate::input_mode::target(ui.ctx(), rect.height()) - rect.height()) / 2.0;
+    let click = ui
+        .interact(
+            rect.expand2(vec2(0.0, grow)),
+            ui.scope_id().with(("fold", uid)),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    click.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, fold.text())
+    });
+    if click.clicked() {
+        ui.data_mut(|d| d.insert_temp(fold_id(), uid));
+        ui.ctx().request_repaint();
+    }
+    fold.size().y
+}
+
+/// Where a click on "Show more" leaves the message's row id for the log.
+pub(super) fn fold_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-log-fold")
+}
+
 /// The sender name, quote, body (text with clickable links, a picture, a file or a card),
 /// caption and time or retry line inside `bubble`.
 #[expect(clippy::too_many_lines, reason = "one arm per kind of body")]
@@ -112,6 +143,7 @@ pub(super) fn paint_bubble_text(
             crate::emoji_art::paint(painter, &layout.body, body_pos, theme::palette(ui).text);
             y += layout.body.size().y;
             open_links(ui, layout, body_pos, response);
+            y += paint_fold(ui, m.uid, layout, Pos2::new(body_pos.x, y));
         }
         Visual::Picture { size, .. } => {
             let radius = if layout.caption {
@@ -153,7 +185,18 @@ pub(super) fn paint_bubble_text(
             y += size.y;
         }
         Visual::Card { size } => {
-            let rect = Rect::from_min_size(body_pos, size);
+            let mut at = body_pos;
+            if !layout.body.is_empty() {
+                // The words sent with a link.
+                paint_highlight(ui, &layout.body, at, m.uid);
+                painter.galley(at, layout.body.clone(), Color32::PLACEHOLDER);
+                crate::emoji_art::paint(painter, &layout.body, at, theme::palette(ui).text);
+                open_links(ui, layout, at, response);
+                at.y += layout.body.size().y;
+                at.y += paint_fold(ui, m.uid, layout, at) + TIME_GAP;
+                y = at.y;
+            }
+            let rect = Rect::from_min_size(at, size);
             if let Some(id) = layout.live_poll
                 && let Some(poll) = state.group_tools().find_poll(id)
             {

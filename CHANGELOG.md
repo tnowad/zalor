@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Chat appearance
+- Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
+  close together. Settings > General > Message spacing has "Comfortable" for the roomier look.
+- Chat backgrounds: colours, gradients and quiet patterns, or your own picture with a dimming
+  slider (desktop), for all chats (Settings > General) or one chat (conversation info). Only
+  you see them.
+- Six accent colours.
+- Long messages fold behind "Show more". The words sent with a link stand above its card, and a
+  `.pdf` link shows the file's name and size.
+- A theme change by the other side reads as a line in the chat.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

@@ -466,3 +466,64 @@ fn an_albums_caption_is_drawn_under_the_grid() {
     });
     out.textures_delta.clear();
 }
+
+#[test]
+fn a_long_text_is_folded_until_asked_for() {
+    let long: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+    let mut m = msg(1, "lan", 0, false);
+    m.body = MessageBody::Text(long.join("\n"));
+    let mut short = msg(2, "lan", 1, false);
+    short.body = MessageBody::Text(long[..COLLAPSE_OVER].join("\n"));
+    let messages = [m, short];
+    let state = State::new();
+    let ctx = harness();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut spec = specs(&messages, false)[0];
+        let folded = layout_row(ui, &state, &messages[0], spec, 600.0);
+        assert_eq!(folded.body.rows.len(), COLLAPSED_LINES);
+        assert_eq!(folded.fold.as_ref().map(|g| g.text()), Some("Show more"));
+        spec.expanded = true;
+        let open = layout_row(ui, &state, &messages[0], spec, 600.0);
+        assert_eq!(open.body.rows.len(), 40);
+        assert_eq!(open.fold.as_ref().map(|g| g.text()), Some("Show less"));
+        assert!(open.bubble.y > folded.bubble.y);
+        let spec = specs(&messages, false)[1];
+        let short = layout_row(ui, &state, &messages[1], spec, 600.0);
+        assert!(short.fold.is_none());
+    });
+    out.textures_delta.clear();
+}
+
+#[test]
+fn a_theme_change_is_a_line_and_the_words_of_a_link_stand_above_its_card() {
+    let mut theme = msg(1, "lan", 0, false);
+    theme.body = MessageBody::Unsupported {
+        msg_type: "chat.sync.theme".into(),
+    };
+    let link = |text: &str| {
+        MessageBody::Link(zalor_model::LinkPreview {
+            url: "https://a.vn/".into(),
+            title: "Title".into(),
+            text: text.into(),
+            ..zalor_model::LinkPreview::default()
+        })
+    };
+    let mut bare = msg(2, "lan", 1, false);
+    bare.body = link("");
+    let mut with = msg(3, "lan", 2, false);
+    with.body = link("look at https://a.vn/");
+    let messages = [theme, bare, with];
+    let state = State::new();
+    let ctx = harness();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let specs = specs(&messages, false);
+        let line = layout_row(ui, &state, &messages[0], specs[0], 600.0);
+        assert_eq!(line.visual, Visual::Notice);
+        assert!(line.body.text().ends_with("changed the chat theme"));
+        let bare = layout_row(ui, &state, &messages[1], specs[1], 600.0);
+        let with = layout_row(ui, &state, &messages[2], specs[2], 600.0);
+        assert_eq!(with.links.len(), 1);
+        assert!(with.bubble.y >= bare.bubble.y + BODY_LINE);
+    });
+    out.textures_delta.clear();
+}

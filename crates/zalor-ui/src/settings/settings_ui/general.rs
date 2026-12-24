@@ -28,6 +28,27 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
+/// Accent, message spacing and the background of every chat.
+fn look_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("look.title"), |ui| {
+        crate::backdrop_ui::accent_row(ui, &mut prefs.look.accent);
+        ui.add_space(space::S);
+        ui.label(t("look.density"));
+        let densities = [
+            (Density::Compact, t("look.density_compact")),
+            (Density::Comfortable, t("look.density_comfortable")),
+        ];
+        radio::show(ui, "density", &densities, &mut prefs.look.density);
+        ui.add_space(space::S);
+        if Button::secondary(t("look.background_all"))
+            .show(ui)
+            .clicked()
+        {
+            crate::backdrop_ui::request(ui.ctx(), None);
+        }
+    });
+}
+
 /// The line under the login's storage: where it is, in the words of the device.
 pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     t(match storage {
@@ -128,6 +149,7 @@ pub(crate) fn general(
         lock_with_screen_row(ui, prefs);
     });
     messages_card(ui, prefs, state, actions);
+    look_card(ui, prefs);
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {

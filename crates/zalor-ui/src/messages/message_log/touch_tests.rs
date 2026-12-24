@@ -828,6 +828,7 @@ fn a_tap_on_a_link_card_opens_it() {
             thumb_url: None,
             site: String::new(),
             sticker_pack: None,
+            text: String::new(),
         });
         let mut rig = Rig::new(platform, state_of(vec![card]));
         let p = rig.at("A page");

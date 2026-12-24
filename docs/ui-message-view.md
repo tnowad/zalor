@@ -168,6 +168,21 @@ information in the bar over the composer (`presence::typing_bar`).
 
 ## 4. zalor implementation notes
 
+- **Density** (Settings > General > Message spacing). §2 and §3 above are the desktop client;
+  Zalo web's list is tighter, which is zalor's default ("Compact"):
+
+  | | Compact | Comfortable |
+  |---|---|---|
+  | bubble padding (x, y; border included) | 12, 8 | 13, 13 |
+  | gap before the same / another sender | 4 / 8 | 4 / 8 |
+  | 12 px react room under a bubble | only with reactions or under media | own rows and rows without a time |
+
+  In Compact the react button of a hovered bubble lies over the next row.
+- A text of more than 20 lines shows 15 and "Show more"; a search match unfolds it.
+- A theme change (`chat.sync.theme`) is a system line naming who made it.
+- Backgrounds (`conversation/chat_bg.rs`) are drawn in code; over a picture, whatever is written
+  straight on the background gets a chat-coloured backing.
+
 - `row_specs` computes blocks, separators, names, avatars, times, the status row and each row's
   bottom `gap`. `RowSpec::gap` is part of the height key, so a new neighbour re-measures the
   row.

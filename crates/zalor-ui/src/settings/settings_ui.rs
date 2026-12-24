@@ -29,6 +29,7 @@ use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{loading, radio};
 use crate::dialogs::{DialogAction, zoom_row};
 use crate::i18n::{Lang, t, tf};
+use crate::look::Density;
 use crate::screenshot_keys::{self, ShotKeys};
 use crate::shortcuts::{self, Action, BINDINGS, Scope};
 use crate::theme;

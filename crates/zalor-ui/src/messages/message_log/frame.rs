@@ -9,6 +9,7 @@ use super::STICKY_SECS;
 use super::TAP_SLOP;
 use super::blocks::MAX_POLL_FETCHES;
 use super::blocks::latest_poll_messages;
+use super::bubble::fold_id;
 use super::header::paint_header;
 use super::highlight_id;
 use super::hover::paint_react_buttons;
@@ -206,6 +207,17 @@ impl MessageLog {
             .id_salt(("zalor-log", conv.as_str()))
             .stick_to_bottom(true)
             .auto_shrink(false);
+        // Where the reader stays after a fold: put, or at the top of a message that shrank
+        // above the view.
+        let stay = self.folded.take().and_then(|uid| {
+            let row = rows.uids.iter().position(|u| *u == uid)?;
+            let folded = !self.expanded.contains(&uid);
+            Some(if folded {
+                view.last_offset.min(geometry.top(row))
+            } else {
+                view.last_offset
+            })
+        });
         if let Some(uid) = self.jump.take()
             && let Some(row) = rows.uids.iter().position(|u| *u == uid)
         {
@@ -215,6 +227,10 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if let Some(offset) = stay {
+            area = area
+                .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
         } else if let Some(offset) = restore {
             area = area
                 .vertical_scroll_offset(offset.min(bottom))
@@ -364,6 +380,13 @@ impl MessageLog {
             self.expanded.extend(folded);
             self.expanded_rev += 1;
             ui.ctx().request_repaint();
+        }
+        if let Some(uid) = ui.data_mut(|d| d.remove_temp::<u64>(fold_id())) {
+            if !self.expanded.remove(&uid) {
+                self.expanded.insert(uid);
+            }
+            self.expanded_rev += 1;
+            self.folded = Some(uid);
         }
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);

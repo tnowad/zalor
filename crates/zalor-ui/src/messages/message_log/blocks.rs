@@ -6,6 +6,7 @@ use super::metrics::GAP_OTHER_SENDER;
 use super::metrics::GAP_SAME_SENDER;
 use super::rows::RowSpec;
 use super::rows::Separator;
+use super::text::is_theme_change;
 use crate::log_extras as extras;
 use crate::message_parts as parts;
 use crate::time_fmt;
@@ -75,6 +76,7 @@ pub(super) fn row_specs_with(
             card: None,
             touch: false,
             density: crate::look::Density::default(),
+            expanded: false,
         });
         prev = Some((m, date));
     }
@@ -148,7 +150,7 @@ pub(super) fn mark_status_rows(messages: &[&Message], specs: &mut [RowSpec]) {
 /// Rows with no sender, avatar or time, centred in the log: system lines, and the card of a
 /// created poll (Zalo PC shows it on its own, without the creator).
 pub(super) fn stands_alone(body: &MessageBody) -> bool {
-    body.is_notice() || live_poll_id(body).is_some()
+    body.is_notice() || live_poll_id(body).is_some() || is_theme_change(body)
 }
 
 /// The poll a vote, change or close notice names.
@@ -262,6 +264,7 @@ pub(super) fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     card: None,
                     touch: false,
                     density: crate::look::Density::default(),
+                    expanded: false,
                 };
             }
         }

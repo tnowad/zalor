@@ -52,6 +52,12 @@ pub(super) const BODY_SIZE: f32 = text::SUBTITLE;
 
 pub(super) const BODY_LINE: f32 = 22.0;
 
+/// A text of more lines than this is folded to [`COLLAPSED_LINES`] behind "Show more"; the gap
+/// between the two keeps the fold from hiding just a line or two.
+pub(super) const COLLAPSE_OVER: usize = 20;
+
+pub(super) const COLLAPSED_LINES: usize = 15;
+
 pub(super) const NAME_SIZE: f32 = text::SMALL;
 
 pub(super) const NAME_LINE: f32 = 19.5;

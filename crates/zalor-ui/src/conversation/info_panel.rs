@@ -201,6 +201,9 @@ impl InfoPanel {
                 crate::vanish_ui::info_row(ui, state, conv);
             }
             crate::sharing_ui::info_row(ui, state, conv);
+            if row(ui, icons::IMAGE, t("look.background_chat")) {
+                crate::backdrop_ui::request(ui.ctx(), Some(conv.clone()));
+            }
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {

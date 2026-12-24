@@ -193,6 +193,7 @@ impl UiApp {
         }
         self.tools_ui.show(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
+        crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
         self.copy_toast.show(&ctx, "e2ee-copy");
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());

@@ -10,6 +10,8 @@ use super::metrics::BODY_LINE;
 use super::metrics::CAPTION_BOTTOM;
 use super::metrics::CAPTION_PAD_X;
 use super::metrics::CAPTION_TOP;
+use super::metrics::COLLAPSE_OVER;
+use super::metrics::COLLAPSED_LINES;
 use super::metrics::EDGE;
 use super::metrics::MEDIA_TIME;
 use super::metrics::NAME_GAP;
@@ -75,6 +77,8 @@ pub(super) struct HeightKey {
     pub(super) touch: bool,
     /// [`RowSpec::density`].
     pub(super) density: Density,
+    /// [`RowSpec::expanded`].
+    pub(super) expanded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +129,8 @@ pub(super) struct RowSpec {
     pub(super) touch: bool,
     /// The user's message density.
     pub(super) density: Density,
+    /// A long text the user unfolded ("Show more").
+    pub(super) expanded: bool,
 }
 
 impl RowSpec {
@@ -162,6 +168,7 @@ impl RowSpec {
             card: self.card.is_some(),
             touch: self.touch,
             density: self.density,
+            expanded: self.expanded,
         }
     }
 }
@@ -222,6 +229,7 @@ impl Rows {
         for (spec, m) in specs.iter_mut().zip(messages) {
             spec.touch = touch && taller_under_a_finger(m, spec);
             spec.density = density;
+            spec.expanded = expanded.contains(&m.uid);
         }
         let day_starts = specs
             .iter()
@@ -413,7 +421,15 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
                 _ => (32, 0),
             };
             let per_line = ((max_bubble - 2.0 * pad.x) / 7.5).max(1.0);
-            let lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
+            let mut lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
+            if lines > COLLAPSE_OVER as f32 {
+                // With the "Show more" or "Show less" line.
+                lines = if spec.expanded {
+                    lines + 1.0
+                } else {
+                    COLLAPSED_LINES as f32 + 1.0
+                };
+            }
             lines * BODY_LINE + 2.0 * pad.y
         }
         // Cards are sized by their content; a typical link or contact card.

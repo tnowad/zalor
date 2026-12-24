@@ -26,6 +26,11 @@ use std::sync::Arc;
 use zalor_model::MessageBody;
 use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 
+/// The other side changed the chat's theme: shown as a system line.
+pub(super) fn is_theme_change(body: &MessageBody) -> bool {
+    matches!(body, MessageBody::Unsupported { msg_type } if msg_type == "chat.sync.theme")
+}
+
 /// The text of a [`Visual::Text`] body, and whether it is a muted (italic, grey) line.
 pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
     match body {
@@ -45,7 +50,6 @@ pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
         }
         MessageBody::Unsupported { msg_type } => {
             let known = match msg_type.as_str() {
-                "chat.sync.theme" => "msg.theme_changed",
                 "chat.video.memo" => "msg.video_memo",
                 "chat.video.live.msg" => "msg.live_video",
                 "chat.livelocation" => "msg.live_location",
