@@ -89,6 +89,7 @@ mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
 mod qr;
+mod qr_scan;
 mod rail;
 mod reactions;
 mod recent_panel;

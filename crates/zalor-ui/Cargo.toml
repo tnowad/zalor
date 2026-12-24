@@ -8,6 +8,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# Reading QR codes from chat pictures and the screen (pure Rust).
+rqrr = { version = "0.11", default-features = false }
 zalor-model.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and
@@ -78,6 +80,7 @@ default = ["screenshot"]
 screenshot = ["dep:xcap", "dep:url"]
 
 [dev-dependencies]
+qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }
 
 [lints]

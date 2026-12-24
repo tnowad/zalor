@@ -136,6 +136,7 @@ pub struct UiApp {
     admin: GroupAdminUi,
     invite: GroupInviteUi,
     card_actions: crate::card_actions::CardActions,
+    qr_scan: crate::qr_scan::QrScan,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -261,6 +262,7 @@ impl UiApp {
             admin: GroupAdminUi::default(),
             invite: GroupInviteUi::default(),
             card_actions: crate::card_actions::CardActions::default(),
+            qr_scan: crate::qr_scan::QrScan::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -1225,8 +1227,20 @@ impl UiApp {
                 );
                 core.dispatch_all(command);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::ScanQr { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::ScanQr,
+                );
+                core.dispatch_all(command);
+            }
             #[cfg(target_arch = "wasm32")]
-            ViewerAction::Copy { .. } | ViewerAction::ShowInFolder { .. } => {}
+            ViewerAction::Copy { .. }
+            | ViewerAction::ShowInFolder { .. }
+            | ViewerAction::ScanQr { .. } => {}
         }
     }
 
@@ -1457,6 +1471,9 @@ impl UiApp {
         }
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
+        // Before the dialogs that take `zalo.me` links, so a link opened from a scanned code
+        // reaches them this frame.
+        self.qr_scan.show(&ctx);
         self.admin.show(&ctx, core);
         self.invite.show(&ctx, core);
         if let Some(conv) = self.invite.take_copy() {

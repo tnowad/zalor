@@ -57,6 +57,8 @@ pub enum ViewerAction {
     Copy { url: String, name: String },
     /// Show the downloaded picture in the file manager (desktop).
     ShowInFolder { url: String, name: String },
+    /// Read the QR codes in the picture (desktop).
+    ScanQr { url: String, name: String },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -416,6 +418,7 @@ fn menu_entries(has_msg: bool) -> Vec<(&'static str, &'static str, &'static str)
     {
         entries.push((xicons::COPY, t("viewer.copy"), "copy"));
         entries.push((xicons::FOLDER_OPEN, t("viewer.show_in_folder"), "folder"));
+        entries.push((icons::MAGNIFYING_GLASS, t("qr.scan"), "scan-qr"));
     }
     if has_msg {
         entries.push((icons::CHAT_CIRCLE_TEXT, t("viewer.jump"), "jump"));
@@ -736,6 +739,14 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         name: item.name.clone(),
                     });
                     v.menu = false;
+                }
+                Some("scan-qr") => {
+                    action = Some(ViewerAction::ScanQr {
+                        url: item.url.clone(),
+                        name: item.name.clone(),
+                    });
+                    // The result dialog is drawn under the viewer.
+                    closed = true;
                 }
                 Some("jump") => {
                     if let Some((conv, msg)) = origin.and_then(|o| Some((o.conv, o.msg?))) {
