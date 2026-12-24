@@ -325,8 +325,13 @@ fn desktop_accent_id() -> egui::Id {
     egui::Id::unique("zalor-desktop-accent")
 }
 
-fn accent_of(ctx: &egui::Context) -> Accent {
+pub(crate) fn accent_of(ctx: &egui::Context) -> Accent {
     ctx.data(|d| d.get_temp(accent_id())).unwrap_or_default()
+}
+
+/// The palette of the light or the dark theme with the user's accent, for what has no [`Ui`].
+pub(crate) fn palette_in(ctx: &egui::Context, dark: bool) -> &'static Palette {
+    palette_with(dark, accent_of(ctx))
 }
 
 /// Puts the user's accent into effect.

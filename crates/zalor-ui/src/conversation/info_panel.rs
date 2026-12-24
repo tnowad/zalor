@@ -109,7 +109,7 @@ impl InfoPanel {
             vec2(WIDTH, screen.height())
         };
         let style = ctx.style_of(ctx.theme());
-        let p = theme::palette_of(style.visuals.dark_mode);
+        let p = theme::palette_in(ctx, style.visuals.dark_mode);
         let id = egui::Id::unique("zalor-info-drawer");
         let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
         let mut close = false;

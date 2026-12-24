@@ -27,11 +27,6 @@ pub const INDENT_STEP: f32 = 16.0;
 /// Width kept for a list marker.
 pub const MARKER_WIDTH: f32 = 18.0;
 
-/// The mention colour (PC `--text-mention`): the accent of the theme.
-pub fn mention_color(dark: bool) -> Color32 {
-    crate::theme::palette_of(dark).primary
-}
-
 fn rgb(c: u32) -> Color32 {
     let [_, r, g, b] = c.to_be_bytes();
     Color32::from_rgb(r, g, b)
@@ -238,7 +233,8 @@ pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<Bo
     Some((job, out_links))
 }
 
-/// The composer input's layout: `text` with the draft's styles, mentions in the mention colour,
+/// The composer input's layout: `text` with the draft's styles, mentions in `mention` (PC
+/// `--text-mention`, the accent),
 /// list lines indented to leave room for their marker (drawn by [`paint_markers`]). Characters
 /// map one to one, so the text edit's cursor stays right.
 #[allow(clippy::too_many_arguments)]
@@ -249,11 +245,10 @@ pub fn editor_job(
     mentions: &[MentionSpan],
     base: f32,
     color: Color32,
-    dark: bool,
+    mention: Color32,
     wrap: f32,
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
-    let mention = mention_color(dark);
     let mut line = 0usize;
     let mut at_line_start = true;
     let mut pieces = text.char_indices().peekable();
@@ -437,7 +432,7 @@ mod tests {
             .iter()
             .find(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0] == "@An")
             .unwrap();
-        assert_eq!(at.format.color, mention_color(false));
+        assert_eq!(at.format.color, p.primary);
         assert_eq!(links.len(), 1);
         let chars: Vec<char> = job.text.chars().collect();
         let linked: String = chars[links[0].0.clone()].iter().collect();
@@ -498,7 +493,7 @@ mod tests {
             &[],
             15.0,
             Color32::BLACK,
-            false,
+            Color32::BLUE,
             200.0,
         );
         assert_eq!(job.text, text);
