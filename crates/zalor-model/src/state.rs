@@ -9,6 +9,8 @@ mod group;
 mod media;
 mod message;
 mod messaging;
+#[cfg(test)]
+mod order_random_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;

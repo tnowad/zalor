@@ -279,13 +279,19 @@ impl State {
         window.remove(uid);
         // The chat list's line follows the newest message left.
         let newest = window.iter().rev().find(|m| !m.body.is_notice()).cloned();
+        let mut relisted = false;
         if let Some(c) = self.conversations.get_mut(conv) {
+            relisted = c.last_message.is_some() != newest.is_some();
             c.last_message = newest.map(|m| Preview {
                 sender: m.sender,
                 text: m.body.preview_text(),
                 ts: m.ts,
             });
             c.rev += 1;
+        }
+        // Whether a contact's chat is listed follows whether it has a line.
+        if relisted {
+            self.resort();
         }
     }
 

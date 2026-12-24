@@ -167,7 +167,13 @@ impl State {
                 gone.push((conv.clone(), dead));
             }
         }
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        // The expired messages are to leave the chat cache too.
+        self.changes += 1;
         let mut commands = Vec::new();
+        let mut relisted = false;
         for (conv, dead) in gone {
             let mut ids = Vec::new();
             if let Some(window) = self.windows.get_mut(&conv) {
@@ -176,6 +182,7 @@ impl State {
                 }
                 let newest = window.iter().rev().find(|m| !m.body.is_notice()).cloned();
                 if let Some(c) = self.conversations.get_mut(&conv) {
+                    relisted |= c.last_message.is_some() != newest.is_some();
                     c.last_message = newest.map(|m| Preview {
                         sender: m.sender,
                         text: m.body.preview_text(),
@@ -194,6 +201,10 @@ impl State {
             if !ids.is_empty() {
                 commands.push(Command::Vanish(VanishCommand::Purge { conv, ids }));
             }
+        }
+        // Whether a contact's chat is listed follows whether it has a line.
+        if relisted {
+            self.resort();
         }
         commands
     }
