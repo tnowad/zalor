@@ -214,6 +214,13 @@ pub fn restored_settings(kept: &Settings, mut restored: Settings, uid: &str) -> 
     restored.start_minimized = kept.start_minimized;
     // Where this machine keeps the login is not the backup's to decide.
     restored.store_in_keyring = kept.store_in_keyring;
+    // So are the folder files are saved to and the types that open without asking: an archive
+    // can come from anyone.
+    restored.files.save_dir.clone_from(&kept.files.save_dir);
+    restored
+        .files
+        .trusted_extensions
+        .clone_from(&kept.files.trusted_extensions);
     // A passcode set here stays; one of the account's own from the archive can only add a lock.
     let mut lock = kept.app_lock.clone();
     if lock.get(uid).is_none()
@@ -284,5 +291,21 @@ mod tests {
         ] {
             assert_eq!(place_of(name), None, "{name}");
         }
+    }
+
+    /// Where files go and which file types open without asking are this computer's choice:
+    /// a crafted archive must not make a program file open unasked.
+    #[test]
+    fn a_restore_keeps_this_machines_save_folder_and_trusted_types() {
+        let kept = Settings::default();
+        let mut archived = Settings::default();
+        archived.files.save_dir = Some("/somewhere/else".into());
+        archived.files.trusted_extensions = vec!["sh".into()];
+        archived.files.auto_download = false;
+        let restored = restored_settings(&kept, archived, "me");
+        assert_eq!(restored.files.save_dir, None);
+        assert!(restored.files.trusted_extensions.is_empty());
+        // The rest of the choices do travel.
+        assert!(!restored.files.auto_download);
     }
 }
