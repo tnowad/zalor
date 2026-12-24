@@ -321,9 +321,17 @@ impl BackupRunner {
         self.step("backup.step_restore", 0.8);
         // Into the running app: no restart needed.
         for (name, data) in &scoped.files {
-            if name.starts_with("chat-cache/")
-                && let Ok(snapshot) = serde_json::from_slice::<zalor_model::Snapshot>(data)
-            {
+            if name.starts_with("chat-cache/") {
+                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        log::warn!(
+                            "the restored chat cache cannot be read: {}",
+                            zalo_redact::scrub(&e.to_string())
+                        );
+                        continue;
+                    }
+                };
                 let mut core = self.model.lock();
                 if core
                     .state()

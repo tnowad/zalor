@@ -272,8 +272,12 @@ mod imp {
             thread::Builder::new()
                 .name("zalor-badge".into())
                 .spawn(move || {
-                    let Ok(conn) = Connection::session() else {
-                        return;
+                    let conn = match Connection::session() {
+                        Ok(conn) => conn,
+                        Err(e) => {
+                            log::debug!("no launcher badge: {e}");
+                            return;
+                        }
                     };
                     while let Ok(mut count) = rx.recv() {
                         // Only the latest count matters.
