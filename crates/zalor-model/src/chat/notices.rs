@@ -147,7 +147,7 @@ impl NoticeStore {
             .position(|r| r.conv == item.conv && r.server_id == item.server_id)
         {
             let old = &self.reactions[i];
-            if item.updated.0 - old.updated.0 >= BUMP_AFTER_MS {
+            if item.updated.0.saturating_sub(old.updated.0) >= BUMP_AFTER_MS {
                 self.reactions.remove(i);
                 self.reactions.insert(0, item);
             } else {

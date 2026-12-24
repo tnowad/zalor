@@ -102,7 +102,7 @@ fn status_rows(messages: &[Message]) -> Vec<bool> {
 
 /// One message of every body type, for the render tests.
 #[expect(clippy::too_many_lines, reason = "one literal per body type")]
-fn every_body() -> Vec<Message> {
+pub(crate) fn every_body() -> Vec<Message> {
     use zalor_model::{
         Album, Attachment, CallOutcome, CallRecord, ContactCard, LinkPreview, Location, Mention,
         MentionKind, Poll, ReplyQuote, RichText, Sticker, StyleKind, TextStyle,
@@ -537,6 +537,67 @@ fn a_message_that_panics_when_drawn_is_replaced_by_a_line() {
             assert!(has(crate::i18n::t("msg.cannot_show")), "{bad}: {painted:?}");
             assert!(has("first") && has("number 3"), "{bad}: {painted:?}");
             assert!(!has(bad), "{bad}");
+        }
+    }
+}
+
+/// A received picture that declares more than is decoded, whatever its format, is a warning
+/// tile that says its size; the chat opens and the other messages are shown.
+#[test]
+fn an_oversized_picture_is_a_tile_with_its_size() {
+    for (name, bytes) in crate::picture::tests::bombs() {
+        let mut state = text_state("first");
+        let url = "https://cdn.test/bomb";
+        let mut sent = incoming(2, 1_700_000_000_000);
+        sent.body = MessageBody::Attachment(zalor_model::Attachment {
+            kind: AttachmentKind::Gif {
+                width: 200,
+                height: 200,
+            },
+            url: Some(url.into()),
+            thumb_url: Some(url.into()),
+            ..zalor_model::Attachment::default()
+        });
+        state.apply(zalor_model::ClientEvent::HistoryLoaded {
+            conv: ConvId::new("a"),
+            messages: vec![sent],
+            has_older: false,
+        });
+        assert!(state.request_media(url).is_some(), "{name}");
+        state.apply(zalor_model::ClientEvent::MediaLoaded {
+            url: url.into(),
+            bytes,
+        });
+        let ctx = harness();
+        let mut log = MessageLog::default();
+        // The decoder is a thread of its own: draw until it has answered.
+        let started = std::time::Instant::now();
+        loop {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                log.show(ui, &state, &ConvId::new("a"));
+            });
+            out.textures_delta.clear();
+            let size = crate::media::oversized(&ctx, url);
+            let painted: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            if let Some((w, h)) = size
+                && painted.contains(&format!("{w} \u{d7} {h}"))
+            {
+                assert!(painted.iter().any(|t| t.contains("first")), "{name}");
+                break;
+            }
+            assert!(started.elapsed().as_secs() < 60, "{name}: {painted:?}");
+            std::thread::yield_now();
         }
     }
 }

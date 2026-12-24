@@ -155,31 +155,43 @@ fn pic(url: String) -> String {
     }
 }
 
-/// `pos` UTF-16 units into `text`, in chars.
-fn utf16_to_chars(text: &str, pos: usize) -> usize {
-    let mut units = 0;
-    for (i, c) in text.chars().enumerate() {
-        if units >= pos {
-            return i;
-        }
-        units += c.len_utf16();
-    }
-    text.chars().count()
-}
+/// The UTF-16 offset of each character of a text, built once: a message chooses how many
+/// spans it carries, so the text is not walked again for each.
+struct Units(Vec<usize>);
 
-/// A UTF-16 `[pos, pos + len)` range of `text` as a char range, clamped to the text.
-fn char_range(text: &str, pos: u64, len: u64) -> Option<(usize, usize)> {
-    let (pos, len) = (usize::try_from(pos).ok()?, usize::try_from(len).ok()?);
-    let start = utf16_to_chars(text, pos);
-    let end = utf16_to_chars(text, pos.saturating_add(len));
-    (end > start).then_some((start, end - start))
+impl Units {
+    fn of(text: &str) -> Self {
+        let mut unit = 0;
+        Self(
+            text.chars()
+                .map(|c| {
+                    let at = unit;
+                    unit += c.len_utf16();
+                    at
+                })
+                .collect(),
+        )
+    }
+
+    /// `pos` UTF-16 units into the text, in chars.
+    fn chars(&self, pos: usize) -> usize {
+        self.0.partition_point(|u| *u < pos)
+    }
+
+    /// A UTF-16 `[pos, pos + len)` range as a char range, clamped to the text.
+    fn range(&self, pos: u64, len: u64) -> Option<(usize, usize)> {
+        let (pos, len) = (usize::try_from(pos).ok()?, usize::try_from(len).ok()?);
+        let start = self.chars(pos);
+        let end = self.chars(pos.saturating_add(len));
+        (end > start).then_some((start, end - start))
+    }
 }
 
 // ---- text --------------------------------------------------------------------------------------
 
 /// Mentions: `[{uid, pos, len, type}]` (`type` 1 / uid `-1` is @All), as an array or a JSON
 /// string of one.
-fn mention_spans(text: &str, mentions: Option<&Value>) -> Vec<Span> {
+fn mention_spans(units: &Units, mentions: Option<&Value>) -> Vec<Span> {
     let list = match mentions {
         Some(Value::Array(a)) => a.clone(),
         Some(Value::String(s)) => serde_json::from_str::<Vec<Value>>(s).unwrap_or_default(),
@@ -187,7 +199,7 @@ fn mention_spans(text: &str, mentions: Option<&Value>) -> Vec<Span> {
     };
     list.iter()
         .filter_map(|m| {
-            let (start, len) = char_range(text, n(m, "pos")?, n(m, "len")?)?;
+            let (start, len) = units.range(n(m, "pos")?, n(m, "len")?)?;
             let uid = s(m, "uid");
             let all = uid == "-1" || n(m, "type") == Some(1);
             Some(Span {
@@ -201,14 +213,14 @@ fn mention_spans(text: &str, mentions: Option<&Value>) -> Vec<Span> {
 
 /// Styles: `{styles: [{start, len, st}]}` where `st` is a comma list of `b`, `i`, `u`, `s`,
 /// `c_<rrggbb>`, `f_<size>` (lists and indents are ignored).
-fn style_spans(text: &str, props: &Value) -> Vec<Span> {
+fn style_spans(units: &Units, props: &Value) -> Vec<Span> {
     let Some(styles) = props.get("styles").and_then(Value::as_array) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for st in styles {
         let Some((start, len)) =
-            char_range(text, n(st, "start").unwrap_or(0), n(st, "len").unwrap_or(0))
+            units.range(n(st, "start").unwrap_or(0), n(st, "len").unwrap_or(0))
         else {
             continue;
         };
@@ -256,9 +268,10 @@ fn text_properties(m: &GroupMsg) -> Value {
 }
 
 fn text(m: &GroupMsg, text: String) -> Content {
-    let mut spans = style_spans(&text, &text_properties(m));
+    let units = Units::of(&text);
+    let mut spans = style_spans(&units, &text_properties(m));
     let mentions = m.extra.get("mentions").filter(|v| !v.is_null());
-    spans.extend(mention_spans(&text, mentions));
+    spans.extend(mention_spans(&units, mentions));
     Content::Text { text, spans }
 }
 

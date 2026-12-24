@@ -45,7 +45,7 @@ mod rows;
 mod scroll;
 mod swipe_reply;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod text;
 #[cfg(test)]
 mod touch_tests;
