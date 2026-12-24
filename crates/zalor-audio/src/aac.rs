@@ -14,7 +14,7 @@ use symphonia_core::formats::prelude::*;
 use symphonia_core::io::{MediaSourceStream, MediaSourceStreamOptions};
 use symphonia_core::units::{Duration, Timestamp};
 
-use crate::decode::{DecodeError, Pcm};
+use crate::decode::{DecodeError, MAX_PCM_SAMPLES, Pcm};
 use crate::format::Format;
 
 /// Frames of one AAC-LC access unit.
@@ -115,6 +115,9 @@ pub fn adts(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     // A damaged frame is skipped; a stream that never decodes is an error below.
     while let Ok(Some(packet)) = reader.next_packet() {
         let _ = decoder.decode(&packet.data, &mut samples);
+        if samples.len() > MAX_PCM_SAMPLES {
+            return Err(DecodeError::Unsupported(Format::Aac));
+        }
     }
     finish(decoder.rate, decoder.channels, samples)
 }
@@ -152,6 +155,9 @@ pub fn audio_specific_config(track: &mp4::Mp4Track) -> Result<[u8; 2], DecodeErr
 /// The first AAC audio track of an MP4/M4A file.
 pub fn m4a(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     let size = bytes.len() as u64;
+    // What the reader trusts is checked first.
+    crate::mp4_guard::check_mp4(&mut Cursor::new(bytes), size)
+        .map_err(|_| DecodeError::Damaged("bad MP4 file"))?;
     let mut mp4 = mp4::Mp4Reader::read_header(Cursor::new(bytes), size)
         .map_err(|_| DecodeError::Damaged("bad MP4 header"))?;
     let track_id = mp4
@@ -175,6 +181,9 @@ pub fn m4a(bytes: &[u8]) -> Result<Pcm, DecodeError> {
             }
             Ok(None) => {}
             Err(_) => break,
+        }
+        if samples.len() > MAX_PCM_SAMPLES {
+            return Err(DecodeError::Unsupported(Format::Mp4));
         }
     }
     finish(decoder.rate, decoder.channels, samples)
