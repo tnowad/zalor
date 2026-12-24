@@ -82,19 +82,11 @@ pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
         &settings.app_prefs().all_accounts(),
         settings.unowned.as_ref(),
     );
-    fs::create_dir_all(dir)?;
-    let path = dir.join(FILE_NAME);
-    let tmp = path.with_extension("json.tmp");
     let mut json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
     json.push(b'\n');
-    fs::write(&tmp, json)?;
-    // The file can hold the app-lock hash: private to the user, like the session file.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
-    }
-    fs::rename(&tmp, &path)?;
+    // The file can hold the app-lock hash: private to the user from the moment it exists.
+    zalo_client::session::write_private_with(&dir.join(FILE_NAME), &json, false)
+        .map_err(io::Error::other)?;
     accounts
 }
 
@@ -105,6 +97,8 @@ pub struct SharedSettings {
     inner: Arc<Mutex<Settings>>,
     /// `None` keeps the settings in memory only (no config dir).
     dir: Option<Arc<PathBuf>>,
+    /// One save at a time: they share the temporary files.
+    saving: Arc<Mutex<()>>,
 }
 
 impl SharedSettings {
@@ -112,6 +106,7 @@ impl SharedSettings {
         Self {
             inner: Arc::new(Mutex::new(settings)),
             dir: dir.map(Arc::new),
+            saving: Arc::default(),
         }
     }
 
@@ -133,7 +128,9 @@ impl SharedSettings {
             (*guard != before, guard.clone())
         };
         if changed && let Some(dir) = &self.dir {
-            if let Err(e) = save(dir, &now) {
+            let _saving = self.saving.lock().unwrap_or_else(PoisonError::into_inner);
+            // Read again: a later change may already be in, and must not be written over.
+            if let Err(e) = save(dir, &self.get()) {
                 log::warn!("cannot save settings to {}: {e}", dir.display());
             } else {
                 log::info!("settings saved: {now:?}");
@@ -585,5 +582,31 @@ mod tests {
             accounts(&["1", "2"])
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The UI, the tray and the backup thread all save: what is on disk at the end must be
+    /// what is in memory, not an older save that finished last.
+    #[test]
+    fn concurrent_changes_leave_the_latest_settings_on_disk() {
+        let dir = temp_dir("concurrent");
+        let shared = SharedSettings::new(Settings::default(), Some(dir.clone()));
+        for round in 0..30 {
+            std::thread::scope(|s| {
+                for thread in 0..4 {
+                    let shared = shared.clone();
+                    s.spawn(move || {
+                        shared.update(|settings| {
+                            settings.sync_handled.insert(format!("{round}-{thread}"));
+                        });
+                    });
+                }
+            });
+            assert_eq!(
+                load(&dir).sync_handled,
+                shared.get().sync_handled,
+                "round {round}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 }
