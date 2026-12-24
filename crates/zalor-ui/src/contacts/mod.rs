@@ -20,6 +20,7 @@ pub(crate) use pages::button;
 mod profile;
 pub(crate) mod strip;
 
+use crate::components::text_field::TextField;
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, vec2};
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{ConvId, Profile, State, UserId, direct_conv_id};
@@ -729,78 +730,14 @@ pub(crate) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-/// A white search field with a 1 px border and a 4 px radius, a magnifier and a clear button.
+/// An outlined search [`TextField`].
 pub(crate) fn search_field(
     ui: &mut Ui,
     id: &str,
     hint: &str,
     search: &mut String,
 ) -> egui::Response {
-    let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(4),
-        p.surface,
-        egui::Stroke::new(
-            1.0,
-            if ui.visuals().dark_mode {
-                p.divider
-            } else {
-                Color32::from_rgb(0xf1, 0xf2, 0xf4)
-            },
-        ),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        Pos2::new(rect.min.x + 14.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        icons::MAGNIFYING_GLASS,
-        FontId::proportional(14.0),
-        p.text_secondary,
-    );
-    let clear = !search.is_empty();
-    let edit_rect = Rect::from_min_max(
-        Pos2::new(rect.min.x + 30.0, rect.min.y),
-        Pos2::new(rect.max.x - if clear { 30.0 } else { 10.0 }, rect.max.y),
-    );
-    let field = ui.put(
-        edit_rect,
-        egui::TextEdit::singleline(search)
-            .id_salt(id)
-            .hint_text(hint)
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .min_size(edit_rect.size())
-            .align(Align2::LEFT_CENTER)
-            .font(theme::regular(13.0))
-            .desired_width(edit_rect.width()),
-    );
-    if clear {
-        let x_rect = Rect::from_center_size(
-            Pos2::new(rect.max.x - 16.0, rect.center().y),
-            vec2(20.0, 20.0),
-        );
-        let response = ui
-            .interact(x_rect, ui.scope_id().with((id, "clear")), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(t("chats.clear"));
-        ui.painter().text(
-            x_rect.center(),
-            Align2::CENTER_CENTER,
-            icons::X,
-            FontId::proportional(14.0),
-            if response.hovered() {
-                p.text
-            } else {
-                p.text_secondary
-            },
-        );
-        if response.clicked() {
-            search.clear();
-        }
-    }
-    field
+    TextField::search(id, search).hint(hint).show(ui)
 }
 
 pub(crate) fn empty(ui: &mut Ui, text: &str) {
