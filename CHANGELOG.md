@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Fixed
+- Linux: the tray icon appears when the tray starts after zalor, and the window is never left
+  hidden with no tray to bring it back.
+- Linux: notifications come back when the notification service starts after zalor.
 - A sign-in that could not be used no longer deletes the account's chats on this computer or
   phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
   missing now shows the sign-in screen with the reason, and the chats come back on signing in to the
@@ -18,10 +21,22 @@
   instead of naming a system keyring.
 - The reason a saved sign-in or a sync key could not be used is shown whole on small screens
   instead of being cut after three lines.
+- A damaged settings file no longer turns the app lock off, and costs only the values that cannot
+  be read. The file is kept beside the new one (`.bad`, `.bad2`).
+- If the app lock cannot be read at all, zalor stays locked, says why, and offers "Log out".
+- A session that takes long to restore still comes up locked.
+- Restoring a backup keeps messages imported since it was made, takes only looks and habits from
+  its settings (not autostart, the save folder or trusted file types), and cannot turn privacy
+  protections off.
+- An export fails instead of silently leaving a file out.
+- Android: the app lock and notification settings are kept the same way as on the desktop.
 - Android: the app follows the phone's font size, its dark mode while the theme is "System", and
   a change of the phone's language while the language is "System", without a restart.
 
 ### Security
+- Linux: only the desktop's notification server can send a reply typed in a notification, and only
+  the system's session manager can lock or quit zalor over D-Bus.
+- Linux: the folder of the single-instance socket is private to you.
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out
   of starred messages, recent searches, search results, to-do lists, unread badges and more
