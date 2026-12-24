@@ -745,7 +745,7 @@ impl ConversationView {
         for action in actions {
             match crate::e2ee::Leaving::hold(state, conv, action) {
                 Ok(action) => through.push(action),
-                Err(leaving) => self.leaving = Some(leaving),
+                Err(leaving) => self.leaving = Some(*leaving),
             }
         }
         if let Some(leaving) = self.leaving.take() {

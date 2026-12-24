@@ -9,8 +9,8 @@ use zalor_model::{AttachmentKind, ConvId, E2eeStatus, MessageBody, State, UserId
 use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
-use crate::message_log::LogAction;
 use crate::i18n::{t, t_dyn, tf};
+use crate::message_log::LogAction;
 use crate::tokens::{space, text};
 use crate::{icons, theme};
 
@@ -175,7 +175,7 @@ impl Leaving {
         state: &State,
         conv: &ConvId,
         action: ConversationAction,
-    ) -> Result<ConversationAction, Self> {
+    ) -> Result<ConversationAction, Box<Self>> {
         if state.e2ee(conv).is_none() {
             return Ok(action);
         }
@@ -201,12 +201,12 @@ impl Leaving {
             _ => None,
         };
         match asked {
-            Some((line, confirm)) => Err(Self {
+            Some((line, confirm)) => Err(Box::new(Self {
                 conv: conv.clone(),
                 action,
                 line,
                 confirm,
-            }),
+            })),
             None => Ok(action),
         }
     }
@@ -221,10 +221,13 @@ impl Leaving {
         if self.conv != *conv {
             return (None, None);
         }
-        let (choice, ()) = ConfirmDialog::new("zalor-e2ee-leave", t("e2ee.leave_title"), t(self.confirm))
-            .show(ctx, |ui| {
-                ui.label(t(self.line));
-            });
+        let (choice, ()) =
+            ConfirmDialog::new("zalor-e2ee-leave", t("e2ee.leave_title"), t(self.confirm)).show(
+                ctx,
+                |ui| {
+                    ui.label(t(self.line));
+                },
+            );
         match choice {
             Some(Choice::Confirm) => (None, Some(self.action)),
             Some(Choice::Cancel) => (None, None),

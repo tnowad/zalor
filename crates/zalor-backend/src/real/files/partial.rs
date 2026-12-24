@@ -3,11 +3,11 @@
 //! crash leaves of it is removed at the next start, by that exact path.
 
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tempfile::{NamedTempFile, TempDir};
 
-use super::write::{TEMP_PREFIX, TEMP_SUFFIX};
+use super::write::{TEMP_PREFIX, TEMP_SUFFIX, create_unique, temp_in};
 
 /// Where the paths of the staging folders are written down, under the data folder.
 const NOTES: &str = "partial-downloads";
@@ -37,6 +37,43 @@ impl Staging {
     pub(super) fn path(&self) -> &Path {
         self.dir.path()
     }
+}
+
+/// [`Staging::new`] when `needed`.
+pub(super) fn staging(
+    needed: bool,
+    dir: &Path,
+    root: Option<&Path>,
+) -> Result<Option<Staging>, String> {
+    needed
+        .then(|| Staging::new(dir, root))
+        .transpose()
+        .map_err(|e| format!("cannot write in {}: {e}", dir.display()))
+}
+
+/// `bytes` in a hidden file of `dir`, removed when dropped.
+pub(super) fn write_in(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile, String> {
+    let cannot = |e: io::Error| format!("cannot write in {}: {e}", dir.display());
+    let mut temp = temp_in(dir).map_err(cannot)?;
+    temp.write_all(bytes).map_err(cannot)?;
+    Ok(temp)
+}
+
+/// Moves the hidden file `whole` into `dir` under `name` or the next one free. Returns where
+/// it is and its size.
+pub(super) fn persist(
+    whole: NamedTempFile,
+    dir: &Path,
+    name: &str,
+) -> Result<(PathBuf, u64), String> {
+    let (path, _) =
+        create_unique(dir, name).map_err(|e| format!("cannot write in {}: {e}", dir.display()))?;
+    let size = whole.as_file().metadata().map_or(0, |m| m.len());
+    whole.persist(&path).map_err(|e| {
+        let _ = std::fs::remove_file(&path);
+        format!("cannot write {}: {e}", path.display())
+    })?;
+    Ok((path, size))
 }
 
 fn note(root: &Path, staging: &Path) -> io::Result<NamedTempFile> {
@@ -109,7 +146,10 @@ mod tests {
         sweep_but(root.path(), std::process::id().wrapping_add(1));
         assert!(!left.exists());
         assert!(theirs.exists());
-        assert_eq!(std::fs::read_dir(root.path().join(NOTES)).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_dir(root.path().join(NOTES)).unwrap().count(),
+            0
+        );
     }
 
     #[test]
@@ -118,6 +158,9 @@ mod tests {
         let downloads = tempfile::tempdir().unwrap();
         drop(Staging::new(downloads.path(), Some(root.path())).unwrap());
         assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
-        assert_eq!(std::fs::read_dir(root.path().join(NOTES)).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_dir(root.path().join(NOTES)).unwrap().count(),
+            0
+        );
     }
 }

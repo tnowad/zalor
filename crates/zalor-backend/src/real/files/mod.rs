@@ -143,11 +143,11 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         let keyed = super::e2ee::media_target(&url)?.1.is_some();
         // In the user's own folder, what is decrypted is written where a crash does not leave
         // it behind.
-        let staging = (!open && keyed && reuse.is_none())
-            .then(|| partial::Staging::new(&dir, live.sync_root.as_deref()))
-            .transpose()
-            .map_err(|e| format!("cannot write in {}: {e}", dir.display()))?;
-        let work = staging.as_ref().map_or(dir.as_path(), partial::Staging::path);
+        let staged = !open && keyed && reuse.is_none();
+        let staging = partial::staging(staged, &dir, live.sync_root.as_deref())?;
+        let work = staging
+            .as_ref()
+            .map_or(dir.as_path(), partial::Staging::path);
         let mut decrypted = if reuse.is_none() && known.is_none() && keyed {
             let progress = reporter(&live, 0, |done, total| ClientEvent::FileProgress {
                 url: url.clone(),
@@ -173,10 +173,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         if staging.is_some()
             && let Some(copy) = bytes.take()
         {
-            let cannot = |e: io::Error| format!("cannot write in {}: {e}", dir.display());
-            let mut temp = temp_in(work).map_err(cannot)?;
-            temp.write_all(&copy).map_err(cannot)?;
-            decrypted = Some(temp);
+            decrypted = Some(partial::write_in(work, &copy)?);
         }
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
         let fence = live.fence.clone();
@@ -193,13 +190,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                 }
                 (None, None) => match decrypted {
                     Some(plain) => {
-                        let (path, _) = create_unique(&dir, &name)
-                            .map_err(|e| format!("cannot write in {}: {e}", dir.display()))?;
-                        let size = plain.as_file().metadata().map_or(0, |m| m.len());
-                        plain.persist(&path).map_err(|e| {
-                            let _ = std::fs::remove_file(&path);
-                            format!("cannot write {}: {e}", path.display())
-                        })?;
+                        let (path, size) = partial::persist(plain, &dir, &name)?;
                         remember(&live, &url, &path, size, !open);
                         path
                     }

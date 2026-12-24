@@ -203,7 +203,10 @@ fn saving_a_decrypted_file_leaves_no_working_copy() {
     names.sort();
     assert_eq!(names, ["a.pdf", "b.pdf"]);
     for name in names {
-        assert_eq!(std::fs::read(downloads.join(name)).unwrap(), b"%PDF private");
+        assert_eq!(
+            std::fs::read(downloads.join(name)).unwrap(),
+            b"%PDF private"
+        );
     }
     let notes = h.dir.path().join("partial-downloads");
     assert_eq!(std::fs::read_dir(notes).unwrap().count(), 0);
