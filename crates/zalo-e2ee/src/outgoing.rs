@@ -35,6 +35,14 @@ impl Entry {
         self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
+    /// The chat's disappearing time in milliseconds (`ttl`, 0 none), in the place the builder
+    /// put it: PC's `buildParams` writes it from the send's options.
+    pub fn set_ttl(&mut self, ttl: i64) {
+        if let Some((_, v)) = self.0.iter_mut().find(|(k, _)| k == "ttl") {
+            *v = ttl.into();
+        }
+    }
+
     /// `{"k":v,…}` in insertion order.
     pub fn to_json(&self) -> String {
         let fields: Vec<String> = self

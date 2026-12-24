@@ -12,6 +12,7 @@ use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Previ
 use crate::event::Command;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp};
 use crate::reactions::Reactions;
+use crate::system_line::encode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Ingest {
@@ -477,6 +478,23 @@ impl State {
                 .is_some_and(|m| m.status == DeliveryStatus::Pending)
         {
             window.update(uid, |m| m.status = DeliveryStatus::Failed { reason });
+        }
+    }
+
+    pub(super) fn caption_failed(
+        &mut self,
+        conv: &ConvId,
+        text: String,
+        reason: String,
+        at: Timestamp,
+    ) {
+        self.set_error(encode(
+            &format!("The caption was not sent: {reason}"),
+            "err.forward_caption",
+            &[("e", &reason)],
+        ));
+        if let Some(local_id) = self.insert_pending(conv, MessageBody::Text(text), at) {
+            self.send_failed(conv, local_id, reason);
         }
     }
 

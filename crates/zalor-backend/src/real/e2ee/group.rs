@@ -392,7 +392,8 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
+        let mut e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
+        e.set_ttl(live.ttl_of(ThreadKind::Group, group));
         live.e2ee.save(&store);
         e
     };

@@ -211,6 +211,14 @@ pub(super) async fn forward<T: Transport + 'static>(
     let now = map::now();
     let sent = send(live, conv, source, now.millis()).await?;
     let body = live.to_incoming(source).body;
+    // The row disappears with the chat's setting, like the copy that was sent.
+    if let Some((kind, id)) = map::parse_conv(conv) {
+        super::vanish::note(&GroupMsg {
+            msg_id: zalo_client::api::NumStr::new(sent.as_str()),
+            ttl: live.ttl_of(kind, id),
+            ..GroupMsg::default()
+        });
+    }
     live.emit(ClientEvent::MessageReceived {
         conv: conv.clone(),
         message: IncomingMessage {
@@ -226,8 +234,19 @@ pub(super) async fn forward<T: Transport + 'static>(
     let caption = text(source, "title");
     let captioned =
         source.msg_type.starts_with("chat.photo") || source.msg_type == "chat.video.msg";
-    if !drop_caption && captioned && !caption.is_empty() {
-        super::super::e2ee::send_text_to(live, conv, caption).await?;
+    // Its failure is not the forward's: the media is there, and a forward done again would
+    // send it twice.
+    if !drop_caption
+        && captioned
+        && !caption.is_empty()
+        && let Err(reason) = super::super::e2ee::send_text_to(live, conv, caption).await
+    {
+        live.emit(ClientEvent::CaptionFailed {
+            conv: conv.clone(),
+            text: caption.to_owned(),
+            reason,
+            at: map::now(),
+        });
     }
     Ok(())
 }

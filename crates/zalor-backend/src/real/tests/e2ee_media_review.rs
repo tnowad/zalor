@@ -353,3 +353,129 @@ fn a_revealed_message_keeps_the_not_encrypted_mark() {
                 .is_some_and(|m| matches!(m.body, MessageBody::Attachment(_)))
     });
 }
+
+/// Sets the disappearing time of `conv` and waits for the server's yes.
+fn disappearing(h: &mut Harness, conv: &ConvId, ttl: i64) {
+    let url = format!(
+        "{}/api/conv/autodelete/updateConvers",
+        host(DomainType::Conversation)
+    );
+    h.http.push_ok(&url, 200, &ok(&json!({})));
+    // The command itself: the model lets only a group's owner set it.
+    h.send(Command::Vanish(zalor_model::VanishCommand::Set {
+        conv: conv.clone(),
+        ttl_ms: ttl,
+    }));
+    h.run_until("the setting", |s, _| s.conv_ttl(conv) == ttl);
+}
+
+/// Encrypted sends carry the chat's disappearing time, in a 1-1 chat and in a group.
+#[test]
+fn encrypted_sends_carry_the_disappearing_time() {
+    let (mut h, mut conn, mut others) = chat();
+    disappearing(&mut h, &u3(), 3_600_000);
+    let text = Command::SendText {
+        conv: u3(),
+        local_id: LocalId(1_800_000_000_810),
+        text: "mất sau một giờ".into(),
+    };
+    let e = exchange(&mut h, &mut conn, &mut others, "sms", "980", text);
+    assert_eq!(e["ttl"], 3_600_000);
+    read(&mut others, &e["message"]);
+    let e = exchange(
+        &mut h,
+        &mut conn,
+        &mut others,
+        "file",
+        "981",
+        file("t.pdf", b"%PDF soon gone"),
+    );
+    assert_eq!(e["ttl"], 3_600_000);
+
+    let (mut h, mut conn, mut others) = group_of_three();
+    disappearing(&mut h, &g1(), 86_400_000);
+    let url = format!("{}/api/e2ee/pc/group/sms", host(DomainType::ChatE2eeGroup));
+    h.http.push_ok(
+        &super::url::<zalo_client::api::GetGroupInfo>(),
+        200,
+        &ok(
+            &json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList":
+            [format!("{UID}_0"), "u2_0", "u4_0"]}}}),
+        ),
+    );
+    h.http.push_ok(&url, 200, &ok(&json!({"msgId": "982"})));
+    h.send(Command::SendText {
+        conv: g1(),
+        local_id: LocalId(1_800_000_000_811),
+        text: "mất sau một ngày".into(),
+    });
+    let p = serve_until(&h, &mut conn, &mut others, &url, 0);
+    assert_eq!(p["ttl"], 86_400_000);
+}
+
+/// A forwarded video's caption that is refused after the video arrived: the forward counts as
+/// sent, and the retry sends the caption alone.
+#[test]
+fn a_refused_caption_is_retried_without_its_media() {
+    let (mut h, mut conn, mut others) = chat();
+    let clip =
+        zalor_video::testing::TempClip::new(&zalor_video::testing::sample_clip(10, 10, 5, false));
+    h.http.serve_bytes(
+        "https://plain.zdn.vn/v.mp4",
+        200,
+        std::fs::read(clip.path()).unwrap(),
+    );
+    conn.push(
+        521,
+        0,
+        &json!({"lastActionId": "10", "groupMsgs": [{"msgId": "65", "cliMsgId": "65",
+            "uidFrom": "u5", "idTo": "g1", "dName": "N", "msgType": "chat.video.msg",
+            "content": {"href": "https://plain.zdn.vn/v.mp4", "title": "xem này"},
+            "ts": "1800000000065"}]}),
+    );
+    h.run_until("the video", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("65")).is_some())
+    });
+    h.http
+        .push_ok(&api("forward"), 200, &ok(&json!({"msgId": "960"})));
+    let refused = json!({"error_code": 114, "error_message": "no", "data": null}).to_string();
+    h.http.push_ok(&api("sms"), 200, &refused);
+    h.send(Command::Forward {
+        conv: g1(),
+        msg: MsgId::new("65"),
+        targets: vec![u3()],
+        note: None,
+        drop_caption: false,
+    });
+    serve_until(&h, &mut conn, &mut others, &api("sms"), 0);
+    let failed_caption = |s: &State| {
+        s.messages(&u3()).and_then(|w| {
+            w.iter()
+                .find(|m| matches!(m.status, zalor_model::DeliveryStatus::Failed { .. }))
+                .and_then(|m| m.local_id)
+        })
+    };
+    h.run_until("the caption, failed", |s, seen| {
+        failed_caption(s).is_some()
+            && seen.iter().any(|e| {
+                matches!(e, ClientEvent::Forwarded { sent, failed }
+                    if sent == &[u3()] && failed.is_empty())
+            })
+    });
+    let retry = h
+        .state
+        .retry_send(&u3(), failed_caption(&h.state).unwrap())
+        .expect("a retry");
+    h.http
+        .push_ok(&api("sms"), 200, &ok(&json!({"msgId": "961"})));
+    h.send(retry);
+    let p = serve_until(&h, &mut conn, &mut others, &api("sms"), 1);
+    h.run_until("sent", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("961")).is_some())
+    });
+    let list: Value = serde_json::from_str(p["listParams"].as_str().unwrap()).unwrap();
+    assert!(list[0]["message"].is_string());
+    assert_eq!(h.http.requests_to(&api("forward")).len(), 1, "one video");
+}

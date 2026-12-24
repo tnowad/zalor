@@ -105,6 +105,12 @@ impl State {
                 self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
+            ClientEvent::CaptionFailed {
+                conv,
+                text,
+                reason,
+                at,
+            } => self.caption_failed(&conv, text, reason, at),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
