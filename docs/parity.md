@@ -48,19 +48,19 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 | 1. Login, accounts and devices | 4 | 0 | 2 | 5 | 3 | 14 |
 | 2. Conversation list | 19 | 1 | 1 | 3 | 0 | 24 |
 | 3. Message types (how they are shown) | 32 | 3 | 2 | 3 | 0 | 40 |
-| 4. Composer and sending | 25 | 3 | 0 | 3 | 3 | 34 |
-| 5. Message actions | 16 | 1 | 2 | 2 | 0 | 21 |
+| 4. Composer and sending | 27 | 4 | 0 | 3 | 0 | 34 |
+| 5. Message actions | 17 | 1 | 1 | 2 | 0 | 21 |
 | 6. Groups and communities | 29 | 3 | 4 | 0 | 0 | 36 |
 | 7. Contacts and friends | 20 | 1 | 0 | 4 | 0 | 25 |
 | 8. Search | 6 | 0 | 0 | 1 | 0 | 7 |
 | 9. Calls | 9 | 0 | 3 | 2 | 0 | 14 |
 | 10. My Cloud, files and storage | 3 | 4 | 0 | 2 | 0 | 9 |
 | 11. To-do, reminders and notes | 5 | 2 | 0 | 3 | 0 | 10 |
-| 12. Notifications and desktop integration | 6 | 4 | 1 | 0 | 0 | 11 |
+| 12. Notifications and desktop integration | 6 | 5 | 0 | 0 | 0 | 11 |
 | 13. Settings, privacy and security | 19 | 1 | 2 | 2 | 0 | 24 |
 | 14. E2EE, sync and backup | 2 | 4 | 1 | 2 | 2 | 11 |
 | 15. Profile, status, stories and everything else | 4 | 2 | 1 | 3 | 0 | 10 |
-| **Total** | **199** | **29** | **19** | **35** | **8** | **290** |
+| **Total** | **202** | **31** | **17** | **35** | **5** | **290** |
 ## 1. Login, accounts and devices
 
 - [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `login.rs`, `qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
@@ -167,10 +167,10 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Send a name card (contact) — ✅ — unverified on the wire — — STR_FORWARD_NAME_CARD
 - [x] Send a bank account — ✅ — bank list, STK add/save — unverified on the wire — — Modal BANK_ACCOUNT_MANAGEMENT @6660643; `/api/transfer/*`
 - [x] Bank account management (edit, delete, default account) — ✅ — on the locally saved accounts (zalor writes none to the server); the default one is preselected and cannot be deleted while there are others — — STR_BANK_ACCOUNT_DELETE_CONFIRM
-- [ ] Stickers and sticker suggestions while typing — 🔄 — picker is being reworked — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
-- [ ] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — 🔄 — being reworked — — STR_EMOTICON_TT; Modal EMOJI_SETTING
+- [x] Stickers and sticker suggestions while typing — ✅ — `composer/sticker_suggest.rs` — — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
+- [x] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — ✅ — `composer/emoji_picker.rs` — — — STR_EMOTICON_TT; Modal EMOJI_SETTING
 - [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
-- [ ] AI stickers and personalized sticker pack — 🔄 — part of the sticker rework — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
+- [ ] AI stickers and personalized sticker pack — 🟡 — not re-checked after the sticker rework — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
 - [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
 - [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted 1-1 chats get the text alone (docs/re/link-preview.md) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
@@ -200,7 +200,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Select several messages: copy text, range select with Shift — ✅ — Share, Copy text, Recall, Delete, Cancel as in the PC bar (which has no star) — — PC@12412404 (SelectMessage)
 - [x] Save media / Save as / Show in folder / Open with — ✅ — — — PC@708891 (SaveMedia), PC@12413129
 - [x] Star a message and the Starred messages tab — ✅ — local only, as on the PC — — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769
-- [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
+- [x] Report a message — ✅ — menu item on the other person's message in a 1-1 chat, sent through the v2 report form with that message; no photos or several messages attached; unverified on the wire — — `/api/report/abuse-v2`; STR_REPORT_*
 - [ ] Translate a message (Zalo AI, with copy / hide translation) — 🟡 — free "Translate" in the message menu with consent per chat, target language and copy; shown in a dialog, not under the bubble; source language guessed from the script; not for encrypted chats; unverified on the wire — M — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
 - [x] Create a reminder from a message — ✅ — menu item on text messages; the time is not read out of the text — — PC@12402838 (CreateReminder)
 - [x] Create a task (to-do) from a message / assign — ✅ — menu item: the message (or selected text) with the mentioned members as assignees; unverified on the wire — — PC@12400001 (AssignTask)
@@ -338,7 +338,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy dot on the tray icon (off by default), not on the taskbar window icon — S — STR_SETTING_STATUS_TASKBAR_TITLE
 - [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — launch.rs
-- [ ] Notification center (all, mentions @You / @All, reactions, important) — ❌ — — M — STR_ALL_NOTFICATION_TAB, STR_FILTER_NOTIFICATION_TAB, STR_EMOTE_NOTIFICATION_TAB @13452179, STR_MENTION_ME_FILTER
+- [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `noti_center.rs`; STR_MENTION_ME_FILTER
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them; the NOTI_GUIDE modal is the browser permission guide of Zalo Web, not needed here — S — Modal NOTI_GUIDE
 - [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray.rs
 - [ ] Server maintenance banner and popup — 🟡 — banner before, popup in the last minute, notice while it runs (the PC restarts itself, zalor does not); unverified on the wire — S — STR_BANNER_WARNING_MAINTENANCE_MODE, Modal WARNING_MAINTENANCE_MODE
