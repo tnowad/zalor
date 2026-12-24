@@ -429,6 +429,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one line per setting")]
     fn round_trip() {
         let dir = temp_dir("round-trip");
         assert_eq!(load(&dir), Settings::default());

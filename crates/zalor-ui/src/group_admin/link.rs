@@ -100,19 +100,7 @@ impl LinkDialog {
                     out.close = true;
                 }
             });
-            pad(ui, |ui| {
-                let toggle = if self.show_qr {
-                    "gadmin.hide_qr"
-                } else {
-                    "gadmin.show_qr"
-                };
-                if ui.button(t(toggle)).clicked() {
-                    self.show_qr = !self.show_qr;
-                }
-            });
-            if self.show_qr {
-                self.qr_code(ui, url);
-            }
+            self.qr_section(ui, url);
             if self.copied {
                 pad(ui, |ui| {
                     ui.label(RichText::new(t("gadmin.copied")).color(p.primary));
@@ -157,6 +145,23 @@ impl LinkDialog {
 }
 
 impl LinkDialog {
+    /// The toggle for the QR code, and the code while it is shown.
+    fn qr_section(&mut self, ui: &mut Ui, url: &str) {
+        pad(ui, |ui| {
+            let toggle = if self.show_qr {
+                "gadmin.hide_qr"
+            } else {
+                "gadmin.show_qr"
+            };
+            if ui.button(t(toggle)).clicked() {
+                self.show_qr = !self.show_qr;
+            }
+        });
+        if self.show_qr {
+            self.qr_code(ui, url);
+        }
+    }
+
     /// The link as a QR code to scan, with a button that copies the picture.
     fn qr_code(&mut self, ui: &mut Ui, url: &str) {
         if self.qr.as_ref().is_none_or(|(of, ..)| of != url) {

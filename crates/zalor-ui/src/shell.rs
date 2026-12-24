@@ -258,6 +258,10 @@ impl ShellStatus {
 
 /// A new message from someone else, for a desktop notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one notice"
+)]
 pub struct MessageNotice {
     pub conv: ConvId,
     pub conv_name: String,

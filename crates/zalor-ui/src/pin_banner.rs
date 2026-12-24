@@ -196,23 +196,7 @@ fn pin_row(
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
-                let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
-                let movable = state
-                    .conversation(conv)
-                    .is_some_and(zalor_model::Conversation::is_group)
-                    && state
-                        .pins(conv)
-                        .and_then(|b| b.items().first())
-                        .is_some_and(|first| first.msg != pin.msg);
-                if movable
-                    && ui
-                        .add_enabled(may, egui::Button::new(t("pin.to_top")))
-                        .on_disabled_hover_text(t("gadmin.err_permission"))
-                        .clicked()
-                {
-                    actions.push(RowAction::Pin(PinAction::ToTop(pin.msg.clone())));
-                    ui.close();
-                }
+                to_top_item(ui, state, conv, pin, &mut actions);
                 // A group may reserve pinning to its owner and admins (`setTopicOnly`).
                 if ui
                     .add_enabled(
@@ -248,6 +232,33 @@ fn pin_row(
         actions.push(RowAction::Pin(PinAction::Open(pin.msg.clone())));
     }
     actions
+}
+
+/// "Pin to top", for a group's pin that is not the first.
+fn to_top_item(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    pin: &PinnedMessage,
+    actions: &mut Vec<RowAction>,
+) {
+    let movable = state
+        .conversation(conv)
+        .is_some_and(zalor_model::Conversation::is_group)
+        && state
+            .pins(conv)
+            .and_then(|b| b.items().first())
+            .is_some_and(|first| first.msg != pin.msg);
+    let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
+    if movable
+        && ui
+            .add_enabled(may, egui::Button::new(t("pin.to_top")))
+            .on_disabled_hover_text(t("gadmin.err_permission"))
+            .clicked()
+    {
+        actions.push(RowAction::Pin(PinAction::ToTop(pin.msg.clone())));
+        ui.close();
+    }
 }
 
 /// The chat icon, "Message" and the sender and preview line of a pin row at `rect`, leaving

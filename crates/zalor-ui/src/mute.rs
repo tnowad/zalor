@@ -129,7 +129,6 @@ impl MuteList {
 /// What still notifies from one muted conversation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct MuteExceptions {
     /// Messages that mention the account.
     pub me: bool,
