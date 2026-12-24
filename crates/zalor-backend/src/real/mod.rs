@@ -232,7 +232,7 @@ struct Live<T> {
     /// Reminders watched for the local "due" notice.
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
-    e2ee: e2ee::E2ee,
+    e2ee: Arc<e2ee::E2ee>,
     /// The call task, for the group call lines ([`group_cards`]).
     call_task: group_cards::CallTask,
     /// People found by phone number ([`group_invite`]): invitations say so.

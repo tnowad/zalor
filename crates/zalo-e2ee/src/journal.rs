@@ -47,6 +47,13 @@ impl E2eeStore {
             .insert(envelope_id(envelope), (order, crate::b64::encode(plain)));
     }
 
+    /// Drops every entry; whether there were any.
+    pub fn clear_plaintexts(&mut self) -> bool {
+        let any = !self.journal.is_empty();
+        self.journal.clear();
+        any
+    }
+
     /// Drops the entries named by [`envelope_id`]; whether there were any.
     pub fn forget_plaintexts(&mut self, ids: &[String]) -> bool {
         let before = self.journal.len();

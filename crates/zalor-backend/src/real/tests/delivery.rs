@@ -195,9 +195,8 @@ fn a_reaction_sent_again_is_counted_once() {
     assert_eq!(total(&h), Some(1));
 }
 
-/// The ratchet has moved and the message is not saved: the same envelope still reads.
-#[test]
-fn an_e2ee_message_sent_again_is_still_readable() {
+/// This computer's key store, one encrypted message from the phone to it, and its envelope.
+fn encrypted_message() -> (E2eeStore, Value, String) {
     let mut phone = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
     let mut local = LocalIdentity::generate(&mut OsRng, 2, 0);
     local.registered = true;
@@ -218,7 +217,20 @@ fn an_e2ee_message_sent_again_is_still_readable() {
         r#"{{"version":0,"compat_version":0,"iid":{}}}"#,
         mine.local.as_ref().unwrap().registration_id
     ));
+    (mine, message, sealed.envelope)
+}
 
+/// The plaintext the key store on disk still keeps for `envelope`.
+fn kept(h: &Harness, envelope: &str) -> Option<Vec<u8>> {
+    E2eeStore::load(&store_path(h.dir.path(), UID))
+        .unwrap()
+        .kept_plaintext(envelope)
+}
+
+/// The ratchet has moved and the message is not saved: the same envelope still reads.
+#[test]
+fn an_e2ee_message_sent_again_is_still_readable() {
+    let (mine, message, envelope) = encrypted_message();
     let mut disk = Disk {
         e2ee: Some(mine),
         ..Disk::default()
@@ -240,8 +252,76 @@ fn an_e2ee_message_sent_again_is_still_readable() {
     assert_eq!(texts(&h), ["bí mật"]);
     // Once it is saved, the kept plaintext goes.
     save(&marks);
-    let store = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
-    assert_eq!(store.kept_plaintext(&sealed.envelope), None);
+    assert_eq!(kept(&h, &envelope), None);
+}
+
+/// At exit the session is gone before the saver's last write: the plaintext still goes.
+#[test]
+fn plaintexts_are_removed_by_the_last_save_at_exit() {
+    let (mine, message, envelope) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    assert!(kept(&h, &envelope).is_some());
+    h.send(Command::Shutdown);
+    h.client.take().unwrap().join(Duration::from_secs(5));
+    save(&marks);
+    assert_eq!(kept(&h, &envelope), None);
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
+}
+
+/// The key store cannot be written: the server is not told until it can.
+#[test]
+fn a_cursor_waits_for_the_key_store() {
+    let (mine, message, envelope) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    let path = store_path(h.dir.path(), UID);
+    // A folder where the store goes.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    for mark in &marks {
+        mark.0.on_disk();
+        assert!(!mark.0.saved());
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+    std::fs::remove_dir(&path).unwrap();
+    for mark in &marks {
+        assert!(mark.0.saved());
+    }
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
+    assert_eq!(kept(&h, &envelope), None);
+}
+
+#[test]
+fn signing_out_removes_the_kept_plaintexts() {
+    let (mine, message, envelope) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let _marks = received(&mut h, "61");
+    assert!(kept(&h, &envelope).is_some());
+    h.send(Command::Logout);
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
+    });
+    // The removal follows the event; the client ends when it is done.
+    h.send(Command::Shutdown);
+    h.client.take().unwrap().join(Duration::from_secs(5));
+    assert_eq!(kept(&h, &envelope), None);
 }
 
 #[test]

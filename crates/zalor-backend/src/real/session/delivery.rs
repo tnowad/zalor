@@ -6,41 +6,60 @@
 //! calls it afterwards, and only then are the cursors saved. Until then a restart pulls the
 //! same items again.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
 
 use zalo_client::Transport;
 use zalo_realtime::Checkpoint;
 use zalor_model::{AfterSave, ClientEvent, SaveMark};
 
 use crate::real::Live;
+use crate::real::e2ee::E2ee;
+use crate::real::files::Fence;
 
-struct Delivered<T> {
+struct Delivered {
     checkpoint: Checkpoint,
     /// End-to-end messages decrypted for the events before the mark, and session items still
     /// being handled then ([`crate::real::e2ee`]).
     decrypted: Vec<String>,
     jobs: Vec<Arc<AtomicBool>>,
-    live: Weak<Live<T>>,
+    /// Held, not borrowed from the session: at exit the saver's last write comes after the
+    /// session is gone, and the plaintexts must still be removed.
+    e2ee: Arc<E2ee>,
+    fence: Fence,
 }
 
-impl<T: Transport + 'static> AfterSave for Delivered<T> {
+impl Delivered {
+    fn jobs_done(&self) -> bool {
+        self.jobs.iter().all(|done| done.load(Ordering::SeqCst))
+    }
+
+    fn forget(&self) {
+        self.fence
+            .write_unless_signed_out(|| self.e2ee.forget_decrypted(&self.decrypted));
+    }
+}
+
+impl AfterSave for Delivered {
     fn on_disk(&self) {
         // The events are no longer only in memory, whatever else is still going on.
         self.checkpoint.release();
+        if self.jobs_done() {
+            self.forget();
+        }
     }
 
     fn saved(&self) -> bool {
-        if !self.jobs.iter().all(|done| done.load(Ordering::SeqCst)) {
+        if !self.jobs_done() {
+            return false;
+        }
+        // Before the server is told: the plaintexts are gone from the disk (the messages are
+        // in the cache), and the end-to-end state that read them is on it.
+        self.forget();
+        if self.fence.write_unless_signed_out(|| self.e2ee.flush()) == Some(false) {
             return false;
         }
         self.checkpoint.commit();
-        if !self.decrypted.is_empty()
-            && let Some(live) = self.live.upgrade()
-        {
-            live.fence
-                .write_unless_signed_out(|| live.e2ee.forget_decrypted(&self.decrypted));
-        }
         true
     }
 }
@@ -52,6 +71,7 @@ pub(in crate::real) fn mark<T: Transport + 'static>(live: &Arc<Live<T>>, checkpo
         checkpoint,
         decrypted,
         jobs,
-        live: Arc::downgrade(live),
+        e2ee: live.e2ee.clone(),
+        fence: live.fence.clone(),
     }))));
 }

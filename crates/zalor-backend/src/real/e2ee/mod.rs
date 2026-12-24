@@ -36,6 +36,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 pub(in crate::real) use vault::*;
 
 use rand_core::{OsRng, RngCore};
@@ -91,6 +92,9 @@ pub(super) struct E2ee {
     decrypted: Mutex<Vec<String>>,
     /// The session items being handled: a checkpoint waits for those that began before it.
     jobs: Mutex<Vec<Arc<AtomicBool>>>,
+    /// The store holds something the file does not ([`Self::flush`]). Changed only with the
+    /// store locked.
+    unwritten: AtomicBool,
     /// One session setup or send at a time.
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
@@ -100,6 +104,37 @@ pub(super) struct E2ee {
     /// Server id to `cliMsgId` of what this computer sent encrypted: those are not echoed
     /// back, and a recall or delete has to name them.
     sent: Mutex<std::collections::HashMap<String, i64>>,
+}
+
+/// How long a session item may take: far above its few requests and their timeouts.
+const JOB_LIMIT: Duration = Duration::from_secs(120);
+
+/// Removes the plaintexts kept in the store of `uid` (sign-out keeps the store itself).
+/// `false` when the file could not be written.
+pub(super) fn purge_journal(root: &Path, uid: &str, keyring: Option<&dyn SecretBackend>) -> bool {
+    let path = store_path(root, uid);
+    // What a killed process left while writing the store holds them too.
+    let tmp = path.with_extension("tmp");
+    if let Err(e) = std::fs::remove_file(&tmp)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("e2ee: cannot remove a partial key store: {}", e.kind());
+    }
+    if !path.exists() {
+        return true;
+    }
+    let e2ee = E2ee::open(Some(root), uid, keyring);
+    if e2ee.blocked() == Some(STORE_LOCKED) {
+        // Sealed, and nobody can open it now.
+        return true;
+    }
+    {
+        let mut store = e2ee.store();
+        if store.clear_plaintexts() {
+            e2ee.save(&store);
+        }
+    }
+    e2ee.flush()
 }
 
 /// Marks a job that panicked as handled: run again after a restart it would panic again, and
@@ -159,6 +194,7 @@ impl E2ee {
             blocked: Mutex::new(locked.then_some(STORE_LOCKED)),
             decrypted: Mutex::default(),
             jobs: Mutex::default(),
+            unwritten: AtomicBool::new(false),
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
@@ -223,16 +259,32 @@ impl E2ee {
         (decrypted, jobs.clone())
     }
 
-    /// The messages those envelopes were in are saved.
+    /// The messages those envelopes were in are saved. The file is written by the next
+    /// [`Self::flush`], one write for a whole backlog of marks.
     pub(super) fn forget_decrypted(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
         let mut store = self.store();
         if store.forget_plaintexts(ids) {
-            self.save(&store);
+            self.unwritten.store(true, Ordering::SeqCst);
         }
     }
 
+    /// Writes the store when the file is behind it. `false`: it still cannot be written, so
+    /// nothing received may be acknowledged yet (the ratchet state would be lost with the
+    /// process).
+    pub(super) fn flush(&self) -> bool {
+        if self.unwritten.load(Ordering::SeqCst) {
+            let store = self.store();
+            self.save(&store);
+        }
+        !self.unwritten.load(Ordering::SeqCst)
+    }
+
     /// Runs `job`, the handling of a session item. Checkpoints made while it runs wait for it,
-    /// and one that never finishes (the app is closing) is never acknowledged.
+    /// and one the app closes under is never acknowledged. One still running after
+    /// [`JOB_LIMIT`] is given up: it would hold back every later acknowledgement.
     fn spawn_job(&self, job: impl Future<Output = ()> + Send + 'static) {
         let done = Arc::new(AtomicBool::new(false));
         self.jobs
@@ -241,7 +293,9 @@ impl E2ee {
             .push(done.clone());
         let done = Done(done);
         tokio::spawn(async move {
-            job.await;
+            if tokio::time::timeout(JOB_LIMIT, job).await.is_err() {
+                log::warn!("e2ee: a session item took too long and was given up");
+            }
             done.0.store(true, Ordering::SeqCst);
         });
     }
@@ -255,6 +309,7 @@ impl E2ee {
             Vault::Plain => store.save(path),
             Vault::Locked => return,
         };
+        self.unwritten.store(result.is_err(), Ordering::SeqCst);
         if let Err(e) = result {
             log::warn!("e2ee: cannot save the key store: {e}");
         }
@@ -736,5 +791,48 @@ pub(super) fn media_plain(key: Option<&MediaKey>, body: Vec<u8>) -> Result<Vec<u
     match key {
         None => Ok(body),
         Some(k) => media::decrypt(k, &body).map_err(|e| format!("cannot decrypt the file: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    /// A session item whose task never ends is given up, so later messages are acknowledged.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_that_never_ends_is_given_up() {
+        let e2ee = E2ee::open(None, "1", None);
+        e2ee.spawn_job(std::future::pending());
+        let (_, jobs) = e2ee.checkpoint();
+        assert!(!jobs[0].load(Ordering::SeqCst));
+        tokio::time::sleep(JOB_LIMIT + Duration::from_secs(1)).await;
+        assert!(jobs[0].load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_written_is_not_flushed() {
+        let dir = zalo_client::testing::TempDir::new("zalor-e2ee-flush");
+        let e2ee = E2ee::open(Some(dir.path()), "1", None);
+        let path = store_path(dir.path(), "1");
+        // A folder where the file goes.
+        std::fs::create_dir_all(&path).unwrap();
+        e2ee.save(&e2ee.store());
+        assert!(!e2ee.flush());
+        std::fs::remove_dir(&path).unwrap();
+        assert!(e2ee.flush());
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn purging_removes_the_kept_plaintexts() {
+        let dir = zalo_client::testing::TempDir::new("zalor-e2ee-purge");
+        let path = store_path(dir.path(), "1");
+        let mut store = E2eeStore::default();
+        store.keep_plaintext("env", b"secret");
+        store.save(&path).unwrap();
+        std::fs::write(path.with_extension("tmp"), "left over").unwrap();
+        assert!(purge_journal(dir.path(), "1", None));
+        assert_eq!(E2eeStore::load(&path).unwrap().kept_plaintext("env"), None);
+        assert!(!path.with_extension("tmp").exists());
     }
 }
