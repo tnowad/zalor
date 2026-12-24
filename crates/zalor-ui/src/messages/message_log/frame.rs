@@ -155,8 +155,8 @@ impl MessageLog {
         // The rows at the bottom are what a view at the bottom shows: measure them whatever the
         // budget, so their heights are exact before the first paint and nothing visible moves
         // when the estimates above them are replaced later.
-        let mut changed = if view.at_bottom || !view.placed {
-            measure_bottom(
+        let mut changed = (view.at_bottom || !view.placed)
+            && measure_bottom(
                 ui,
                 state,
                 &messages,
@@ -164,10 +164,7 @@ impl MessageLog {
                 &mut self.heights,
                 width,
                 viewport_height * 1.5,
-            )
-        } else {
-            false
-        };
+            );
         // Not while a finger scrolls or its fling coasts: a new height above the view moves the
         // offset to keep the place, and a set offset overrides the drag and ends the fling.
         let scroll_id = view.scroll_id;
