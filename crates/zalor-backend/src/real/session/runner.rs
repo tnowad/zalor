@@ -100,7 +100,7 @@ impl<P: Platform> Runner<P> {
         self.stop_sync();
         self.temp_key = None;
         if let Some(live) = self.live.take() {
-            live.downloads.close();
+            live.fence.close();
         }
     }
 
@@ -140,9 +140,17 @@ impl<P: Platform> Runner<P> {
     /// synced history, which belong to the account and are kept until another one signs in) and
     /// start the QR login.
     pub(in crate::real) async fn log_in_again(&mut self) {
+        let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
         let p = self.platform.clone();
-        if let Err(e) = blocking(move || p.clear_session()).await {
+        let cleared = blocking(move || {
+            // A session being saved must not come back after this.
+            if let Some(fence) = fence {
+                fence.wait();
+            }
+            p.clear_session()
+        });
+        if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
                 message: format!("Could not remove the stored session: {e}"),
             });
@@ -159,16 +167,16 @@ impl<P: Platform> Runner<P> {
                 l.drafts.writer(),
             ]
         });
-        let downloads = self.live.as_ref().map(|l| l.downloads.clone());
+        let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
         let p = self.platform.clone();
         let cleared = blocking(move || {
-            // A download being written finishes first, then goes with the rest.
-            if let Some(downloads) = downloads {
-                downloads.wait();
+            // What is being written finishes first, then goes with the rest.
+            if let Some(fence) = fence {
+                fence.wait();
             }
             p.clear_queue_store();
             if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {

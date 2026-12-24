@@ -833,7 +833,7 @@ video.no_sound = Không có tiếng: định dạng âm thanh chưa được h�
 video.seek = Tua
 video.volume = Âm lượng
 
-# Group administration (src/group_admin, apps/zalor/src/real/group_admin.rs)
+# Group administration (crates/zalor-backend/src/real/groups/group_admin)
 gadmin.section = Quản lý nhóm
 gadmin.you = Bạn
 gadmin.someone = Ai đó

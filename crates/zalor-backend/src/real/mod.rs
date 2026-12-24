@@ -220,8 +220,8 @@ struct Live<T> {
     pin_fetch: tokio::sync::Mutex<()>,
     /// Downloads in progress, so that one URL is not fetched twice ([`files`], [`autodl`]).
     in_flight: files::InFlight,
-    /// Closed when this sign-in ends, so its downloads write nothing afterwards.
-    downloads: files::Fence,
+    /// Closed when this sign-in ends, so its tasks write nothing of the account afterwards.
+    fence: files::Fence,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.

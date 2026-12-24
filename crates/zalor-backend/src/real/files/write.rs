@@ -74,11 +74,17 @@ pub(in crate::real) fn sweep_partial(root: &Path) {
     let Ok(accounts) = std::fs::read_dir(root.join("media")) else {
         return;
     };
+    // Links are not followed: what they point at is not zalor's to clean.
+    let is_folder = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.is_dir());
     for account in accounts.flatten() {
+        if !account.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
         let uid = account.file_name();
         let Some(dir) = uid
             .to_str()
             .and_then(|uid| download_index::downloads_dir(root, uid))
+            .filter(|dir| is_folder(dir))
         else {
             continue;
         };

@@ -129,8 +129,8 @@ pub(super) fn stop(url: &str) -> bool {
     found
 }
 
-/// Stops what one sign-in downloads: once [closed](Self::close), its downloads are dropped and
-/// none of them writes anything.
+/// Ends the writes of one sign-in: once [closed](Self::close), its downloads are dropped and its
+/// background tasks write nothing more for the account.
 #[derive(Clone, Default)]
 pub(in crate::real) struct Fence(Arc<FenceState>);
 
@@ -142,7 +142,8 @@ pub(super) struct FenceState {
 }
 
 impl Fence {
-    /// Runs `write` (which blocks), unless the fence is closed.
+    /// Runs `write` (which blocks), unless the fence is closed. `write` must not call this again:
+    /// that deadlocks with [`Self::wait`].
     pub(in crate::real) fn write<R>(&self, write: impl FnOnce() -> R) -> Option<R> {
         let _writing = self
             .0
@@ -186,7 +187,7 @@ pub(in crate::real) async fn fenced<T: Transport + 'static>(
     url: String,
     task: impl Future<Output = ()>,
 ) {
-    if !live.downloads.run(task).await {
+    if !live.fence.run(task).await {
         live.emit(ClientEvent::FileCancelled { url });
     }
 }

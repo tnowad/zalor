@@ -29,7 +29,13 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         return;
     };
     let (path, uid) = (root.join(IDENTITY_FILE), live.uid.clone());
-    let mut identity = match blocking(move || SyncIdentity::load_or_create(path, &uid)).await {
+    let fence = live.fence.clone();
+    let load = move || {
+        fence
+            .write(|| SyncIdentity::load_or_create(path, &uid))
+            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())))
+    };
+    let mut identity = match blocking(load).await {
         Ok(i) => i,
         Err(e) => {
             live.sync_progress(
@@ -81,14 +87,7 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         }
     };
     live.sync_progress(SyncPhase::Running, t("sync.saving"));
-    let saved = match live.history_store() {
-        Some(store) => {
-            let r = result.clone();
-            let now = u64::try_from(map::now().millis()).unwrap_or(0);
-            blocking(move || store.save(&r, now)).await
-        }
-        None => Err("no data directory".to_owned()),
-    };
+    let saved = save_synced(&live, &result).await;
     if let Err(e) = &saved {
         log::warn!("cannot save the synced history: {e}");
     }
@@ -118,6 +117,23 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
         let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }
     live.sync_progress(SyncPhase::Done, text);
+}
+
+/// Writes a sync result to the synced history, unless signed out meanwhile.
+async fn save_synced<T: Transport + 'static>(
+    live: &Live<T>,
+    result: &SyncResult,
+) -> Result<(), String> {
+    let store = live.history_store().ok_or("no data directory")?;
+    let (result, fence) = (result.clone(), live.fence.clone());
+    let now = u64::try_from(map::now().millis()).unwrap_or(0);
+    blocking(move || {
+        fence
+            .write(|| store.save(&result, now))
+            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())))
+    })
+    .await
+    .map(drop)
 }
 
 /// Hands a sync result to the model: new conversations first (named where possible), then each

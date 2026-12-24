@@ -173,6 +173,15 @@ fn set_aside(path: &Path) {
         if let Err(e) = std::fs::rename(path, &copy) {
             log::warn!("cannot keep {}: {e}", copy.display());
         }
+        // Whatever wrote the bad file, the copy is the owner's alone, like the index.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let private = std::fs::Permissions::from_mode(0o600);
+            if let Err(e) = std::fs::set_permissions(&copy, private) {
+                log::warn!("cannot restrict {}: {e}", copy.display());
+            }
+        }
     }
 }
 
@@ -332,6 +341,12 @@ mod tests {
                 std::fs::read_to_string(folder.join("1.json.bad")).unwrap(),
                 bad
             );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let meta = std::fs::metadata(folder.join("1.json.bad")).unwrap();
+                assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+            }
         }
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
         remove(dir.path(), "1");

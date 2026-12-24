@@ -7,6 +7,7 @@
 //! this module has no I/O.
 
 use serde::{Deserialize, Serialize};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::domain::AttachmentKind;
 use crate::file_types;
@@ -58,14 +59,14 @@ pub fn disk_name(name: &str) -> String {
             c => c,
         })
         .collect();
-    let capped = capped(cleaned.trim_matches(edge));
-    let capped = capped.as_str();
-    if capped.is_empty() {
+    let name = cleaned.trim_matches(edge);
+    // Prefixed before the cut, so that a name already made safe is not cut again.
+    let device = if windows_device(name) { "_" } else { "" };
+    let name = capped(&format!("{device}{name}"));
+    if name.is_empty() {
         "download".to_owned()
-    } else if windows_device(capped) {
-        format!("_{capped}")
     } else {
-        capped.to_owned()
+        name
     }
 }
 
@@ -73,33 +74,42 @@ pub fn disk_name(name: &str) -> String {
 /// Android): what is left over is for the " (n)" of a name already taken.
 const MAX_NAME_CHARS: usize = 150;
 const MAX_NAME_BYTES: usize = 200;
+/// The longest extension that a long name keeps; real ones are far shorter.
+const MAX_EXTENSION_CHARS: usize = 32;
+/// The extension of a long name whose own is too long to keep. It is not one that opens
+/// without asking.
+const UNKNOWN_EXTENSION: &str = "unknown";
 
-/// `name` within both limits. The stem is cut, on a character boundary, and the extension kept.
+/// `name` within both limits. The stem is cut, between characters as a reader sees them (a
+/// letter keeps its marks, an emoji stays whole), and the extension kept. A cut never makes a
+/// new extension: one too long to keep becomes [`UNKNOWN_EXTENSION`].
 fn capped(name: &str) -> String {
-    let edge = |c: char| c == '.' || c.is_whitespace();
-    let cut = |text: &str, chars: usize, bytes: usize| {
-        let mut end = 0;
-        for (at, c) in text.char_indices().take(chars) {
-            if at + c.len_utf8() > bytes {
-                break;
-            }
-            end = at + c.len_utf8();
-        }
-        // The cut can leave a dot or a space at the end.
-        text[..end].trim_end_matches(edge).to_owned()
-    };
     if name.len() <= MAX_NAME_BYTES && name.chars().count() <= MAX_NAME_CHARS {
         return name.to_owned();
     }
-    if let Some((stem, ext)) = name.rsplit_once('.') {
-        let chars = MAX_NAME_CHARS.saturating_sub(ext.chars().count() + 1);
-        let bytes = MAX_NAME_BYTES.saturating_sub(ext.len() + 1);
-        let stem = cut(stem, chars, bytes);
-        if !stem.is_empty() {
-            return format!("{stem}.{ext}");
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) if ext.chars().count() <= MAX_EXTENSION_CHARS => (stem, Some(ext)),
+        Some((stem, _)) => (stem, Some(UNKNOWN_EXTENSION)),
+        None => (name, None),
+    };
+    let suffix = ext.map(|ext| format!(".{ext}")).unwrap_or_default();
+    let mut chars = MAX_NAME_CHARS - suffix.chars().count();
+    let mut bytes = MAX_NAME_BYTES - suffix.len();
+    let mut end = 0;
+    for grapheme in stem.graphemes(true) {
+        let count = grapheme.chars().count();
+        if count > chars || grapheme.len() > bytes {
+            break;
         }
+        chars -= count;
+        bytes -= grapheme.len();
+        end += grapheme.len();
     }
-    cut(name, MAX_NAME_CHARS, MAX_NAME_BYTES)
+    // The cut can leave a dot or a space at the end.
+    let stem = stem[..end].trim_end_matches(edge);
+    let stem = if stem.is_empty() { "download" } else { stem };
+    format!("{stem}{suffix}")
 }
 
 /// The lower-case extension of `name` without the dot; empty when there is none.
@@ -584,6 +594,56 @@ mod tests {
         assert_eq!(disk_name("fdp\u{202e}.exe"), "fdp_.exe");
         assert_eq!(disk_name(&long), format!("{}.exe", "a".repeat(146)));
         assert_eq!(disk_name(" .. "), "download");
+        assert_eq!(disk_name(".exe"), "exe");
+        // The cut keeps the last extension, the one the question is about.
+        let safe = format!("{}.exe.pdf", "a".repeat(146));
+        assert!(disk_name(&safe).ends_with("a.pdf"));
+        assert_eq!(prefs.open_check(&safe), OpenCheck::Open);
+    }
+
+    /// A cut inside a long last extension could leave `.exe`, or `.pdf`, at the end.
+    #[test]
+    fn a_very_long_extension_does_not_become_another() {
+        let prefs = FilePrefs::default();
+        for head in [
+            "evil.exe",
+            "report.pdf",
+            &format!("{}.exe", "a".repeat(146)),
+        ] {
+            let name = disk_name(&format!("{head}{}x", " ".repeat(300)));
+            assert_eq!(extension_of(&name), "unknown", "{name}");
+            assert!(name.len() <= 200 && name.chars().count() <= 150);
+            assert_eq!(disk_name(&name), name);
+            assert!(matches!(
+                prefs.open_check(&format!("{head}{}x", "y".repeat(300))),
+                OpenCheck::Confirm { .. }
+            ));
+        }
+    }
+
+    /// Decomposed (NFD) Vietnamese and joined emoji are cut between letters, not inside one.
+    #[test]
+    fn a_cut_keeps_a_letter_and_its_marks_together() {
+        // "e" with a dot below and a circumflex (ệ), then a family of four.
+        for letter in [
+            "e\u{323}\u{302}",
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        ] {
+            for pad in 0..8 {
+                let stem = format!("{}{}", "a".repeat(pad), letter.repeat(100));
+                let name = disk_name(&format!("{stem}.exe"));
+                let kept = name.strip_suffix(".exe").unwrap();
+                assert_eq!((kept.len() - pad) % letter.len(), 0, "{name:?}");
+                assert!(name.len() <= 200 && name.chars().count() <= 150);
+            }
+        }
+        // One letter with more marks than a name holds: nothing of it is kept.
+        let marks = format!("a{}.exe", "\u{302}".repeat(300));
+        assert_eq!(disk_name(&marks), "download.exe");
+        // A device name is still within the limits once prefixed.
+        let device = disk_name(&format!("con.{}.pdf", "a".repeat(300)));
+        assert!(device.starts_with("_con.") && device.chars().count() <= 150);
+        assert_eq!(disk_name(&device), device);
     }
 
     /// File systems limit a name in bytes (255 on Linux and Android), not in characters.
@@ -597,7 +657,7 @@ mod tests {
             assert_eq!(disk_name(&name), name);
         }
         assert!(disk_name(&"ệ".repeat(300)).len() <= 200);
-        // An extension too long to leave room for a name is cut with the rest.
+        // An extension too long to keep is replaced.
         assert!(disk_name(&format!("a.{}", "ệ".repeat(300))).len() <= 200);
     }
 

@@ -144,7 +144,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             (None, None) => Some(fetch(&live, &url).await?),
         };
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
-        let fence = live.downloads.clone();
+        let fence = live.fence.clone();
         let store = move || {
             let path = match (reuse, bytes) {
                 (Some(path), _) => path,
@@ -275,7 +275,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // its file. One still being downloaded is waited for.
         live.in_flight.wait(&url).await;
         if let Some(kept) = known_file(&live, &url).await
-            && live.downloads.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
+            && live.fence.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
         {
             return Ok(path);
         }

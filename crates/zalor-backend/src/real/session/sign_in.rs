@@ -203,7 +203,7 @@ impl<P: Platform> Runner<P> {
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
-            downloads: files::Fence::default(),
+            fence: files::Fence::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee,
@@ -276,6 +276,11 @@ impl<P: Platform> Runner<P> {
         };
         cfg.queue_store = self.platform.queue_store(&session.uid);
         if let Some(live) = &self.live {
+            // The client stops in its own time: it must not save a cursor after sign-out.
+            cfg.queue_store = Arc::new(connection::FencedQueueStore {
+                store: cfg.queue_store,
+                fence: live.fence.clone(),
+            });
             cfg.session_check = Some(Arc::new(connection::LiveCheck {
                 live: Arc::downgrade(live),
             }));

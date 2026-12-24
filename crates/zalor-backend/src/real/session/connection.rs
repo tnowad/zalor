@@ -11,7 +11,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::time::{Interval, MissedTickBehavior};
@@ -19,12 +19,13 @@ use zalo_client::Transport;
 use zalo_client::api::GetMe;
 use zalo_client::realtime::session_verdict;
 use zalo_realtime::{
-    ConnectionStatus, RealtimeClient, RealtimeConfig, RealtimeEvent, ResumeDetector, SessionCheck,
-    SessionVerdict, TerminalReason,
+    ConnectionStatus, QueueId, QueueStore, RealtimeClient, RealtimeConfig, RealtimeEvent,
+    ResumeDetector, SessionCheck, SessionVerdict, TerminalReason,
 };
 use zalor_model::{ClientEvent, ConnectionState, Timestamp};
 
 use super::{Live, Platform, Runner, map};
+use crate::real::files::Fence;
 
 /// How often the resume check runs.
 pub(in crate::real) const RESUME_CHECK: Duration = Duration::from_secs(5);
@@ -52,6 +53,22 @@ impl<T: Transport + 'static> SessionCheck for LiveCheck<T> {
             };
             session_verdict(&live.api.call_api_raw(&GetMe::default(), &live.codec).await)
         })
+    }
+}
+
+/// The queue cursors of one sign-in: not saved once it has ended.
+pub(super) struct FencedQueueStore {
+    pub(super) store: Arc<dyn QueueStore>,
+    pub(super) fence: Fence,
+}
+
+impl QueueStore for FencedQueueStore {
+    fn last_id(&self, queue: QueueId) -> Option<String> {
+        self.store.last_id(queue)
+    }
+
+    fn set_last_id(&self, queue: QueueId, last_id: &str) {
+        self.fence.write(|| self.store.set_last_id(queue, last_id));
     }
 }
 
