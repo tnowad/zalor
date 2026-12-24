@@ -1,0 +1,521 @@
+//! What Back does (Android's key, the `BrowserBack` key, the browser's Back): it closes the
+//! topmost thing that is open. [`UiApp::layers`] is the one list of those, so the depth the page
+//! is told and what Back closes cannot disagree.
+
+// Only Android and the web have a Back; the rest of the build still checks it.
+#![cfg_attr(
+    not(any(target_os = "android", target_arch = "wasm32", test)),
+    allow(dead_code)
+)]
+
+use zalor_model::Session;
+
+use super::UiApp;
+use crate::rail::Section;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Back {
+    /// A dialog or viewer is on top: it takes the key as Escape ([`escape_key`]).
+    Escape,
+    /// Something was closed.
+    Done,
+    /// Nothing left to close: leave the app.
+    Leave,
+}
+
+/// Something Back closes, listed here from the topmost down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layer {
+    /// A menu or popup, the emoji, sticker and GIF panel included.
+    Menu,
+    Dialog,
+    /// The photo or video viewer.
+    Viewer,
+    /// The details drawer (a page of its own on a phone). Above the conversation's own modes:
+    /// it covers them.
+    Details,
+    /// Mention, quick message and command lists, and suggested stickers.
+    Picker,
+    SelectText,
+    MultiSelect,
+    ChatSearch,
+    /// A voice message being recorded: Back asks before discarding it.
+    Recording,
+    Conversation,
+    Notifications,
+    /// A tab other than Messages.
+    Section,
+}
+
+/// An Escape that stands for Back. It is for what is on top only, so what lies under it reads
+/// [`plain_escape`].
+pub(crate) fn escape_key(pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: Some(egui::Key::BrowserBack),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+/// Whether Escape was pressed on a keyboard (not sent by Back).
+pub(crate) fn plain_escape(input: &egui::InputState) -> bool {
+    input.events.iter().any(|e| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key,
+                pressed: true,
+                ..
+            } if *physical_key != Some(egui::Key::BrowserBack)
+        )
+    })
+}
+
+impl UiApp {
+    /// What is open, topmost first.
+    pub(crate) fn layers(&self, ctx: &egui::Context) -> Vec<Layer> {
+        let mut layers = Vec::new();
+        let mut add = |open: bool, layer| {
+            if open {
+                layers.push(layer);
+            }
+        };
+        add(egui::Popup::is_any_open(ctx), Layer::Menu);
+        // The details drawer is a modal too, but has its own place.
+        let drawer = egui::Id::unique("zalor-info-drawer");
+        add(
+            ctx.memory(egui::Memory::top_modal_layer)
+                .is_some_and(|l| l.id != drawer),
+            Layer::Dialog,
+        );
+        let viewer = crate::image_viewer::is_open(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        let viewer = viewer || crate::video_viewer::is_open();
+        add(viewer, Layer::Viewer);
+
+        let core = self.model.lock();
+        let state = core.state();
+        // Nothing below shows behind the lock or the login screen.
+        if !matches!(state.session(), Session::SignedIn(_)) || self.lock.is_locked() {
+            return layers;
+        }
+        let in_messages = matches!(
+            self.section,
+            Section::Messages | Section::Starred | Section::Todo
+        );
+        if let Some(conv) = state.active().filter(|_| in_messages) {
+            let composer = self.conversation.composer();
+            let text = crate::msg_select::text_mode(ctx);
+            add(self.info_drawer, Layer::Details);
+            add(composer.picker_open(conv), Layer::Picker);
+            add(
+                text.is_some_and(|(c, _)| c == conv.as_str()),
+                Layer::SelectText,
+            );
+            add(
+                crate::msg_select::multi_in(ctx, conv.as_str()),
+                Layer::MultiSelect,
+            );
+            add(self.conversation.search_open(), Layer::ChatSearch);
+            add(composer.is_recording(conv), Layer::Recording);
+            add(true, Layer::Conversation);
+        }
+        // The list is in the left column, which a wide window may have folded away.
+        let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
+        add(
+            self.noti_open && !folded && matches!(self.section, Section::Messages | Section::Todo),
+            Layer::Notifications,
+        );
+        add(self.section != Section::Messages, Layer::Section);
+        layers
+    }
+
+    /// How many times [`Self::back`] can act before it returns [`Back::Leave`].
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
+        u32::try_from(self.layers(ctx).len()).unwrap_or(u32::MAX)
+    }
+
+    /// Closes the topmost layer.
+    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        let Some(&top) = self.layers(ctx).first() else {
+            return Back::Leave;
+        };
+        match top {
+            Layer::Dialog | Layer::Viewer => return Back::Escape,
+            Layer::Menu => egui::Popup::close_all(ctx),
+            Layer::Details => self.info_drawer = false,
+            Layer::Picker => self.conversation.composer_mut().close_picker(),
+            Layer::SelectText => crate::msg_select::end_text(ctx),
+            Layer::MultiSelect => crate::msg_select::cancel(ctx),
+            Layer::ChatSearch => self.conversation.close_search(),
+            Layer::Recording => self.conversation.composer_mut().ask_discard_recording(),
+            Layer::Conversation => self.model.lock().state_mut().close_conversation(),
+            Layer::Notifications => self.noti_open = false,
+            Layer::Section => self.section = Section::Messages,
+        }
+        ctx.request_repaint();
+        Back::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use zalor_model::{
+        ClientEvent, ConvId, Conversation, ConversationKind, GroupMembers, IncomingMessage,
+        MessageBody, MsgId, Timestamp, UserId,
+    };
+
+    use super::super::tests::Rig;
+    use super::*;
+
+    const CONV: &str = "g";
+
+    /// The app on screen, signed in, with a group chat of one message.
+    struct Screen {
+        rig: Rig,
+        ctx: egui::Context,
+        size: egui::Vec2,
+        time: f64,
+        output: egui::FullOutput,
+    }
+
+    impl Screen {
+        fn new(width: f32) -> Self {
+            let rig = Rig::new();
+            rig.signed_in();
+            let conv = ConvId::new(CONV);
+            rig.events
+                .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                    conv.clone(),
+                    ConversationKind::Group { member_count: 3 },
+                    "Nhóm",
+                )]));
+            rig.events.send(ClientEvent::HistoryLoaded {
+                conv: conv.clone(),
+                messages: vec![IncomingMessage {
+                    server_id: MsgId::new("m"),
+                    local_id: None,
+                    sender: UserId::new("lan"),
+                    ts: Timestamp(1_700_000_000_000),
+                    body: MessageBody::Text("hello".into()),
+                    reactions: zalor_model::Reactions::default(),
+                }],
+                has_older: false,
+            });
+            rig.events.send(ClientEvent::GroupMembersLoaded {
+                conv,
+                members: GroupMembers {
+                    members: vec![UserId::new("me"), UserId::new("lan")],
+                    admins: vec![],
+                    owner: Some(UserId::new("me")),
+                },
+                profiles: vec![],
+            });
+            rig.pump();
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            let mut screen = Self {
+                rig,
+                ctx,
+                size: egui::vec2(width, 700.0),
+                time: 0.0,
+                output: egui::FullOutput::default(),
+            };
+            screen.settle();
+            screen
+        }
+
+        fn with_chat(width: f32) -> Self {
+            let mut screen = Self::new(width);
+            screen.open_chat();
+            screen
+        }
+
+        fn open_chat(&mut self) {
+            let conv = ConvId::new(CONV);
+            self.rig
+                .app
+                .model()
+                .lock()
+                .state_mut()
+                .open_conversation(&conv);
+            self.settle();
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.rig.pump();
+            self.time += 0.05;
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let app = &mut self.rig.app;
+            self.output = self.ctx.run_ui(input, |ui| app.draw(ui));
+            self.output.textures_delta.clear();
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn click(&mut self, glyph: &str) {
+            fn find(shape: &egui::Shape, glyph: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == glyph => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                    }
+                    egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, glyph)),
+                    _ => None,
+                }
+            }
+            let at = self
+                .output
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|s| find(&s.shape, glyph))
+                .expect("the button is painted");
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at), button(true)]);
+            self.frame(vec![button(false)]);
+            self.settle();
+        }
+
+        fn type_message(&mut self, text: &str) {
+            crate::composer::request_prefill(&self.ctx, ConvId::new(CONV), String::new());
+            self.settle();
+            self.frame(vec![egui::Event::Text(text.to_owned())]);
+            self.settle();
+        }
+
+        fn message(&mut self) -> u64 {
+            let model = self.rig.app.model().lock();
+            let window = model.state().messages(&ConvId::new(CONV));
+            window.and_then(|w| w.iter().next()).expect("a message").uid
+        }
+
+        fn layers(&self) -> Vec<Layer> {
+            self.rig.app.layers(&self.ctx)
+        }
+
+        fn depth(&self) -> u32 {
+            self.rig.app.back_depth(&self.ctx)
+        }
+
+        /// Back as `android.rs` and `web_back.rs` do it.
+        fn back(&mut self) -> Back {
+            let back = self.rig.app.back(&self.ctx);
+            if back == Back::Escape {
+                self.frame([true, false].map(escape_key).to_vec());
+            }
+            self.settle();
+            back
+        }
+
+        fn chat_open(&self) -> bool {
+            self.rig.app.model().lock().state().active().is_some()
+        }
+    }
+
+    fn photo(screen: &mut Screen) {
+        let item = crate::image_viewer::ViewerItem {
+            url: "https://p.test/back.png".into(),
+            name: "back.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        crate::image_viewer::open(&screen.ctx, vec![item], 0);
+    }
+
+    fn forward(screen: &mut Screen) {
+        let uid = screen.message();
+        screen
+            .rig
+            .app
+            .conversation
+            .open_forward(ConvId::new(CONV), uid);
+    }
+
+    fn select_text(screen: &mut Screen) {
+        let uid = screen.message();
+        crate::msg_select::begin_text(&screen.ctx, CONV, uid);
+    }
+
+    fn multi_select(screen: &mut Screen) {
+        let uid = screen.message();
+        crate::msg_select::begin(&screen.ctx, CONV, uid);
+    }
+
+    fn record(screen: &mut Screen) {
+        let composer = screen.rig.app.conversation.composer_mut();
+        composer.record_for_test(&ConvId::new(CONV));
+    }
+
+    type Open = fn(&mut Screen);
+
+    #[test]
+    fn back_closes_each_layer_and_keeps_the_chat() {
+        let table: [(&str, Layer, Open); 12] = [
+            ("emoji panel", Layer::Menu, |s| {
+                s.click(crate::icons::SMILEY);
+            }),
+            ("forward dialog", Layer::Dialog, forward),
+            ("photo viewer", Layer::Viewer, photo),
+            ("details", Layer::Details, |s| s.rig.app.info_drawer = true),
+            ("mentions", Layer::Picker, |s| s.type_message("@")),
+            ("quick messages", Layer::Picker, |s| s.type_message("/")),
+            ("command", Layer::Picker, |s| s.type_message("@gif cat")),
+            ("select text", Layer::SelectText, select_text),
+            ("multi-select", Layer::MultiSelect, multi_select),
+            ("search", Layer::ChatSearch, |s| {
+                s.rig.app.conversation.toggle_search();
+            }),
+            ("more menu", Layer::Menu, |s| {
+                s.click(crate::icons::DOTS_THREE);
+            }),
+            ("voice recording", Layer::Recording, record),
+        ];
+        for (name, layer, open) in table {
+            let mut s = Screen::with_chat(1000.0);
+            assert_eq!(s.layers(), [Layer::Conversation], "{name}");
+            open(&mut s);
+            s.settle();
+            assert_eq!(s.layers(), [layer, Layer::Conversation], "{name}");
+            assert_eq!(s.depth(), 2, "{name}");
+            let back = s.back();
+            assert_ne!(back, Back::Leave, "{name}");
+            assert!(s.chat_open(), "{name}");
+            if layer == Layer::Recording {
+                // Back asks first; a second Back keeps the recording.
+                assert_eq!(
+                    s.layers(),
+                    [Layer::Dialog, Layer::Recording, Layer::Conversation]
+                );
+                assert_eq!(s.depth(), 3);
+                assert_eq!(s.back(), Back::Escape);
+                assert_eq!(s.layers(), [Layer::Recording, Layer::Conversation]);
+                continue;
+            }
+            assert_eq!(s.layers(), [Layer::Conversation], "{name}");
+            assert_eq!(s.depth(), 1, "{name}");
+            assert_eq!(s.back(), Back::Done, "{name}");
+            assert!(!s.chat_open(), "{name}");
+            assert_eq!(s.depth(), 0, "{name}");
+            assert_eq!(s.back(), Back::Leave, "{name}");
+        }
+    }
+
+    /// Stacked, each Back takes the top one only: the Escape a dialog or viewer gets does not
+    /// also end the modes under it.
+    #[test]
+    fn back_closes_stacked_layers_one_at_a_time() {
+        let mut s = Screen::with_chat(1000.0);
+        record(&mut s);
+        s.rig.app.conversation.toggle_search();
+        multi_select(&mut s);
+        s.settle();
+        photo(&mut s);
+        s.settle();
+        let mut left = vec![
+            Layer::Viewer,
+            Layer::MultiSelect,
+            Layer::ChatSearch,
+            Layer::Recording,
+            Layer::Conversation,
+        ];
+        while left.len() > 2 {
+            assert_eq!(s.layers(), left);
+            assert_eq!(s.depth() as usize, left.len());
+            s.back();
+            left.remove(0);
+        }
+        assert_eq!(s.layers(), left);
+        forward(&mut s);
+        s.settle();
+        assert_eq!(s.back(), Back::Escape);
+        assert_eq!(s.layers(), left, "the recording is still there");
+    }
+
+    #[test]
+    fn back_goes_up_sections_and_the_notification_list() {
+        for (width, section) in [(360.0, Section::Contacts), (1000.0, Section::Todo)] {
+            let mut s = Screen::new(width);
+            s.rig.app.section = section;
+            s.settle();
+            assert_eq!(s.layers(), [Layer::Section]);
+            assert_eq!(s.back(), Back::Done);
+            assert_eq!(s.rig.app.section, Section::Messages);
+            assert_eq!((s.depth(), s.back()), (0, Back::Leave));
+        }
+    }
+
+    /// On a phone the chat covers the list it was opened from: Back closes the chat first, not
+    /// the hidden list.
+    #[test]
+    fn back_from_a_chat_returns_to_the_notification_list() {
+        for width in [360.0, 1000.0] {
+            let mut s = Screen::new(width);
+            s.rig.app.noti_open = true;
+            s.open_chat();
+            assert_eq!(s.layers(), [Layer::Conversation, Layer::Notifications]);
+            assert_eq!(s.back(), Back::Done);
+            assert!(!s.chat_open() && s.rig.app.noti_open);
+            assert_eq!(s.layers(), [Layer::Notifications]);
+            assert_eq!(s.back(), Back::Done);
+            assert!(!s.rig.app.noti_open);
+            assert_eq!(s.depth(), 0);
+        }
+    }
+
+    /// The page has one history entry a level. One dialog over another counts as one, so the
+    /// page hears the depth again after each Back and keeps an entry for the second.
+    #[test]
+    fn the_page_hears_the_depth_again_after_each_back() {
+        let mut s = Screen::new(1000.0);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&heard);
+        let web = crate::web_back::WebBack::new(move |d| sink.borrow_mut().push(d));
+        let mut driver = crate::web_back::Driver::new(web.clone(), &s.ctx);
+        let mut pass = |s: &mut Screen| {
+            for _ in 0..6 {
+                let mut input = egui::RawInput::default();
+                driver.before_pass(&mut s.rig.app, &s.ctx, &mut input);
+                let events = std::mem::take(&mut input.events);
+                s.frame(events);
+            }
+        };
+        s.rig.app.section = Section::Contacts;
+        settings_dialog(&mut s);
+        pass(&mut s);
+        let before = heard.borrow().clone();
+        assert_eq!(before.last(), Some(&2));
+        web.request();
+        pass(&mut s);
+        assert!(heard.borrow().len() > before.len());
+        assert_eq!(heard.borrow().last(), Some(&1));
+    }
+
+    /// The settings dialog, as the rail opens it.
+    fn settings_dialog(s: &mut Screen) {
+        s.rig.app.dialog = Some(crate::dialogs::Dialog::Settings(
+            crate::dialogs::Page::default(),
+        ));
+        s.settle();
+    }
+}

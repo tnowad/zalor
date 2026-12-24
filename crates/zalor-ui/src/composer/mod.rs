@@ -312,8 +312,20 @@ pub(crate) fn request_voice(ctx: &egui::Context, conv: ConvId) {
     ctx.data_mut(|d| d.insert_temp(voice_request_id(), conv));
 }
 
+/// A list the composer has open over the message box, as Back closes it.
+enum OpenPicker {
+    /// `@` or `/` suggestions, for the trigger starting here.
+    Trigger(usize),
+    /// The `@gif` / `@sticker` results.
+    Command,
+    /// The stickers suggested for this text.
+    Stickers(String),
+}
+
 #[derive(Default)]
 pub struct Composer {
+    /// The list drawn last frame, and its conversation.
+    picker: Option<(ConvId, OpenPicker)>,
     drafts: HashMap<ConvId, Draft>,
     emoji: crate::emoji_picker::Picker,
     stickers: stickers::StickerPanel,
@@ -379,10 +391,49 @@ impl Composer {
         self.notice = Some(text);
     }
 
+    /// A recording without a microphone.
+    #[cfg(test)]
+    pub(crate) fn record_for_test(&mut self, conv: &ConvId) {
+        let capture = zalor_audio::Capture::new(16_000);
+        capture.push(&vec![0.2; 32_000], 1);
+        self.voice
+            .start_with(conv, zalor_audio::Recorder::new(capture, Box::new(())));
+    }
+
+    /// Whether a suggestion list or command results show over `conv`'s message box.
+    pub fn picker_open(&self, conv: &ConvId) -> bool {
+        self.picker.as_ref().is_some_and(|(c, _)| c == conv)
+    }
+
+    /// Closes that list, as Escape does; the typed text stays.
+    pub fn close_picker(&mut self) {
+        match self.picker.take() {
+            Some((_, OpenPicker::Trigger(start))) => self.dismissed = Some(start),
+            Some((_, OpenPicker::Command)) => {
+                self.command_dismissed = true;
+                // Or the same `@` would now list members.
+                self.dismissed = Some(0);
+            }
+            Some((_, OpenPicker::Stickers(text))) => self.sticker_suggest.hide(&text),
+            None => {}
+        }
+    }
+
+    /// Whether a voice message for `conv` is being recorded or previewed.
+    pub fn is_recording(&self, conv: &ConvId) -> bool {
+        self.voice.is_active(conv)
+    }
+
+    /// Asks before discarding that recording.
+    pub fn ask_discard_recording(&mut self) {
+        self.voice.ask_discard();
+    }
+
     /// Draws the composer for `conv`.
     #[allow(clippy::too_many_lines)] // one pass: keys, chips, toolbar, input, popup, send
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<ComposerOutput> {
         let mut out = Vec::new();
+        self.picker = None;
         let group = state
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
@@ -934,6 +985,15 @@ impl Composer {
                 draft.replace(0..n, "");
             }
         }
+
+        let picker = if let Some(t) = &trig {
+            Some(OpenPicker::Trigger(t.range.start))
+        } else if cmd.is_some() {
+            Some(OpenPicker::Command)
+        } else {
+            shown.map(|_| OpenPicker::Stickers(draft.text.clone()))
+        };
+        self.picker = picker.map(|p| (conv.clone(), p));
 
         if let Some(text) = self.notice.clone() {
             let text = egui::RichText::new(text).small().color(p.text_secondary);

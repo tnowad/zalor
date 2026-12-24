@@ -175,7 +175,7 @@ mod video_viewer;
 mod voice;
 mod voice_rec;
 mod voice_text_ui;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod web_back;
 mod welcome;
 mod widget_card;

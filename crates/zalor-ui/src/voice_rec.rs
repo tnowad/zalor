@@ -19,6 +19,7 @@ use zalor_audio::{
 };
 use zalor_model::ConvId;
 
+use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
 use crate::input_mode;
@@ -55,6 +56,8 @@ struct Preview {
 pub struct VoiceRecorder {
     active: Option<Active>,
     preview: Option<Preview>,
+    /// Back asked to leave: "discard the recording?" is open.
+    confirming: bool,
 }
 
 /// The text for a microphone failure.
@@ -109,6 +112,12 @@ impl VoiceRecorder {
     pub fn cancel(&mut self) {
         self.active = None;
         self.preview = None;
+        self.confirming = false;
+    }
+
+    /// Asks before discarding the recording (Back).
+    pub fn ask_discard(&mut self) {
+        self.confirming = true;
     }
 
     /// Ends the recording and keeps it to listen to, playing through `output`.
@@ -147,11 +156,12 @@ impl VoiceRecorder {
 
     /// The preview bar: discard, play or pause, the position, send.
     fn show_preview(&mut self, ui: &mut Ui) -> Outcome {
+        let confirming = self.confirming;
         let Some(preview) = &mut self.preview else {
             return Outcome::Recording;
         };
         let p = crate::theme::palette(ui);
-        let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut cancel = !confirming && ui.input(crate::app::plain_escape);
         let mut send = false;
         let mut row = bar_row(ui);
         let ui = &mut row;
@@ -209,6 +219,38 @@ impl VoiceRecorder {
 
     /// Draws the bar in place of the composer, 56 px tall.
     pub fn show(&mut self, ui: &mut Ui) -> Outcome {
+        let outcome = self.show_bar(ui);
+        if !self.confirming {
+            return outcome;
+        }
+        // The bar may have sent or dropped the recording this frame.
+        if !self.is_recording() {
+            self.confirming = false;
+            return outcome;
+        }
+        let (choice, ()) = ConfirmDialog::new(
+            "zalor-voice-discard",
+            t("voice_rec.discard_title"),
+            t("voice_rec.discard"),
+        )
+        .danger()
+        .show(ui.ctx(), |ui| {
+            ui.label(t("voice_rec.discard_body"));
+        });
+        match choice {
+            Some(Choice::Confirm) => {
+                self.cancel();
+                Outcome::Dropped(None)
+            }
+            Some(Choice::Cancel) => {
+                self.confirming = false;
+                outcome
+            }
+            None => outcome,
+        }
+    }
+
+    fn show_bar(&mut self, ui: &mut Ui) -> Outcome {
         if self.preview.is_some() {
             return self.show_preview(ui);
         }
@@ -218,7 +260,7 @@ impl VoiceRecorder {
         let meter = active.recorder.capture.snapshot();
         let elapsed = active.started.elapsed();
         let p = crate::theme::palette(ui);
-        let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut cancel = !self.confirming && ui.input(crate::app::plain_escape);
         let mut send = false;
         let mut stop = false;
         let mut row = bar_row(ui);

@@ -83,16 +83,13 @@ impl Driver {
             // No report until every request is handled: the page has already moved past them.
             self.back.0.requests.set(requests - 1);
             self.quiet = 0;
+            // The page is one entry short now: tell it the depth again even when it is the
+            // same, as with one dialog over another, which count as one level.
+            self.reported = None;
             if app.back(ctx) == Back::Escape {
                 raw_input
                     .events
-                    .extend([true, false].map(|pressed| egui::Event::Key {
-                        key: egui::Key::Escape,
-                        physical_key: None,
-                        pressed,
-                        repeat: false,
-                        modifiers: egui::Modifiers::NONE,
-                    }));
+                    .extend([true, false].map(crate::app::escape_key));
             }
             ctx.request_repaint();
         } else if self.reported != Some(depth) {

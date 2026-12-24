@@ -289,7 +289,7 @@ impl SearchBar {
             .is_some_and(|w| w.has_older() && !w.is_loading_older());
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
         let shift = ui.input(|i| i.modifiers.shift);
-        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let escape = ui.input(crate::app::plain_escape);
         // Too narrow for the count beside the field: it goes on its own line.
         let narrow = ui.available_width() < NARROW_BAR;
         let mut below = None;
