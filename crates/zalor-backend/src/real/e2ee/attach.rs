@@ -104,6 +104,20 @@ pub(in crate::real) fn keyed_url(url: &str, key: &MediaKey) -> String {
     }
 }
 
+/// The name an upload of an encrypted chat goes under. The server can read the upload, so the
+/// file's own name stays inside the encrypted message; only a short extension is kept. PC
+/// sends the real name here (`docs/re/e2ee.md` §5.6).
+pub(in crate::real) fn upload_name(stem: &str, name: &str) -> String {
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map_or_else(
+            || stem.to_owned(),
+            |e| format!("{stem}.{}", e.to_ascii_lowercase()),
+        )
+}
+
 /// What is to be encrypted for an upload.
 pub(in crate::real) enum Plain {
     Bytes(Arc<[u8]>),

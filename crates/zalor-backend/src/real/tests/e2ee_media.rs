@@ -20,20 +20,22 @@ const SECOND: &str = "u2";
 const THIRD: &str = "u4";
 
 /// The other side's devices, by uid.
-struct Others {
-    stores: Vec<(&'static str, E2eeStore)>,
+pub(super) struct Others {
+    pub(super) stores: Vec<(&'static str, E2eeStore)>,
     /// How many uploads the fake server has named the URLs of.
-    named: usize,
+    pub(super) named: usize,
+    /// Every websocket payload the app sent.
+    pub(super) frames: Vec<Vec<u8>>,
 }
 
 impl Others {
-    fn get(&mut self, uid: &str) -> &mut E2eeStore {
+    pub(super) fn get(&mut self, uid: &str) -> &mut E2eeStore {
         &mut self.stores.iter_mut().find(|(u, _)| *u == uid).unwrap().1
     }
 }
 
 /// The upload endpoints: ids count up.
-fn uploads(h: &Harness) {
+pub(super) fn uploads(h: &Harness) {
     let next = Arc::new(AtomicU64::new(1));
     for domain in ["message", "group"] {
         for (path, photo) in [
@@ -89,7 +91,7 @@ fn name_uploads(h: &Harness, conn: &mut ServerConn, named: &mut usize) {
 }
 
 /// The bytes uploaded as the file the fake server calls `url`, decrypted with its key.
-fn uploaded(h: &Harness, url: &str) -> Vec<u8> {
+pub(super) fn uploaded(h: &Harness, url: &str) -> Vec<u8> {
     let (key, bare) = MediaKey::from_url(url).expect("a keyed url").unwrap();
     let id: usize = bare.rsplit('/').next().unwrap().parse().unwrap();
     let chunks: Vec<Vec<u8>> = h
@@ -104,7 +106,7 @@ fn uploaded(h: &Harness, url: &str) -> Vec<u8> {
 }
 
 /// Answers key requests (541) and sender keys (561) until `url` was posted to.
-fn serve_until(
+pub(super) fn serve_until(
     h: &Harness,
     conn: &mut ServerConn,
     others: &mut Others,
@@ -140,6 +142,7 @@ fn serve_until(
         let Ok(Some(f)) = frame else {
             continue;
         };
+        others.frames.push(f.payload.to_vec());
         let v: Value = serde_json::from_slice(&f.payload).unwrap_or_default();
         let data = match f.cmd {
             541 => {
@@ -210,27 +213,33 @@ fn send_all(
     };
     // The contact card's lookups.
     h.http.route("https://friend.test/api/friend/mget-qr", |_| {
-        Ok(reply(ok(&json!({}))))
+        Ok(reply(ok(
+            &json!({(SECOND): "https://qr.example/SECRET-QR"}),
+        )))
     });
     h.http.route(&super::url::<EncryptUserIds>(), |_| {
         Ok(reply(ok(&json!({(SECOND): "global-u2"}))))
     });
     h.http.route(&super::url::<GetProfilesV2>(), |_| {
         Ok(reply(ok(&json!({"changed_profiles": {(SECOND):
-            {"userId": SECOND, "displayName": "Hai", "avatar": "https://a/h.jpg"}}}))))
+            {"userId": SECOND, "displayName": "SecretPerson",
+             "avatar": "https://a/secret-avatar.jpg"}}}))))
     });
     let picture = picture();
-    let voice = b"not really aac".to_vec();
-    let document = b"%PDF the report".to_vec();
+    let voice = b"SECRET-VOICE, not really aac".to_vec();
+    let document = b"%PDF SECRET-CONTENT".to_vec();
     let clip =
         zalor_video::testing::TempClip::new(&zalor_video::testing::sample_clip(10, 10, 5, false));
     let video = std::fs::read(clip.path()).unwrap();
+    let named = tempfile::tempdir().unwrap();
+    let video_path = named.path().join("secret-video-name.mp4");
+    std::fs::write(&video_path, &video).unwrap();
     let sends: Vec<(&str, Command)> = vec![
         (
             "photo",
             Command::Attach(AttachCommand::SendPhotos {
                 conv: conv.clone(),
-                items: source("a.png", &picture),
+                items: source("secret-photo-name.png", &picture),
                 hd: false,
             }),
         ),
@@ -238,14 +247,14 @@ fn send_all(
             "file",
             Command::Attach(AttachCommand::SendFiles {
                 conv: conv.clone(),
-                items: source("r.pdf", &document),
+                items: source("secret-file-name.pdf", &document),
             }),
         ),
         (
             "forward",
             Command::Attach(AttachCommand::SendVoice {
                 conv: conv.clone(),
-                item: source("v.aac", &voice).remove(0),
+                item: source("secret-voice-name.aac", &voice).remove(0),
                 duration_ms: 1000,
             }),
         ),
@@ -257,8 +266,8 @@ fn send_all(
                 gif: zalor_model::GifItem {
                     id: "g".into(),
                     preview_url: "https://g/p.jpg".into(),
-                    normal_url: "https://g/n.gif".into(),
-                    original_url: "https://g/o.gif".into(),
+                    normal_url: "https://g/secret-n.gif".into(),
+                    original_url: "https://g/secret-o.gif".into(),
                     width: 10,
                     height: 10,
                 },
@@ -269,10 +278,10 @@ fn send_all(
             Command::Link(zalor_model::link_preview::LinkCommand::Send {
                 conv: conv.clone(),
                 local_id: LocalId(1_800_000_000_902),
-                text: Box::new(zalor_model::RichText::plain("see https://a.vn")),
+                text: Box::new(zalor_model::RichText::plain("see https://secret-link.vn")),
                 link: Box::new(zalor_model::link_preview::OutLink {
-                    href: "https://a.vn".into(),
-                    title: "A".into(),
+                    href: "https://secret-link.vn".into(),
+                    title: "SecretTitle".into(),
                     desc: String::new(),
                     thumb: String::new(),
                     src: "a.vn".into(),
@@ -287,7 +296,7 @@ fn send_all(
                 conv: conv.clone(),
                 items: vec![OutgoingItem {
                     local_id: LocalId(1_800_000_000_903),
-                    source: MediaSource::Path(clip.path().to_path_buf()),
+                    source: MediaSource::Path(video_path.clone()),
                     size: video.len() as u64,
                 }],
             }),
@@ -352,7 +361,7 @@ fn send_all(
                 }
                 1 => {
                     assert_eq!(uploaded(h, &keyed(&entry["fileUrl"])), document);
-                    assert_eq!(read(&entry["fileName"]), "r.pdf");
+                    assert_eq!(read(&entry["fileName"]), "secret-file-name.pdf");
                 }
                 2 => {
                     let info: Value =
@@ -361,13 +370,13 @@ fn send_all(
                     let key = read(&json!(media::key_param(url).unwrap()));
                     assert_eq!(uploaded(h, &media::with_key_param(url, &key)), voice);
                 }
-                3 => assert_eq!(read(&entry["href"]), "https://g/o.gif"),
-                4 => assert_eq!(read(&entry["href"]), "https://a.vn"),
+                3 => assert_eq!(read(&entry["href"]), "https://g/secret-o.gif"),
+                4 => assert_eq!(read(&entry["href"]), "https://secret-link.vn"),
                 _ => {
                     let info: Value =
                         serde_json::from_str(entry["msgInfo"].as_str().unwrap()).unwrap();
                     if n == 6 {
-                        assert_eq!(read(&info["title"]), "Hai");
+                        assert_eq!(read(&info["title"]), "SecretPerson");
                         assert!(read(&info["desc"]).contains("global-u2"));
                     } else {
                         let url = info["videoUrl"].as_str().unwrap();
@@ -402,6 +411,63 @@ fn send_all(
             );
         }
     }
+    // What the server can read of all of it holds nothing of what was sent.
+    assert!(
+        in_clear(h, &others.frames, b"isE2EE"),
+        "the search reads params"
+    );
+    for secret in [
+        &b"secret-photo-name"[..],
+        b"secret-file-name",
+        b"SECRET-CONTENT",
+        b"secret-voice-name",
+        b"SECRET-VOICE",
+        b"secret-video-name",
+        &video[..48],
+        &picture[..48],
+        b"secret-o.gif",
+        b"secret-n.gif",
+        b"secret-link",
+        b"SecretTitle",
+        b"SecretPerson",
+        b"secret-avatar",
+        b"SECRET-QR",
+    ] {
+        assert!(
+            !in_clear(h, &others.frames, secret),
+            "{} left in clear",
+            String::from_utf8_lossy(secret)
+        );
+    }
+}
+
+/// Whether `what` can be read by the server: in an address, a header, a form field, the params
+/// (opened with the session key), an uploaded part or its name, or a websocket frame.
+pub(super) fn in_clear(h: &Harness, frames: &[Vec<u8>], what: &[u8]) -> bool {
+    let has = |hay: &[u8]| hay.windows(what.len()).any(|w| w == what);
+    let requests = h.http.requests();
+    requests.iter().any(|r| {
+        let fields: Vec<(String, String)> = r
+            .url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .chain(r.form.iter().flatten().cloned())
+            .collect();
+        has(r.url.as_str().as_bytes())
+            || r.headers.iter().any(|(_, v)| has(v.as_bytes()))
+            || fields.iter().any(|(k, v)| {
+                has(v.as_bytes())
+                    || (k == "params"
+                        && cipher()
+                            .cipher()
+                            .decrypt(v)
+                            .is_ok_and(|p| has(p.as_bytes())))
+            })
+            || r.multipart
+                .iter()
+                .flat_map(|m| &m.parts)
+                .any(|p| has(&p.data) || p.file_name.as_deref().is_some_and(|n| has(n.as_bytes())))
+    }) || frames.iter().any(|f| has(f))
 }
 
 #[test]
@@ -415,17 +481,19 @@ fn every_kind_goes_encrypted_to_a_peer() {
     let mut others = Others {
         stores: vec![(PEER, phone)],
         named: 0,
+        frames: Vec::new(),
     };
     send_all(&mut h, &mut conn, &mut others, &u3(), false);
 }
 
 /// The group `g1` of this account, `u2` and `u4`, whose members have sent their sender keys.
-fn group_of_three() -> (Harness, ServerConn, Others) {
+pub(super) fn group_of_three() -> (Harness, ServerConn, Others) {
     let (_, mine) = devices();
     let to_pc = Address::new(UID, 2);
     let mut others = Others {
         stores: Vec::new(),
         named: 0,
+        frames: Vec::new(),
     };
     for uid in [SECOND, THIRD] {
         let mut s = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
@@ -557,6 +625,7 @@ fn forwards_into_an_encrypted_chat_go_by_kind() {
     let mut others = Others {
         stores: vec![(PEER, phone)],
         named: 0,
+        frames: Vec::new(),
     };
     let document = b"%PDF forwarded".to_vec();
     h.http

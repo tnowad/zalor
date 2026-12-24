@@ -351,7 +351,11 @@ async fn send_one_photo<T: Transport + 'static>(
         e2ee: encrypted,
         kind: UploadKind::Photo,
         dest: dest.clone(),
-        file_name: p.file_name,
+        file_name: if encrypted {
+            super::e2ee::attach::upload_name("photo", &p.file_name)
+        } else {
+            p.file_name
+        },
         client_id: client_id(item.local_id),
         data: data.into(),
         chunk_size: CHUNK_SIZE,
@@ -512,7 +516,7 @@ async fn send_voice_encrypted<T: Transport + 'static>(
         e2ee: true,
         kind: UploadKind::File,
         dest: dest.clone(),
-        file_name: item.source.name(),
+        file_name: super::e2ee::attach::upload_name("voice", &item.source.name()),
         client_id: client_id(item.local_id),
         data: data.into(),
         chunk_size: CHUNK_SIZE,
@@ -674,7 +678,11 @@ async fn send_one_file<T: Transport + 'static>(
         e2ee: encrypted,
         kind: UploadKind::File,
         dest: dest.clone(),
-        file_name: name.clone(),
+        file_name: if encrypted {
+            super::e2ee::attach::upload_name("file", &name)
+        } else {
+            name.clone()
+        },
         client_id: client_id(item.local_id),
         data,
         chunk_size: CHUNK_SIZE,

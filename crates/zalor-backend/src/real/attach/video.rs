@@ -151,7 +151,7 @@ async fn send_encrypted<T: Transport + 'static>(
     use super::super::e2ee::attach;
 
     let video = attach::encrypt_to_disk(live, attach::Plain::Path(path.into()), cancel).await?;
-    let name = item.source.name();
+    let name = attach::upload_name("video", &item.source.name());
     let url = upload_video(live, conv, item, dest, &name, video.data, cancel).await?;
     let video_url = attach::keyed_url(&url, &video.key);
     let id = client_id(item.local_id);
