@@ -47,7 +47,7 @@ pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, chat:
             log::info!("e2ee: turning encryption off failed: {e}");
             return failed(&live);
         }
-        super::disable_peer(&live, peer);
+        super::disable_peer(&live, peer, true);
     });
 }
 

@@ -28,6 +28,7 @@
 //! - [`protocol`]: request and answer shapes (`listParams`, `e2ee` ext, 541
 //!   bundles, 543/544/545 session setup, 563 thread list).
 //! - [`group`]: sender keys (group E2EE).
+//! - [`trust`]: remembered identity keys and the notices about them.
 
 pub mod content;
 pub mod group;
@@ -38,6 +39,7 @@ pub mod outgoing;
 pub mod protocol;
 pub mod session;
 pub mod store;
+pub mod trust;
 pub mod wire;
 
 mod b64;

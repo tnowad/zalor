@@ -38,6 +38,10 @@ pub struct Snapshot {
     /// in caches written before it was kept.
     #[serde(default)]
     pub mentions: Vec<ConvId>,
+    /// Cached messages of encrypted chats that came in the clear. Absent in caches written
+    /// before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unencrypted: Vec<crate::ids::MsgId>,
     /// Which stretches of each group's history the cloud verified (`cloud_segment`). Absent in
     /// caches written before it was kept: every restored window is then fetched once.
     #[serde(default, skip_serializing_if = "SegmentLog::is_empty")]
@@ -71,7 +75,7 @@ impl State {
         let account = self.account().or(self.kept_account.as_ref())?.clone();
         let mut profiles: Vec<Profile> = self.profiles.values().cloned().collect();
         profiles.sort_by(|a, b| a.user_id.cmp(&b.user_id));
-        let messages = self
+        let messages: Vec<CachedMessages> = self
             .order
             .iter()
             .filter_map(|id| {
@@ -110,6 +114,12 @@ impl State {
             .collect();
         let mut mentions: Vec<ConvId> = self.list.mentions.iter().cloned().collect();
         mentions.sort();
+        let unencrypted = messages
+            .iter()
+            .flat_map(|c| &c.messages)
+            .filter(|m| self.unencrypted.contains(&m.server_id))
+            .map(|m| m.server_id.clone())
+            .collect();
         Some(Snapshot {
             version: SNAPSHOT_VERSION,
             account,
@@ -117,6 +127,7 @@ impl State {
             conversations: self.conversations().cloned().collect(),
             messages,
             mentions,
+            unencrypted,
             segments: self.segments.clone(),
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
@@ -142,6 +153,7 @@ impl State {
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
         self.restore_vanish(snapshot.vanish);
+        self.mark_unencrypted(snapshot.unencrypted);
         for p in snapshot.profiles {
             self.profiles.entry(p.user_id.clone()).or_insert(p);
         }

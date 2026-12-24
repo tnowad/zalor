@@ -37,6 +37,8 @@ pub(crate) struct SessionSpec {
 pub(crate) struct SessionOutput {
     pub chunks: Vec<Vec<u8>>,
     pub failures: Vec<BatchFailure>,
+    /// The sender identity keys of the metadata ciphers.
+    pub sender_keys: Vec<Vec<u8>>,
 }
 
 zalo_redact::redacted_debug!(
@@ -542,6 +544,10 @@ async fn process<I: SyncIo>(
                         m.plaintext.len()
                     );
                     session = Some(m.session.clone());
+                    let key = m.sender_identity.to_bytes().to_vec();
+                    if !out.sender_keys.contains(&key) {
+                        out.sender_keys.push(key);
+                    }
                     m.plaintext
                 }
                 BatchType::Message => {

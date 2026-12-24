@@ -616,6 +616,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
 
 mod chat_list;
 mod e2ee;
+mod e2ee_trust;
 mod expiry;
 mod files;
 mod group_create;

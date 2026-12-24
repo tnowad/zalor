@@ -402,6 +402,8 @@ mod shell {
         ctx: egui::Context,
         app: UiApp,
         textures: Textures,
+        /// The window's size.
+        size: [usize; 2],
         time: f64,
         last: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
         commands: mpsc::Receiver<Command>,
@@ -415,6 +417,10 @@ mod shell {
 
         /// A shell whose settings mute `muted` conversations.
         pub(super) fn with_mutes(setup: impl FnOnce(&mut ModelCore), muted: &[&str]) -> Self {
+            Self::build(setup, muted, SIZE)
+        }
+
+        fn build(setup: impl FnOnce(&mut ModelCore), muted: &[&str], size: [usize; 2]) -> Self {
             let (tx, commands) = mpsc::channel();
             let model = SharedModel::new(
                 Box::new(tx),
@@ -449,6 +455,7 @@ mod shell {
                     ..crate::app_prefs::AppPrefs::default()
                 }),
                 textures: Textures::default(),
+                size,
                 time: 0.0,
                 last: None,
                 commands,
@@ -460,7 +467,8 @@ mod shell {
 
         pub(super) fn frame(&mut self, events: Vec<egui::Event>) {
             self.time += 1.0 / 60.0;
-            let screen = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+            let screen =
+                Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32));
             let raw = egui::RawInput {
                 screen_rect: Some(screen),
                 events,
@@ -599,7 +607,7 @@ mod shell {
         pub(super) fn canvas(&self) -> Canvas {
             let (shapes, ppp) = self.last.clone().expect("a frame");
             let primitives = self.ctx.tessellate(shapes, ppp);
-            let mut canvas = Canvas::new(SIZE, Color32::WHITE);
+            let mut canvas = Canvas::new(self.size, Color32::WHITE);
             canvas.draw(&primitives, &self.textures);
             canvas
         }
@@ -861,6 +869,77 @@ mod shell {
     fn main_shell(core: &mut ModelCore) {
         sign_in(core);
         chats(core, chrono::Local::now().timestamp_millis());
+    }
+
+    /// An encrypted chat with what it tells about trust: the notices, and messages that came in
+    /// the clear.
+    fn trust(conv: &str, notice: zalor_model::e2ee::SecurityNotice, size: [usize; 2]) -> Shell {
+        Shell::build(
+            |core| {
+                main_shell(core);
+                let id = ConvId::new(conv);
+                open(core, conv);
+                core.apply(ClientEvent::E2eeStatus {
+                    conv: id.clone(),
+                    status: Some(zalor_model::E2eeStatus::Ready),
+                });
+                core.apply(ClientEvent::Unencrypted {
+                    msgs: vec![MsgId::new("s2"), MsgId::new("s4")],
+                });
+                let base = day_at(0, 9, 10);
+                let text = |t: &str| MessageBody::Text(t.into());
+                core.apply(ClientEvent::HistoryLoaded {
+                    conv: id.clone(),
+                    messages: vec![
+                        msg(1, "f0", ts(base, 0), text("The tickets are booked")),
+                        msg(2, "f0", ts(base, 1), text("Send the money to this account")),
+                        msg(3, "me", ts(base, 3), text("Which one?")),
+                        msg(
+                            4,
+                            "f1",
+                            ts(base, 5),
+                            photo("https://cdn.test/a.jpg", 240, 160),
+                        ),
+                        msg(
+                            5,
+                            "me",
+                            ts(base, 6),
+                            MessageBody::RichText(zalor_model::RichText {
+                                text: "Is this one from you?".into(),
+                                quote: Some(zalor_model::ReplyQuote {
+                                    sender: Some(UserId::new("f0")),
+                                    msg: Some(MsgId::new("s2")),
+                                    text: "Send the money to this account".into(),
+                                    thumb_url: None,
+                                }),
+                                ..zalor_model::RichText::default()
+                            }),
+                        ),
+                    ],
+                    has_older: false,
+                });
+                core.apply(ClientEvent::E2eeNotice { conv: id, notice });
+            },
+            &[],
+            size,
+        )
+    }
+
+    pub(super) fn trust_key(size: [usize; 2]) -> Shell {
+        let notice = zalor_model::e2ee::SecurityNotice {
+            changed: vec![UserId::new("f0")],
+            added: vec![UserId::new("f1"), UserId::new("f2")],
+            off: false,
+        };
+        trust("g:0", notice, size)
+    }
+
+    pub(super) fn trust_off(size: [usize; 2]) -> Shell {
+        let notice = zalor_model::e2ee::SecurityNotice {
+            off: true,
+            ..Default::default()
+        };
+        trust("u:1", notice, size)
     }
 
     pub(super) fn login() -> Shell {
@@ -2341,6 +2420,36 @@ fn snapshot_new_screens() {
             continue;
         }
         shell().canvas().save(&dir.join(format!("{name}.png")));
+    }
+}
+
+/// The encryption notices and marks, at desktop and phone size.
+#[test]
+fn snapshot_e2ee_trust() {
+    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).expect("create the snapshot folder");
+    for (size, device) in [([1200, 900], "desktop"), ([390, 780], "phone")] {
+        for (name, row, make) in [
+            (
+                "key",
+                "Weekend hiking club",
+                shell::trust_key as fn([usize; 2]) -> shell::Shell,
+            ),
+            ("off", "Dang Quan", shell::trust_off),
+        ] {
+            let mut shell = make(size);
+            // A phone starts on the chat list.
+            if device == "phone" {
+                shell.click_text(row);
+                shell.frames(6);
+            }
+            shell
+                .canvas()
+                .save(&dir.join(format!("e2ee-{name}-{device}.png")));
+        }
     }
 }
 

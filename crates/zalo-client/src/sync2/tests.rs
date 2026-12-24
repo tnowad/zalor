@@ -424,6 +424,11 @@ async fn full_run_decrypts_maps_and_disposes() {
     assert_eq!(result.message_count(), 4);
     assert_eq!(result.unresolved(), 0);
     assert!(result.incomplete.is_none());
+    // The key the phone signed with is handed on to be checked, once.
+    assert_eq!(
+        result.sender_keys,
+        vec![phone.key.public.to_bytes().to_vec()]
+    );
 
     // The unknown sender stays unresolved; the message without a global id is keyed by cliMsgId.
     let anon = group.messages.iter().find(|m| m.msg_id == "0").unwrap();

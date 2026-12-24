@@ -52,6 +52,20 @@ pub(in crate::real) fn is_peer<T: Transport + 'static>(live: &Live<T>, peer: &st
     live.e2ee.is_peer(peer)
 }
 
+/// Said when encryption was turned on for a chat while a plain upload to it ran.
+pub(in crate::real) const TURNED_ON: &str = "e2ee.turned_on";
+
+/// Refuses the send that follows a plain upload when `dest` became encrypted meanwhile.
+pub(in crate::real) fn still_plain<T: Transport + 'static>(
+    live: &Live<T>,
+    dest: &Dest,
+) -> Result<(), String> {
+    if encrypted(live, dest) {
+        return Err(TURNED_ON.into());
+    }
+    Ok(())
+}
+
 /// Encrypts a file for an E2EE upload: the ciphertext and its key.
 pub(in crate::real) fn encrypt_file(data: &[u8]) -> (Vec<u8>, MediaKey) {
     media::encrypt(&mut rand_core::OsRng, data)

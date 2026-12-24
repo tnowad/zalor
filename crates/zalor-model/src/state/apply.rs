@@ -229,6 +229,8 @@ impl State {
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
+            ClientEvent::Unencrypted { msgs } => self.mark_unencrypted(msgs),
+            ClientEvent::E2eeNotice { conv, notice } => self.set_security_notice(conv, notice),
             ClientEvent::Password(event) => self.apply_password(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -350,6 +352,8 @@ impl State {
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
+                | ClientEvent::Unencrypted { .. }
+                | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)
         )

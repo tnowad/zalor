@@ -1,0 +1,212 @@
+//! What the user is told about trust in encrypted chats (`docs/re/e2ee.md` §13): messages
+//! that came in the clear, changed keys and new devices, and encryption turned off, which
+//! holds sends until the user has seen it. Nothing here sends anything to Zalo.
+
+use std::sync::atomic::Ordering;
+
+use zalor_model::e2ee::SecurityNotice;
+use zalor_model::{AttachCommand, ClientEvent, Command, ConvId, LocalId, UserId};
+
+use super::{Live, ThreadKind, Transport, Vault, conv, map};
+
+/// Why a send waits: encryption was turned off and the user has not yet agreed.
+pub(in crate::real) const OFF_UNCONFIRMED: &str = "e2ee.off_unconfirmed";
+/// Why a send waits: the key store cannot be opened, so which chats are encrypted is only
+/// known once the server's list has arrived.
+pub(in crate::real) const NOT_LISTED_YET: &str = "e2ee.not_listed_yet";
+
+fn event<T: Transport + 'static>(live: &Live<T>, chat: &str) {
+    let notice = live.e2ee.store().trust.notice(chat);
+    live.emit(ClientEvent::E2eeNotice {
+        conv: ConvId::new(chat),
+        notice: SecurityNotice {
+            off: notice.off,
+            changed: notice.changed.iter().map(UserId::new).collect(),
+            added: notice.added.iter().map(UserId::new).collect(),
+        },
+    });
+}
+
+/// Every stored notice, for a new connection (they outlive restarts until closed).
+pub(super) fn announce_all<T: Transport + 'static>(live: &Live<T>) {
+    let chats: Vec<String> = live
+        .e2ee
+        .store()
+        .trust
+        .notices()
+        .map(|(c, _)| c.to_owned())
+        .collect();
+    for chat in chats {
+        event(live, &chat);
+    }
+}
+
+/// Puts key changes noticed so far into chats: into `chat` those of `members` (and of this
+/// account's own devices), and into each contact's 1-1 chat their own. One notice per chat,
+/// however many people or messages.
+pub(super) fn deliver<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: Option<&ConvId>,
+    members: &[String],
+) {
+    let touched = {
+        let mut store = live.e2ee.store();
+        let peers: Vec<String> = store.peers.keys().cloned().collect();
+        let touched = store
+            .trust
+            .deliver(&live.uid, chat.map(ConvId::as_str), members, |uid| {
+                peers
+                    .iter()
+                    .any(|p| p == uid)
+                    .then(|| conv(uid).as_str().to_owned())
+            });
+        if !touched.is_empty() {
+            live.e2ee.save(&store);
+        }
+        touched
+    };
+    for chat in touched {
+        event(live, &chat);
+    }
+}
+
+/// `chat` is encrypted, as of `ts`.
+pub(super) fn turned_on<T: Transport + 'static>(live: &Live<T>, chat: &ConvId, ts: i64) {
+    let was_off = {
+        let mut store = live.e2ee.store();
+        let since = store.trust.note_encrypted(chat.as_str(), ts);
+        let was_off = store.trust.clear_off(chat.as_str());
+        if since || was_off {
+            live.e2ee.save(&store);
+        }
+        was_off
+    };
+    if was_off {
+        event(live, chat.as_str());
+    }
+}
+
+/// `chat` stopped being encrypted, and not because the user asked for it: say so, and hold
+/// sends until they have seen it.
+pub(super) fn turned_off<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
+    let news = {
+        let mut store = live.e2ee.store();
+        let news = store.trust.set_off(chat.as_str());
+        if news {
+            live.e2ee.save(&store);
+        }
+        news
+    };
+    if news {
+        log::info!("e2ee: a chat is no longer encrypted; sends wait for the user");
+        event(live, chat.as_str());
+    }
+}
+
+/// The user closed `chat`'s notice.
+pub(in crate::real) fn acknowledge<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
+    let mut store = live.e2ee.store();
+    store.trust.acknowledge(chat.as_str());
+    live.e2ee.save(&store);
+}
+
+/// Why nothing may be sent to `chat` for now.
+pub(in crate::real) fn held<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+) -> Option<&'static str> {
+    if live.e2ee.store().trust.is_off(chat.as_str()) {
+        return Some(OFF_UNCONFIRMED);
+    }
+    (matches!(live.e2ee.vault, Vault::Locked) && !live.e2ee.listed.load(Ordering::Relaxed))
+        .then_some(NOT_LISTED_YET)
+}
+
+/// The chat a send command writes to, and the rows that show it.
+fn target(command: &Command) -> Option<(&ConvId, Vec<LocalId>)> {
+    use zalor_model::gif::GifCommand;
+    use zalor_model::link_preview::LinkCommand;
+    Some(match command {
+        Command::SendText { conv, local_id, .. }
+        | Command::SendRich { conv, local_id, .. }
+        | Command::SendUrgent { conv, local_id, .. }
+        | Command::SendSticker { conv, local_id, .. }
+        | Command::Gif(GifCommand::Send { conv, local_id, .. })
+        | Command::Link(LinkCommand::Send { conv, local_id, .. }) => (conv, vec![*local_id]),
+        Command::Attach(a) => match a {
+            AttachCommand::SendPhotos { conv, items, .. }
+            | AttachCommand::SendFiles { conv, items }
+            | AttachCommand::SendVideos { conv, items } => {
+                (conv, items.iter().map(|i| i.local_id).collect())
+            }
+            AttachCommand::SendVoice { conv, item, .. } => (conv, vec![item.local_id]),
+            AttachCommand::SendContactCard { conv, local_id, .. }
+            | AttachCommand::SendBankCard { conv, local_id, .. } => (conv, vec![*local_id]),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// Fails a send command whose chat is [`held`]. Returns whether it did. Forwards and tasks
+/// check per chat themselves.
+pub(in crate::real) fn refuse<T: Transport + 'static>(live: &Live<T>, command: &Command) -> bool {
+    let Some((chat, rows)) = target(command) else {
+        return false;
+    };
+    let Some(reason) = held(live, chat) else {
+        return false;
+    };
+    for local_id in rows {
+        live.emit(ClientEvent::SendFailed {
+            conv: chat.clone(),
+            local_id,
+            reason: reason.to_owned(),
+        });
+    }
+    true
+}
+
+/// Whether a message that came in the clear into `chat` is to be marked: the chat is
+/// encrypted, and the message was either pushed live or is newer than that (what was written
+/// before encryption was turned on is not marked).
+pub(in crate::real) fn unencrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+    ts: Option<i64>,
+    pushed: bool,
+) -> bool {
+    let Some((kind, id)) = map::parse_conv(chat) else {
+        return false;
+    };
+    let store = live.e2ee.store();
+    let encrypted = store.trust.is_off(chat.as_str())
+        || match kind {
+            ThreadKind::User => store.is_peer(id),
+            ThreadKind::Group => store.is_group(id),
+        };
+    encrypted
+        && (pushed
+            || store
+                .trust
+                .encrypted_since(chat.as_str())
+                .zip(ts)
+                .is_none_or(|(since, ts)| ts >= since))
+}
+
+impl<T: Transport + 'static> Live<T> {
+    /// The keys the phone signed a message sync with: remembered in the key store. Returns
+    /// whether one differs from what is known (`docs/re/e2ee.md` §13.5).
+    pub(in crate::real) fn note_sync_keys(&self, keys: &[Vec<u8>]) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        let mut store = self.e2ee.store();
+        let mut changed = false;
+        for key in keys {
+            changed |= store.trust.observe_sync_sender(&self.uid, key);
+        }
+        self.e2ee.save(&store);
+        changed
+    }
+}

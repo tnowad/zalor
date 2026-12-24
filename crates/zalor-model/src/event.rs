@@ -417,6 +417,15 @@ pub enum ClientEvent {
     E2eeDowngradeOffer {
         conv: ConvId,
     },
+    /// These messages of encrypted chats came without encryption. Sent before the messages.
+    Unencrypted {
+        msgs: Vec<MsgId>,
+    },
+    /// What `conv` has to tell about its encryption; empty when there is nothing any more.
+    E2eeNotice {
+        conv: ConvId,
+        notice: crate::e2ee::SecurityNotice,
+    },
     /// The phone-and-password login ([`crate::password_login`]).
     Password(crate::password_login::PasswordEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
@@ -545,6 +554,8 @@ zalo_redact::redacted_debug!(
         MyProfile,
         E2eeStatus,
         E2eeDowngradeOffer,
+        Unencrypted,
+        E2eeNotice,
         EmojiSheetLoaded,
         GroupCreated,
         GroupTopMembers,

@@ -300,6 +300,10 @@ async fn send_photos<T: Transport + 'static>(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one upload, from the file to the send"
+)]
 async fn send_one_photo<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
@@ -377,6 +381,7 @@ async fn send_one_photo<T: Transport + 'static>(
             msg_id: Some(id.as_str().to_owned()),
         });
     }
+    super::e2ee::attach::still_plain(live, dest)?;
     // The optimistic row shows the picture from now on.
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: conv.clone(),
@@ -475,6 +480,10 @@ pub(super) fn file_refusal(name: &str, size: u64) -> Option<String> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one upload, from the file to the send"
+)]
 async fn send_one_file<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
@@ -562,6 +571,7 @@ async fn send_one_file<T: Transport + 'static>(
             msg_id: Some(id.as_str().to_owned()),
         });
     }
+    super::e2ee::attach::still_plain(live, &dest)?;
     let ttl = live.ttl_of_dest(&dest);
     let send = SendFile {
         dest,

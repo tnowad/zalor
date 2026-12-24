@@ -2437,6 +2437,11 @@ impl UiApp {
                             core.dispatch_all(command);
                             None
                         }
+                        ConversationAction::CloseSecurityNotice => {
+                            let command = core.state_mut().acknowledge_security(conv);
+                            core.dispatch_all(command);
+                            None
+                        }
                         ConversationAction::NewGroup => {
                             self.chat_list.open_new_group();
                             None

@@ -200,10 +200,17 @@ impl Rows {
         board: u64,
         divider: Option<u64>,
         touch: bool,
+        plain: &dyn Fn(&Message) -> bool,
         expanded: &HashSet<u64>,
         cache: &HashMap<HeightKey, f32>,
     ) -> Self {
         let mut specs = row_specs_with(messages, group, divider, expanded);
+        // A message that came in the clear into an encrypted chat always shows its time line,
+        // which carries the mark.
+        for (i, spec) in specs.iter_mut().enumerate() {
+            let shown = &messages[i..(i + usize::from(spec.album).max(1)).min(messages.len())];
+            spec.time |= shown.iter().any(|m| plain(m));
+        }
         // Only rows that are taller under a finger take it, so the others keep their heights.
         for (spec, m) in specs.iter_mut().zip(messages) {
             spec.touch = touch && taller_under_a_finger(m, spec);

@@ -163,7 +163,9 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
     build: &mut BuildEntry<'_>,
 ) -> Result<MsgId, String> {
     let _work = live.e2ee.work.lock().await;
-    prepare_peer(live, peer).await?;
+    let prepared = prepare_peer(live, peer).await;
+    super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
+    prepared?;
     let list = {
         let mut store = live.e2ee.store();
         let ours = store.local.as_ref().map(|l| l.registration_id);

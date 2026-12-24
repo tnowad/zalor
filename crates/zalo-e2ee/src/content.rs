@@ -40,6 +40,9 @@ pub struct DecryptedMessage {
     /// Global user ids found (mentions, the quoted message's owner): map them with
     /// `/api/gid/decrypt` and call [`apply_user_ids`].
     pub global_ids: Vec<String>,
+    /// What the message shows was a ciphertext. `false` means it came in the clear although
+    /// it arrived the encrypted way (nothing to decrypt, or a plain link to the media).
+    pub sealed: bool,
 }
 
 zalo_redact::redacted_debug!(
@@ -59,6 +62,7 @@ pub fn decrypt_message(
 ) -> Result<DecryptedMessage> {
     let mut out = DecryptedMessage::default();
     let msg_type = msg["msgType"].as_str().unwrap_or("webchat").to_owned();
+    out.sealed = payload_is_cipher(msg, &msg_type);
     let field = |v: &mut Value, dec: &mut dyn FnMut(&str) -> Result<Vec<u8>>| -> Result<()> {
         if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
             *v = Value::String(text(dec(s)?));
@@ -171,6 +175,33 @@ pub fn decrypt_message(
     Ok(out)
 }
 
+/// Whether the part of `msg` the user sees is a ciphertext (before decryption): the text, the
+/// key of the media's URL, or the sticker's number. Decrypting it then has to succeed, so a
+/// `true` here holds for a message that is shown.
+fn payload_is_cipher(msg: &Value, msg_type: &str) -> bool {
+    let filled = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    let keyed = |v: &Value| {
+        v.as_str()
+            .and_then(media::key_param)
+            .is_some_and(|c| !c.is_empty())
+    };
+    let c = &msg["content"];
+    match msg_type {
+        "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg" => {
+            keyed(&c["href"])
+        }
+        "chat.sticker" => filled(&c["id"]),
+        _ => match c {
+            Value::Object(o) => {
+                // A link or card: its address must not have travelled in the clear.
+                let open_link = o.get("href").is_some_and(|h| filled(h) && !keyed(h));
+                !open_link && (filled(&c["title"]) || filled(&c["params"]))
+            }
+            v => filled(v),
+        },
+    }
+}
+
 fn content_obj(o: &mut Map<String, Value>) -> Result<&mut Map<String, Value>> {
     o.get_mut("content")
         .and_then(Value::as_object_mut)
@@ -272,6 +303,30 @@ mod tests {
             [("g1".to_owned(), "77".to_owned())].into_iter().collect();
         apply_user_ids(&mut m, &ids);
         assert_eq!(m["mentions"][0]["uid"], "77");
+    }
+
+    #[test]
+    fn what_came_in_the_clear_is_not_called_sealed() {
+        let sealed = |mut m: Value| decrypt_message(&mut m, dec).unwrap().sealed;
+        assert!(sealed(json!({"content": "X:hi"})));
+        assert!(!sealed(json!({"content": ""})));
+        assert!(!sealed(
+            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg"}})
+        ));
+        assert!(sealed(
+            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg?e2esession=X:K"}})
+        ));
+        assert!(!sealed(
+            json!({"msgType": "chat.sticker", "content": {"id": 5, "catId": 6}})
+        ));
+        assert!(!sealed(
+            json!({"msgType": "chat.gif", "content": {"href": "https://f/a.gif"}})
+        ));
+        assert!(!sealed(json!({"msgType": "chat.recommended",
+            "content": {"href": "https://evil", "title": "X:t"}})));
+        assert!(sealed(
+            json!({"content": {"title": "X:t", "params": "X:p"}})
+        ));
     }
 
     #[test]

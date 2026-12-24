@@ -195,6 +195,14 @@ async fn forward_one<T: Transport + 'static>(
             .contains(zalo_e2ee::media::KEY_PARAM);
     let mut sent = Vec::new();
     let mut failed = Vec::new();
+    let mut targets = targets;
+    targets.retain(|t| match super::e2ee::trust::held(live, t) {
+        Some(why) => {
+            failed.push((t.clone(), why.to_owned()));
+            false
+        }
+        None => true,
+    });
     let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = targets
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));

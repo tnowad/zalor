@@ -17,6 +17,8 @@
 //! - Lifecycle: 549 prekey requests (542 refill, 540 renewal), 548 key deletions, 550
 //!   unsupported devices, 580/581 E2EE off/on with a peer.
 //! - Groups ([`group`]): sender keys over 561, `/api/e2ee/pc/group/sms`, 552/514 messages.
+//! - Trust ([`trust`]): messages that came in the clear are marked, changed keys are told
+//!   once, and a chat whose encryption was turned off holds sends until the user has seen it.
 //! - Delivery receipts of E2EE 1-1 messages go to `/api/e2ee/pc/t/message/delivered`.
 //!
 //! The store is `<data dir>/e2ee/<uid>.json`, mode 0600, sealed with AES-256-GCM under a key
@@ -28,6 +30,7 @@ pub(super) mod group;
 pub(super) mod off;
 mod send;
 mod sessions;
+pub(super) mod trust;
 mod vault;
 
 pub(in crate::real) use send::*;
@@ -55,6 +58,9 @@ use zalor_model::e2ee::UNREADABLE_TEXT;
 use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, map};
+
+/// The cmds of live 1-1 and group pushes.
+const LIVE_PUSHES: [i64; 2] = [501, 521];
 
 /// Directory of the stores, below the data directory.
 const STORE_DIR: &str = "e2ee";
@@ -93,6 +99,8 @@ pub(super) struct E2ee {
     /// Server id to `cliMsgId` of what this computer sent encrypted: those are not echoed
     /// back, and a recall or delete has to name them.
     sent: Mutex<std::collections::HashMap<String, i64>>,
+    /// Whether the server's list of encrypted chats arrived since the start.
+    listed: std::sync::atomic::AtomicBool,
 }
 
 impl E2ee {
@@ -141,6 +149,7 @@ impl E2ee {
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
             sent: Mutex::default(),
+            listed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -240,6 +249,7 @@ fn emit_statuses<T: Transport + 'static>(live: &Live<T>) {
             status: Some(status.clone()),
         });
     }
+    trust::announce_all(live);
 }
 
 /// Marks `peer` as an E2EE peer (when it was not) and tells the model.
@@ -247,6 +257,7 @@ fn learn_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, device: Option
     if peer.is_empty() || peer == live.uid || peer == "0" {
         return;
     }
+    trust::turned_on(live, &conv(peer), map::now().millis());
     let new = {
         let mut store = live.e2ee.store();
         let new = !store.is_peer(peer);
@@ -280,6 +291,7 @@ pub(super) fn connected<T: Transport + 'static>(
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = handle;
     emit_statuses(live);
+    trust::deliver(live, None, &[]);
     tokio::spawn(refresh(live.clone()));
 }
 
@@ -307,31 +319,64 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
 async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
     match live.api.call_api(&GetE2eeGroups, &live.codec).await {
         Ok(data) => {
-            let mut store = live.e2ee.store();
-            let mut changed = false;
-            for g in e2ee_group_ids(&data) {
-                changed |= store.learn_group(&g);
+            let groups = e2ee_group_ids(&data);
+            {
+                let mut store = live.e2ee.store();
+                let mut changed = false;
+                for g in &groups {
+                    changed |= store.learn_group(g);
+                }
+                if changed {
+                    live.e2ee.save(&store);
+                }
             }
-            if changed {
-                live.e2ee.save(&store);
+            for g in groups {
+                let chat = map::conv_id(ThreadKind::Group, &g);
+                trust::turned_on(live, &chat, map::now().millis());
             }
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
     }
 }
 
-/// The 563 list replaces the known peers (and their devices).
+/// The 563 list replaces the known peers (and their devices). A contact it no longer has is
+/// not silently sent to in the clear: their chat says encryption is off and holds sends.
 fn apply_list<T: Transport + 'static>(live: &Live<T>, list: protocol::E2eeList) {
-    let mut store = live.e2ee.store();
-    store.peers.clear();
-    for (uid, devices) in list.threads {
-        store.peers.entry(uid).or_default().devices = devices.into_iter().collect();
+    let (listed, gone): (Vec<String>, Vec<String>) = {
+        let mut store = live.e2ee.store();
+        let mut old = std::mem::take(&mut store.peers);
+        for (uid, devices) in list.threads {
+            store.peers.entry(uid).or_default().devices = devices.into_iter().collect();
+        }
+        for uid in list.uids {
+            store.peers.entry(uid).or_default();
+        }
+        // Waiting for the other side is not turned off.
+        for uid in list.wait_uids {
+            if let Some(peer) = old.remove(&uid) {
+                store.peers.entry(uid).or_insert(peer);
+            }
+        }
+        store.peers.remove(&live.uid);
+        live.e2ee.save(&store);
+        let listed = store.peers.keys().cloned().collect();
+        old.retain(|uid, _| !store.peers.contains_key(uid) && *uid != live.uid);
+        (listed, old.into_keys().collect())
+    };
+    let now = map::now().millis();
+    for peer in listed {
+        trust::turned_on(live, &conv(&peer), now);
     }
-    for uid in list.uids {
-        store.peers.entry(uid).or_default();
+    for peer in gone {
+        live.emit(ClientEvent::E2eeStatus {
+            conv: conv(&peer),
+            status: None,
+        });
+        trust::turned_off(live, &conv(&peer));
     }
-    store.peers.remove(&live.uid);
-    live.e2ee.save(&store);
+    live.e2ee
+        .listed
+        .store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// ws 563, every page.
@@ -413,8 +458,9 @@ async fn register<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
     local.registered = true;
     {
         let mut store = live.e2ee.store();
-        // New keys: every old session is void.
-        *store = E2eeStore::with_identity(local);
+        // New keys: every old session is void. Which chats are encrypted, and what is
+        // remembered of other people's keys, stay.
+        store.reset_identity(local);
         live.e2ee.save(&store);
     }
     live.e2ee.set_blocked(None);
@@ -479,6 +525,13 @@ async fn ensure_sessions_for<T: Transport + 'static>(
     let mut devices = Vec::new();
     {
         let mut store = live.e2ee.store();
+        store.trust.observe_list(
+            uid,
+            bundles
+                .iter()
+                .filter(|b| !(mine && b.device_id == device::PC) && b.verify())
+                .map(|b| (b.device_id, b.identity_key.to_bytes())),
+        );
         for b in &bundles {
             if mine && b.device_id == device::PC {
                 continue;
@@ -521,11 +574,21 @@ async fn ensure_sessions_for<T: Transport + 'static>(
 // ---- incoming --------------------------------------------------------------------------------
 
 /// Decrypts an incoming E2EE message in place (every encrypted field of its type,
-/// `zalo_e2ee::content`). Returns `false` when the message should not reach the model (our
-/// own send, echoed back to the device that sent it).
-pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut ChatMessage) -> bool {
+/// `zalo_e2ee::content`). Returns `None` when the message should not reach the model (our
+/// own send, echoed back to the device that sent it), else whether what it shows came
+/// without encryption into an encrypted chat.
+pub(super) fn incoming<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    m: &mut ChatMessage,
+) -> Option<bool> {
+    let chat = map::conv_id(m.thread, &m.thread_id);
     if !protocol::is_e2ee_message(&m.raw) {
-        return true;
+        let pushed = m
+            .raw
+            .get("cmd")
+            .and_then(Value::as_i64)
+            .is_some_and(|c| LIVE_PUSHES.contains(&c));
+        return Some(trust::unencrypted(live, &chat, m.ts, pushed));
     }
     if m.thread == ThreadKind::Group {
         return group::incoming(live, m);
@@ -534,7 +597,7 @@ pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut Chat
     learn_peer(live, &m.thread_id, None);
     if m.is_self && sender_device == Some(device::PC) {
         // Encrypted for the other devices: Zalo PC skips it too ("sender chain").
-        return false;
+        return None;
     }
     let sender = if m.is_self {
         live.uid.clone()
@@ -557,18 +620,19 @@ pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut Chat
             m.raw = raw;
             Ok(out)
         });
-    finish_decrypt(live, m, result, UNREADABLE_TEXT);
-    true
+    trust::deliver(live, Some(&chat), std::slice::from_ref(&sender));
+    Some(finish_decrypt(live, m, result, UNREADABLE_TEXT))
 }
 
 /// After decrypting a message: the typed content follows `raw`, global ids are mapped (from
 /// the cache; unknown ones are looked up for next time). A failure leaves `unreadable`.
+/// Returns whether the message claimed to be encrypted and what it shows was not.
 fn finish_decrypt<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     m: &mut ChatMessage,
     result: zalo_e2ee::Result<content::DecryptedMessage>,
     unreadable: &str,
-) {
+) -> bool {
     match result {
         Ok(out) => {
             m.content = m.raw["content"].clone();
@@ -589,10 +653,12 @@ fn finish_decrypt<T: Transport + 'static>(
                     tokio::spawn(lookup_global_ids(live.clone(), missing));
                 }
             }
+            !out.sealed
         }
         Err(e) => {
             log::info!("e2ee: cannot decrypt a message ({}): {e}", m.msg_type);
             set_unreadable(m, unreadable);
+            false
         }
     }
 }

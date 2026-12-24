@@ -576,13 +576,20 @@ pub(super) fn layout_group(
         0.0
     };
     let ttl_mark = (mark_gap > 0.0).then_some((mark_gap, ttl));
+    let plain = group
+        .iter()
+        .any(|m| state.not_encrypted(m.server_id.as_ref(), &m.body));
     let meta = spec.time.then(|| {
+        let mut stamp = format!(
+            "{}{}",
+            if mark_gap > 0.0 { TTL_MARK_PAD } else { "" },
+            time_fmt::clock(m.ts)
+        );
+        if plain {
+            stamp = format!("{stamp} \u{b7} {}", t("e2ee.plain_mark"));
+        }
         painter.layout_job(line_job(
-            &format!(
-                "{}{}",
-                if mark_gap > 0.0 { TTL_MARK_PAD } else { "" },
-                time_fmt::clock(m.ts)
-            ),
+            &stamp,
             theme::regular(TIME_SIZE),
             p.time_text,
             TIME_LINE,
