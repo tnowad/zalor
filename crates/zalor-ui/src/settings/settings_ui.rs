@@ -292,9 +292,19 @@ fn notification_switches(
         ui.horizontal_wrapped(|ui| {
             ui.label(t("settings.dnd_from"));
             let start = &mut dnd.start_minute;
-            time_field(ui, "dnd-start", &mut page.dnd_start, start);
+            time_field(
+                ui,
+                ("dnd-start", "a11y.time_from"),
+                &mut page.dnd_start,
+                start,
+            );
             ui.label(t("settings.dnd_to"));
-            time_field(ui, "dnd-end", &mut page.dnd_end, &mut dnd.end_minute);
+            time_field(
+                ui,
+                ("dnd-end", "a11y.time_to"),
+                &mut page.dnd_end,
+                &mut dnd.end_minute,
+            );
         });
     });
     switch::setting(
@@ -384,9 +394,15 @@ const TIME_WIDTH: f32 = 72.0;
 
 /// A `HH:MM` text field bound to a minute of the day; a text that does not parse is left alone
 /// until it does.
-fn time_field(ui: &mut Ui, id: &str, text: &mut Option<String>, minute: &mut u16) {
+fn time_field(
+    ui: &mut Ui,
+    (id, name): (&str, &'static str),
+    text: &mut Option<String>,
+    minute: &mut u16,
+) {
     let buffer = text.get_or_insert_with(|| format_minute(*minute));
     let response = TextField::new(id, buffer)
+        .name(t(name))
         .style(FieldStyle::Filled)
         .width(TIME_WIDTH)
         .kind(crate::keyboard::Kind::Time)

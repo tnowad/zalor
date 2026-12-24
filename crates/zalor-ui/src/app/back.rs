@@ -213,7 +213,7 @@ pub(super) mod tests {
     pub(in crate::app) struct Screen {
         pub rig: Rig,
         pub ctx: egui::Context,
-        size: egui::Vec2,
+        pub size: egui::Vec2,
         time: f64,
         output: egui::FullOutput,
     }
@@ -358,6 +358,12 @@ pub(super) mod tests {
             }
             self.settle();
             back
+        }
+
+        /// What the last frame told screen readers.
+        pub(in crate::app) fn tree(&self) -> egui::accesskit::TreeUpdate {
+            let update = self.output.platform_output.accesskit_update.clone();
+            update.expect("accesskit is on")
         }
 
         pub(in crate::app) fn chat_open(&self) -> bool {

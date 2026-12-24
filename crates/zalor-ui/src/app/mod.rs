@@ -1252,4 +1252,6 @@ struct HeldOpen {
 const OPEN_WAIT_MS: i64 = 30_000;
 
 #[cfg(test)]
+mod a11y_walk_tests;
+#[cfg(test)]
 mod tests;
