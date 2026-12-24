@@ -318,6 +318,16 @@ impl<A: AudioIo> CallDriver<A> {
             Ok(s) => {
                 log::info!("call: the network changed, sending from a new socket");
                 self.socket = Some(s);
+                // A shared screen of a group call has a socket of its own.
+                if let Some(share) = self
+                    .group_state
+                    .as_mut()
+                    .and_then(|g| g.share_socket.as_mut())
+                    && let Ok(fresh) = bind_udp()
+                {
+                    *share = fresh;
+                }
+                self.group.network_moved(now);
             }
             Err(e) => log::warn!("call: cannot open a UDP socket: {e}"),
         }

@@ -62,6 +62,7 @@ impl GroupCallEngine {
             ping_every: Duration::from_secs(9),
             next_ping: None,
             ring_deadline: Some(now + self.config.ring_timeout),
+            moved_at: None,
             greet: Vec::new(),
             greeted: Vec::new(),
             media_since: None,

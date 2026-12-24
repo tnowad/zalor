@@ -30,6 +30,7 @@ pub enum CallMemberOutcome {
     Unsupported,
     Blocked,
     LostConnection,
+    NotJoined,
 }
 
 /// A group call we made that ended with nobody joining: why, per person.

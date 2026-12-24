@@ -371,6 +371,18 @@ impl GroupCallEngine {
             }
         }
         let Some(c) = &mut self.current else { return };
+        if let Some(moved) = c.moved_at
+            && now >= moved + self.config.media_idle
+        {
+            c.moved_at = None;
+            let followed = self.last_media_rx.is_some_and(|t| t > moved);
+            // With nobody else left there is nothing to hear.
+            if !followed && c.members.iter().any(|m| m.state == MemberState::InCall) {
+                self.finish(GroupEndReason::PingFailed, true, now);
+                return;
+            }
+        }
+        let Some(c) = &mut self.current else { return };
         if c.next_ping.is_some_and(|t| now >= t) {
             c.next_ping = Some(now + c.ping_every);
             let s = wire_state(c);

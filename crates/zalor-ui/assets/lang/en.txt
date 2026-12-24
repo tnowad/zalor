@@ -897,6 +897,7 @@ group_call.outcome_unreachable = {name} could not be reached
 group_call.outcome_unsupported = {name} has no app version with group calls
 group_call.outcome_blocked = {name} has blocked you
 group_call.outcome_lost = {name} lost the connection
+group_call.outcome_not_joined = {name} did not join
 group_call.ring_again = Ring again
 group_call.voice_call = Group voice call
 group_call.video_call = Group video call

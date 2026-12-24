@@ -15,23 +15,23 @@ fn local_towards(to: SocketAddr) -> Option<IpAddr> {
     (!ip.is_unspecified()).then_some(ip)
 }
 
+/// How many of a call's destinations are remembered (the relays it asks, then the one in use).
+const PEERS: usize = 8;
+
 /// The route a call's packets take.
 #[derive(Default)]
 pub(super) struct Route {
     peer: Option<SocketAddr>,
-    local: Option<IpAddr>,
+    /// The local address last seen towards each destination: two relays may be reached from
+    /// two addresses (a split VPN), which is no change.
+    seen: Vec<(SocketAddr, IpAddr)>,
     checked: Option<Instant>,
 }
 
 impl Route {
     /// Where the call's packets go.
     pub(super) fn sends_to(&mut self, to: SocketAddr) {
-        if self.peer != Some(to) {
-            *self = Self {
-                peer: Some(to),
-                ..Self::default()
-            };
-        }
+        self.peer = Some(to);
     }
 
     /// Whether the network changed since the last look (at most one look a second).
@@ -49,7 +49,22 @@ impl Route {
         let Some(local) = look(peer) else {
             return false;
         };
-        self.local.replace(local).is_some_and(|old| old != local)
+        match self.seen.iter().find(|s| s.0 == peer) {
+            Some(&(_, old)) if old == local => false,
+            Some(_) => {
+                // What was seen towards the others belongs to the old network.
+                self.seen.clear();
+                self.seen.push((peer, local));
+                true
+            }
+            None => {
+                if self.seen.len() >= PEERS {
+                    self.seen.remove(0);
+                }
+                self.seen.push((peer, local));
+                false
+            }
+        }
     }
 }
 
@@ -72,6 +87,32 @@ mod tests {
         assert!(!r.changed_with(at(3), |_| mobile), "too soon to look");
         assert!(r.changed_with(at(4), |_| mobile));
         assert!(!r.changed_with(at(5), |_| mobile));
+    }
+
+    #[test]
+    fn packets_to_other_destinations_neither_hide_a_change_nor_make_one() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let a: SocketAddr = "127.0.0.1:3000".parse().unwrap();
+        let b: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        let (wifi, vpn, mobile) = (
+            IpAddr::from([192, 168, 1, 5]),
+            IpAddr::from([10, 8, 0, 2]),
+            IpAddr::from([10, 1, 2, 3]),
+        );
+        // Two relays, one of them behind a split VPN: switching between them is no change.
+        let home = |to| Some(if to == a { wifi } else { vpn });
+        let mut r = Route::default();
+        for s in 0..6 {
+            r.sends_to(if s % 2 == 0 { a } else { b });
+            assert!(!r.changed_with(at(s), home), "second {s}");
+        }
+        // A ping to the other one between two looks does not forget what was seen.
+        r.sends_to(b);
+        r.sends_to(a);
+        assert!(r.changed_with(at(6), |_| Some(mobile)));
+        r.sends_to(b);
+        assert!(!r.changed_with(at(7), |_| Some(mobile)), "one change, not two");
     }
 
     #[test]

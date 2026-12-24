@@ -897,6 +897,7 @@ group_call.outcome_unreachable = {name} không liên lạc được
 group_call.outcome_unsupported = {name} chưa dùng bản hỗ trợ cuộc gọi nhóm
 group_call.outcome_blocked = {name} đã chặn
 group_call.outcome_lost = {name} gặp lỗi kết nối
+group_call.outcome_not_joined = {name} chưa tham gia
 group_call.ring_again = Gọi lại
 group_call.voice_call = Gọi thoại nhóm
 group_call.video_call = Gọi video nhóm

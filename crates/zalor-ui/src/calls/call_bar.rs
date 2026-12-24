@@ -765,6 +765,7 @@ pub(crate) fn outcome_text(name: &str, why: CallMemberOutcome) -> String {
         CallMemberOutcome::Unsupported => "group_call.outcome_unsupported",
         CallMemberOutcome::Blocked => "group_call.outcome_blocked",
         CallMemberOutcome::LostConnection => "group_call.outcome_lost",
+        CallMemberOutcome::NotJoined => "group_call.outcome_not_joined",
     };
     let name = if name.is_empty() {
         t("group_call.member")

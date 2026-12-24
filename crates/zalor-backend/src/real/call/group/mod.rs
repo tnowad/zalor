@@ -784,5 +784,6 @@ fn member_outcome(why: MemberOutcome) -> CallMemberOutcome {
         MemberOutcome::Unsupported => CallMemberOutcome::Unsupported,
         MemberOutcome::Blocked => CallMemberOutcome::Blocked,
         MemberOutcome::LostConnection => CallMemberOutcome::LostConnection,
+        MemberOutcome::NotJoined => CallMemberOutcome::NotJoined,
     }
 }

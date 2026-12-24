@@ -1262,3 +1262,41 @@ fn people_the_server_could_not_ring_are_named() {
     e.on_prepared(Some(server()), t0);
     assert_eq!(ended(&drain(&mut e)), Some(GroupEndReason::NoAnswer));
 }
+
+#[test]
+fn a_call_whose_media_does_not_follow_a_new_network_ends() {
+    let t0 = Instant::now();
+    let at = |s| t0 + Duration::from_secs(s);
+    let moved = |follows: bool| {
+        let mut e = ringing_two(t0);
+        e.on_control(answer_control(222, 0), false, t0);
+        e.note_media(at(1));
+        e.network_moved(at(2));
+        drain(&mut e);
+        if follows {
+            e.note_media(at(5));
+        }
+        e.handle_timeout(at(11));
+        assert_eq!(ended(&drain(&mut e)), None, "too soon");
+        e.handle_timeout(at(12));
+        ended(&drain(&mut e))
+    };
+    assert_eq!(moved(false), Some(GroupEndReason::PingFailed));
+    assert_eq!(moved(true), None);
+    // Nothing was arriving before the change: nothing to wait for.
+    let mut e = ringing_two(t0);
+    e.on_control(answer_control(222, 0), false, t0);
+    e.network_moved(at(2));
+    drain(&mut e);
+    e.handle_timeout(at(30));
+    assert_eq!(ended(&drain(&mut e)), None);
+}
+
+#[test]
+fn a_refusal_code_that_was_not_read_gives_no_reason() {
+    use zalo_call::group_call::MemberOutcome as O;
+    assert_eq!(O::from_failed_code(-1000), O::Unreachable);
+    assert_eq!(O::from_failed_code(-101), O::Blocked);
+    assert_eq!(O::from_failed_code(-102), O::Unsupported);
+    assert_eq!(O::from_failed_code(-7), O::NotJoined);
+}

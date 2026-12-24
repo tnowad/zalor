@@ -59,6 +59,7 @@ pub(super) fn incoming_current(
             .map_or(config.ping_interval, Duration::from_millis),
         next_ping: None,
         ring_deadline: Some(now + config.incoming_timeout),
+        moved_at: None,
         greet: Vec::new(),
         greeted: Vec::new(),
         media_since: None,

@@ -114,6 +114,8 @@ pub enum MemberOutcome {
     Blocked,
     /// Their connection failed.
     LostConnection,
+    /// Refused with a code that is not known: no reason is given.
+    NotJoined,
 }
 
 impl MemberOutcome {
@@ -122,7 +124,8 @@ impl MemberOutcome {
         match code {
             -101 => Self::Blocked,
             -102 => Self::Unsupported,
-            _ => Self::Unreachable,
+            -1000 => Self::Unreachable,
+            _ => Self::NotJoined,
         }
     }
 
@@ -379,6 +382,8 @@ struct Current {
     ping_every: Duration,
     next_ping: Option<Instant>,
     ring_deadline: Option<Instant>,
+    /// When we changed networks, while waiting for the media to follow.
+    moved_at: Option<Instant>,
     greet: Vec<(u32, Instant)>,
     greeted: Vec<u32>,
     media_since: Option<Instant>,
@@ -461,6 +466,18 @@ impl GroupCallEngine {
         self.stats = (rx, tx);
     }
 
+    /// We send from another network now. A call whose media was arriving ends when none of it
+    /// follows within `media_idle` (whether the SFU follows a new address is unverified, and
+    /// 12097 keeps succeeding when it does not).
+    pub fn network_moved(&mut self, now: Instant) {
+        let flowing = self
+            .last_media_rx
+            .is_some_and(|t| now.saturating_duration_since(t) < self.config.media_idle);
+        if flowing && let Some(c) = &mut self.current {
+            c.moved_at = Some(now);
+        }
+    }
+
     /// Media arrived (keeps a call whose 12097 fails alive while it flows).
     pub fn note_media(&mut self, now: Instant) {
         self.last_media_rx = Some(now);
@@ -476,6 +493,7 @@ impl GroupCallEngine {
         if let Some(c) = &self.current {
             take(c.next_ping);
             take(c.ring_deadline);
+            take(c.moved_at.map(|t| t + self.config.media_idle));
             take(
                 c.members
                     .iter()

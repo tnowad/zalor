@@ -497,6 +497,7 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Response(None) | Step::AudioError(None) | Step::VideoError(None) => {}
             }
             self.pump(now);
+            self.end_test_for_call();
         }
         // Signed out or quitting: end the call properly, then let the last signals go.
         if self.engine.call_id().is_some() || self.group.is_active() {
