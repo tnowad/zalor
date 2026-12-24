@@ -53,13 +53,13 @@ pub(crate) fn search_row(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui
-            .add(
-                TextEdit::singleline(query)
-                    .hint_text(t("docs.search"))
-                    .desired_width(220.0),
-            )
-            .changed();
+        let field = ui.add(
+            TextEdit::singleline(query)
+                .hint_text(t("docs.search"))
+                .desired_width(220.0),
+        );
+        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
+        changed |= field.changed();
         egui::ComboBox::from_id_salt(id)
             .selected_text(t(filter_key(*filter)))
             .show_ui(ui, |ui| {

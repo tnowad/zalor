@@ -18,15 +18,12 @@ use zalo_client::api::GroupInfo;
 use zalo_client::group_sync;
 use zalo_client::list_cache::{ListCache, MemberEntry};
 
-use super::{Live, group_avatars, map};
+use super::map::now_ms;
+use super::{Live, group_avatars};
 
 /// Makes sure one version-check timer runs per session.
 #[derive(Default)]
 pub(super) struct Timer(AtomicBool);
-
-fn now_ms() -> u64 {
-    u64::try_from(map::now().millis()).unwrap_or(0)
-}
 
 /// A realtime group event staled `group`: read it again now. Fire and forget.
 pub(super) fn refetch<T: Transport + 'static>(live: &Arc<Live<T>>, group: String) {

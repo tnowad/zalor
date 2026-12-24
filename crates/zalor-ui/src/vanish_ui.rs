@@ -114,7 +114,7 @@ impl VanishUi {
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         ui.vertical(|ui| {
-                            ui.set_max_width(368.0);
+                            crate::modal::max_width(ui, 368.0);
                             ui.label(t("vanish.intro_p1"));
                             ui.add_space(6.0);
                             ui.label(t("vanish.intro_p2"));

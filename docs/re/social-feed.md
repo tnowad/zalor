@@ -6,7 +6,7 @@ no request was sent. Class names are the jadx short names under `defpackage/`.
 Marks: claims without a mark were read directly from code. **[I]** = inferred (from caller names, argument names, analogy).
 No layout here has been checked against captured traffic.
 
-Gap-list companion: `docs/android/social.md`.
+Gap-list companion: `docs/android/open-items.md`, Social.
 
 ## 0. Short answer
 
@@ -93,7 +93,7 @@ Integers are little-endian (`vl20`): `u8`, `u16` = 2 bytes, `i32` = 4, `i64` = 8
 Widths differ between commands that look alike (`TS16` and `TS32` in particular). Do not share one writer without checking.
 Post, comment and album ids are `i64`; user ids are mostly `i32`.
 
-This corrects the appendix of `docs/android/social.md`: the `int X` after the client version is the device type, not a language;
+This corrects the appendix of the Social part of `docs/android/open-items.md`: the `int X` after the client version is the device type, not a language;
 the single byte in 1248 is the language code.
 
 ## 3. Commands

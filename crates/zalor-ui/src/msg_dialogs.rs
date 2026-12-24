@@ -96,7 +96,7 @@ impl MsgDialog {
                         ui.horizontal(|ui| {
                             ui.add_space(16.0);
                             ui.vertical(|ui| {
-                                ui.set_max_width(380.0);
+                                crate::modal::max_width(ui, 380.0);
                                 ui.weak(t("report.attached"));
                                 ui.label(excerpt(message));
                             });

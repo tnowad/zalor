@@ -112,19 +112,21 @@ pub(crate) fn send(app: &AndroidApp, command: &ToJava) {
                 epoch,
                 state,
                 password,
+                kind,
             } => {
                 let text = env.new_string(&state.text)?;
                 let (start, end) = state.utf16_selection();
                 env.call_method(
                     activity,
                     jni_str!("imeStart"),
-                    jni_sig!("(ILjava/lang/String;IIZ)V"),
+                    jni_sig!("(ILjava/lang/String;IIZI)V"),
                     &[
                         JValue::Int(epoch.cast_signed()),
                         JValue::Object(&text),
                         JValue::Int(start),
                         JValue::Int(end),
                         JValue::Bool(*password),
+                        JValue::Int(*kind as i32),
                     ],
                 )?;
             }
