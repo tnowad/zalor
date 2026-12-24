@@ -467,7 +467,11 @@ fn select_text_mode_drags_a_selection_copies_it_and_has_a_way_out() {
             "line number 36 of the chat".contains(&selected),
             "{selected}"
         );
-        assert!((rig.log.frame.offset - offset).abs() < 0.5, "{platform:?} {offset} {}", rig.log.frame.offset);
+        assert!(
+            (rig.log.frame.offset - offset).abs() < 0.5,
+            "{platform:?} {offset} {}",
+            rig.log.frame.offset
+        );
         // Copy takes the selection and leaves.
         let copy = rig.at("Copy");
         rig.commands.clear();
@@ -583,7 +587,10 @@ fn a_message_arriving_under_a_resting_finger_is_scrolled_to_on_the_lift() {
 
 #[test]
 fn select_text_ends_when_its_message_is_deleted() {
-    let mut rig = Rig::new(Platform::Winit, state_of(vec![text("first"), text("second")]));
+    let mut rig = Rig::new(
+        Platform::Winit,
+        state_of(vec![text("first"), text("second")]),
+    );
     choose_select_text(&mut rig, "first");
     assert!(rig.find("Done").is_some());
     rig.state.apply(ClientEvent::MessageDeleted {

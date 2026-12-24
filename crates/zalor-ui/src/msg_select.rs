@@ -78,43 +78,10 @@ fn multi_id() -> Id {
     Id::NULL.with("zalor-multi-select")
 }
 
-/// [`touch_input`] as it was last asked, without this frame's input.
-pub(crate) fn was_touch_input(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(touch_input_id()))
-        .unwrap_or_default()
-}
-
-fn touch_input_id() -> Id {
-    Id::NULL.with("zalor-touch-input")
-}
-
-/// Whether the pointer in use is a finger: the last pointer input came with touch events (a
-/// mouse move or button without one switches back). The one place the message list decides.
+/// Whether the pointer in use is a finger. The one place the message list decides: it reads a
+/// gesture in progress, so it does not wait for the lift as [`crate::input_mode::mode`] does.
 pub(crate) fn touch_input(ctx: &Context) -> bool {
-    let now = ctx.input(|i| {
-        let pointer = |e: &egui::Event| {
-            matches!(
-                e,
-                egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }
-            )
-        };
-        if i.any_touches()
-            || i.events
-                .iter()
-                .any(|e| matches!(e, egui::Event::Touch { .. }))
-        {
-            Some(true)
-        } else {
-            i.events.iter().any(pointer).then_some(false)
-        }
-    });
-    ctx.data_mut(|d| {
-        let touch = d.get_temp_mut_or_default::<bool>(touch_input_id());
-        if let Some(now) = now {
-            *touch = now;
-        }
-        *touch
-    })
+    crate::input_mode::touching(ctx)
 }
 
 // ---- touch text selection ------------------------------------------------------------------

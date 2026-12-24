@@ -798,6 +798,8 @@ pub struct MessageLog {
     expanded_rev: u64,
     /// Polls whose details were asked for because their card was due and the board lacked them.
     asked_polls: HashSet<PollId>,
+    /// The last frame drawn was laid out for a finger: the log took drags, its bubbles did not.
+    finger_ready: bool,
 }
 
 /// Where the log leaves the open search's highlight for the painters of its rows.
@@ -829,8 +831,6 @@ impl MessageLog {
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
         let mut actions = Vec::new();
         msg_select::sync_conv(ui.ctx(), conv.as_str());
-        // Read before anything below asks `touch_input`, which takes this frame's events in.
-        let was_touch = msg_select::was_touch_input(ui.ctx());
         msg_select::clear_on_press(ui.ctx());
         let Some(window) = state.messages(conv) else {
             ui.centered_and_justified(Ui::spinner);
@@ -1089,9 +1089,11 @@ impl MessageLog {
             let _ = shown;
         });
 
-        if !was_touch {
+        if !self.finger_ready {
             hand_drag_to_log(ui, &output);
         }
+        self.finger_ready =
+            msg_select::touch_input(ui.ctx()) && ui.input(egui::InputState::has_touch_screen);
         msg_select::text_bar(ui.ctx(), state, &messages, output.inner_rect);
         msg_select::apply_click(ui.ctx(), &rows.uids);
         if !state.sharing_blocked(conv) {
@@ -1251,7 +1253,7 @@ fn measure_bottom(
 }
 
 /// Gives the drag of a finger that just landed on the log to its scroll area, for the first
-/// touch after mouse input or none at all. The hit test uses the last frame's widgets, and egui
+/// touch after mouse input or none at all ([`MessageLog::finger_ready`] unset). The hit test uses the last frame's widgets, and egui
 /// then had no drag-to-scroll yet (no touch screen seen) or had the text bubbles take drags.
 fn hand_drag_to_log<R>(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<R>) {
     let landed = ui.input(|i| {
