@@ -310,7 +310,10 @@ impl Backend for FakeBackend {
                         emoji,
                     });
                 }
-                c @ (Command::LoadPins { .. } | Command::Pin { .. } | Command::Unpin { .. }) => {
+                c @ (Command::LoadPins { .. }
+                | Command::Pin { .. }
+                | Command::Unpin { .. }
+                | Command::PinToTop { .. }) => {
                     fake_pin_command(&shared, c);
                 }
                 Command::SyncFromPhone => {
@@ -490,8 +493,12 @@ impl Backend for FakeBackend {
                         });
                     }
                 }
-                Command::DeleteMessage { conv, msg, .. } => {
-                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                Command::DeleteMessage { conv, msg, only_me } => {
+                    shared.emit(if only_me {
+                        ClientEvent::MessageDeleted { conv, msg }
+                    } else {
+                        ClientEvent::MessageRecalled { conv, msg }
+                    });
                 }
                 Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
                     conv,
@@ -1223,14 +1230,16 @@ fn fake_pin_command(shared: &Shared, command: Command) {
             let pins = fake_pin(&conv, shared.epoch).into_iter().collect();
             ClientEvent::PinsLoaded { conv, pins }
         }
-        Command::Pin { conv, msg } => match pin_for(&conv, &msg, shared.epoch) {
-            Some(pin) => ClientEvent::PinAdded { conv, pin },
-            None => ClientEvent::PinFailed {
-                conv,
-                msg,
-                reason: "Could not pin the message: unknown in the demo.".into(),
-            },
-        },
+        Command::Pin { conv, msg } | Command::PinToTop { conv, msg } => {
+            match pin_for(&conv, &msg, shared.epoch) {
+                Some(pin) => ClientEvent::PinAdded { conv, pin },
+                None => ClientEvent::PinFailed {
+                    conv,
+                    msg,
+                    reason: "Could not pin the message: unknown in the demo.".into(),
+                },
+            }
+        }
         Command::Unpin { conv, msg } => ClientEvent::PinRemoved { conv, msg },
         _ => return,
     };

@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use zalo_client::Transport;
 use zalo_client::api::pins::{
     GetFriendPins, GetGroupPins, INVALID_BOARD_VERSION, PIN_BOARD_FULL, PinEvent, PinFriendMessage,
-    PinGroupMessage, Topic, TopicRef, UnpinFriendTopics, UnpinGroupTopic,
+    PinGroupMessage, ReorderGroupPins, Topic, TopicRef, UnpinFriendTopics, UnpinGroupTopic,
 };
 use zalo_client::api::unverified::{GroupReact, React, ReactTarget, Reaction};
 use zalo_realtime::{ReactionEvent, ThreadKind};
@@ -88,6 +88,9 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
         Command::Unpin { conv, msg } => {
             tokio::spawn(unpin(live, conv, msg));
         }
+        Command::PinToTop { conv, msg } => {
+            tokio::spawn(pin_to_top(live, conv, msg));
+        }
         _ => {}
     }
 }
@@ -102,9 +105,9 @@ pub fn signed_out(command: Command) -> ClientEvent {
             emoji,
             reason,
         },
-        Command::Pin { conv, msg } | Command::Unpin { conv, msg } => {
-            ClientEvent::PinFailed { conv, msg, reason }
-        }
+        Command::Pin { conv, msg }
+        | Command::Unpin { conv, msg }
+        | Command::PinToTop { conv, msg } => ClientEvent::PinFailed { conv, msg, reason },
         Command::LoadPins { conv } => ClientEvent::PinsLoaded {
             conv,
             pins: Vec::new(),
@@ -437,6 +440,73 @@ async fn unpin_call<T: Transport + 'static>(
                 lang: "vi".to_owned(),
             };
             live.api.call_api_raw(&call, &live.codec).await.map(drop)
+        }
+    }
+}
+
+/// The board's topics with `first` moved to the front, the rest (messages, notes, polls) in
+/// their order, as PC's "Pin to top" sends them.
+fn top_first(topics: &[Topic], first: &str) -> Vec<TopicRef> {
+    let mut refs: Vec<TopicRef> = topics
+        .iter()
+        .map(|t| TopicRef {
+            topic_id: t.id.to_string(),
+            topic_type: t.kind,
+        })
+        .collect();
+    refs.sort_by_key(|r| r.topic_id != first);
+    refs
+}
+
+/// `PinToTop`: reads the board, then saves it with `msg` first. A stale board version (267)
+/// is retried once with a fresh board.
+async fn pin_to_top<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msg: MsgId) {
+    let fail = |reason: String| ClientEvent::PinFailed {
+        conv: conv.clone(),
+        msg: msg.clone(),
+        reason,
+    };
+    let Some((ThreadKind::Group, group)) = map::parse_conv(&conv) else {
+        return live.emit(fail("Only a group's pins can be reordered.".into()));
+    };
+    let mut retried = false;
+    loop {
+        let board = live
+            .api
+            .call_api(&GetGroupPins::new(group), &live.codec)
+            .await;
+        let board = match board {
+            Ok(board) => board,
+            Err(e) => return live.emit(fail(format!("Could not move the pin: {e}"))),
+        };
+        let found = board.items.iter().find_map(|t| {
+            let pin = map::pinned(t, &live.uid).filter(|p| p.msg == msg)?;
+            Some((t.id.to_string(), pin))
+        });
+        let Some((topic, pin)) = found else {
+            return live.emit(ClientEvent::PinRemoved { conv, msg });
+        };
+        let call = ReorderGroupPins {
+            group_id: group.to_owned(),
+            topics: top_first(&board.items, &topic),
+            board_version: board.board_version,
+        };
+        match live.api.call_api_raw(&call, &live.codec).await {
+            Ok(_) => {
+                // The next reader of the board asks the server again.
+                if let Some(cached) = live.social().boards.get_mut(&conv) {
+                    cached.fetched = None;
+                }
+                return live.emit(ClientEvent::PinAdded { conv, pin });
+            }
+            Err(e)
+                if !retried
+                    && e.api_code().map(zalo_client::ApiCode::code)
+                        == Some(INVALID_BOARD_VERSION) =>
+            {
+                retried = true;
+            }
+            Err(e) => return live.emit(fail(format!("Could not move the pin: {e}"))),
         }
     }
 }

@@ -7,16 +7,16 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 
 ## 1. Chat list
 
-- [ ] Select several conversations for bulk delete, mark read, label, move to Other, leave group — ❌ — Android long-press selection; zalor's multi-select is for messages only, the row menu acts on one chat (mark all as read exists) — M — yes — `str_confirm_delete_multi_conversation_msg`, `n_conversations_added_to_label`, `str_ask_to_leave_group_multi`
+- [x] Select several conversations for bulk delete, mark read, label, move to Other, leave group — ✅ — "Select conversations" in the row menu (click rows to tick them; no long press); delete and leave ask first; leaving skips groups you are known to own; the list and Strangers rows, not search results — `str_confirm_delete_multi_conversation_msg`, `n_conversations_added_to_label`, `str_ask_to_leave_group_multi`
 - [ ] "Mentions me" chat-list filter with a look-back window — ❌ — filters rows to chats that mentioned you in the last N days; zalor filters by Unread and label only (mentions are in the notification center) — S — yes — `str_chat_filter_setting_desc`, `latest_mentions_filter_description`
-- [ ] Mute with exceptions (still notify @me, @all, reminders) — ❌ — per chat; zalor has mute durations, and mentions get through by a fixed rule, not a choice — M — yes — `str_mute_chat_advance_exception_section_title`, `str_right_menu_noti_exception`
-- [ ] Hidden/locked chats: private notifications — 🟡 — Android hides text and sender for a locked chat and suggests muting it; zalor hides the row behind a PIN, but `shell.rs` / `state/notices.rs` build notices without checking hidden (verify live) — S — yes — `str_desc_locked_chat_suggest_mute`, `str_locked_conversation`
+- [x] Mute with exceptions (still notify @me, @all, reminders) — ✅ — "Still notify for" in a muted chat's row menu; kept on this computer only; a chat without a choice follows the global mentions switch — `str_mute_chat_advance_exception_section_title`, `str_right_menu_noti_exception`
+- [x] Hidden/locked chats: private notifications — ✅ — confirmed and fixed: a hidden chat's notification says only that there is a new message (no sender, group, text, picture, reply or mark-read), a click shows the window without opening the chat, a call rings without the caller, the tray menu and the notification center leave hidden chats out — `str_desc_locked_chat_suggest_mute`, `str_locked_conversation`
 - [ ] Hidden chats: forgot PIN / delete PIN (removes all hidden chats) — ❌ — `hidden_chats.rs` offers open, unhide, change PIN only — S — yes — `str_forgot_pin_hidden`, `str_title_delete_pin_hidden_chat`
 - [ ] Undo after deleting a conversation — ❌ — optional setting, undo only right after; zalor deletes on confirm (`Undo::Delete` in `list_actions.rs` only restores after a refused request) — S — yes — `str_private_settings_undo_delete_conversations`, `str_undo_delete_conversations`
 - [ ] Reaction line in the row preview ("X reacted ...") — ❌ — the row moves and shows the reaction — S — yes — `str_tab_msg_reaction_content`
 - [ ] "Recording" and "on computer" indicators — 🟡 — zalor shows typing only (`presence.rs` has no recording state) — S — yes — `str_typing_voice_1_friend`, `str_typing_text_1_friend_on_PC`
 - [ ] Banner when message/call notifications are off — ❌ — "Message notifications from groups are muted" with a way to turn them on — S — yes — `str_tab_msg_banner_notify_group_muted`
-- [ ] Upcoming reminder strip on top of the Messages list — ❌ — today's events and reminders from all chats, hideable — M — yes — `str_action_mute_calendar_thread`, `str_instruction_calendar_hide_thread_title`
+- [ ] Upcoming reminder strip on top of the Messages list — ❌ — today's events and reminders from all chats, hideable — M — yes — `str_action_mute_calendar_thread`, `str_instruction_calendar_hide_thread_title` — left: not reached; needs a reminder list per conversation at sign-in (`board/listReminder` is per group), many requests
 - [ ] Bulk actions on the Strangers folder (delete all, mark all read) — 🟡 — zalor has the Strangers row and per-chat actions — S — yes — `str_stranger_delete_all`, `str_mark_as_read_stranger_folder_confirm`
 - [ ] Media Box folder for Official Account chats (mark read, delete all) — ❌ — zalor lists OAs as ordinary chats — M — yes — `str_delete_oa_folder_confirm`, layout `item_channel_media_box`
 - [ ] Business Box folder — ❌ — separate folder for business chats — S — yes — `biz_box_thread_title`, `str_delete_biz_box_folder_confirm`
@@ -40,13 +40,13 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 
 ## 3. Groups: joining, members, administration
 
-- [ ] Admin deletes another member's message for everyone — ❌ — "Admin deleted"; `recall.rs` documents `canDFE` / `deletemsg` with `onlyMe` 0 and says "not offered" (zalor table `/api/group/deletemsg`) — S — yes — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
-- [ ] Membership question: admin sets it, joiners answer it — ❌ — the answer shows in the approval list; zalor approves/rejects without it — M — yes — `str_join_pending_question_title`, `str_msg_mem_join_group`; `joinQuestion` in `bn2.java`, `j6c.java`; layout `group_members_approval_join_question`
+- [x] Admin deletes another member's message for everyone — ✅ — owner: anybody's; deputy: a member's; within the PC's default 30 minutes; `deletemsg` with `onlyMe` 0; the line then reads as recalled (no separate "Admin deleted" wording), one message at a time. The server flag `enable_DFE_admin` is not read, so the server may refuse — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
+- [ ] Membership question: admin sets it, joiners answer it — ❌ — the answer shows in the approval list; zalor approves/rejects without it — M — yes — `str_join_pending_question_title`, `str_msg_mem_join_group`; `joinQuestion` in `bn2.java`, `j6c.java`; layout `group_members_approval_join_question` — left: the PC bundle has no join question and the Android request that sets or answers it is not readable (only the `joinQuestion` field of group info is); needs a wire capture
 - [ ] Cancel my pending join request — ❌ — S — yes — `str_cancel_request_group_title`
 - [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2`
 - [ ] Owner picks the new owner inside the leave flow — 🟡 — zalor warns in the leave dialog and has a separate "change owner" — S — yes — `str_leave_group_select_owner_title`
 - [ ] Undo "add members" within a time window — ❌ — S — yes — `str_undo_add_member`, `str_undo_add_member_permission_message`
-- [ ] Group link as QR code (view, save, share) — ❌ — `group_admin/link.rs` has no QR; zalor has a QR renderer (`qr.rs`) — S — yes — `str_qr_share_group_title`, `str_group_link_qr_code`
+- [x] Group link as QR code (view, save, share) — ✅ — the link dialog shows the QR code and copies it as a picture (paste into a chat or a file; no separate save-to-file) — `str_qr_share_group_title`, `str_group_link_qr_code`
 - [ ] Member list details: "Added by X", "Joined via link", Owner/admins and Invited tabs — 🟡 — zalor has Members / Requests / Blocked with role badges — S — yes — `str_subtitle_item_group_mem_tab_all`, `str_subtitle_item_group_mem_tab_all_join_by_link`
 - [ ] Invited-not-yet-accepted list with "remove invitation" — ❌ — S/M — yes — `str_group_tab_invited_empty_desc`, `str_title_dialog_remove_community_invitation`
 - [ ] Nicknames inside a group — ❌ — visible to every member; admins can lock changing others' — M — yes — `str_nickname_in_group`, `str_nickname_no_permission_set`
@@ -70,7 +70,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 ## 5. Group board, pins, polls, reminders, notes, calendar
 
 - [ ] One pin list holding notes, polls and reminders as well as messages — 🟡 — zalor's banner (`PinBoard` of `PinnedMessage`) holds messages only; notes show "pinned" in their own section — M — yes — `str_pin_this_poll`, `str_pin_this_time_reminder`, `str_pinned_message_and_poll`
-- [ ] Reorder pins (drag and drop) — ❌ — S/M — yes — `str_edit_pin_board_title`, `str_btn_done_reorder_pin_board`; layout `edit_pin_board_layout`
+- [x] Reorder pins (drag and drop) — ✅ — adapted as the PC does it: "Pin to top" in a group pin's menu (`board/pin/update`, not tried live); no drag and drop, and 1-1 pins cannot be reordered — `str_edit_pin_board_title`, `str_btn_done_reorder_pin_board`; layout `edit_pin_board_layout`
 - [ ] Quick "Remind" on a message: in 1 hour, later today, tomorrow; for me or everyone — 🟡 — zalor opens the reminder form from a message, with its own time chips — S — yes — `str_remind_chat_msg_item_hour_later`, `str_btn_remind_pin_msg_group`
 - [ ] Reminder audience "Only me" in a group — ❌ — zalor's group reminders are for everyone — S/M — yes — `str_reminder_notify_for_only_me`
 - [ ] Create yearly and weekly-on-chosen-days reminders — 🟡 — `group_tools.rs` `Repeat` offers none/daily/weekly/monthly; rule 4 is only displayed — S — yes — `str_repeat_type_yearly`, `str_repeat_type_weekly_custom`
@@ -81,7 +81,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Poll: list of who has not voted — 🟡 — zalor shows voters and counts — S — yes — `str_poll_num_not_yet_vote_text`, `str_poll_option_not_yet_vote`
 - [ ] Poll that forbids changing the vote — ❌ — not in `PollDraft`; show it and confirm before voting — S — yes — `str_msg_poll_lock_change_vote`, `str_poll_confirm_cannot_change_votes`
 - [ ] Board screen with tabs (all, pinned, polls, notes and reminders) — 🟡 — zalor has separate info-panel sections — M — yes — `str_board_tab_all_title`, `str_group_board`
-- [ ] Calendar: month view of reminders across chats and per group — ❌ — Zalo Calendar (not in Zalo PC, so `parity.md` excludes it) — L — yes — `str_calendar_titlebar`, `str_group_board_tab_calendar`; layout `group_calendar_overview_layout`
+- [ ] Calendar: month view of reminders across chats and per group — ❌ — Zalo Calendar (not in Zalo PC, so `parity.md` excludes it) — L — yes — `str_calendar_titlebar`, `str_group_board_tab_calendar`; layout `group_calendar_overview_layout` — left: not reached (large)
 - [ ] Group and personal anniversaries — ❌ — yearly dates on the calendar — S (after calendar) — yes — `str_create_anni_event`, `str_calendar_create_new_anniversary`
 - [ ] Add a Zalo event to the system calendar — ❌ — `.ics` on desktop, Android `CalendarContract` intent — S — adapted — `str_calendar_event_to_native_desc`, `str_add_to_zalo_calendar`
 - [ ] Follow Official Account event feeds in personal or group calendar — ❌ — niche — M — yes — `str_oa_event_following_title_group`

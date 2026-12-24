@@ -165,7 +165,9 @@ impl ModelCore {
             ..
         }) = &event
         {
-            let notice = self.reminder_notice(conv, title, emoji, *at);
+            let notice = self
+                .reminder_notice(conv, title, emoji, *at)
+                .redacted_if_hidden(&self.state);
             self.state.apply(event);
             return Some((notice, self.status()));
         }
@@ -246,8 +248,11 @@ impl ModelCore {
             ts: at,
             request: false,
             mention: false,
+            everyone: false,
+            reminder: true,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
             kind: NoticeKind::Message,
+            private: false,
         }
     }
 
@@ -267,8 +272,11 @@ impl ModelCore {
             ts: request.at.unwrap_or_else(crate::time_fmt::now),
             request: true,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
             kind: NoticeKind::Message,
+            private: false,
         }
     }
 
@@ -359,6 +367,15 @@ impl ModelCore {
             }
             _ => return,
         };
+        let mut notice = notice;
+        // A hidden chat rings without saying who calls.
+        if let CallNotice::Incoming {
+            conv, peer_name, ..
+        } = &mut notice
+            && self.state.is_hidden(conv)
+        {
+            "Zalo".clone_into(peer_name);
+        }
         self.call_notices.push(notice);
     }
 

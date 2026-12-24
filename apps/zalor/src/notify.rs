@@ -57,10 +57,22 @@ impl Clock {
 ///
 /// A muted group still notifies for a message that mentions the account or everyone (the
 /// official client checks `isGroupMentionMeMuted` / `isGroupMentionAllMuted` for muted groups),
-/// unless that is switched off.
+/// unless that is switched off. A conversation with its own choice
+/// ([`zalor_ui::MuteExceptions`]) follows that instead, reminders included.
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
-    let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
+    let through = zalor_ui::exceptions_of(
+        &settings.mute_exceptions,
+        notice.conv.as_str(),
+        settings.notify_muted_mentions,
+    );
+    let breaks_mute = (notice.mention
+        && if notice.everyone {
+            through.all
+        } else {
+            through.me
+        })
+        || (notice.reminder && through.reminders);
     // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
     let timed_dnd = settings.dnd_until_ms > clock.now_ms;
     // The 1-1 and group switches; a friend request is neither.
@@ -74,7 +86,7 @@ pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock)
         settings.notify_direct && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
     };
     kind_on
-        && (!muted || mention_breaks_mute)
+        && (!muted || breaks_mute)
         && !settings.dnd.active_at(clock.minute_of_day)
         && !settings.paused_at(clock.now_ms)
         && !timed_dnd
@@ -154,6 +166,11 @@ impl Toast {
         matches!(self, Self::Conversation { latest, .. } if latest.request)
     }
 
+    /// About a hidden chat: no picture, mark-as-read or inline reply.
+    pub fn is_private(&self) -> bool {
+        matches!(self, Self::Conversation { latest, .. } if latest.private)
+    }
+
     /// Who a reply goes to: the group, or the person.
     pub fn reply_target(&self) -> Option<&str> {
         match self {
@@ -166,6 +183,10 @@ impl Toast {
     pub fn content(&self, show_preview: bool) -> (String, String) {
         // Locked: the original replaces title and text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
         if zalor_ui::app_lock_ui::is_locked() {
+            return ("Zalo".to_owned(), t("notify.locked").to_owned());
+        }
+        // A hidden chat: no sender, group or text, whatever the preview setting.
+        if matches!(self, Self::Conversation { latest, .. } if latest.private) {
             return ("Zalo".to_owned(), t("notify.locked").to_owned());
         }
         match self {
@@ -777,7 +798,7 @@ impl Toaster for SystemToaster {
                     "x-canonical-private-synchronous".into(),
                     conv.as_str().to_owned(),
                 ));
-                if !toast.is_request() && !locked {
+                if !toast.is_request() && !toast.is_private() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }
@@ -969,9 +990,63 @@ mod tests {
             ts: Timestamp(0),
             request: false,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
             kind: NoticeKind::Message,
+            private: false,
         }
+    }
+
+    #[test]
+    fn a_muted_chat_lets_through_only_its_chosen_exceptions() {
+        let mut settings = Settings::default();
+        settings.mutes.mute("g1", i64::MAX);
+        let clock = Clock {
+            now_ms: 0,
+            minute_of_day: 0,
+        };
+        let me = MessageNotice {
+            mention: true,
+            ..notice("g1", "@me")
+        };
+        let all = MessageNotice {
+            everyone: true,
+            ..me.clone()
+        };
+        let reminder = MessageNotice {
+            reminder: true,
+            ..notice("g1", "họp")
+        };
+        let allowed = |s: &Settings| [&me, &all, &reminder].map(|n| notice_allowed(s, n, clock));
+        assert_eq!(allowed(&settings), [true, true, false]);
+        settings.mute_exceptions.insert(
+            "g1".into(),
+            zalor_ui::MuteExceptions {
+                me: true,
+                all: false,
+                reminders: true,
+            },
+        );
+        assert_eq!(allowed(&settings), [true, false, true]);
+    }
+
+    #[test]
+    fn a_hidden_chat_is_announced_without_who_or_what() {
+        let toast = Toast::Conversation {
+            latest: MessageNotice {
+                private: true,
+                ..notice("d1", "mật khẩu là 1234")
+            },
+            count: 2,
+        };
+        for preview in [true, false] {
+            assert_eq!(
+                toast.content(preview),
+                ("Zalo".into(), "You have a new message".into())
+            );
+        }
+        assert!(toast.is_private());
     }
 
     fn limits() -> CoalesceLimits {

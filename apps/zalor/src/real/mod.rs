@@ -2091,7 +2091,8 @@ impl<P: Platform> Runner<P> {
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }
-            | Command::Unpin { .. }) => match live {
+            | Command::Unpin { .. }
+            | Command::PinToTop { .. }) => match live {
                 Some(live) => social::command(live, c),
                 None => self.emit(social::signed_out(c)),
             },

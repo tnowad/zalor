@@ -91,6 +91,28 @@ fn a_refused_forward_says_which_chats_missed_it() {
 }
 
 #[test]
+fn an_admin_delete_sends_only_me_zero_and_leaves_a_recalled_line() {
+    let (mut h, conn) = restored();
+    group_text(&mut h, &conn, "75", "spam");
+    h.http
+        .push_ok(&url::<DeleteGroupMessage>(), 200, &encrypted(&json!({})));
+    h.send(Command::DeleteMessage {
+        conv: g1(),
+        msg: MsgId::new("75"),
+        only_me: false,
+    });
+    let sent = h.requests_to(&url::<DeleteGroupMessage>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["onlyMe"], 0);
+    assert_eq!(p["msgs"][0]["ownerId"], "u5");
+    h.run_until("the recalled line", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_server_id(&MsgId::new("75")))
+            .is_some_and(|m| m.body == zalor_model::MessageBody::Recalled)
+    });
+}
+
+#[test]
 fn delete_for_me_sends_only_me_and_removes_the_message_when_confirmed() {
     let (mut h, conn) = restored();
     let uid = group_text(&mut h, &conn, "73", "to delete");

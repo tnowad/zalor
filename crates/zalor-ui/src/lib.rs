@@ -32,6 +32,7 @@ mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
 mod chat_prefs;
+mod chat_select;
 mod clock;
 mod composer;
 mod contacts;
@@ -157,7 +158,7 @@ pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
-pub use mute::{MuteChoice, MuteList};
+pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

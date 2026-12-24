@@ -560,6 +560,12 @@ pub enum Command {
         emoji: Option<String>,
     },
     /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`]).
+    /// Moves the pinned message `msg` of group `conv` above the other pins, for everyone.
+    /// Answered with [`ClientEvent::PinAdded`] or [`ClientEvent::PinFailed`].
+    PinToTop {
+        conv: ConvId,
+        msg: MsgId,
+    },
     LoadPins {
         conv: ConvId,
     },
@@ -718,9 +724,9 @@ pub enum Command {
         msgs: Vec<MsgId>,
     },
     /// Delete message `msg` of `conv`. `only_me` removes it for this account only ("delete for
-    /// me"); otherwise it is the delete-for-everyone action (not offered yet; a recall is a
-    /// separate action). Answered with [`ClientEvent::MessageDeleted`] or
-    /// [`ClientEvent::DeleteFailed`].
+    /// me", answered with [`ClientEvent::MessageDeleted`]); otherwise a group admin deletes
+    /// another member's message for everyone (a recall is a separate action), answered with
+    /// [`ClientEvent::MessageRecalled`]. A failure is [`ClientEvent::DeleteFailed`].
     DeleteMessage {
         conv: ConvId,
         msg: MsgId,

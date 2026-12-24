@@ -93,6 +93,19 @@ async fn group_pin_and_unpin() {
 }
 
 #[tokio::test]
+async fn group_pins_are_reordered_as_one_list() {
+    let call = ReorderGroupPins {
+        group_id: "g1".into(),
+        topics: vec![TopicRef::message("t9"), TopicRef::message("t3")],
+        board_version: 13,
+    };
+    let (_, sent) = roundtrip(&call, json!({})).await;
+    assert!(sent.plain_text.as_deref().unwrap().contains(
+        r#""groupId":"g1","topics":[{"topicId":"t9","topicType":2},{"topicId":"t3","topicType":2}],"boardVersion":13"#
+    ));
+}
+
+#[tokio::test]
 async fn friend_pins() {
     let (r, sent) = typed(
         &GetFriendPins::new("u5"),

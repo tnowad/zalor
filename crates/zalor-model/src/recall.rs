@@ -12,10 +12,13 @@
 //! - `max_msg_per_recall` = 50 and `max_msg_per_del` = 50 (server overridable),
 //!   `limit_selected_item` = 100 (8320236).
 //! - Groups have no extra rule for recalling your own message. An admin removing somebody
-//!   else's message is a different action (`canDFE`, 21949873: delete for everyone through
-//!   `deletemsg` with `onlyMe` 0, gated by the server flag `enable_DFE_admin`); not offered.
+//!   else's message is a different action ([`admin_deletable`]: `canDFE`, 21949873, delete for
+//!   everyone through `deletemsg` with `onlyMe` 0). The official client also hides it unless the
+//!   server flag `enable_DFE_admin` is on; zalor has no server settings and leaves that refusal
+//!   to the server. `expire_time_DFE_admin` is 1800 s by default.
 
 use crate::domain::{DeliveryStatus, Message, MessageBody};
+use crate::group_admin::Role;
 use crate::ids::Timestamp;
 
 /// How old an own message may be to be recalled, in milliseconds.
@@ -48,6 +51,25 @@ pub fn recallable(m: &Message, now_ms: i64) -> bool {
         )
         && !matches!(m.body, MessageBody::Call(_) | MessageBody::Recalled)
         && now_ms - m.ts.millis() < RECALL_MAX_MS
+}
+
+/// How old another member's message may be for an admin to delete it, in milliseconds.
+pub const ADMIN_DELETE_MAX_MS: i64 = 1_800_000;
+
+/// The original's `canDFE` for somebody else's group message `m` at `now_ms`: the owner may
+/// delete anybody's, a deputy only a plain member's.
+pub fn admin_deletable(m: &Message, mine: Role, sender: Role, now_ms: i64) -> bool {
+    let ranked = match mine {
+        Role::Owner => true,
+        Role::Deputy => sender == Role::Member,
+        Role::Member => false,
+    };
+    ranked
+        && !m.outgoing
+        && m.server_id.is_some()
+        && !m.body.is_notice()
+        && !matches!(m.body, MessageBody::Call(_) | MessageBody::Recalled)
+        && now_ms - m.ts.millis() < ADMIN_DELETE_MAX_MS
 }
 
 /// Why `m` cannot be recalled, or `None` when it can: [`RecallRefusal::Expired`] when only the

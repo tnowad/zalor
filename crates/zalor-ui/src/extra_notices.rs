@@ -25,18 +25,24 @@ pub(crate) fn reaction(
     }
     let c = state.conversation(conv);
     let sender_name = state.display_name(user).to_owned();
-    Some(MessageNotice {
-        conv: conv.clone(),
-        conv_name: c.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
-        group: c.is_some_and(Conversation::is_group),
-        sender_name,
-        preview: tf("notify.reacted", &[("emoji", emoji)]),
-        ts: crate::time_fmt::now(),
-        request: false,
-        mention: false,
-        avatar_url: c.and_then(|c| c.avatar_url.clone()),
-        kind: NoticeKind::Reaction,
-    })
+    Some(
+        MessageNotice {
+            conv: conv.clone(),
+            conv_name: c.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
+            group: c.is_some_and(Conversation::is_group),
+            sender_name,
+            preview: tf("notify.reacted", &[("emoji", emoji)]),
+            ts: crate::time_fmt::now(),
+            request: false,
+            mention: false,
+            avatar_url: c.and_then(|c| c.avatar_url.clone()),
+            kind: NoticeKind::Reaction,
+            everyone: false,
+            reminder: false,
+            private: false,
+        }
+        .redacted_if_hidden(state),
+    )
 }
 
 /// One notice for the friends in `list` whose birthday is `today`; it opens the first one's chat.
@@ -49,6 +55,8 @@ pub(crate) fn birthdays(
     let mut who: Vec<&UserId> = list
         .iter()
         .filter(|(_, b)| b.days_until(today) == 0)
+        // One notice names everyone: friends whose chat is behind the PIN stay out of it.
+        .filter(|(user, _)| !state.is_hidden(&zalor_model::direct_conv_id(user)))
         .map(|(user, _)| user)
         .collect();
     who.sort();
@@ -68,6 +76,9 @@ pub(crate) fn birthdays(
         mention: false,
         avatar_url,
         kind: NoticeKind::Birthday,
+        everyone: false,
+        reminder: false,
+        private: false,
     })
 }
 
@@ -139,6 +150,27 @@ mod tests {
             emoji: Some("👍".into()),
         });
         assert!(reaction(&s, &conv, &mine, &other, "👍").is_none());
+    }
+
+    #[test]
+    fn a_hidden_chat_gives_nothing_away_in_either_notice() {
+        let mut s = state();
+        let conv = ConvId::new("u:2");
+        let other = UserId::new("2");
+        s.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+            conv.clone(),
+        ])));
+        assert!(s.is_hidden(&conv));
+        let notice = reaction(&s, &conv, &MsgId::new("mine"), &other, "👍").unwrap();
+        assert!(notice.private);
+        assert!(notice.preview.is_empty() && notice.conv_name.is_empty());
+        assert!(notice.sender_name.is_empty());
+        let born = Birthday {
+            day: 5,
+            month: 3,
+            year: None,
+        };
+        assert!(birthdays(&s, &[(other, born)], Date::new(2027, 3, 5)).is_none());
     }
 
     #[test]

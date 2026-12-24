@@ -168,6 +168,36 @@ impl State {
         })
     }
 
+    /// Whether the account, as an admin of group `conv`, may delete message `uid` of another
+    /// member for everyone at `now_ms` ([`crate::recall::admin_deletable`]).
+    pub fn can_delete_for_all(&self, conv: &ConvId, uid: u64, now_ms: i64) -> bool {
+        self.windows
+            .get(conv)
+            .and_then(|w| w.by_uid(uid))
+            .is_some_and(|m| {
+                crate::recall::admin_deletable(
+                    m,
+                    self.my_role(conv),
+                    self.role_of(conv, &m.sender),
+                    now_ms,
+                )
+            })
+    }
+
+    /// The command for that deletion; `None` when it is not allowed. The message turns into a
+    /// recalled one when the server confirms ([`crate::ClientEvent::MessageRecalled`]).
+    pub fn delete_for_all(&mut self, conv: &ConvId, uid: u64, now_ms: i64) -> Option<Command> {
+        self.account()?;
+        if !self.can_delete_for_all(conv, uid, now_ms) {
+            return None;
+        }
+        Some(Command::DeleteMessage {
+            conv: conv.clone(),
+            msg: self.windows.get(conv)?.by_uid(uid)?.server_id.clone()?,
+            only_me: false,
+        })
+    }
+
     /// The command to add `users` to group `conv`. People who are already members are left
     /// out when the member list is loaded. `None` for a 1-1 chat or nobody to add.
     pub fn add_members(&mut self, conv: &ConvId, users: &[UserId]) -> Option<Command> {

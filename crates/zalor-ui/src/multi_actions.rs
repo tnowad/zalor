@@ -15,6 +15,8 @@ pub enum Confirm {
     Recall(Vec<u64>),
     /// Delete these rows for this account only.
     DeleteForMe(Vec<u64>),
+    /// Delete another member's message for everyone (group admin).
+    DeleteForAll(u64),
 }
 
 /// How the user answered.
@@ -28,6 +30,11 @@ impl Confirm {
     fn texts(&self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Recall(_) => ("recall.confirm", "recall.menu", "recall.menu"),
+            Self::DeleteForAll(_) => (
+                "recall.delete_all_confirm",
+                "recall.delete_all",
+                "recall.delete_all",
+            ),
             Self::DeleteForMe(_) => (
                 "recall.delete_confirm",
                 "recall.delete_me_only",

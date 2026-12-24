@@ -117,6 +117,8 @@ pub struct ChatList {
     noti_open: Option<crate::noti_center::NotiTab>,
     /// The dialogs of the row menu's extras and the hidden-chat PIN.
     dialogs: crate::row_dialogs::RowDialogs,
+    /// Several conversations picked for one action.
+    select: crate::chat_select::Selection,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
     out: ListOutput,
 }
@@ -268,6 +270,8 @@ impl ChatList {
             self.strangers = false;
         }
 
+        self.select.bar(ui, state, self.tab, &mut self.out.intents);
+
         let (filter, unread_only) = (self.filter, self.unread_only);
         let wanted = |c: &Conversation| passes(state, filter, unread_only, c);
         let rows: Vec<Line<'_>> = if self.strangers {
@@ -322,8 +326,20 @@ impl ChatList {
                         Line::Conv(conv) => {
                             let selected = state.active() == Some(&conv.id);
                             let mut menu = MenuOutput::default();
-                            if row(ui, state, conv, selected, now, &mut menu) {
+                            let area = Rect::from_min_size(
+                                ui.cursor().min,
+                                vec2(ui.available_width(), ROW_HEIGHT),
+                            );
+                            let picked = row(ui, state, conv, selected, now, &mut menu);
+                            if picked && self.select.active() {
+                                self.select.toggle(&conv.id);
+                            } else if picked {
                                 clicked = Some(conv.id.clone());
+                            }
+                            self.select
+                                .mark(ui, &conv.id, row_geometry(area).avatar_center);
+                            if let Some(first) = menu.select.take() {
+                                self.select.start(first);
                             }
                             self.out.intents.append(&mut menu.intents);
                             self.mute_requests.append(&mut menu.mutes);
@@ -581,6 +597,13 @@ impl ChatList {
             self.out.intents.push(ListIntent::Delete(conv));
         }
         self.dialogs.show(ctx, core);
+        let selection = self.select.dialogs(ctx, core.state());
+        self.out.intents.extend(selection.intents);
+        for command in selection.admin {
+            if let Some(c) = core.state_mut().admin_command(command) {
+                core.dispatch(c);
+            }
+        }
         self.out
             .intents
             .extend(self.pin_limit.show(ctx, core.state()));

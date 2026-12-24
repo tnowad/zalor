@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 # Reading QR codes from chat pictures and the screen (pure Rust).
 rqrr = { version = "0.11", default-features = false }
+qrcode.workspace = true
 zalor-model.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and

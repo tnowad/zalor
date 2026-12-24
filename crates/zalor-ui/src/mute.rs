@@ -126,6 +126,56 @@ impl MuteList {
     }
 }
 
+/// What still notifies from one muted conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MuteExceptions {
+    /// Messages that mention the account.
+    pub me: bool,
+    /// Messages that mention everyone (`@All`).
+    pub all: bool,
+    /// Due reminders.
+    pub reminders: bool,
+}
+
+/// The conversations with a choice of their own, by id. One without an entry follows the
+/// global "mentions in muted groups" switch and lets no reminder through.
+pub type ExceptionList = BTreeMap<String, MuteExceptions>;
+
+/// What gets through the mute of `conv`.
+pub fn exceptions_of(list: &ExceptionList, conv: &str, mentions_default: bool) -> MuteExceptions {
+    list.get(conv).copied().unwrap_or(MuteExceptions {
+        me: mentions_default,
+        all: mentions_default,
+        reminders: false,
+    })
+}
+
+/// [`ExceptionList`] and the global switch for the row menus of one frame.
+pub(crate) fn publish_exceptions(
+    ctx: &egui::Context,
+    list: &Arc<ExceptionList>,
+    mentions_default: bool,
+) {
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::NULL.with("zalor-mute-exceptions"),
+            (Arc::clone(list), mentions_default),
+        );
+    });
+}
+
+/// What gets through the mute of `conv`, as published for this frame.
+pub(crate) fn published_exceptions(ctx: &egui::Context, conv: &str) -> MuteExceptions {
+    let published = ctx.data(|d| {
+        d.get_temp::<(Arc<ExceptionList>, bool)>(egui::Id::NULL.with("zalor-mute-exceptions"))
+    });
+    match published {
+        Some((list, default)) => exceptions_of(&list, conv, default),
+        None => exceptions_of(&ExceptionList::new(), conv, true),
+    }
+}
+
 /// The mute list for the widgets of one frame (egui's temporary data).
 pub(crate) fn publish(ctx: &egui::Context, list: &Arc<MuteList>) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("zalor-mutes"), Arc::clone(list)));
@@ -143,6 +193,8 @@ pub(crate) struct MuteRequest {
     pub conv: String,
     /// `None` turns notifications back on.
     pub choice: Option<MuteChoice>,
+    /// Set: change only what gets through the mute, not the mute itself.
+    pub exceptions: Option<MuteExceptions>,
 }
 
 #[cfg(test)]

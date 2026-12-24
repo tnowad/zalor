@@ -670,8 +670,12 @@ impl UiApp {
         }
         if let Some(conv) = open {
             let mut core = self.model.lock();
-            let follow_ups = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(follow_ups);
+            // A notification click only shows the window for a hidden chat: opening it would
+            // get past its PIN.
+            if !core.state().is_hidden(&conv) {
+                let follow_ups = core.state_mut().open_conversation(&conv);
+                core.dispatch_all(follow_ups);
+            }
         }
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
@@ -789,6 +793,11 @@ impl UiApp {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            ui.ctx(),
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -1282,8 +1291,12 @@ impl UiApp {
         if requests.is_empty() {
             return;
         }
-        let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
         for request in requests {
+            if let Some(exceptions) = request.exceptions {
+                Arc::make_mut(&mut self.app_prefs.mute_exceptions).insert(request.conv, exceptions);
+                continue;
+            }
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
             match request.choice {
                 Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
                 None => mutes.unmute(&request.conv),
@@ -1853,6 +1866,8 @@ impl UiApp {
                             | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
+                            | LogAction::DeleteForAll(_)
+                            | LogAction::LoadMembers
                             | LogAction::Recall(_)
                             | LogAction::RecallSelected(_)
                             | LogAction::DeleteSelected(_)
@@ -1910,6 +1925,10 @@ impl UiApp {
                                 }
                             }
                         }
+                        ConversationAction::DeleteForAll(uid) => {
+                            core.state_mut()
+                                .delete_for_all(conv, uid, time_fmt::now().millis())
+                        }
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
                         }
@@ -1946,6 +1965,9 @@ impl UiApp {
                             let intent = crate::group_tools::cards::poll_intent(conv, poll, action);
                             self.tools.handle(core, intent);
                             None
+                        }
+                        ConversationAction::PinToTop(msg) => {
+                            core.state_mut().pin_to_top(conv, &msg)
                         }
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
@@ -2208,7 +2230,8 @@ fn counted_unread_with(
             continue;
         }
         total = total.saturating_add(c.unread);
-        if c.unread > 0 {
+        // The tray names no hidden chat.
+        if c.unread > 0 && !state.is_hidden(&c.id) {
             convs.push((
                 c.last_activity,
                 crate::UnreadConv {
@@ -2738,7 +2761,7 @@ mod tests {
         rig.pump();
         rig.app.shell_logic(&h.ctx);
         let model = rig.app.model.clone();
-        let core = model.lock();
+        let mut core = model.lock();
         let mut mutes = crate::mute::MuteList::default();
         mutes.mute("b", crate::mute::FOREVER);
         mutes.mute("g", crate::mute::FOREVER);
@@ -2752,6 +2775,13 @@ mod tests {
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
+        // A hidden chat still counts, but the tray does not name it.
+        core.state_mut().apply(zalor_model::ClientEvent::List(
+            zalor_model::ListEvent::HiddenSet(vec![ConvId::new("f")]),
+        ));
+        let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
+        assert_eq!(count, 28 - 2 - 7);
+        assert!(top.iter().all(|u| u.conv.as_str() != "f"));
     }
 
     fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {

@@ -24,6 +24,8 @@ pub enum ListIntent {
     Hide(ConvId, bool),
     Delete(ConvId),
     Assign(ConvId, Option<i64>),
+    /// One label (or none) for several conversations.
+    AssignMany(Vec<ConvId>, Option<i64>),
     CreateLabel {
         text: String,
         color: String,
@@ -45,6 +47,7 @@ pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Co
         ListIntent::Hide(c, hide) => state.hide_conversation(&c, hide),
         ListIntent::Delete(c) => state.delete_conversation(&c),
         ListIntent::Assign(c, label) => state.assign_label(&c, label),
+        ListIntent::AssignMany(c, label) => state.assign_label_many(&c, label),
         ListIntent::CreateLabel { text, color } => state.create_label(&text, &color, now),
         ListIntent::EditLabel { id, text, color } => {
             state.edit_label(id, Some(&text), Some(&color))
@@ -166,6 +169,8 @@ pub struct MenuOutput {
     pub mutes: Vec<MuteRequest>,
     pub confirm_delete: Option<ConvId>,
     pub manage_labels: bool,
+    /// "Select conversations", starting with this one.
+    pub select: Option<ConvId>,
     /// A dialog entry that was clicked, with its conversation.
     pub extra: Option<(Extra, ConvId)>,
 }
@@ -173,6 +178,10 @@ pub struct MenuOutput {
 /// Draws the row menu into the context-menu `ui`.
 pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &mut MenuOutput) {
     ui.set_min_width(190.0);
+    if ui.button(t("select.menu")).clicked() {
+        out.select = Some(conv.clone());
+        ui.close();
+    }
     for item in menu_items(state, conv, muted) {
         match item {
             MenuItem::Separator => {
@@ -212,9 +221,14 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                     out.mutes.push(MuteRequest {
                         conv: conv.as_str().to_owned(),
                         choice: None,
+                        exceptions: None,
                     });
                     ui.close();
                 }
+                let group = state
+                    .conversation(conv)
+                    .is_some_and(zalor_model::Conversation::is_group);
+                exception_menu(ui, conv, group, out);
             }
             MenuItem::Mute { muted: false } => {
                 ui.menu_button(t("mute.mute"), |ui| {
@@ -222,6 +236,7 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                         out.mutes.push(MuteRequest {
                             conv: conv.as_str().to_owned(),
                             choice: Some(choice),
+                            exceptions: None,
                         });
                         ui.close();
                     }
@@ -229,6 +244,26 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
             }
         }
     }
+}
+
+/// "Still notify for": what gets through this muted conversation. A 1-1 chat has no mentions.
+fn exception_menu(ui: &mut Ui, conv: &ConvId, group: bool, out: &mut MenuOutput) {
+    ui.menu_button(t("mute.still_notify"), |ui| {
+        let mut wanted = crate::mute::published_exceptions(ui.ctx(), conv.as_str());
+        let before = wanted;
+        if group {
+            ui.checkbox(&mut wanted.me, t("mute.except_me"));
+            ui.checkbox(&mut wanted.all, t("mute.except_all"));
+        }
+        ui.checkbox(&mut wanted.reminders, t("mute.except_reminders"));
+        if wanted != before {
+            out.mutes.push(MuteRequest {
+                conv: conv.as_str().to_owned(),
+                choice: None,
+                exceptions: Some(wanted),
+            });
+        }
+    });
 }
 
 /// The four mute durations as buttons. Returns the one clicked. Also the info panel's Mute.
