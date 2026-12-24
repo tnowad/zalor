@@ -11,7 +11,7 @@ use crate::tokens::{radius, size, text};
 use crate::{icons, input_mode, theme};
 
 /// The reference's search-field fill and border in the light theme.
-const LIGHT_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
+pub(super) const LIGHT_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldStyle {
@@ -171,6 +171,12 @@ impl<'a> TextField<'a> {
                 .desired_width(edit_rect.width()),
         );
         keyboard::set(&field, self.kind);
+        let corner = if filled {
+            radius::CONTROL
+        } else {
+            radius::SMALL
+        };
+        focus_ring_box(ui, &field, rect, CornerRadius::same(corner));
         if clear {
             let x_center = rect.max.x
                 - if clear_side > 20.0 {
@@ -209,6 +215,12 @@ impl<'a> TextField<'a> {
         }
         field
     }
+}
+
+/// The ring around a field's box while `field`, the text edit in it, has the keyboard.
+pub(super) fn focus_ring_box(ui: &Ui, field: &Response, rect: Rect, corner: CornerRadius) {
+    let p = theme::palette(ui);
+    crate::components::focus_ring(ui, field, rect, corner, p.primary);
 }
 
 fn paint_background(ui: &Ui, rect: Rect, filled: bool) {

@@ -87,16 +87,22 @@ impl Widget for Button<'_> {
             size::BUTTON_MIN_WIDTH
         };
         let height = input_mode::target(ui.ctx(), size::BUTTON);
-        ui.add_enabled(
-            self.enabled,
-            egui::Button::new(
-                RichText::new(self.label)
-                    .font(theme::semibold(text::SMALL))
-                    .color(color),
-            )
-            .fill(fill)
-            .corner_radius(radius::SMALL)
-            .min_size(vec2(width, height)),
+        let button = egui::Button::new(
+            RichText::new(self.label)
+                .font(theme::semibold(text::SMALL))
+                .color(color),
         )
+        .fill(fill)
+        .corner_radius(radius::SMALL)
+        .min_size(vec2(width, height));
+        if !self.full_width {
+            return ui.add_enabled(self.enabled, button);
+        }
+        // Across a column the label stays in the middle.
+        let centred = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
+        ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
+            ui.add_enabled(self.enabled, button.wrap())
+        })
+        .inner
     }
 }

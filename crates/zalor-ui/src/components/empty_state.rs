@@ -10,6 +10,7 @@ pub struct EmptyState<'a> {
     message: &'a str,
     detail: Option<&'a str>,
     icon: Option<&'a str>,
+    compact: bool,
 }
 
 impl<'a> EmptyState<'a> {
@@ -18,6 +19,7 @@ impl<'a> EmptyState<'a> {
             message,
             detail: None,
             icon: None,
+            compact: false,
         }
     }
 
@@ -32,9 +34,17 @@ impl<'a> EmptyState<'a> {
         self
     }
 
+    /// Little room above: for a short section of a panel rather than a page.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) {
         let p = theme::palette(ui);
-        ui.add_space(if self.icon.is_some() {
+        ui.add_space(if self.compact {
+            space::S
+        } else if self.icon.is_some() {
             2.0 * space::XXL
         } else {
             space::XXL
@@ -59,5 +69,8 @@ impl<'a> EmptyState<'a> {
                 );
             }
         });
+        if self.compact {
+            ui.add_space(space::M);
+        }
     }
 }

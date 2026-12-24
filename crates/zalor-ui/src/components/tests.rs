@@ -15,6 +15,7 @@ use super::scroll::finger_scroll;
 use super::section;
 use super::switch::Switch;
 use super::tabs;
+use super::text_area::TextArea;
 use super::text_field::TextField;
 use super::toast::{SECONDS, Toast};
 use crate::input_mode::{self, InputMode};
@@ -751,4 +752,69 @@ fn what_follows_a_field_in_a_row_starts_after_its_box() {
         });
     });
     assert!(next.is_positive());
+}
+
+#[test]
+fn a_text_area_is_named_tagged_counted_and_grows() {
+    let mut bench = Bench::new(320.0);
+    bench.ctx.enable_accesskit();
+    let mut value = "abc".to_owned();
+    let mut height = 0.0;
+    let mut body = |ui: &mut Ui| {
+        let top = ui.cursor().top();
+        let field = TextArea::new("note", "Note text", &mut value)
+            .char_limit(200)
+            .counter()
+            .show(ui);
+        assert_eq!(
+            crate::keyboard::of(ui.ctx(), field.id),
+            crate::keyboard::Kind::Text
+        );
+        height = ui.cursor().top() - top;
+    };
+    let output = bench.run(Vec::new(), &mut body);
+    let update = output.platform_output.accesskit_update.clone().unwrap();
+    assert!(
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Note text")
+                && node.role() == egui::accesskit::Role::MultilineTextInput)
+    );
+    assert!(texts(&output).iter().any(|(t, _)| t == "3/200"));
+    let short = height;
+    value = "line\n".repeat(12);
+    let mut body = |ui: &mut Ui| {
+        let top = ui.cursor().top();
+        TextArea::new("note", "Note text", &mut value).show(ui);
+        height = ui.cursor().top() - top;
+    };
+    bench.run(Vec::new(), &mut body);
+    bench.run(Vec::new(), &mut body);
+    assert!(height > short, "{height} <= {short}");
+}
+
+#[test]
+fn a_scrolling_strip_brings_the_current_tab_into_view() {
+    let mut bench = Bench::new(320.0);
+    let entries = [
+        (0, "a", "Friends", false),
+        (1, "b", "Groups and communities", false),
+        (2, "c", "Friend requests", true),
+        (3, "d", "Group invitations", false),
+        (4, "e", "Official Accounts", false),
+    ];
+    let mut current = 4;
+    let mut body = |ui: &mut Ui| {
+        tabs::show_scrolling(ui, "strip", &entries, &mut current);
+    };
+    for _ in 0..40 {
+        bench.run(Vec::new(), &mut body);
+    }
+    let output = bench.run(Vec::new(), &mut body);
+    let (_, last) = texts(&output)
+        .into_iter()
+        .find(|(t, _)| t == "Official Accounts")
+        .unwrap();
+    assert!(last.min.x >= 0.0 && last.max.x <= 320.0, "{last:?}");
 }
