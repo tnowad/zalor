@@ -42,6 +42,7 @@ use zalor_model::{
     StickerSource, StyleKind, TextStyle, Urgency, UrgencyConfig, UserId,
 };
 
+use super::map::now_ms;
 use super::{Live, map, sticker_store};
 
 /// `getmg-v2`'s `type` of a community (PC `GroupType.COMMUNITY`).
@@ -733,10 +734,6 @@ fn save_sticker_store<T>(live: &Live<T>, store: &sticker_store::StickerStore) {
     if let Some(root) = live.sync_root.as_deref() {
         sticker_store::save(root, &live.uid, store);
     }
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(map::now().millis()).unwrap_or(0)
 }
 
 async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {

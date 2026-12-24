@@ -40,7 +40,7 @@ pub use binnet::{
     AttachCandidate, Attachment, BinNet, BinNetError, Mention, Property, Quote, parse_bin_net,
 };
 pub use consts::{ZPW_VER, ZpwType};
-pub use crypto::CipherError;
+pub use crypto::{CipherError, md5_hex};
 pub use session::SessionCipher;
 pub use tlv::{Endian, TlvBox, TlvError};
 pub use ws::Frame;

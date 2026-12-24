@@ -6,6 +6,7 @@ use egui::{
 };
 
 use crate::i18n::t;
+use crate::keyboard::{self, Kind};
 use crate::tokens::{radius, size, text};
 use crate::{icons, input_mode, theme};
 
@@ -31,6 +32,8 @@ pub struct TextField<'a> {
     password: bool,
     enabled: bool,
     char_limit: usize,
+    /// What the Android soft keyboard is told the field takes.
+    kind: Kind,
 }
 
 impl<'a> TextField<'a> {
@@ -46,14 +49,21 @@ impl<'a> TextField<'a> {
             password: false,
             enabled: true,
             char_limit: usize::MAX,
+            kind: Kind::Text,
         }
     }
 
-    /// A search field: magnifier and clear button.
+    /// A search field: magnifier and clear button, and the search keyboard.
     pub fn search(id: &'a str, value: &'a mut String) -> Self {
         Self::new(id, value)
             .icon(icons::MAGNIFYING_GLASS)
             .clearable()
+            .kind(Kind::Search)
+    }
+
+    pub(crate) fn kind(mut self, kind: Kind) -> Self {
+        self.kind = kind;
+        self
     }
 
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -105,20 +115,7 @@ impl<'a> TextField<'a> {
         } else {
             (7.0, size::ICON_SMALL, 30.0, text::SMALL)
         };
-        let dark = ui.visuals().dark_mode;
-        if filled {
-            let fill = if dark { p.input_bg } else { LIGHT_FILL };
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(radius::CONTROL), fill);
-        } else {
-            ui.painter().rect(
-                rect,
-                CornerRadius::same(radius::SMALL),
-                p.surface,
-                egui::Stroke::new(1.0, if dark { p.divider } else { LIGHT_FILL }),
-                egui::StrokeKind::Inside,
-            );
-        }
+        paint_background(ui, rect, filled);
         let mut left = rect.min.x + 10.0;
         if let Some(icon) = self.icon {
             ui.painter().text(
@@ -159,6 +156,7 @@ impl<'a> TextField<'a> {
                 .font(theme::regular(font_size))
                 .desired_width(edit_rect.width()),
         );
+        keyboard::set(&field, self.kind);
         if clear {
             let x_center = rect.max.x
                 - if clear_side > 20.0 {
@@ -196,5 +194,42 @@ impl<'a> TextField<'a> {
             }
         }
         field
+    }
+}
+
+fn paint_background(ui: &Ui, rect: Rect, filled: bool) {
+    let p = theme::palette(ui);
+    let dark = ui.visuals().dark_mode;
+    if filled {
+        let fill = if dark { p.input_bg } else { LIGHT_FILL };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(radius::CONTROL), fill);
+    } else {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(radius::SMALL),
+            p.surface,
+            egui::Stroke::new(1.0, if dark { p.divider } else { LIGHT_FILL }),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_field_asks_for_the_search_keyboard() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let (mut name, mut query) = (String::new(), String::new());
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let plain = TextField::new("name", &mut name).show(ui);
+            let search = TextField::search("q", &mut query).show(ui);
+            assert_eq!(keyboard::of(ui.ctx(), plain.id), Kind::Text);
+            assert_eq!(keyboard::of(ui.ctx(), search.id), Kind::Search);
+        });
+        output.textures_delta.clear();
     }
 }

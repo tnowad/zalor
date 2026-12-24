@@ -62,8 +62,8 @@ Desktop dependency features are unchanged. `Cargo.lock` gains one edge for `andr
 
 An Android check of `zalor-ui` or above needs one of the two features, for example
 `cargo check -p zalor-ui --features android-native-activity --target aarch64-linux-android`.
-It reports unused-code warnings for what the gates leave behind. CI does not check Android, so
-these gates can rot until it does.
+It reports unused-code warnings for what the gates leave behind. CI type-checks `zalor-android`
+for `aarch64-linux-android` (the `android check` job) with the runner's NDK.
 
 Desktop verification: `cargo test --workspace --all-targets` passes (2288 passed, 6 ignored).
 `main` already fails `clippy -D warnings` on an unused import in `apps/zalor/src/launch.rs`; with
@@ -222,6 +222,11 @@ winit or egui change, no GameActivity, no androidx.
   app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
   tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
 - The composing underline is not drawn in the field; the text itself appears as it is typed.
+- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/keyboard.rs`), which
+  picks the keyboard (search, phone, number, date, time, code); passwords are never learned. In
+  the message composer the soft keyboard's Return starts a new line and only the send button
+  sends; elsewhere it is the Enter key. A hardware keyboard's Enter reaches egui through winit,
+  so it still sends, unless the soft keyboard takes the key and types it itself.
 
 What the app does for the phone:
 
@@ -247,4 +252,4 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
 - Settings (theme, language, app lock) are not saved between runs.
-- The CI check (item 14).
+- The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
