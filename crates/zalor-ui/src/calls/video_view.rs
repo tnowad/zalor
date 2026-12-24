@@ -471,7 +471,7 @@ impl VideoView {
                     m.avatar_url.as_deref(),
                 )
             };
-            // "Ring again" takes the avatar's place: a tile is too small for both.
+            // Room that "Ring again" takes at the top, where the avatar must not go.
             let again = matches!(state, CallMemberState::Failed(_))
                 && i > 0
                 && members[i - 1]
@@ -513,12 +513,19 @@ impl VideoView {
                         .corner_radius(CornerRadius::same(radius::CARD))
                         .paint_at(ui, r);
                 }
-                None if again => {}
                 None => {
                     let d = (rect.height() * 0.4).clamp(32.0, 96.0);
-                    // A label of several lines pushes the avatar up, or leaves no room.
-                    let room = rect.height() - galley.size().y - 14.0;
-                    let y = (rect.center().y - 8.0).min(rect.top() + room - d.min(room) / 2.0);
+                    // A label of several lines pushes the avatar up; a small tile has no room.
+                    let top = rect.top()
+                        + if again {
+                            input_mode::target(ui.ctx(), 28.0) + 10.0
+                        } else {
+                            0.0
+                        };
+                    let bottom = rect.bottom() - galley.size().y - 14.0;
+                    let room = bottom - top;
+                    let half = d.min(room) / 2.0;
+                    let y = (rect.center().y - 8.0).max(top + half).min(bottom - half);
                     if d.min(room) >= 24.0 {
                         avatar::Avatar::new(&name, &user).url(url).paint(
                             ui,

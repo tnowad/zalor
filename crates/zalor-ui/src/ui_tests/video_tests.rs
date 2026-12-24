@@ -1134,3 +1134,55 @@ fn a_long_reason_stays_inside_its_tile() {
     }
     assert_eq!(seen, 2);
 }
+
+/// A tile with room keeps the avatar below "Ring again".
+#[test]
+fn a_large_tile_shows_the_avatar_and_ring_again() {
+    let (mut bench, _commands, _feed) = setup_group(vec2(1280.0, 800.0));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 70,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            video: false,
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 70,
+            members: vec![
+                member(101, "An", CallMemberState::InCall),
+                member(
+                    102,
+                    "Dung",
+                    CallMemberState::Failed(CallMemberOutcome::Declined),
+                ),
+            ],
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallPhase {
+            call_id: 70,
+            phase: CallPhase::Connected,
+            at: time_fmt::now(),
+        },
+    );
+    let out = frames(&mut bench, 3);
+    let text = |want: &str| {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
+            }
+            _ => None,
+        })
+    };
+    let again = text(crate::i18n::t("group_call.ring_again")).expect("ring again");
+    let initial = text("D").expect("the avatar of the member who declined");
+    assert!(
+        initial.top() > again.bottom(),
+        "{initial:?} under {again:?}"
+    );
+}
