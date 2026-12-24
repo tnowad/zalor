@@ -16,6 +16,8 @@ use super::LocalData;
 #[derive(Default)]
 pub(super) struct Loaded {
     pub uid: String,
+    /// Pictures and videos stay out: where sharing is blocked could not be read.
+    pub media_held: bool,
     pub names: HashMap<UserId, String>,
     pub chats: Vec<Chat>,
     windows: HashMap<ConvId, Vec<IncomingMessage>>,
@@ -44,6 +46,7 @@ impl Loaded {
         };
         let mut loaded = Self {
             uid: account.user_id.as_str().to_owned(),
+            media_held: state.sharing_read() != Some(true),
             names: state
                 .profiles()
                 .map(|p| (p.user_id.clone(), p.display_name.clone()))
