@@ -16,16 +16,20 @@ use egui::{
 use crate::shortcuts::Action;
 use crate::tokens::radius;
 
+/// What had the keyboard when something opened over it.
+#[derive(Clone, Copy)]
+struct Opener(Option<Id>);
+
 #[derive(Clone, Copy, Default)]
 struct Window {
     /// The keyboard is what is being used.
     keys: bool,
     /// What had the keyboard when the menu that is open was opened; `Some(None)`: nothing.
-    menu: Option<Option<Id>>,
+    menu: Option<Opener>,
     /// The menu is to get the keyboard once it has something to give it to.
     enter_menu: bool,
     /// The same, for what covers the window.
-    cover: Option<Option<Id>>,
+    cover: Option<Opener>,
     /// Last pass's.
     focus: Option<Id>,
 }
@@ -198,8 +202,8 @@ fn keep_in_front(ctx: &Context, keys: bool, cover: Option<LayerId>) {
 /// What covered the window gives the keyboard back when it goes.
 fn follow_the_cover(ctx: &Context, window: &mut Window, covered: bool) {
     match (covered, window.cover) {
-        (true, None) => window.cover = Some(window.focus),
-        (false, Some(opener)) => {
+        (true, None) => window.cover = Some(Opener(window.focus)),
+        (false, Some(Opener(opener))) => {
             window.cover = None;
             if window.keys
                 && let Some(opener) = opener
@@ -231,11 +235,11 @@ fn follow_the_menu(ctx: &Context, window: &mut Window) {
     let open = Popup::is_any_open(ctx);
     match (open, window.menu) {
         (true, None) => {
-            window.menu = Some(window.focus);
+            window.menu = Some(Opener(window.focus));
             // Not from a text field: the lists that open while typing leave the keyboard there.
             window.enter_menu = window.keys && !window.focus.is_some_and(|f| is_text(ctx, f));
         }
-        (false, Some(opener)) => {
+        (false, Some(Opener(opener))) => {
             window.menu = None;
             window.enter_menu = false;
             let lost = ctx.memory(egui::Memory::focused).is_none();

@@ -560,7 +560,7 @@ impl StickerPanel {
                 )
                 .on_hover_text(&section.title)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            crate::components::named_choice(&r, active, || section.title.to_string());
+            crate::components::named_choice(&r, active, || section.title.clone());
             if active {
                 clip.rect_filled(cell, 0.0, p.row_selected);
                 clip.rect_filled(

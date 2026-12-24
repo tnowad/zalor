@@ -289,23 +289,7 @@ fn notification_switches(
         on,
     );
     ui.add_enabled_ui(on && dnd.enabled, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t("settings.dnd_from"));
-            let start = &mut dnd.start_minute;
-            time_field(
-                ui,
-                ("dnd-start", "a11y.time_from"),
-                &mut page.dnd_start,
-                start,
-            );
-            ui.label(t("settings.dnd_to"));
-            time_field(
-                ui,
-                ("dnd-end", "a11y.time_to"),
-                &mut page.dnd_end,
-                &mut dnd.end_minute,
-            );
-        });
+        quiet_hours(ui, dnd, page);
     });
     switch::setting(
         ui,
@@ -387,6 +371,27 @@ pub(crate) fn mute_until_text(until_ms: i64) -> String {
         .map(|d| d.format("%H:%M %d/%m").to_string())
         .unwrap_or_default();
     tf("mute.until", &[("when", &when)])
+}
+
+/// The quiet hours' two times.
+fn quiet_hours(ui: &mut Ui, dnd: &mut crate::app_prefs::DoNotDisturb, page: &mut SettingsState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(t("settings.dnd_from"));
+        let start = &mut dnd.start_minute;
+        time_field(
+            ui,
+            ("dnd-start", "a11y.time_from"),
+            &mut page.dnd_start,
+            start,
+        );
+        ui.label(t("settings.dnd_to"));
+        time_field(
+            ui,
+            ("dnd-end", "a11y.time_to"),
+            &mut page.dnd_end,
+            &mut dnd.end_minute,
+        );
+    });
 }
 
 /// Room for `HH:MM`.

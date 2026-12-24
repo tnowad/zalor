@@ -211,9 +211,9 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 },
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
-            let mut line = ui.painter().layout_job(job.clone());
+            let mut shown = ui.painter().layout_job(job.clone());
             // Where the words do not fit, the person and the number say it.
-            if line.elided {
+            if shown.elided {
                 job.text.truncate(crate::icons::USER.len());
                 job.sections.truncate(1);
                 job.append(
@@ -226,9 +226,9 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                         ..egui::TextFormat::default()
                     },
                 );
-                line = ui.painter().layout_job(job);
+                shown = ui.painter().layout_job(job);
             }
-            Some(line)
+            Some(shown)
         }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
             let mut job = egui::text::LayoutJob::simple_singleline(
