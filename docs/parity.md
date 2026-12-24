@@ -199,11 +199,11 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Select several messages: copy text, range select with Shift — ✅ — Share, Copy text, Recall, Delete, Cancel as in the PC bar (which has no star) — — PC@12412404 (SelectMessage)
 - [x] Save media / Save as / Show in folder / Open with — ✅ — — — PC@708891 (SaveMedia), PC@12413129
 - [x] Star a message and the Starred messages tab — ✅ — local only, as on the PC — — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769
-- [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
+- [x] Report a message — ✅ — menu item on the other person's message in a 1-1 chat, sent through the v2 report form with that message; no photos or several messages attached; unverified on the wire — — `/api/report/abuse-v2`; STR_REPORT_*
 - [ ] Translate a message (Zalo AI, with copy / hide translation) — ❌ — — L — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
 - [x] Create a reminder from a message — ✅ — menu item on text messages; the time is not read out of the text — — PC@12402838 (CreateReminder)
 - [x] Create a task (to-do) from a message / assign — ✅ — menu item: the message (or selected text) with the mentioned members as assignees; unverified on the wire — — PC@12400001 (AssignTask)
-- [ ] View message details (sender, times, delivered / seen list) — 🟡 — group "Read by" and 1-1 seen dialogs exist; no general message details — S — PC@12415809, Modal MSG_DETAIL @8816518
+- [x] View message details (sender, times, delivered / seen list) — ✅ — "View details" in the menu; "received" means members who have not read it — — PC@12415809, Modal MSG_DETAIL @8816518
 - [ ] Select and copy text from a photo (OCR) — ❌ — — L — STR_OCR_COPY_SELECTED_CONTENT @5560777
 - [x] Reaction menu with all icons and "remove my reactions" — ✅ — — — STR_REACTION_BT
 - [ ] Auto-translate whole conversation (language pair, "translate received messages") — ❌ — plan-gated — L — STR_AI_TRANS_SETTINGS_TITLE, STR_AI_TRANS_PROMOTE_AUTO_DESC

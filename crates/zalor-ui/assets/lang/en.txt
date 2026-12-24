@@ -1464,3 +1464,7 @@ viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
 msg.quote_selected = Quote
 msg.quote_too_large = This quote is too long. Try again.
+msg.view_details = View details
+msg.report = Report
+msg.detail_title = Message detail
+report.attached = Attached message

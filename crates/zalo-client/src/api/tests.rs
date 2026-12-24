@@ -1249,6 +1249,7 @@ mod composer_shapes {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn quotes() {
         let quote = QuoteWire {
             owner: "7".into(),

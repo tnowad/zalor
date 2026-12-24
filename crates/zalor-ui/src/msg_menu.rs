@@ -1,5 +1,5 @@
-//! The message menu's "View details", "Create reminder" and "Assign task" items and what they
-//! open (`docs/re/message-actions.md` section 12).
+//! The message menu's "View details", "Report", "Create reminder", "Assign task" and "Quote"
+//! items (`docs/re/message-actions.md` section 12).
 
 use zalor_model::partial_quote::{self, QuoteRefusal};
 use zalor_model::{ConvId, Mention, MentionKind, Message, MessageBody, Quote, State, UserId};
@@ -65,7 +65,7 @@ pub(crate) fn partial_quote_of(
         return Some(Err(QuoteRefusal::TooLarge));
     }
     let mut quote = crate::composer::quote_of(m)?;
-    quote.preview = part.to_owned();
+    part.clone_into(&mut quote.preview);
     quote.partial = Some(range);
     Some(Ok(quote))
 }
@@ -80,7 +80,18 @@ pub(crate) fn items(
     selected: Option<&str>,
     actions: &mut Vec<LogAction>,
 ) {
-    if m.server_id.is_none() || text_of(m).is_none() {
+    if m.server_id.is_none() || m.body.is_notice() || matches!(m.body, MessageBody::Recalled) {
+        return;
+    }
+    if ui.button(t("msg.view_details")).clicked() {
+        actions.push(LogAction::Details(m.uid));
+        ui.close();
+    }
+    if state.may_report_message(conv, m) && ui.button(t("msg.report")).clicked() {
+        actions.push(LogAction::Report(m.uid));
+        ui.close();
+    }
+    if text_of(m).is_none() {
         return;
     }
     if !state.task_people(conv).is_empty() && ui.button(t("todo.assign")).clicked() {
@@ -154,7 +165,7 @@ mod tests {
                 sender: UserId::new("bob"),
                 ts: Timestamp::from_millis(1_700_000_000_000),
                 body,
-                reactions: Default::default(),
+                reactions: zalor_model::Reactions::default(),
             }],
             has_older: false,
         });
@@ -185,6 +196,52 @@ mod tests {
             partial_quote_of(&s, &conv, m, &long, 0),
             Some(Err(QuoteRefusal::TooLarge))
         );
+    }
+
+    #[test]
+    fn only_the_peers_message_can_be_reported() {
+        use zalor_model::{Command, ListCommand, ReportReason};
+        let (mut s, conv, uid) = state_with(MessageBody::Text("buy now".into()));
+        assert!(
+            s.report_message(&conv, uid, ReportReason::Other, " ")
+                .is_none()
+        );
+        let Some(Command::List(ListCommand::ReportMessage {
+            quoted,
+            msg,
+            reason,
+            ..
+        })) = s.report_message(&conv, uid, ReportReason::Scam, "")
+        else {
+            panic!("a report");
+        };
+        assert_eq!(
+            (quoted.as_str(), msg.as_str(), reason),
+            ("buy now", "m1", 3)
+        );
+        // One report at a time.
+        assert!(
+            s.report_message(&conv, uid, ReportReason::Scam, "")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn the_message_dialogs_draw_and_close_with_their_message() {
+        use crate::msg_dialogs::MsgDialog;
+        let (s, conv, uid) = state_with(MessageBody::Text("hi".into()));
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        for (mut dialog, other) in [
+            (MsgDialog::details(conv.clone(), uid), ConvId::new("b")),
+            (MsgDialog::report(conv.clone(), uid), ConvId::new("b")),
+        ] {
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(dialog.show(ui.ctx(), &s, &conv), (None, false));
+                assert!(dialog.show(ui.ctx(), &s, &other).1);
+            });
+            frame.textures_delta.clear();
+        }
     }
 
     #[test]
@@ -224,7 +281,7 @@ mod tests {
                 ..RichText::plain("x")
             }),
             status: zalor_model::DeliveryStatus::Sent,
-            reactions: Default::default(),
+            reactions: zalor_model::Reactions::default(),
             rev: 0,
         };
         assert_eq!(mentioned(&m), [UserId::new("a")]);

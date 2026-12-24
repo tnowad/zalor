@@ -14,6 +14,7 @@ mod notices;
 mod notices_tests;
 mod privacy;
 mod recall;
+mod report;
 mod row_extras;
 mod segments;
 mod snapshot;

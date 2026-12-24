@@ -8,6 +8,7 @@ use crate::composer::{Composer, ComposerOutput};
 use crate::forward_dialog::{ForwardDialog, ForwardRequest};
 use crate::member_dialog::AddMemberDialog;
 use crate::message_log::{LogAction, MessageLog};
+use crate::msg_dialogs::{MsgDialog, MsgRequest};
 use crate::pin_banner::{PinAction, PinBanner};
 use crate::reactions::WhoReacted;
 use crate::search_bar::{Move, SearchBar};
@@ -41,6 +42,8 @@ pub enum ConversationAction {
     DeleteForMe(u64),
     /// Recall these rows (own messages) for everyone.
     Recall(Vec<u64>),
+    /// A message dialog's request (report).
+    Message(MsgRequest),
     /// Add people to the group (the add-members dialog's Add).
     AddMembers(Vec<UserId>),
     /// Load the open group's members (the "seen by" dialog lists them).
@@ -321,6 +324,8 @@ pub struct ConversationView {
     forward: Option<ForwardDialog>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
+    /// "Message detail" or the report of a message.
+    msg_dialog: Option<MsgDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
     /// The selection mode's Recall / Delete confirmation.
@@ -497,6 +502,13 @@ impl ConversationView {
                         LogAction::ForwardSelected(uids) => {
                             self.forward = ForwardDialog::many(conv.clone(), uids);
                         }
+                        LogAction::Details(uid) => {
+                            self.msg_dialog = Some(MsgDialog::details(conv.clone(), uid));
+                            actions.push(ConversationAction::LoadMembers);
+                        }
+                        LogAction::Report(uid) => {
+                            self.msg_dialog = Some(MsgDialog::report(conv.clone(), uid));
+                        }
                         LogAction::ShowSeen(uid) => {
                             self.seen = Some(SeenDialog::new(conv.clone(), uid));
                             actions.push(ConversationAction::LoadMembers);
@@ -616,6 +628,13 @@ impl ConversationView {
             && (!dialog.is_for(conv) || dialog.show(ctx, state))
         {
             self.seen = None;
+        }
+        if let Some(dialog) = &mut self.msg_dialog {
+            let (request, done) = dialog.show(ctx, state, conv);
+            actions.extend(request.map(ConversationAction::Message));
+            if done {
+                self.msg_dialog = None;
+            }
         }
         if let Some(dialog) = &self.sticker_pack {
             let shown = dialog.show(ctx, state);

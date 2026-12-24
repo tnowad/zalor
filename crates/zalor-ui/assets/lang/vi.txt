@@ -1464,3 +1464,7 @@ viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
 msg.quote_selected = Trích dẫn
 msg.quote_too_large = Trích dẫn quá dài, vui lòng thử lại
+msg.view_details = Xem chi tiết
+msg.report = Báo xấu
+msg.detail_title = Chi tiết tin nhắn
+report.attached = Tin nhắn đính kèm

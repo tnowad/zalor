@@ -363,7 +363,12 @@ fn unfriend_body(ui: &mut Ui, state: &State, user: &UserId) -> bool {
     yes
 }
 
-fn report_body(ui: &mut Ui, state: &State, reason: &mut ReportReason, text: &mut String) -> bool {
+pub(crate) fn report_body(
+    ui: &mut Ui,
+    state: &State,
+    reason: &mut ReportReason,
+    text: &mut String,
+) -> bool {
     let p = theme::palette(ui);
     let status = state.report_status();
     let mut send = false;

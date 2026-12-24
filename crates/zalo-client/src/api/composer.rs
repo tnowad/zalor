@@ -292,7 +292,10 @@ fn quote_tail(p: &mut Params, quote: &QuoteWire, extras: &RichExtras, group: boo
         p.set("mentionInfo", mention_info_json(&extras.mentions));
     }
     if let Some((pos, len)) = quote.partial {
-        p.set("qmsgPartialQuote", format!(r#"{{"pos":{pos},"len":{len}}}"#));
+        p.set(
+            "qmsgPartialQuote",
+            format!(r#"{{"pos":{pos},"len":{len}}}"#),
+        );
     }
     p.set("ttl", 0);
 }

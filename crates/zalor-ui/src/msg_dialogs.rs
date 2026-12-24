@@ -1,0 +1,168 @@
+//! The dialogs a message's menu opens: "Message detail" (`STR_MSG_DETAIL`: who sent it, when,
+//! and for an own message who has seen it) and reporting the message
+//! (`docs/re/message-actions.md` sections 14 and 15).
+
+use egui::{Context, RichText, ScrollArea, Ui};
+use zalor_model::{ConvId, Message, ReportReason, State, UserId};
+
+use crate::i18n::{t, tf};
+use crate::{modal, theme, time_fmt};
+
+/// What a dialog asks of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MsgRequest {
+    Report {
+        uid: u64,
+        reason: ReportReason,
+        text: String,
+    },
+    /// The report dialog was closed: forget how the report went.
+    ReportClosed,
+}
+
+enum Kind {
+    Details,
+    Report { reason: ReportReason, text: String },
+}
+
+/// One open dialog about message `uid` of `conv`.
+pub struct MsgDialog {
+    conv: ConvId,
+    uid: u64,
+    kind: Kind,
+}
+
+impl MsgDialog {
+    pub fn details(conv: ConvId, uid: u64) -> Self {
+        Self {
+            conv,
+            uid,
+            kind: Kind::Details,
+        }
+    }
+
+    pub fn report(conv: ConvId, uid: u64) -> Self {
+        Self {
+            conv,
+            uid,
+            kind: Kind::Report {
+                reason: ReportReason::Annoying,
+                text: String::new(),
+            },
+        }
+    }
+
+    /// Draws the dialog over conversation `conv`. Returns what it asks for and whether it is
+    /// done (closed, or its message or conversation is gone).
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        conv: &ConvId,
+    ) -> (Option<MsgRequest>, bool) {
+        let message = state.messages(conv).and_then(|w| w.by_uid(self.uid));
+        let Some(message) = message.filter(|_| conv == &self.conv) else {
+            return (None, true);
+        };
+        match &mut self.kind {
+            Kind::Details => {
+                let ((), closed) = modal::show(
+                    ctx,
+                    "zalor-msg-detail",
+                    t("msg.detail_title"),
+                    400.0,
+                    true,
+                    |ui| details_body(ui, state, conv, message),
+                );
+                (None, closed)
+            }
+            Kind::Report { reason, text } => {
+                let uid = self.uid;
+                let (send, closed) = modal::show(
+                    ctx,
+                    "zalor-msg-report",
+                    t("row.report"),
+                    420.0,
+                    true,
+                    |ui| {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(16.0);
+                            ui.vertical(|ui| {
+                                ui.set_max_width(380.0);
+                                ui.weak(t("report.attached"));
+                                ui.label(excerpt(message));
+                            });
+                        });
+                        crate::row_dialogs::report_body(ui, state, reason, text)
+                    },
+                );
+                let request = if closed {
+                    Some(MsgRequest::ReportClosed)
+                } else {
+                    send.then(|| MsgRequest::Report {
+                        uid,
+                        reason: *reason,
+                        text: text.clone(),
+                    })
+                };
+                (request, closed)
+            }
+        }
+    }
+}
+
+/// The message in one line, at most 200 characters.
+fn excerpt(m: &Message) -> String {
+    let text = crate::call_text::localize(&m.body.preview_text());
+    match text.char_indices().nth(200) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text,
+    }
+}
+
+fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
+    let p = theme::palette(ui);
+    let when = time_fmt::local_naive(m.ts)
+        .map(|t| t.format("%H:%M - %d/%m/%Y").to_string())
+        .unwrap_or_default();
+    ui.add_space(8.0);
+    ScrollArea::vertical()
+        .id_salt("zalor-msg-detail")
+        .max_height(420.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 0))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(state.display_name(&m.sender)).strong());
+                    ui.label(RichText::new(when).color(p.text_secondary));
+                    ui.separator();
+                    ui.label(excerpt(m));
+                    if !m.outgoing {
+                        return;
+                    }
+                    let roster = state.receipt_roster(conv, m);
+                    let list = |ui: &mut Ui, name: &str, users: &[UserId]| {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(tf(
+                                "chat.tab_count",
+                                &[("name", name), ("count", &users.len().to_string())],
+                            ))
+                            .color(p.text_secondary),
+                        );
+                        for user in users {
+                            ui.label(state.display_name(user));
+                        }
+                    };
+                    list(ui, t("receipt.seen"), &roster.seen);
+                    if roster.members_known {
+                        list(ui, t("receipt.received"), &roster.received);
+                    } else {
+                        ui.weak(t("chat.receipts_loading"));
+                    }
+                });
+        });
+    ui.add_space(8.0);
+}

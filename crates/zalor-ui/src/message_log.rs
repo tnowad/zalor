@@ -123,6 +123,10 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// The "Message detail" dialog of this message.
+    Details(u64),
+    /// Report this message.
+    Report(u64),
     /// Open the reminder dialog filled in from this message.
     Remind(u64),
     /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
@@ -2620,9 +2624,9 @@ fn paint_row(
     // text (a double click on the text selects a word).
     let off_text = matches!(layout.visual, Visual::Text)
         && response.double_clicked()
-        && response.interact_pointer_pos().is_some_and(|p| {
-            !text_area(layout, bubble).contains(p)
-        });
+        && response
+            .interact_pointer_pos()
+            .is_some_and(|p| !text_area(layout, bubble).contains(p));
     if (beside.double_clicked() || off_text)
         && m.server_id.is_some()
         && !matches!(m.body, MessageBody::Recalled)
@@ -2644,7 +2648,10 @@ fn text_area(layout: &RowLayout, bubble: Rect) -> Rect {
     if layout.quote {
         y += QUOTE_HEIGHT + QUOTE_GAP;
     }
-    Rect::from_min_size(Pos2::new(bubble.min.x + layout.pad.x, y), layout.body.size())
+    Rect::from_min_size(
+        Pos2::new(bubble.min.x + layout.pad.x, y),
+        layout.body.size(),
+    )
 }
 
 /// The role of `m`'s sender when `conv` highlights the owner's and admins' messages

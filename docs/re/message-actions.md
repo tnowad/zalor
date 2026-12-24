@@ -355,3 +355,19 @@ not offer it in end-to-end encrypted chats, and has no floating "Quote" button.
 
 Double-click (`double_click_reply`, on by default): replies when the double click is beside the
 message or off its text.
+
+## 14. Reporting a message
+
+The PC has no "report" entry on a message: its v2 report form about a person (`submitReport`)
+lets the reporter attach up to 10 of their messages (`report_v2.max_msg_attach`) and 5 photos.
+zalor adds a "Report" menu entry on the other person's messages in a 1-1 chat that opens the
+report with that message attached. `POST {profile}/api/report/abuse-v2` (15295), multipart, one
+field `params` = URL-encoded AES of `{idTo, objId:"person.profile", reason, content, msgList}`,
+`msgList` a JSON string of `{gmi, msg}`; `msg` is the text, a link's title, or the address of a
+picture, video or voice (`getContentMessageToReport`). The reason ids are those of the older
+form (`reason_obj.person` = 1, 2, 3, 0). Never sent live.
+
+## 15. Message detail
+
+`STR_VIEW_MSG_INFO` ("View details"): sender, time, the message, and for an own message the seen
+and received lists (the same roster as section 6).

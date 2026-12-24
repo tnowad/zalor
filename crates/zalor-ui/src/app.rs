@@ -1653,6 +1653,8 @@ impl UiApp {
                             LogAction::ShowReactions(_)
                             | LogAction::Reply(_)
                             | LogAction::ReplyToSelection { .. }
+                            | LogAction::Details(_)
+                            | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
                             | LogAction::Recall(_)
@@ -1681,6 +1683,15 @@ impl UiApp {
                             }
                             None
                         }
+                        ConversationAction::Message(request) => match request {
+                            crate::msg_dialogs::MsgRequest::Report { uid, reason, text } => {
+                                core.state_mut().report_message(conv, uid, reason, &text)
+                            }
+                            crate::msg_dialogs::MsgRequest::ReportClosed => {
+                                core.state_mut().clear_report();
+                                None
+                            }
+                        },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
                             .forward_many(conv, &request.uids, &request.targets, &request.note),
