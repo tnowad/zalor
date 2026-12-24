@@ -345,7 +345,7 @@ pub(super) fn layout_group(
                 _ => "",
             };
             let (text, question) =
-                poll_event_text(parts::notice_text(body).unwrap_or_default(), asked);
+                poll_event_text(&parts::notice_text(body).unwrap_or_default(), asked);
             let mut bold = Vec::new();
             let name = state.display_name(&m.sender);
             let you = t("chats.you");
@@ -371,9 +371,9 @@ pub(super) fn layout_group(
         }
         (Visual::Notice, body) => {
             let text = parts::notice_text(body).unwrap_or_default();
-            let bold = notice_bold(state, m, text);
+            let bold = notice_bold(state, m, &text);
             (
-                parts::notice_galley(painter, p, text, width, &bold),
+                parts::notice_galley(painter, p, &text, width, &bold),
                 Vec::new(),
             )
         }

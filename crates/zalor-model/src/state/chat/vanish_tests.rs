@@ -88,10 +88,15 @@ fn a_change_leaves_a_line_once_even_when_it_echoes() {
     let mut s = state();
     s.apply(ClientEvent::Vanish(change("a", DAY_MS, "me", 1_000)));
     s.apply(ClientEvent::Vanish(change("a", DAY_MS, "me", 3_000)));
+    // Kept as data, with the English sentence in front.
+    let kept = texts(&s, "a");
+    assert_eq!(kept.len(), 1);
+    let line = crate::system_line::decode(&kept[0]).unwrap();
     assert_eq!(
-        texts(&s, "a"),
-        ["You set the disappearing time for messages to 1 day."]
+        line.fallback,
+        "You set the disappearing time for messages to 1 day."
     );
+    assert_eq!(line.key, "vanish.line_set");
     s.apply(ClientEvent::Vanish(change("a", 0, "alice", 60_000)));
     assert_eq!(texts(&s, "a").len(), 2);
     assert_eq!(s.conv_ttl(&ConvId::new("a")), 0);

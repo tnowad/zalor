@@ -411,7 +411,10 @@ mod tests {
         let line = |mine, name: &str| {
             let names = |_: &str| Some(name.to_owned());
             match body_named(&m, mine, &names) {
-                MessageBody::Poll(p) => (p.event.unwrap_or_default(), p.poll_id),
+                MessageBody::Poll(p) => (
+                    zalor_ui::system_line::resolve(&p.event.unwrap_or_default()).into_owned(),
+                    p.poll_id,
+                ),
                 other => panic!("{other:?}"),
             }
         };
@@ -426,6 +429,23 @@ mod tests {
         // The account's own name follows the window's language.
         let you = zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::Vi, || line(true, "Lan"));
         assert_eq!(you.0, "Bạn voted in the poll: Địa điểm");
+        // Both of the server's languages are kept: the app's is shown, whenever it was chosen.
+        let m = from_value_lenient::<GroupMsg>(json!({
+            "msgId": "2", "uidFrom": "42", "msgType": "group.poll", "ts": "1",
+            "content": {"action": "vote", "params": {"pollId": "5", "question": "Trưa",
+                "msg": {"en": "%1$s voted in the poll: %2$s",
+                        "vi": "%1$s đã bình chọn: %2$s"}}},
+        }))
+        .unwrap();
+        let MessageBody::Poll(p) = body_named(&m, true, &|_| None) else {
+            panic!("not a poll");
+        };
+        let kept = p.event.unwrap();
+        let read = |lang| {
+            zalor_ui::i18n::with_lang(lang, || zalor_ui::system_line::resolve(&kept).into_owned())
+        };
+        assert_eq!(read(zalor_ui::Lang::En), "You voted in the poll: Trưa");
+        assert_eq!(read(zalor_ui::Lang::Vi), "Bạn đã bình chọn: Trưa");
     }
 
     /// Every content type maps to its model body; quotes and spans make rich text, and a call

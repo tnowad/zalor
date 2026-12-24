@@ -518,7 +518,7 @@ impl PendingNotice {
             conv: conv.clone(),
             sender: message.sender.clone(),
             preview: task_preview(state, &message.sender, &message.body)
-                .unwrap_or_else(|| crate::call_text::localize(&message.body.preview_text())),
+                .unwrap_or_else(|| crate::system_line::localize(&message.body.preview_text())),
             ts: message.ts,
             mention: me.is_some_and(|me| mentions_me(me, &message.body)),
             everyone: me.is_some_and(|me| !mentions_by_name(me, &message.body)),

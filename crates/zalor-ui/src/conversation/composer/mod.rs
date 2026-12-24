@@ -277,7 +277,7 @@ pub fn quote_of(m: &Message) -> Option<Quote> {
         owner: m.sender.clone(),
         ts: m.ts,
         msg_type: quote_type(&m.body),
-        preview: crate::call_text::localize(&m.body.preview_text()),
+        preview: crate::system_line::localize(&m.body.preview_text()),
         text,
         partial: None,
     })

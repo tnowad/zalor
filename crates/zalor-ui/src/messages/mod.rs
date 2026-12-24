@@ -16,6 +16,7 @@ pub(crate) mod reactions;
 pub(crate) mod seen_dialog;
 pub(crate) mod send_to;
 pub(crate) mod speech_ui;
+pub mod system_line;
 pub(crate) mod template_card;
 pub(crate) mod transfer_ui;
 pub(crate) mod translate_ui;

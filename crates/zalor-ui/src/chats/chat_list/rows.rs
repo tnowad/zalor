@@ -366,6 +366,9 @@ pub(super) fn format(font: FontId, color: Color32) -> TextFormat {
 /// `[File] name` and `[Sticker]` markers of `MessageBody::preview_text` become icons, and call
 /// lines get a phone.
 pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
+    if zalor_model::system_line::decode(text).is_some() {
+        return (None, crate::system_line::localize(text));
+    }
     for (tag, key) in [
         ("[Urgent] ", "urgency.urgent"),
         ("[Important] ", "urgency.important"),
@@ -401,12 +404,12 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
     } else if let Some(rest) = text.strip_prefix("[To-do]") {
         (Some(icons::LIST_CHECKS), or_label(rest, t("preview.todo")))
     } else if text.starts_with(zalor_model::CALL_MARKER) {
-        (Some(icons::PHONE), crate::call_text::localize(text))
+        (Some(icons::PHONE), crate::system_line::localize(text))
     } else if is_call_line(text) {
-        // A line cached before calls were kept as markers.
-        (Some(icons::PHONE), text.to_owned())
+        // A chat-list row from the server, or a line cached before calls were markers.
+        (Some(icons::PHONE), crate::system_line::localize(text))
     } else {
-        (None, text.to_owned())
+        (None, crate::system_line::localize(text))
     }
 }
 

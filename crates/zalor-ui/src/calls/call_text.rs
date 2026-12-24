@@ -47,15 +47,6 @@ pub fn describe(record: &CallRecord) -> String {
     }
 }
 
-/// A preview text (a chat-list line, a notification) with the markers the model keeps in it
-/// turned into the window's language; other text is returned as it is.
-pub fn localize(preview: &str) -> String {
-    match CallRecord::from_marker(preview) {
-        Some(record) => describe(&record),
-        None => preview.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,9 +111,15 @@ mod tests {
         let r = record(false, false, CallOutcome::Missed, 0);
         let marker = r.marker();
         assert_eq!(CallRecord::from_marker(&marker), Some(r));
-        assert_eq!(with_lang(Lang::En, || localize(&marker)), "Missed call");
-        assert_eq!(localize("hello"), "hello");
-        assert_eq!(localize("[Call] nonsense"), "[Call] nonsense");
+        assert_eq!(
+            with_lang(Lang::En, || crate::system_line::localize(&marker)),
+            "Missed call"
+        );
+        assert_eq!(crate::system_line::localize("hello"), "hello");
+        assert_eq!(
+            crate::system_line::localize("[Call] nonsense"),
+            "[Call] nonsense"
+        );
     }
 
     #[test]

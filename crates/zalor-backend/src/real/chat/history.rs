@@ -5,7 +5,7 @@ use crate::real::{
     MAX_HISTORY, MsgId, Profile, RECEIPT_DELAY, SendGroupText, SendText, SubtabSeen, ThreadKind,
     Transport, UnboundedReceiver, UserId, avatar_renew, chat_list, cloud_segments, contacts, e2ee,
     fetch_chat_list_reporting, fetch_group_history, fetch_names, group_avatars, group_cache,
-    is_self, map, merge_synced_rows, presence, tf,
+    is_self, map, merge_synced_rows, presence,
 };
 
 pub(in crate::real) fn text_now_for<T: Transport + 'static>(
@@ -18,7 +18,7 @@ pub(in crate::real) fn text_now_for<T: Transport + 'static>(
         &c.data,
         &live.uid,
         |uid| names.user(uid).map(str::to_owned),
-        &tf,
+        &zalor_ui::system_line::phrase,
     )
 }
 

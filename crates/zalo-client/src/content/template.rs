@@ -270,10 +270,8 @@ pub fn widget(content: &Value, params: &Value, name: &dyn Fn(&str) -> String) ->
         .unwrap_or_default();
     if text.is_empty() {
         let bundle = object(object(params.get("item")).get("bundle_data"));
-        text = first(
-            &bundle,
-            &["description_en", "description_vi", "description"],
-        );
+        let [first_language, other] = super::languages().map(|l| format!("description_{l}"));
+        text = first(&bundle, &[&first_language, &other, "description"]);
     }
     if text.is_empty() {
         text = first(content, &["label", "title", "description"]);

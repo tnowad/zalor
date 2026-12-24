@@ -921,3 +921,19 @@ fn phone_only_types() {
         );
     }
 }
+
+#[test]
+fn system_lines_come_in_the_language_asked_for() {
+    let m = from_value_lenient::<GroupMsg>(json!({
+        "msgType": "chat.system",
+        "content": {"label": "rendered somewhere", "params": {
+            "msg": {"en": "Pinned", "vi": "Đã ghim"}}},
+    }))
+    .unwrap();
+    let read = |code| with_language(code, || content(&m));
+    assert!(matches!(read("en"), Content::Notice(t) if t == "Pinned"));
+    assert!(matches!(read("vi"), Content::Notice(t) if t == "Đã ghim"));
+    // Without one, and for a language Zalo does not send, English.
+    assert!(matches!(content(&m), Content::Notice(t) if t == "Pinned"));
+    assert!(matches!(read("fr"), Content::Notice(t) if t == "Pinned"));
+}

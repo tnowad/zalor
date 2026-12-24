@@ -40,7 +40,7 @@ use zalor_model::group_admin::{
 };
 use zalor_model::group_stats::DayStats;
 use zalor_model::{AdminCommand, AdminEvent, ClientEvent, ConvId, Profile, Timestamp, UserId};
-use zalor_ui::i18n::{t, tf};
+use zalor_ui::i18n::t;
 
 use super::{Live, group_create, map};
 

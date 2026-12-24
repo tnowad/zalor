@@ -3,8 +3,9 @@
 use super::{
     ACTS, AdminEvent, Arc, ClientEvent, ControlEvent, ConvId, GroupLink, GroupSetting, JoinRequest,
     Live, Profile, ThreadKind, Timestamp, Transport, UserId, Value, from_api_setting,
-    from_value_lenient, group_create, map, t, tf,
+    from_value_lenient, group_create, map,
 };
+use zalor_ui::system_line::phrase;
 
 // ---- realtime -----------------------------------------------------------------------------------
 
@@ -210,12 +211,12 @@ pub(super) fn notice<T: Transport + 'static>(
     let names = live.names();
     let name = |uid: &str| {
         if uid == live.uid {
-            t("gadmin.you").to_owned()
+            phrase("gadmin.you", &[])
         } else {
             names
                 .user(uid)
                 .filter(|n| !n.is_empty())
-                .map_or_else(|| t("gadmin.someone").to_owned(), str::to_owned)
+                .map_or_else(|| phrase("gadmin.someone", &[]), str::to_owned)
         }
     };
     let actor = name(&zalo_client::content::group_event_actor(data));
@@ -230,12 +231,12 @@ pub(super) fn notice<T: Transport + 'static>(
             let new = users
                 .first()
                 .map_or_else(|| name(text_of(data, "newAdminId")), |u| name(u.as_str()));
-            tf("gadmin.line_owner", &[("actor", &actor), ("name", &new)])
+            phrase("gadmin.line_owner", &[("actor", &actor), ("name", &new)])
         }
-        "disperse" => t("gadmin.line_disband").to_owned(),
-        "join_accept" => tf("gadmin.line_accept", &[("actor", &actor), ("names", &list)]),
-        "join_reject" => tf("gadmin.line_reject", &[("actor", &actor), ("names", &list)]),
-        "unblock_member" => tf(
+        "disperse" => phrase("gadmin.line_disband", &[]),
+        "join_accept" => phrase("gadmin.line_accept", &[("actor", &actor), ("names", &list)]),
+        "join_reject" => phrase("gadmin.line_reject", &[("actor", &actor), ("names", &list)]),
+        "unblock_member" => phrase(
             "gadmin.line_unblock",
             &[("actor", &actor), ("names", &list)],
         ),

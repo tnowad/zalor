@@ -41,6 +41,7 @@ pub use app::shortcuts;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use messages::expired_ui;
+pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::calendar_dir;

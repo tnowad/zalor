@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Language
+- System lines in a chat, its chat-list preview and notifications are in the app's language,
+  also after the language is changed. A Vietnamese user no longer reads "Bạn voted in the poll".
+  Lines cached by an earlier version stay as they were written.
+- Previews such as "[Image]", "Message recalled" and "Missed call" are translated in
+  notifications, starred messages, the notification centre and copies.
+
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out

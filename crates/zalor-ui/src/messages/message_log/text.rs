@@ -48,7 +48,7 @@ pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
             };
             (t(known).to_owned(), true)
         }
-        other => (other.preview_text(), false),
+        other => (crate::system_line::localize(&other.preview_text()), false),
     }
 }
 
