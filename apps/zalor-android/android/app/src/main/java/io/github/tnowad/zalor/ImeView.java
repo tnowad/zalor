@@ -124,14 +124,25 @@ final class ImeView extends View {
 
         private boolean changed(boolean result) {
             if (batch == 0 && !stale()) {
-                updateSelection();
-                nativeState(
-                        epoch,
-                        editable.toString(),
-                        Math.max(0, Selection.getSelectionStart(editable)),
-                        Math.max(0, Selection.getSelectionEnd(editable)));
+                report();
             }
             return result;
+        }
+
+        private void report() {
+            updateSelection();
+            nativeState(
+                    epoch,
+                    editable.toString(),
+                    Math.max(0, Selection.getSelectionStart(editable)),
+                    Math.max(0, Selection.getSelectionEnd(editable)));
+        }
+
+        // A key must not overtake the edits made before it: inside a batch they have not been
+        // reported yet, and Enter would send the message without them.
+        private void key(int key) {
+            report();
+            nativeKey(epoch, key);
         }
 
         @Override
@@ -156,7 +167,7 @@ final class ImeView extends View {
             // Enter arrives as a committed newline; the app decides whether it sends.
             if ("\n".contentEquals(text)) {
                 finishComposingText();
-                nativeKey(epoch, KEY_ENTER);
+                key(KEY_ENTER);
                 return true;
             }
             return changed(super.commitText(text, newCursorPosition));
@@ -201,7 +212,7 @@ final class ImeView extends View {
             // Nothing left of the cursor here, but the field may hold more (passwords).
             if (before > 0 && Selection.getSelectionStart(editable) == 0
                     && Selection.getSelectionEnd(editable) == 0) {
-                nativeKey(epoch, KEY_BACKSPACE);
+                key(KEY_BACKSPACE);
                 return true;
             }
             return changed(super.deleteSurroundingText(before, after));
@@ -225,7 +236,7 @@ final class ImeView extends View {
         @Override
         public boolean performEditorAction(int action) {
             finishComposingText();
-            nativeKey(epoch, KEY_ENTER);
+            key(KEY_ENTER);
             return true;
         }
 
@@ -243,12 +254,12 @@ final class ImeView extends View {
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
                     finishComposingText();
-                    nativeKey(epoch, KEY_ENTER);
+                    key(KEY_ENTER);
                     return true;
                 case KeyEvent.KEYCODE_DEL:
                     if (from == to) {
                         if (from == 0) {
-                            nativeKey(epoch, KEY_BACKSPACE);
+                            key(KEY_BACKSPACE);
                             return true;
                         }
                         from = Character.offsetByCodePoints(editable, from, -1);
@@ -258,7 +269,7 @@ final class ImeView extends View {
                 case KeyEvent.KEYCODE_FORWARD_DEL:
                     if (from == to) {
                         if (to == editable.length()) {
-                            nativeKey(epoch, KEY_DELETE);
+                            key(KEY_DELETE);
                             return true;
                         }
                         to = Character.offsetByCodePoints(editable, to, 1);

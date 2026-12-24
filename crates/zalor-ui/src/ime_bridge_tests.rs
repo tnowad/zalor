@@ -342,3 +342,28 @@ fn java_offsets_count_utf16_units() {
     assert_eq!((state.start, state.end), ("a😀".len(), "a😀ộ".len()));
     assert_eq!(state.utf16_selection(), (3, 4));
 }
+
+#[test]
+fn a_selection_in_a_password_is_what_the_keyboard_deletes() {
+    let mut field = Field::new("", false, true);
+    field.keyboard.replace(0, "abcd");
+    field.settle();
+    // The user selects "bc"; the Editable knows nothing of it.
+    let mut state = TextEditState::load(&field.ctx, Id::unique("field")).unwrap();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(1), CCursor::new(3))));
+    state.store(&field.ctx, Id::unique("field"));
+    field.frame();
+    field.frame();
+    // The keyboard started again empty, so backspace arrives as a key.
+    assert_eq!(field.keyboard.text(), "");
+    let epoch = field.keyboard.epoch;
+    field.bridge.receive(FromJava::Key {
+        epoch,
+        key: Key::Backspace,
+    });
+    field.frame();
+    field.frame();
+    assert_eq!(field.text, "ad");
+}

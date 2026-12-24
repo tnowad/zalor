@@ -333,7 +333,15 @@ impl Bridge {
             return None;
         }
         // A password field gives no surrounding text: nothing to compare with.
-        let egui = egui?;
+        let Some(egui) = egui else {
+            // Nor does the `Editable` learn of a selection made in it, and it would delete next
+            // to one. Start it over empty: backspace then arrives as a key.
+            if !session.java.text.is_empty() && has_selection(ctx, session.owner) {
+                session.java = Snapshot::default();
+                return Some(self.start(Snapshot::default(), password));
+            }
+            return None;
+        };
         if !same_text(&session.java, &egui) {
             session.java = egui.clone();
             return Some(self.start(egui, password));
@@ -357,6 +365,12 @@ impl Bridge {
             password,
         }
     }
+}
+
+fn has_selection(ctx: &egui::Context, id: Id) -> bool {
+    TextEditState::load(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .is_some_and(|range| range.primary.index != range.secondary.index)
 }
 
 /// Moves the selection of the `TextEdit` `id`, in characters from its cursor.
