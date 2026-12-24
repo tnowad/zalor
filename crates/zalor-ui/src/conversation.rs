@@ -30,6 +30,8 @@ pub enum ConversationAction {
     ToggleInfoPanel,
     /// Unpin the pinned message with this server id (from the pin banner).
     Unpin(MsgId),
+    /// Move a group's pin above the others.
+    PinToTop(MsgId),
     /// The header's back button (single-pane layout): back to the chat list.
     Back,
     /// The user edited the composer (the model throttles the typing call).
@@ -427,6 +429,7 @@ impl ConversationView {
                 match action {
                     PinAction::Open(msg) => self.open_pin(state, conv, &msg),
                     PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
+                    PinAction::ToTop(msg) => actions.push(ConversationAction::PinToTop(msg)),
                 }
             }
         }

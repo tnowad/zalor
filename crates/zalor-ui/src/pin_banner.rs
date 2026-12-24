@@ -19,6 +19,8 @@ pub enum PinAction {
     /// Go to this pinned message.
     Open(MsgId),
     Unpin(MsgId),
+    /// Move this pin above the others (groups).
+    ToTop(MsgId),
 }
 
 /// The height of one pin row.
@@ -194,6 +196,23 @@ fn pin_row(
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
+                let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
+                let movable = state
+                    .conversation(conv)
+                    .is_some_and(zalor_model::Conversation::is_group)
+                    && state
+                        .pins(conv)
+                        .and_then(|b| b.items().first())
+                        .is_some_and(|first| first.msg != pin.msg);
+                if movable
+                    && ui
+                        .add_enabled(may, egui::Button::new(t("pin.to_top")))
+                        .on_disabled_hover_text(t("gadmin.err_permission"))
+                        .clicked()
+                {
+                    actions.push(RowAction::Pin(PinAction::ToTop(pin.msg.clone())));
+                    ui.close();
+                }
                 // A group may reserve pinning to its owner and admins (`setTopicOnly`).
                 if ui
                     .add_enabled(

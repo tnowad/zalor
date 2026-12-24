@@ -556,6 +556,12 @@ pub enum Command {
         emoji: Option<String>,
     },
     /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`]).
+    /// Moves the pinned message `msg` of group `conv` above the other pins, for everyone.
+    /// Answered with [`ClientEvent::PinAdded`] or [`ClientEvent::PinFailed`].
+    PinToTop {
+        conv: ConvId,
+        msg: MsgId,
+    },
     LoadPins {
         conv: ConvId,
     },

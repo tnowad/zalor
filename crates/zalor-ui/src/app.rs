@@ -1915,6 +1915,9 @@ impl UiApp {
                             self.tools.handle(core, intent);
                             None
                         }
+                        ConversationAction::PinToTop(msg) => {
+                            core.state_mut().pin_to_top(conv, &msg)
+                        }
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }

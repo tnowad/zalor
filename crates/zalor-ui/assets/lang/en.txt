@@ -1780,3 +1780,4 @@ select.leave_silent = Leave silently
 select.delete_confirm = Delete {n} conversations? Their messages are removed for you.
 select.leave_confirm = Leave {n} groups? Hand over groups you own first.
 select.leave_failed = Could not leave {name}: {reason}
+pin.to_top = Pin to top

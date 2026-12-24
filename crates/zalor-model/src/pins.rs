@@ -125,6 +125,30 @@ impl State {
         })
     }
 
+    /// Moves a group's pinned message above the other pins. `None` when not signed in, `conv`
+    /// is not a group, `msg` is not pinned or already first, a change is in flight, or the
+    /// account may not pin.
+    pub fn pin_to_top(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Command> {
+        self.account()?;
+        if !self
+            .conversation(conv)
+            .is_some_and(crate::Conversation::is_group)
+            || !self.may(conv, crate::group_admin::Action::PinMessage)
+        {
+            return None;
+        }
+        let board = self.pins.get_mut(conv)?;
+        if !board.is_pinned(msg) || board.is_busy(msg) || board.items[0].msg == *msg {
+            return None;
+        }
+        board.busy.push(msg.clone());
+        board.touch();
+        Some(Command::PinToTop {
+            conv: conv.clone(),
+            msg: msg.clone(),
+        })
+    }
+
     /// The reaction and pin events of [`State::apply`].
     pub(crate) fn apply_social(&mut self, event: ClientEvent) {
         match event {

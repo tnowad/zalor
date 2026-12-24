@@ -391,6 +391,35 @@ impl ApiCall for UnpinGroupTopic {
     }
 }
 
+#[doc = "UNVERIFIED: from endpoints table / PC bundle"]
+///
+/// `POST {group_board}/api/board/pin/update` (12002): sets the order of a group's pinned
+/// topics. Params (PC `reorderPinTopic`, in this order): `groupId` (no `g` prefix), `topics`
+/// (every pinned topic as `{topicId, topicType}`, first one on top), `boardVersion`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReorderGroupPins {
+    pub group_id: String,
+    pub topics: Vec<TopicRef>,
+    pub board_version: i64,
+}
+
+impl ApiCall for ReorderGroupPins {
+    const COMMAND_ID: u32 = 12002;
+    const DOMAIN: DomainType = DomainType::GroupBoard;
+    const PATH: &'static str = "/api/board/pin/update";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("groupId", self.group_id.as_str())
+                .with_ordered("topics", &self.topics)
+                .with("boardVersion", self.board_version),
+        )
+    }
+}
+
 // --- 1-1 -------------------------------------------------------------------------------------
 
 #[doc = "UNVERIFIED: from endpoints table / PC bundle"]

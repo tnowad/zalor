@@ -225,6 +225,7 @@ Topic `emoji` by message type [seen]:
 |---|---|---|---|
 | list | `GET /api/board/pin/list` (12001) [seen] | `groupId` (no `g`), `boardVersion` (local, else 0), `imei` | `{items: [topic], boardVersion, pinLimit}` [seen] |
 | pin | `POST /api/board/topic/createv2` (12007) [seen] | `grid, type (2), color, emoji, startTime (-1), duration (-1), params (json), repeat (0), imei, pinAct (1)` | the topic, with `params` as a string [seen] |
+| order | `POST /api/board/pin/update` (12002) [seen] | `groupId, topics: [{topicId, topicType}] (all pins, top first), boardVersion` | not tried live |
 | unpin | `GET /api/board/unpinv2` (12005) [seen] | `grid, imei, topic: {topicId, topicType: 2}, boardVersion` | not read by PC [seen] |
 
 Notes on these calls:

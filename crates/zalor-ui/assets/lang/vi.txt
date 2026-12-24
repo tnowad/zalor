@@ -1780,3 +1780,4 @@ select.leave_silent = Rời nhóm trong im lặng
 select.delete_confirm = Xóa {n} hội thoại? Tin nhắn sẽ bị xóa ở phía bạn.
 select.leave_confirm = Rời {n} nhóm? Hãy chuyển quyền trưởng nhóm cho nhóm bạn đang quản lý trước.
 select.leave_failed = Không thể rời {name}: {reason}
+pin.to_top = Ghim lên đầu
