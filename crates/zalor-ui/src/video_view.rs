@@ -11,7 +11,7 @@
 //! arrived yet) the avatar and name show instead.
 
 use crate::components::button::Button;
-use crate::components::menu_body;
+use crate::components::{dialog, menu_body};
 use std::collections::HashMap;
 
 use crate::components::scroll::finger_scroll;
@@ -992,41 +992,41 @@ impl VideoView {
             420.0,
             true,
             |ui| {
-                let p = theme::palette(ui);
-                ui.add_space(8.0);
-                if sources.is_empty() {
-                    ui.label(RichText::new(t("call.share_nothing")).color(p.text_secondary));
-                }
-                for (heading, monitors) in [
-                    (t("call.share_screens"), true),
-                    (t("call.share_windows"), false),
-                ] {
-                    let items: Vec<&ScreenSource> = sources
-                        .iter()
-                        .filter(|s| matches!(s, ScreenSource::Monitor { .. }) == monitors)
-                        .collect();
-                    if items.is_empty() {
-                        continue;
+                dialog::body(ui, |ui| {
+                    let p = theme::palette(ui);
+                    if sources.is_empty() {
+                        ui.label(RichText::new(t("call.share_nothing")).color(p.text_secondary));
                     }
-                    ui.label(
-                        RichText::new(heading)
-                            .font(theme::semibold(14.0))
-                            .color(p.text),
-                    );
-                    for s in items {
-                        let share = Button::secondary(s.label()).full_width();
-                        if share.show(ui).clicked() {
-                            self.shared = Some(s.clone());
-                            action = Some(CallAction::ShareScreen(Some(s.clone())));
-                            close = true;
+                    for (heading, monitors) in [
+                        (t("call.share_screens"), true),
+                        (t("call.share_windows"), false),
+                    ] {
+                        let items: Vec<&ScreenSource> = sources
+                            .iter()
+                            .filter(|s| matches!(s, ScreenSource::Monitor { .. }) == monitors)
+                            .collect();
+                        if items.is_empty() {
+                            continue;
                         }
+                        ui.label(
+                            RichText::new(heading)
+                                .font(theme::semibold(14.0))
+                                .color(p.text),
+                        );
+                        for s in items {
+                            let share = Button::secondary(s.label()).full_width();
+                            if share.show(ui).clicked() {
+                                self.shared = Some(s.clone());
+                                action = Some(CallAction::ShareScreen(Some(s.clone())));
+                                close = true;
+                            }
+                        }
+                        ui.add_space(8.0);
                     }
-                    ui.add_space(8.0);
-                }
-                if Button::secondary(t("common.cancel")).show(ui).clicked() {
-                    close = true;
-                }
-                ui.add_space(8.0);
+                    if Button::secondary(t("common.cancel")).show(ui).clicked() {
+                        close = true;
+                    }
+                })
             },
         );
         if close {
