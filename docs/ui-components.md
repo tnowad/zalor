@@ -55,6 +55,27 @@ Every component has an accessible name and shows keyboard focus; a hand-painted 
 The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
 The composer and message bubbles have no component.
 
+## Values
+
+| What | From |
+|------|------|
+| Font size | `text`: BADGE 11, CAPTION 12, SMALL 13, BODY 14, SUBTITLE 15, TITLE 16, HEADLINE 18, LARGE 20, DISPLAY 24, HERO 28 |
+| Icon size | `size`: ICON_SMALL 14, ICON 18, ICON_LARGE 24, ICON_EMPTY 56 |
+| Gap | `space`: XXS 2, XS 4, S 6, M 8, L 12, XL 16, PAGE 20, XXL 24; `pad` is the same for margins |
+| Corner radius | `radius`: HAIR 2, SMALL 4, CONTROL 6, CARD 8, LARGE 12, PILL 16 |
+| Colour of the theme | `theme::Palette`: `primary` for accent text and icons, `primary_fill` under `on_primary` |
+| Colour over pictures and video | `tokens::overlay` |
+| Call and status controls | `tokens::status` |
+
+- Round a size to the scale. A token is added only for a value with a meaning of its own.
+- Text needs 4.5:1 against its ground in both themes; `style/theme.rs` tests the palette's pairs.
+  Login stays light on purpose.
+- `ui_guard_tests/values.rs` fails on a font size, gap, radius or colour written in a screen.
+  Values that are data (avatar palette, drawing colours, chart series, an illustration) are
+  listed there, a count per file with the reason. It does not see a number first put in a
+  `const`: keep those for the geometry of one drawing.
+- A dialog whose buttons must stay on screen uses `modal::show_pinned` and `dialog::Footer`.
+
 ## Touch and size
 
 - Touch is not width. Ask `input_mode::is_touch(ctx)` for input, `LayoutMode` for panes,
@@ -77,8 +98,7 @@ The composer and message bubbles have no component.
 
 ## Migrating a screen
 
-1. Replace literals with `tokens` (`text`, `space`, `radius`, `size`, `overlay`). Keep a literal
-   only when it is geometry of that one drawing.
+1. Take sizes and colours from `tokens` and the palette (see "Values" below).
 2. Replace hand-painted controls with components, then delete the local helper.
    `ui_guard_tests.rs` fails on egui's own buttons, checkboxes, radios, combo boxes, selectable
    labels and text edits outside `components/`; deliberate uses are listed there, a count per file
@@ -87,7 +107,5 @@ The composer and message bubbles have no component.
    above the room there is (`w.min(ui.available_width())`).
 4. Give every component with an `id` one that is unique on screen, built from the item's own key
    for lists.
-5. Colours come from the palette of the `ui`; only pictures and video use `tokens::overlay`.
-   Login stays light on purpose.
-6. Headless tests find buttons by the painted glyph or label: keep them. Look at every changed
+5. Headless tests find buttons by the painted glyph or label: keep them. Look at every changed
    snapshot before accepting it.

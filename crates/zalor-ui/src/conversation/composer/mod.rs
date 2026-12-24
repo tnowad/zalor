@@ -30,6 +30,7 @@ pub(crate) mod shortcuts;
 mod show;
 mod sticker_suggest;
 mod stickers;
+use crate::tokens::{pad, text};
 pub(crate) use stickers::favorite_on_right_click;
 pub mod styled;
 mod suggest;
@@ -560,13 +561,13 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
         egui::Frame::new()
             .fill(p.page_bg)
             .corner_radius(radius::CONTROL)
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .inner_margin(egui::Margin::symmetric(pad::M, pad::XS))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(icons::QUOTES)
                             .color(p.primary)
-                            .size(16.0),
+                            .size(size::ICON),
                     );
                     ui.vertical(|ui| {
                         ui.label(
@@ -579,7 +580,7 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
                         );
                         let mut job = egui::text::LayoutJob::simple_singleline(
                             q.preview.clone(),
-                            crate::theme::regular(13.0),
+                            crate::theme::regular(text::SMALL),
                             p.text_secondary,
                         );
                         let button = input_mode::target(ui.ctx(), CHIP_BUTTON);
@@ -661,8 +662,8 @@ fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
             c,
             egui::Align2::CENTER_CENTER,
             "\u{1F44D}",
-            egui::FontId::proportional(22.0),
-            egui::Color32::WHITE,
+            egui::FontId::proportional(text::LARGE),
+            crate::tokens::overlay::FG,
         );
     };
     IconButton::painted(hint, &paint).show(ui)
@@ -676,7 +677,7 @@ fn send_locked(ui: &mut Ui) {
         ui.available_rect_before_wrap().min.y,
         egui::Stroke::new(1.0, p.divider),
     );
-    ui.add_space(18.0);
+    ui.add_space(space::XL);
     ui.vertical_centered(|ui| {
         ui.label(
             egui::RichText::new(t("composer.send_locked"))
@@ -684,7 +685,7 @@ fn send_locked(ui: &mut Ui) {
                 .color(p.text_secondary),
         );
     });
-    ui.add_space(18.0);
+    ui.add_space(space::XL);
 }
 
 #[cfg(test)]

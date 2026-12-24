@@ -4,6 +4,7 @@
 //! The raw touch events are read, not the bubble's drag: a bubble that sensed drags would take
 //! them from the scroll area.
 
+use crate::tokens::size;
 use egui::{Align2, Event, FontId, Pos2, Rect, TouchId, TouchPhase, Ui, vec2};
 use zalor_model::{Message, MessageBody};
 
@@ -205,7 +206,7 @@ impl SwipeReply {
         let p = theme::palette(ui);
         let strength = (pull / ARM).min(1.0);
         let (fill, glyph) = if pull >= ARM {
-            (p.primary, p.on_primary)
+            (p.primary_fill, p.on_primary)
         } else {
             (p.reaction_bg, p.text_secondary)
         };
@@ -216,7 +217,7 @@ impl SwipeReply {
             centre,
             Align2::CENTER_CENTER,
             icons::ARROW_BEND_UP_LEFT,
-            FontId::proportional(16.0),
+            FontId::proportional(size::ICON),
             glyph.gamma_multiply(strength),
         );
         side * pull

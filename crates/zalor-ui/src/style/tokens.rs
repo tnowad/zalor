@@ -18,26 +18,53 @@ pub mod text {
     pub const TITLE: f32 = 16.0;
     /// Page headings.
     pub const HEADLINE: f32 = 18.0;
+    /// A name or heading set apart: a profile, the welcome page.
+    pub const LARGE: f32 = 20.0;
+    /// The title of a whole screen: sign-in, the lock screen.
+    pub const DISPLAY: f32 = 24.0;
+    /// The one big line of a screen: a caller's name, a count of seconds.
+    pub const HERO: f32 = 28.0;
 }
 
 /// Gaps and padding.
 pub mod space {
+    /// A hairline gap: lines that belong to one another.
+    pub const XXS: f32 = 2.0;
     pub const XS: f32 = 4.0;
     pub const S: f32 = 6.0;
     pub const M: f32 = 8.0;
     pub const L: f32 = 12.0;
     pub const XL: f32 = 16.0;
+    /// Around the content of a page or sheet.
+    pub const PAGE: f32 = 20.0;
     pub const XXL: f32 = 24.0;
+}
+
+/// [`space`] as margins take it.
+pub mod pad {
+    pub const XXS: i8 = 2;
+    pub const XS: i8 = 4;
+    pub const S: i8 = 6;
+    pub const M: i8 = 8;
+    pub const L: i8 = 12;
+    pub const XL: i8 = 16;
+    pub const XXL: i8 = 24;
 }
 
 /// Corner radii.
 pub mod radius {
+    /// Bars and other thin marks.
+    pub const HAIR: u8 = 2;
     /// Buttons, outlined fields.
     pub const SMALL: u8 = 4;
     /// Hover fills, filled fields, settings cards.
     pub const CONTROL: u8 = 6;
     /// Modals, page cards, chat rows, badges.
     pub const CARD: u8 = 8;
+    /// Panels that float: sheets, popovers, large tiles.
+    pub const LARGE: u8 = 12;
+    /// Pills: chips and round-ended buttons.
+    pub const PILL: u8 = 16;
 }
 
 /// Control, row and icon sizes with a mouse. Touch mode enlarges targets with
@@ -69,14 +96,52 @@ pub mod size {
     pub const ICON_EMPTY: f32 = 56.0;
 }
 
+/// Fills of call and status controls. They carry [`overlay::FG`] text in both themes, so each is
+/// dark enough for 4.5:1 against white.
+pub mod status {
+    use egui::Color32;
+
+    /// Answer, join, call again.
+    pub const ACCEPT: Color32 = Color32::from_rgb(0x15, 0x80, 0x3d);
+    /// Decline, hang up, stop.
+    pub const DECLINE: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
+    /// Something of yours is going out: screen sharing.
+    pub const CAUTION: Color32 = Color32::from_rgb(0xb4, 0x53, 0x09);
+    /// A third choice beside answering and declining.
+    pub const NEUTRAL: Color32 = Color32::from_rgb(0x47, 0x55, 0x69);
+}
+
 /// Colours drawn over pictures and video. They are the same in both themes.
 pub mod overlay {
     use egui::Color32;
 
     /// Text and icons.
     pub const FG: Color32 = Color32::WHITE;
+    /// The tint that leaves a painted picture as it is.
+    pub const UNTINTED: Color32 = Color32::WHITE;
+    /// Secondary text on a dark stage or backdrop.
+    pub const FG_DIM: Color32 = Color32::from_gray(200);
+    /// The background of the call stage and of a tile waiting for video.
+    pub const STAGE: Color32 = Color32::from_gray(18);
+    pub const TILE: Color32 = Color32::from_gray(40);
+    /// A menu over a picture.
+    pub const MENU: Color32 = Color32::from_rgb(38, 40, 44);
     /// Behind a control sitting on a picture.
     pub const CONTROL_BG: Color32 = Color32::from_black_alpha(90);
+    /// The soft edge under a card.
+    pub const HAIRLINE: Color32 = Color32::from_black_alpha(15);
+    /// Behind a label or a play button on a picture.
+    pub const SHADE: Color32 = Color32::from_black_alpha(140);
+    /// The same where the picture is busy.
+    pub const SHADE_STRONG: Color32 = Color32::from_black_alpha(190);
+    /// Behind a picture shown on its own.
+    pub const BACKDROP: Color32 = Color32::from_black_alpha(235);
+    /// Lighter fills over dark or coloured ground: resting, set apart, hovered.
+    pub const FILL: Color32 = Color32::from_rgba_premultiplied(28, 28, 28, 28);
+    pub const FILL_STRONG: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
+    pub const FILL_HOVER: Color32 = Color32::from_rgba_premultiplied(60, 60, 60, 60);
+    /// An outline that must show over video.
+    pub const OUTLINE: Color32 = Color32::from_rgba_premultiplied(120, 120, 120, 120);
     // White at alpha 40, premultiplied.
     /// Added under a hovered control.
     pub const HOVER: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);

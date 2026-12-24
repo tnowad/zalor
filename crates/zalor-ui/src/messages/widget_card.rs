@@ -78,8 +78,8 @@ pub struct Laid {
 }
 
 const DEFAULT_TEXT: Themed = Themed {
-    light: Color32::from_rgb(0x08, 0x1b, 0x3a),
-    dark: Color32::from_rgb(0xdf, 0xe2, 0xe7),
+    light: crate::theme::LIGHT.text,
+    dark: crate::theme::DARK.text,
 };
 /// A card is never wider than the official one's 360 px unless the CSS says otherwise.
 pub const MAX_WIDTH: f32 = 360.0;

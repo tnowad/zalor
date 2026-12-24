@@ -9,13 +9,12 @@
 // Picture sides and pixel offsets, far below 2^23.
 #![allow(clippy::cast_precision_loss)]
 
+use crate::tokens::pad;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use chrono::Datelike;
-use egui::{
-    Color32, Context, Id, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Ui, Vec2, vec2,
-};
+use egui::{Context, Id, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::my_profile::{
     AvatarProblem, MIN_BIRTH_YEAR, check_avatar, days_in, max_birth_year,
 };
@@ -369,9 +368,9 @@ impl EditDialog {
         let p = theme::palette(ui);
         let mut out = EditOut::default();
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 12))
+            .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = space::S;
                 if self.confirm {
                     ui.label(
                         RichText::new(t("myprofile.save_ask"))
@@ -406,11 +405,11 @@ impl EditDialog {
                     Some(e) => ui.label(RichText::new(e).size(text::CAPTION).color(p.error)),
                     None => ui.label(
                         RichText::new(t("myprofile.name_rules"))
-                            .size(12.0)
+                            .size(text::CAPTION)
                             .color(p.text_secondary),
                     ),
                 };
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 ui.label(
                     RichText::new(t("myprofile.personal"))
                         .font(theme::semibold(text::SUBTITLE))
@@ -444,7 +443,7 @@ impl EditDialog {
                 if let Some(e) = self.birthday_error() {
                     ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
                 }
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 let footer = Footer::new(t("myprofile.update"))
                     .cancel_label(t("myprofile.cancel"))
                     .enabled(self.can_save() && !saving);
@@ -685,9 +684,9 @@ impl AvatarDialog {
         let mut out = AvatarOut::default();
         let busy_picking = self.pick.is_some() || self.load.is_some();
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 12))
+            .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.spacing_mut().item_spacing.y = space::M;
                 if let Some(e) = &self.error {
                     ui.label(RichText::new(e).color(p.error));
                 }
@@ -765,11 +764,11 @@ fn paint_crop(ui: &Ui, rect: Rect, texture: &TextureHandle, crop: Crop, size: (u
         ),
     );
     let painter = ui.painter_at(rect);
-    painter.image(texture.id(), rect, uv, Color32::WHITE);
+    painter.image(texture.id(), rect, uv, crate::tokens::overlay::UNTINTED);
     painter.circle_stroke(
         rect.center(),
         rect.width() / 2.0 - 1.0,
-        Stroke::new(2.0, Color32::WHITE),
+        Stroke::new(2.0, crate::tokens::overlay::FG),
     );
     painter.rect_stroke(
         rect,

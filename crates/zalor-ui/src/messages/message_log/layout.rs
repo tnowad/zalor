@@ -596,7 +596,7 @@ pub(super) fn layout_group(
     };
     let status = receipt.and_then(crate::presence::status_text).map(|text| {
         let color = if receipt == Some(ReceiptLabel::Failed) {
-            Color32::WHITE
+            crate::tokens::overlay::FG
         } else {
             p.day_pill_text
         };
@@ -697,7 +697,7 @@ pub(super) fn quote_width(painter: &egui::Painter, state: &State, body: &Message
         .layout_no_wrap(
             name.to_owned(),
             theme::semibold(text::SMALL),
-            Color32::BLACK,
+            Color32::PLACEHOLDER,
         )
         .size()
         .x;
@@ -705,7 +705,7 @@ pub(super) fn quote_width(painter: &egui::Painter, state: &State, body: &Message
         .layout_no_wrap(
             first.to_owned(),
             theme::regular(text::SMALL),
-            Color32::BLACK,
+            Color32::PLACEHOLDER,
         )
         .size()
         .x;

@@ -5,6 +5,7 @@
 //! of day, which is what a rule's `startTime`/`endTime` mean. The same time twice is "all day".
 
 use crate::components::text_area::TextArea;
+use crate::tokens::pad;
 use chrono::{Duration, NaiveDateTime, NaiveTime};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::auto_reply::MAX_PICKED;
@@ -127,7 +128,7 @@ impl AutoReplyUi {
             true,
             |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
+                    .inner_margin(egui::Margin::same(pad::XL))
                     .show(ui, |ui| {
                         if let Some(why) = core.state().auto_replies().error() {
                             let p = theme::palette(ui);
@@ -235,7 +236,7 @@ impl AutoReplyUi {
             .hint(hint)
             .char_limit(zalor_model::auto_reply::MAX_CONTENT)
             .show(ui);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
             TextField::new("auto-reply-from", &mut ed.from)
@@ -250,7 +251,7 @@ impl AutoReplyUi {
                 .kind(crate::keyboard::Kind::Time)
                 .show(ui);
         });
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.label(RichText::new(t("autoreply.send_to")).small());
         let scopes = [
             ReplyScope::Everyone,
@@ -266,7 +267,7 @@ impl AutoReplyUi {
         if let Some(problem) = ed.problem {
             ui.label(RichText::new(problem).small().color(p.error));
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         let busy = core.state().auto_replies().is_busy();
         let choice = Footer::new(t("common.save")).enabled(!busy).show(ui);
         if choice == Some(Choice::Cancel) {

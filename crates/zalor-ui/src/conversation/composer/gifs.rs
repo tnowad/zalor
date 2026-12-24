@@ -14,9 +14,10 @@
 
 #![allow(clippy::cast_precision_loss, reason = "tile counts are small")]
 
+use crate::tokens::{radius, text};
 use std::time::Duration;
 
-use egui::{Align2, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::{GifItem, State};
 
 use super::Request;
@@ -120,7 +121,7 @@ fn body(
                     pos2(rect.left() + 10.0, rect.center().y),
                     Align2::LEFT_CENTER,
                     title,
-                    crate::theme::semibold(13.0),
+                    crate::theme::semibold(text::SMALL),
                     p.text,
                 );
             }
@@ -240,7 +241,7 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
         Sense::click(),
     );
     let p = crate::theme::palette(ui);
-    let radius = CornerRadius::same(2);
+    let radius = CornerRadius::same(radius::HAIR);
     ui.painter().rect_filled(rect, radius, p.divider);
     let animated = response.hovered() && {
         // Asks for the file; the animation appears once it is decoded.
@@ -258,7 +259,7 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
             egui::Image::new(&texture)
                 .uv(uv)
                 .corner_radius(radius)
-                .tint(Color32::WHITE)
+                .tint(crate::tokens::overlay::UNTINTED)
                 .paint_at(ui, rect);
         }
     }

@@ -1,6 +1,8 @@
 //! Keeps screens on the shared components (`docs/ui-components.md`): a file outside
 //! `components/` that uses one of egui's controls with a shared replacement fails here, unless
-//! it is listed below with the reason.
+//! it is listed below with the reason. [`values`] does the same for sizes and colours.
+
+mod values;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -70,7 +72,7 @@ const DELIBERATE: &[(&str, usize)] = &[
 ];
 
 /// The lines of `source` before its test module that use a stock control.
-fn stock_uses(source: &str) -> Vec<(usize, &str)> {
+fn stock_uses(source: &str) -> Vec<(usize, String)> {
     let mut uses = Vec::new();
     let mut importing = false;
     let mut testing = false;
@@ -91,7 +93,7 @@ fn stock_uses(source: &str) -> Vec<(usize, &str)> {
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .any(|word| IMPORTS.contains(&word));
         if imported || STOCK.iter().any(|stock| line.contains(stock)) {
-            uses.push((number + 1, line));
+            uses.push((number + 1, line.to_owned()));
         }
         importing &= !line.ends_with(';');
     }
@@ -99,7 +101,7 @@ fn stock_uses(source: &str) -> Vec<(usize, &str)> {
 }
 
 /// What is wrong with `file`, which has `uses` and may have `allowed` of them.
-fn complaint(file: &str, uses: &[(usize, &str)], allowed: usize) -> Option<String> {
+fn complaint(file: &str, uses: &[(usize, String)], allowed: usize) -> Option<String> {
     if uses.len() == allowed {
         return None;
     }
@@ -110,46 +112,62 @@ fn complaint(file: &str, uses: &[(usize, &str)], allowed: usize) -> Option<Strin
     Some(out)
 }
 
-fn check(root: &Path, dir: &Path, seen: &mut Vec<String>, found: &mut Vec<String>) {
-    for entry in std::fs::read_dir(dir).expect("the source folder") {
-        let path = entry.expect("a source file").path();
-        // With "/" between the parts, on Windows too.
-        let file = path
-            .strip_prefix(root)
-            .expect("inside the source folder")
-            .to_string_lossy()
-            .replace('\\', "/");
-        if path.is_dir() {
-            if file != "components" && !file.ends_with("tests") {
-                check(root, &path, seen, found);
+/// The sources a guard reads: every file but the components and the tests. Paths relative to `src`, with "/" between the parts on Windows too.
+fn sources() -> Vec<(String, String)> {
+    fn read(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("the source folder") {
+            let path = entry.expect("a source file").path();
+            let file = path
+                .strip_prefix(root)
+                .expect("inside the source folder")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                if file != "components" && !file.ends_with("tests") {
+                    read(root, &path, found);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !path
+                    .file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().ends_with("tests"))
+            {
+                let source = std::fs::read_to_string(&path).expect("a readable source file");
+                found.push((file, source));
             }
-        } else if path.extension().is_some_and(|ext| ext == "rs")
-            && !path
-                .file_stem()
-                .is_some_and(|stem| stem.to_string_lossy().ends_with("tests"))
-        {
-            let source = std::fs::read_to_string(&path).expect("a readable source file");
-            let allowed = DELIBERATE
-                .iter()
-                .find(|(name, _)| *name == file)
-                .map_or(0, |(_, count)| *count);
-            found.extend(complaint(&file, &stock_uses(&source), allowed));
-            seen.push(file);
         }
     }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    read(&root, &root, &mut found);
+    found
+}
+
+/// Where the files' uses differ from the counts `listed` allows them.
+fn without_values_allowed(
+    sources: Vec<(String, String)>,
+    listed: &[(&str, usize)],
+    uses: impl Fn(&str) -> Vec<(usize, String)>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, _) in listed {
+        if !sources.iter().any(|(file, _)| file == name) {
+            found.push(format!("src/{name}: listed but not there"));
+        }
+    }
+    for (file, source) in sources {
+        let allowed = listed
+            .iter()
+            .find(|(name, _)| *name == file)
+            .map_or(0, |(_, count)| *count);
+        found.extend(complaint(&file, &uses(&source), allowed));
+    }
+    found.sort();
+    found
 }
 
 #[test]
 fn screens_use_the_shared_components() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let (mut seen, mut found) = (Vec::new(), Vec::new());
-    check(&root, &root, &mut seen, &mut found);
-    for (name, _) in DELIBERATE {
-        if !seen.iter().any(|file| file == name) {
-            found.push(format!("src/{name}: listed but not there"));
-        }
-    }
-    found.sort();
+    let found = without_values_allowed(sources(), DELIBERATE, stock_uses);
     assert!(
         found.is_empty(),
         "egui's own controls and the list in src/ui_guard_tests.rs differ. Use the shared \

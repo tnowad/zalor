@@ -5,6 +5,7 @@
 //! itself every few seconds; the dots, the chevrons and a sideways swipe turn it by hand. In a
 //! narrow area the columns narrow with it, and a short one scrolls.
 
+use crate::tokens::radius;
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, vec2};
 
@@ -49,7 +50,7 @@ const HEIGHT: f32 = 660.0;
 const ART_WIDTH: f32 = 340.0;
 /// How far a drag has to go sideways to turn the page.
 const SWIPE: f32 = 40.0;
-const BLUE: Color32 = Color32::from_rgb(0x00, 0x68, 0xff);
+const BLUE: Color32 = theme::LIGHT.primary_fill;
 
 /// Where the carousel is: the page shown and when it was shown.
 #[derive(Clone, Copy)]
@@ -144,11 +145,7 @@ fn carousel(ui: &mut Ui, area: Rect) {
         paint_art(ui, p, Pos2::new(cx, cy + ART_TOP), turn.page);
     }
     let (title_key, text_key) = PAGES[turn.page];
-    let heading = if p.primary == Color32::WHITE {
-        p.text
-    } else {
-        p.primary
-    };
+    let heading = p.primary;
     let galley = rich(ui, t(title_key), text::HEADLINE, heading, room);
     centered(ui, galley, cx, cy + CARD_TITLE_Y - 13.0);
     let blurb = rich(ui, t(text_key), text::BODY, p.text, room.min(760.0));
@@ -259,10 +256,10 @@ fn paint_art(ui: &Ui, p: &Palette, top_center: Pos2, page: usize) {
 
     // The window card: an accent strip, a header row with a dot, placeholder lines.
     let card = Rect::from_min_size(at(2.0, 15.0), vec2(141.0, 152.0));
-    painter.rect_filled(card, CornerRadius::same(3), soft);
+    painter.rect_filled(card, CornerRadius::same(radius::HAIR), soft);
     painter.rect_filled(
         Rect::from_min_size(card.min, vec2(5.0, card.height())),
-        CornerRadius::same(2),
+        CornerRadius::same(radius::HAIR),
         p.primary.gamma_multiply(0.75),
     );
     painter.circle_filled(
@@ -275,7 +272,7 @@ fn paint_art(ui: &Ui, p: &Palette, top_center: Pos2, page: usize) {
         let y = card.min.y + 11.0 + i as f32 * 8.0;
         painter.rect_filled(
             Rect::from_min_size(Pos2::new(card.min.x + 34.0, y), vec2(w, 3.0)),
-            CornerRadius::same(2),
+            CornerRadius::same(radius::HAIR),
             line,
         );
     }
@@ -284,7 +281,7 @@ fn paint_art(ui: &Ui, p: &Palette, top_center: Pos2, page: usize) {
         let y = card.min.y + 38.0 + i as f32 * 14.0;
         painter.rect_filled(
             Rect::from_min_size(Pos2::new(card.min.x + 18.0, y), vec2(w, 5.0)),
-            CornerRadius::same(2),
+            CornerRadius::same(radius::HAIR),
             line,
         );
     }
@@ -342,25 +339,25 @@ fn paint_art(ui: &Ui, p: &Palette, top_center: Pos2, page: usize) {
         painter.circle_filled(center, 16.0, *color);
         painter.rect_filled(
             Rect::from_center_size(center, vec2(12.0, 10.0)),
-            CornerRadius::same(2),
+            CornerRadius::same(radius::HAIR),
             Color32::WHITE,
         );
         let width = [36.0, 52.0, 44.0, 56.0][(i + page) % 4];
         painter.rect_filled(
             Rect::from_min_size(center + vec2(24.0, -3.0), vec2(width, 5.0)),
-            CornerRadius::same(2),
+            CornerRadius::same(radius::HAIR),
             line,
         );
     }
-    painter.rect_filled(pill, CornerRadius::same(13), BLUE);
+    painter.rect_filled(pill, CornerRadius::same(radius::LARGE), BLUE);
     painter.rect_filled(
         Rect::from_center_size(pill.center(), vec2(50.0, 5.0)),
-        CornerRadius::same(2),
+        CornerRadius::same(radius::HAIR),
         Color32::from_white_alpha(230),
     );
     painter.rect_stroke(
         card,
-        CornerRadius::same(3),
+        CornerRadius::same(radius::HAIR),
         Stroke::new(1.0, line),
         egui::StrokeKind::Inside,
     );

@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::tokens::{pad, size, text};
 
 /// Whether the label filter and the unread filter let `conv` through. The open conversation
 /// stays under "Unread", so reading it does not take its row away from under the pointer.
@@ -27,7 +28,7 @@ pub(super) fn looks_like_phone(query: &str) -> bool {
 /// "Find friend via phone number": the server is asked only on the click.
 pub(super) fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(12, 4))
+        .inner_margin(egui::Margin::symmetric(pad::L, pad::XS))
         .show(ui, |ui| {
             let label = tf("search.find_phone", &[("phone", phone)]);
             Button::secondary(&label).full_width().show(ui).clicked()
@@ -221,8 +222,8 @@ pub(super) fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: 
         rect.center(),
         Align2::CENTER_CENTER,
         "@",
-        theme::semibold(12.0),
-        Color32::WHITE,
+        theme::semibold(text::CAPTION),
+        crate::tokens::overlay::FG,
     );
     rect
 }
@@ -308,12 +309,12 @@ pub(super) fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
     job.append(
         icons::CARET_LEFT,
         0.0,
-        format(FontId::proportional(14.0), p.text),
+        format(FontId::proportional(size::ICON_SMALL), p.text),
     );
     job.append(
         &format!("  {}", t("chats.strangers")),
         0.0,
-        format(theme::semibold(14.0), p.text),
+        format(theme::semibold(text::BODY), p.text),
     );
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(
@@ -503,14 +504,14 @@ pub(super) fn row(
         job.append(
             icons::USERS,
             0.0,
-            format(FontId::proportional(15.0), p.text_secondary),
+            format(FontId::proportional(size::ICON_SMALL), p.text_secondary),
         );
-        job.append(" ", 0.0, format(theme::regular(15.0), p.text));
+        job.append(" ", 0.0, format(theme::regular(text::SUBTITLE), p.text));
     }
     let name_font = if unread {
-        theme::semibold(16.0)
+        theme::semibold(text::TITLE)
     } else {
-        theme::regular(16.0)
+        theme::regular(text::TITLE)
     };
     crate::emoji_art::append_text(&mut job, &conv.name, 0.0, &format(name_font, p.text));
     let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
@@ -546,7 +547,7 @@ pub(super) fn row(
             Pos2::new(text_left + 7.0, line2),
             Align2::CENTER_CENTER,
             glyph,
-            FontId::proportional(14.0),
+            FontId::proportional(text::BODY),
             color,
         );
         text_left += 20.0;
@@ -565,7 +566,7 @@ pub(super) fn row(
     if let Some(typing) = crate::presence::list_typing(state, conv, now) {
         let galley = elided(
             ui,
-            crate::presence::text_job(&typing, &format(theme::regular(14.0), p.primary)),
+            crate::presence::text_job(&typing, &format(theme::regular(text::BODY), p.primary)),
             (preview_right - text_left).max(20.0),
         );
         let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
@@ -574,7 +575,11 @@ pub(super) fn row(
         // The draft's text, without a sender (the original's `senderName` is dropped for a draft).
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut job = LayoutJob::default();
-        job.append(&flat, 0.0, format(theme::regular(14.0), p.text_secondary));
+        job.append(
+            &flat,
+            0.0,
+            format(theme::regular(text::BODY), p.text_secondary),
+        );
         let galley = elided(ui, job, (preview_right - text_left).max(20.0));
         painter.galley(
             Pos2::new(text_left, line2 - galley.size().y / 2.0),
@@ -591,7 +596,12 @@ pub(super) fn row(
             ],
         );
         let mut job = LayoutJob::default();
-        crate::emoji_art::append_text(&mut job, &text, 0.0, &format(theme::regular(14.0), color));
+        crate::emoji_art::append_text(
+            &mut job,
+            &text,
+            0.0,
+            &format(theme::regular(text::BODY), color),
+        );
         let galley = elided(ui, job, (preview_right - text_left).max(20.0));
         let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
         crate::emoji_art::paint_galley(painter, at, &galley, color);
@@ -606,12 +616,22 @@ pub(super) fn row(
         let color = if unread { p.text } else { p.text_secondary };
         let (icon, text) = preview_parts(&preview.text);
         let mut job = LayoutJob::default();
-        crate::emoji_art::append_text(&mut job, &prefix, 0.0, &format(theme::regular(14.0), color));
+        crate::emoji_art::append_text(
+            &mut job,
+            &prefix,
+            0.0,
+            &format(theme::regular(text::BODY), color),
+        );
         if let Some(icon) = icon {
-            job.append(icon, 0.0, format(FontId::proportional(14.0), color));
-            job.append(" ", 0.0, format(theme::regular(14.0), color));
+            job.append(icon, 0.0, format(FontId::proportional(text::BODY), color));
+            job.append(" ", 0.0, format(theme::regular(text::BODY), color));
         }
-        crate::emoji_art::append_text(&mut job, &text, 0.0, &format(theme::regular(14.0), color));
+        crate::emoji_art::append_text(
+            &mut job,
+            &text,
+            0.0,
+            &format(theme::regular(text::BODY), color),
+        );
         let galley = elided(ui, job, (preview_right - text_left).max(20.0));
         let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
         crate::emoji_art::paint_galley(painter, at, &galley, color);
@@ -662,7 +682,7 @@ pub(super) fn strangers_row(
         center,
         Align2::CENTER_CENTER,
         icons::USER_PLUS,
-        FontId::proportional(22.0),
+        FontId::proportional(size::ICON_LARGE),
         p.text_secondary,
     );
     let has_unread = unread > 0;
@@ -672,9 +692,9 @@ pub(super) fn strangers_row(
         painter, p, &view, has_unread, false, now, right, line1, false,
     );
     let name_font = if has_unread {
-        theme::semibold(16.0)
+        theme::semibold(text::TITLE)
     } else {
-        theme::regular(16.0)
+        theme::regular(text::TITLE)
     };
     let mut job = LayoutJob::default();
     job.append(
@@ -707,7 +727,12 @@ pub(super) fn strangers_row(
         format!("{}: {text}", newest.name)
     };
     let mut job = LayoutJob::default();
-    crate::emoji_art::append_text(&mut job, &line, 0.0, &format(theme::regular(14.0), color));
+    crate::emoji_art::append_text(
+        &mut job,
+        &line,
+        0.0,
+        &format(theme::regular(text::BODY), color),
+    );
     let galley = elided(ui, job, (preview_right - text_left).max(20.0));
     let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
     crate::emoji_art::paint_galley(painter, at, &galley, color);
@@ -746,9 +771,9 @@ pub(super) fn paint_time_and_pin(
         String::new()
     };
     let time_font = if unread {
-        theme::semibold(12.0)
+        theme::semibold(text::CAPTION)
     } else {
-        theme::regular(12.0)
+        theme::regular(text::CAPTION)
     };
     let time_color = if draft {
         p.error
@@ -768,7 +793,7 @@ pub(super) fn paint_time_and_pin(
         // The bell with a slash before the time, as the official list draws a muted chat.
         let bell = painter.layout_no_wrap(
             icons::BELL_SLASH.to_owned(),
-            FontId::proportional(15.0),
+            FontId::proportional(size::ICON_SMALL),
             p.time_text,
         );
         x -= bell.size().x + 6.0;
@@ -781,7 +806,7 @@ pub(super) fn paint_time_and_pin(
     if conv.is_pinned() {
         let pin = painter.layout_no_wrap(
             icons::PUSH_PIN.to_owned(),
-            FontId::proportional(13.0),
+            FontId::proportional(size::ICON_SMALL),
             p.text_secondary,
         );
         x -= pin.size().x + 6.0;

@@ -210,7 +210,7 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
         if let Some(a) = draw(ui, &banner) {
             action = Some(a);
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
     }
     action
 }
@@ -252,7 +252,7 @@ pub(crate) fn notifications_off(
         close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
     };
     let action = draw(ui, &banner);
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     if action == Some(BannerAction::DismissInfo) {
         ui.ctx().data_mut(|d| d.insert_temp(dismissed_id(), true));
         return None;
@@ -271,7 +271,7 @@ pub(crate) fn sync_suggestion(ui: &mut Ui) -> Option<BannerAction> {
         close: Some((BannerAction::DismissSyncSuggestion, t("common.dismiss"))),
     };
     let action = draw(ui, &banner);
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     action
 }
 
@@ -342,7 +342,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             icon_center,
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(15.0),
+            FontId::proportional(text::SUBTITLE),
             fg,
         );
     } else {

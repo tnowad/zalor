@@ -235,7 +235,7 @@ impl InfoPanel {
                         conv,
                         crate::group_admin::StorageTab::Media,
                     );
-                    ui.add_space(9.0);
+                    ui.add_space(space::M);
                 }
             });
             self.section(ui, t("info.sec_files"), |ui| {
@@ -427,6 +427,10 @@ fn centered(
 
 /// The avatar, the name (with the rename pencil of a group) and the quick actions; a cloud chat
 /// has a description instead of the actions. Returns Mute's choice.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one painted block: picture, name, actions"
+)]
 fn top_block(
     ui: &mut Ui,
     state: &State,
@@ -445,13 +449,21 @@ fn top_block(
     };
     let labels: Vec<_> = actions
         .iter()
-        .map(|(_, label)| centered(ui, label, theme::regular(12.0), p.text, LABEL_WIDTH))
+        .map(|(_, label)| {
+            centered(
+                ui,
+                label,
+                theme::regular(text::CAPTION),
+                p.text,
+                LABEL_WIDTH,
+            )
+        })
         .collect();
     let description = cloud.then(|| {
         centered(
             ui,
             cloud_description(),
-            theme::regular(13.0),
+            theme::regular(text::SMALL),
             p.text_secondary,
             width - 64.0,
         )
@@ -474,7 +486,7 @@ fn top_block(
     // The name, with the pencil beside it.
     let pencil = group;
     let room = width - 32.0 - if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
-    let mut job = crate::emoji_art::single_line(&c.name, theme::semibold(17.0), p.text);
+    let mut job = crate::emoji_art::single_line(&c.name, theme::semibold(text::TITLE), p.text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.min(250.0));
     let name = painter.layout_job(job);
     let total = name.size().x + if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
@@ -514,7 +526,7 @@ fn top_block(
             button.center(),
             Align2::CENTER_CENTER,
             icons::PENCIL_SIMPLE,
-            FontId::proportional(14.0),
+            FontId::proportional(size::ICON_SMALL),
             p.text,
         );
         if response.clicked() {
@@ -722,24 +734,24 @@ fn media_grid(
         if let Some(texture) = texture {
             egui::Image::new(&texture)
                 .uv(avatar::square_uv(texture.size_vec2()))
-                .corner_radius(4.0)
+                .corner_radius(radius::SMALL)
                 .paint_at(ui, tile);
         } else {
             ui.painter()
-                .rect_filled(tile, CornerRadius::same(4), p.input_bg);
+                .rect_filled(tile, CornerRadius::same(radius::SMALL), p.input_bg);
             if !*video {
                 ui.painter().text(
                     tile.center(),
                     Align2::CENTER_CENTER,
                     icons::IMAGE,
-                    FontId::proportional(20.0),
+                    FontId::proportional(size::ICON),
                     p.text_secondary,
                 );
             }
         }
         ui.painter().rect_stroke(
             tile,
-            CornerRadius::same(4),
+            CornerRadius::same(radius::SMALL),
             egui::Stroke::new(1.0, p.divider),
             egui::StrokeKind::Inside,
         );
@@ -747,14 +759,14 @@ fn media_grid(
             // A dark disc with a white triangle over the picture's centre.
             let c = tile.center();
             ui.painter()
-                .circle_filled(c, 17.0, Color32::from_black_alpha(190));
+                .circle_filled(c, 17.0, crate::tokens::overlay::SHADE_STRONG);
             ui.painter().add(egui::Shape::convex_polygon(
                 vec![
                     c + vec2(-4.5, -7.5),
                     c + vec2(-4.5, 7.5),
                     c + vec2(8.0, 0.0),
                 ],
-                Color32::WHITE,
+                crate::tokens::overlay::FG,
                 egui::Stroke::NONE,
             ));
         }
@@ -772,7 +784,7 @@ fn media_grid(
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     }
-    ui.add_space(7.0);
+    ui.add_space(space::M);
 }
 
 fn list<'a>(
@@ -807,12 +819,15 @@ fn list<'a>(
             Pos2::new(rect.min.x + 26.0, rect.center().y),
             Align2::CENTER_CENTER,
             *icon,
-            FontId::proportional(18.0),
+            FontId::proportional(size::ICON),
             p.text_secondary,
         );
         let color = if url.is_some() { p.primary } else { p.text };
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(text.clone(), theme::regular(14.0), color);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.clone(),
+            theme::regular(text::BODY),
+            color,
+        );
         job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 60.0);
         let galley = ui.painter().layout_job(job);
         ui.painter().galley(
@@ -834,7 +849,7 @@ fn list<'a>(
 
 fn more(ui: &mut Ui, total: usize) {
     if total > SHOWN {
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.vertical_centered(|ui| {
             ui.weak(tf(
                 "common.and_more",

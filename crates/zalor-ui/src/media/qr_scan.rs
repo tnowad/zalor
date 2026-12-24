@@ -2,6 +2,7 @@
 //! opened by itself: the dialog shows what each code says, and the user chooses. A `zalo.me`
 //! link opened from it is handled like one clicked in a chat.
 
+use crate::tokens::{pad, space};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -187,7 +188,7 @@ impl QrScan {
         let mut done = false;
         let ((), closed) = modal::show(ctx, "qr-scan", t("qr.title"), 420.0, true, |ui| {
             egui::Frame::new()
-                .inner_margin(16)
+                .inner_margin(pad::XL)
                 .show(ui, |ui| match result {
                     ScanResult::Failed(e) => {
                         ui.label(e);
@@ -201,7 +202,7 @@ impl QrScan {
                                 ui.separator();
                             }
                             ui.add(egui::Label::new(code).wrap().selectable(true));
-                            ui.add_space(8.0);
+                            ui.add_space(space::M);
                             ui.horizontal(|ui| {
                                 if openable(code)
                                     && Button::primary(t("card.open")).show(ui).clicked()

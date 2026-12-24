@@ -17,6 +17,7 @@ use crate::msg_select;
 use crate::reactions;
 use crate::theme;
 use crate::tokens::size;
+use crate::tokens::text;
 use egui::Align2;
 use egui::FontId;
 use egui::Pos2;
@@ -101,7 +102,7 @@ pub(super) fn menu_button(
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(16.0),
+        FontId::proportional(text::TITLE),
         color,
     );
     response

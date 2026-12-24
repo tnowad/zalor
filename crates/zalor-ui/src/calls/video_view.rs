@@ -13,6 +13,8 @@
 mod stage;
 use crate::components::button::Button;
 use crate::components::{dialog, menu_body};
+use crate::tokens::{overlay, status};
+use crate::tokens::{radius, space, text};
 use stage::{Control, Tex, control_button, inline, overflow_menu, platform_switch};
 pub use stage::{grid_layout, layout, screen_sources, speaker_layout};
 use std::collections::HashMap;
@@ -28,7 +30,7 @@ use zalor_model::{
     VideoFeed, VideoSource,
 };
 
-use crate::call_bar::{self, CallAction, RED, filled};
+use crate::call_bar::{self, CallAction, filled};
 use crate::calls::call_controls;
 use crate::components::icon_button::IconButton;
 use crate::{avatar, icons, input_mode, modal, theme};
@@ -198,7 +200,7 @@ impl VideoView {
         now: Timestamp,
     ) -> Option<CallAction> {
         let stage = ui.max_rect();
-        ui.painter().rect_filled(stage, 0.0, Color32::from_gray(18));
+        ui.painter().rect_filled(stage, 0.0, overlay::STAGE);
         let controls = Rect::from_min_max(
             pos2(
                 stage.min.x,
@@ -234,12 +236,12 @@ impl VideoView {
             }
             if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
                 egui::Image::from_texture(tex)
-                    .corner_radius(CornerRadius::same(8))
+                    .corner_radius(CornerRadius::same(radius::CARD))
                     .paint_at(ui, rect);
                 ui.painter().rect_stroke(
                     rect,
-                    8.0,
-                    egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
+                    radius::CARD,
+                    egui::Stroke::new(1.5, overlay::OUTLINE),
                     egui::StrokeKind::Outside,
                 );
                 // Where there is a front and a back camera, a tap on our picture switches.
@@ -314,7 +316,7 @@ impl VideoView {
         let painter = ui.painter();
         let me = model.account();
         for (i, rect) in rects.iter().enumerate() {
-            painter.rect_filled(*rect, 8.0, Color32::from_gray(38));
+            painter.rect_filled(*rect, radius::CARD, overlay::TILE);
             let (name, tex, muted, speaking, state, user, url) = if i == 0 {
                 (
                     t("group_call.you").to_owned(),
@@ -351,7 +353,7 @@ impl VideoView {
                     let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                     let r = Rect::from_center_size(rect.center(), size * k);
                     egui::Image::from_texture(tex)
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(radius::CARD))
                         .paint_at(ui, r);
                 }
                 None => {
@@ -384,14 +386,14 @@ impl VideoView {
                 rect.left_bottom() + vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
                 label,
-                theme::semibold(13.0),
-                Color32::WHITE,
+                theme::semibold(text::SMALL),
+                overlay::FG,
             );
             if speaking {
                 painter.rect_stroke(
                     *rect,
-                    8.0,
-                    egui::Stroke::new(3.0, call_bar::GREEN),
+                    radius::CARD,
+                    egui::Stroke::new(3.0, status::ACCEPT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -401,8 +403,8 @@ impl VideoView {
             area.center_top() + vec2(0.0, -MARGIN / 2.0),
             egui::Align2::CENTER_TOP,
             format!("{} · {}", g.title, call_bar::status_text(call, now)),
-            egui::FontId::proportional(13.0),
-            Color32::from_gray(200),
+            egui::FontId::proportional(text::SMALL),
+            overlay::FG_DIM,
         );
         action
     }
@@ -440,7 +442,7 @@ impl VideoView {
                 .max_rect(rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let grey = Color32::from_white_alpha(40);
+        let grey = overlay::FILL_STRONG;
         let button = |label: &str| filled(label, grey).min_size(vec2(96.0, height));
         if child.add(button(label)).clicked() {
             self.alt_view = !self.alt_view;
@@ -461,8 +463,7 @@ impl VideoView {
             pos2(stage.center().x, stage.min.y + 8.0 + pill / 2.0),
             vec2(stage.width().min(520.0), pill),
         );
-        ui.painter()
-            .rect_filled(rect, pill / 2.0, Color32::from_rgb(0xd9, 0x77, 0x06));
+        ui.painter().rect_filled(rect, pill / 2.0, status::CAUTION);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(14.0, 2.0)))
@@ -470,15 +471,15 @@ impl VideoView {
         );
         let mut action = None;
         if child
-            .add(filled(t("call.stop_sharing"), RED).min_size(vec2(96.0, height)))
+            .add(filled(t("call.stop_sharing"), status::DECLINE).min_size(vec2(96.0, height)))
             .clicked()
         {
             action = Some(CallAction::ShareScreen(None));
         }
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let label = RichText::new(tf("call.sharing", &[("what", &what)]))
-                .color(Color32::WHITE)
-                .font(theme::semibold(13.0));
+                .color(overlay::FG)
+                .font(theme::semibold(text::SMALL));
             ui.add(egui::Label::new(label).truncate());
         });
         action
@@ -491,7 +492,7 @@ impl VideoView {
         call: &Call,
         stage_narrow: bool,
     ) -> Vec<(Control, &'static str, Option<&'static str>, Color32)> {
-        let grey = Color32::from_white_alpha(40);
+        let grey = overlay::FILL_STRONG;
         let connected = call.phase == CallPhase::Connected;
         let mut out = Vec::new();
         if call.video {
@@ -548,7 +549,7 @@ impl VideoView {
             } else {
                 t("call.hang_up")
             };
-            out.push((Control::Leave, leave, None, RED));
+            out.push((Control::Leave, leave, None, status::DECLINE));
         }
         out.push((
             Control::Chats,
@@ -587,8 +588,8 @@ impl VideoView {
                 }
                 let text = ui.painter().layout_no_wrap(
                     label.to_owned(),
-                    theme::semibold(14.0),
-                    Color32::WHITE,
+                    theme::semibold(text::BODY),
+                    overlay::FG,
                 );
                 let width = text.size().x + 2.0 * ui.spacing().button_padding.x;
                 (control.rank(), width.max(min_width))
@@ -690,18 +691,18 @@ impl VideoView {
                         }
                         ui.label(
                             RichText::new(heading)
-                                .font(theme::semibold(14.0))
+                                .font(theme::semibold(text::BODY))
                                 .color(p.text),
                         );
                         for s in items {
-                            let share = Button::secondary(s.label()).full_width();
+                            let share = Button::secondary(s.label()).full_width().one_line();
                             if share.show(ui).clicked() {
                                 self.shared = Some(s.clone());
                                 action = Some(CallAction::ShareScreen(Some(s.clone())));
                                 close = true;
                             }
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                     }
                     if Button::secondary(t("common.cancel")).show(ui).clicked() {
                         close = true;
@@ -738,11 +739,11 @@ impl VideoView {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                ui.painter().rect_filled(rect, 8.0, Color32::from_gray(18));
+                ui.painter().rect_filled(rect, radius::CARD, overlay::STAGE);
                 match picture {
                     Some(tex) => {
                         egui::Image::from_texture(tex)
-                            .corner_radius(CornerRadius::same(8))
+                            .corner_radius(CornerRadius::same(radius::CARD))
                             .paint_at(ui, rect);
                     }
                     None => {
@@ -750,8 +751,8 @@ impl VideoView {
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             format!("{}\n{}", call.peer_name, call_bar::status_text(call, now)),
-                            theme::semibold(13.0),
-                            Color32::WHITE,
+                            theme::semibold(text::SMALL),
+                            overlay::FG,
                         );
                     }
                 }
@@ -779,15 +780,15 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
         center + vec2(0.0, size * 0.5 + 18.0),
         egui::Align2::CENTER_CENTER,
         &call.peer_name,
-        theme::semibold(18.0),
-        Color32::WHITE,
+        theme::semibold(text::HEADLINE),
+        overlay::FG,
     );
     painter.text(
         center + vec2(0.0, size * 0.5 + 42.0),
         egui::Align2::CENTER_CENTER,
         line,
-        egui::FontId::proportional(14.0),
-        Color32::from_gray(200),
+        egui::FontId::proportional(text::BODY),
+        overlay::FG_DIM,
     );
 }
 

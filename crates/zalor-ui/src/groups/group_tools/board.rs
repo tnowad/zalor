@@ -89,11 +89,11 @@ fn pinned(ui: &mut Ui, state: &State, conv: &ConvId) {
                 .color(p.primary),
         );
         ui.label(&m.preview);
-        ui.add_space(6.0);
+        ui.add_space(space::S);
     }
     for n in notes.iter().filter(|n| n.pinned) {
         cards::note_row(ui, state, n);
-        ui.add_space(6.0);
+        ui.add_space(space::S);
     }
 }
 
@@ -155,7 +155,7 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
             }
         });
     let day = view.day.unwrap_or(today);
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     ui.label(
         RichText::new(day.format("%d/%m/%Y").to_string())
             .font(theme::semibold(text::BODY))

@@ -2,6 +2,7 @@
 //! check circle, an avatar and a name, in a scrolling list with a search field above.
 
 use crate::components::scroll::finger_scroll;
+use crate::tokens::pad;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
     Color32, FontId, Frame, Margin, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2,
@@ -41,7 +42,7 @@ zalo_redact::redacted_debug!(
 pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str) {
     // Inset at the sides only: the dialogs space what is above and below themselves.
     Frame::new()
-        .inner_margin(Margin::symmetric(16, 0))
+        .inner_margin(Margin::symmetric(pad::XL, 0))
         .show(ui, |ui| {
             TextField::search(hint, value)
                 .hint(hint)

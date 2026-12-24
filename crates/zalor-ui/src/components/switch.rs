@@ -123,7 +123,7 @@ impl<'a> Switch<'a> {
         } else {
             Color32::from_gray(0xb5)
         };
-        let mut track = if self.on { p.primary } else { off };
+        let mut track = if self.on { p.primary_fill } else { off };
         if !self.enabled {
             track = track.lerp_to_gamma(p.surface, 0.62);
         }

@@ -5,6 +5,7 @@
 //!
 //! Showing the overlay does not cause repaints of its own, so the numbers stay honest.
 
+use crate::tokens::{pad, radius, text};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -105,16 +106,16 @@ impl FrameStats {
             .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .fill(egui::Color32::from_black_alpha(200))
-                    .corner_radius(6)
-                    .inner_margin(8)
+                    .fill(crate::tokens::overlay::SHADE_STRONG)
+                    .corner_radius(radius::CONTROL)
+                    .inner_margin(pad::M)
                     .show(ui, |ui| {
                         let line = |ui: &mut egui::Ui, text: String| {
                             ui.label(
                                 RichText::new(text)
                                     .monospace()
-                                    .size(11.0)
-                                    .color(egui::Color32::WHITE),
+                                    .size(text::BADGE)
+                                    .color(crate::tokens::overlay::FG),
                             );
                         };
                         line(

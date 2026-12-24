@@ -2,6 +2,7 @@
 //! and for an own message who has seen it) and reporting the message
 //! (`docs/re/message-actions.md` sections 14 and 15).
 
+use crate::tokens::pad;
 use egui::{Context, RichText, ScrollArea, Ui};
 use zalor_model::{ConvId, Message, ReportReason, State, UserId};
 
@@ -142,7 +143,7 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
         .auto_shrink([false, true])
         .show(ui, |ui| {
             egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 0))
+                .inner_margin(egui::Margin::symmetric(pad::XL, 0))
                 .show(ui, |ui| {
                     ui.label(RichText::new(state.display_name(&m.sender)).strong());
                     ui.label(RichText::new(when).color(p.text_secondary));

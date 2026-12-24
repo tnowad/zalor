@@ -2,6 +2,7 @@
 
 use crate::components::tabs;
 use crate::tokens::space;
+use crate::tokens::text;
 use egui::{Context, Pos2, ScrollArea, Sense, Ui, vec2};
 use zalor_model::group_admin::Action;
 use zalor_model::{ConvId, ReceiptRoster, State, UserId};
@@ -75,7 +76,7 @@ impl SeenDialog {
 
     fn body(&mut self, ui: &mut Ui, state: &State) {
         let Some(message) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) else {
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
             return;
         };
@@ -93,16 +94,16 @@ impl SeenDialog {
         // With the member list hidden, who saw the message is hidden too.
         if !state.may(&self.conv, Action::ViewMembers) {
             ui.vertical_centered(|ui| {
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 ui.weak(t("chat.receipts_private"));
-                ui.add_space(12.0);
+                ui.add_space(space::L);
             });
             return;
         }
         if !roster.members_known && self.tab != Tab::Seen {
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             ui.horizontal(|ui| {
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 ui.weak(t("chat.receipts_loading"));
             });
         }
@@ -113,7 +114,7 @@ impl SeenDialog {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if users.is_empty() {
-                    ui.add_space(12.0);
+                    ui.add_space(space::L);
                     ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
                 }
                 for user in users {
@@ -130,13 +131,13 @@ impl SeenDialog {
                         Pos2::new(rect.min.x + 60.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         state.display_name(user),
-                        theme::regular(14.0),
+                        theme::regular(text::BODY),
                         p.text,
                     );
                 }
             });
         finger_scroll(ui, &scrolled);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 }
 

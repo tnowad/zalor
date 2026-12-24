@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::tokens::pad;
 
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
@@ -185,7 +186,7 @@ impl UiApp {
     pub(super) fn list_frame(ui: &Ui) -> egui::Frame {
         egui::Frame::new()
             .fill(theme::palette(ui).list_bg)
-            .inner_margin(egui::Margin::symmetric(8, 12))
+            .inner_margin(egui::Margin::symmetric(pad::M, pad::L))
     }
 
     pub(super) fn open_tool(
@@ -823,7 +824,7 @@ impl UiApp {
         if !column {
             let fill = crate::theme::palette(ui).surface;
             egui::Panel::top("zalor-contacts-tabs")
-                .frame(egui::Frame::new().fill(fill).inner_margin(6))
+                .frame(egui::Frame::new().fill(fill).inner_margin(pad::S))
                 .show(ui, |ui| self.contacts.tabs(ui, core.state()));
         }
         if column {

@@ -2,6 +2,7 @@
 //! of the photo, video, file or voice message (PC `STR_PHOTO_UNAVAILABLE`, `STR_VIDEO_EXPIRED`,
 //! `STR_FILE_EXPIRED`, `STR_VOICE_EXPIRED_ALL`).
 
+use crate::tokens::{radius, size, text};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Response, Ui, vec2};
 use zalor_model::{Attachment, AttachmentKind};
 
@@ -17,12 +18,12 @@ fn placeholder(ui: &Ui, rect: Rect, radius: CornerRadius, key: &'static str, res
         rect.center() - vec2(0.0, 12.0),
         Align2::CENTER_CENTER,
         icons::WARNING_CIRCLE,
-        FontId::proportional(28.0),
+        FontId::proportional(text::HERO),
         p.text_secondary,
     );
     let mut job = egui::text::LayoutJob::simple(
         t(key).to_owned(),
-        theme::regular(13.0),
+        theme::regular(text::SMALL),
         p.text_secondary,
         rect.width() - 16.0,
     );
@@ -43,7 +44,13 @@ pub(crate) fn picture(ui: &Ui, rect: Rect, radius: CornerRadius, response: &Resp
 }
 
 pub(crate) fn video(ui: &Ui, rect: Rect, response: &Response) {
-    placeholder(ui, rect, CornerRadius::same(6), "expired.video", response);
+    placeholder(
+        ui,
+        rect,
+        CornerRadius::same(radius::CONTROL),
+        "expired.video",
+        response,
+    );
 }
 
 /// A file or voice card: a grey tile, the file's name and the line saying it is gone. It has no
@@ -51,18 +58,19 @@ pub(crate) fn video(ui: &Ui, rect: Rect, response: &Response) {
 pub(crate) fn file_card(ui: &Ui, a: &Attachment, rect: Rect, tile: Rect, response: &Response) {
     let p = theme::palette(ui);
     let painter = ui.painter();
-    painter.rect_filled(tile, CornerRadius::same(6), p.divider);
+    painter.rect_filled(tile, CornerRadius::same(radius::CONTROL), p.divider);
     painter.text(
         tile.center(),
         Align2::CENTER_CENTER,
         icons::WARNING_CIRCLE,
-        FontId::proportional(22.0),
+        FontId::proportional(size::ICON_LARGE),
         p.text_secondary,
     );
     let x = tile.max.x + 8.0;
     let voice = a.kind == AttachmentKind::Voice;
     if !voice {
-        let mut name = crate::emoji_art::single_line(a.title(), theme::semibold(14.0), p.text);
+        let mut name =
+            crate::emoji_art::single_line(a.title(), theme::semibold(text::BODY), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width((rect.max.x - x).max(20.0));
         let name = painter.layout_job(name);
         crate::emoji_art::paint_galley(painter, Pos2::new(x, rect.min.y + 2.0), &name, p.text);
@@ -75,7 +83,7 @@ pub(crate) fn file_card(ui: &Ui, a: &Attachment, rect: Rect, tile: Rect, respons
         } else {
             "expired.file"
         }),
-        theme::regular(13.0),
+        theme::regular(text::SMALL),
         p.text_secondary,
     );
     if response.hovered() && ui.rect_contains_pointer(rect) {

@@ -4,6 +4,7 @@
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::text_field::TextField;
+use crate::tokens::space;
 use egui::{Context, ScrollArea};
 use zalor_model::{Call, MAX_GROUP_CALL_USERS, State, UserId, text::matches_search};
 
@@ -46,11 +47,11 @@ impl AddPicker {
             true,
             |ui| {
                 let p = theme::palette(ui);
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 TextField::search("call-add-search", &mut self.search)
                     .hint(t("group_call.add_search"))
                     .show(ui);
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 if candidates.is_empty() {
                     ui.label(t("group_call.add_nobody"));
                 }
@@ -83,7 +84,7 @@ impl AddPicker {
                         ),
                     );
                 }
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 Button::primary(t("group_call.add_confirm"))
                     .enabled(!self.picked.is_empty())
                     .show(ui)

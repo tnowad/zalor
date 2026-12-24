@@ -3,6 +3,7 @@
 //! `docs/re/chat-list-actions.md` §11). Each chat can be opened or unhidden; the PIN can be
 //! changed from here.
 
+use crate::tokens::{space, text};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::{ConvId, HiddenPin, State};
 
@@ -35,7 +36,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(t("hidden.title"))
-                .font(theme::semibold(14.0))
+                .font(theme::semibold(text::BODY))
                 .color(p.text),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -47,7 +48,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
             }
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     let chats = state.hidden_conversations();
     if chats.is_empty() {
         EmptyState::new(t("hidden.none")).show(ui);
@@ -128,7 +129,7 @@ impl PinGate {
             if !checkable {
                 return;
             }
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             let field = TextField::new("hidden-pin-open", &mut self.pin)
                 .password()
                 .char_limit(4)
@@ -141,7 +142,7 @@ impl PinGate {
             if self.wrong {
                 ui.label(RichText::new(t("hidden.open_wrong")).color(p.error));
             }
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             submit = Button::primary(t("common.open")).show(ui).clicked() || enter;
         });
         submit

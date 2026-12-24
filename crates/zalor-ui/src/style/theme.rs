@@ -13,9 +13,11 @@ use crate::fonts;
 /// Named colours of one theme (docs/ui-reference.md §1, "Colour palette").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
-    /// Accent: links, active tabs, the send button, own-message tints.
+    /// Accent as text, icons and outlines: links, active tabs, own-message tints.
     pub primary: Color32,
-    /// Text and icons drawn on `primary`.
+    /// Accent as a fill under [`Palette::on_primary`]: buttons, checks, badges, the call strip.
+    pub primary_fill: Color32,
+    /// Text and icons drawn on `primary_fill`.
     pub on_primary: Color32,
     /// The second brand colour (the icon's teal), for small accents.
     pub teal: Color32,
@@ -36,6 +38,8 @@ pub struct Palette {
     pub text: Color32,
     pub text_secondary: Color32,
     pub divider: Color32,
+    /// The line under the conversation header.
+    pub header_divider: Color32,
     pub row_selected: Color32,
     pub row_hover: Color32,
     pub bubble_own: Color32,
@@ -72,6 +76,8 @@ pub struct Palette {
     pub floating_menu: Color32,
     pub error: Color32,
     pub warn: Color32,
+    /// Done, answered, open: icons of cards and call lines.
+    pub positive: Color32,
     /// Modal backdrop.
     pub scrim: Color32,
 }
@@ -81,8 +87,10 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    // --button-primary-normal / --link.
-    primary: rgb(0x00_68ff),
+    // --button-primary-normal / --link is #0068ff; a step darker so that it reads at 4.5:1
+    // on the grey pages, rows and own bubbles too.
+    primary: rgb(0x00_5fe0),
+    primary_fill: rgb(0x00_5fe0),
     on_primary: Color32::WHITE,
     teal: rgb(0x0d_9488),
     // --layer-background-leftmenu, and its selected tile (rgba(0,0,0,.25) over it).
@@ -98,9 +106,10 @@ pub const LIGHT: Palette = Palette {
     input_bg: rgb(0xeb_ecf0),
     // --text-primary, --text-secondary.
     text: rgb(0x08_1b3a),
-    text_secondary: rgb(0x5a_6981),
+    text_secondary: rgb(0x53_627a),
     // --divider (rgba(0,0,0,.15)) over white.
     divider: rgb(0xd9_d9d9),
+    header_divider: rgb(0xc8_c8cc),
     // --layer-background-selected, --layer-background-hover.
     row_selected: rgb(0xe5_f1ff),
     row_hover: rgb(0xf1_f2f4),
@@ -111,9 +120,9 @@ pub const LIGHT: Palette = Palette {
     bubble_other_border: None,
     // --icon-count-noti-enable-bg / -disable-bg.
     badge: rgb(0xc3_1818),
-    badge_muted: rgb(0x8b_96a7),
-    // --timestamp: rgba(0,0,0,.2); text --text-on-color.
-    day_pill: Color32::from_black_alpha(51),
+    badge_muted: rgb(0x66_718a),
+    // --timestamp is rgba(0,0,0,.2), on which white text does not read; darker here.
+    day_pill: Color32::from_black_alpha(130),
     day_pill_text: Color32::WHITE,
     // --shadow-bubble: 0 0 1px and 0 1px 1px of rgba(21,39,71,.25).
     bubble_shadow: Color32::from_rgba_unmultiplied_const(21, 39, 71, 64),
@@ -134,12 +143,15 @@ pub const LIGHT: Palette = Palette {
     // --text-errors, --text-warning.
     error: rgb(0xc3_1818),
     warn: rgb(0xb5_4708),
+    positive: rgb(0x15_803d),
     scrim: Color32::from_black_alpha(140),
 };
 
 pub const DARK: Palette = Palette {
-    // The dark theme's --B60 (its --link stays #0068ff, too dark for text on dark bubbles).
-    primary: rgb(0x33_84ff),
+    // Lighter than the dark theme's --B60, so that links read at 4.5:1 on dark bubbles; fills
+    // under white text stay dark.
+    primary: rgb(0x66_a6ff),
+    primary_fill: rgb(0x00_5fe0),
     on_primary: Color32::WHITE,
     teal: rgb(0x2d_d4bf),
     // --layer-background-navbar-normal and its selected tile (white .05 over it).
@@ -158,6 +170,7 @@ pub const DARK: Palette = Palette {
     text_secondary: rgb(0x9f_acbc),
     // --divider (white .1) over --layer-background.
     divider: rgb(0x38_3c40),
+    header_divider: rgb(0x38_3c40),
     row_selected: rgb(0x1f_344d),
     // --layer-background-hover (white .05) over --layer-background.
     row_hover: rgb(0x2d_3136),
@@ -165,7 +178,7 @@ pub const DARK: Palette = Palette {
     bubble_own_border: None,
     bubble_other: rgb(0x28_2d33),
     bubble_other_border: None,
-    badge: rgb(0xe9_4949),
+    badge: rgb(0xd3_2f2f),
     badge_muted: rgb(0x59_6473),
     // --timestamp: white .05 is nearly invisible on the dark log; a little more keeps the
     // pill readable.
@@ -186,8 +199,9 @@ pub const DARK: Palette = Palette {
     quote_other: rgb(0x22_262b),
     reaction_bg: rgb(0x1d_2025),
     floating_menu: Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
-    error: rgb(0xe9_4949),
+    error: rgb(0xff_7a7a),
     warn: rgb(0xff_cd29),
+    positive: rgb(0x4a_de80),
     scrim: Color32::from_black_alpha(140),
 };
 
@@ -302,6 +316,73 @@ fn accent_visuals(theme: Theme, accent: Option<[u8; 3]>) -> Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WCAG's contrast ratio of `text` on the opaque `ground`; a translucent text or ground is
+    /// first laid over what is below it.
+    fn contrast(text: Color32, ground: Color32) -> f32 {
+        let luminance = |c: Color32| {
+            let linear = |v: u8| {
+                let v = f32::from(v) / 255.0;
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+        };
+        let (a, b) = (luminance(ground.blend(text)), luminance(ground));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_reads_on_its_ground_in_both_themes() {
+        use crate::tokens::{overlay, status};
+        let mut low = Vec::new();
+        for (theme, p) in [("light", &LIGHT), ("dark", &DARK)] {
+            let grounds = [
+                p.surface,
+                p.list_bg,
+                p.page_bg,
+                p.input_bg,
+                p.row_selected,
+                p.row_hover,
+                p.bubble_own,
+                p.bubble_other,
+            ];
+            let mut pairs = Vec::new();
+            for ground in grounds {
+                pairs.extend([
+                    ("text", p.text, ground),
+                    ("text_secondary", p.text_secondary, ground),
+                    ("primary", p.primary, ground),
+                    ("error", p.error, ground),
+                ]);
+            }
+            pairs.extend([
+                ("on_primary", p.on_primary, p.primary_fill),
+                ("rail_icon", p.rail_icon, p.rail_bg),
+                ("badge", overlay::FG, p.badge),
+                ("badge_muted", overlay::FG, p.badge_muted),
+                ("day_pill", p.day_pill_text, p.chat_bg.blend(p.day_pill)),
+                ("time", p.time_text, p.bubble_own),
+                ("quote_own", p.text_secondary, p.quote_own),
+                ("quote_other", p.text_secondary, p.quote_other),
+                ("warn", p.warn, p.surface),
+                ("accept", overlay::FG, status::ACCEPT),
+                ("decline", overlay::FG, status::DECLINE),
+                ("caution", overlay::FG, status::CAUTION),
+                ("neutral", overlay::FG, status::NEUTRAL),
+            ]);
+            for (name, text, ground) in pairs {
+                let ratio = contrast(text, ground);
+                if ratio < 4.5 {
+                    low.push(format!("{theme} {name} on {ground:?}: {ratio:.2}"));
+                }
+            }
+        }
+        assert!(low.is_empty(), "{}", low.join("\n"));
+    }
 
     #[test]
     fn the_accent_recolours_links_and_selection_only() {

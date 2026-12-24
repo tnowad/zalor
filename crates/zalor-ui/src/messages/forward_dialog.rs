@@ -134,27 +134,27 @@ impl ForwardDialog {
     fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
         let p = theme::palette(ui);
         let mut send = false;
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         if self.uids.len() > 1 {
             ui.horizontal(|ui| {
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 ui.label(
                     RichText::new(tf("msg.selected_n", &[("n", &self.uids.len().to_string())]))
                         .color(p.text_secondary)
                         .italics(),
                 );
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
         } else if let Some(m) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) {
             ui.horizontal(|ui| {
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 ui.label(
                     RichText::new(crate::call_text::localize(&m.body.preview_text()))
                         .color(p.text_secondary)
                         .italics(),
                 );
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
         }
         if has_caption(state, &self.conv, &self.uids) {
             dialog::body(ui, |ui| {
@@ -169,7 +169,7 @@ impl ForwardDialog {
             });
         }
         picker::search_field(ui, &mut self.search, t("chat.forward_search"));
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.separator();
         let rows = candidates(state, &self.search);
         picker::list(

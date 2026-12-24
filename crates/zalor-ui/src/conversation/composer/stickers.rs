@@ -28,6 +28,7 @@ use crate::components::icon_button::IconButton;
 use crate::components::loading;
 use crate::components::text_field::TextField;
 use crate::i18n::t;
+use crate::tokens::{radius, text};
 use crate::tokens::{size, space};
 use crate::{emoji_picker, input_mode};
 use egui::{Align2, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
@@ -424,7 +425,7 @@ impl StickerPanel {
                     pos2(head.min.x + 14.0, head.center().y),
                     Align2::LEFT_CENTER,
                     &section.title,
-                    crate::theme::semibold(13.0),
+                    crate::theme::semibold(text::SMALL),
                     p.text_secondary,
                 );
                 match &section.stickers {
@@ -450,7 +451,7 @@ impl StickerPanel {
                                     cell.center(),
                                     vec2(PANEL_SIDE, PANEL_SIDE) * 0.8,
                                 );
-                                ui.painter().rect_filled(inner, 8.0, p.page_bg);
+                                ui.painter().rect_filled(inner, radius::CARD, p.page_bg);
                             }
                         }
                     }
@@ -529,7 +530,7 @@ impl StickerPanel {
                 rect.center(),
                 Align2::CENTER_CENTER,
                 glyph,
-                egui::FontId::proportional(14.0),
+                egui::FontId::proportional(text::BODY),
                 color,
             );
             if enabled && r.clicked() {
@@ -571,7 +572,7 @@ impl StickerPanel {
                         icon.center(),
                         Align2::CENTER_CENTER,
                         super::icons::CLOCK_COUNTER_CLOCKWISE,
-                        egui::FontId::proportional(20.0),
+                        egui::FontId::proportional(size::ICON),
                         if active { p.primary } else { p.text_secondary },
                     );
                 }
@@ -580,7 +581,7 @@ impl StickerPanel {
                         icon.center(),
                         Align2::CENTER_CENTER,
                         "\u{2764}",
-                        egui::FontId::proportional(18.0),
+                        egui::FontId::proportional(text::HEADLINE),
                         if active { p.primary } else { p.text_secondary },
                     );
                 }
@@ -599,7 +600,7 @@ impl StickerPanel {
                                 icon.center(),
                                 Align2::CENTER_CENTER,
                                 crate::icons::STICKER,
-                                egui::FontId::proportional(20.0),
+                                egui::FontId::proportional(size::ICON),
                                 p.text_secondary,
                             );
                         }

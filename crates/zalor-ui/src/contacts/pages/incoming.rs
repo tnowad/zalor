@@ -54,7 +54,7 @@ pub(in crate::contacts) fn requests(ui: &mut Ui, state: &State, actions: &mut Ve
         section::page_card(ui, |ui| {
             let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if let Some(code) = contacts.last_request_error() {
-                    let color = theme::palette(ui).badge;
+                    let color = theme::palette(ui).error;
                     ui.label(RichText::new(request_error_text(code)).color(color));
                 }
                 section::title(

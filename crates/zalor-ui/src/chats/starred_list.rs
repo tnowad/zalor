@@ -121,7 +121,7 @@ impl StarredList {
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<StarAction> {
         let p = theme::palette(ui);
         let mut out = Vec::new();
-        ui.add_space(2.0);
+        ui.add_space(space::XXS);
         ui.label(
             RichText::new(t("star.title"))
                 .font(theme::semibold(text::TITLE))
@@ -151,7 +151,7 @@ impl StarredList {
                         rect.left_center() + vec2(4.0, 0.0),
                         Align2::LEFT_CENTER,
                         heading(*date),
-                        theme::semibold(12.0),
+                        theme::semibold(text::CAPTION),
                         p.text_secondary,
                     );
                 }
@@ -220,7 +220,7 @@ impl StarredList {
         painter.galley(egui::pos2(left, rect.min.y + 10.0), title, p.text);
         let mut job = LayoutJob::single_section(
             item.body.preview_text(),
-            TextFormat::simple(theme::regular(13.0), p.text),
+            TextFormat::simple(theme::regular(text::SMALL), p.text),
         );
         job.wrap.max_width = width;
         job.wrap.max_rows = 2;
@@ -228,7 +228,12 @@ impl StarredList {
         job.wrap.overflow_character = Some('\u{2026}');
         let body = painter.layout_job(job);
         painter.galley(egui::pos2(left, rect.min.y + 30.0), body, p.text);
-        let foot = painter.layout(footer(conv), theme::regular(12.0), p.text_secondary, width);
+        let foot = painter.layout(
+            footer(conv),
+            theme::regular(text::CAPTION),
+            p.text_secondary,
+            width,
+        );
         painter.galley(egui::pos2(left, rect.max.y - 22.0), foot, p.text_secondary);
 
         let unstarred = unstar_button(ui, rect, &response);

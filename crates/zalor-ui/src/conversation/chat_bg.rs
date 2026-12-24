@@ -2,7 +2,7 @@
 //! `useChatBg`, off by default): a soft copy of the conversation's picture behind the messages,
 //! for groups and friends, in the light theme only.
 
-use egui::{Color32, Context, Id, Rect, Ui, vec2};
+use egui::{Context, Id, Rect, Ui, vec2};
 use zalor_model::{ConvId, Conversation, SpecialChat, State};
 
 use crate::{avatar, media};
@@ -45,7 +45,7 @@ pub(crate) fn paint(ui: &Ui, state: &State, conv: &ConvId) {
     let square = Rect::from_center_size(area.center(), vec2(side, side));
     let painter = ui.painter().with_clip_rect(area);
     let uv = avatar::square_uv(texture.size_vec2());
-    painter.image(texture.id(), square, uv, Color32::WHITE);
+    painter.image(texture.id(), square, uv, crate::tokens::overlay::UNTINTED);
     // A few faint shifted copies blur the edges the stretch leaves.
     let step = side / 24.0;
     for offset in [
@@ -60,7 +60,7 @@ pub(crate) fn paint(ui: &Ui, state: &State, conv: &ConvId) {
             texture.id(),
             square.translate(offset),
             uv,
-            Color32::from_white_alpha(40),
+            crate::tokens::overlay::FILL_STRONG,
         );
     }
     // Mostly the chat colour on top, so text stays as readable as without a picture.

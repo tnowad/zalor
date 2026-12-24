@@ -6,6 +6,7 @@
 //! 20 px line; the site is in the information colour. The thumbnail is 64 px, 4 px corners.
 //! Clicking the card opens the link, the X closes it (`closeLinkPreview`).
 
+use crate::tokens::{pad, radius, text};
 use egui::{Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, OutLink, State};
 
@@ -35,12 +36,12 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
     crate::widgets::chip_inset().show(ui, |ui| {
         let frame = egui::Frame::new()
             .fill(p.page_bg)
-            .corner_radius(4.0)
-            .inner_margin(egui::Margin::same(8))
+            .corner_radius(radius::SMALL)
+            .inner_margin(egui::Margin::same(pad::M))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
+                    ui.spacing_mut().item_spacing.x = space::L;
                     let (rect, _) = ui.allocate_exact_size(vec2(THUMB, THUMB), Sense::hover());
                     match (!link.thumb.is_empty())
                         .then(|| crate::media::texture(ui, state, &link.thumb))
@@ -67,11 +68,11 @@ fn card(ui: &mut Ui, state: &State, link: &OutLink) -> bool {
                         } else {
                             link.title.as_str()
                         };
-                        row(ui, title, crate::theme::semibold(14.0), p.text);
+                        row(ui, title, crate::theme::semibold(text::BODY), p.text);
                         if !link.desc.is_empty() {
-                            row(ui, &link.desc, crate::theme::regular(14.0), p.text);
+                            row(ui, &link.desc, crate::theme::regular(text::BODY), p.text);
                         }
-                        row(ui, &link.src, crate::theme::regular(14.0), p.primary);
+                        row(ui, &link.src, crate::theme::regular(text::BODY), p.primary);
                     });
                 });
             });

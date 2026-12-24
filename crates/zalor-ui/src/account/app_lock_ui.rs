@@ -8,12 +8,13 @@
 //! the original does); only what is drawn is replaced, and notifications read [`is_locked`] to
 //! hide their text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
 
+use crate::tokens::pad;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use egui::{Align, Color32, Context, Id, Key, Layout, RichText, Sense, Ui, vec2};
+use egui::{Align, Context, Id, Key, Layout, RichText, Sense, Ui, vec2};
 use zalor_model::State;
 use zalor_model::app_lock::{
     LockEntry, LockStore, Lockout, PASSCODE_LEN, SALT_LEN, Verdict, countdown_hms, countdown_ms,
@@ -375,7 +376,7 @@ impl AppLock {
                         icon.id(),
                         egui::Rect::from_min_size(pos, vec2(32.0, 32.0)),
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        Color32::WHITE,
+                        crate::tokens::overlay::UNTINTED,
                     );
                 }
                 let (Some(entry), Some(account)) = (entry, state.account()) else {
@@ -504,7 +505,7 @@ impl AppLock {
             ui.label(RichText::new(t("applock.many_tries")).color(p.error));
             ui.label(
                 RichText::new(countdown_hms(secs))
-                    .font(theme::semibold(22.0))
+                    .font(theme::semibold(text::LARGE))
                     .color(p.error),
             );
         } else if self.wrong {
@@ -668,7 +669,7 @@ impl Dialog {
         let p = theme::palette(ui);
         let mut out = DialogOut::default();
         egui::Frame::new()
-            .inner_margin(egui::Margin::same(16))
+            .inner_margin(egui::Margin::same(pad::XL))
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(if self.remove {
@@ -676,16 +677,16 @@ impl Dialog {
                     } else {
                         t("applock.heading_set")
                     })
-                    .font(theme::semibold(14.0))
+                    .font(theme::semibold(text::BODY))
                     .color(p.text),
                 );
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 let width = ui.available_width();
                 if self.remove {
                     self.field(ui, 0, t("applock.label_enter"), t("applock.ph_new"), width);
                 } else {
                     self.field(ui, 0, t("applock.label_new"), t("applock.ph_new"), width);
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     self.field(
                         ui,
                         1,
@@ -694,7 +695,7 @@ impl Dialog {
                         width,
                     );
                 }
-                ui.add_space(6.0);
+                ui.add_space(space::S);
                 if let Some(secs) = locked_secs {
                     ui.label(
                         RichText::new(format!(
@@ -713,7 +714,7 @@ impl Dialog {
                         .color(p.error),
                     );
                 }
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 let ready = !busy
                     && locked_secs.is_none()
                     && is_well_formed(&self.first)

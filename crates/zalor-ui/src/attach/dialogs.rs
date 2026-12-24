@@ -3,12 +3,15 @@
 
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{Choice, Footer};
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
+use crate::input_mode;
+use crate::tokens::pad;
 use crate::tokens::space;
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
@@ -176,9 +179,9 @@ impl BankDialog {
             true,
             |ui| {
                 let p = theme::palette(ui);
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .inner_margin(egui::Margin::symmetric(pad::XL, 0))
                     .show(ui, |ui| {
                         if saved.is_empty() {
                             ui.label(t("attach.no_accounts"));
@@ -391,6 +394,9 @@ pub enum CropOutcome {
     Failed(String),
 }
 
+/// The least height the capture is drawn at.
+const MIN_CROP_PREVIEW: f32 = 80.0;
+
 /// Largest side of the preview texture (GPU limits; the crop uses the full image).
 const PREVIEW_MAX: u32 = 4096;
 
@@ -410,10 +416,96 @@ impl CropDialog {
         capture::selection(a, b, self.image.dimensions())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one modal: preview, selection and buttons"
-    )]
+    /// The hint and the drawing tools over the capture.
+    fn crop_tools(&mut self, ui: &mut Ui) {
+        ui.label(t("attach.drag_region"));
+        ui.horizontal_wrapped(|ui| {
+            for (tool, key) in [
+                (Tool::Select, "attach.tool_select"),
+                (Tool::Pen, "attach.tool_pen"),
+                (Tool::Box, "attach.tool_box"),
+                (Tool::Arrow, "attach.tool_arrow"),
+            ] {
+                let id = egui::Id::unique(("screenshot-tool", key));
+                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
+                    self.tool = tool;
+                }
+            }
+            if Button::secondary(t("attach.undo_mark"))
+                .enabled(!self.marks.is_empty())
+                .show(ui)
+                .clicked()
+            {
+                self.marks.pop();
+            }
+        });
+    }
+
+    /// The capture at `size`, with what is drawn on it and the selection.
+    fn crop_preview(&mut self, ui: &mut Ui, texture_id: egui::TextureId, size: Vec2) {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
+        ui.painter().image(
+            texture_id,
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            crate::tokens::overlay::UNTINTED,
+        );
+        let frac = |p: Pos2| {
+            (
+                (p.x - rect.min.x) / rect.width(),
+                (p.y - rect.min.y) / rect.height(),
+            )
+        };
+        if response.drag_started()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            match Mark::start(self.tool, frac(p)) {
+                Some(mark) => self.marks.push(mark),
+                None => self.drag = Some((frac(p), frac(p))),
+            }
+        }
+        if response.dragged()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            if self.tool == Tool::Select {
+                if let Some((a, _)) = self.drag {
+                    self.drag = Some((a, frac(p)));
+                }
+            } else if let Some(mark) = self.marks.last_mut() {
+                mark.drag_to(frac(p));
+            }
+        }
+        let [red, green, blue, _] = annotate::COLOR.0;
+        let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
+        for mark in &self.marks {
+            for (a, b) in mark.segments(rect.width(), rect.height()) {
+                ui.painter().line_segment(
+                    [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
+                    stroke,
+                );
+            }
+        }
+        if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
+            let at = |f: (f32, f32)| rect.min + Vec2::new(f.0 * rect.width(), f.1 * rect.height());
+            let r = Rect::from_two_pos(at(sel.0), at(sel.1)).intersect(rect);
+            let shade = crate::tokens::overlay::SHADE;
+            for part in [
+                Rect::from_min_max(rect.min, Pos2::new(rect.max.x, r.min.y)),
+                Rect::from_min_max(Pos2::new(rect.min.x, r.max.y), rect.max),
+                Rect::from_min_max(Pos2::new(rect.min.x, r.min.y), Pos2::new(r.min.x, r.max.y)),
+                Rect::from_min_max(Pos2::new(r.max.x, r.min.y), Pos2::new(rect.max.x, r.max.y)),
+            ] {
+                ui.painter().rect_filled(part, 0.0, shade);
+            }
+            ui.painter().rect_stroke(
+                r,
+                0.0,
+                Stroke::new(2.0, theme::palette(ui).primary),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+
     pub fn show(&mut self, ctx: &Context, hide_window: &mut bool) -> CropOutcome {
         let screen = ctx.content_rect().size();
         // Fit here too, so the preview is sized from the card the window can actually hold.
@@ -437,160 +529,98 @@ impl CropDialog {
         };
         let (w, h) = self.image.dimensions();
         let mut outcome = CropOutcome::Open;
-        let ((), closed) = modal::show(
+        let selected = self.selection();
+        let mut confirm = None;
+        let mut other = None;
+        let ((), closed) = modal::show_pinned(
             ctx,
             "zalor-screenshot",
             t("composer.screenshot"),
             width,
             true,
-            |ui| {
-                ui.add_space(8.0);
+            |ui, room| {
+                let top = ui.cursor().min.y;
+                ui.add_space(space::M);
+                let inner = (width - 32.0).max(64.0);
                 // Inset and wrapped like a Frame so the hint stays inside a narrow card.
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(16, 0))
-                    .show(ui, |ui| {
-                        ui.set_width((width - 32.0).max(64.0));
-                        ui.label(t("attach.drag_region"));
-                        ui.horizontal_wrapped(|ui| {
-                            for (tool, key) in [
-                                (Tool::Select, "attach.tool_select"),
-                                (Tool::Pen, "attach.tool_pen"),
-                                (Tool::Box, "attach.tool_box"),
-                                (Tool::Arrow, "attach.tool_arrow"),
-                            ] {
-                                let id = egui::Id::unique(("screenshot-tool", key));
-                                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
-                                    self.tool = tool;
-                                }
-                            }
-                            if Button::secondary(t("attach.undo_mark"))
-                                .enabled(!self.marks.is_empty())
-                                .show(ui)
-                                .clicked()
-                            {
-                                self.marks.pop();
-                            }
+                let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(pad::XL, 0));
+                frame.show(ui, |ui| {
+                    ui.set_width(inner);
+                    // Pixel sizes are far below f32's exact-integer range.
+                    #[expect(clippy::cast_precision_loss)]
+                    let aspect = h as f32 / w.max(1) as f32;
+                    if modal::is_low(room, inner) {
+                        // On a phone held sideways: the capture beside the tools.
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(modal::side_column(inner));
+                                self.crop_tools(ui);
+                                hide_window_box(ui, hide_window);
+                            });
+                            let max = vec2(ui.available_width(), room - space::M);
+                            self.crop_preview(ui, texture_id, fit(max, aspect));
                         });
-                    });
-                // Pixel sizes are far below f32's exact-integer range.
-                #[expect(clippy::cast_precision_loss)]
-                let aspect = h as f32 / w.max(1) as f32;
-                // The preview takes the card's width and the height left after the header, hint
-                // and footer, so the buttons never end up below the fold.
-                let max = vec2(
-                    (width - 32.0).max(64.0),
-                    (screen.y * 0.7).min(screen.y - 240.0).max(120.0),
-                );
-                let mut size = vec2(max.x, max.x * aspect);
-                if size.y > max.y {
-                    size = vec2(max.y / aspect.max(f32::EPSILON), max.y);
-                }
-                let (rect, response) = ui
-                    .horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.allocate_exact_size(size, Sense::drag())
-                    })
-                    .inner;
-                ui.painter().image(
-                    texture_id,
-                    rect,
-                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-                let frac = |p: Pos2| {
-                    (
-                        (p.x - rect.min.x) / rect.width(),
-                        (p.y - rect.min.y) / rect.height(),
-                    )
-                };
-                if response.drag_started()
-                    && let Some(p) = response.interact_pointer_pos()
-                {
-                    match Mark::start(self.tool, frac(p)) {
-                        Some(mark) => self.marks.push(mark),
-                        None => self.drag = Some((frac(p), frac(p))),
-                    }
-                }
-                if response.dragged()
-                    && let Some(p) = response.interact_pointer_pos()
-                {
-                    if self.tool == Tool::Select {
-                        if let Some((a, _)) = self.drag {
-                            self.drag = Some((a, frac(p)));
-                        }
-                    } else if let Some(mark) = self.marks.last_mut() {
-                        mark.drag_to(frac(p));
-                    }
-                }
-                let [red, green, blue, _] = annotate::COLOR.0;
-                let stroke = Stroke::new(3.0, Color32::from_rgb(red, green, blue));
-                for mark in &self.marks {
-                    for (a, b) in mark.segments(rect.width(), rect.height()) {
-                        ui.painter().line_segment(
-                            [rect.min + vec2(a.0, a.1), rect.min + vec2(b.0, b.1)],
-                            stroke,
-                        );
-                    }
-                }
-                if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
-                    let at = |f: (f32, f32)| {
-                        rect.min + Vec2::new(f.0 * rect.width(), f.1 * rect.height())
-                    };
-                    let r = Rect::from_two_pos(at(sel.0), at(sel.1)).intersect(rect);
-                    let shade = Color32::from_black_alpha(120);
-                    for part in [
-                        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, r.min.y)),
-                        Rect::from_min_max(Pos2::new(rect.min.x, r.max.y), rect.max),
-                        Rect::from_min_max(
-                            Pos2::new(rect.min.x, r.min.y),
-                            Pos2::new(r.min.x, r.max.y),
-                        ),
-                        Rect::from_min_max(
-                            Pos2::new(r.max.x, r.min.y),
-                            Pos2::new(rect.max.x, r.max.y),
-                        ),
-                    ] {
-                        ui.painter().rect_filled(part, 0.0, shade);
-                    }
-                    ui.painter().rect_stroke(
-                        r,
-                        0.0,
-                        Stroke::new(2.0, theme::palette(ui).primary),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                // On its own row: beside the buttons it made the card wider than a narrow window.
-                ui.horizontal(|ui| {
-                    ui.add_space(space::XL);
-                    let id = egui::Id::unique("capture-hide-window");
-                    let text = t("attach.hide_while_capturing");
-                    if Checkbox::new(id, *hide_window, text).show(ui).clicked() {
-                        *hide_window = !*hide_window;
-                    }
-                });
-                footer(ui, |ui| {
-                    let sel = self.selection();
-                    if Button::primary(t("attach.send_selection"))
-                        .enabled(sel.is_some())
-                        .show(ui)
-                        .clicked()
-                    {
-                        outcome = encode(&annotate::apply(&self.image, &self.marks), sel);
-                    }
-                    if Button::secondary(t("attach.send_whole")).show(ui).clicked() {
-                        outcome = encode(&annotate::apply(&self.image, &self.marks), None);
-                    }
-                    if Button::secondary(t("attach.retake")).show(ui).clicked() {
-                        outcome = CropOutcome::Retake;
+                    } else {
+                        self.crop_tools(ui);
+                        // The preview takes the card's width and the height the hint, the tools
+                        // and the box under it leave.
+                        let below =
+                            input_mode::target(ui.ctx(), ui.spacing().interact_size.y) + space::M;
+                        let left = room - (ui.cursor().min.y - top) - below;
+                        let tallest = left
+                            .min((screen.y * 0.7).min(screen.y - 240.0))
+                            .max(MIN_CROP_PREVIEW);
+                        self.crop_preview(ui, texture_id, fit(vec2(inner, tallest), aspect));
+                        // On its own row: beside the buttons it made the card wider than a
+                        // narrow window.
+                        hide_window_box(ui, hide_window);
                     }
                 });
             },
+            |ui| {
+                let more = [t("attach.send_whole"), t("attach.retake")];
+                (confirm, other) = Footer::new(t("attach.send_selection"))
+                    .enabled(selected.is_some())
+                    .without_cancel()
+                    .more(&more)
+                    .show_more(ui);
+            },
         );
+        let marked = || annotate::apply(&self.image, &self.marks);
+        if confirm == Some(Choice::Confirm) {
+            outcome = encode(&marked(), self.selection());
+        }
+        match other {
+            Some(0) => outcome = encode(&marked(), None),
+            Some(_) => outcome = CropOutcome::Retake,
+            None => {}
+        }
+        // The footer was drawn with the selection of before this pass's drag.
+        if self.selection().is_some() != selected.is_some() {
+            ctx.request_repaint();
+        }
         if closed && matches!(outcome, CropOutcome::Open) {
             CropOutcome::Cancel
         } else {
             outcome
         }
+    }
+}
+
+/// The largest size of `aspect` (height over width) inside `max`.
+fn fit(max: Vec2, aspect: f32) -> Vec2 {
+    if max.x * aspect > max.y {
+        vec2(max.y / aspect.max(f32::EPSILON), max.y)
+    } else {
+        vec2(max.x, max.x * aspect)
+    }
+}
+
+fn hide_window_box(ui: &mut Ui, hide_window: &mut bool) {
+    let id = egui::Id::unique("capture-hide-window");
+    let text = t("attach.hide_while_capturing");
+    if Checkbox::new(id, *hide_window, text).show(ui).clicked() {
+        *hide_window = !*hide_window;
     }
 }
 
@@ -721,6 +751,8 @@ mod tests {
         fn walk(s: &egui::Shape, rects: &mut Vec<Rect>, texts: &mut Vec<(String, Rect)>) {
             match s {
                 egui::Shape::Rect(r) => rects.push(r.rect),
+                // A picture: the capture's preview.
+                egui::Shape::Mesh(m) => rects.push(m.calc_bounds()),
                 egui::Shape::Text(t) => texts.push((
                     t.galley.text().to_owned(),
                     t.galley.rect.translate(t.pos.to_vec2()),
@@ -815,7 +847,7 @@ mod tests {
         let mut dialog = CropDialog::new(img);
         let out = settle(&ctx, &mut dialog, size);
         let (rects, texts) = painted(&out);
-        // The preview is the card-wide rect under the hint.
+        // The preview is the wide picture under the hint.
         let preview = rects
             .iter()
             .copied()

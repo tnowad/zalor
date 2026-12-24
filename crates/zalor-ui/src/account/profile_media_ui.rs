@@ -4,6 +4,7 @@
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::loading;
+use crate::tokens::{pad, space};
 use egui::{Context, Rect, Response, Sense, Ui, vec2};
 use zalor_model::{OldAvatar, State, UserId};
 
@@ -126,7 +127,7 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
     let history = state.my_profile().avatar_history();
     let mut picked = None;
     egui::Frame::new()
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::same(pad::XL))
         .show(ui, |ui| {
             let scrolled = egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -154,7 +155,7 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
             if history.loading {
                 loading::compact(ui, None);
             } else if history.failed {
-                ui.colored_label(p.badge, t("myprofile.old_pictures_failed"));
+                ui.colored_label(p.error, t("myprofile.old_pictures_failed"));
                 if Button::secondary(t("common.retry")).show(ui).clicked() {
                     picked = Some(Picked::Retry);
                 }
@@ -171,7 +172,7 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
                 .photos
                 .iter()
                 .find(|o| selected.as_deref() == Some(o.id.as_str()));
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             ui.horizontal_wrapped(|ui| {
                 if Button::secondary(t("myprofile.view_picture"))
                     .enabled(chosen.is_some())

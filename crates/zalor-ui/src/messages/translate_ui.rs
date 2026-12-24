@@ -5,6 +5,7 @@
 use crate::components::button::Button;
 use crate::components::{loading, tabs};
 use crate::tokens::text;
+use crate::tokens::{pad, space};
 use egui::{Context, RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::translate::{TransLang, Translation, TranslationStatus};
@@ -104,10 +105,10 @@ impl TranslateUi {
 fn consent(ui: &mut Ui) -> Option<Choice> {
     let mut choice = None;
     egui::Frame::new()
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::same(pad::XL))
         .show(ui, |ui| {
             ui.label(t("translate.consent_desc"));
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             ui.horizontal(|ui| {
                 if Button::primary(t("translate.allow")).show(ui).clicked() {
                     choice = Some(Choice::Allow);
@@ -123,7 +124,7 @@ fn consent(ui: &mut Ui) -> Option<Choice> {
 fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
     let mut choice = None;
     egui::Frame::new()
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::same(pad::XL))
         .show(ui, |ui| {
             let p = theme::palette(ui);
             let scrolled = egui::ScrollArea::vertical()
@@ -152,7 +153,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
                         .color(p.text_secondary),
                 );
             }
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             let targets = TransLang::targets(translation.source);
             if targets.len() > 1 {
                 ui.label(t("translate.to"));

@@ -9,6 +9,7 @@
 //! closes when the answer comes ([`zalor_model::State::quick_outcome`]), and the refreshed list
 //! feeds the `/` suggestions.
 
+use crate::tokens::{pad, space};
 use egui::{RichText, Ui};
 use zalor_model::quick::{self, MAX_CONTENT, MAX_ITEMS, MAX_KEYWORD, WARN_REMAINING};
 use zalor_model::{QuickError, QuickMessage, QuickOp, State};
@@ -119,7 +120,7 @@ impl Manager {
         let ((), closed) = modal::show(&ctx, "zalor-quick-manager", &title, 440.0, true, |ui| {
             let p = theme::palette(ui);
             egui::Frame::new()
-                .inner_margin(egui::Margin::same(16))
+                .inner_margin(egui::Margin::same(pad::XL))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         if let Some((text, ok)) = &self.flash {
@@ -143,7 +144,7 @@ impl Manager {
                             }
                         });
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     if !loaded {
                         loading::show(ui, None);
                     } else if list.is_empty() {
@@ -286,7 +287,7 @@ impl Manager {
         let ((), closed) = modal::show(ctx, "zalor-quick-form", title, 380.0, !busy, |ui| {
             let p = theme::palette(ui);
             egui::Frame::new()
-                .inner_margin(egui::Margin::same(16))
+                .inner_margin(egui::Margin::same(pad::XL))
                 .show(ui, |ui| {
                     let mut raw = form.keyword.clone();
                     let response = TextField::new("zalor-quick-keyword", &mut raw)
@@ -315,7 +316,7 @@ impl Manager {
                                 .color(p.text_secondary),
                         );
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     let before = form.content.clone();
                     ui.add_enabled(
                         !busy,
@@ -342,10 +343,10 @@ impl Manager {
                         ui.label(RichText::new(t("qm.has_photo")).color(p.text_secondary));
                     }
                     if let Some(error) = &form.error {
-                        ui.add_space(4.0);
+                        ui.add_space(space::XS);
                         ui.label(RichText::new(error).small().color(p.error));
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if form.id.is_some() {
                             t("common.save")

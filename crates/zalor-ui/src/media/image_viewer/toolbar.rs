@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::tokens::overlay;
+use crate::tokens::{radius, text};
 
 /// One button of the footer.
 pub(super) struct Tool {
@@ -89,9 +91,9 @@ pub(super) fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tool.hint);
     let fill = match (response.hovered(), tool.on) {
-        (true, _) => Color32::from_white_alpha(60),
-        (false, true) => Color32::from_white_alpha(44),
-        (false, false) => Color32::from_white_alpha(28),
+        (true, _) => overlay::FILL_HOVER,
+        (false, true) => overlay::FILL_STRONG,
+        (false, false) => overlay::FILL,
     };
     ui.painter()
         .circle_filled(rect.center(), rect.width() / 2.0, fill);
@@ -99,8 +101,8 @@ pub(super) fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
         rect.center(),
         Align2::CENTER_CENTER,
         tool.icon,
-        FontId::proportional(20.0),
-        Color32::WHITE,
+        FontId::proportional(text::LARGE),
+        overlay::FG,
     );
     response.clicked()
 }
@@ -177,7 +179,7 @@ pub(super) fn footer(
                     Pos2::new(line_x, y + 8.0),
                     Pos2::new(line_x, y + size - 8.0),
                 ],
-                Stroke::new(1.0, Color32::from_white_alpha(40)),
+                Stroke::new(1.0, overlay::FILL_STRONG),
             );
         }
         for tool in group {
@@ -214,9 +216,9 @@ pub(super) fn menu_panel(
     );
     ui.painter().rect(
         panel,
-        CornerRadius::same(8),
-        Color32::from_rgb(38, 40, 44),
-        Stroke::new(1.0, Color32::from_white_alpha(40)),
+        CornerRadius::same(radius::CARD),
+        overlay::MENU,
+        Stroke::new(1.0, overlay::FILL_STRONG),
         egui::StrokeKind::Inside,
     );
     // The panel itself takes its clicks, so that they do not reach the picture.
@@ -239,16 +241,16 @@ pub(super) fn menu_panel(
                 if r.hovered() {
                     ui.painter().rect_filled(
                         row,
-                        CornerRadius::same(6),
-                        Color32::from_white_alpha(28),
+                        CornerRadius::same(radius::CONTROL),
+                        overlay::FILL,
                     );
                 }
                 ui.painter().text(
                     row.left_center() + vec2(10.0, 0.0),
                     Align2::LEFT_CENTER,
                     format!("{icon}  {label}"),
-                    theme::regular(14.0),
-                    Color32::WHITE,
+                    theme::regular(text::BODY),
+                    overlay::FG,
                 );
                 if r.clicked() {
                     clicked = Some(*salt);

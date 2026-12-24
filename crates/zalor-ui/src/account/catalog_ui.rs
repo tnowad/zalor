@@ -3,6 +3,7 @@
 
 use crate::components::empty_state::EmptyState;
 use crate::components::{loading, tabs};
+use crate::tokens::{pad, size, space};
 use egui::{Context, Id, ScrollArea, Ui};
 use zalor_model::{Fetched, Product, State};
 
@@ -38,7 +39,7 @@ fn product(ui: &mut Ui, state: &State, item: &Product) {
             None => crate::message_parts::placeholder(ui, rect, icons::IMAGE, 6),
         }
         ui.vertical(|ui| {
-            ui.label(egui::RichText::new(&item.name).font(theme::semibold(14.0)));
+            ui.label(egui::RichText::new(&item.name).font(theme::semibold(size::ICON_SMALL)));
             if !item.price.is_empty() {
                 let price = format!("{} {}", item.price, item.currency);
                 ui.label(egui::RichText::new(price.trim()).color(p.primary));
@@ -82,7 +83,7 @@ impl CatalogUi {
         let selected = &mut self.selected;
         let ((), closed) = modal::show(ctx, "catalogs", t("catalog.title"), 460.0, true, |ui| {
             egui::Frame::new()
-                .inner_margin(16)
+                .inner_margin(pad::XL)
                 .show(ui, |ui| match state.catalogs().list() {
                     None | Some(Fetched::Loading) => loading::show(ui, None),
                     Some(Fetched::Failed) => EmptyState::new(t("catalog.failed")).show(ui),
@@ -124,7 +125,7 @@ impl CatalogUi {
                                     Some(Fetched::Ready(items)) => {
                                         for item in items {
                                             product(ui, state, item);
-                                            ui.add_space(8.0);
+                                            ui.add_space(space::M);
                                         }
                                     }
                                 });

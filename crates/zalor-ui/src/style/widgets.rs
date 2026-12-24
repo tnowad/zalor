@@ -1,5 +1,6 @@
 //! Small shared widgets.
 
+use crate::tokens::radius;
 use egui::{Align2, FontId, Vec2};
 use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
@@ -110,7 +111,7 @@ pub fn paint_panel_toggle(painter: &egui::Painter, center: egui::Pos2, color: eg
     let outer = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
     painter.rect_stroke(
         outer,
-        egui::CornerRadius::same(2),
+        egui::CornerRadius::same(radius::HAIR),
         egui::Stroke::new(1.6, color),
         egui::StrokeKind::Inside,
     );

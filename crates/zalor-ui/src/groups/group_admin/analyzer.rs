@@ -1,6 +1,7 @@
 //! The "Community analyzer" dialog: the week's figures and two line charts, as in Zalo PC.
 
 use crate::components::scroll::finger_scroll;
+use crate::tokens::{space, text};
 use egui::{Color32, Context, Pos2, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use zalor_model::group_stats::{DayStats, Figure, summarize};
 use zalor_model::{ConvId, State};
@@ -35,7 +36,7 @@ impl AnalyzerDialog {
     }
 
     fn body(&self, ui: &mut Ui, state: &State, error: Option<&str>) {
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         error_line(ui, error);
         let days = state
             .group_admin()
@@ -45,12 +46,12 @@ impl AnalyzerDialog {
             if error.is_none() {
                 loading::show(ui, Some(t("common.loading")));
             }
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             return;
         };
         if days.is_empty() {
             EmptyState::new(t("gadmin.stats_none")).show(ui);
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             return;
         }
         let scrolled = ScrollArea::vertical()
@@ -58,7 +59,7 @@ impl AnalyzerDialog {
             .show(ui, |ui| {
                 let s = summarize(days);
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_space(16.0);
+                    ui.add_space(space::XL);
                     card(ui, t("gadmin.stats_left"), s.left, true);
                     card(ui, t("gadmin.stats_new"), s.new, false);
                     card(ui, t("gadmin.stats_per_user"), s.messages_per_user, false);
@@ -98,7 +99,7 @@ impl AnalyzerDialog {
                         (t("gadmin.stats_left"), p.error, |d| d.left_users),
                     ],
                 );
-                ui.add_space(12.0);
+                ui.add_space(space::L);
             });
         finger_scroll(ui, &scrolled);
     }
@@ -116,7 +117,7 @@ fn card(ui: &mut Ui, label: &str, figure: Figure, up_is_bad: bool) {
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(figure.recent.to_string())
-                    .font(theme::semibold(20.0))
+                    .font(theme::semibold(text::LARGE))
                     .color(p.text),
             );
             ui.label(RichText::new(label).color(p.text_secondary));
@@ -137,12 +138,12 @@ type Series<'a> = (&'a str, Color32, fn(&DayStats) -> u64);
 #[allow(clippy::cast_precision_loss)] // counts and a handful of days
 fn chart(ui: &mut Ui, days: &[DayStats], series: &[Series<'_>]) {
     let p = theme::palette(ui);
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     ui.horizontal_wrapped(|ui| {
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         for (name, color, _) in series {
             ui.label(RichText::new(*name).color(*color));
-            ui.add_space(8.0);
+            ui.add_space(space::M);
         }
     });
     let mut sorted = days.to_vec();
@@ -154,7 +155,7 @@ fn chart(ui: &mut Ui, days: &[DayStats], series: &[Series<'_>]) {
         .unwrap_or(0)
         .max(1);
     ui.horizontal(|ui| {
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         ui.label(RichText::new(top.to_string()).color(p.text_secondary));
     });
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 130.0), Sense::hover());

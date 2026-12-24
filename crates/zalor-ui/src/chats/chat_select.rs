@@ -2,6 +2,7 @@
 //! tabs, label them, delete them or leave the groups among them, as the Android client's
 //! long-press selection does. Every action reuses the single-chat command of the row menu.
 
+use crate::tokens::pad;
 use egui::{Align2, Context, Pos2, RichText, Ui, vec2};
 use zalor_model::group_admin::{AdminWhat, Role};
 use zalor_model::{AdminCommand, ChatTab, ConvId, State};
@@ -113,7 +114,7 @@ impl Selection {
         let any = !chosen.is_empty();
         let mut done = false;
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(12, 0))
+            .inner_margin(egui::Margin::symmetric(pad::L, 0))
             .show(ui, |ui| {
                 touch_rows(ui);
                 ui.spacing_mut().item_spacing.y = space::XS;
@@ -200,7 +201,7 @@ impl Selection {
         let p = theme::palette(ui);
         let at = avatar_center + vec2(15.0, 15.0);
         let (fill, glyph) = if self.contains(conv) {
-            (p.primary, Some(icons::CHECK))
+            (p.primary_fill, Some(icons::CHECK))
         } else {
             (p.divider, None)
         };
@@ -210,7 +211,7 @@ impl Selection {
                 at,
                 Align2::CENTER_CENTER,
                 glyph,
-                theme::regular(12.0),
+                theme::regular(text::CAPTION),
                 p.on_primary,
             );
         }

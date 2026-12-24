@@ -2,6 +2,7 @@
 //! `str_contact_menu_mark_speed_dial`): conversations marked in their row menu, one click away.
 //! Kept on this computer in [`crate::AppPrefs::favorites`].
 
+use crate::tokens::{space, text};
 use std::collections::BTreeSet;
 
 use egui::{Align2, Pos2, ScrollArea, Sense, Ui, vec2};
@@ -38,7 +39,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 for c in shown {
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(CELL, AVATAR + 24.0), Sense::click());
@@ -58,7 +59,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
                         Pos2::new(rect.center().x, rect.max.y - 10.0),
                         Align2::CENTER_CENTER,
                         name,
-                        theme::regular(12.0),
+                        theme::regular(text::CAPTION),
                         p.text_secondary,
                     );
                     if response.clicked() {
@@ -68,6 +69,6 @@ pub(crate) fn show(ui: &mut Ui, state: &State, marked: &BTreeSet<String>) -> Opt
             });
         });
     finger_scroll(ui, &scrolled);
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     picked
 }

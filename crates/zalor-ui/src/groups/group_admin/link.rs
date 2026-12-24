@@ -1,5 +1,6 @@
 //! The group link (get, create, revoke, copy) and joining a group by link.
 
+use crate::tokens::text;
 use egui::{Context, RichText, Ui};
 use zalor_model::group_admin::{Action, JoinOutcome, parse_group_link};
 use zalor_model::{AdminCommand, ConvId, State};
@@ -56,10 +57,10 @@ impl LinkDialog {
         let link = info.and_then(|i| i.link.as_ref());
         let approval = info.is_some_and(|i| i.settings.join_appr);
         let conv = self.conv.clone();
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         error_line(ui, error);
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
+            .inner_margin(egui::Margin::symmetric(crate::tokens::pad::XL, 0))
             .show(ui, |ui| match (info.is_some_and(|i| i.loaded), link) {
                 (false, None) => loading::show(ui, Some(t("common.loading"))),
                 (_, Some(l)) if l.enabled && l.url.is_some() => {
@@ -73,7 +74,7 @@ impl LinkDialog {
                     ui.label(RichText::new(t("gadmin.link_off")).color(p.text_secondary));
                 }
             });
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         if let Some(url) = link.filter(|l| l.enabled).and_then(|l| l.url.as_deref()) {
             pad(ui, |ui| {
                 let mut shown = url.to_owned();
@@ -108,7 +109,7 @@ impl LinkDialog {
                     ui.label(RichText::new(t("gadmin.copied")).color(p.primary));
                 });
             }
-            ui.add_space(8.0);
+            ui.add_space(space::M);
         }
         if admin {
             pad(ui, |ui| {
@@ -143,7 +144,7 @@ impl LinkDialog {
                 ui.label(RichText::new(t("gadmin.link_admin_only")).color(p.text_secondary));
             });
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
     }
 }
 
@@ -250,7 +251,7 @@ impl JoinDialog {
             // A failed join can be tried again.
             self.sent = false;
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         pad(ui, |ui| {
             let input = TextField::new("group-join-link", &mut self.input)
                 .hint(t("gadmin.join_hint"))
@@ -279,10 +280,10 @@ impl JoinDialog {
             .join_preview()
             .filter(|pv| Some(&pv.link) == self.asked.as_ref());
         if let Some(pv) = preview {
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             pad(ui, |ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(&pv.name).font(theme::semibold(15.0)));
+                    ui.label(RichText::new(&pv.name).font(theme::semibold(text::SUBTITLE)));
                     ui.label(
                         RichText::new(tf("gadmin.join_members", &[("n", &pv.members.to_string())]))
                             .color(p.text_secondary),
@@ -292,7 +293,7 @@ impl JoinDialog {
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             pad(ui, |ui| {
                 if Button::primary(t("gadmin.join_confirm"))
                     .enabled(!self.sent)
@@ -310,7 +311,7 @@ impl JoinDialog {
             && let Some((l, outcome)) = admin.join_outcome()
             && Some(l) == self.asked.as_ref()
         {
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             pad(ui, |ui| {
                 let (text, color) = match outcome {
                     JoinOutcome::Joined => (t("gadmin.join_done"), p.primary),
@@ -320,7 +321,7 @@ impl JoinDialog {
                 ui.label(RichText::new(text).color(color));
             });
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
     }
 }
 

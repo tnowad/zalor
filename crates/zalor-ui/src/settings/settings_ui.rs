@@ -597,7 +597,7 @@ pub(crate) fn backup(
             }
         });
         if let Some(path) = page.restore_path.clone() {
-            ui.add_space(4.0);
+            ui.add_space(space::XS);
             ui.label(
                 RichText::new(tf(
                     "backup.restore_confirm",

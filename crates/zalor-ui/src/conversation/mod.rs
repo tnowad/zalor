@@ -13,6 +13,7 @@ pub(crate) mod special_chat;
 pub(crate) mod vanish_ui;
 
 use crate::i18n::{t, tf};
+use crate::tokens::pad;
 use egui::Ui;
 use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State, UserId};
 
@@ -97,8 +98,6 @@ pub struct Chrome {
 /// The header's height, with its divider as the last pixel row (the official client's divider
 /// is on y=68 of the window, so the 1 px line sits in row 69 of the strip).
 pub const HEADER_HEIGHT: f32 = 69.0;
-/// The header divider's colour in the light theme (the dark theme keeps its own divider).
-const HEADER_DIVIDER_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xcc);
 /// The divider and tag icon after a group's member count.
 const TAG_ROOM: f32 = 24.0;
 /// The gap between the name and the subtitle under it.
@@ -152,7 +151,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let room = rect.max.x - text_left - space::M - lock_room - name_min;
     let tools = HeaderTools::fit(ui.ctx(), direct, calls, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
-    let mut name = crate::emoji_art::single_line(&c.name, crate::theme::semibold(17.0), p.text);
+    let mut name =
+        crate::emoji_art::single_line(&c.name, crate::theme::semibold(text::TITLE), p.text);
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let name = ui.painter().layout_job(name);
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
@@ -176,7 +176,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 crate::icons::USER,
                 0.0,
                 egui::TextFormat {
-                    font_id: egui::FontId::proportional(16.0),
+                    font_id: egui::FontId::proportional(size::ICON),
                     color: p.text,
                     valign: egui::Align::Center,
                     ..egui::TextFormat::default()
@@ -189,7 +189,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 ),
                 0.0,
                 egui::TextFormat {
-                    font_id: crate::theme::regular(14.0),
+                    font_id: crate::theme::regular(text::BODY),
                     color: p.text,
                     valign: egui::Align::Center,
                     ..egui::TextFormat::default()
@@ -533,18 +533,17 @@ impl ConversationView {
             ..chrome
         };
 
-        // The divider under the header is a shade darker than the other dividers.
+        // The divider under the header is a shade darker than the other dividers in light.
         let divider = ui.visuals().widgets.noninteractive.bg_stroke;
-        if !ui.visuals().dark_mode {
-            ui.visuals_mut().widgets.noninteractive.bg_stroke.color = HEADER_DIVIDER_LIGHT;
-        }
+        ui.visuals_mut().widgets.noninteractive.bg_stroke.color =
+            crate::theme::palette(ui).header_divider;
         egui::Panel::top("zalor-conv-header")
             .exact_size(HEADER_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(crate::theme::palette(ui).surface)
                     .inner_margin(egui::Margin::symmetric(
-                        if chrome.compact { 8 } else { 16 },
+                        if chrome.compact { pad::M } else { pad::XL },
                         0,
                     )),
             )
@@ -562,7 +561,7 @@ impl ConversationView {
                 .frame(
                     egui::Frame::new()
                         .fill(crate::theme::palette(ui).surface)
-                        .inner_margin(egui::Margin::symmetric(0, 6)),
+                        .inner_margin(egui::Margin::symmetric(0, pad::S)),
                 )
                 .show(ui, |ui| self.search.show(ui, state, conv))
                 .inner;
@@ -585,7 +584,7 @@ impl ConversationView {
                 .frame(
                     egui::Frame::new()
                         .fill(crate::theme::palette(ui).page_bg)
-                        .inner_margin(egui::Margin::symmetric(6, 5)),
+                        .inner_margin(egui::Margin::symmetric(pad::S, pad::S)),
                 )
                 .show(ui, |ui| self.pins.show(ui, state, conv))
                 .inner;
@@ -628,7 +627,7 @@ impl ConversationView {
                 .sync_status()
                 .is_some_and(zalor_model::SyncStatus::is_active);
             egui::Panel::top("zalor-sync-notice").show(ui, |ui| {
-                ui.add_space(4.0);
+                ui.add_space(space::XS);
                 ui.horizontal_wrapped(|ui| {
                     ui.weak(t("conv.earlier_on_phone"));
                     if running {
@@ -642,7 +641,7 @@ impl ConversationView {
                         actions.push(ConversationAction::SyncFromPhone);
                     }
                 });
-                ui.add_space(4.0);
+                ui.add_space(space::XS);
             });
         }
 

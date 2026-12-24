@@ -11,7 +11,7 @@ use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, menu_body, place};
 use crate::i18n::{t, tf};
 use crate::tokens::size::AVATAR;
-use crate::tokens::{radius, size, space, text};
+use crate::tokens::{radius, size, space};
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
@@ -198,7 +198,7 @@ impl ChatList {
             {
                 self.add_friend = true;
             }
-            ui.add_space(2.0);
+            ui.add_space(space::XXS);
             let create = |p: &egui::Painter, c, color| {
                 crate::widgets::paint_users_plus(p, c, 20.0, color);
             };
@@ -277,7 +277,7 @@ impl ChatList {
             return self.show_search(ui, state);
         }
         let search_panel_open = self.notification_chips(ui);
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         let favorite = crate::favorites::show(ui, state, &self.favorites);
         let has_history = crate::recent_panel::known(state).next().is_some()
             || !state.search_words().words.is_empty()
@@ -563,7 +563,7 @@ impl ChatList {
             if Button::secondary(t("common.retry")).show(ui).clicked() {
                 self.out.intents.push(ListIntent::RetryHidden);
             }
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             let warning = egui::RichText::new(t("chats.show_anyway_warning"))
                 .color(crate::theme::palette(ui).text_secondary);
             ui.add(egui::Label::new(warning).wrap());
@@ -656,7 +656,7 @@ impl ChatList {
     /// The global search results in place of the list. A click opens the conversation (and
     /// remembers the message to scroll to, see [`ChatList::drive`]).
     fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         let query = self.search.trim().to_owned();
         if self.stored_for != query {
             self.stored_for.clone_from(&query);

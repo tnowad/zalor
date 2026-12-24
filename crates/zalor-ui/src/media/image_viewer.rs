@@ -19,9 +19,10 @@
 use crate::components::button::Button;
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
+use crate::tokens::{overlay, radius, size, text};
 use egui::{
-    Align2, Color32, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui,
-    Vec2, vec2,
+    Align2, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+    vec2,
 };
 use zalor_model::{ConvId, MsgId, State};
 
@@ -343,12 +344,12 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         &response,
         rect,
         CornerRadius::same(u8::MAX),
-        Color32::WHITE,
+        overlay::FG,
     );
     let fill = if response.hovered() {
-        Color32::from_white_alpha(60)
+        overlay::FILL_HOVER
     } else {
-        Color32::from_white_alpha(28)
+        overlay::FILL
     };
     ui.painter()
         .circle_filled(rect.center(), rect.width() / 2.0, fill);
@@ -356,8 +357,8 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(20.0),
-        Color32::WHITE,
+        FontId::proportional(text::LARGE),
+        overlay::FG,
     );
     response.clicked()
 }
@@ -428,7 +429,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             ui.set_min_size(screen.size());
             let backdrop = ui.interact(screen, id().with("backdrop"), Sense::click_and_drag());
             ui.painter()
-                .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
+                .rect_filled(screen, CornerRadius::ZERO, overlay::BACKDROP);
             let item = v.items[v.index].clone();
             let blocked = item
                 .origin
@@ -542,20 +543,20 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         area.center(),
                         Align2::CENTER_CENTER,
                         format!("{} {}", icons::WARNING_CIRCLE, t("viewer.load_failed")),
-                        theme::regular(15.0),
-                        Color32::WHITE,
+                        theme::regular(size::ICON_SMALL),
+                        overlay::FG,
                     );
                 }
                 None => {
                     let transfer = state.transfer(&item.url);
-                    crate::transfer_ui::ring(ui, area.center(), 18.0, transfer, Color32::WHITE);
+                    crate::transfer_ui::ring(ui, area.center(), 18.0, transfer, overlay::FG);
                     if let Some(pct) = transfer.and_then(|t| t.percent()) {
                         ui.painter().text(
                             area.center() + vec2(0.0, 36.0),
                             Align2::CENTER_CENTER,
                             tf("viewer.loading_pct", &[("pct", &pct.to_string())]),
-                            theme::regular(13.0),
-                            Color32::WHITE,
+                            theme::regular(text::SMALL),
+                            overlay::FG,
                         );
                     }
                 }
@@ -574,11 +575,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         screen.max,
                     ),
                 ] {
-                    ui.painter().rect_filled(
-                        band,
-                        CornerRadius::ZERO,
-                        Color32::from_black_alpha(140),
-                    );
+                    ui.painter()
+                        .rect_filled(band, CornerRadius::ZERO, overlay::SHADE);
                 }
             }
             // Top bar: who sent it and when, the position and the name; close on the right.
@@ -594,8 +592,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         "viewer.sent_by",
                         &[("name", &origin.sender), ("time", &origin.time)],
                     ),
-                    theme::semibold(14.0),
-                    Color32::WHITE,
+                    theme::semibold(text::BODY),
+                    overlay::FG,
                 );
             }
             let label = if multi {
@@ -608,8 +606,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     screen.min + vec2(20.0, if item.origin.is_some() { 40.0 } else { 28.0 }),
                     Align2::LEFT_CENTER,
                     label,
-                    theme::regular(12.0),
-                    Color32::from_white_alpha(180),
+                    theme::regular(text::CAPTION),
+                    overlay::FG_DIM,
                 );
                 if button(ui, close, icons::X, t("viewer.close"), "close") {
                     closed = true;
@@ -639,23 +637,23 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         None => {
                             ui.painter().rect_filled(
                                 rect,
-                                CornerRadius::same(4),
-                                Color32::from_white_alpha(24),
+                                CornerRadius::same(radius::SMALL),
+                                overlay::FILL,
                             );
                         }
                     }
                     if i == v.index {
                         ui.painter().rect_stroke(
                             rect.expand(1.0),
-                            CornerRadius::same(5),
-                            Stroke::new(2.0, Color32::WHITE),
+                            CornerRadius::same(radius::SMALL),
+                            Stroke::new(2.0, overlay::FG),
                             egui::StrokeKind::Outside,
                         );
                     } else if !thumb.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(4),
-                            Color32::from_black_alpha(90),
+                            CornerRadius::same(radius::SMALL),
+                            overlay::CONTROL_BG,
                         );
                     }
                     if thumb.clicked() {

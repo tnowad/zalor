@@ -5,6 +5,7 @@
 //! from the header, the chat list, the message log and the composer panel.
 
 use crate::i18n::{t, tf};
+use crate::tokens::radius;
 use egui::{Color32, Context, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{
     Activity, ConvId, Conversation, DeliveryStatus, Message, OnlineStatus, ReceiptLabel, State,
@@ -335,11 +336,12 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, row: Rect) 
     if readers.is_empty() {
         return empty;
     }
+    let p = theme::palette(ui);
     let slots = seen_slots(readers.len(), SEEN_ITEMS);
     let chip_text = format!("+{}", slots.extra);
     let chip_galley = (slots.extra > 0).then(|| {
         ui.painter()
-            .layout_no_wrap(chip_text, theme::regular(12.0), Color32::WHITE)
+            .layout_no_wrap(chip_text, theme::regular(font::CAPTION), p.day_pill_text)
     });
     // `min-width:20px; padding:0 4px`.
     let chip_width = chip_galley
@@ -353,11 +355,8 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, row: Rect) 
     let mut left = centres.last().map_or(row.max.x, |x| x - SEEN_AVATAR / 2.0);
     if let (Some((x, width)), Some(galley)) = (chip, chip_galley) {
         let rect = Rect::from_center_size(Pos2::new(x, y), vec2(width, SEEN_AVATAR));
-        ui.painter().rect_filled(
-            rect,
-            egui::CornerRadius::same(8),
-            Color32::from_black_alpha(51),
-        );
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(radius::CARD), p.day_pill);
         ui.painter().galley(
             Pos2::new(
                 rect.center().x - galley.size().x / 2.0,

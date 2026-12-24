@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::tokens::space;
 
 impl Composer {
     /// Draws the composer for `conv`.
@@ -311,7 +312,7 @@ impl Composer {
                 HeightClass::Regular => MAX_LINES,
             };
             ui.spacing_mut().item_spacing.x = 0.0;
-            ui.add_space(10.0);
+            ui.add_space(space::M);
             let row_height = ui.text_style_height(&egui::TextStyle::Body).max(20.0);
             let styles = draft.styles().to_vec();
             let lines = draft.line_styles().to_vec();

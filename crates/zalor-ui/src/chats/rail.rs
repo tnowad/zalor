@@ -9,6 +9,7 @@ use crate::composer::quick_manager::{Manager, QuickAction};
 use crate::composer::{ComposerOutput, Request};
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
+use crate::tokens::text;
 use crate::tokens::{radius, size, space};
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
@@ -122,7 +123,7 @@ fn tiles(
             // The busy badge the official client puts on an avatar (`fa-busy`).
             let dot = center + vec2(14.0, 14.0);
             ui.painter().circle_filled(dot, 7.0, p.rail_bg);
-            ui.painter().circle_filled(dot, 5.0, p.error);
+            ui.painter().circle_filled(dot, 5.0, p.badge);
             ui.painter()
                 .hline(dot.x - 3.0..=dot.x + 3.0, dot.y, (1.5, p.on_primary));
         }
@@ -381,7 +382,7 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
             for (dy, w) in [(-3.0, 9.0), (1.0, 7.0)] {
                 painter.rect_filled(
                     Rect::from_min_size(at + vec2(-3.5, dy - 1.0), vec2(w, 2.0)),
-                    CornerRadius::same(1),
+                    CornerRadius::same(radius::HAIR),
                     p.rail_active,
                 );
             }
@@ -392,7 +393,7 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
                 at + vec2(0.0, 2.0),
                 Align2::CENTER_CENTER,
                 "Z",
-                theme::semibold(12.0),
+                theme::semibold(text::CAPTION),
                 white,
             );
         }

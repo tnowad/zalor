@@ -4,6 +4,7 @@
 //! The official client builds this view from its local message database, not from a server
 //! call (`docs/re/group-admin.md` §8), so zalor does the same with the messages it has.
 
+use crate::tokens::{radius, size};
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
@@ -339,7 +340,7 @@ impl StorageView {
         if shown.is_empty() {
             EmptyState::new(self.tab.empty()).show(ui);
             self.older(ui, state, out);
-            ui.add_space(24.0);
+            ui.add_space(space::XXL);
             return;
         }
         let today = time_fmt::local_date(now);
@@ -371,7 +372,7 @@ impl StorageView {
             }
         }
         self.older(ui, state, out);
-        ui.add_space(12.0);
+        ui.add_space(space::L);
     }
 
     /// The view covers what is loaded: a way to load further back.
@@ -382,7 +383,7 @@ impl StorageView {
         if !window.has_older() {
             return;
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.vertical_centered(|ui| {
             if window.is_loading_older() {
                 ui.spinner();
@@ -428,11 +429,11 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
             if let Some(texture) = texture {
                 egui::Image::new(&texture)
                     .uv(avatar::square_uv(texture.size_vec2()))
-                    .corner_radius(6.0)
+                    .corner_radius(radius::CONTROL)
                     .paint_at(ui, tile);
             } else {
                 ui.painter()
-                    .rect_filled(tile, CornerRadius::same(6), p.input_bg);
+                    .rect_filled(tile, CornerRadius::same(radius::CONTROL), p.input_bg);
                 ui.painter().text(
                     tile.center(),
                     Align2::CENTER_CENTER,
@@ -441,7 +442,7 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     } else {
                         icons::IMAGE
                     },
-                    egui::FontId::proportional(26.0),
+                    egui::FontId::proportional(size::ICON_LARGE),
                     p.text_secondary,
                 );
             }

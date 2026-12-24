@@ -2,6 +2,7 @@
 //! picture of them, and the user picks which to paste ("Display Excel file contents",
 //! the official client's `COPY_EXCEL` dialog).
 
+use crate::tokens::pad;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -140,7 +141,7 @@ impl State {
             true,
             |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(16, 8))
+                    .inner_margin(egui::Margin::symmetric(pad::XL, pad::M))
                     .show(ui, |ui| {
                         let id = egui::Id::unique("zalor-sheet-remember");
                         let label = t("composer.sheet_remember");

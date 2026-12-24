@@ -5,6 +5,7 @@
 //! top-right corner: see [`Header::Hidden`].
 
 use crate::i18n::t;
+use crate::tokens::{radius, size, space, text};
 use egui::{Align2, Context, CornerRadius, Frame, Id, Margin, Sense, Ui, vec2};
 
 use crate::{icons, input_mode, layout, theme};
@@ -44,6 +45,55 @@ pub fn show_with<T>(
     header_kind: Header,
     body: impl FnOnce(&mut Ui) -> T,
 ) -> (T, bool) {
+    let body = |ui: &mut Ui, _: f32| body(ui);
+    let none = None::<fn(&mut Ui)>;
+    card(ctx, id, title, width, closable, header_kind, body, none)
+}
+
+/// The width of the tools' column in such a layout, of a body `width` wide.
+pub fn side_column(width: f32) -> f32 {
+    (width * 0.6).min(400.0)
+}
+
+/// Whether a body `width` wide with `room` to show is better laid out side by side.
+pub fn is_low(room: f32, width: f32) -> bool {
+    room < 320.0 && width >= 500.0
+}
+
+/// [`show`] with buttons that stay on screen: `footer` is under the scrolling body, not in it.
+/// `body` is told the height it has before it would scroll, to size a picture by.
+pub fn show_pinned<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    closable: bool,
+    body: impl FnOnce(&mut Ui, f32) -> T,
+    footer: impl FnOnce(&mut Ui),
+) -> (T, bool) {
+    card(
+        ctx,
+        id,
+        title,
+        width,
+        closable,
+        Header::Bar,
+        body,
+        Some(footer),
+    )
+}
+
+#[expect(clippy::too_many_arguments, reason = "the two entry points' parts")]
+fn card<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    closable: bool,
+    header_kind: Header,
+    body: impl FnOnce(&mut Ui, f32) -> T,
+    footer: Option<impl FnOnce(&mut Ui)>,
+) -> (T, bool) {
     let style = ctx.style_of(ctx.theme());
     let p = theme::palette_of(style.visuals.dark_mode);
     let mut close_button = false;
@@ -54,7 +104,7 @@ pub fn show_with<T>(
     let mut frame = Frame::new().fill(p.surface).inner_margin(Margin::ZERO);
     if !sheet {
         frame = frame
-            .corner_radius(CornerRadius::same(8))
+            .corner_radius(CornerRadius::same(radius::CARD))
             .shadow(style.visuals.window_shadow);
     }
     let width = fit_width(width, screen.width());
@@ -64,7 +114,15 @@ pub fn show_with<T>(
         HEADER
     };
     let margin = if sheet { 0.0 } else { MARGIN };
-    let max_body = (screen.height() - 2.0 * margin - header_height).max(120.0);
+    // A pinned footer's height is only known once drawn; until then, one button's.
+    let footer_id = Id::unique((id, "footer-height"));
+    let footer_height = if footer.is_some() {
+        ctx.data(|d| d.get_temp::<f32>(footer_id))
+            .unwrap_or_else(|| input_mode::target(ctx, size::BUTTON) + 2.0 * space::L)
+    } else {
+        0.0
+    };
+    let max_body = (screen.height() - 2.0 * margin - header_height - footer_height).max(120.0);
     note_drawn(ctx, Id::unique(id));
     let response = egui::Modal::new(Id::unique(id))
         .backdrop_color(p.scrim)
@@ -73,7 +131,7 @@ pub fn show_with<T>(
             ui.set_width(width);
             // The area offers only what its last size was, so a tall body never got the room it
             // asked for and scrolled inside a short card. Say how much there is.
-            ui.set_max_height(max_body + header_height);
+            ui.set_max_height(max_body + header_height + footer_height);
             if sheet {
                 ui.set_min_height(screen.height());
             }
@@ -84,7 +142,7 @@ pub fn show_with<T>(
                 // A long title is cut short of the close button.
                 let mut job = egui::text::LayoutJob::simple_singleline(
                     title.to_owned(),
-                    theme::semibold(16.0),
+                    theme::semibold(text::TITLE),
                     p.text,
                 );
                 job.wrap = egui::text::TextWrapping {
@@ -104,14 +162,25 @@ pub fn show_with<T>(
                         .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
                 }
             }
-            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().item_spacing.y = space::S;
             let scrolled = egui::ScrollArea::vertical()
                 .id_salt((id, "body"))
                 .max_height(max_body)
                 .auto_shrink([false, true])
-                .show(ui, body);
+                .show(ui, |ui| body(ui, max_body));
             crate::components::scroll::finger_scroll(ui, &scrolled);
             let result = scrolled.inner;
+            if let Some(footer) = footer {
+                let top = ui.cursor().min.y;
+                ui.add_space(space::L);
+                footer(ui);
+                ui.add_space(space::L);
+                let height = ui.cursor().min.y - top;
+                if (height - footer_height).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(footer_id, height));
+                    ui.ctx().request_repaint();
+                }
+            }
             if header_kind == Header::Hidden && closable {
                 // Drawn after the body so it is on top of whatever the body put there.
                 close_button = close(ui, top + vec2(width - CLOSE_INSET, CLOSE_INSET));
@@ -172,14 +241,14 @@ fn close(ui: &mut Ui, centre: egui::Pos2) -> bool {
         .on_hover_text(t("common.close"));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("common.close")));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 6.0, p.row_hover);
+        ui.painter().rect_filled(rect, radius::CONTROL, p.row_hover);
     }
     crate::components::focus_ring(ui, &response, rect, 6.0, p.primary);
     ui.painter().text(
         centre,
         Align2::CENTER_CENTER,
         icons::X,
-        egui::FontId::proportional(18.0),
+        egui::FontId::proportional(size::ICON),
         p.text,
     );
     response.clicked()

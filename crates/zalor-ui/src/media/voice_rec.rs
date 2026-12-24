@@ -10,6 +10,7 @@
 
 #![allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
 
+use crate::tokens::radius;
 use std::time::Instant;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
@@ -222,11 +223,11 @@ impl VoiceRecorder {
         let send_side = input_mode::target(ui.ctx(), size::CONTROL);
         let width = (ui.available_width() - send_side - space::XL).max(40.0);
         let (track, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
-        ui.painter().rect_filled(track, 2.0, p.divider);
+        ui.painter().rect_filled(track, radius::HAIR, p.divider);
         let progress = preview.player.as_ref().map_or(0.0, Player::progress);
         let mut done = track;
         done.set_width(track.width() * progress.clamp(0.0, 1.0));
-        ui.painter().rect_filled(done, 2.0, p.primary);
+        ui.painter().rect_filled(done, radius::HAIR, p.primary);
         if button(
             ui,
             crate::icons::PAPER_PLANE_RIGHT,

@@ -7,6 +7,7 @@
 //! play here. Formats without a decoder ([`DecodeError::Unsupported`]: AMR, Ogg Vorbis, HE-AAC)
 //! fall back to the system's player, as before.
 
+use crate::tokens::text;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -613,9 +614,11 @@ pub fn paint(
         ),
         _ => zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label, crate::theme::regular(12.0), p.text_secondary);
+    let galley = ui.painter().layout_no_wrap(
+        label,
+        crate::theme::regular(text::CAPTION),
+        p.text_secondary,
+    );
     ui.painter().galley(
         Pos2::new(wave.min.x, rect.max.y - 4.0 - galley.size().y),
         galley,

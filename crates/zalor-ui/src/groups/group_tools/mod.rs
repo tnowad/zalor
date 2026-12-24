@@ -19,6 +19,7 @@ pub mod time;
 
 use crate::components::icon_button::IconButton;
 use crate::i18n::t;
+use crate::tokens::{pad, radius, size, space};
 use egui::{Align2, Context, RichText, vec2};
 use zalor_model::group_tools::{Note, PollId, Reminder};
 use zalor_model::{ConvId, Timestamp, ToolCommand};
@@ -427,16 +428,16 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                 egui::Frame::new()
                     .fill(p.surface)
                     .stroke((1.0, p.divider))
-                    .corner_radius(8)
+                    .corner_radius(radius::CARD)
                     .shadow(ui.visuals().popup_shadow)
-                    .inner_margin(12)
+                    .inner_margin(pad::L)
                     .show(ui, |ui| {
                         let room = ui.ctx().content_rect().width() - 56.0;
                         ui.set_width(280.0_f32.min(room));
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{} {}", icons::BELL, t("model.reminder")))
-                                    .font(theme::semibold(14.0))
+                                    .font(theme::semibold(size::ICON_SMALL))
                                     .color(p.primary),
                             );
                             ui.with_layout(
@@ -457,7 +458,7 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                             .map_or(d.conv.as_str(), |c| c.name.as_str());
                         ui.weak(format!("{place} · {}", time::when(d.at)));
                     });
-                ui.add_space(6.0);
+                ui.add_space(space::S);
             }
         });
     out

@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::tokens::pad;
 
 impl UiApp {
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
@@ -147,7 +148,7 @@ impl UiApp {
         let gone = core.client_gone();
         egui::Panel::top("zalor-login-banners")
             .show_separator_line(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::same(8)))
+            .frame(egui::Frame::new().inner_margin(egui::Margin::same(pad::M)))
             .show(ui, |ui| {
                 if banners::show(ui, core.state(), gone) == Some(BannerAction::DismissError) {
                     core.state_mut().dismiss_error();

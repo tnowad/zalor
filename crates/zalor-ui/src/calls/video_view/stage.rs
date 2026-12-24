@@ -89,7 +89,8 @@ pub(super) fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) 
     let mut clicked = None;
     let more = ui
         .add(
-            filled(icons::DOTS_THREE, Color32::from_white_alpha(40)).min_size(vec2(height, height)),
+            filled(icons::DOTS_THREE, crate::tokens::overlay::FILL_STRONG)
+                .min_size(vec2(height, height)),
         )
         .on_hover_text(t("viewer.more"));
     // The menu scrolls where the window is too short for it.

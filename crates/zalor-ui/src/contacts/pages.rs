@@ -114,10 +114,10 @@ pub(super) fn groups(
                 "contacts.groups_n",
                 &[("count", &list.len().to_string())],
             ))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
         );
-        ui.add_space(20.0);
+        ui.add_space(space::PAGE);
         section::page_card(ui, |ui| {
             let search_box = |ui: &mut Ui, search: &mut String| {
                 TextField::search("zalor-groups-search", search)
@@ -469,7 +469,7 @@ fn find_body(
     if crate::qr_scan::SCREEN && Button::secondary(t("qr.scan_screen")).show(ui).clicked() {
         crate::qr_scan::request_screen(ui.ctx());
     }
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     match state.contacts().lookup() {
         Lookup::Idle => {
             ui.weak(t("contacts.find_hint"));
@@ -487,7 +487,7 @@ fn find_body(
             );
         }
         Lookup::Failed { reason, .. } => {
-            ui.label(RichText::new(reason).color(p.badge));
+            ui.label(RichText::new(reason).color(p.error));
         }
         Lookup::Found(found) => {
             let relation = state.contacts().lookup_relation();
@@ -568,7 +568,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
             });
         });
     finger_scroll(ui, &scrolled);
-    ui.add_space(8.0);
+    ui.add_space(space::M);
 }
 
 /// A button of a row or card; returns whether it was clicked.
@@ -621,7 +621,7 @@ fn result_card(
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(&found.name)
-                    .font(theme::semibold(17.0))
+                    .font(theme::semibold(text::TITLE))
                     .color(p.text),
             );
             if let Some(phone) = &found.phone {
@@ -632,7 +632,7 @@ fn result_card(
             }
         });
     });
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     let user = found.user.clone();
     let is_me = state.account().is_some_and(|a| a.user_id == user);
     let busy = state.contacts().is_busy(&user);
@@ -687,12 +687,12 @@ fn result_card(
         crate::profile_media_ui::activities_box(ui, state, &user, actions);
     }
     if let Some(code) = state.contacts().request_error(&user) {
-        ui.label(RichText::new(request_error_text(code)).color(p.badge));
+        ui.label(RichText::new(request_error_text(code)).color(p.error));
     }
     if relation == Relation::Stranger
         && let Some(text) = greeting
     {
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.label(RichText::new(t("contacts.greeting")).color(p.text_secondary));
         TextArea::new("zalor-find-greeting", t("contacts.greeting"), text)
             .width(360.0)

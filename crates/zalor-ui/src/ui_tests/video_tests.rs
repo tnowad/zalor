@@ -445,7 +445,7 @@ fn group_header_starts_a_group_call_and_the_grid_shows_members() {
     let screen = egui::Rect::from_min_size(Pos2::ZERO, size);
     assert!(rects.iter().all(|r| screen.contains_rect(*r)));
     // The speaker's tile has the green ring.
-    assert!(has_stroke(&out, crate::call_bar::GREEN));
+    assert!(has_stroke(&out, crate::tokens::status::ACCEPT));
 
     // An stops talking and turns the camera off: the avatar instead of a frozen picture.
     let mut an = member(101, "An", CallMemberState::InCall);
@@ -467,7 +467,7 @@ fn group_header_starts_a_group_call_and_the_grid_shows_members() {
     );
     let out = frames(&mut bench, 2);
     assert!(bench.app.video_view().member_textures().is_empty());
-    assert!(!has_stroke(&out, crate::call_bar::GREEN));
+    assert!(!has_stroke(&out, crate::tokens::status::ACCEPT));
 
     click(&mut bench, "Mute");
     assert_eq!(sent_now(&commands), [Command::SetCallMuted { muted: true }]);
