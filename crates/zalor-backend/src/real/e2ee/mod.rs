@@ -257,7 +257,7 @@ fn learn_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, device: Option
     if peer.is_empty() || peer == live.uid || peer == "0" {
         return;
     }
-    trust::turned_on(live, &conv(peer), map::now().millis());
+    trust::turned_on(live, &conv(peer));
     let new = {
         let mut store = live.e2ee.store();
         let new = !store.is_peer(peer);
@@ -331,8 +331,7 @@ async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
                 }
             }
             for g in groups {
-                let chat = map::conv_id(ThreadKind::Group, &g);
-                trust::turned_on(live, &chat, map::now().millis());
+                trust::turned_on(live, &map::conv_id(ThreadKind::Group, &g));
             }
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
@@ -363,9 +362,8 @@ fn apply_list<T: Transport + 'static>(live: &Live<T>, list: protocol::E2eeList) 
         old.retain(|uid, _| !store.peers.contains_key(uid) && *uid != live.uid);
         (listed, old.into_keys().collect())
     };
-    let now = map::now().millis();
     for peer in listed {
-        trust::turned_on(live, &conv(&peer), now);
+        trust::turned_on(live, &conv(&peer));
     }
     for peer in gone {
         live.emit(ClientEvent::E2eeStatus {
@@ -588,7 +586,16 @@ pub(super) fn incoming<T: Transport + 'static>(
             .get("cmd")
             .and_then(Value::as_i64)
             .is_some_and(|c| LIVE_PUSHES.contains(&c));
-        return Some(trust::unencrypted(live, &chat, m.ts, pushed));
+        let marked = trust::unencrypted(live, &chat, pushed);
+        if marked || (!pushed && trust::known_encrypted(live, &chat)) {
+            // Content-free: helps to check the rule against real traffic.
+            log::info!(
+                "e2ee: no encryption marker in an encrypted chat (cmd {}, type {}, marked {marked})",
+                m.raw.get("cmd").and_then(Value::as_i64).unwrap_or(-1),
+                m.msg_type,
+            );
+        }
+        return Some(marked);
     }
     if m.thread == ThreadKind::Group {
         return group::incoming(live, m);
@@ -653,7 +660,15 @@ fn finish_decrypt<T: Transport + 'static>(
                     tokio::spawn(lookup_global_ids(live.clone(), missing));
                 }
             }
-            !out.sealed
+            if !content::is_checked_kind(&m.msg_type) {
+                log::info!(
+                    "e2ee: an encrypted message of type {} is not checked for a mark",
+                    m.msg_type
+                );
+            } else if out.clear {
+                log::info!("e2ee: nothing encrypted in an encrypted {} message", m.msg_type);
+            }
+            out.clear
         }
         Err(e) => {
             log::info!("e2ee: cannot decrypt a message ({}): {e}", m.msg_type);

@@ -70,13 +70,12 @@ pub(super) fn deliver<T: Transport + 'static>(
     }
 }
 
-/// `chat` is encrypted, as of `ts`.
-pub(super) fn turned_on<T: Transport + 'static>(live: &Live<T>, chat: &ConvId, ts: i64) {
+/// `chat` is encrypted (again): sends to it are no longer held.
+pub(super) fn turned_on<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
     let was_off = {
         let mut store = live.e2ee.store();
-        let since = store.trust.note_encrypted(chat.as_str(), ts);
         let was_off = store.trust.clear_off(chat.as_str());
-        if since || was_off {
+        if was_off {
             live.e2ee.save(&store);
         }
         was_off
@@ -167,13 +166,12 @@ pub(in crate::real) fn refuse<T: Transport + 'static>(live: &Live<T>, command: &
     true
 }
 
-/// Whether a message that came in the clear into `chat` is to be marked: the chat is
-/// encrypted, and the message was either pushed live or is newer than that (what was written
-/// before encryption was turned on is not marked).
+/// Whether a message without encryption in `chat` is to be marked. Only a live push (501,
+/// 521) is: what history and old-message answers keep of an encrypted message has not been
+/// seen, so their messages are counted in the log and not marked (`docs/re/e2ee.md` §13.1).
 pub(in crate::real) fn unencrypted<T: Transport + 'static>(
     live: &Live<T>,
     chat: &ConvId,
-    ts: Option<i64>,
     pushed: bool,
 ) -> bool {
     let Some((kind, id)) = map::parse_conv(chat) else {
@@ -185,13 +183,15 @@ pub(in crate::real) fn unencrypted<T: Transport + 'static>(
             ThreadKind::User => store.is_peer(id),
             ThreadKind::Group => store.is_group(id),
         };
-    encrypted
-        && (pushed
-            || store
-                .trust
-                .encrypted_since(chat.as_str())
-                .zip(ts)
-                .is_none_or(|(since, ts)| ts >= since))
+    encrypted && pushed
+}
+
+/// Whether the chat of a message is one [`unencrypted`] would look at.
+pub(in crate::real) fn known_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+) -> bool {
+    unencrypted(live, chat, true)
 }
 
 impl<T: Transport + 'static> Live<T> {

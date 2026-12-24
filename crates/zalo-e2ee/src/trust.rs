@@ -1,7 +1,6 @@
 //! What this device remembers to notice a change of trust (`docs/re/e2ee.md` §13): the
-//! identity key of each device of each peer (trust on first use), the notices not yet
-//! acknowledged, and since when each chat has been encrypted. Kept in the sealed store, and
-//! bounded.
+//! identity key of each device of each peer (trust on first use) and the notices not yet
+//! acknowledged. Kept in the sealed store, and bounded.
 //!
 //! Chats are named by the caller's ids; the store does not interpret them.
 
@@ -13,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_PEERS: usize = 5000;
 /// Devices kept per peer (Zalo has three slots: phone, Web, PC).
 pub const MAX_DEVICES: usize = 8;
-/// Chats with a notice or an "encrypted since" time.
+/// Chats with a notice.
 pub const MAX_CHATS: usize = 5000;
 /// People named by one chat's notice.
 pub const MAX_NOTICE_USERS: usize = 32;
@@ -88,9 +87,6 @@ pub struct Trust {
     pending: BTreeMap<String, KeyChange>,
     #[serde(default)]
     notices: BTreeMap<String, Notice>,
-    /// When each chat was first known to be encrypted (ms).
-    #[serde(default)]
-    since: BTreeMap<String, i64>,
     /// The identity key the phone signed the last message sync with.
     #[serde(default)]
     sync_sender: Option<String>,
@@ -271,23 +267,6 @@ impl Trust {
     pub fn acknowledge(&mut self, chat: &str) {
         self.notices.remove(chat);
     }
-
-    /// `chat` was encrypted at `ts` (ms). The earliest is kept.
-    pub fn note_encrypted(&mut self, chat: &str, ts: i64) -> bool {
-        let known = self.since.get(chat).copied();
-        let news = match known {
-            Some(t) => ts < t,
-            None => self.since.len() < MAX_CHATS,
-        };
-        if news {
-            self.since.insert(chat.to_owned(), ts);
-        }
-        news
-    }
-
-    pub fn encrypted_since(&self, chat: &str) -> Option<i64> {
-        self.since.get(chat).copied()
-    }
 }
 
 #[cfg(test)]
@@ -376,10 +355,10 @@ mod tests {
         }
         assert_eq!(t.keys["x"].devices.len(), MAX_DEVICES);
         for i in 0..MAX_CHATS + 5 {
-            t.note_encrypted(&format!("u:{i}"), 1);
             t.set_off(&format!("u:{i}"));
         }
-        assert_eq!(t.since.len(), MAX_CHATS);
+        // A held send is never forgotten to keep the bound.
+        assert_eq!(t.notices.len(), MAX_CHATS + 5);
     }
 
     #[test]

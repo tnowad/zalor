@@ -58,8 +58,9 @@ zalo_redact::redacted_debug!(struct SecurityNotice { off });
 /// Unencrypted messages remembered at most; the lowest ids (the oldest) go first.
 pub const MAX_UNENCRYPTED: usize = 5000;
 
-/// Whether `body` is something a person wrote or sent. System lines, calls, polls, tasks and
-/// recalls are made by the server and are never encrypted, so they are not marked.
+/// Whether `body` is something a person wrote or sent. System lines, calls, polls, tasks,
+/// recalls and template cards (greetings, official accounts) are made by the server and are
+/// never encrypted, so they are not marked.
 fn from_a_person(body: &crate::MessageBody) -> bool {
     use crate::MessageBody as B;
     matches!(
@@ -72,7 +73,6 @@ fn from_a_person(body: &crate::MessageBody) -> bool {
             | B::Contact(_)
             | B::Location(_)
             | B::BankAccount(_)
-            | B::Template(_)
     )
 }
 

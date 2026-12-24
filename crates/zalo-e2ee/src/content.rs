@@ -40,9 +40,10 @@ pub struct DecryptedMessage {
     /// Global user ids found (mentions, the quoted message's owner): map them with
     /// `/api/gid/decrypt` and call [`apply_user_ids`].
     pub global_ids: Vec<String>,
-    /// What the message shows was a ciphertext. `false` means it came in the clear although
-    /// it arrived the encrypted way (nothing to decrypt, or a plain link to the media).
-    pub sealed: bool,
+    /// What the message shows came in the clear although it arrived the encrypted way (a
+    /// plain link to the media, a plain sticker number). Only said for the kinds whose
+    /// encrypted fields are known ([`is_checked_kind`]).
+    pub clear: bool,
 }
 
 zalo_redact::redacted_debug!(
@@ -62,7 +63,7 @@ pub fn decrypt_message(
 ) -> Result<DecryptedMessage> {
     let mut out = DecryptedMessage::default();
     let msg_type = msg["msgType"].as_str().unwrap_or("webchat").to_owned();
-    out.sealed = payload_is_cipher(msg, &msg_type);
+    out.clear = shows_plaintext(msg, &msg_type);
     let field = |v: &mut Value, dec: &mut dyn FnMut(&str) -> Result<Vec<u8>>| -> Result<()> {
         if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
             *v = Value::String(text(dec(s)?));
@@ -175,30 +176,35 @@ pub fn decrypt_message(
     Ok(out)
 }
 
-/// Whether the part of `msg` the user sees is a ciphertext (before decryption): the text, the
-/// key of the media's URL, or the sticker's number. Decrypting it then has to succeed, so a
-/// `true` here holds for a message that is shown.
-fn payload_is_cipher(msg: &Value, msg_type: &str) -> bool {
-    let filled = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
-    let keyed = |v: &Value| {
-        v.as_str()
-            .and_then(media::key_param)
-            .is_some_and(|c| !c.is_empty())
-    };
+/// Whether the fields of `msg_type` that must be ciphertexts are known from Zalo PC
+/// (`docs/re/e2ee.md` §5.5). For other kinds (links, cards, GIFs, locations, recalls) nothing is
+/// claimed either way.
+pub fn is_checked_kind(msg_type: &str) -> bool {
+    matches!(
+        msg_type,
+        "webchat"
+            | "chat.photo"
+            | "chat.photo.2"
+            | "share.file"
+            | "chat.voice"
+            | "chat.video.msg"
+            | "chat.sticker"
+    )
+}
+
+/// Whether the part of `msg` the user sees is there and is not a ciphertext (before
+/// decryption): the media's URL has no key, or the sticker's number is a number. A text that
+/// is not a ciphertext does not decrypt, so it is never shown.
+fn shows_plaintext(msg: &Value, msg_type: &str) -> bool {
     let c = &msg["content"];
     match msg_type {
         "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg" => {
-            keyed(&c["href"])
+            c["href"].as_str().is_some_and(|url| {
+                !url.is_empty() && media::key_param(url).is_none_or(str::is_empty)
+            })
         }
-        "chat.sticker" => filled(&c["id"]),
-        _ => match c {
-            Value::Object(o) => {
-                // A link or card: its address must not have travelled in the clear.
-                let open_link = o.get("href").is_some_and(|h| filled(h) && !keyed(h));
-                !open_link && (filled(&c["title"]) || filled(&c["params"]))
-            }
-            v => filled(v),
-        },
+        "chat.sticker" => c["id"].as_i64().is_some_and(|id| id != 0),
+        _ => false,
     }
 }
 
@@ -306,27 +312,31 @@ mod tests {
     }
 
     #[test]
-    fn what_came_in_the_clear_is_not_called_sealed() {
-        let sealed = |mut m: Value| decrypt_message(&mut m, dec).unwrap().sealed;
-        assert!(sealed(json!({"content": "X:hi"})));
-        assert!(!sealed(json!({"content": ""})));
-        assert!(!sealed(
-            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg"}})
-        ));
-        assert!(sealed(
-            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg?e2esession=X:K"}})
-        ));
-        assert!(!sealed(
-            json!({"msgType": "chat.sticker", "content": {"id": 5, "catId": 6}})
-        ));
-        assert!(!sealed(
-            json!({"msgType": "chat.gif", "content": {"href": "https://f/a.gif"}})
-        ));
-        assert!(!sealed(json!({"msgType": "chat.recommended",
-            "content": {"href": "https://evil", "title": "X:t"}})));
-        assert!(sealed(
+    fn only_a_known_kind_shown_in_the_clear_is_called_clear() {
+        let clear = |mut m: Value| decrypt_message(&mut m, dec).unwrap().clear;
+        assert!(!clear(json!({"content": "X:hi"})));
+        assert!(!clear(json!({"content": ""})));
+        assert!(!clear(
             json!({"content": {"title": "X:t", "params": "X:p"}})
         ));
+        assert!(clear(
+            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg"}})
+        ));
+        assert!(!clear(
+            json!({"msgType": "chat.photo", "content": {"href": "https://f/a.jpg?e2esession=X:K"}})
+        ));
+        // Nothing shown, nothing claimed.
+        assert!(!clear(json!({"msgType": "share.file", "content": {"href": ""}})));
+        assert!(clear(
+            json!({"msgType": "chat.sticker", "content": {"id": 5, "catId": 6}})
+        ));
+        // Which fields of these are ciphertexts is not known.
+        for kind in ["chat.gif", "chat.recommended", "chat.location.new", "chat.undo"] {
+            assert!(!is_checked_kind(kind));
+            assert!(!clear(
+                json!({"msgType": kind, "content": {"href": "https://f/a", "title": "X:t"}})
+            ));
+        }
     }
 
     #[test]

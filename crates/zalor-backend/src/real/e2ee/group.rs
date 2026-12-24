@@ -47,7 +47,7 @@ fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
         }
         new
     };
-    super::trust::turned_on(live, &group_conv(group), map::now().millis());
+    super::trust::turned_on(live, &group_conv(group));
     if new {
         live.emit(ClientEvent::E2eeStatus {
             conv: group_conv(group),
@@ -115,7 +115,7 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
     };
     match stored {
         Ok(_) => {
-            super::trust::turned_on(live, &group_conv(&group), map::now().millis());
+            super::trust::turned_on(live, &group_conv(&group));
             super::trust::deliver(
                 live,
                 Some(&group_conv(&group)),

@@ -514,13 +514,26 @@ Code: `zalo-e2ee/src/trust.rs`, `zalor-backend/src/real/e2ee/trust.rs`.
 
 ### 13.1 Messages in the clear
 
-In a chat that is encrypted (a peer, an E2EE group, or one turned off and not yet confirmed), a
-message is marked "Not encrypted" when it is not of an E2EE command, or is and has no ciphertext
-where its kind has it, and either it was pushed live (501/521) or its time is at or after the
-first time the chat was seen encrypted. Kinds the server makes (system lines, calls, polls,
-tasks, recalls) are not marked; reactions are not messages. Not marked: history copied by Sync V2
-(the phone does not say how a message travelled) and chat-list previews. The time of a message is
-the server's, so history can be dated before encryption.
+A wrong mark is worse than a missing one: nothing here was checked on live traffic. A message is
+marked "Not encrypted" only in these two cases.
+
+| Rule | Evidence | Weak point |
+|---|---|---|
+| A live push (501, 521) without an `e2ee` string into a chat that is encrypted (a peer, an E2EE group, or one turned off and not yet confirmed) | PC's own test: a message is E2EE when it came on an E2EE cmd or queue or carries `e2ee` (§7.2, `getMsgE2eeStatus`) **[V-bundle]** | No 1-1 message was captured (web-1 saw no 501) |
+| A message of an E2EE cmd or queue whose media URL has no `e2esession` (photo, file, voice, video) or whose sticker number is a number | The receiving fields of §5.5 **[V-bundle]** | Not seen on the wire |
+
+Not marked, because the evidence is not there (each is counted in the log without content, to
+check it later):
+
+- old-message answers (510, 511), the group history of the cloud, history copied by Sync V2: it
+  has not been seen whether they keep `e2ee` or the cmd of an encrypted message;
+- links, cards, GIFs, locations and recalls that came the encrypted way: which of their fields
+  are ciphertexts is not known (§5.5);
+- system lines, calls, polls, tasks, recalls and template cards, which the server makes;
+- reactions (not messages) and chat-list previews.
+
+A message the account's own other devices send is judged as any other: the phone and Zalo Web
+encrypt into these chats, and the echo of this computer's own slot is dropped (§7.2).
 
 ### 13.2 Keys
 
