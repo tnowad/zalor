@@ -43,6 +43,8 @@
   the chat cache folder has.
 
 ### Fixed
+- A message that would crash zalor no longer does so at every start: it is set aside and the
+  others arrive. A message that cannot be drawn says so in its place.
 - Linux: the tray icon appears when the tray starts after zalor, and the window is never left
   hidden with no tray to bring it back.
 - Linux: notifications come back when the notification service starts after zalor.
