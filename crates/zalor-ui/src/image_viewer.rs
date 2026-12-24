@@ -338,6 +338,14 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         .interact(rect, id().with(salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
+    crate::components::focus_ring(
+        ui,
+        &response,
+        rect,
+        CornerRadius::same(u8::MAX),
+        Color32::WHITE,
+    );
     let fill = if response.hovered() {
         Color32::from_white_alpha(60)
     } else {

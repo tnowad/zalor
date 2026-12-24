@@ -27,11 +27,6 @@ impl<'a> Radio<'a> {
         }
     }
 
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-
     /// The label's font size, for a choice that previews a size.
     pub fn text_size(mut self, size: f32) -> Self {
         self.text_size = size;

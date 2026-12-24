@@ -812,6 +812,7 @@ fn person_avatar<'a>(
 }
 
 /// The card of a found person: picture, name, what is known, and the actions.
+#[expect(clippy::too_many_lines, reason = "one card, laid out top to bottom")]
 fn result_card(
     ui: &mut Ui,
     state: &State,

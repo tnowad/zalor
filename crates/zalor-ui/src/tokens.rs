@@ -2,8 +2,6 @@
 //! are the ones most common in the code when they were collected, so moving a screen to them
 //! changes little. Colours live in [`crate::theme::Palette`].
 
-#![allow(dead_code, reason = "screens move to the tokens one by one")]
-
 /// Font sizes. Pair them with [`crate::theme::regular`] or [`crate::theme::semibold`].
 pub mod text {
     /// Unread counts.
@@ -77,14 +75,9 @@ pub mod overlay {
 
     /// Text and icons.
     pub const FG: Color32 = Color32::WHITE;
-    // White at alpha 170, premultiplied; the other two likewise.
-    pub const FG_DIM: Color32 = Color32::from_rgba_premultiplied(170, 170, 170, 170);
     /// Behind a control sitting on a picture.
     pub const CONTROL_BG: Color32 = Color32::from_black_alpha(90);
+    // White at alpha 40, premultiplied.
     /// Added under a hovered control.
     pub const HOVER: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
-    /// An unfilled progress track.
-    pub const TRACK: Color32 = Color32::from_rgba_premultiplied(60, 60, 60, 60);
-    /// Behind a full-screen viewer's chrome.
-    pub const BACKDROP: Color32 = Color32::from_black_alpha(190);
 }

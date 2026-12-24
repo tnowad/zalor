@@ -63,9 +63,10 @@ const DELIBERATE: &[&str] = &[
 /// file passes; do not add to this list.
 const PENDING: &[&str] = &["composer/", "conversation.rs"];
 
+/// A list entry is a file, or a folder with its `/`.
 fn listed(list: &[&str], file: &str) -> bool {
     list.iter()
-        .any(|entry| file == *entry || (!entry.ends_with(".rs") && file.starts_with(entry)))
+        .any(|entry| file == *entry || (entry.ends_with('/') && file.starts_with(entry)))
 }
 
 /// The lines of `source` before its test module that use a stock control.
@@ -105,8 +106,10 @@ fn check(root: &Path, dir: &Path, found: &mut Vec<String>) {
             if file != "components" && !file.ends_with("tests") {
                 check(root, &path, found);
             }
-        } else if file.ends_with(".rs")
-            && !file.ends_with("tests.rs")
+        } else if path.extension().is_some_and(|ext| ext == "rs")
+            && !path
+                .file_stem()
+                .is_some_and(|stem| stem.to_string_lossy().ends_with("tests"))
             && !listed(DELIBERATE, &file)
             && !listed(PENDING, &file)
         {

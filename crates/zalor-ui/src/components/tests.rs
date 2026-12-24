@@ -115,7 +115,6 @@ fn sizes(bench: &mut Bench) -> Vec<Vec2> {
             ui.add(IconButton::new(crate::icons::X, "close"))
                 .rect
                 .size(),
-            Switch::new(Id::NULL.with("s"), true).show(ui).rect.size(),
             tab_strip(ui),
             ListRow::new(Id::NULL.with("r"), "Row").show(ui).rect.size(),
             TextField::search("q", &mut value).show(ui).rect.size(),

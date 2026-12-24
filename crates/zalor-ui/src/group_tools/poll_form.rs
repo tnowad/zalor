@@ -177,8 +177,11 @@ fn add_option(ui: &mut Ui) -> bool {
 }
 
 /// A [`Switch`] in `rect`. Returns whether it was clicked.
-fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id) -> bool {
-    let response = Switch::new(id, on).enabled(enabled).show_at(ui, rect);
+fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id, name: &str) -> bool {
+    let response = Switch::new(id, on)
+        .label(name)
+        .enabled(enabled)
+        .show_at(ui, rect);
     enabled && response.clicked()
 }
 
@@ -228,6 +231,7 @@ fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled
         *value,
         enabled,
         ui.scope_id().with(("poll-switch", text)),
+        text,
     ) {
         *value = !*value;
     }
