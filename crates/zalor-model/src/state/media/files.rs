@@ -308,7 +308,9 @@ mod tests {
                 bytes: vec![0; size],
             });
         }
-        let held = (0..10).filter(|i| s.media(&i.to_string()).is_some()).count();
+        let held = (0..10)
+            .filter(|i| s.media(&i.to_string()).is_some())
+            .count();
         assert_eq!(held, 4);
         assert!(s.media("9").is_some(), "the newest stays");
     }

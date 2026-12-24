@@ -286,7 +286,8 @@ impl Conv {
             // Both copies are gone. In doubt, nothing older than what is here comes back.
             None if lost => {
                 let oldest = segments.iter().map(|s| s.info.min_ts).min();
-                meta.cleared_before = oldest.map_or_else(crate::cache::now_ms, |ts| ts - 1);
+                meta.cleared_before =
+                    oldest.map_or_else(crate::cache::now_ms, |ts| ts.saturating_sub(1));
             }
             None => {}
         }
@@ -360,7 +361,10 @@ impl Conv {
 
     fn append(&mut self, line: Line) -> io::Result<()> {
         if self.segments.last().is_none_or(Seg::full) {
-            let number = self.segments.last().map_or(1, |s| s.info.number + 1);
+            let number = self
+                .segments
+                .last()
+                .map_or(1, |s| s.info.number.saturating_add(1));
             self.segments.push(Seg::new(number, &self.meta.conv));
             self.changed = true;
         }

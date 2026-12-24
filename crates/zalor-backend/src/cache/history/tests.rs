@@ -795,3 +795,105 @@ fn history_log_lines_carry_no_names() {
         }
     }
 }
+
+/// The history's own files after a bad disk or a hand in them: whatever they hold, reading and
+/// writing go on. Seeded; `ZALOR_FUZZ_ROUNDS` runs it longer.
+#[test]
+fn damaged_history_files_do_not_panic() {
+    let seed = tempfile::tempdir().unwrap();
+    {
+        let history = open(seed.path());
+        let mut ops: Vec<_> = (1000..1040).map(|n| put(n, &format!("t{n}"))).collect();
+        ops.push(HistoryOp::Put {
+            conv: conv(),
+            message: Box::new(msg(2000, 50_000, "gone soon")),
+            ttl: 1000,
+            plain: false,
+        });
+        ops.push(HistoryOp::Recall {
+            conv: conv(),
+            msg: id(1001),
+        });
+        ops.push(put_in(&ConvId::new("g:2"), msg(5, 5, "other")));
+        ops.push(HistoryOp::DropChat {
+            conv: ConvId::new("g:2"),
+            up_to: Timestamp(1),
+        });
+        history.apply(&ops).unwrap();
+    }
+    let originals: Vec<(PathBuf, Vec<u8>)> = files(seed.path())
+        .into_iter()
+        .map(|f| {
+            let bytes = fs::read(&f).unwrap();
+            (f.strip_prefix(seed.path()).unwrap().to_owned(), bytes)
+        })
+        .collect();
+    assert!(originals.len() >= 3);
+    let rounds = std::env::var("ZALOR_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        usize::try_from(x % n.max(1) as u64).unwrap()
+    };
+    let numbers = [
+        "18446744073709551615",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "0",
+        "-1",
+        "1e308",
+    ];
+    for _ in 0..rounds {
+        let dir = tempfile::tempdir().unwrap();
+        let victim = next(originals.len());
+        for (i, (name, bytes)) in originals.iter().enumerate() {
+            let mut bytes = bytes.clone();
+            if i == victim || next(5) == 0 {
+                for _ in 0..=next(3) {
+                    if bytes.is_empty() {
+                        break;
+                    }
+                    let at = next(bytes.len());
+                    match next(4) {
+                        // A number of the file becomes an edge value.
+                        0 | 1 => {
+                            if let Some(from) =
+                                (at..bytes.len()).find(|&i| bytes[i].is_ascii_digit())
+                            {
+                                let to = (from..bytes.len())
+                                    .find(|&i| !bytes[i].is_ascii_digit())
+                                    .unwrap_or(bytes.len());
+                                let value = numbers[next(numbers.len())];
+                                bytes.splice(from..to, value.bytes());
+                            }
+                        }
+                        2 => bytes[at] = u8::try_from(next(256)).unwrap(),
+                        _ => bytes.truncate(at),
+                    }
+                }
+            }
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let history = open(dir.path());
+        let now = 60_000;
+        let _ = history.size();
+        let _ = history.convs();
+        let _ = history.limits();
+        let _ = history.synced_at(&conv());
+        let _ = history.removal(&conv());
+        let _ = history.page(&conv(), None, 100, now);
+        let _ = history.page(&conv(), Some(&id(1020)), 5, now);
+        let _ = history.first_since(&conv(), 0, now);
+        let _ = history.scan(now, |_, _, _| {});
+        let _ = history.apply(&[put(3000, "more"), put(1005, "again")]);
+        let _ = history.set_limits(HistoryKeep::default());
+        let _ = history.page(&conv(), None, 100, i64::MAX);
+    }
+}

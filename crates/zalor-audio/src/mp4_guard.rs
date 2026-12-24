@@ -204,9 +204,7 @@ pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<u64, &'stati
         longest: 0,
     };
     walk.boxes(0, len, 0)?;
-    Ok(walk
-        .samples
-        .saturating_mul(walk.longest.min(walk.samples)))
+    Ok(walk.samples.saturating_mul(walk.longest.min(walk.samples)))
 }
 
 #[cfg(test)]
@@ -216,7 +214,10 @@ mod tests {
     use super::*;
 
     fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = u32::try_from(body.len() + 8).unwrap().to_be_bytes().to_vec();
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
         out.extend_from_slice(kind);
         out.extend_from_slice(body);
         out

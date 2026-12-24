@@ -18,8 +18,8 @@ pub use parse::{Child, Doc, Node, parse};
 use parse::{Dim, color, dim, parse_css, sides};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use zalo_redact::catching;
 use std::sync::Arc;
+use zalo_redact::catching;
 
 use egui::epaint::text::TextWrapping;
 use egui::text::LayoutJob;
@@ -750,7 +750,10 @@ mod tests {
         allow(url);
         assert!(!waits_for_user(url));
         assert!(REGISTRY.with(|r| !r.borrow().allowed.contains(url)));
-        assert!(after_frame(&mut s).is_empty(), "the failure is forgotten first");
+        assert!(
+            after_frame(&mut s).is_empty(),
+            "the failure is forgotten first"
+        );
         assert!(lookup(url).is_none());
         assert_eq!(after_frame(&mut s), fetch);
     }

@@ -10,11 +10,11 @@
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
-use zalor_ui::picture;
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
 };
+use zalor_ui::picture;
 
 /// The box an HD photo is fitted into (Android `photoHDSize`, 1024..=4096).
 pub const HD_MAX_DIMENSION: u32 = 4096;
