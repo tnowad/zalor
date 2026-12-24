@@ -71,6 +71,36 @@ fn a_stored_line_holds_no_secret() {
     }
 }
 
+/// The formatted log lines of calls, chat looks, contact tools, catalogs and the realtime
+/// events: whatever their value holds, the stored line has none of it.
+#[test]
+fn the_newer_log_lines_store_nothing_of_their_values() {
+    let line = |args: std::fmt::Arguments<'_>| {
+        let record = log::Record::builder()
+            .args(args)
+            .level(log::Level::Warn)
+            .target("zalor_ui::test")
+            .file(Some("crates/zalor-ui/src/x.rs"))
+            .line(Some(7))
+            .build();
+        ring::line(&record)
+    };
+    for secret in SECRETS {
+        for stored in [
+            line(format_args!("a catalog change failed: {secret}")),
+            line(format_args!("a product photo upload failed: {secret}")),
+            line(format_args!("a realtime event could not be handled: {secret}")),
+            line(format_args!("call: cannot open a UDP socket: {secret}")),
+            line(format_args!("call check: microphone: {secret}")),
+            line(format_args!("cannot write the vCard file: {secret}")),
+            line(format_args!("cannot open the save dialog: {secret}")),
+        ] {
+            assert_clean(&stored);
+            assert!(stored.contains("x.rs:7: [withheld]"), "{stored}");
+        }
+    }
+}
+
 #[test]
 fn a_crash_record_has_the_place_and_stack_but_no_message() {
     let trace = "   0: zalor_ui::app::draw\n             at /home/lan/.cargo/registry/src/i-1/egui-0.3/src/a.rs:1:2\n";
