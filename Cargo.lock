@@ -7923,6 +7923,7 @@ dependencies = [
  "android_logger",
  "jni",
  "log",
+ "serde_json",
  "zalo-client",
  "zalo-redact",
  "zalor-backend",

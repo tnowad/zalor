@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The few notification words Java needs on its own; the rest come from the Rust side. -->
+<resources>
+    <string name="notify_failed">Not sent. Open zalor to try again.</string>
+    <string name="notify_decline">Decline</string>
+</resources>

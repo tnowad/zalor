@@ -1,0 +1,629 @@
+//! The Rust side of the Java class `Notify`: which notifications to show (the rules are
+//! `zalor-ui`'s, shared with the desktop), the background service, and what the notification
+//! buttons and the system report back. Nothing here logs message text.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
+
+use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
+use jni::refs::Global;
+use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_model::{ConvId, State};
+use zalor_ui::i18n::{self, t};
+use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
+use zalor_ui::notify_rules::{self, Rules};
+use zalor_ui::{
+    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, MessageNotice, NoticeSink,
+    SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
+};
+
+const FILE_NAME: &str = "notify.json";
+
+/// The Java object, once the activity exists.
+#[derive(Clone)]
+struct Java {
+    vm: JavaVM,
+    object: Arc<Global<JObject<'static>>>,
+}
+
+#[derive(Default)]
+struct Hub {
+    java: Option<Java>,
+    model: Option<(SharedModel, ShellSender, Waker)>,
+    file: PathBuf,
+    prefs: AppPrefs,
+    /// What the file holds.
+    stored: StoredPrefs,
+    board: Board,
+    network: NetworkGate,
+    signed_in: bool,
+    /// A conversation to open once signed in (a tap that started the app).
+    open: Option<ConvId>,
+    ringing: Option<(u32, String)>,
+}
+
+static HUB: Mutex<Option<Hub>> = Mutex::new(None);
+/// Whether the activity is resumed; kept outside the hub as Java can report it first.
+static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Never held while the model is locked or Java is called.
+fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
+    let mut guard: MutexGuard<'_, Option<Hub>> = HUB.lock().unwrap_or_else(PoisonError::into_inner);
+    f(guard.get_or_insert_with(Hub::default))
+}
+
+fn model() -> Option<(SharedModel, ShellSender, Waker)> {
+    hub(|h| h.model.clone())
+}
+
+/// Loads the stored settings and wires the model. Call before the model thread starts.
+pub(crate) fn start(
+    app: &AndroidApp,
+    waker: &Waker,
+    model: &SharedModel,
+) -> Result<(Desktop, Box<dyn NoticeSink>), String> {
+    let file = app
+        .internal_data_path()
+        .ok_or("the app has no private directory")?
+        .join(FILE_NAME);
+    let stored: StoredPrefs = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let prefs = stored.to_prefs();
+    mobile_notify::set_background_delivery(!stored.background_off);
+    i18n::set_language(prefs.effective_language());
+
+    let (sender, requests) = shell_channel(waker);
+    // Reply and "mark as read" must work with no frame being drawn.
+    sender.attach_model(model.clone());
+    model
+        .lock()
+        .set_background(!FOREGROUND.load(Ordering::SeqCst));
+    hub(|h| {
+        h.file = file;
+        h.prefs = prefs;
+        h.stored = stored;
+        h.model = Some((model.clone(), sender, waker.clone()));
+    });
+    publish_labels();
+    mobile_notify::set_leave_handler(Box::new(|| {
+        let stay = mobile_notify::background_delivery() && hub(|h| h.signed_in);
+        if stay {
+            call_java("background", |env, object| {
+                env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
+                Ok(())
+            });
+        }
+        stay
+    }));
+    let desktop = Desktop {
+        hooks: Box::new(Hooks),
+        requests,
+    };
+    Ok((desktop, Box::new(Sink)))
+}
+
+/// The app is quitting: the connection ends, so the service and a ringing call go.
+pub(crate) fn stop() {
+    set_service(false);
+    call_over("", "");
+}
+
+struct Hooks;
+
+impl DesktopHooks for Hooks {
+    fn app_prefs(&mut self) -> Option<AppPrefs> {
+        // Read every frame: also where the background switch is noticed.
+        if mobile_notify::background_delivery() == hub(|h| h.stored.background_off) {
+            save_if_changed();
+        }
+        Some(hub(|h| h.prefs.clone()))
+    }
+
+    fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
+        let language_changed = hub(|h| {
+            let changed = h.prefs.language != prefs.language;
+            h.prefs = prefs.clone();
+            changed
+        });
+        save_if_changed();
+        if language_changed {
+            i18n::set_language(prefs.effective_language());
+            publish_labels();
+        }
+    }
+
+    fn status_changed(&mut self, status: &ShellStatus) {
+        apply_status(status);
+    }
+}
+
+struct Sink;
+
+impl NoticeSink for Sink {
+    fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus) {
+        let Some((model, ..)) = model() else {
+            return;
+        };
+        let pending = model.lock().state().pending_mute_updates().to_vec();
+        let (now_ms, minute) = notify_rules::local_now();
+        let locked = zalor_ui::app_lock_ui::is_locked();
+        let post = hub(|h| {
+            let mutes =
+                mobile_notify::mutes_with_pending(&h.prefs.mutes, &pending, h.prefs.mutes_synced);
+            let mut rules = Rules::from_prefs(&h.prefs);
+            rules.mutes = &mutes;
+            if !notify_rules::should_notify(rules.enabled, status, &notice.conv)
+                || !rules.notice_allowed(&notice, now_ms, minute)
+            {
+                return None;
+            }
+            let preview = notify_rules::shows_preview(&h.prefs.notify, notice.group);
+            let silent = !h.prefs.notify.sound;
+            Some((
+                h.board.push(notice, preview, locked, Instant::now()),
+                silent,
+            ))
+        });
+        if let Some((post, silent)) = post {
+            show(&post, silent);
+        }
+    }
+
+    fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
+        let (now_ms, _) = notify_rules::local_now();
+        let locked = zalor_ui::app_lock_ui::is_locked();
+        let (allowed, silent) = hub(|h| {
+            let rules = Rules::from_prefs(&h.prefs);
+            (rules.call_allowed(&notice, now_ms), !h.prefs.notify.sound)
+        });
+        let (mut title, text) = notify_rules::call_content(&notice);
+        if locked {
+            "Zalo".clone_into(&mut title);
+        }
+        match notice {
+            CallNotice::Incoming { call_id, .. } if allowed => {
+                hub(|h| h.ringing = Some((call_id, title.clone())));
+                ring(call_id, &title, &text, silent);
+            }
+            CallNotice::Over { call_id, text } => {
+                let name = hub(|h| {
+                    h.ringing
+                        .take_if(|(id, _)| *id == call_id)
+                        .map(|(_, name)| name)
+                });
+                if let Some(name) = name {
+                    let missed = if text == t("call.missed") { &text } else { "" };
+                    call_over(&name, missed);
+                }
+            }
+            CallNotice::Incoming { .. } => {}
+        }
+    }
+
+    fn batch_applied(&mut self, status: &ShellStatus) {
+        apply_status(status);
+    }
+}
+
+/// Signed in or out, and which conversations are still unread.
+fn apply_status(status: &ShellStatus) {
+    let (read, signed_in, changed, open) = hub(|h| {
+        let changed = h.signed_in != status.signed_in;
+        h.signed_in = status.signed_in;
+        if !status.signed_in {
+            if changed {
+                h.board = Board::default();
+            }
+            return (Vec::new(), false, changed, None);
+        }
+        let open = h
+            .open
+            .take()
+            .and_then(|conv| Some((conv, h.model.as_ref()?.1.clone())));
+        (h.board.unread(&status.unread_convs), true, changed, open)
+    });
+    if let Some((conv, sender)) = open {
+        sender.send(ShellRequest::OpenConversation(conv));
+    }
+    for conv in read {
+        cancel(&conv);
+    }
+    set_service(signed_in && mobile_notify::background_delivery());
+    if changed {
+        if signed_in {
+            ask_permission(false);
+        } else {
+            call_java("cancelAll", |env, object| {
+                env.call_method(object, jni_str!("cancelAll"), jni_sig!("()V"), &[])?;
+                Ok(())
+            });
+        }
+    }
+}
+
+/// Writes the settings the rules need when they differ from the file.
+fn save_if_changed() {
+    let background = mobile_notify::background_delivery();
+    let change = hub(|h| {
+        let now = StoredPrefs::from_prefs(&h.prefs, background);
+        (now != h.stored).then(|| {
+            let switched_on = h.stored.background_off && background;
+            let switched = h.stored.background_off == background;
+            h.stored = now.clone();
+            (now, h.file.clone(), h.signed_in, switched, switched_on)
+        })
+    });
+    let Some((stored, file, signed_in, switched, switched_on)) = change else {
+        return;
+    };
+    let tmp = file.with_extension("tmp");
+    let written = serde_json::to_vec(&stored)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| std::fs::write(&tmp, bytes))
+        .and_then(|()| std::fs::rename(&tmp, &file));
+    if let Err(e) = written {
+        log::warn!("the notification settings are not saved: {e}");
+    }
+    if switched {
+        set_service(signed_in && background);
+    }
+    if switched_on {
+        ask_permission(true);
+    }
+}
+
+// ---- calls into Java ---------------------------------------------------------------------------
+
+fn call_java(what: &str, call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<()>) {
+    let Some(java) = hub(|h| h.java.clone()) else {
+        return;
+    };
+    let result = java
+        .vm
+        .attach_current_thread(|env| -> jni::errors::Result<()> {
+            let object: &Global<JObject> = &java.object;
+            let done = call(env, object.as_ref());
+            if done.is_err() {
+                env.exception_clear();
+            }
+            done
+        });
+    if let Err(e) = result {
+        log::warn!("notification call {what} failed: {e}");
+    }
+}
+
+fn strings<'local>(
+    env: &mut Env<'local>,
+    values: &[&str],
+) -> jni::errors::Result<JObjectArray<'local, JString<'local>>> {
+    let array = env.new_object_type_array::<JString>(values.len(), JString::null())?;
+    for (i, value) in values.iter().enumerate() {
+        let value = env.new_string(value)?;
+        array.set_element(env, i, &value)?;
+    }
+    Ok(array)
+}
+
+/// The channel names and button labels, in the app's language.
+fn publish_labels() {
+    let labels = [
+        t("notify.channel_messages"),
+        t("notify.channel_quiet"),
+        t("notify.channel_calls"),
+        t("notify.channel_background"),
+        t("notify.service_text"),
+        t("notify.mark_read"),
+        t("notify.reply"),
+        t("notify.reply"),
+        t("notify.locked"),
+        t("notify.you"),
+    ];
+    call_java("configure", |env, object| {
+        let labels = strings(env, &labels)?;
+        env.call_method(
+            object,
+            jni_str!("configure"),
+            jni_sig!("([Ljava/lang/String;)V"),
+            &[JValue::Object(&labels)],
+        )?;
+        Ok(())
+    });
+}
+
+fn show(post: &Post, silent: bool) {
+    call_java("show", |env, object| {
+        let conv = env.new_string(post.conv.as_str())?;
+        let title = env.new_string(&post.title)?;
+        let senders: Vec<&str> = post.lines.iter().map(|l| l.sender.as_str()).collect();
+        let texts: Vec<&str> = post.lines.iter().map(|l| l.text.as_str()).collect();
+        let senders = strings(env, &senders)?;
+        let texts = strings(env, &texts)?;
+        let times: Vec<i64> = post.lines.iter().map(|l| l.ts_ms).collect();
+        let array = JLongArray::new(env, times.len())?;
+        array.set_region(env, 0, &times)?;
+        env.call_method(
+            object,
+            jni_str!("show"),
+            jni_sig!(
+                "(Ljava/lang/String;Ljava/lang/String;Z[Ljava/lang/String;[Ljava/lang/String;[JZZZ)V"
+            ),
+            &[
+                JValue::Object(&conv),
+                JValue::Object(&title),
+                JValue::Bool(post.group),
+                JValue::Object(&senders),
+                JValue::Object(&texts),
+                JValue::Object(&array),
+                JValue::Bool(post.actions),
+                JValue::Bool(post.alert),
+                JValue::Bool(silent),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+fn cancel(conv: &ConvId) {
+    call_java("cancel", |env, object| {
+        let conv = env.new_string(conv.as_str())?;
+        env.call_method(
+            object,
+            jni_str!("cancel"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&conv)],
+        )?;
+        Ok(())
+    });
+}
+
+fn ring(call_id: u32, title: &str, text: &str, silent: bool) {
+    call_java("call", |env, object| {
+        let title = env.new_string(title)?;
+        let text = env.new_string(text)?;
+        env.call_method(
+            object,
+            jni_str!("call"),
+            jni_sig!("(ILjava/lang/String;Ljava/lang/String;Z)V"),
+            &[
+                JValue::Int(call_id.cast_signed()),
+                JValue::Object(&title),
+                JValue::Object(&text),
+                JValue::Bool(silent),
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+fn call_over(title: &str, missed: &str) {
+    call_java("callOver", |env, object| {
+        let title = env.new_string(title)?;
+        let missed = env.new_string(missed)?;
+        env.call_method(
+            object,
+            jni_str!("callOver"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&title), JValue::Object(&missed)],
+        )?;
+        Ok(())
+    });
+}
+
+fn set_service(wanted: bool) {
+    call_java("service", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("service"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(wanted)],
+        )?;
+        Ok(())
+    });
+}
+
+fn ask_permission(again: bool) {
+    call_java("askPermission", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("askPermission"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(again)],
+        )?;
+        Ok(())
+    });
+}
+
+// ---- calls from Java ---------------------------------------------------------------------------
+
+/// Runs `f` with the Java string as a Rust one; `R::default()` if that fails.
+fn with_string<R: Default>(
+    mut env: EnvUnowned<'_>,
+    string: &JString<'_>,
+    f: impl FnOnce(String) -> R,
+) -> R {
+    env.with_env(|env| Ok::<_, jni::errors::Error>(f(string.try_to_string(env)?)))
+        .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+/// The conversation, if a notification button may still act on it.
+fn actionable(state: &State, conv: &ConvId) -> bool {
+    state.account().is_some() && !state.is_hidden(conv) && !zalor_ui::app_lock_ui::is_locked()
+}
+
+/// A notification button that acts on the model. Returns whether it did.
+fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
+    let Some((model, sender, _)) = model() else {
+        return false;
+    };
+    if !actionable(model.lock().state(), conv) {
+        return false;
+    }
+    sender.send(request);
+    hub(|h| h.board.remove(conv));
+    true
+}
+
+fn reconnect(wanted: bool) {
+    if wanted && let Some((model, ..)) = model() {
+        model.lock().dispatch(zalor_model::Command::NetworkChanged);
+    }
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeAttach<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    object: JObject<'local>,
+) {
+    env.with_env(|env| {
+        let java = Java {
+            vm: env.get_java_vm()?,
+            object: Arc::new(env.new_global_ref(&object)?),
+        };
+        hub(|h| h.java = Some(java));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
+    // Attached after `start`: the labels and the state it could not deliver.
+    if model().is_some() {
+        publish_labels();
+    }
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    foreground: bool,
+) {
+    FOREGROUND.store(foreground, Ordering::SeqCst);
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    model.lock().set_background(!foreground);
+    // A frame reports the window again.
+    waker.wake();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeOpen<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+) {
+    with_string(env, &conv, |conv| {
+        let conv = ConvId::new(conv);
+        let now = hub(|h| {
+            let sender = h
+                .model
+                .as_ref()
+                .filter(|_| h.signed_in)
+                .map(|m| m.1.clone());
+            if sender.is_none() {
+                h.open = Some(conv.clone());
+            }
+            sender
+        });
+        if let Some(sender) = now {
+            sender.send(ShellRequest::OpenConversation(conv));
+        }
+    });
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeReply<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+    text: JString<'local>,
+) -> bool {
+    env.with_env(|env| {
+        let conv = ConvId::new(conv.try_to_string(env)?);
+        let text = text.try_to_string(env)?;
+        let request = ShellRequest::Reply {
+            conv: conv.clone(),
+            text: text.trim().to_owned(),
+        };
+        Ok::<_, jni::errors::Error>(!text.trim().is_empty() && conversation_request(&conv, request))
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeMarkRead<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+) -> bool {
+    with_string(env, &conv, |conv| {
+        let conv = ConvId::new(conv);
+        conversation_request(&conv.clone(), ShellRequest::MarkRead(conv))
+    })
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeDismissed<'local>(
+    env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    conv: JString<'local>,
+) {
+    with_string(env, &conv, |conv| {
+        hub(|h| h.board.remove(&ConvId::new(conv)));
+    });
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeDecline<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    call_id: i32,
+) {
+    let Some((model, ..)) = model() else {
+        return;
+    };
+    let mut core = model.lock();
+    if core.state().call().and_then(|c| c.call_id) == Some(call_id.cast_unsigned()) {
+        core.call_intent(State::decline_call);
+    }
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeNetworkAvailable<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    network: i64,
+) {
+    reconnect(hub(|h| h.network.available(network, Instant::now())));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeNetworkLost<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    network: i64,
+) {
+    hub(|h| h.network.lost(network));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeWoke<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+) {
+    reconnect(hub(|h| h.network.woke(Instant::now())));
+}

@@ -203,7 +203,9 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 ```
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
-until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
+until the old one is removed (which also removes the login). Its permissions are `INTERNET`,
+`ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` and
+`POST_NOTIFICATIONS` (asked once, after signing in).
 
 Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
 (read from the content rect, polled because winit does not report changes), the Back key, and a
@@ -239,12 +241,43 @@ What the app does for the phone:
 
 Not tried on a device or emulator: none of the above has run. Also open:
 
-- No notifications and no foreground service: nothing arrives once Android stops the process
-  (§4 item 7).
 - Logging in may end the account's desktop or web session (§4 item 6).
 - Calls, camera and screen share are not built; recording a voice message fails without the
   microphone permission, which is not asked for.
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
-- Settings (theme, language, app lock) are not saved between runs.
+- Only the settings notifications need (and theme and language) are saved between runs.
 - The CI check (item 14).
+
+### Background delivery and notifications
+
+zalor cannot receive Zalo's push messages, so messages arrive only while the process holds its
+own websocket. `DeliveryService` is a foreground service that does nothing but keep the process
+there, with a low-importance ongoing notification. It runs while signed in and can be turned off
+(Settings, Notifications, "Keep receiving messages in the background").
+
+Service type, at target SDK 35:
+
+- `dataSync` is limited to 6 hours in 24 in the background, then `onTimeout`
+  ([timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout)).
+- `remoteMessaging` is documented as transferring text messages from one device to another for
+  continuity when the user switches devices, which is not what a chat client does.
+- `specialUse` covers valid cases no other type does, with no time limit; it needs a
+  `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` explanation that Google Play reviews
+  ([types](https://developer.android.com/develop/background-work/services/fgs/service-types)).
+
+zalor uses `specialUse`. The service is started only from the foreground (Android 12 refuses
+background starts), takes no wake lock and is not restarted after a reboot. It cannot outlive
+the activity, which owns the connection: swiping zalor away from recents ends delivery. Back on
+the chat list therefore moves the app to the background instead of quitting.
+
+`Notify.java` posts what `apps/zalor-android/src/notify.rs` decides. The rules are
+`zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
+chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
+(`Command::NetworkChanged`). Incoming calls can be declined from the notification but not
+answered: Android builds have no call audio.
+
+To confirm on a device: delivery over hours with the screen off (Doze can delay it, and some
+vendors kill foreground services anyway), battery use in the background (including that the
+suspended UI does not spin), reconnecting on a Wi-Fi to mobile switch, inline reply on the lock
+screen, the permission prompt, and Back leaving the app running.

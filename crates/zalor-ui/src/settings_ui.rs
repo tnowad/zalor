@@ -622,6 +622,22 @@ fn notification_switches(
         Some(t("settings.follow_system_dnd_hint")),
         on,
     );
+    if cfg!(target_os = "android") {
+        background_delivery_switch(ui);
+    }
+}
+
+/// Android only: the foreground service that keeps messages arriving.
+fn background_delivery_switch(ui: &mut Ui) {
+    let mut on = crate::mobile_notify::background_delivery();
+    switch(
+        ui,
+        &mut on,
+        t("settings.background_delivery"),
+        Some(t("settings.background_delivery_hint")),
+        true,
+    );
+    crate::mobile_notify::set_background_delivery(on);
 }
 
 pub(crate) fn notifications(

@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.app.NativeActivity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.ViewGroup;
 
@@ -23,6 +24,13 @@ public class ZalorActivity extends NativeActivity {
         ime = new ImeView(this);
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
+        Notify.attach(this);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Notify.open(intent);
     }
 
     public void imeStart(int epoch, String text, int start, int end, boolean password) {

@@ -89,6 +89,7 @@ mod msg_select;
 mod speech_ui;
 pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
+pub mod mobile_notify;
 mod multi_actions;
 pub mod mute;
 mod muted_callers_ui;
@@ -97,6 +98,7 @@ mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;
 mod noti_center;
+pub mod notify_rules;
 mod password_ui;
 #[cfg(test)]
 mod perf_tests;

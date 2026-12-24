@@ -8,6 +8,7 @@
 
 mod gallery;
 mod live;
+mod notify;
 
 use std::time::Duration;
 
@@ -88,13 +89,15 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
-    let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), None)?;
+    let (desktop, notices) = notify::start(&app, &waker, &model)?;
+    let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), Some(notices))?;
 
     let options = LaunchOptions {
         app_id: "io.github.tnowad.zalor".into(),
         ..LaunchOptions::default()
     };
-    let result = launch_android(&options, &waker, model.clone(), app);
+    let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));
+    notify::stop();
 
     model.lock().dispatch(Command::Shutdown);
     client.join(Duration::from_secs(3));
