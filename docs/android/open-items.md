@@ -9,7 +9,8 @@ history). Call gaps are in [calls.md](calls.md), request shapes in
 
 - Share a sticker pack to a friend (message shape now in android-endpoints.md).
 - OA buttons: `action.query.hide`, popups and zinstant actions do nothing.
-- QR scanning: screen only, no webcam.
+- QR scanning: chat pictures, picture files and the screen; no webcam or Android camera.
+- Quick-reply chips: the `quickReply` field's shape on the web session is not verified live.
 - "Read aloud": no voice on web or Android.
 - "To calendar": no Android calendar intent.
 
@@ -38,8 +39,6 @@ Android equivalents before the items below can be built there.
 ### 2. Message actions and conversation view
 - [ ] Per-conversation chat theme / background, shared with the other side — ❌ — zalor has one local avatar background; incoming theme changes are Unsupported — M — yes — msgType `chat.sync.theme` (type 29, `ih4`: id, backgroundUrl, actionBarColor); key:chat_theme_changed_by_friend, optionM_bg; layout:sticky_chat_themes_content. Note: left, needs user decision (desktop never sends this type); an incoming change now reads "The chat theme was changed"
 - [ ] Quick personal "remind me about this message" (1 h, later today, tomorrow) — 🟡 — zalor makes a shared reminder through the full dialog only — S — yes — key:remind_chat_msg_item_*; layout:remind_chat_message_view. Note: left: Android's personal reminder was not traced, and zalor's reminder is shared with the chat, so a one-click preset would notify the other side
-- [ ] Read a message aloud ("Speak") — ❌ — server TTS with a quota (endpoint not traced); desktop could use system TTS instead — M — yes — key:item_cm_text_to_speech, text_to_speech_limit_quota. Note: left: server endpoint not traced
-- [ ] Quick-reply chips under messages (mainly Official Accounts) — ❌ — — M — yes — `ui/chat/widget/quickreply/QuickReplySuggestionContainer`, envelope field `quickReply` (`h04`, `qa4`). Note: left: the envelope field's shape on the web session was not traced
 - [ ] Unsafe-link warning on messages and before opening/sharing — ❌ — links open directly; data source of the verdict not traced — M — yes — key:unsafe_link_warning, unsafe_link_warning_bubble, unsafe_link_share_subtitle_dialog. Note: left: verdict source not traced
 - [ ] Inline video autoplay (muted) with Always/Wi-Fi/Off — ❌ — also a PC gap in parity.md — M — yes — key:setting_video_auto_play, setting_video_mode_auto_play_*; layout:chat_row_video_inline. Note: left: needs inline video playback in the message log (larger than this pass)
 - [ ] View-once / self-destructing "secret" photo or message (open once, replay once, screenshot notice) — ❌ — zalor has conversation TTL only; strings look LEGACY, confirm live before building — L — adapted (screenshot detection android-only) — key:snap_*, secrete_dialog_title, secrete_3_secs. Note: left: needs confirmation on a live account first
@@ -337,7 +336,6 @@ and get the account flagged) or not doing the feed. Spike this before planning a
 The same applies to a future zalor Android build. The video channel (REST) and contact/privacy calls do not depend on it.
 
 ### Contacts and friend discovery
-- [ ] Scan a QR code (camera, or from a picture) — ❌ — Android scans to add friend, join group, open link; zalor only shows "My QR code" (and already confirms nothing by scanning). Desktop: decode an image file, clipboard or screen grab; camera on Android needs CAMERA — M — adapted — STR qrcode_scan_qrcode, qrcode_gallery; `zqrcode`, ScanQRCodeView — **Left: another agent owns QR reading.**
 - [ ] My QR: save, share, change/revoke the code — 🟡 — zalor shows it (`friend/mget-qr`), no save/share/change — S — yes — qrcode_save_to_gallery, qrcode_share, qrcode_change_code_warning; MyQRView — **Save and copy done (click the code, the picture viewer opens). Change/revoke left: no call read for it.**
 - [ ] Reject all requests / delete several or all suggestions — ❌ — zalor dismisses one at a time — S — yes — suggestfriend_ask_to_delete_all; `/api/friend/rejectall`, `/api/friend/removeallsuggest` — **Left: `rejectall`/`removeallsuggest` are signed with mobile-login keys; looping single rejects would be automation.**
 - [ ] Least-interacted friends review (no contact 90 days; bulk unfriend or block from activities) — ❌ — ACCOUNT RISK if bulk unfriend is unthrottled — M — yes — relation_review_*; RelationReviewView — **Left: needs full message history to be truthful, and bulk unfriend needs a user decision.**
