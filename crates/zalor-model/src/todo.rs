@@ -496,13 +496,7 @@ impl TodoState {
 
     /// The counts of `tab` (the sub-tab labels and the menu), over the tasks `shown` lets
     /// through.
-    pub fn counts(
-        &self,
-        tab: Tab,
-        me: &UserId,
-        now: i64,
-        shown: impl Fn(&Task) -> bool,
-    ) -> Counts {
+    pub fn counts(&self, tab: Tab, me: &UserId, now: i64, shown: impl Fn(&Task) -> bool) -> Counts {
         let mut n = Counts::default();
         for t in self.tasks.values().filter(|t| shown(t)) {
             let c = t.class(me, now);
