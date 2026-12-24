@@ -274,8 +274,9 @@ Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply
 at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
-archive is not encrypted: it holds your chat cache and message history in readable form, so keep it
-somewhere private.
+archive holds your chat cache and message history. Export can take a password (Argon2id key,
+AES-256-GCM, `apps/zalor/src/backup_crypt.rs`), asked for again on restore and unrecoverable if
+forgotten. Without one the file is readable by anyone who has it, so keep it somewhere private.
 
 ## Desktop search
 
