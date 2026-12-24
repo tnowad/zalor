@@ -26,6 +26,7 @@ pub struct Dropdown<'a> {
     name: &'a str,
     width: Width,
     enabled: bool,
+    placeholder: &'a str,
 }
 
 impl<'a> Dropdown<'a> {
@@ -37,6 +38,7 @@ impl<'a> Dropdown<'a> {
             name,
             width: Width::Fit,
             enabled: true,
+            placeholder: "",
         }
     }
 
@@ -50,6 +52,12 @@ impl<'a> Dropdown<'a> {
     /// Fills the width left.
     pub fn full_width(mut self) -> Self {
         self.width = Width::Full;
+        self
+    }
+
+    /// Shown while `current` is none of the options.
+    pub fn placeholder(mut self, placeholder: &'a str) -> Self {
+        self.placeholder = placeholder;
         self
     }
 
@@ -70,7 +78,7 @@ impl<'a> Dropdown<'a> {
         let value = options
             .iter()
             .find(|(v, _)| v == current)
-            .map_or("", |(_, label)| label.as_ref());
+            .map_or(self.placeholder, |(_, label)| label.as_ref());
         // Text inset and the room of the caret.
         let extra = space::M + space::M + size::ICON_SMALL + space::M;
         let widest = options
@@ -85,7 +93,17 @@ impl<'a> Dropdown<'a> {
                     .size()
                     .x
             })
-            .fold(0.0_f32, f32::max);
+            .fold(0.0_f32, f32::max)
+            .max(
+                ui.painter()
+                    .layout_no_wrap(
+                        self.placeholder.to_owned(),
+                        theme::regular(text::SMALL),
+                        Color32::PLACEHOLDER,
+                    )
+                    .size()
+                    .x,
+            );
         let room = ui.available_width();
         let width = match self.width {
             Width::Fit => (widest + extra).max(size::BUTTON_MIN_WIDTH).min(room),
@@ -178,15 +196,25 @@ fn list<T: Clone + PartialEq, L: AsRef<str>>(
                 for (i, (option, label)) in options.iter().enumerate() {
                     let selected = *current == *option;
                     let item = item(ui, button.id.with(i), label.as_ref(), selected);
-                    if selected && let Some(keyboard) = opened {
+                    // With nothing chosen the keyboard starts on the first option.
+                    let start = selected || (i == 0 && !options.iter().any(|(v, _)| v == current));
+                    if start && let Some(keyboard) = opened {
                         item.scroll_to_me(Some(egui::Align::Center));
                         if keyboard {
                             item.request_focus();
                         }
                     }
-                    if item.clicked() && !selected {
-                        *current = option.clone();
-                        changed = true;
+                    if item.clicked() {
+                        // The keyboard goes back to the button, not to nowhere.
+                        if item.has_focus() {
+                            button.request_focus();
+                        }
+                        if !selected {
+                            *current = option.clone();
+                            changed = true;
+                        }
+                        // The popup closes itself for a pointer, not for a key.
+                        ui.close();
                     }
                 }
             });

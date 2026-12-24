@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 use egui::{RichText, Ui};
 use zalor_audio::devices::{self, CallDevices};
 
+use crate::components::dropdown::Dropdown;
+use crate::components::section::card;
+use crate::components::switch;
 use crate::i18n::t;
 use crate::theme;
 
@@ -119,68 +122,40 @@ impl PageState {
     }
 }
 
-/// What a picker shows for the saved device `want`: its name when it is listed, else "Default
-/// device".
-fn shown_name(want: Option<&str>, available: &[String]) -> String {
-    devices::resolve(want, available)
-        .map_or_else(|| t("calls.default_device").to_owned(), str::to_owned)
-}
-
-/// What a picker returns.
-enum Choice {
-    Default,
-    Device(String),
-}
-
-impl Choice {
-    fn name(self) -> Option<String> {
-        match self {
-            Self::Default => None,
-            Self::Device(n) => Some(n),
-        }
-    }
-}
-
 /// One picker: "Default device" and every listed device. Returns the new choice when it changed.
+#[allow(clippy::option_option, reason = "unchanged, the default, or a device")]
 fn picker(
     ui: &mut Ui,
-    id: &str,
+    (id, name): (&str, &str),
     want: Option<&str>,
     available: &[String],
     enabled: bool,
     empty_text: &'static str,
-) -> Option<Choice> {
-    let shown = if enabled {
-        shown_name(want, available)
+) -> Option<Option<String>> {
+    let mut options = Vec::new();
+    // With nothing to pick the field says so instead.
+    if enabled {
+        options.push((None, t("calls.default_device")));
+        options.extend(available.iter().map(|n| (Some(n.clone()), n.as_str())));
+    }
+    // A saved device that is not listed stays chosen, under the default's name, so that picking
+    // "Default device" forgets it.
+    let mut chosen = want.map(str::to_owned);
+    let placeholder = if enabled {
+        "calls.default_device"
     } else {
-        t(empty_text).to_owned()
+        empty_text
     };
-    let mut picked = None;
-    ui.add_enabled_ui(enabled, |ui| {
-        crate::settings_ui::dropdown(ui, id, &shown, |ui| {
-            let current = devices::resolve(want, available);
-            if ui
-                .selectable_label(current.is_none(), t("calls.default_device"))
-                .clicked()
-            {
-                picked = Some(Choice::Default);
-            }
-            for name in available {
-                if ui
-                    .selectable_label(current == Some(name.as_str()), name)
-                    .clicked()
-                {
-                    picked = Some(Choice::Device(name.clone()));
-                }
-            }
-        });
-    });
-    picked
+    Dropdown::new(id, name)
+        .width(PICKER_WIDTH)
+        .enabled(enabled)
+        .placeholder(t(placeholder))
+        .show(ui, &options, &mut chosen)
+        .then_some(chosen)
 }
 
-fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    crate::dialogs::card(ui, title, body);
-}
+/// How wide a device picker is where there is room.
+const PICKER_WIDTH: f32 = 320.0;
 
 /// The Calls page.
 pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
@@ -191,45 +166,44 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
     let before = d.clone();
     let lists = state.shown.clone();
 
-    section(ui, t("calls.microphone"), |ui| {
+    card(ui, t("calls.microphone"), |ui| {
         if let Some(c) = picker(
             ui,
-            "zalor-call-mic",
+            ("zalor-call-mic", t("calls.microphone")),
             d.input.as_deref(),
             &lists.mics,
             true,
             "calls.default_device",
         ) {
-            d.input = c.name();
+            d.input = c;
         }
-        ui.checkbox(&mut d.block_without_mic, t("calls.block_without_mic"));
+        let label = t("calls.block_without_mic");
+        switch::setting(ui, &mut d.block_without_mic, label, None, true);
     });
-    section(ui, t("calls.speaker"), |ui| {
+    card(ui, t("calls.speaker"), |ui| {
         if let Some(c) = picker(
             ui,
-            "zalor-call-speaker",
+            ("zalor-call-speaker", t("calls.speaker")),
             d.output.as_deref(),
             &lists.speakers,
             true,
             "calls.default_device",
         ) {
-            d.output = c.name();
+            d.output = c;
         }
-        ui.checkbox(
-            &mut d.block_without_speaker,
-            t("calls.block_without_speaker"),
-        );
+        let label = t("calls.block_without_speaker");
+        switch::setting(ui, &mut d.block_without_speaker, label, None, true);
     });
-    section(ui, t("calls.camera"), |ui| {
+    card(ui, t("calls.camera"), |ui| {
         if let Some(c) = picker(
             ui,
-            "zalor-call-camera",
+            ("zalor-call-camera", t("calls.camera")),
             d.camera.as_deref(),
             &lists.cameras,
             !lists.cameras.is_empty(),
             "calls.camera_empty",
         ) {
-            d.camera = c.name();
+            d.camera = c;
         }
     });
     ui.label(
@@ -247,10 +221,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_saved_device_that_is_gone_shows_as_the_default() {
+    fn a_saved_device_that_is_gone_shows_as_the_default_and_can_be_forgotten() {
         let have = vec!["Built-in".to_owned()];
-        assert_eq!(shown_name(Some("Built-in"), &have), "Built-in");
-        assert_eq!(shown_name(Some("Gone"), &have), t("calls.default_device"));
-        assert_eq!(shown_name(None, &have), t("calls.default_device"));
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut picked = None;
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut found = Vec::new();
+            let mut output = ctx.run_ui(input, |ui| {
+                let ids = ("mic", "Microphone");
+                let choice = picker(ui, ids, Some("Gone"), &have, true, "calls.default_device");
+                picked = choice.or(picked.take());
+            });
+            output.textures_delta.clear();
+            for s in &output.shapes {
+                if let egui::Shape::Text(text) = &s.shape
+                    && text.galley.text() == t("calls.default_device")
+                {
+                    found.push(text.pos + text.galley.rect.center().to_vec2());
+                }
+            }
+            (found, picked.clone())
+        };
+        let click = |at, pressed| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(Vec::new());
+        let (shown, _) = frame(Vec::new());
+        assert_eq!(shown.len(), 1, "the field says Default device");
+        frame(click(shown[0], true));
+        frame(click(shown[0], false));
+        frame(Vec::new());
+        let (shown, choice) = frame(Vec::new());
+        assert_eq!(choice, None, "nothing is changed by itself");
+        let item = shown[shown.len() - 1];
+        frame(click(item, true));
+        let (_, choice) = frame(click(item, false));
+        assert_eq!(choice, Some(None));
     }
 }

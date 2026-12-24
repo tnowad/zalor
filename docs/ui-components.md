@@ -30,11 +30,15 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | One of a few choices, all in view | `radio::show(ui, id, &[(value, label)], &mut current)`; `Radio::new(id, selected, label)` for one line |
 | One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
 | The padded body of a modal with its own buttons | `dialog::body(ui, ..)` |
+| A setting bound to a `bool` | `switch::setting(ui, &mut value, label, hint, enabled)` |
+| A settings line with a dropdown or a button | `section::setting(ui, label, hint, control_width, ..)`: the control drops under the words where narrow |
 | "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
 
 A setting that applies at once is a `Switch`, not a `Checkbox`. `Checkbox` and `Switch` leave the
 value to the caller (flip it when clicked); `radio::show` and `Dropdown` set it and return true.
-`name` of a `Dropdown` is read aloud, not painted: draw a label beside it where one is needed.
+`name` of a `Dropdown` is read aloud, not painted: draw a label beside it where one is needed;
+`.placeholder(text)` is shown while nothing is chosen. `TextField::width(w)` narrows a field;
+`cancel_label` on `Footer` and `ConfirmDialog` rewords "Cancel".
 
 Item widgets (`ListRow`, `Switch`, `Checkbox`, `Radio`) take an `egui::Id`, so lists can build one from the item's key;
 screen-level ones (`ConfirmDialog`, `TextField`, `tabs`, `Toast`) take a static `&str`.

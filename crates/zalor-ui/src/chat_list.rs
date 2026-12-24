@@ -1576,21 +1576,6 @@ fn paint_time_and_pin(
     x
 }
 
-/// Paints an unread badge whose right edge is at `right_center.x`, vertically centred on it.
-/// `muted` draws the grey variant (for when the model knows muted conversations).
-pub(crate) fn paint_badge(
-    painter: &egui::Painter,
-    p: &Palette,
-    unread: u32,
-    right_center: Pos2,
-    muted: bool,
-) -> Rect {
-    Badge::new(unread)
-        .cap(badge::CAP_CHAT_LIST)
-        .muted(muted)
-        .paint(painter, p, right_center)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1618,7 +1603,11 @@ mod tests {
         let mut rect = Rect::NOTHING;
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = theme::palette(ui);
-            rect = paint_badge(ui.painter(), p, 120, Pos2::new(300.0, 50.0), true);
+            rect = Badge::new(120).cap(badge::CAP_CHAT_LIST).muted(true).paint(
+                ui.painter(),
+                p,
+                Pos2::new(300.0, 50.0),
+            );
         });
         out.textures_delta.clear();
         assert!((rect.max.x - 300.0).abs() < 0.01);

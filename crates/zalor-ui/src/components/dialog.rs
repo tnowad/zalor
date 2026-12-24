@@ -24,7 +24,8 @@ pub struct Footer<'a> {
     kind: ButtonKind,
     enabled: bool,
     busy: bool,
-    cancel: bool,
+    cancel: Option<&'a str>,
+    without_cancel: bool,
     note: Option<&'a str>,
     flush: bool,
 }
@@ -36,7 +37,8 @@ impl<'a> Footer<'a> {
             kind: ButtonKind::Primary,
             enabled: true,
             busy: false,
-            cancel: true,
+            cancel: None,
+            without_cancel: false,
             note: None,
             flush: false,
         }
@@ -62,7 +64,7 @@ impl<'a> Footer<'a> {
 
     /// Only the action: closing the dialog is the way out.
     pub fn without_cancel(mut self) -> Self {
-        self.cancel = false;
+        self.without_cancel = true;
         self
     }
 
@@ -75,6 +77,12 @@ impl<'a> Footer<'a> {
     /// No side margin: the body it is in has one already.
     pub fn flush(mut self) -> Self {
         self.flush = true;
+        self
+    }
+
+    /// Words the other button differently from "Cancel" ("No", "Stay").
+    pub fn cancel_label(mut self, label: &'a str) -> Self {
+        self.cancel = Some(label);
         self
     }
 
@@ -91,8 +99,8 @@ impl<'a> Footer<'a> {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = space::M;
                             self.confirm_button(ui, false, &mut choice);
-                            if self.cancel {
-                                cancel_button(ui, false, &mut choice);
+                            if !self.without_cancel {
+                                cancel_button(ui, self.cancel_text(), false, &mut choice);
                             }
                             if self.busy {
                                 ui.spinner();
@@ -108,8 +116,8 @@ impl<'a> Footer<'a> {
                             ui.spinner();
                         }
                         self.confirm_button(ui, true, &mut choice);
-                        if self.cancel {
-                            cancel_button(ui, true, &mut choice);
+                        if !self.without_cancel {
+                            cancel_button(ui, self.cancel_text(), true, &mut choice);
                         }
                         self.note_label(ui);
                     });
@@ -132,10 +140,10 @@ impl<'a> Footer<'a> {
         } else {
             0.0
         };
-        let cancel = if self.cancel {
-            space::M + width(t("common.cancel"))
-        } else {
+        let cancel = if self.without_cancel {
             0.0
+        } else {
+            space::M + width(self.cancel_text())
         };
         let note = self.note.map_or(0.0, |note| {
             let galley = ui.painter().layout_no_wrap(
@@ -159,6 +167,10 @@ impl<'a> Footer<'a> {
         }
     }
 
+    fn cancel_text(&self) -> &'a str {
+        self.cancel.unwrap_or_else(|| t("common.cancel"))
+    }
+
     fn confirm_button(&self, ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
         let mut button = Button::new(self.kind, self.confirm).enabled(self.enabled && !self.busy);
         if full {
@@ -170,8 +182,8 @@ impl<'a> Footer<'a> {
     }
 }
 
-fn cancel_button(ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
-    let mut button = Button::secondary(t("common.cancel"));
+fn cancel_button(ui: &mut Ui, label: &str, full: bool, choice: &mut Option<Choice>) {
+    let mut button = Button::secondary(label);
     if full {
         button = button.full_width();
     }
@@ -228,6 +240,12 @@ impl<'a> ConfirmDialog<'a> {
 
     pub fn busy(mut self, busy: bool) -> Self {
         self.footer = self.footer.busy(busy);
+        self
+    }
+
+    /// [`Footer::cancel_label`].
+    pub fn cancel_label(mut self, label: &'a str) -> Self {
+        self.footer = self.footer.cancel_label(label);
         self
     }
 
