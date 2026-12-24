@@ -444,6 +444,35 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Messages waiting to be sent stay where they are: no backup takes them, and no archive,
+    /// whoever made it, can put a queue back.
+    #[test]
+    fn the_send_queue_is_neither_backed_up_nor_restored() {
+        let root = temp("queue");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: None,
+        };
+        let queue = [
+            "outbox/1.json",
+            "outbox/1.times.json",
+            "outbox/files/1/photo.jpg",
+        ];
+        for name in queue {
+            let path = root.join("data").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"waiting").unwrap();
+            assert_eq!(place_of(name), None, "{name}");
+        }
+        assert_eq!(collect_files(&dirs, "1").unwrap(), []);
+        let old = queue.map(|n| (n.to_owned(), b"old".to_vec()));
+        write_files(&dirs, &old).unwrap();
+        for name in queue {
+            assert_eq!(fs::read(root.join("data").join(name)).unwrap(), b"waiting");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn foreign_and_newer_archives_are_refused() {
         assert!(matches!(

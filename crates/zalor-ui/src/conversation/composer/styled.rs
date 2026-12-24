@@ -16,7 +16,6 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, Stroke};
-use zalor_model::compose::utf16_to_byte;
 use zalor_model::{MessageBody, RichText, StyleKind};
 
 use super::draft::{CharStyle, LineStyle, ListKind, MAX_INDENT, MentionSpan, SIZE_DEFAULT};
@@ -61,25 +60,44 @@ pub fn format_for(style: &CharStyle, base: f32, color: Color32) -> TextFormat {
     }
 }
 
+/// The characters that styles and mentions may cover, all together. A message chooses how many
+/// it carries and how far each reaches; past this the rest are left out, so that laying it out
+/// stays proportional to its length.
+fn span_budget(chars: usize) -> usize {
+    chars.saturating_mul(8).saturating_add(4096)
+}
+
 /// Per-character styles, per-line styles and mention ranges (in characters) of a received text.
 pub fn decode(rich: &RichText) -> (Vec<CharStyle>, Vec<LineStyle>, Vec<Range<usize>>) {
     let text = &rich.text;
-    let n = text.chars().count();
-    // Character index of each byte offset that starts a char (and the end).
-    let char_of = |unit: u32| -> usize {
-        let byte = utf16_to_byte(text, unit);
-        text[..byte].chars().count()
-    };
+    // The UTF-16 offset of each character, and where the lines end: looked up, not counted
+    // again for every style.
+    let mut unit = 0u32;
+    let mut units = Vec::with_capacity(text.len());
+    let mut breaks = Vec::new();
+    for (i, c) in text.chars().enumerate() {
+        units.push(unit);
+        unit = unit.saturating_add(if c.len_utf16() == 1 { 1 } else { 2 });
+        if c == '\n' {
+            breaks.push(i);
+        }
+    }
+    let n = units.len();
+    let char_of = |unit: u32| units.partition_point(|u| *u < unit);
+    let line_of = |ch: usize| breaks.partition_point(|b| *b < ch);
     let mut chars = vec![CharStyle::default(); n];
-    let line_count = text.split('\n').count();
-    let mut lines = vec![LineStyle::default(); line_count];
-    let line_of = |ch: usize| text.chars().take(ch).filter(|c| *c == '\n').count();
+    let mut lines = vec![LineStyle::default(); breaks.len() + 1];
+    let mut budget = span_budget(n);
     for s in &rich.styles {
         let start = char_of(s.start);
         let end = char_of(s.start.saturating_add(s.len)).min(n);
         if start >= end {
             continue;
         }
+        let Some(left) = budget.checked_sub(end - start) else {
+            break;
+        };
+        budget = left;
         if s.kind.is_line_style() {
             for line in line_of(start)..=line_of(end - 1) {
                 if let Some(l) = lines.get_mut(line) {
@@ -101,11 +119,16 @@ pub fn decode(rich: &RichText) -> (Vec<CharStyle>, Vec<LineStyle>, Vec<Range<usi
             }
         }
     }
+    let mut budget = span_budget(n);
     let mentions = rich
         .mentions
         .iter()
         .map(|m| char_of(m.pos)..char_of(m.pos.saturating_add(m.len)).min(n))
         .filter(|r| !r.is_empty())
+        .map_while(|r| {
+            budget = budget.checked_sub(r.len())?;
+            Some(r)
+        })
         .collect();
     (chars, lines, mentions)
 }
@@ -146,6 +169,24 @@ pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<Bo
     let mention = p.primary;
     let mut i = 0usize;
     let n = char_starts.len();
+    // Looked up for every character, so none of these is searched from the start each time.
+    let mut mentioned = vec![false; n];
+    for r in &mentions {
+        mentioned[r.clone()].fill(true);
+    }
+    // The links are in order and do not overlap; the emoticons are in order.
+    let link_at = |i: usize| {
+        let k = link_chars.partition_point(|r| r.end <= i);
+        link_chars.get(k).is_some_and(|r| r.start <= i).then_some(k)
+    };
+    let emoticon_at = |byte: usize| {
+        emoticons
+            .binary_search_by_key(&byte, |(r, _)| r.start)
+            .ok()
+            .map(|k| &emoticons[k])
+    };
+    // The address of the last link met: one link can be many runs.
+    let mut last_url: Option<(usize, String)> = None;
     while i < n {
         if at_line_start {
             let l = lines.get(line).copied().unwrap_or_default();
@@ -170,10 +211,11 @@ pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<Bo
         }
         let byte = char_starts[i];
         // An emoticon outside mentions and links becomes its emoji.
-        if let Some((range, emoji)) = emoticons.iter().find(|(r, _)| r.start == byte) {
+        if let Some((range, emoji)) = emoticon_at(byte) {
             let end = char_at(range.end);
-            let inside = |rs: &[Range<usize>]| rs.iter().any(|r| r.start < end && i < r.end);
-            if !inside(&mentions) && !inside(&link_chars) {
+            let k = link_chars.partition_point(|r| r.end <= i);
+            let in_link = link_chars.get(k).is_some_and(|r| r.start < end);
+            if !mentioned[i..end].contains(&true) && !in_link {
                 let mut f = format_for(&styles[i], 15.0, p.text);
                 f.font_id.family = egui::FontFamily::Proportional;
                 let key = &text[range.clone()];
@@ -189,15 +231,15 @@ pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<Bo
             }
         }
         // A run of characters with one format.
-        let in_mention = mentions.iter().any(|r| r.contains(&i));
-        let link = link_chars.iter().position(|r| r.contains(&i));
+        let in_mention = mentioned[i];
+        let link = link_at(i);
         let mut j = i + 1;
         while j < n
             && styles[j] == styles[i]
-            && mentions.iter().any(|r| r.contains(&j)) == in_mention
-            && link_chars.iter().position(|r| r.contains(&j)) == link
+            && mentioned[j] == in_mention
+            && link_at(j) == link
             && !text[char_starts[j - 1]..].starts_with('\n')
-            && !emoticons.iter().any(|(r, _)| r.start == char_starts[j])
+            && emoticon_at(char_starts[j]).is_none()
         {
             j += 1;
         }
@@ -211,10 +253,13 @@ pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<Bo
             f.color = p.primary;
             f.underline = Stroke::new(1.0, p.primary);
             let len = j - i;
-            let url = crate::message_log::link_url(&text[links[k].clone()]);
+            if last_url.as_ref().is_none_or(|(last, _)| *last != k) {
+                last_url = Some((k, crate::message_log::link_url(&text[links[k].clone()])));
+            }
+            let url = last_url.as_ref().map_or("", |(_, url)| url.as_str());
             match out_links.last_mut() {
-                Some((r, u)) if *u == url && r.end == out_chars => r.end += len,
-                _ => out_links.push((out_chars..out_chars + len, url)),
+                Some((r, u)) if u == url && r.end == out_chars => r.end += len,
+                _ => out_links.push((out_chars..out_chars + len, url.to_owned())),
             }
         }
         if link.is_some() {
@@ -353,6 +398,40 @@ pub fn paint_markers(
 mod tests {
     use super::*;
     use zalor_model::{Mention, MentionKind, TextStyle};
+
+    /// A sender picks how many styles, mentions, links and emoticons a message has. Each was
+    /// searched for every character, which froze the window for seconds on every frame.
+    #[test]
+    fn a_message_full_of_styles_mentions_and_links_is_laid_out_in_one_pass() {
+        let n: u32 = 60_000;
+        let text = "www.a.vn :) \n".repeat(n as usize / 13);
+        let len = u32::try_from(text.len()).unwrap();
+        let mut rich = RichText::plain(text.clone());
+        rich.styles = (0..4000)
+            .map(|i| TextStyle {
+                start: 0,
+                len,
+                kind: if i % 2 == 0 {
+                    StyleKind::Bold
+                } else {
+                    StyleKind::BulletList
+                },
+            })
+            .collect();
+        rich.mentions = (0..4000)
+            .map(|i| Mention {
+                kind: MentionKind::All,
+                uid: "-1".into(),
+                pos: (i * 13 % (len - 1)),
+                len: 1,
+            })
+            .collect();
+        let body = MessageBody::RichText(rich);
+        let p = &crate::theme::LIGHT;
+        let (job, links) = message_job(&body, p, 300.0).expect("a text");
+        assert_eq!(links.len(), text.lines().count());
+        assert!(job.text.len() >= text.len() / 2, "the words are all there");
+    }
 
     fn rich() -> RichText {
         // "😀 Chào @An ơi :)" with bold "Chào", a mention and a bullet list.

@@ -8,10 +8,8 @@
 //! [`HD_MAX_BYTES`], the upper ends of its server-tuned `photoHDSize` / `maxHDSize`). It is not
 //! PC's paid ORIGINAL mode: the picture is still re-encoded and its metadata dropped.
 
-use std::io::Cursor;
-
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
@@ -37,19 +35,29 @@ pub struct Prepared {
     pub gif: bool,
 }
 
+/// The most pixels of a picture to send: its samples are held whole while it is resized, and an
+/// allocation that fails aborts the app, whatever a file of a few bytes claims.
+const MAX_INPUT_PIXELS: u64 = 200_000_000;
+
 /// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
 pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
         return Err(zalor_ui::i18n::t("err.photo_bytes").to_owned());
     }
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let format = image::guess_format(bytes).ok();
+    let mut decoder =
+        zalor_ui::picture::decoder_within(bytes, zalor_ui::picture::OWN).map_err(|e| match e {
+            zalor_ui::picture::Error::TooLarge { .. } => {
+                zalor_ui::i18n::t("err.photo_pixels").to_owned()
+            }
+            zalor_ui::picture::Error::Bad(e) => e.to_string(),
+        })?;
     let orientation = decoder.orientation().ok();
     let (w, h) = decoder.dimensions();
-    if w > PHOTO_MAX_INPUT_DIMENSION || h > PHOTO_MAX_INPUT_DIMENSION {
+    if w > PHOTO_MAX_INPUT_DIMENSION
+        || h > PHOTO_MAX_INPUT_DIMENSION
+        || u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS
+    {
         return Err(zalor_ui::i18n::t("err.photo_pixels").to_owned());
     }
     if format == Some(ImageFormat::Gif) {
@@ -226,7 +234,7 @@ const THUMB_MAX_BYTES: u64 = 200 * 1024;
 /// A small JPEG of a prepared photo, `None` when it is small already or cannot be made. An
 /// encrypted photo needs its own: the server cannot shrink ciphertext.
 pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(data).ok()?;
+    let img = zalor_ui::picture::decode_own(data).ok()?;
     if img.width().max(img.height()) <= THUMB_MAX_SIDE {
         return None;
     }
@@ -239,7 +247,23 @@ pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
+
+    /// A file received and sent on can claim any size; none of it is allocated.
+    #[test]
+    fn a_file_that_claims_a_huge_picture_is_refused() {
+        // A 1 x 1 GIF whose screen is 20000 x 20000, and one past the side limit.
+        for side in [20_000u16, u16::MAX] {
+            let mut gif = b"GIF89a".to_vec();
+            gif.extend_from_slice(&side.to_le_bytes());
+            gif.extend_from_slice(&side.to_le_bytes());
+            gif.extend_from_slice(&[0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+            gif.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0, 0x3b]);
+            assert!(prepare(&gif, "a.gif", false).is_err(), "{side}");
+        }
+    }
 
     fn png(w: u32, h: u32, alpha: bool) -> Vec<u8> {
         let img = if alpha {

@@ -127,6 +127,56 @@ pub fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The host an http(s) address names, only when it is written plainly (letters, digits, dots
+/// and hyphens, no user name), so that what is shown and compared is what is connected to.
+pub fn plain_host(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#', '\\']).next()?;
+    let host = match authority.split_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => host,
+        Some(_) => return None,
+        None => authority,
+    };
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'.' || b == b'-';
+    (!host.is_empty() && host.bytes().all(plain)).then(|| host.to_ascii_lowercase())
+}
+
+/// The fragment on an address whose download must not leave Zalo's hosts, redirects
+/// included; the transport (`zalo-client`) reads it. A fragment is never sent to a server.
+pub const ZALO_ONLY: &str = "zalor-zalo-only";
+
+/// `url` marked with [`ZALO_ONLY`] in place of any fragment of its own.
+pub fn zalo_only(url: &str) -> String {
+    let bare = url.split_once('#').map_or(url, |(bare, _)| bare);
+    format!("{bare}#{ZALO_ONLY}")
+}
+
+/// Whether `url` is an https address of one of Zalo's own domains, the ones a client fetches
+/// from without asking (the official client's widget documents come from `zadn.vn`,
+/// docs/re/pc-network.md).
+pub fn is_zalo_address(url: &str) -> bool {
+    const DOMAINS: [&str; 6] = [
+        "zalo.me",
+        "zaloapp.com",
+        "zalo.vn",
+        "zdn.vn",
+        "zadn.vn",
+        "zapps.vn",
+    ];
+    url.get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        && plain_host(url).is_some_and(|host| {
+            DOMAINS.iter().any(|d| {
+                host.trim_end_matches('.')
+                    .strip_suffix(d)
+                    .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +199,40 @@ mod tests {
         ] {
             assert_eq!(parse_link(text), None, "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn only_https_addresses_of_zalo_count() {
+        for yes in [
+            "https://zalo-zinstant.zadn.vn/a?b=1",
+            "HTTPS://Photo.ZDN.vn:443/x",
+            "https://zalo.me",
+        ] {
+            assert!(is_zalo_address(yes), "{yes}");
+        }
+        for no in [
+            "http://zalo.me/x",
+            "https://zalo.me.example.com/x",
+            "https://notzalo.me/x",
+            "https://zalo.me@example.com/x",
+            "https://example.com\\@zalo.me/x",
+            "https://example.com/?u=https://zalo.me",
+            "https://example.com#.zalo.me",
+            "https://exa%6dple.zalo.me/",
+            "https://zalo.me:abc/",
+            "https://\u{ff5a}alo.me/",
+        ] {
+            assert!(!is_zalo_address(no), "{no}");
+        }
+        assert_eq!(
+            plain_host("http://a.Example.com:8/x").as_deref(),
+            Some("a.example.com")
+        );
+        assert_eq!(plain_host("https://a b/"), None);
     }
 }

@@ -95,6 +95,8 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
   version that holds every account, writes no other account's file, keeps a passcode set on this
   computer, sets imported messages that name no account aside, and says what it left out.
+- Messages waiting to be sent (`outbox/`) are in no backup, and a restore writes nothing there:
+  an old queue is never sent again.
 
 ## Signing out
 

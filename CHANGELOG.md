@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-nightly.20261224.2
+
+This nightly is mostly about not losing messages, keeping each account's data its own and being
+honest about encrypted chats.
+
+Limits to know before you rely on it:
+
+- None of this has been tried against live Zalo, and Android and touch screens have not been
+  tried on a real phone.
+- The Android APK is test-signed (there is no release signing key yet). It does not install over
+  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
+- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
+  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
+  chats). How long the server holds messages for an app that is closed is not known.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
@@ -15,7 +28,7 @@
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
-  be read, the last known one is used, you are asked (once per chat), or the chat says it could
+  be read, the last known one is used, you are asked (the answer is kept: "without a limit" for a day at most), or the chat says it could
   not be checked. While it waits it can still be cancelled.
 
 ### Desktop
@@ -59,6 +72,9 @@
   chat you left or deleted are reached from the chat list.
 - A line over the input says offline, connecting, waiting for the phone or "Sending 3 of 12".
 - Signing out asks first when messages wait to be sent. Another account never sends them.
+- Android: a notification says how many messages were not sent (no names, no text) when that
+  happens while the app is away. Waiting messages are in no backup.
+- Android: the chosen zoom is kept after a restart.
 - Drafts now keep pasted pictures and formatting across restarts.
 - Emoji search in Vietnamese and English, with or without accents, `:name` completion,
   favourite emoji, and recent emoji kept between runs.
@@ -262,6 +278,12 @@
 - Linux: the tray icon appears when the tray starts after zalor, and the window is never left
   hidden with no tray to bring it back.
 - Linux: notifications come back when the notification service starts after zalor.
+- Leaving a chat while recording a voice message no longer leaves the microphone on: zalor asks
+  before discarding the recording, and where the recording bar goes away otherwise, it stops the
+  microphone and keeps the recording in its chat.
+- Back closes one thing at a time, also with stacked dialogs, on the call screen and in the chat
+  list's search or selection.
+- "@All" is shown and sent as "@All".
 - A sign-in that could not be used no longer deletes the account's chats on this computer or
   phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
   missing now shows the sign-in screen with the reason, and the chats come back on signing in to the
@@ -285,6 +307,12 @@
   its settings (not autostart, the save folder or trusted file types), and cannot turn privacy
   protections off.
 - An export fails instead of silently leaving a file out.
+- Very long file names are shortened, and a download still running at sign-out writes nothing
+  more.
+- Android: the sign-in and encryption keys are now sealed with a key kept in the Android
+  Keystore.
+- Android: Settings > Data & storage shows usage and can clear the cache and downloads and remove
+  other accounts' data.
 - Android: the app lock and notification settings are kept the same way as on the desktop.
 - Android: the app follows the phone's font size, its dark mode while the theme is "System", and
   a change of the phone's language while the language is "System", without a restart.
@@ -311,9 +339,23 @@
   the app's language.
 
 ### Security
+- A manipulated picture could crash zalor, and again each time its chat was opened. A picture too
+  large to show is now a warning tile with its size.
+- A message with very many links or mentions could freeze zalor. This also covers very many text
+  styles and emoticons.
+- The known ways in which a web card could close or freeze zalor are fixed. A very long one is now
+  shown shortened.
+- Web cards load by themselves only from Zalo. One from elsewhere shows the host's name and loads
+  when you press it. Photos, thumbnails and other cards still load from the address the message
+  names, which tells that server your IP address.
+- These picture, long-message and web card problems affect 0.1.1-nightly.20261224.1 and earlier
+  versions with the same code: updating is recommended.
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.
 - Linux: the folder of the single-instance socket is private to you.
+- Downloads are refused from addresses on your own computer or network, cookies are only taken
+  from and sent to Zalo's hosts (downloads send them only over https), and oversized or malformed
+  responses, files and call video are rejected.
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out
   of starred messages, recent searches, search results, to-do lists, unread badges and more

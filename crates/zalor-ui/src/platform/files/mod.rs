@@ -353,7 +353,8 @@ fn save_as(from: &Path, to: &Path, fresh: bool) -> Result<(), String> {
 
 /// The picture at `path` as an egui image for the clipboard.
 fn read_image(path: &Path) -> Result<egui::ColorImage, String> {
-    let img = image::open(path)
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let img = crate::picture::decode(&bytes)
         .map_err(|e| format!("{}: {e}", path.display()))?
         .to_rgba8();
     let size = [img.width() as usize, img.height() as usize];

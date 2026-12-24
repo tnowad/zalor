@@ -317,14 +317,12 @@ fn decode_pasted(bytes: &[u8]) -> Option<egui::ColorImage> {
     if bytes.len() > MAX_PASTED_IMAGE_BYTES {
         return None;
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_PASTED_SIDE);
-    limits.max_image_height = Some(MAX_PASTED_SIDE);
-    reader.limits(limits);
-    let rgba = reader.decode().ok()?.to_rgba8();
+    let decoder = crate::picture::decoder(bytes).ok()?;
+    let (width, height) = image::ImageDecoder::dimensions(&decoder);
+    if width > MAX_PASTED_SIDE || height > MAX_PASTED_SIDE {
+        return None;
+    }
+    let rgba = image::DynamicImage::from_decoder(decoder).ok()?.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(
         size,
