@@ -9,6 +9,8 @@
 //! swapped (`_changeDateFilter`, @13592000), and a date with one end open runs to now or from
 //! the oldest message (`onFilterDate`, @13727267).
 
+use crate::components::button::Button;
+use crate::components::text_field::TextField;
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
 use egui::{Color32, RichText, Ui};
 use zalor_model::search_filter::{FileType, Filter};
@@ -103,14 +105,16 @@ impl FilterRow {
                 ui.set_min_width(220.0);
                 menu_body(ui, |ui| {
                     ui.label(t("search.from_date"));
-                    let field = ui.text_edit_singleline(&mut self.from_text);
-                    crate::keyboard::set(&field, crate::keyboard::Kind::Date);
+                    TextField::new("search-from", &mut self.from_text)
+                        .kind(crate::keyboard::Kind::Date)
+                        .show(ui);
                     ui.label(t("search.to_date"));
-                    let field = ui.text_edit_singleline(&mut self.to_text);
-                    crate::keyboard::set(&field, crate::keyboard::Kind::Date);
+                    TextField::new("search-to", &mut self.to_text)
+                        .kind(crate::keyboard::Kind::Date)
+                        .show(ui);
                     ui.horizontal_wrapped(|ui| {
                         for (key, first, last) in PRESETS {
-                            if ui.button(t(key)).clicked() {
+                            if Button::secondary(t(key)).show(ui).clicked() {
                                 (filter.from, filter.to) =
                                     preset_range(Local::now().date_naive(), first, last);
                                 self.bad_date = false;
@@ -119,10 +123,11 @@ impl FilterRow {
                         }
                     });
                     if self.bad_date {
-                        ui.colored_label(Color32::from_rgb(0xd9, 0x30, 0x25), t("search.bad_date"));
+                        let error = theme::palette(ui).error;
+                        ui.colored_label(error, t("search.bad_date"));
                     }
                     ui.horizontal(|ui| {
-                        if ui.button(t("search.apply")).clicked() {
+                        if Button::primary(t("search.apply")).show(ui).clicked() {
                             match parse_range(&self.from_text, &self.to_text) {
                                 Some((from, to)) => {
                                     filter.from = from;
@@ -133,7 +138,7 @@ impl FilterRow {
                                 None => self.bad_date = true,
                             }
                         }
-                        if ui.button(t("search.clear")).clicked() {
+                        if Button::secondary(t("search.clear")).show(ui).clicked() {
                             clear = true;
                             ui.close();
                         }

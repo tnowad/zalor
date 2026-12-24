@@ -1,6 +1,7 @@
 //! Settings and features as search results (Zalo Android's "Settings" section of global
 //! search): typing "dark" or "privacy" offers the page that has it.
 
+use crate::components::list_row::ListRow;
 use egui::{RichText, Ui};
 use zalor_model::search::Query;
 
@@ -72,13 +73,11 @@ pub(crate) fn show(ui: &mut Ui, raw: &str) -> Option<Page> {
         ui.label(RichText::new(t("search.settings")).color(p.text_secondary));
     });
     for (label, page) in found {
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            let text = format!("{}  {label}", crate::icons::GEAR_SIX);
-            if ui.selectable_label(false, text).clicked() {
-                picked = Some(page);
-            }
-        });
+        let row = ListRow::new(egui::Id::unique(("settings-hit", label)), label)
+            .icon(crate::icons::GEAR_SIX);
+        if row.show(ui).clicked() {
+            picked = Some(page);
+        }
     }
     picked
 }

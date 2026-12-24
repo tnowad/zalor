@@ -10,6 +10,8 @@
 //! only uploads a texture when a picture's generation changed. While a camera is off (or nothing
 //! arrived yet) the avatar and name show instead.
 
+use crate::components::button::Button;
+use crate::components::menu_body;
 use std::collections::HashMap;
 
 use crate::components::scroll::finger_scroll;
@@ -133,12 +135,13 @@ fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<C
     egui::Popup::menu(&more)
         .align(egui::RectAlign::TOP_END)
         .show(|ui| {
+            ui.set_min_width(160.0);
             let scrolled = egui::ScrollArea::vertical()
                 .max_height(above.max(height))
                 .show(ui, |ui| {
+                    crate::components::touch_rows(ui);
                     for &(control, label) in rest {
-                        let entry = egui::Button::new(label).min_size(vec2(160.0, height));
-                        if ui.add(entry).clicked() {
+                        if ui.button(label).clicked() {
                             clicked = Some(control);
                         }
                     }
@@ -612,18 +615,20 @@ impl VideoView {
                 egui::Sense::click(),
             )
             .context_menu(|ui| {
-                let label = if silenced {
-                    t("group_call.unsilence")
-                } else {
-                    t("group_call.silence")
-                };
-                if ui.button(label).clicked() {
-                    action = Some(CallAction::Silence {
-                        uid: m.uid,
-                        on: !silenced,
-                    });
-                    ui.close();
-                }
+                menu_body(ui, |ui| {
+                    let label = if silenced {
+                        t("group_call.unsilence")
+                    } else {
+                        t("group_call.silence")
+                    };
+                    if ui.button(label).clicked() {
+                        action = Some(CallAction::Silence {
+                            uid: m.uid,
+                            on: !silenced,
+                        });
+                        ui.close();
+                    }
+                });
             });
         }
         let painter = ui.painter();
@@ -1009,14 +1014,8 @@ impl VideoView {
                             .color(p.text),
                     );
                     for s in items {
-                        let height = input_mode::target(ui.ctx(), 30.0);
-                        if ui
-                            .add(
-                                egui::Button::new(s.label())
-                                    .min_size(vec2(ui.available_width(), height)),
-                            )
-                            .clicked()
-                        {
+                        let share = Button::secondary(s.label()).full_width();
+                        if share.show(ui).clicked() {
                             self.shared = Some(s.clone());
                             action = Some(CallAction::ShareScreen(Some(s.clone())));
                             close = true;
@@ -1024,7 +1023,7 @@ impl VideoView {
                     }
                     ui.add_space(8.0);
                 }
-                if ui.button(t("common.cancel")).clicked() {
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
                     close = true;
                 }
                 ui.add_space(8.0);

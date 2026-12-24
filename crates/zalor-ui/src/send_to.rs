@@ -1,6 +1,7 @@
 //! The "Send to..." dialog of "Open with" and `zalor file...` launches: pick the chats that get
 //! the files. The files then go the way dropped files do (`AttachUi::send_paths`).
 
+use crate::components::button::Button;
 use std::path::PathBuf;
 
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
@@ -149,9 +150,11 @@ impl SendToDialog {
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(RichText::new(t("sendto.send")).color(p.on_primary))
-                    .fill(p.primary);
-                if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
+                if Button::primary(t("sendto.send"))
+                    .enabled(!self.picked.is_empty())
+                    .show(ui)
+                    .clicked()
+                {
                     send = true;
                 }
                 ui.label(

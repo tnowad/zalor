@@ -15,6 +15,8 @@
 //! The viewer keeps its state in the egui context, so any widget can [`open`] it; the app calls
 //! [`show`] once per frame and turns [`ViewerAction`]s into commands.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::components::button::Button;
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use egui::{
@@ -1061,7 +1063,11 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         vec2(220.0, height),
                     );
                     let label = t("viewer.qr_found");
-                    if ui.put(at, egui::Button::new(label)).clicked() {
+                    let mut under = ui.new_child(egui::UiBuilder::new().max_rect(at));
+                    let found = under
+                        .vertical_centered(|ui| Button::secondary(label).show(ui))
+                        .inner;
+                    if found.clicked() {
                         crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::Codes(codes));
                         // The result dialog is drawn under the viewer.
                         closed = true;

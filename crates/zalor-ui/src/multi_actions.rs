@@ -2,11 +2,13 @@
 //! `ConfirmManagerV2` with `STR_RECALL_SELECTED_MSG` / `STR_DELTE_SELECTED_MSG`: a message, a
 //! danger button and "No"), and the localized texts of the recall refusals.
 
-use egui::{Align, Context, Layout, RichText, Ui};
+use crate::components::dialog::{Choice, Footer};
+use crate::tokens::space;
+use egui::{Context, Ui};
 use zalor_model::recall::{self, RecallRefusal};
 
 use crate::i18n::{self, Lang, t, tf};
-use crate::{modal, theme};
+use crate::modal;
 
 /// What the dialog is asking about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,29 +60,23 @@ impl Confirm {
     }
 
     fn body(ui: &mut Ui, message: &'static str, ok: &'static str) -> Option<bool> {
-        let p = theme::palette(ui);
         let mut picked = None;
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             ui.add(egui::Label::new(t(message)).wrap());
         });
-        ui.add_space(12.0);
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), 40.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.add_space(16.0);
-                let button =
-                    egui::Button::new(RichText::new(t(ok)).color(p.on_primary)).fill(p.badge);
-                if ui.add(button).clicked() {
-                    picked = Some(true);
-                }
-                if ui.button(t("recall.no")).clicked() {
-                    picked = Some(false);
-                }
-            },
-        );
+        ui.add_space(space::L);
+        match Footer::new(t(ok))
+            .danger()
+            .cancel_label(t("recall.no"))
+            .show(ui)
+        {
+            Some(Choice::Confirm) => picked = Some(true),
+            Some(Choice::Cancel) => picked = Some(false),
+            None => {}
+        }
+        ui.add_space(space::L);
         picked
     }
 }
