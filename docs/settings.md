@@ -35,9 +35,10 @@ file that was not read in full is moved aside to `<name>.bad` before anything is
 (to `<name>.bad2` while there is a `.bad`).
 
 The app lock is kept in `app_lock.json` beside them, with a copy in the settings file. If its
-own file is damaged the copy is used; if neither can be read, and nothing says there was no
-passcode, zalor stays locked: no passcode opens it, and "Log out" on the lock screen is the way
-out.
+own file is damaged the copy is used. Damaged settings still count where the lock itself can be
+read in full, so that a file that says there is no passcode does not lock zalor. If neither can
+say, zalor stays locked: the lock screen says the file is damaged, and "Log out" is the way
+out. A passcode that an older copy (`.tmp`, `.bad`, `.bad2`) still holds opens its own account.
 
 ## Data & storage
 

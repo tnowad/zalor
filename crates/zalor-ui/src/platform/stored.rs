@@ -135,14 +135,21 @@ fn entries(value: &Map<String, Value>, other: Option<&LockStore>) -> LockStore {
     )
 }
 
-/// What the settings file says of the lock; `None` when it cannot.
+/// What the settings file says of the lock; `None` when it cannot. A damaged file still says it
+/// where the lock itself can be read in full: no passcode (`{}`), or the passcodes.
 fn lock_in_settings(bytes: &[u8]) -> Option<LockStore> {
     let Ok(file) = serde_json::from_slice::<Map<String, Value>>(bytes) else {
-        // Damaged, but the empty lock may still be there to read.
         let text = String::from_utf8_lossy(bytes);
         let (_, after) = text.split_once("\"app_lock\"")?;
-        let after = after.trim_start().strip_prefix(':')?.trim_start();
-        return after.starts_with("{}").then(LockStore::default);
+        let after = after.trim_start().strip_prefix(':')?;
+        // The first value of what follows, whatever comes after it.
+        let lock = serde_json::Deserializer::from_str(after)
+            .into_iter::<Value>()
+            .next()?;
+        return match lock {
+            Ok(Value::Object(lock)) => Some(entries(&lock, None)),
+            _ => None,
+        };
     };
     match file.get(LOCK_FIELD) {
         None => Some(LockStore::default()),
@@ -151,9 +158,25 @@ fn lock_in_settings(bytes: &[u8]) -> Option<LockStore> {
     }
 }
 
-fn unknown() -> LockStore {
+/// The passcodes an older copy of the settings still holds: a killed save's, or one set aside.
+/// Such a copy does not say there is no passcode: one may have been set since.
+fn older_passcodes(settings: &Path) -> LockStore {
+    [".tmp", ".bad2", ".bad"]
+        .into_iter()
+        .filter_map(|suffix| {
+            let mut copy = settings.as_os_str().to_owned();
+            copy.push(suffix);
+            lock_in_settings(&fs::read(copy).ok()?)
+        })
+        .find(|lock| !lock.is_empty())
+        .unwrap_or_default()
+}
+
+/// A lock that may be there and cannot be read. The passcodes of an older copy still open
+/// their own accounts.
+fn unknown(settings: &Path) -> LockStore {
     log::warn!("the app lock cannot be read: zalor stays locked until you sign out");
-    let mut store = LockStore::default();
+    let mut store = older_passcodes(settings);
     store.set(UNKNOWN_OWNER, LockEntry::unreadable());
     store
 }
@@ -171,7 +194,7 @@ pub fn load_lock(dir: &Path, settings: &Path) -> LockStore {
             if no_settings {
                 return LockStore::default();
             }
-            copy.unwrap_or_else(unknown)
+            copy.unwrap_or_else(|| unknown(settings))
         }
         read => match read
             .ok()
@@ -185,7 +208,7 @@ pub fn load_lock(dir: &Path, settings: &Path) -> LockStore {
                 }
                 lock
             }
-            None => copy.unwrap_or_else(unknown),
+            None => copy.unwrap_or_else(|| unknown(settings)),
         },
     };
     if let Err(e) = save_lock(dir, &lock) {
@@ -371,6 +394,43 @@ mod tests {
             fs::write(&settings, damage).unwrap();
             assert!(load_lock(&dir, &settings).is_empty());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_can_still_be_read_of_damaged_settings_decides_the_lock() {
+        let dir = temp_dir("evidence");
+        let settings = dir.join("settings.json");
+        let start = |damaged: &str| {
+            let _ = fs::remove_file(dir.join(LOCK_FILE));
+            fs::write(&settings, damaged).unwrap();
+            load_lock(&dir, &settings)
+        };
+        let lock = serde_json::to_string(&locked("1")).unwrap();
+        // The lock is whole in a file cut after it: the passcode still opens it.
+        let read = start(&format!(r#"{{"theme":"dark","app_lock":{lock},"files":{{"#));
+        assert!(opens(&read, "1") && read.get("2").is_none());
+        assert!(start(r#"{"app_lock": {}, "files": {"#).is_empty());
+        // Cut inside or before it: a passcode may have been there.
+        for damaged in [
+            r#"{"app_lock":{"1":{"salt":"#,
+            r#"{"app_lock":"#,
+            r#"{"theme":"da"#,
+        ] {
+            let read = start(damaged);
+            assert!(stuck(&read, "1") && stuck(&read, "2"), "{damaged}");
+        }
+        // A copy that said there was none may be older than the passcode.
+        fs::write(dir.join("settings.json.bad"), r#"{"app_lock":{}}"#).unwrap();
+        assert!(stuck(&start("{half"), "1"));
+        // A copy's passcode opens its account; the others stay locked.
+        fs::write(
+            dir.join("settings.json.bad"),
+            format!(r#"{{"app_lock":{lock}}}"#),
+        )
+        .unwrap();
+        let read = start("{half");
+        assert!(opens(&read, "1") && stuck(&read, "2"));
         fs::remove_dir_all(&dir).unwrap();
     }
 }
