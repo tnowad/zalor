@@ -234,14 +234,7 @@ mod tests {
             let mut found = Vec::new();
             let mut output = ctx.run_ui(input, |ui| {
                 let ids = ("mic", "Microphone");
-                let choice = picker(
-                    ui,
-                    ids,
-                    Some("Gone"),
-                    &have,
-                    true,
-                    "calls.default_device",
-                );
+                let choice = picker(ui, ids, Some("Gone"), &have, true, "calls.default_device");
                 picked = choice.or(picked.take());
             });
             output.textures_delta.clear();
