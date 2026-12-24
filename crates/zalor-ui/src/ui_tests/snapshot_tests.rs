@@ -1010,37 +1010,60 @@ fn setup_states() -> Vec<(
 #[test]
 fn e2ee_setup_states_show_at_every_size() {
     let dir = std::env::var_os("ZALOR_SNAPSHOT_DIR").map(std::path::PathBuf::from);
-    let mut failed = Vec::new();
-    for lang in crate::i18n::Lang::ALL {
-        crate::i18n::with_lang(lang, || {
-            for size in WINDOWS {
-                let mut sheets = [false, true].map(|_| Vec::new());
-                for (name, view, keys, step, online, shows) in setup_states() {
-                    let setup = zalor_model::e2ee::E2eeSetup { keys, step };
-                    // The settings' categories take the whole of a small window first.
-                    let mut shell = shell::e2ee_setup(setup, online, view, size);
-                    let want = crate::i18n::t(shows);
-                    if shell.text_at(want).is_none() {
-                        failed.push(format!("{name} {size:?} {lang:?}: no {want:?}"));
-                    }
-                    if dir.is_some() {
-                        for (sheet, dark) in sheets.iter_mut().zip([false, true]) {
-                            shell.set_dark(dark);
-                            sheet.push(shell.canvas());
-                        }
-                    }
-                }
-                if let Some(dir) = &dir {
-                    std::fs::create_dir_all(dir).expect("create the snapshot folder");
-                    for (sheet, theme) in sheets.iter().zip(["light", "dark"]) {
-                        let name = format!("setup_{}x{}_{lang:?}_{theme}.png", size[0], size[1]);
-                        save_sheet(sheet, size, &dir.join(name));
-                    }
-                }
-            }
-        });
+    if let Some(dir) = &dir {
+        std::fs::create_dir_all(dir).expect("create the snapshot folder");
     }
+    // Each state is a whole window of its own, so the sizes and languages are looked at side
+    // by side.
+    let failed: Vec<String> = std::thread::scope(|scope| {
+        let looked: Vec<_> = crate::i18n::Lang::ALL
+            .into_iter()
+            .flat_map(|lang| WINDOWS.map(|size| (lang, size)))
+            .map(|(lang, size)| {
+                let dir = dir.as_deref();
+                scope.spawn(move || {
+                    crate::i18n::with_lang(lang, || setup_states_at(lang, size, dir))
+                })
+            })
+            .collect();
+        looked
+            .into_iter()
+            .flat_map(|t| t.join().expect("a window drew"))
+            .collect()
+    });
     assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// What is missing at one size in one language; saves its sheets into `dir`.
+fn setup_states_at(
+    lang: crate::i18n::Lang,
+    size: [usize; 2],
+    dir: Option<&std::path::Path>,
+) -> Vec<String> {
+    let mut failed = Vec::new();
+    let mut sheets = [false, true].map(|_| Vec::new());
+    for (name, view, keys, step, online, shows) in setup_states() {
+        let setup = zalor_model::e2ee::E2eeSetup { keys, step };
+        // The settings' categories take the whole of a small window first.
+        let mut shell = shell::e2ee_setup(setup, online, view, size);
+        let want = crate::i18n::t(shows);
+        if shell.text_at(want).is_none() {
+            failed.push(format!("{name} {size:?} {lang:?}: no {want:?}"));
+        }
+        if dir.is_some() {
+            for (sheet, dark) in sheets.iter_mut().zip([false, true]) {
+                shell.set_dark(dark);
+                sheet.push(shell.canvas());
+            }
+        }
+    }
+    if let Some(dir) = dir {
+        for (sheet, theme) in sheets.iter().zip(["light", "dark"]) {
+            let name = format!("setup_{}x{}_{lang:?}_{theme}.png", size[0], size[1]);
+            save_sheet(sheet, size, &dir.join(name));
+        }
+    }
+    failed
 }
 
 /// The pictures side by side, six in a row.

@@ -163,7 +163,8 @@ pub(in crate::ui_tests::snapshot_tests) fn e2ee_setup(
         }
         SetupView::Card => shell.open_privacy_page(),
     }
-    shell.frames(40);
+    // Past the dialog's fade.
+    shell.frames(20);
     shell
 }
 
