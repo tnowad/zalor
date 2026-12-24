@@ -432,6 +432,9 @@ impl TodoUi {
                 });
                 core.reschedule();
             }
+            if let Some(limit) = reminder_limit(cfg!(target_os = "android")) {
+                ui.label(egui::RichText::new(limit).weak().size(text::CAPTION));
+            }
         });
         ui.add_space(space::S);
     }
@@ -1001,6 +1004,11 @@ fn shown(state: &State, task: &Task) -> bool {
     !task.conv.as_ref().is_some_and(|c| state.is_hidden(c))
 }
 
+/// What the to-do reminders cannot do here: on Android nothing runs them once zalor is closed.
+fn reminder_limit(android: bool) -> Option<&'static str> {
+    android.then(|| t("todo.remind_android"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1100,5 +1108,15 @@ mod calendar_tests {
                     todo.pane(ui, &mut core);
                 });
         });
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    #[test]
+    fn only_android_says_that_reminders_need_zalor_open() {
+        assert!(super::reminder_limit(false).is_none());
+        let said = super::reminder_limit(true).unwrap();
+        assert!(said.contains("zalor"), "{said}");
     }
 }

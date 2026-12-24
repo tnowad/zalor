@@ -22,6 +22,7 @@ fn account_files_of(uid: &str) -> Vec<String> {
         "settings-cache",
         "drafts",
         "todo",
+        "auto-backup",
     ]
     .iter()
     .flat_map(|dir| [format!("{dir}/{uid}.json"), format!("{dir}/{uid}.json.tmp")])
@@ -438,4 +439,32 @@ fn sign_out_does_not_follow_links() {
     sign_out(&mut h);
     assert_all_there(outside.path(), &files);
     assert!(root.join("open/video/link").symlink_metadata().is_err());
+}
+
+#[test]
+fn signing_out_removes_the_stored_backup_key() {
+    use zalo_client::session::SecretBackend;
+    let (mut h, _conn) = restored();
+    std::fs::write(h.dir.path().join(KEYRING_FILE), b"").unwrap();
+    let setup = format!("auto-backup/{UID}.json");
+    put(h.dir.path(), std::slice::from_ref(&setup));
+    std::fs::write(h.dir.path().join(&setup), br#"{"kept":true}"#).unwrap();
+    h.keyring.set("backup-key:100", "a.b").unwrap();
+    h.keyring.set("backup-key:222", "c.d").unwrap();
+    sign_out(&mut h);
+    assert!(!h.dir.path().join(&setup).exists());
+    assert_eq!(h.keyring.get("backup-key:100").unwrap(), None);
+    assert!(h.keyring.get("backup-key:222").unwrap().is_some());
+}
+
+/// With no keyring at hand the setup stays, and the note, so that a later start tries again.
+#[test]
+fn a_stored_backup_key_that_cannot_be_removed_is_tried_again() {
+    let (mut h, _conn) = restored();
+    let setup = format!("auto-backup/{UID}.json");
+    put(h.dir.path(), std::slice::from_ref(&setup));
+    std::fs::write(h.dir.path().join(&setup), br#"{"kept":true}"#).unwrap();
+    sign_out(&mut h);
+    let left = [setup, format!("signed-out/{UID}")];
+    assert_eq!(present(h.dir.path(), &left), left);
 }

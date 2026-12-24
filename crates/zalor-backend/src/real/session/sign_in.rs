@@ -5,7 +5,7 @@ use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
     blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
-    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile,
+    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile, outbox,
     password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
@@ -214,7 +214,19 @@ impl<P: Platform> Runner<P> {
             }
             None => std::collections::BTreeMap::default(),
         };
+        let limits = self.platform.outbox_limits();
+        let queue = {
+            let (root, uid) = (sync_root.clone(), session.uid.clone());
+            let check_at = tokio::time::Instant::now() + limits.check_after;
+            tokio::task::spawn_blocking(move || outbox::Outbox::open(root, &uid, limits, check_at))
+                .await
+        };
+        let queue = queue.unwrap_or_else(|_| {
+            let limits = self.platform.outbox_limits();
+            outbox::Outbox::open(None, &session.uid, limits, tokio::time::Instant::now())
+        });
         let live = Arc::new(Live {
+            outbox: Arc::new(queue),
             history_searches: std::sync::atomic::AtomicU64::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -259,6 +271,7 @@ impl<P: Platform> Runner<P> {
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
         self.start_calls(&live);
+        self.outbox_task = Some(outbox::start(&live));
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
         // Before any chat data: no chat is shown until the hidden ones are known.
@@ -270,6 +283,7 @@ impl<P: Platform> Runner<P> {
             // Held sends have their way out in the notice, also while offline.
             e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            live.outbox.show(&self.events, &live.fence);
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
                 let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))

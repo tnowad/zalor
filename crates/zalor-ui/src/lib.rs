@@ -46,6 +46,7 @@ pub use app::shortcuts;
 pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
+pub use emoji_picker::KeptEmoji;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
@@ -56,6 +57,7 @@ pub use platform::files::calendar_dir;
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
 pub use settings::screenshot_keys;
+pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
 pub use shell::mobile_notify;
@@ -112,8 +114,8 @@ use shell::{activation, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
 use stickers::maker as sticker_maker;
 use stickers::{
-    emoji_art, emoji_data, emoji_picker, gif_anim, own as own_stickers, sticker_pack_dialog,
-    sticker_store_dialog, sticker_view,
+    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, own as own_stickers,
+    sticker_pack_dialog, sticker_store_dialog, sticker_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
@@ -136,6 +138,8 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use settings::auto_backup;
+pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

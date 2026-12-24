@@ -242,7 +242,7 @@ pub struct StickerPack {
 zalo_redact::redacted_debug!(struct StickerPack { id, total });
 
 /// A catalogue sticker: what sending it needs and where its picture is.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StickerInfo {
     pub id: u64,
     pub cate_id: u64,

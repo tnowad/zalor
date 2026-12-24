@@ -201,6 +201,7 @@ impl<P: Platform> Runner<P> {
             if let Some(text) = map::terminal_text(reason) {
                 log::warn!("realtime ended: {text}");
                 self.connection = ConnectionState::Offline;
+                self.tell_outbox();
                 self.emit(ClientEvent::Terminated { reason: text });
                 return true;
             }

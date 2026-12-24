@@ -73,6 +73,12 @@ impl SendToDialog {
         if let Some(text) = share.text {
             self.text = Some(text);
         }
+        if let Some(target) = share.target {
+            let target = target.as_str().to_owned();
+            if !self.picked.contains(&target) {
+                self.picked.push(target);
+            }
+        }
     }
 
     pub fn text(&self) -> Option<&str> {
@@ -214,6 +220,7 @@ mod tests {
         let mut d = SendToDialog::shared(Share {
             files: Vec::new(),
             text: Some("hello".to_owned()),
+            ..Share::default()
         })
         .unwrap();
         assert_eq!(d.text(), Some("hello"));
@@ -221,6 +228,7 @@ mod tests {
         d.add_share(Share {
             files: vec![std::env::current_exe().unwrap()],
             text: None,
+            ..Share::default()
         });
         assert_eq!(d.files().len(), 1);
         assert_eq!(d.text(), Some("hello"), "kept");

@@ -348,6 +348,23 @@ fn ctrl_w_deletes_a_word_while_typing_and_closes_otherwise() {
     }
 }
 
+/// A window of a chat's own is no way round the question a link from outside asks first.
+#[test]
+fn a_link_still_asks_with_a_chat_in_its_own_window() {
+    let mut bench = bench();
+    pop_out(&mut bench, &big_conv());
+    let link = crate::shell::link_intent("https://zalo.me/0912345678").expect("a link");
+    bench.app.launches.push(link);
+    bench.frame(Vec::new());
+    bench.frame(Vec::new());
+    let model = bench.app.model().clone();
+    assert_eq!(
+        *model.lock().state().contacts().lookup(),
+        zalor_model::Lookup::Idle
+    );
+    assert!(!matches!(bench.app.section, Section::Contacts));
+}
+
 /// Every line of text in a pass.
 fn texts(output: &egui::FullOutput) -> Vec<String> {
     fn walk(shape: &egui::Shape, out: &mut Vec<String>) {

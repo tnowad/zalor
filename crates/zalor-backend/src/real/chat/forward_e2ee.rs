@@ -236,17 +236,8 @@ pub(super) async fn forward<T: Transport + 'static>(
         source.msg_type.starts_with("chat.photo") || source.msg_type == "chat.video.msg";
     // Its failure is not the forward's: the media is there, and a forward done again would
     // send it twice.
-    if !drop_caption
-        && captioned
-        && !caption.is_empty()
-        && let Err(reason) = super::super::e2ee::send_text_to(live, conv, caption).await
-    {
-        live.emit(ClientEvent::CaptionFailed {
-            conv: conv.clone(),
-            text: caption.to_owned(),
-            reason,
-            at: map::now(),
-        });
+    if !drop_caption && captioned && !caption.is_empty() {
+        super::super::outbox::send_caption(live, conv, caption).await;
     }
     Ok(())
 }

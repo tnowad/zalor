@@ -16,12 +16,13 @@ mod rules;
 pub mod sound;
 mod toaster;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Instant;
 
-use zalor_model::ConvId;
+use zalor_model::{ConvId, MsgId};
 pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
 use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeSink, ShellStatus};
 
@@ -71,6 +72,8 @@ enum Msg {
     /// The conversations with unread messages, sorted. A conversation that left the list was
     /// read, here or on another device.
     Unread(Arc<[ConvId]>),
+    /// Messages recalled, deleted or disappeared.
+    Withdrawn(Vec<(ConvId, MsgId)>),
 }
 
 /// The UI side's handle to the notifier thread.
@@ -114,6 +117,10 @@ impl NoticeSink for Notifier {
 
     /// Calls are shown whether or not the window is looked at (the call bar is in the window
     /// too), as long as notifications are on.
+    fn withdrawn(&mut self, gone: &[(ConvId, MsgId)]) {
+        let _ = self.tx.send(Msg::Withdrawn(gone.to_vec()));
+    }
+
     fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
         let _ = self.tx.send(Msg::Call(notice));
     }
@@ -130,6 +137,8 @@ fn run(
     mut toaster: impl Toaster,
 ) {
     let mut unread: Arc<[ConvId]> = Arc::from([]);
+    // The message each conversation's notification tells, while it may still be on screen.
+    let mut on_screen: BTreeMap<ConvId, MsgId> = BTreeMap::new();
     loop {
         let msg = match coalescer.next_deadline() {
             Some(deadline) => {
@@ -167,6 +176,16 @@ fn run(
                 }
                 coalescer.poll(now)
             }
+            Some(Msg::Withdrawn(gone)) => {
+                for (conv, msg) in gone {
+                    coalescer.withdraw(&conv, &msg);
+                    if on_screen.get(&conv) == Some(&msg) {
+                        on_screen.remove(&conv);
+                        toaster.close_read(std::slice::from_ref(&conv));
+                    }
+                }
+                coalescer.poll(now)
+            }
             Some(Msg::Call(notice)) => {
                 if call_allowed(&settings, &notice, Clock::now()) {
                     toaster.call(&notice);
@@ -191,6 +210,12 @@ fn run(
                 preview: preview_for(&settings, toast),
                 sound: settings.notify_sound,
             };
+            if let Toast::Conversation { latest, .. } = toast {
+                match &latest.msg {
+                    Some(msg) => on_screen.insert(latest.conv.clone(), msg.clone()),
+                    None => on_screen.remove(&latest.conv),
+                };
+            }
             toaster.show(toast, options);
         }
     }
@@ -228,6 +253,8 @@ mod testing {
             mention: false,
             everyone: false,
             reminder: false,
+            msg: None,
+            expires_ms: None,
             avatar_url: None,
             kind: NoticeKind::Message,
             private: false,
@@ -378,6 +405,36 @@ mod tests {
             count: 1,
         };
         assert_eq!(direct.content(true).0, "Lan");
+    }
+
+    #[test]
+    fn a_withdrawn_message_closes_its_notification() {
+        #[derive(Clone, Default)]
+        struct Screen(Arc<Mutex<Vec<String>>>);
+        impl Toaster for Screen {
+            fn show(&mut self, toast: &Toast, _: ShowOptions) {
+                self.0.lock().unwrap().push(toast.content(true).1);
+            }
+            fn call(&mut self, _: &CallNotice) {}
+            fn close_read(&mut self, _: &[ConvId]) {
+                self.0.lock().unwrap().push("closed".into());
+            }
+        }
+        let settings = SharedSettings::new(Settings::default(), None);
+        let screen = Screen::default();
+        let mut notifier = Notifier::spawn(settings, limits(), screen.clone()).unwrap();
+        let mut told = notice("d1", "one");
+        told.msg = Some(MsgId::new("1"));
+        notifier.message_arrived(told, &ShellStatus::default());
+        notifier.withdrawn(&[(ConvId::new("d1"), MsgId::new("9"))]);
+        notifier.withdrawn(&[(ConvId::new("d1"), MsgId::new("1"))]);
+        // Taken back once only.
+        notifier.withdrawn(&[(ConvId::new("d1"), MsgId::new("1"))]);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while screen.0.lock().unwrap().len() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(*screen.0.lock().unwrap(), ["one", "closed"]);
     }
 
     #[test]

@@ -218,6 +218,8 @@ pub struct State {
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
+    /// Messages not yet at the server ([`crate::outbox`]).
+    pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
@@ -300,6 +302,8 @@ pub struct State {
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::take_withdrawn`].
+    withdrawn: Vec<(ConvId, crate::MsgId)>,
     /// See [`State::on_change`].
     listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }

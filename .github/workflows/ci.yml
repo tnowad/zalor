@@ -108,12 +108,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
-      - run: cargo test --workspace --all-targets --locked
-      - run: cargo test --workspace --doc --locked
+      - run: cargo test --no-fail-fast --workspace --all-targets --locked
+      - run: cargo test --no-fail-fast --workspace --doc --locked
       # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/ui_tests/perf_tests.rs).
       # --workspace --all-targets as above, so that nothing is built a second time (`-p zalor-ui`
       # selects other features and rebuilds).
-      - run: cargo test --workspace --all-targets --locked perf_ -- --ignored
+      - run: cargo test --no-fail-fast --workspace --all-targets --locked perf_ -- --ignored
       # The D-Bus tests of apps/zalor are #[ignore]d: they need a session bus of their own, with
       # its socket under /tmp/dbus- (dbus-run-session's default), or they refuse to run. One
       # thread, because they take well-known names on it. live_ tests need a desktop.

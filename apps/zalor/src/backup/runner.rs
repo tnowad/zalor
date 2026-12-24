@@ -9,13 +9,15 @@ use std::time::Duration;
 use zalor_model::{ClientEvent, UserId};
 use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, SharedModel, Waker};
 
-use super::archive::{ArchiveError, Dirs, collect_files, read_archive, write_archive, write_files};
 use super::history::{
     History, account_history_path, adopt_unowned, delete_unowned_history, history_of, history_path,
     import_zalo, load_history, save_history,
 };
 use super::{HISTORY_BUDGET, HISTORY_DIR, MESSAGES_DIR};
 use crate::settings::SharedSettings;
+use zalor_backend::backup::archive::{
+    ArchiveError, Dirs, collect_files, read_archive, write_archive, write_files,
+};
 
 /// How often the signed-in account is looked at.
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(250);
@@ -280,7 +282,7 @@ impl BackupRunner {
         let created = chrono::Utc::now().timestamp_millis();
         let mut archive = write_archive(&files, created)?;
         if !password.is_empty() {
-            archive = super::archive::seal(&archive, password)
+            archive = zalor_backend::backup::archive::seal(&archive, password)
                 .ok_or_else(|| io::Error::other("the archive could not be encrypted"))?;
         }
         self.step("backup.step_export", 0.8);
@@ -295,8 +297,8 @@ impl BackupRunner {
     fn run_restore(&self, path: &Path, password: &str) -> io::Result<BackupOutcome> {
         self.step("backup.step_restore", 0.2);
         let mut bytes = fs::read(path)?;
-        if super::archive::is_sealed(&bytes) {
-            let Some(open) = super::archive::open(&bytes, password) else {
+        if zalor_backend::backup::archive::is_sealed(&bytes) {
+            let Some(open) = zalor_backend::backup::archive::open(&bytes, password) else {
                 return Ok(BackupOutcome::WrongPassword);
             };
             bytes = open;
