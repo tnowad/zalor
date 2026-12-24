@@ -81,7 +81,8 @@ The composer and message bubbles have no component.
    only when it is geometry of that one drawing.
 2. Replace hand-painted controls with components, then delete the local helper.
    `ui_guard_tests.rs` fails on egui's own buttons, checkboxes, radios, combo boxes, selectable
-   labels and text edits outside `components/`; a deliberate use is listed there with its reason.
+   labels and text edits outside `components/`; deliberate uses are listed there, a count per file
+   with its reason, so one more in a listed file fails too.
 3. In a modal body use `modal::max_width(ui, w)`, never `ui.set_max_width(w)`. Do not set widths
    above the room there is (`w.min(ui.available_width())`).
 4. Give every component with an `id` one that is unique on screen, built from the item's own key
