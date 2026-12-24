@@ -337,7 +337,9 @@ impl AppLock {
         if same {
             return;
         }
-        if !has && !user.is_empty() && device.biometric(user) != Biometric::Unavailable {
+        // Whatever the phone says now: with every finger removed it offers nothing, but what was
+        // sealed and its key are still there.
+        if !has && !user.is_empty() {
             device.set_biometric(user, false);
         }
         device.passcode_set(has);

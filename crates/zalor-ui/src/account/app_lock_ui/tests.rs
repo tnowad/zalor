@@ -447,3 +447,13 @@ fn removing_the_passcode_turns_the_finger_off_and_tells_the_phone() {
     assert_eq!(phone.state().passcode, [true, false]);
     assert_eq!(phone.state().biometric, Biometric::Off);
 }
+
+#[test]
+fn removing_the_passcode_forgets_the_key_even_with_no_finger_left() {
+    let store = store_with("42", "1234");
+    let (mut lock, phone) = with_phone(&store);
+    lock.sync(Who::SignedIn("42"), &store, 0.0);
+    phone.state().biometric = Biometric::Unavailable;
+    lock.sync(Who::SignedIn("42"), &LockStore::default(), 1.0);
+    assert_eq!(phone.state().biometric, Biometric::Off);
+}

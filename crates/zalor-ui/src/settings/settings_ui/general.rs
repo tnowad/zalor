@@ -313,9 +313,6 @@ fn phone_lock_rows(ui: &mut Ui, user: &str) {
         if unlock != (state == Biometric::On) {
             device.set_biometric(user, unlock);
         }
-        // The prompt answers from the system.
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(500));
     }
     let mut hidden = device.hides_screen();
     let was = hidden;
