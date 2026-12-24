@@ -103,6 +103,8 @@ pub struct Settings {
     pub files: zalor_model::storage::FilePrefs,
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
+    pub enter_to_send: bool,
+    pub react_button: bool,
 }
 
 impl Settings {
@@ -155,6 +157,8 @@ impl Settings {
             app_lock: std::sync::Arc::new(self.app_lock.clone()),
             files: self.files.clone(),
             quick_reaction: self.quick_reaction.clone(),
+            enter_to_send: self.enter_to_send,
+            react_button: self.react_button,
         }
     }
 
@@ -183,6 +187,8 @@ impl Settings {
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
+        self.enter_to_send = prefs.enter_to_send;
+        self.react_button = prefs.react_button;
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
@@ -279,6 +285,8 @@ impl Default for Settings {
             app_lock: zalor_model::app_lock::LockStore::default(),
             files: zalor_model::storage::FilePrefs::default(),
             quick_reaction: String::new(),
+            enter_to_send: true,
+            react_button: true,
         }
     }
 }
@@ -496,6 +504,8 @@ mod tests {
                 store
             },
             quick_reaction: "\u{2764}".into(),
+            enter_to_send: false,
+            react_button: false,
             files: zalor_model::storage::FilePrefs {
                 auto_download: false,
                 save_dir: Some("/srv/zalo files".into()),

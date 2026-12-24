@@ -1822,3 +1822,11 @@ sticker.move_down = Chuyển xuống
 sticker.favorites = Yêu thích
 sticker.favorite_hint = Bấm chuột phải để thêm vào yêu thích
 sticker.unfavorite_hint = Bấm chuột phải để bỏ yêu thích
+
+msg.copy_caption = Sao chép chú thích
+settings.enter_to_send = Nhấn Enter để gửi
+settings.enter_to_send_hint = Khi tắt, Enter xuống dòng và Ctrl+Enter để gửi.
+settings.react_button = Hiện nút thả cảm xúc trên tin nhắn
+info.voices = Tin nhắn thoại
+info.no_voices = Chưa có tin nhắn thoại nào trong hội thoại này
+composer.suggest_off = Tắt gợi ý sticker (bật lại trong Cài đặt)

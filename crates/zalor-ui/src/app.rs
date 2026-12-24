@@ -778,6 +778,23 @@ impl UiApp {
         self.draw(ui);
     }
 
+    /// The composer's and the message log's preferences, and what they changed last frame.
+    fn push_chat_prefs(&mut self, ctx: &egui::Context) {
+        if crate::chat_prefs::take_suggestions_off(ctx) {
+            self.app_prefs.sticker_suggest = false;
+        }
+        crate::composer::set_sticker_suggest(ctx, self.app_prefs.sticker_suggest);
+        crate::chat_prefs::set(
+            ctx,
+            self.app_prefs.enter_to_send,
+            self.app_prefs.react_button,
+        );
+        if let Some(emoji) = crate::reactions::take_quick_choice(ctx) {
+            self.app_prefs.quick_reaction = emoji;
+        }
+        crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -843,11 +860,7 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
-        crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
-        if let Some(emoji) = crate::reactions::take_quick_choice(ui.ctx()) {
-            self.app_prefs.quick_reaction = emoji;
-        }
-        crate::reactions::set_quick(ui.ctx(), &self.app_prefs.quick_reaction);
+        self.push_chat_prefs(ui.ctx());
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);

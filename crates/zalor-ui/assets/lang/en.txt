@@ -1822,3 +1822,11 @@ sticker.move_down = Move down
 sticker.favorites = Favourites
 sticker.favorite_hint = Right-click to add to favourites
 sticker.unfavorite_hint = Right-click to remove from favourites
+
+msg.copy_caption = Copy caption
+settings.enter_to_send = Press Enter to send
+settings.enter_to_send_hint = When off, Enter starts a new line and Ctrl+Enter sends.
+settings.react_button = Show the react button on messages
+info.voices = Voice messages
+info.no_voices = No voice message is shared in this conversation
+composer.suggest_off = Turn off sticker suggestions (Settings turns them back on)

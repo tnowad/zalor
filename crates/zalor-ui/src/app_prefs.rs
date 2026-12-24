@@ -202,6 +202,10 @@ pub struct AppPrefs {
     pub files: zalor_model::storage::FilePrefs,
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
+    /// Enter sends the message; off, Enter starts a new line and Ctrl+Enter sends.
+    pub enter_to_send: bool,
+    /// The react button on a message bubble.
+    pub react_button: bool,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -245,6 +249,8 @@ impl Default for AppPrefs {
             sync_handled: Arc::default(),
             keyring: false,
             quick_reaction: String::new(),
+            enter_to_send: true,
+            react_button: true,
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),

@@ -25,16 +25,18 @@ pub enum Tab {
     Media,
     Files,
     Links,
+    Voices,
 }
 
 impl Tab {
-    pub const ALL: [Self; 3] = [Self::Media, Self::Files, Self::Links];
+    pub const ALL: [Self; 4] = [Self::Media, Self::Files, Self::Links, Self::Voices];
 
     fn label(self) -> &'static str {
         match self {
             Self::Media => t("info.photos_videos"),
             Self::Files => t("info.files"),
             Self::Links => t("info.links"),
+            Self::Voices => t("info.voices"),
         }
     }
 
@@ -43,6 +45,7 @@ impl Tab {
             Self::Media => t("info.no_photos"),
             Self::Files => t("info.no_files"),
             Self::Links => t("info.no_links"),
+            Self::Voices => t("info.no_voices"),
         }
     }
 }
@@ -136,9 +139,19 @@ pub fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Ve
                     a.preview_url().map(str::to_owned),
                     true,
                 ),
-                AttachmentKind::File | AttachmentKind::Voice => {
+                AttachmentKind::File => {
                     item(
                         Tab::Files,
+                        a.name.clone(),
+                        a.size,
+                        a.url.clone(),
+                        None,
+                        false,
+                    );
+                }
+                AttachmentKind::Voice => {
+                    item(
+                        Tab::Voices,
                         a.name.clone(),
                         a.size,
                         a.url.clone(),
@@ -347,7 +360,7 @@ impl StorageView {
             });
             match self.tab {
                 Tab::Media => media_grid(ui, state, &self.conv, &list, out),
-                Tab::Files => {
+                Tab::Files | Tab::Voices => {
                     for item in list {
                         file_row(ui, state, &self.conv, item, out);
                     }

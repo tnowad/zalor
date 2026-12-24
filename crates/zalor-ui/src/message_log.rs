@@ -3580,6 +3580,7 @@ fn hover_actions(
     }
     let hovered = ui.rect_contains_pointer(area);
     if reactable
+        && crate::chat_prefs::react_button(ui.ctx())
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
@@ -3737,6 +3738,13 @@ fn menu_items(
         && ui.button(t("msg.copy_selected")).clicked()
     {
         ui.ctx().copy_text(text.clone());
+        ui.close();
+    }
+    if let MessageBody::Attachment(a) = &m.body
+        && let Some(caption) = a.caption()
+        && ui.button(t("msg.copy_caption")).clicked()
+    {
+        ui.ctx().copy_text(caption.to_owned());
         ui.close();
     }
     if let Some(text) = m.body.text()

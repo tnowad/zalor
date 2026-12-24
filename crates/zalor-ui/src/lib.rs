@@ -28,6 +28,7 @@ mod call_text;
 mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
+mod chat_prefs;
 mod clock;
 mod composer;
 mod contacts;

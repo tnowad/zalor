@@ -364,6 +364,20 @@ fn messages_card(
         );
         switch(
             ui,
+            &mut prefs.enter_to_send,
+            t("settings.enter_to_send"),
+            Some(t("settings.enter_to_send_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.react_button,
+            t("settings.react_button"),
+            None,
+            true,
+        );
+        switch(
+            ui,
             &mut prefs.double_click_reply,
             t("settings.double_click_reply"),
             None,

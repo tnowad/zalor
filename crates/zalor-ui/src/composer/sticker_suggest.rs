@@ -21,6 +21,7 @@ use egui::{Context, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::{State, StickerInfo};
 
 use super::{ComposerOutput, Request};
+use crate::i18n::t;
 use crate::sticker_view::{self, PANEL_SIDE, Play};
 
 /// The strip's height (`height: "88px"`).
@@ -128,7 +129,7 @@ impl StickerSuggest {
         let p = crate::theme::palette(ui);
         let width = input
             .width()
-            .min(CELL.x * shown.stickers.len() as f32 + 16.0);
+            .min(CELL.x * shown.stickers.len() as f32 + 40.0);
         let strip = Rect::from_min_size(
             pos2(input.min.x, input.min.y - STRIP_HEIGHT - 4.0),
             vec2(width, STRIP_HEIGHT),
@@ -145,6 +146,12 @@ impl StickerSuggest {
                         ui.set_height(STRIP_HEIGHT - 10.0);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                         ui.horizontal(|ui| {
+                            let off = ui
+                                .add(egui::Button::new(crate::icons::X).frame(false))
+                                .on_hover_text(t("composer.suggest_off"));
+                            if off.clicked() {
+                                crate::chat_prefs::turn_off_suggestions(ui.ctx());
+                            }
                             for (i, s) in shown.stickers.iter().enumerate() {
                                 let (cell, response) = ui.allocate_exact_size(CELL, Sense::click());
                                 let picked = self.picked == Some(i);
