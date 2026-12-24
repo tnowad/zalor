@@ -1482,3 +1482,5 @@ notice.join_listed_many = {names} đã nằm trong danh sách chờ duyệt.
 notice.join_listed_more = {names} và {n} người khác đã nằm trong danh sách chờ duyệt.
 vanish.deleted = [Tin nhắn đã tự xóa]
 chat.last_pos = Trở lại vị trí rời hội thoại
+urgency.urgent = Khẩn cấp
+urgency.important = Quan trọng

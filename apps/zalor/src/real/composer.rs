@@ -78,6 +78,7 @@ pub fn rich_text(m: &GroupMsg) -> Option<RichText> {
             styles,
             mentions,
             quote: None,
+            urgency: None,
         }
         .sanitized(),
     )

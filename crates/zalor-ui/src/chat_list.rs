@@ -884,6 +884,14 @@ pub(crate) fn badge_label(unread: u32) -> String {
 /// `[File] name` and `[Sticker]` markers of `MessageBody::preview_text` become icons, and call
 /// lines get a phone.
 pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
+    for (tag, key) in [
+        ("[Urgent] ", "urgency.urgent"),
+        ("[Important] ", "urgency.important"),
+    ] {
+        if let Some(rest) = text.strip_prefix(tag) {
+            return (None, format!("[{}] {rest}", t(key)));
+        }
+    }
     if text == zalor_model::VANISHED_TEXT {
         (None, t("vanish.deleted").to_owned())
     } else if text == "[Image]" {

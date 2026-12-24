@@ -19,7 +19,7 @@ use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
     MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
-    RichText, SpecialChat, Sticker, Timestamp, UserId,
+    RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -122,6 +122,7 @@ fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
             index: a.index,
             total: a.total,
         }),
+        urgency: None,
     }
 }
 
@@ -168,7 +169,27 @@ fn task_body(
     }))
 }
 
+/// The sender's "Important" / "Urgent" mark (`specialMsgType`).
+fn urgency_of(m: &GroupMsg) -> Option<Urgency> {
+    m.extra
+        .get("specialMsgType")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+        .and_then(Urgency::from_wire)
+}
+
+/// Puts the mark on the bodies that show one: text and photos.
+fn mark(body: &mut MessageBody, urgency: Option<Urgency>) {
+    match body {
+        MessageBody::RichText(r) => r.urgency = urgency,
+        MessageBody::Attachment(a) if matches!(a.kind, AttachmentKind::Image { .. }) => {
+            a.urgency = urgency;
+        }
+        _ => {}
+    }
+}
+
 /// `body`, with `names` for the users a system line mentions without naming them.
+#[expect(clippy::too_many_lines, reason = "one arm per kind of content")]
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
     let own = own_name(m, mine, names);
     let parsed = content::parse_named(m, &own);
@@ -178,13 +199,14 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         text: q.text,
         thumb_url: opt(q.thumb),
     });
-    match parsed.content {
+    let urgency = urgency_of(m);
+    let mut body = match parsed.content {
         // Styles and mentions come from the composer's parser (it keeps list and indent lines
         // and UTF-16 offsets, as message_job draws them); the quote from content::parse.
         Content::Text { text, .. } => {
             let mut rich = super::composer::rich_text(m).unwrap_or_else(|| RichText::plain(text));
             rich.quote = quote;
-            if rich.is_plain() && rich.quote.is_none() {
+            if rich.is_plain() && rich.quote.is_none() && urgency.is_none() {
                 MessageBody::Text(rich.text)
             } else {
                 MessageBody::RichText(rich)
@@ -269,7 +291,9 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
-    }
+    };
+    mark(&mut body, urgency);
+    body
 }
 
 /// A parsed template as the model's.

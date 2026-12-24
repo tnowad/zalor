@@ -204,6 +204,9 @@ pub struct Attachment {
     /// A file that is a zipped folder (`params.fType` 2).
     #[serde(default)]
     pub folder: bool,
+    /// A photo (with its caption) marked important or urgent.
+    #[serde(default)]
+    pub urgency: Option<crate::urgency::Urgency>,
 }
 
 /// What the official client cuts off a folder's zip name (`folderConfig.replaceSuffixs`).
@@ -303,6 +306,15 @@ pub fn unsupported_text(msg_type: &str) -> String {
 }
 
 impl MessageBody {
+    /// The sender's "Important" or "Urgent" mark.
+    pub fn urgency(&self) -> Option<crate::urgency::Urgency> {
+        match self {
+            Self::RichText(r) => r.urgency,
+            Self::Attachment(a) => a.urgency,
+            _ => None,
+        }
+    }
+
     /// One-line text for the chat list and notifications.
     pub fn preview_text(&self) -> String {
         let first = |t: &str| t.lines().next().unwrap_or_default().to_owned();
@@ -316,7 +328,10 @@ impl MessageBody {
         };
         match self {
             Self::Text(text) => first(text),
-            Self::RichText(r) => first(&r.text),
+            Self::RichText(r) => match r.urgency {
+                Some(u) => format!("{} {}", u.tag(), first(&r.text)),
+                None => first(&r.text),
+            },
             Self::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } => "[Image]".to_owned(),
                 AttachmentKind::Video { .. } => "[Video]".to_owned(),

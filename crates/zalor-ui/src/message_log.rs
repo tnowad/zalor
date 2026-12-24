@@ -1805,6 +1805,10 @@ fn layout_group(
         None
     };
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
+    let urgency = m
+        .body
+        .urgency()
+        .filter(|_| visual == Visual::Text || caption);
     let poll_pill = visual == Visual::Notice && is_poll_event(&m.body);
     let poll_link = (visual == Visual::Notice)
         .then(|| poll_event_id(&m.body))
@@ -1965,6 +1969,10 @@ fn layout_group(
             inner.x = inner.x.max(meta.size().x + 2.0 * CAPTION_PAD_X);
             inner.y += TIME_GAP + meta.size().y;
         }
+    }
+    if let Some(u) = urgency {
+        inner.x = inner.x.max(crate::urgency_ui::width(painter, u));
+        inner.y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
     }
     if quote {
         inner.x = inner
@@ -2734,6 +2742,12 @@ fn paint_bubble_text(
             theme::palette(ui).text_secondary,
         );
         y += sender.size().y + NAME_GAP;
+    }
+    if let Some(u) = m.body.urgency()
+        && (layout.visual == Visual::Text || layout.caption)
+    {
+        crate::urgency_ui::paint(ui, Pos2::new(bubble.min.x + pad.x.max(CAPTION_PAD_X), y), u);
+        y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
     }
     if layout.quote
         && let Some(quote) = parts::quote_of(&m.body)
@@ -4088,6 +4102,7 @@ mod tests {
                     text: "[Photo]".into(),
                     thumb_url: Some("https://cdn.test/q.jpg".into()),
                 }),
+                urgency: None,
             }),
             MessageBody::Link(LinkPreview {
                 url: "https://example.vn/a".into(),

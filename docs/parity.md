@@ -146,7 +146,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Reactions on messages (palette, counts, who reacted, remove mine) — ✅ — — — STR_REACTION_BT; `/api/message/reaction`
 - [x] Seen / received / sending / failed status as in Zalo PC (readers' avatars, +N, 1-1 seen dialog) — ✅ — status on the last item only — — STR_SEEN_NOTE; Modal MSG_INFO @155806
 - [x] Disappearing message line (`update_ttl` event line, on/off separator) and the countdown on messages — ✅ — done, see docs/re/vanish.md; the `chat.vanish` tombstone reads "[Message was deleted]" — M — STR_VANISH_MSG, msgType `chat.vanish`
-- [ ] Urgent and important message markers (`[Important]`, red edge) — ❌ — — M — STR_MARK_URGENT_MESSAGE @6646427, STR_IMPORTANT_PREFIX; `/api/message/fetchImportant` 12114
+- [x] Urgent and important message markers (`[Important]`, red edge) — ✅ — a red "Urgent" / "Important" label over text and captioned photos, the tag in the chat-list preview and notifications (`specialMsgType`, unverified live); the pinned urgent list (`fetchImportant`) is not built — — STR_MARK_URGENT_MESSAGE @6646427, STR_IMPORTANT_PREFIX; `/api/message/fetchImportant` 12114
 
 ## 4. Composer and sending
 

@@ -160,6 +160,9 @@ pub struct RichText {
     /// The message this one replies to, as the log shows it. Sending a reply takes a [`Quote`]
     /// instead; this field is for display only.
     pub quote: Option<crate::content::ReplyQuote>,
+    /// The sender marked the message important or urgent.
+    #[serde(default)]
+    pub urgency: Option<crate::urgency::Urgency>,
 }
 
 impl RichText {
@@ -610,6 +613,7 @@ mod tests {
                 kind: MentionKind::User,
             }],
             quote: None,
+            urgency: None,
         };
         let Some(Command::SendRich {
             local_id,
@@ -894,6 +898,7 @@ mod tests {
                 kind: MentionKind::User,
             }],
             quote: None,
+            urgency: None,
         }
         .sanitized();
         assert_eq!(r.styles.len(), 1);

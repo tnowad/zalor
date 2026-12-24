@@ -107,6 +107,7 @@ mod todo_ui;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;
+mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]
 mod video_player_tests;

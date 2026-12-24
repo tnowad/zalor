@@ -1482,3 +1482,5 @@ notice.join_listed_many = {names} are already in membership request list.
 notice.join_listed_more = {names} and {n} others are already in membership request list.
 vanish.deleted = [Message was deleted]
 chat.last_pos = Pick up where you left off
+urgency.urgent = Urgent
+urgency.important = Important
