@@ -51,17 +51,37 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
         || ip.is_private()
         || ip.is_link_local()
         || ip.is_multicast()
-        || ip.is_broadcast()
+        // IETF protocol assignments, and the reserved block with the broadcast address.
+        || matches!(ip.octets(), [192, 0, 0, _])
+        || a >= 240
         // Carrier-grade NAT, also used inside private networks and VPNs.
         || (a == 100 && (64..128).contains(&b)))
 }
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
-    !(ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
+    let s = ip.segments();
+    let v4 = |hi: u16, lo: u16| {
+        let ([a, b], [c, d]) = (hi.to_be_bytes(), lo.to_be_bytes());
+        Ipv4Addr::new(a, b, c, d)
+    };
+    // Addresses that carry an IPv4 address are as public as that address. An IPv6-only
+    // network reaches IPv4 hosts through such NAT64 answers (64:ff9b::/96, RFC 6052, and
+    // the /96 form of the local-use prefix of RFC 8215).
+    match s {
+        [0x64, 0xff9b, 0 | 1, 0, 0, 0, hi, lo] | [0, 0, 0, 0, 0xffff, 0, hi, lo] => {
+            return is_public_v4(v4(hi, lo));
+        }
+        // 6to4.
+        [0x2002, hi, lo, ..] => return is_public_v4(v4(hi, lo)),
+        // Unspecified, loopback and the old IPv4-compatible form.
+        [0, 0, 0, 0, 0, 0, ..] => return false,
+        _ => {}
+    }
+    !(ip.is_multicast()
         || ip.is_unique_local()
-        || ip.is_unicast_link_local())
+        || ip.is_unicast_link_local()
+        // Site-local, deprecated but still local.
+        || s[0] & 0xffc0 == 0xfec0)
 }
 
 #[cfg(test)]
@@ -85,11 +105,55 @@ mod tests {
             "::ffff:10.0.0.1",
             "fe80::1",
             "fd00::1",
+            "fec0::1",
+            "::10.0.0.1",
+            "::ffff:127.0.0.1",
+            "::ffff:0:192.168.0.1",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::192.168.1.1",
+            "2002:a00:1::1",
+            "ff02::1",
+            "0.1.2.3",
+            "100.127.255.255",
+            "192.0.0.192",
+            "240.0.0.1",
         ] {
             assert!(!is_public(local.parse().unwrap()), "{local}");
         }
-        for public in ["1.1.1.1", "118.69.0.1", "198.18.0.1", "2606:4700::1111"] {
+        for public in [
+            "1.1.1.1",
+            "118.69.0.1",
+            "198.18.0.1",
+            "100.128.0.1",
+            "2606:4700::1111",
+            "64:ff9b::118.69.0.1",
+            "::ffff:118.69.0.1",
+        ] {
             assert!(is_public(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    /// Other spellings of local hosts, as they come out of the URL parser.
+    #[tokio::test]
+    async fn spellings_of_local_hosts_are_refused() {
+        for url in [
+            "http://127.1/",
+            "http://2130706433/",
+            "http://0x7f.0.0.1/",
+            "http://0177.0.0.1/",
+            "http://127.0.0.1./",
+            "http://%31%32%37.0.0.1/",
+            "http://\u{ff11}\u{ff12}\u{ff17}.0.0.1/",
+            "http://0/",
+            "http://[::1]/",
+            "http://[::ffff:7f00:1]/",
+            "http://localhost./",
+            "http://LOCALHOST/",
+            "http://a.localhost/",
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert!(check(&url, false).await.is_err(), "{url}");
         }
     }
 }
