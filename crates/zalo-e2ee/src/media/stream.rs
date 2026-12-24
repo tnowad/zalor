@@ -213,4 +213,58 @@ mod tests {
         );
         assert_eq!(stopped.unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// Test case 15 of the GCM specification: AES-256, a 96-bit IV, no associated data.
+    #[test]
+    fn the_published_vector() {
+        let key = hex("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+        let iv = hex("cafebabefacedbaddecaf888");
+        let plain = hex(concat!(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72",
+            "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255",
+        ));
+        let cipher = hex(concat!(
+            "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa",
+            "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad",
+        ));
+        let tag = hex("b094dac5d93471bdec1a502270e3cc6c");
+        let all = crate::b64::encode(&[&key[..], &iv, &tag].concat());
+        let key = MediaKey::from_base64(MediaMode::Linear, &all).unwrap();
+        let mut out = Vec::new();
+        decrypt_stream(&key, &mut cipher.as_slice(), &mut out).unwrap();
+        assert_eq!(out, plain);
+    }
+
+    #[test]
+    fn cut_or_reordered_pieces_are_refused_and_keys_are_never_reused() {
+        let plain: Vec<u8> = (0..2 * PIECE + 5).map(|i| (i / 7) as u8).collect();
+        let run = || {
+            let mut out = Vec::new();
+            let key = encrypt_stream(
+                &mut OsRng,
+                &mut plain.as_slice(),
+                &mut out,
+                |_| {},
+                || false,
+            )
+            .unwrap();
+            (out, key)
+        };
+        let ((c, key), (other, other_key)) = (run(), run());
+        assert!(key.key != other_key.key && key.iv != other_key.iv && c != other);
+        let mut swapped = c.clone();
+        swapped[..2 * PIECE].rotate_left(PIECE);
+        let cut = c[..2 * PIECE].to_vec();
+        let longer = [&c[..], &[0]].concat();
+        for bad in [swapped, cut, longer, other] {
+            assert!(decrypt_stream(&key, &mut bad.as_slice(), &mut Vec::new()).is_err());
+        }
+    }
 }

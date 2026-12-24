@@ -303,7 +303,21 @@ new ones the same way. **This composition is the least certain part.** A video's
 `isE2EE` off (the `Video` upload class does not set it) although the bytes are ciphertext; photos,
 files, voice, both thumbnails and the poster set it. A photo's own thumbnail is a second
 `photo_original/upload` with `eeType: "thumb"`, its own key, in `thumbUrl`. PC has no E2EE bank-card
-endpoint.
+endpoint. PC's `/api/e2ee/pc/{message,group}/contact` (16006 / 16106) is for Official Account
+cards only (`forwardContactOA`), which zalor does not send.
+
+**Upload names.** PC's upload of an encrypted attachment carries the file's real name
+(`fileName` and the multipart `filename`, `buildSendChunksInfo`), which the server can read.
+zalor sends a neutral name there instead (`photo.jpg`, `file.pdf`, `video.mp4`, `voice.m4a`,
+`thumb.jpg`; only a short extension is kept); the real name travels only inside the encrypted
+message. zalor's own choice, **unverified**: the server is assumed not to need the name.
+
+**What the server can read of an encrypted send:** the ids (chat, devices, client, photo, file),
+ciphertext sizes, the endpoint used (so the kind) and a file's extension, a photo's and a GIF's pixel size, a
+video's size, length, byte count, a GIF's picker source, a link card's type number, and the
+`msgType` of a forward. Looking a contact up for a card (`mget-qr`, `gid/encrypt`,
+`getprofiles`) tells the server which contact; the composer's link preview sends the address
+(§13.4).
 
 Receiving, further ciphertext fields: `recommened.link` (`href, params, title, thumb`, or the key
 in `thumb` when it is an `e2esession` URL, `description, type, mentions`), `recommened.vip` /
@@ -532,6 +546,10 @@ Nothing here was run live. Each step changes account state as noted. Keep
    refuses (error, no message) or a field the phone cannot decrypt ("Waiting for this message");
    the photo's thumbnail on the phone is the full photo (zalor uploads no separate thumbnail);
    `gid/encrypt` (GET assumed) could fail, failing the reply.
+   Then, one at a time, a video, a voice message and a contact card: these three go by the
+   forward call with a composition PC itself does not make (§5.6), the least certain part.
+   A refusal shows the message as failed; a success must still be checked on the phone. Also a
+   link and a GIF, and check that a file arrives under its own name.
 5. **Prekeys**: after a few new contacts have messaged this computer, look for `uploaded 20
    one-time prekeys` in the log (549 or the low-water refill). Risk: low (542 adds keys only).
 6. **Groups** (only if the server lists E2EE groups): send a text in an E2EE group. Expected:
@@ -618,7 +636,8 @@ has arrived.
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
   says so where it copies an encrypted message. Translation is not offered in encrypted chats
   (PC hides it), nor voice-to-text for encrypted audio.
-- Forwarding a decrypted text to a chat that is not encrypted sends it in the clear.
+- Forwarding a decrypted text, link, GIF, contact card or place to a chat that is not
+  encrypted sends it in the clear. Only what carries a file key (an attachment) is refused.
 
 ### 13.5 Sync V2
 
