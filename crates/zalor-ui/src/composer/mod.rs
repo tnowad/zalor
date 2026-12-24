@@ -16,6 +16,7 @@
 //! [`ComposerAction`]s ([`action`]).
 
 pub mod action;
+mod command;
 mod draft;
 mod format;
 mod gifs;
@@ -272,6 +273,10 @@ pub struct Composer {
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
+    /// The `@gif` / `@sticker` results ([`command`]).
+    command: command::CommandStrip,
+    /// Escape left the command in the draft.
+    command_dismissed: bool,
     /// The text each conversation's link preview last saw.
     link_seen: HashMap<ConvId, String>,
 }
@@ -345,10 +350,26 @@ impl Composer {
         if raw.is_none() {
             self.dismissed = None;
         }
-        let trig = raw.filter(|t| self.dismissed != Some(t.range.start));
+        let mut cmd = command::parse(&draft.text).map(|(k, q)| (k, q.to_owned()));
+        if cmd.is_none() {
+            self.command_dismissed = false;
+        } else if self.command_dismissed {
+            cmd = None;
+        }
+        let trig = raw
+            .filter(|t| self.dismissed != Some(t.range.start))
+            .filter(|_| cmd.is_none());
         let candidates: Vec<Candidate> = match &trig {
             Some(t) if t.kind == TriggerKind::Mention => {
-                suggest::mention_candidates(state, conv, &t.query)
+                let mut list = if t.range.start == 0 {
+                    command::candidates(&t.query)
+                } else {
+                    Vec::new()
+                };
+                if group {
+                    list.extend(suggest::mention_candidates(state, conv, &t.query));
+                }
+                list
             }
             Some(t) => {
                 out.push(ComposerOutput::Request(Request::QuickMessages));
@@ -359,7 +380,7 @@ impl Composer {
         self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
 
         // Stickers for the typed text (sticker_suggest.rs): Tab, Enter and Escape are its too.
-        let shown = if trig.is_none() {
+        let shown = if trig.is_none() && cmd.is_none() {
             self.sticker_suggest
                 .update(&ctx, state, &draft.text, &mut out)
         } else {
@@ -374,6 +395,7 @@ impl Composer {
 
         // Keys the text edit must not see.
         let mut send = false;
+        let mut command_enter = false;
         let mut accept = None;
         let mut new_caret = None;
         if focused && !composing {
@@ -397,8 +419,16 @@ impl Composer {
                 {
                     self.dismissed = Some(t.range.start);
                 }
+                if cmd.is_some() && take_key(i, Modifiers::NONE, Key::Escape) {
+                    self.command_dismissed = true;
+                }
                 if accept.is_none() && take_key(i, Modifiers::NONE, Key::Enter) {
-                    send = true;
+                    // In a command Enter picks a result; the command itself is not sent.
+                    if cmd.is_some() {
+                        command_enter = true;
+                    } else {
+                        send = true;
+                    }
                 }
                 let undo_redo = if take_key(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
                     || take_key(i, Modifiers::COMMAND, Key::Y)
@@ -449,6 +479,9 @@ impl Composer {
             && let Some(c) = candidates.get(k)
         {
             new_caret = Some(match t.kind {
+                TriggerKind::Mention if c.id.starts_with("cmd_") => {
+                    draft.replace(t.range.clone(), &format!("@{} ", c.name))
+                }
                 TriggerKind::Mention => {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
@@ -510,7 +543,7 @@ impl Composer {
         }
 
         // The input row.
-        let suggesting = trig.is_some();
+        let suggesting = trig.is_some() || cmd.is_some();
         let old = draft.text.clone();
         let mut like = false;
         let mut input_rect = ui.available_rect_before_wrap();
@@ -626,6 +659,8 @@ impl Composer {
             if liked.clicked() {
                 if empty {
                     like = true;
+                } else if cmd.is_some() {
+                    command_enter = true;
                 } else {
                     send = true;
                 }
@@ -707,6 +742,9 @@ impl Composer {
             ) && let Some(c) = candidates.get(k)
             {
                 let caret = match trigger.kind {
+                    TriggerKind::Mention if c.id.starts_with("cmd_") => {
+                        draft.replace(trigger.range.clone(), &format!("@{} ", c.name))
+                    }
                     TriggerKind::Mention => {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
@@ -717,6 +755,28 @@ impl Composer {
                     .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
                 s.store(&ctx, id);
                 ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
+
+        if let Some((kind, query)) = &cmd {
+            let mut requests = Vec::new();
+            let pick = self.command.show(
+                ui,
+                state,
+                conv,
+                input_rect,
+                (*kind, query),
+                command_enter,
+                &mut requests,
+            );
+            out.extend(requests.into_iter().map(ComposerOutput::Request));
+            if let Some(pick) = pick {
+                match pick {
+                    command::Pick::Gif(g) => out.push(ComposerOutput::Gif(g)),
+                    command::Pick::Sticker(s) => sticker = Some(s),
+                }
+                let n = draft.text.chars().count();
+                draft.replace(0..n, "");
             }
         }
 

@@ -1478,3 +1478,5 @@ viewer.older = Ảnh cũ hơn
 viewer.newer = Ảnh mới hơn
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+command.gif = Tìm kiếm GIF
+command.sticker = Gõ từ khóa để tìm Sticker

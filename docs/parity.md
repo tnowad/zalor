@@ -153,7 +153,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Rich-text formatting bar (bold, italic, underline, strike, size, colour, bullets, numbers, indent, undo/redo, clear) — ✅ — — — STR_FORMAT_*, STR_RTF_*
 - [x] Mentions with suggestions (@ and @All) — ✅ — — — STR_SETTING_SUGGEST_MENTION @8673013
 - [x] Quick messages (type `/keyword`) — ✅ — create, edit, delete — unverified on the wire — — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
-- [ ] "@" command shortcuts (`@file`, `@poll`, `@guggy`) — ❌ — — S — STR_CMD_LIST_ZALO_*, STR_SETTING_COMMAND_SUGGESTION @8672495
+- [x] "@" command shortcuts (`@gif`, `@sticker`) — ✅ — pick from the `@` list at the start of a message; `@guggy` needs the Guggy provider, which zalor lacks; the per-command settings toggle is not there — — STR_CMD_LIST_ZALO_*, STR_SETTING_COMMAND_SUGGESTION @8672495
 - [x] Send photos (multi-pick, albums, caption, retake, HD) — ✅ — unverified on the wire — — Modal PHOTO_CONFIGURATION
 - [x] Send files (multi, size limit, progress, cancel) — ✅ — unverified on the wire — — Modal EXCEED_SIZE_LIMIT_MODAL_V2
 - [x] Send a video as a video message (thumbnail, duration, inline player) — ✅ — a file when it cannot be read; unverified on the wire — — `/api/message/video/file/upload`; `chat.video.msg`

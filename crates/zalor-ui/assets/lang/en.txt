@@ -1478,3 +1478,5 @@ viewer.older = Older photo
 viewer.newer = Newer photo
 viewer.sent_by = {name}, {time}
 viewer.loading_pct = {pct}%
+command.gif = Search GIF
+command.sticker = Enter keywords to find stickers
