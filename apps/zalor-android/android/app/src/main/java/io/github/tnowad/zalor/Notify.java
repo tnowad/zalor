@@ -2,6 +2,7 @@ package io.github.tnowad.zalor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -24,6 +25,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 
 import java.util.UUID;
@@ -66,6 +68,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private boolean serviceRunning;
     private boolean serviceForeground;
     private boolean permissionWanted;
+    /** The wish comes from the user turning delivery on. */
+    private boolean permissionAgain;
     private boolean callWanted;
     private boolean callRunning;
     private boolean callForeground;
@@ -431,6 +435,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
         if (again) {
             preferences().edit().remove("asked").apply();
+            permissionAgain = true;
         }
         permissionWanted = true;
         syncPermission();
@@ -527,8 +532,26 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             return;
         }
         preferences().edit().putBoolean("asked", true).apply();
+        boolean again = permissionAgain;
+        permissionAgain = false;
         // Through the queue: the microphone or camera question may be up.
-        Permissions.request(a, Manifest.permission.POST_NOTIFICATIONS, granted -> {});
+        Permissions.request(a, Manifest.permission.POST_NOTIFICATIONS, granted -> {
+            // Refused for good, Android shows no question: the switch would seem to do nothing.
+            if (!granted && again
+                    && Permissions.blocked(a, Manifest.permission.POST_NOTIFICATIONS)) {
+                openNotificationSettings(a);
+            }
+        });
+    }
+
+    private static void openNotificationSettings(Activity a) {
+        Intent settings = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, a.getPackageName());
+        try {
+            a.startActivity(settings);
+        } catch (ActivityNotFoundException e) {
+            // No such page on this phone.
+        }
     }
 
     // ---- the activity's lifecycle ---------------------------------------------------------------
