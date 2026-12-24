@@ -7,7 +7,12 @@ use zalor_model::group_admin::{AdminWhat, Role};
 use zalor_model::{AdminCommand, ChatTab, ConvId, State};
 
 use crate::chat_list_menu::ListIntent;
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{self, Choice, ConfirmDialog};
+use crate::components::{menu_body, touch_rows};
 use crate::i18n::{t, tf};
+use crate::tokens::{space, text};
 use crate::{icons, modal, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,23 +112,24 @@ impl Selection {
         let chosen = self.chosen(state);
         let any = !chosen.is_empty();
         let mut done = false;
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(tf("select.count", &[("n", &chosen.len().to_string())]))
-                    .font(theme::semibold(14.0)),
-            );
-            if ui.button(t("common.cancel")).clicked() {
-                done = true;
-            }
-        });
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(12, 0))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
+                touch_rows(ui);
+                ui.spacing_mut().item_spacing.y = space::XS;
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tf("select.count", &[("n", &chosen.len().to_string())]))
+                            .font(theme::semibold(text::BODY)),
+                    );
+                    if Button::text(t("common.cancel")).show(ui).clicked() {
+                        done = true;
+                    }
+                });
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(any, egui::Button::new(t("list.mark_read")))
+                    if Button::secondary(t("list.mark_read"))
+                        .enabled(any)
+                        .show(ui)
                         .clicked()
                     {
                         out.extend(
@@ -138,7 +144,7 @@ impl Selection {
                             ChatTab::Focused => ("list.move_other", true),
                             ChatTab::Other => ("list.move_focused", false),
                         };
-                        if ui.add_enabled(any, egui::Button::new(t(label))).clicked() {
+                        if Button::secondary(t(label)).enabled(any).show(ui).clicked() {
                             out.extend(
                                 chosen
                                     .iter()
@@ -149,41 +155,38 @@ impl Selection {
                     }
                     ui.add_enabled_ui(any, |ui| {
                         ui.menu_button(t("list.label"), |ui| {
-                            let labels = state
-                                .labels()
-                                .iter()
-                                .map(|l| (Some(l.id), l.text.as_str()))
-                                .chain([(None, t("select.no_label"))]);
-                            for (id, text) in labels {
-                                if ui.button(text).clicked() {
-                                    out.push(ListIntent::AssignMany(chosen.clone(), id));
-                                    done = true;
-                                    ui.close();
+                            menu_body(ui, |ui| {
+                                let labels = state
+                                    .labels()
+                                    .iter()
+                                    .map(|l| (Some(l.id), l.text.as_str()))
+                                    .chain([(None, t("select.no_label"))]);
+                                for (id, text) in labels {
+                                    if ui.button(text).clicked() {
+                                        out.push(ListIntent::AssignMany(chosen.clone(), id));
+                                        done = true;
+                                        ui.close();
+                                    }
                                 }
-                            }
+                            });
                         });
                     });
-                    let red = theme::palette(ui).error;
-                    if ui
-                        .add_enabled(
-                            any,
-                            egui::Button::new(RichText::new(t("list.delete")).color(red)),
-                        )
+                    if Button::danger(t("list.delete"))
+                        .enabled(any)
+                        .show(ui)
                         .clicked()
                     {
                         self.confirm = Some(Confirm::Delete);
                     }
                     if !self.leavable(state).is_empty()
-                        && ui
-                            .button(RichText::new(t("select.leave")).color(red))
-                            .clicked()
+                        && Button::danger(t("select.leave")).show(ui).clicked()
                     {
                         self.confirm = Some(Confirm::Leave);
                         self.silent = false;
                     }
                 });
             });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         if done {
             self.cancel();
         }
@@ -238,34 +241,23 @@ impl Selection {
             ),
         };
         let silent = &mut self.silent;
-        let (answer, closed) =
-            modal::show(ctx, "zalor-select-confirm", t(title), 380.0, true, |ui| {
-                let p = theme::palette(ui);
-                let mut answer = None;
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.add(egui::Label::new(message).wrap());
-                        if confirm == Confirm::Leave {
-                            ui.checkbox(silent, t("select.leave_silent"));
-                        }
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            let button =
-                                egui::Button::new(RichText::new(t(ok)).color(p.on_primary))
-                                    .fill(p.badge);
-                            if ui.add(button).clicked() {
-                                answer = Some(true);
-                            }
-                            if ui.button(t("common.cancel")).clicked() {
-                                answer = Some(false);
-                            }
-                        });
-                    });
-                answer
+        let (answer, ()) = ConfirmDialog::new("zalor-select-confirm", t(title), t(ok))
+            .danger()
+            .width(380.0)
+            .show(ctx, |ui| {
+                ui.add(egui::Label::new(message).wrap());
+                if confirm == Confirm::Leave {
+                    let id = egui::Id::unique("zalor-select-silent");
+                    if Checkbox::new(id, *silent, t("select.leave_silent"))
+                        .show_row(ui, None)
+                        .clicked()
+                    {
+                        *silent = !*silent;
+                    }
+                }
             });
         match answer {
-            Some(true) => {
+            Some(Choice::Confirm) => {
                 match confirm {
                     Confirm::Delete => {
                         out.intents
@@ -283,8 +275,7 @@ impl Selection {
                 }
                 self.cancel();
             }
-            Some(false) => self.refuse(),
-            None if closed => self.refuse(),
+            Some(Choice::Cancel) => self.refuse(),
             None => {}
         }
         out
@@ -321,9 +312,9 @@ impl Selection {
             380.0,
             true,
             |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
+                dialog::body(ui, |ui| {
+                    ui.add(egui::Label::new(text).wrap());
+                });
             },
         );
         if closed {

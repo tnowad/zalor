@@ -21,15 +21,23 @@
 //!   to within 100 px of its end (`shouldLoadMore`: `scrollTop > scrollHeight - clientHeight -
 //!   100`). Emotion has no more pages (`loadMoreReactdMsg` resolves empty).
 
+use crate::components::scroll::finger_scroll;
 use std::ops::Range;
 
 use chrono::NaiveDate;
 use egui::text::LayoutJob;
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, RichText, ScrollArea, Sense, Ui, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, Pos2, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2,
+};
 use zalor_model::notices::{MENTION_PAGE, MentionNotice, NoticeKind, ReactionNotice};
 use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::{focus_ring, menu_body, tabs};
 use crate::i18n::t;
+use crate::input_mode;
+use crate::tokens::{radius, size, space, text};
 use crate::{avatar, emoji_art, icons, theme, time_fmt};
 
 const ROW_HEIGHT: f32 = 64.0;
@@ -125,15 +133,18 @@ pub fn entry_chips(ui: &mut Ui) -> Option<NotiTab> {
             let galley =
                 ui.painter()
                     .layout_no_wrap(t(key).to_owned(), theme::regular(13.0), p.text);
-            let size = vec2(galley.size().x + 24.0, 32.0);
-            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+            let height = input_mode::target(ui.ctx(), size::CONTROL);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(galley.size().x + 24.0, height), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t(key)));
             let fill = if response.hovered() {
                 p.row_hover
             } else {
                 p.input_bg
             };
-            ui.painter()
-                .rect_filled(rect, CornerRadius::from(16.0), fill);
+            let corner = CornerRadius::from(16.0);
+            ui.painter().rect_filled(rect, corner, fill);
+            focus_ring(ui, &response, rect, corner, p.primary);
             ui.painter()
                 .galley(rect.center() - galley.size() / 2.0, galley, p.text);
             if response
@@ -161,26 +172,20 @@ impl NotiCenter {
         let mut out = Vec::new();
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            let back = ui
-                .add(
-                    egui::Button::new(
-                        RichText::new(icons::CARET_LEFT)
-                            .font(theme::regular(18.0))
-                            .color(p.text),
-                    )
-                    .frame(false),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if back.clicked() {
+            if IconButton::new(icons::CARET_LEFT, t("conv.back"))
+                .size(24.0)
+                .show(ui)
+                .clicked()
+            {
                 out.push(NotiAction::Back);
             }
             ui.label(
                 RichText::new(t("noti.filtering"))
-                    .font(theme::semibold(16.0))
+                    .font(theme::semibold(text::TITLE))
                     .color(p.text),
             );
         });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         self.tabs(ui);
         ui.add_space(4.0);
         match self.tab {
@@ -191,54 +196,14 @@ impl NotiCenter {
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
-        let p = theme::palette(ui);
-        let width = ui.available_width() / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for (tab, key) in [
-                (NotiTab::Mention, "noti.mention"),
-                (NotiTab::Emotion, "noti.emotion"),
-            ] {
-                let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
-                let active = self.tab == tab;
-                let color = if active { p.primary } else { p.text_secondary };
-                ui.painter().text(
-                    rect.center() - vec2(0.0, 1.0),
-                    Align2::CENTER_CENTER,
-                    t(key),
-                    if active {
-                        theme::semibold(14.0)
-                    } else {
-                        theme::regular(14.0)
-                    },
-                    color,
-                );
-                if active {
-                    ui.painter().rect_filled(
-                        Rect::from_min_max(
-                            Pos2::new(rect.min.x + 8.0, rect.max.y - 2.0),
-                            Pos2::new(rect.max.x - 8.0, rect.max.y),
-                        ),
-                        CornerRadius::from(1u8),
-                        p.primary,
-                    );
-                }
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                    && !active
-                {
-                    self.tab = tab;
-                    self.visible = MENTION_PAGE;
-                }
-            }
-        });
-        let line = ui.cursor().min;
-        ui.painter().hline(
-            line.x..=line.x + ui.available_width(),
-            line.y,
-            egui::Stroke::new(1.0, p.divider),
-        );
+        let both = [
+            (NotiTab::Mention, t("noti.mention")),
+            (NotiTab::Emotion, t("noti.emotion")),
+        ];
+        let was = self.tab;
+        if tabs::show(ui, "noti-tabs", &both, &mut self.tab) && was == NotiTab::Emotion {
+            self.visible = MENTION_PAGE;
+        }
     }
 
     fn mention_tab(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<NotiAction>) {
@@ -267,6 +232,7 @@ impl NotiCenter {
                     }
                 }
             });
+        finger_scroll(ui, &scroll);
         let more = next_visible(
             self.visible,
             items.len(),
@@ -294,7 +260,7 @@ impl NotiCenter {
         }
         let times: Vec<Timestamp> = items.iter().map(|n| n.updated).collect();
         let runs = day_runs(&times, time_fmt::local_date);
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("zalor-noti-emotions")
             .show(ui, |ui| {
@@ -305,6 +271,7 @@ impl NotiCenter {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
     }
 
     fn mention_row(
@@ -386,11 +353,13 @@ impl NotiCenter {
         let mut acts = Vec::new();
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-        if self.selected.as_ref() == Some(key) {
-            ui.painter().rect_filled(rect, 8.0, p.row_selected);
+        let selected = self.selected.as_ref() == Some(key);
+        if selected {
+            ui.painter().rect_filled(rect, radius::CARD, p.row_selected);
         } else if response.hovered() {
-            ui.painter().rect_filled(rect, 8.0, p.row_hover);
+            ui.painter().rect_filled(rect, radius::CARD, p.row_hover);
         }
+        focus_ring(ui, &response, rect, radius::CARD, p.primary);
         let centre = rect.left_center() + vec2(8.0 + AVATAR / 2.0, 0.0);
         avatar::Avatar::user(state, r.who).paint(ui, state, centre, AVATAR);
         r.icon
@@ -401,6 +370,12 @@ impl NotiCenter {
             .conversation(r.conv)
             .map_or("", |c| c.name.as_str())
             .to_owned();
+        response.widget_info(|| {
+            let label = format!("{name}, {}, {}", r.text, time_fmt::clock(r.time));
+            let mut info = WidgetInfo::labeled(Role::Button, true, label);
+            info.selected = selected.then_some(true);
+            info
+        });
         let painter = ui.painter();
         let time = painter.layout_no_wrap(
             time_fmt::clock(r.time),
@@ -439,19 +414,21 @@ impl NotiCenter {
             acts.push(RowAct::Open);
         }
         response.context_menu(|ui| {
-            if ui.button(t("star.jump")).clicked() {
-                self.selected = Some(key.clone());
-                acts.push(RowAct::Open);
-                ui.close();
-            }
-            if r.unread && ui.button(t("noti.mark_read")).clicked() {
-                acts.push(RowAct::MarkRead);
-                ui.close();
-            }
-            if r.deletable && ui.button(t("noti.delete")).clicked() {
-                acts.push(RowAct::Delete);
-                ui.close();
-            }
+            menu_body(ui, |ui| {
+                if ui.button(t("star.jump")).clicked() {
+                    self.selected = Some(key.clone());
+                    acts.push(RowAct::Open);
+                    ui.close();
+                }
+                if r.unread && ui.button(t("noti.mark_read")).clicked() {
+                    acts.push(RowAct::MarkRead);
+                    ui.close();
+                }
+                if r.deletable && ui.button(t("noti.delete")).clicked() {
+                    acts.push(RowAct::Delete);
+                    ui.close();
+                }
+            });
         });
         let _ = r.msg;
         acts
@@ -526,27 +503,10 @@ fn heading(ui: &mut Ui, date: Option<NaiveDate>) {
 
 /// An empty tab: a large icon, the tab's notice and "Please check back later."
 fn empty(ui: &mut Ui, key: &'static str, glyph: &str) {
-    let p = theme::palette(ui);
-    ui.add_space(48.0);
-    ui.vertical_centered(|ui| {
-        ui.label(
-            RichText::new(glyph)
-                .font(theme::regular(56.0))
-                .color(p.text_secondary.gamma_multiply(0.5)),
-        );
-        ui.add_space(12.0);
-        for text in [t(key), t("noti.check_later")] {
-            ui.add_sized(
-                [ui.available_width() - 26.0, 0.0],
-                egui::Label::new(
-                    RichText::new(text)
-                        .font(theme::regular(14.0))
-                        .color(p.text_secondary),
-                )
-                .wrap(),
-            );
-        }
-    });
+    EmptyState::new(t(key))
+        .detail(t("noti.check_later"))
+        .icon(glyph)
+        .show(ui);
 }
 
 #[cfg(test)]
