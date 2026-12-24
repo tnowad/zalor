@@ -107,7 +107,7 @@ pub(crate) fn begin_text(ctx: &Context, conv: &str, uid: u64) {
     });
 }
 
-fn end_text(ctx: &Context) {
+pub(crate) fn end_text(ctx: &Context) {
     ctx.data_mut(|d| {
         d.remove::<Sel>(sel_id());
         d.remove::<(String, u64)>(text_mode_id());
@@ -123,7 +123,7 @@ pub(crate) fn text_bar(ctx: &Context, state: &State, messages: &[&Message], area
     let gone = !messages
         .iter()
         .any(|m| m.uid == uid && m.body.text().is_some());
-    if gone || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if gone || ctx.input(crate::app::plain_escape) {
         end_text(ctx);
         return;
     }
@@ -329,6 +329,11 @@ pub(crate) fn clear_on_press(ctx: &Context) {
 
 // ---- multi-message selection ---------------------------------------------------------------
 
+/// Whether the selection mode is on in `conv`.
+pub(crate) fn multi_in(ctx: &Context, conv: &str) -> bool {
+    multi_get(ctx).is_some_and(|m| m.conv == conv)
+}
+
 pub(crate) fn multi_active(ctx: &Context) -> bool {
     multi_get(ctx).is_some()
 }
@@ -513,7 +518,7 @@ pub(crate) fn action_bar(
 ) -> Option<BarAction> {
     let mut m = multi_get(ctx)?;
     let mut out = None;
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    if ctx.input(crate::app::plain_escape) {
         cancel(ctx);
         return None;
     }

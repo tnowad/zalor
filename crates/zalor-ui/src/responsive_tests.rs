@@ -787,15 +787,7 @@ fn details_follow_the_window_width() {
             "{width}"
         );
     }
-    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Escape);
-    let escape = Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![escape]);
+    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Done);
     let output = frames(&mut bench, 4);
     assert!(!painted(&output, "Group Info"));
     assert_eq!(bench.app.back_depth(&bench.ctx), closed);

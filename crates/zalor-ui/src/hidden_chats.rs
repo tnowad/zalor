@@ -101,11 +101,12 @@ pub(crate) struct PinGate {
 }
 
 impl PinGate {
-    /// Draws the question while one is open. Returns whether the chat was opened.
-    pub(crate) fn show(&mut self, ctx: &Context, core: &mut ModelCore) -> bool {
+    /// Draws the question while one is open. Returns the chat whose PIN was just given, for
+    /// the caller to open.
+    pub(crate) fn show(&mut self, ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
         if core.state().pin_request().is_none() {
             *self = Self::default();
-            return false;
+            return None;
         }
         let checkable = matches!(core.state().hidden_pin(), HiddenPin::Set(_));
         let (submit, closed) = modal::show(
@@ -117,9 +118,8 @@ impl PinGate {
             |ui| self.body(ui, checkable),
         );
         if submit {
-            if let Some((_, commands)) = core.state_mut().answer_pin_request(&self.pin) {
-                core.dispatch_all(commands);
-                return true;
+            if let Some(conv) = core.state_mut().answer_pin_request(&self.pin) {
+                return Some(conv);
             }
             self.wrong = true;
             self.pin.clear();
@@ -127,7 +127,7 @@ impl PinGate {
         if closed {
             core.state_mut().cancel_pin_request();
         }
-        false
+        None
     }
 
     fn body(&mut self, ui: &mut Ui, checkable: bool) -> bool {

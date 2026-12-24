@@ -423,6 +423,16 @@ impl VideoView {
         call.is_some_and(|c| Self::staged(c) && c.phase != CallPhase::Incoming) && !self.minimized
     }
 
+    /// Gives the window back to the chats, as the "back to the chats" button does; the call
+    /// goes on.
+    pub fn leave_window(&mut self, ctx: &egui::Context) {
+        self.minimized = true;
+        if self.fullscreen {
+            self.fullscreen = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+    }
+
     /// Our camera's picture (the incoming prompt's preview).
     pub fn preview(&self) -> Option<&TextureHandle> {
         self.local.handle.as_ref()

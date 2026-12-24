@@ -158,13 +158,16 @@ impl eframe::App for AndroidShell {
         }
         let mut events = Vec::with_capacity(raw_input.events.len());
         for mut event in raw_input.events.drain(..) {
-            if let egui::Event::Key {
-                key, pressed: true, ..
-            } = &mut event
-                && *key == egui::Key::BrowserBack
-            {
+            if matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    pressed: true,
+                    ..
+                }
+            ) {
                 match self.inner.back(ctx) {
-                    Back::Escape => *key = egui::Key::Escape,
+                    Back::Escape => event = crate::app::escape_key(true),
                     Back::Done => {
                         ctx.request_repaint();
                         continue;

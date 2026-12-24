@@ -106,15 +106,21 @@ impl State {
         self.list.pin_passed = Some(conv.clone());
     }
 
-    /// Opens the chat of [`Self::pin_request`] if `pin` is the hidden-chat PIN.
-    pub fn answer_pin_request(&mut self, pin: &str) -> Option<(ConvId, Vec<Command>)> {
+    /// The chat of [`Self::pin_request`] if `pin` is the hidden-chat PIN, which ends the
+    /// question. The caller opens it, after [`Self::allow_hidden`].
+    pub fn answer_pin_request(&mut self, pin: &str) -> Option<ConvId> {
         if !self.is_hidden_pin(pin) {
             return None;
         }
-        let conv = self.list.pin_asked.take()?;
-        self.allow_hidden(&conv);
-        let commands = self.open_conversation(&conv);
-        Some((conv, commands))
+        self.list.pin_asked.take()
+    }
+
+    /// Whether [`Self::open_conversation`] of `conv` would ask for the PIN instead.
+    pub fn needs_pin(&self, conv: &ConvId) -> bool {
+        !self.list.hidden_withheld
+            && self.conversations.contains_key(conv)
+            && self.list.hidden.contains(conv)
+            && self.active.as_ref() != Some(conv)
     }
 
     /// Whether opening `conv` needs the PIN first; then it is asked for.

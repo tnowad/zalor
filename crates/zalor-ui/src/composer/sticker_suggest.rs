@@ -101,6 +101,11 @@ impl StickerSuggest {
         (!stickers.is_empty()).then_some(Shown { keyword, stickers })
     }
 
+    /// Hides the strip until `text` changes.
+    pub fn hide(&mut self, text: &str) {
+        self.hidden_for = Some(text.to_owned());
+    }
+
     /// Tab, Enter and Escape while the strip shows; takes them from the text edit. Returns the
     /// sticker Enter sends.
     pub fn keys(&mut self, ui: &Ui, text: &str, shown: &Shown) -> Option<StickerInfo> {

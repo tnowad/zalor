@@ -99,6 +99,15 @@ impl WindowSpec {
     }
 }
 
+mod back;
+mod leave;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use back::Layer;
+pub(crate) use back::plain_escape;
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
+pub(crate) use back::{Back, escape_key};
+use leave::Leave;
+
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent flags of the window's state"
@@ -225,6 +234,12 @@ pub struct UiApp {
     held_open: Option<HeldOpen>,
     /// The "Send to..." picker for files from "Open with".
     send_to: Option<SendToDialog>,
+    /// Where the user was going when "discard the recording?" came up.
+    leaving: Option<Leave>,
+    /// Where the user was going when a hidden chat asked for its PIN.
+    gated: Option<Leave>,
+    /// The last frame showed the recording bar.
+    recording_visible: bool,
 }
 
 impl UiApp {
@@ -311,6 +326,9 @@ impl UiApp {
             send_files_since: None,
             held_open: None,
             send_to: None,
+            leaving: None,
+            gated: None,
+            recording_visible: false,
             lifecycle: Lifecycle::new(surface),
             activator: Box::<crate::activation::NativeActivator>::default(),
             window,
@@ -629,6 +647,8 @@ impl UiApp {
                 desktop.hooks.started();
             }
         }
+        // Before the requests too: one of them may show the window again.
+        self.release_unseen_mic();
         let mut effects = std::mem::take(&mut self.pending);
         let was_open = self.lifecycle.is_open();
 
@@ -705,6 +725,7 @@ impl UiApp {
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
             self.apply_effects(ctx, effects);
         }
+        self.release_unseen_mic();
         self.sync();
         self.sync_app_prefs(ctx);
     }
@@ -730,8 +751,8 @@ impl UiApp {
             return;
         }
         // A hidden chat asks for its PIN first.
-        let follow_ups = core.state_mut().open_conversation(&held.conv);
-        core.dispatch_all(follow_ups);
+        let to = Leave::chat(held.conv, None, Some(Section::Messages));
+        self.leave(core, to);
     }
 
     /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
@@ -1003,6 +1024,10 @@ impl UiApp {
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
+            // The next account must not find it.
+            self.conversation.composer_mut().drop_recording();
+            self.leaving = None;
+            self.gated = None;
         }
         self.account = account;
     }
@@ -1112,6 +1137,7 @@ impl UiApp {
         }
         self.prefs.zoom = ui.ctx().zoom_factor();
         self.prefs.info_open = self.info_open;
+        self.after_recording_bar(ui.ctx());
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
@@ -1556,6 +1582,14 @@ impl UiApp {
         {
             return;
         }
+        let leaves = match action {
+            Action::FocusSearch => self.mode.single_pane(),
+            Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => true,
+            _ => false,
+        };
+        if leaves && self.asks_before_leaving(Leave::Shortcut(action)) {
+            return;
+        }
         match action {
             Action::ShowShortcuts => {
                 self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
@@ -1647,13 +1681,7 @@ impl UiApp {
             None
         };
         match rail_action {
-            Some(RailAction::Section(section)) => {
-                if section == Section::Cloud && self.section != Section::Cloud {
-                    self.enter_cloud(core);
-                }
-                self.section = section;
-                self.noti_open = false;
-            }
+            Some(RailAction::Section(section)) => self.leave(core, Leave::Section(section)),
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
             Some(RailAction::Cloud) => {
@@ -1664,9 +1692,7 @@ impl UiApp {
                     .filter(|c| !core.state().is_hidden(&c.id))
                     .map(|c| c.id.clone());
                 if let Some(conv) = cloud {
-                    self.section = Section::Messages;
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
+                    self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
                 }
             }
             Some(RailAction::ToggleSidebar) => {
@@ -1781,9 +1807,7 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
-        if self.hidden_gate.show(&ctx, core) {
-            self.section = Section::Messages;
-        }
+        self.pin_gate(&ctx, core);
         self.auto_reply.show(&ctx, core);
         if let Some(conv) = crate::busy_ui::show(&ctx, core) {
             let commands = core.state_mut().open_conversation(&conv);
@@ -1843,15 +1867,25 @@ impl UiApp {
             Self::banner_action(core, &mut self.app_prefs, action);
         }
         self.chat_list.favorites = self.app_prefs.favorites.clone();
-        if let Some(conv) = self.chat_list.show(ui, core.state()) {
-            if self.chat_list.take_pin_passed() {
-                core.state_mut().allow_hidden(&conv);
+        let picked = self.chat_list.show(ui, core.state());
+        let jump = self.chat_list.drive(ui.ctx(), core);
+        match picked {
+            Some(conv) => {
+                let msg = jump.filter(|(c, _)| *c == conv).map(|(_, m)| m);
+                let pin_passed = self.chat_list.take_pin_passed();
+                let to = Leave::Chat {
+                    conv,
+                    msg,
+                    section: None,
+                    pin_passed,
+                };
+                self.leave(core, to);
             }
-            let commands = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(commands);
-        }
-        if let Some(jump) = self.chat_list.drive(ui.ctx(), core) {
-            self.pending_jump = Some((jump, time_fmt::now()));
+            None => {
+                if let Some(jump) = jump {
+                    self.pending_jump = Some((jump, time_fmt::now()));
+                }
+            }
         }
         let mutes = self.chat_list.take_mutes();
         self.apply_mutes(mutes);
@@ -1869,9 +1903,7 @@ impl UiApp {
             match action {
                 NotiAction::Back => self.noti_open = false,
                 NotiAction::Jump(conv, msg) => {
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
-                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                    self.leave(core, Leave::chat(conv, Some(msg), None));
                 }
                 NotiAction::MarkMentionRead(conv, msg) => {
                     core.state_mut().dismiss_mention(&conv, &msg);
@@ -1902,12 +1934,8 @@ impl UiApp {
     /// scrolls to the message it was made from.
     fn todo_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         if let Some(open) = self.todo.pane(ui, core) {
-            let commands = core.state_mut().open_conversation(&open.conv);
-            core.dispatch_all(commands);
-            self.section = Section::Messages;
-            if let Some(msg) = open.msg {
-                self.pending_jump = Some(((open.conv, msg), time_fmt::now()));
-            }
+            let to = Leave::chat(open.conv, open.msg, Some(Section::Messages));
+            self.leave(core, to);
         }
     }
 
@@ -1917,9 +1945,7 @@ impl UiApp {
         for action in self.starred.show(ui, core.state()) {
             match action {
                 StarAction::Jump(conv, msg) => {
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
-                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                    self.leave(core, Leave::chat(conv, Some(msg), None));
                 }
                 StarAction::Unstar(conv, msg) => {
                     core.state_mut().unstar(&conv, &msg);
@@ -2352,8 +2378,7 @@ impl UiApp {
                             None
                         }
                         ConversationAction::Back => {
-                            core.state_mut().close_conversation();
-                            self.info_drawer = false;
+                            self.leave(core, Leave::CloseChat);
                             None
                         }
                     };
@@ -2469,79 +2494,6 @@ impl UiApp {
                 crate::composer::request_prefill(ui.ctx(), conv, text);
             }
         }
-    }
-}
-
-/// What the Android Back key, or the browser's Back, does.
-#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Back {
-    /// Something is open over the screen: it takes the key as Escape.
-    Escape,
-    /// The app went one level up.
-    Done,
-    /// Already on the chat list: leave the app.
-    Leave,
-}
-
-#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
-impl UiApp {
-    /// Whether something is open over the screen.
-    fn overlay_open(ctx: &egui::Context) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if crate::video_viewer::is_open() {
-            return true;
-        }
-        egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
-            || image_viewer::is_open(ctx)
-    }
-
-    /// How many times [`Self::back`] can act before it returns [`Back::Leave`]. Everything open
-    /// over the screen counts as one, the info drawer (itself a modal) included.
-    #[cfg(any(target_arch = "wasm32", test))]
-    pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
-        if self.lock.is_locked() {
-            return u32::from(self.lock.asking_logout());
-        }
-        let chat = self.model.lock().state().active().is_some();
-        u32::from(Self::overlay_open(ctx) || self.info_drawer)
-            + u32::from(self.noti_open)
-            + u32::from(self.section != Section::Messages)
-            + u32::from(chat)
-            // "Select text" is a level of its own above its conversation.
-            + u32::from(chat && crate::msg_select::text_mode(ctx).is_some())
-    }
-
-    /// One step back.
-    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
-        // Behind the lock nothing moves: Back answers the lock screen's question, or leaves.
-        if self.lock.is_locked() {
-            return if self.lock.asking_logout() {
-                Back::Escape
-            } else {
-                Back::Leave
-            };
-        }
-        if Self::overlay_open(ctx) {
-            return Back::Escape;
-        }
-        if std::mem::take(&mut self.info_drawer) || std::mem::take(&mut self.noti_open) {
-            return Back::Done;
-        }
-        if self.section != Section::Messages {
-            self.section = Section::Messages;
-            return Back::Done;
-        }
-        let mut core = self.model.lock();
-        if core.state().active().is_some() {
-            if crate::msg_select::text_mode(ctx).is_some() {
-                return Back::Escape;
-            }
-            core.state_mut().close_conversation();
-            return Back::Done;
-        }
-        Back::Leave
     }
 }
 
@@ -2729,15 +2681,15 @@ mod tests {
     use crate::shell::{DesktopHooks, ShellRequest, ShellSender, shell_channel};
     use crate::wiring::{EventSink, Waker, event_channel};
 
-    struct Rig {
-        app: UiApp,
-        events: EventSink,
+    pub(super) struct Rig {
+        pub(super) app: UiApp,
+        pub(super) events: EventSink,
         rx: mpsc::Receiver<ClientEvent>,
-        commands: mpsc::Receiver<Command>,
+        pub(super) commands: mpsc::Receiver<Command>,
     }
 
     impl Rig {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let (cmd_tx, commands) = mpsc::channel();
             let model = SharedModel::new(Box::new(cmd_tx), &ModelOptions::default());
             let (events, rx) = event_channel();
@@ -2750,11 +2702,11 @@ mod tests {
         }
 
         /// What the model thread does, on this thread.
-        fn pump(&self) {
+        pub(super) fn pump(&self) {
             self.app.model().pump(&self.rx, &mut Vec::new());
         }
 
-        fn signed_in(&self) {
+        pub(super) fn signed_in(&self) {
             self.events.send(ClientEvent::LoggedIn(Account {
                 user_id: UserId::new("me"),
                 display_name: "Tôi".into(),
@@ -2837,36 +2789,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn back_goes_up_one_level_then_leaves() {
-        let mut rig = Rig::new();
-        let ctx = egui::Context::default();
-        rig.signed_in();
-        rig.pump();
-        rig.app.section = Section::Contacts;
-        rig.app.info_drawer = true;
-        assert_eq!(rig.app.back_depth(&ctx), 2);
-        assert_eq!(rig.app.back(&ctx), Back::Done);
-        assert!(!rig.app.info_drawer);
-        assert_eq!(rig.app.back(&ctx), Back::Done);
-        assert_eq!(rig.app.section, Section::Messages);
-        let conv = ConvId::new("g");
-        rig.events
-            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
-                conv.clone(),
-                ConversationKind::Group { member_count: 3 },
-                "Nhóm Gia Đình",
-            )]));
-        rig.pump();
-        rig.app.model().lock().state_mut().open_conversation(&conv);
-        assert!(rig.app.model().lock().state().active().is_some());
-        assert_eq!(rig.app.back_depth(&ctx), 1);
-        assert_eq!(rig.app.back(&ctx), Back::Done);
-        assert!(rig.app.model().lock().state().active().is_none());
-        assert_eq!(rig.app.back_depth(&ctx), 0);
-        assert_eq!(rig.app.back(&ctx), Back::Leave);
-    }
-
     /// Back on the lock screen leaves the app; what is behind the lock stays as it was.
     #[test]
     fn back_reaches_nothing_behind_the_lock() {
@@ -2889,110 +2811,6 @@ mod tests {
         assert_eq!(rig.app.section, Section::Contacts);
         assert!(rig.app.info_drawer);
         assert_eq!(rig.app.model().lock().state().active(), Some(&a));
-    }
-
-    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
-    #[test]
-    fn back_closes_the_media_viewers() {
-        let mut rig = Rig::new();
-        rig.signed_in();
-        rig.pump();
-        let ctx = egui::Context::default();
-        crate::fonts::install(&ctx);
-        let escape = egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let mut state = zalor_model::State::new();
-        let frame = |events: Vec<egui::Event>, state: &mut zalor_model::State| {
-            let input = egui::RawInput {
-                events,
-                ..Default::default()
-            };
-            let mut output = ctx.run_ui(input, |ui| {
-                image_viewer::show(ui.ctx(), state);
-                crate::video_viewer::show(ui.ctx(), state);
-            });
-            output.textures_delta.clear();
-        };
-
-        let photo = image_viewer::ViewerItem {
-            url: "https://p.test/back.png".into(),
-            name: "back.png".into(),
-            thumb_url: String::new(),
-            origin: None,
-        };
-        image_viewer::open(&ctx, vec![photo], 0);
-        frame(Vec::new(), &mut state);
-        assert_eq!(rig.app.back(&ctx), Back::Escape);
-        frame(vec![escape.clone()], &mut state);
-        assert!(!image_viewer::is_open(&ctx));
-
-        let _ = crate::video_viewer::open(&ctx, &mut state, "https://p.test/b.mp4", "b.mp4");
-        frame(Vec::new(), &mut state);
-        assert_eq!(rig.app.back(&ctx), Back::Escape);
-        frame(vec![escape], &mut state);
-        assert!(!crate::video_viewer::is_open());
-        assert_eq!(rig.app.back(&ctx), Back::Leave);
-    }
-
-    #[test]
-    fn back_leaves_select_text_before_the_conversation() {
-        let mut rig = Rig::new();
-        let mut ui = Headless::new();
-        rig.signed_in();
-        let conv = ConvId::new("g");
-        rig.events
-            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
-                conv.clone(),
-                ConversationKind::Group { member_count: 3 },
-                "g",
-            )]));
-        rig.events.send(ClientEvent::HistoryLoaded {
-            conv: conv.clone(),
-            messages: vec![IncomingMessage {
-                server_id: MsgId::new("m"),
-                local_id: None,
-                sender: UserId::new("lan"),
-                ts: Timestamp(1_700_000_000_000),
-                body: MessageBody::Text("hello".into()),
-                reactions: zalor_model::Reactions::default(),
-            }],
-            has_older: false,
-        });
-        rig.pump();
-        rig.app.model().lock().state_mut().open_conversation(&conv);
-        ui.frame(&mut rig, Vec::new());
-        let uid = rig
-            .app
-            .model()
-            .lock()
-            .state()
-            .messages(&conv)
-            .and_then(|w| w.iter().next().map(|m| m.uid))
-            .expect("the message");
-        crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
-        ui.frame(&mut rig, Vec::new());
-        assert_eq!(rig.app.back_depth(&ui.ctx), 2);
-        assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
-        // What `android.rs` then sends.
-        let escape = |pressed| egui::Event::Key {
-            key: egui::Key::Escape,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        };
-        ui.frame(&mut rig, vec![escape(true), escape(false)]);
-        ui.frame(&mut rig, Vec::new());
-        assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
-        assert!(rig.app.model().lock().state().active().is_some());
-        assert_eq!(rig.app.back_depth(&ui.ctx), 1);
-        assert_eq!(rig.app.back(&ui.ctx), Back::Done);
-        assert!(rig.app.model().lock().state().active().is_none());
     }
 
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {

@@ -170,8 +170,11 @@ fn a_hidden_chat_opens_only_with_its_pin() {
     )))));
     assert!(s.answer_pin_request("9999").is_none());
     assert_eq!(s.active(), None);
-    let (opened, commands) = s.answer_pin_request("1234").unwrap();
-    assert_eq!(opened, conv("h"));
+    assert_eq!(s.answer_pin_request("1234"), Some(conv("h")));
+    assert_eq!(s.pin_request(), None);
+    assert_eq!(s.active(), None, "the caller opens it");
+    s.allow_hidden(&conv("h"));
+    let commands = s.open_conversation(&conv("h"));
     assert!(!commands.is_empty(), "its history is asked for");
     assert_eq!(s.active(), Some(&conv("h")));
     assert_eq!(s.pin_request(), None);

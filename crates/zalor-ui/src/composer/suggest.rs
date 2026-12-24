@@ -131,7 +131,8 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
     {
         out.push(Candidate {
             id: Mention::ALL_UID.to_owned(),
-            name: t("composer.mention_all").to_owned(),
+            // Zalo's own text for it, whatever the language (docs/re/rich-text.md §3).
+            name: ALL_NAME.to_owned(),
             detail: t("composer.mention_all_tip").to_owned(),
             kind: MentionKind::All,
             avatar: None,
@@ -198,6 +199,8 @@ pub fn quick_candidates(state: &State, query: &str) -> Vec<Candidate> {
 }
 
 const ROW: f32 = 44.0;
+/// What follows the `@` of an `@All` mention.
+const ALL_NAME: &str = "All";
 /// Rows shown before the list scrolls.
 const MAX_ROWS: usize = 6;
 
@@ -274,7 +277,7 @@ pub fn popup(
                                 );
                             }
                             let x = rect.min.x + 46.0;
-                            let label = if c.id.starts_with("cmd_") {
+                            let label = if c.id.starts_with("cmd_") || c.kind == MentionKind::All {
                                 format!("@{}", c.name)
                             } else if c.detail.is_empty() {
                                 c.name.clone()
