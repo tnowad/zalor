@@ -1,6 +1,8 @@
 //! The app state and its reducer.
 
 mod attach;
+#[cfg(test)]
+mod busy_tests;
 mod call_group;
 pub(crate) mod contacts;
 mod gif;
@@ -188,6 +190,8 @@ pub struct State {
     vanish: crate::vanish::Vanish,
     /// Auto-reply rules ([`crate::auto_reply`]).
     auto_replies: crate::auto_reply::AutoReplies,
+    /// What arrived while busy ([`crate::busy`]).
+    busy: crate::busy::BusyStats,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -412,6 +416,7 @@ impl State {
         c.marked_unread = false;
         c.rev += 1;
         self.list.mentions.remove(conv);
+        self.busy.remove(conv);
         self.windows
             .get(conv)
             .and_then(MessageWindow::newest_server_id)
@@ -1702,7 +1707,15 @@ impl State {
         }
         let server_id = message.server_id.clone();
         let (sender, ts) = (message.sender.clone(), message.ts);
+        let busy = self.user_mode().is_busy().then(|| message.body.clone());
         let ingested = self.ingest(&conv, message, true);
+        if ingested == Ingest::NewIncoming
+            && let Some(body) = busy
+            && let Some(me) = self.my_id().cloned()
+            && me != sender
+        {
+            self.busy.add(&conv, &sender, &me, ts, &body);
+        }
         if ingested != Ingest::Duplicate && self.my_id() != Some(&sender) {
             self.message_from(&conv, &sender, ts);
         }
@@ -1716,6 +1729,7 @@ impl State {
     }
 
     fn unread_cleared(&mut self, conv: &ConvId) {
+        self.busy.remove(conv);
         self.list.mentions.remove(conv);
         if let Some(c) = self.conversations.get_mut(conv)
             && c.has_unread()

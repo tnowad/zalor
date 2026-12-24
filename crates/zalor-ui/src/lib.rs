@@ -20,6 +20,7 @@ mod avatar;
 mod backup_ui;
 mod banners;
 mod brand;
+mod busy_ui;
 mod call_bar;
 pub mod call_devices_ui;
 mod call_text;

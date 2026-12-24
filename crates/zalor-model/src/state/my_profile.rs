@@ -61,3 +61,14 @@ impl State {
         Some(Command::MyProfile(MyProfileCommand::SetMode(mode)))
     }
 }
+
+impl State {
+    /// What arrived while busy, kept until the summary is closed.
+    pub fn busy_stats(&self) -> &crate::busy::BusyStats {
+        &self.busy
+    }
+
+    pub fn clear_busy_stats(&mut self) {
+        self.busy.clear();
+    }
+}

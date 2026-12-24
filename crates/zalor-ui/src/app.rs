@@ -1368,6 +1368,11 @@ impl UiApp {
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
         self.auto_reply.show(&ctx, core);
+        if let Some(conv) = crate::busy_ui::show(&ctx, core) {
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+            self.section = Section::Messages;
+        }
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

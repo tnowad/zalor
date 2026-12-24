@@ -12,6 +12,7 @@
 pub mod app_lock;
 pub mod attach;
 pub mod auto_reply;
+pub mod busy;
 pub mod call;
 pub mod compose;
 pub mod contacts;
