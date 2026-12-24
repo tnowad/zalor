@@ -82,14 +82,6 @@ fn label(ui: &mut Ui, text: &str, bold: bool) {
         p.text,
     );
 }
-
-/// Adds `edit` in `rect` without moving `ui`'s cursor (`Ui::put` would leave it at the rect's
-/// bottom, inside the box).
-fn edit_at(ui: &mut Ui, rect: Rect, edit: egui::TextEdit<'_>) -> egui::Response {
-    ui.new_child(egui::UiBuilder::new().max_rect(rect))
-        .add(edit)
-}
-
 /// The box of an input, in the focus colour while `focused`.
 fn frame(ui: &Ui, rect: Rect, focused: bool) {
     let p = theme::palette(ui);
