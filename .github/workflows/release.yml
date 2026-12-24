@@ -9,6 +9,9 @@ name: Release
 # Optional secrets (packages are unsigned without them; see docs/packaging.md, "Signing"):
 #   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#   ANDROID_KEYSTORE_BASE64 (base64 keystore), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS,
+#   ANDROID_KEY_PASSWORD
+# Without the Android key no APK is published: the run only keeps debug-signed ones.
 
 on:
   push:
@@ -254,9 +257,83 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  android:
+    name: android (arm64-v8a, x86_64)
+    needs: meta
+    runs-on: ubuntu-24.04
+    # A failure here does not hold back the desktop release.
+    continue-on-error: true
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+      # Only whether the key exists; the key itself goes to the signing step alone.
+      SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          gradle-version: "9.9.4"
+      - name: Install the Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-android
+      - name: Install cargo-ndk
+        run: cargo install --locked cargo-ndk@4.1.2
+      - name: Build
+        run: |
+          # The runner sets ANDROID_NDK_HOME to another NDK.
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          if [ "$SIGNED" = true ]; then
+            export RELEASE=1
+            apk=release/app-release-unsigned.apk suffix=
+          else
+            apk=debug/app-debug.apk suffix=-debug
+            echo "::warning::no Android signing key: the APKs are debug-signed and not published"
+          fi
+          mkdir -p apk
+          for abi in arm64-v8a x86_64; do
+            apps/zalor-android/build-apk.sh "$abi"
+            cp "apps/zalor-android/android/app/build/outputs/apk/$apk" \
+              "apk/zalor-$VERSION-android-$abi$suffix.apk"
+          done
+      - name: Sign
+        if: env.SIGNED == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/android.keystore"
+          trap 'rm -f "$keystore"' EXIT
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for apk in apk/*.apk; do
+            "$apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+              --v4-signing-enabled false "$apk"
+            "$apksigner" verify --print-certs "$apk"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          # The release job takes "android-release" only, never the debug-signed ones.
+          name: ${{ env.SIGNED == 'true' && 'android-release' || 'debug-signed-android' }}
+          path: apk/*.apk
+          if-no-files-found: error
+
   release:
     name: draft release
-    needs: [meta, linux, flatpak, macos, windows]
+    needs: [meta, linux, flatpak, macos, windows, android]
     if: >-
       !cancelled() && github.ref_type == 'tag' &&
       needs.linux.result == 'success' && needs.macos.result == 'success' &&
@@ -269,7 +346,7 @@ jobs:
         with:
           path: dist
           # Package artifacts only; flatpak-cargo-sources is a build input.
-          pattern: "{linux-*,macos-*,windows-*,zalor-*}"
+          pattern: "{linux-*,macos-*,windows-*,zalor-*,android-release}"
           merge-multiple: true
       - name: Checksums
         working-directory: dist
