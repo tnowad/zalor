@@ -769,19 +769,7 @@ impl UiApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(fill))
                 .show(ui, |ui| {
-                    match self.login.show(ui, core.state(), time_fmt::now()) {
-                        Some(LoginAction::StartQr) => {
-                            let command = core.state_mut().start_qr_login();
-                            core.dispatch(command);
-                        }
-                        Some(LoginAction::SetLanguage(lang)) => {
-                            // Stored like the Settings switch; shown now even where nothing is
-                            // stored.
-                            self.app_prefs.language = Some(lang);
-                            crate::i18n::set_language(lang);
-                        }
-                        None => {}
-                    }
+                    self.login_screen(ui, &mut core);
                 });
         }
         if core.state().session_expired()
@@ -1004,6 +992,36 @@ impl UiApp {
                     core.state_mut().dismiss_error();
                 }
             });
+    }
+
+    fn login_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        match self.login.show(ui, core.state(), time_fmt::now()) {
+            Some(LoginAction::StartQr) => {
+                let command = core.state_mut().start_qr_login();
+                core.dispatch(command);
+            }
+            Some(LoginAction::OpenPassword) => {
+                let commands = core.state_mut().open_password_login();
+                core.dispatch_all(commands);
+            }
+            Some(LoginAction::Password(action)) => {
+                use crate::password_ui::PasswordAction;
+                let command = match action {
+                    PasswordAction::Back => Some(core.state_mut().close_password_login()),
+                    PasswordAction::ReloadCaptcha => core.state_mut().reload_captcha(),
+                    PasswordAction::SignIn(request) => {
+                        core.state_mut().sign_in_with_password(*request)
+                    }
+                };
+                core.dispatch_all(command);
+            }
+            Some(LoginAction::SetLanguage(lang)) => {
+                // Stored like the Settings switch; shown now even where nothing is stored.
+                self.app_prefs.language = Some(lang);
+                crate::i18n::set_language(lang);
+            }
+            None => {}
+        }
     }
 
     fn banner_action(core: &mut ModelCore, prefs: &mut AppPrefs, action: BannerAction) {

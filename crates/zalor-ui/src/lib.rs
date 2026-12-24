@@ -65,6 +65,7 @@ mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;
 mod noti_center;
+mod password_ui;
 #[cfg(test)]
 mod perf_tests;
 mod picker;

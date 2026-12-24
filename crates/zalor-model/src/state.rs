@@ -199,6 +199,8 @@ pub struct State {
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
+    /// The phone-and-password login form, when open ([`crate::password_login`]).
+    pub(crate) password_form: Option<crate::PasswordForm>,
     /// Which stretches of each group's history the cloud verified ([`crate::segments`]).
     pub(crate) segments: crate::segments::SegmentLog,
     /// The newest time any event carried; the clock of [`State::request_older`] (the model
@@ -1247,6 +1249,7 @@ impl State {
             }
             ClientEvent::Restored(snapshot) => self.restore(*snapshot),
             ClientEvent::LoggedIn(account) => {
+                self.password_form = None;
                 if self
                     .account()
                     .or(self.kept_account.as_ref())
@@ -1265,6 +1268,7 @@ impl State {
                 self.sync = None;
                 self.call = None;
                 self.session = Session::SignedOut;
+                self.password_form = None;
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;
                 self.session_expired = false;
@@ -1415,6 +1419,7 @@ impl State {
             ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
+            ClientEvent::Password(event) => self.apply_password(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
                     self.e2ee.insert(conv, status);
@@ -1876,6 +1881,7 @@ impl State {
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
+                | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)
         )
     }

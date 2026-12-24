@@ -2237,6 +2237,7 @@ mod group_create;
 mod list_cache;
 mod media_rules;
 mod message_actions;
+mod password_login;
 mod row_sync;
 mod versions;
 

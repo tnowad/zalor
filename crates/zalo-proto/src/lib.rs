@@ -31,6 +31,7 @@ pub mod auth;
 pub mod binnet;
 mod consts;
 mod crypto;
+pub mod password;
 pub mod session;
 pub mod tlv;
 pub mod ws;

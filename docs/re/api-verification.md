@@ -117,3 +117,21 @@ them are still unverified on the wire.
 
 The `unverified_shapes` tests in `crates/zalo-client/src/api/tests.rs` assert the current
 key lists, so update them with each fix above.
+
+## Password login (`login/password.rs`, unverified)
+
+From the 26.12.10 login bundle (`login-startup`, `default-login-main-startup-shared-worker`);
+none of it was seen on the wire. All three calls are on the auth domain with `ParamCipher`,
+like `reqqr`.
+
+| Call | Request | Answer |
+|---|---|---|
+| `getCaptcha` (11325, GET, `getcaptcha`) | `client_time, imei, computer_name` | `{captcha_img: base64 PNG, token, expiration_time}` |
+| `loginByPasswv2` (11176, POST form, `loginbypasswv2`) | `phone_num, iso_country_code, password, cptch_token, cptch_answer, make_answer, language, logged_uids, computer_name, imei, salt[, cptch_cert, question_type, answer_type, answers]` | `{uid, dkey, zpw_sek, ...}`; then `getLoginInfo` as after a QR login |
+
+`password` is the `PasswordCipher` blob of `pc-network.md`. Error 18036 asks a security question:
+`data` (not encrypted, as every non-zero answer) is `{content, choices: [{title, value, thumb}],
+questionType, answerType, cptch_cert}`; the same call is repeated with `make_answer` 1, the
+picked values joined by commas, an empty captcha and `cptch_cert`. Not done: `quest_cert`
+(PC sends one kept from an earlier login, which may spare the question), `viewerkey`,
+`last_uid`.

@@ -1,6 +1,8 @@
-//! Login flows. Only QR login exists so far (with the trusted-device variant, `trust`); password login
-//! (`loginByPasswv2`) and session renewal (`/api/exta/rnw`) come later.
+//! Login flows: QR login (with the trusted-device variant, `trust`) and, behind
+//! `unverified-api`, phone number and password (`password`).
 
+#[cfg(feature = "unverified-api")]
+pub mod password;
 pub mod qr;
 pub mod trust;
 
