@@ -84,3 +84,40 @@ fn a_hidden_chat_never_appears_even_as_a_recent_one() {
     assert!(!titles(&state, "", &used).contains(&"Bí mật".to_owned()));
     assert!(titles(&state, "bi mat", &used).is_empty());
 }
+
+/// Telex, VNI and the other input methods: while a syllable is being composed, Enter ends it
+/// and picks nothing.
+#[test]
+fn enter_does_not_pick_while_an_input_method_composes() {
+    let state = state();
+    let ctx = Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    let mut palette = Palette::default();
+    palette.toggle();
+    let mut frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let mut picked = None;
+        ctx.run_ui(input, |ui| picked = palette.show(ui.ctx(), &state))
+            .textures_delta
+            .clear();
+        picked.is_some()
+    };
+    let enter = || egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    frame(Vec::new());
+    frame(Vec::new());
+    frame(vec![egui::Event::Ime(egui::ImeEvent::Preedit {
+        text: "gia".into(),
+        active_range_chars: None,
+    })]);
+    assert!(!frame(vec![enter()]));
+}

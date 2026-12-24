@@ -2367,6 +2367,7 @@ settings.shortcut_default = Default
 settings.shortcut_reset_all = Reset all shortcuts
 settings.shortcut_press = Press the new keys, or Esc to keep the old ones
 settings.shortcut_bare = Use Ctrl (Cmd on macOS), Alt or a function key
+settings.shortcut_editing = Text fields use this key. Choose another.
 settings.shortcut_conflict = Already used by “{action}”
 
 palette.hint = Chats, people, settings, actions

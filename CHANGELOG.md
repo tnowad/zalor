@@ -15,7 +15,7 @@
 
 ### Speed
 - Far less work per frame with many unread chats; an open search no longer runs again for every
-  message that arrives; the first chat opened draws only the emoji it shows; a playing voice
+  message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
   message redraws 20 times a second instead of every frame.
 
 ### Reliability

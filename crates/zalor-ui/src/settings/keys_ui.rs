@@ -29,6 +29,7 @@ const CHANGEABLE: &[Action] = &[
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Refused {
     Bare,
+    Editing,
     Taken(Action),
 }
 
@@ -36,7 +37,7 @@ enum Refused {
 pub struct KeysState {
     /// The action whose new key is waited for.
     waiting: Option<Action>,
-    refused: Option<Refused>,
+    refused: Option<(Action, Refused)>,
 }
 
 /// The key pressed this frame while a new one is waited for. The press is consumed, so it does
@@ -72,7 +73,9 @@ impl KeysState {
         }
         let mac = ui.ctx().os().is_mac();
         let chord = KeyChord::pressed(key, modifiers, mac);
-        self.refused = if chord.usable() {
+        let refused = if chord.edits_text(mac) {
+            Some(Refused::Editing)
+        } else if chord.usable() {
             keymap::taken_by(
                 action,
                 &chord,
@@ -84,6 +87,7 @@ impl KeysState {
         } else {
             Some(Refused::Bare)
         };
+        self.refused = refused.map(|why| (action, why));
         if self.refused.is_none()
             && let Some(id) = keymap::id(action)
         {
@@ -137,13 +141,23 @@ impl KeysState {
                                 .show(ui)
                                 .clicked()
                         {
-                            prefs.access.keys.0.remove(id);
+                            // Not while another action has taken the default key.
+                            let mut keys = prefs.access.keys.clone();
+                            keys.0.remove(id);
+                            let mac = ui.ctx().os().is_mac();
+                            if let Some(other) = keymap::clash(action, &keys, mac) {
+                                self.refused = Some((action, Refused::Taken(other)));
+                            } else {
+                                prefs.access.keys = keys;
+                                self.refused = None;
+                            }
                         }
                     });
                 });
-                if waiting && let Some(refused) = self.refused {
+                if let Some((_, refused)) = self.refused.filter(|(a, _)| *a == action) {
                     let why = match refused {
                         Refused::Bare => t("settings.shortcut_bare").to_owned(),
+                        Refused::Editing => t("settings.shortcut_editing").to_owned(),
                         Refused::Taken(other) => tf(
                             "settings.shortcut_conflict",
                             &[("action", shortcuts::label(other))],
@@ -199,11 +213,29 @@ mod tests {
             refused: None,
         };
         frame(&ctx, &mut state, &mut prefs, &[Key::F]);
-        assert_eq!(state.refused, Some(Refused::Taken(Action::FocusSearch)));
+        assert_eq!(
+            state.refused,
+            Some((Action::NewGroup, Refused::Taken(Action::FocusSearch)))
+        );
         assert!(prefs.access.keys.0.is_empty());
         frame(&ctx, &mut state, &mut prefs, &[Key::J]);
         assert_eq!(state.waiting, None);
         assert_eq!(prefs.access.keys.0["new_group"].key, "J");
         assert_eq!(shortcuts::keys_text(&ctx, Action::NewGroup), "Ctrl+J");
+    }
+
+    #[test]
+    fn a_default_key_given_away_is_not_taken_back_on_top() {
+        let mut keys = keymap::Keys::default();
+        let of = |key: Key| KeyChord::pressed(key, egui::Modifiers::COMMAND, false);
+        keys.0.insert("search".into(), of(Key::J));
+        keys.0.insert("new_group".into(), of(Key::F));
+        keys.0.remove("search");
+        assert_eq!(
+            keymap::clash(Action::FocusSearch, &keys, false),
+            Some(Action::NewGroup)
+        );
+        keys.0.remove("new_group");
+        assert_eq!(keymap::clash(Action::FocusSearch, &keys, false), None);
     }
 }

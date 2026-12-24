@@ -91,6 +91,8 @@ pub struct Palette {
     open: bool,
     query: String,
     selected: usize,
+    /// An input method is composing in the field: Enter and the arrows are its own.
+    composing: bool,
     /// Just opened: the field takes the cursor.
     fresh: bool,
     /// The last picks, newest first.
@@ -245,7 +247,11 @@ impl Palette {
             return None;
         }
         let (mut up, mut down, mut enter) = (false, false, false);
+        let composing = self.composing;
         ctx.input_mut(|i| {
+            if composing {
+                return;
+            }
             up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
             down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
             enter = i.consume_key(Modifiers::NONE, Key::Enter);
@@ -290,6 +296,8 @@ impl Palette {
                 if std::mem::take(&mut self.fresh) || enter {
                     field.request_focus();
                 }
+                self.composing = egui::text_edit::TextEditState::load(ui.ctx(), field.id)
+                    .is_some_and(|s| s.preedit().is_some());
             });
         let key = (self.query.clone(), state.changes());
         if self.rows.as_ref().is_none_or(|(k, _)| *k != key) {

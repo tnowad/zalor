@@ -50,6 +50,27 @@ impl KeyChord {
         Some(KeyboardShortcut::new(modifiers, Key::from_name(&self.key)?))
     }
 
+    /// Whether the message box and every other text field use the chord: moving, selecting,
+    /// deleting, undo and the clipboard, or (`mac`) a letter typed with Option. Ctrl+Space
+    /// switches input methods.
+    pub fn edits_text(&self, mac: bool) -> bool {
+        use Key::{A, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, C, Delete, End};
+        use Key::{Enter, H, Home, Space, U, V, W, X, Y, Z};
+        let Some(key) = Key::from_name(&self.key) else {
+            return false;
+        };
+        let moves = matches!(
+            key,
+            ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Backspace | Delete
+        );
+        let function = (Key::F1 as u32..=Key::F20 as u32).contains(&(key as u32));
+        if self.command || self.mac_ctrl {
+            !self.alt && (moves || matches!(key, A | C | H | U | V | W | X | Y | Z | Enter | Space))
+        } else {
+            self.alt && (moves || mac && !function)
+        }
+    }
+
     /// Whether the chord can be a shortcut: a bare or shifted key is typing or moving about,
     /// but for the function keys.
     pub fn usable(&self) -> bool {
@@ -117,6 +138,8 @@ pub fn bindings(mac: bool, keys: &Keys) -> Vec<Binding> {
     for b in defaults(mac) {
         let chosen = id(b.action)
             .and_then(|id| keys.0.get(id))
+            // A settings file is not trusted to hold only what the card accepts.
+            .filter(|c| c.usable() && !c.edits_text(mac))
             .and_then(KeyChord::shortcut);
         match chosen {
             Some(shortcut) if !out.iter().any(|o| o.action == b.action) => {
@@ -154,6 +177,21 @@ pub fn taken_by(
                 && b.shortcut == shortcut
         })
         .map(|b| b.action)
+}
+
+/// The action that has one of `action`'s keys under `keys`, which would then do two things.
+pub fn clash(action: Action, keys: &Keys, mac: bool) -> Option<Action> {
+    let all = bindings(mac, keys);
+    all.iter()
+        .filter(|b| b.action == action)
+        .find_map(|mine| {
+            all.iter().find(|o| {
+                o.action != action
+                    && matches!(o.scope, Scope::Global | Scope::Composer)
+                    && o.shortcut == mine.shortcut
+            })
+        })
+        .map(|o| o.action)
 }
 
 fn slot() -> Id {
@@ -248,5 +286,30 @@ mod tests {
         assert!(!bare.usable());
         bare.key = Key::F5.name().to_owned();
         assert!(bare.usable());
+    }
+
+    #[test]
+    fn keys_that_edit_text_are_never_shortcuts() {
+        for key in [Key::A, Key::Z, Key::ArrowLeft, Key::Backspace, Key::Space] {
+            assert!(chord(key).edits_text(false), "{key:?}");
+        }
+        assert!(!chord(Key::J).edits_text(false));
+        assert!(!chord(Key::Tab).edits_text(false));
+        let mut option = chord(Key::E);
+        (option.command, option.alt) = (false, true);
+        assert!(option.edits_text(true) && !option.edits_text(false));
+        // From a settings file: a bare letter would fire while typing.
+        let mut keys = Keys::default();
+        let mut bare = chord(Key::J);
+        bare.command = false;
+        keys.0.insert("new_group".into(), bare);
+        keys.0.insert("search".into(), chord(Key::A));
+        let shortcuts = |keys: &Keys| {
+            bindings(false, keys)
+                .iter()
+                .map(|b| b.shortcut)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shortcuts(&keys), shortcuts(&Keys::default()));
     }
 }
