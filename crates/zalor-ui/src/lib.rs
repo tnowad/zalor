@@ -78,6 +78,8 @@ mod login;
 mod maintenance_ui;
 mod media;
 mod media_session;
+#[cfg(test)]
+mod media_touch_tests;
 mod member_dialog;
 mod message_log;
 mod message_parts;
@@ -136,6 +138,7 @@ mod sticker_store_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
+mod swipe;
 mod sync_suggest;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
@@ -145,6 +148,7 @@ pub mod theme;
 mod time_fmt;
 mod todo_ui;
 mod tools_menu;
+mod touch_mode;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;
