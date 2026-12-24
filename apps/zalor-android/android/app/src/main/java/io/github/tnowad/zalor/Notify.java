@@ -221,7 +221,9 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         declineLabel = labels[11];
         acceptLabel = labels[12];
         inCallText = labels[13];
-        Permissions.setReasons(labels[14], labels[15], labels[16], labels[17]);
+        // The last four, whatever else the list grows.
+        int n = labels.length;
+        Permissions.setReasons(labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1]);
 
         NotificationChannel messages = new NotificationChannel(
                 CHANNEL_MESSAGES, labels[0], NotificationManager.IMPORTANCE_HIGH);

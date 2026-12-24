@@ -161,6 +161,35 @@ fn the_report_holds_no_secret() {
     }
 }
 
+/// Java takes the permission reasons from the end of the labels Rust hands over: a label added
+/// after them would be shown as a reason.
+#[test]
+fn the_permission_reasons_are_the_last_labels() {
+    let rust = include_str!("../../../../apps/zalor-android/src/notify.rs");
+    let list = rust.split("fn publish_labels()").nth(1).expect("the list");
+    let list = list.split("];").next().unwrap_or_default();
+    let keys: Vec<&str> = list
+        .split("t(\"")
+        .skip(1)
+        .filter_map(|p| p.split('"').next())
+        .collect();
+    assert_eq!(
+        keys[keys.len() - 4..],
+        [
+            "permission.continue",
+            "permission.notifications",
+            "permission.microphone",
+            "permission.camera",
+        ]
+    );
+    let java = include_str!(
+        "../../../../apps/zalor-android/android/app/src/main/java/io/github/tnowad/zalor/Notify.java"
+    );
+    assert!(
+        java.contains("setReasons(labels[n - 4], labels[n - 3], labels[n - 2], labels[n - 1])")
+    );
+}
+
 #[test]
 fn every_step_has_its_words() {
     for (_, todo, expect) in STEPS {
