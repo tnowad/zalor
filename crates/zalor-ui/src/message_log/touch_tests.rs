@@ -959,3 +959,77 @@ fn poll_rows_are_measured_again_for_a_finger() {
         );
     }
 }
+
+/// The newest own message is taller by the room for its react button once the server has it:
+/// a log at the bottom stays there with the pill in view, the row's estimate agrees, and jumps
+/// still land on their rows.
+#[test]
+fn the_newest_own_message_stays_in_view_when_the_server_takes_it() {
+    for (platform, touch) in PLATFORMS.into_iter().flat_map(|p| [(p, false), (p, true)]) {
+        let conv = ConvId::new("a");
+        let mut rig = Rig::new(platform, long_chat());
+        if touch {
+            rig.tap(Pos2::new(390.0, 100.0));
+            rig.idle(3);
+        }
+        let command = rig.state.send_text(
+            &conv,
+            "my last words",
+            Timestamp(1_700_000_000_000 + 90 * 60_000),
+        );
+        let Some(zalor_model::Command::SendText { local_id, .. }) = command else {
+            panic!("{command:?}");
+        };
+        rig.idle(4);
+        let height = |rig: &Rig| {
+            let rows = rig.log.rows.as_ref().expect("rows");
+            *rows.heights.last().expect("a row")
+        };
+        let pending = height(&rig);
+        rig.state.apply(ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id,
+            server_id: MsgId::new("mine"),
+            ts: Timestamp(1_700_000_000_000 + 90 * 60_000),
+        });
+        rig.idle(4);
+        let what = format!("{platform:?} touch={touch}");
+        assert!(height(&rig) > pending, "{what}");
+        let frame = &rig.log.frame;
+        assert!(
+            (frame.offset - frame.max_offset).abs() < 0.5,
+            "{what}: {frame:?}"
+        );
+        let pill = rig.at(crate::i18n::t("receipt.sent"));
+        assert!(
+            pill.y + super::metrics::STATUS_HEIGHT / 2.0 <= rig.size.y,
+            "{what}: {pill:?}"
+        );
+        let rows = rig.log.rows.as_ref().expect("rows");
+        let newest = rig.state.messages(&conv).unwrap().last().unwrap();
+        let spec = *rows.specs.last().expect("a row");
+        assert_eq!(
+            spec.touch, false,
+            "{what}: no reactions, the same row in both modes"
+        );
+        let estimate = super::rows::estimate_height(newest, spec, rig.size.x);
+        assert!(
+            (estimate - height(&rig)).abs() <= 6.0,
+            "{what}: {estimate} vs {}",
+            height(&rig)
+        );
+        // A jump away and back to the newest message.
+        let (first, last) = (rows.uids[10], newest.uid);
+        rig.log.jump_to(first);
+        rig.idle(4);
+        assert!(rig.log.frame.painted.contains(&first), "{what}");
+        rig.log.jump_to(last);
+        rig.idle(4);
+        let frame = &rig.log.frame;
+        assert!(
+            (frame.offset - frame.max_offset).abs() < 0.5,
+            "{what}: {frame:?}"
+        );
+        assert!(rig.find("my last words").is_some(), "{what}");
+    }
+}
