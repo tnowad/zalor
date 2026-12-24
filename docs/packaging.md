@@ -312,6 +312,8 @@ These need accounts and certificates that belong to the maintainer:
 which allows microphone input for calls). Adding
   `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and `APPLE_TEAM_ID` also notarizes and
   staples the dmg.
+- **Android:** a release keystore in the `ANDROID_*` secrets; without it the release has no APK
+  ([android-build.md](android-build.md), "Release APKs").
 - **Windows:** an Authenticode certificate (or Azure Trusted Signing). cargo-packager can sign
   with `[package.metadata.packager.windows]` (`certificate-thumbprint`, or `sign-command`); add
   it with the certificate. Unsigned installers trigger SmartScreen warnings.

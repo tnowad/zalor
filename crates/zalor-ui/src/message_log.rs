@@ -736,7 +736,12 @@ struct View {
     /// The last frame was more than two screens above the newest message.
     far_up: bool,
     scrolled_at: Option<f64>,
+    /// The scroll area's id, to ask whether it still coasts.
+    scroll_id: Option<egui::Id>,
 }
+
+/// How far a finger may stray and still count as resting (egui's `max_click_dist`).
+const TAP_SLOP: f32 = 6.0;
 
 /// How long the sticky day pill stays after the last scroll movement.
 const STICKY_SECS: f64 = 1.2;
@@ -793,6 +798,8 @@ pub struct MessageLog {
     expanded_rev: u64,
     /// Polls whose details were asked for because their card was due and the board lacked them.
     asked_polls: HashSet<PollId>,
+    /// The last frame drawn was laid out for a finger: the log took drags, its bubbles did not.
+    finger_ready: bool,
 }
 
 /// Where the log leaves the open search's highlight for the painters of its rows.
@@ -929,7 +936,12 @@ impl MessageLog {
         } else {
             false
         };
-        changed |= measure_some(ui, state, &messages, rows, &mut self.heights, width);
+        // Not while a finger scrolls or its fling coasts: a new height above the view moves the
+        // offset to keep the place, and a set offset overrides the drag and ends the fling.
+        let scroll_id = view.scroll_id;
+        if !finger_scrolls(ui.ctx(), scroll_id) {
+            changed |= measure_some(ui, state, &messages, rows, &mut self.heights, width);
+        }
         if changed {
             rows.geometry = Geometry::new(rows.header, rows.heights.iter().copied(), 0.0);
         }
@@ -979,7 +991,12 @@ impl MessageLog {
             area = area
                 .vertical_scroll_offset(geometry.top(row).min(bottom))
                 .stick_to_bottom(false);
-        } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
+        } else if sent
+            || (!geometry.is_empty()
+                && (!view.placed || view.at_bottom && !ui.input(egui::InputState::any_touches)))
+        {
+            // Not while a finger is down: a set offset wins over the drag that would leave the
+            // bottom.
             area = area.vertical_scroll_offset(bottom);
         } else if let Some(anchor) = &view.anchor
             && let Some(offset) = anchor.correction(geometry, &rows.uids)
@@ -1072,6 +1089,12 @@ impl MessageLog {
             let _ = shown;
         });
 
+        if !self.finger_ready {
+            hand_drag_to_log(ui, &output);
+        }
+        self.finger_ready =
+            msg_select::touch_input(ui.ctx()) && ui.input(egui::InputState::has_touch_screen);
+        msg_select::text_bar(ui.ctx(), state, &messages, output.inner_rect);
         msg_select::apply_click(ui.ctx(), &rows.uids);
         if !state.sharing_blocked(conv) {
             msg_select::copy_shortcut(ui.ctx());
@@ -1095,11 +1118,21 @@ impl MessageLog {
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let view = self.views.entry(conv.clone()).or_default();
-        view.at_bottom = offset >= max_offset - 1.0;
+        // A finger resting on the bottom keeps the view there: what arrives meanwhile is
+        // scrolled to when it lifts.
+        let resting = ui.input(|i| {
+            i.any_touches()
+                && i.pointer
+                    .press_origin()
+                    .zip(i.pointer.latest_pos())
+                    .is_some_and(|(from, at)| from.distance(at) < TAP_SLOP)
+        });
+        view.at_bottom = offset >= max_offset - 1.0 || resting && view.at_bottom;
         if view.placed && (offset - view.last_offset).abs() > 0.5 {
             view.scrolled_at = Some(now);
         }
         view.last_offset = offset;
+        view.scroll_id = Some(output.id);
         view.far_up = crate::last_pos::is_far(max_offset - offset, viewport_height);
         view.anchor = Anchor::take(geometry, &rows.uids, offset);
         view.placed |= !geometry.is_empty();
@@ -1217,6 +1250,41 @@ fn measure_bottom(
         covered += rows.heights[row];
     }
     changed
+}
+
+/// Gives the drag of a finger that just landed on the log to its scroll area, for the first
+/// touch after mouse input or none at all ([`MessageLog::finger_ready`] unset). The hit test uses the last frame's widgets, and egui
+/// then had no drag-to-scroll yet (no touch screen seen) or had the text bubbles take drags.
+fn hand_drag_to_log<R>(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<R>) {
+    let landed = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Touch {
+                phase: egui::TouchPhase::Start,
+                pos,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    });
+    if let Some(pos) = landed
+        && output.content_size.y > output.inner_rect.height()
+        && output.inner_rect.contains(pos)
+        && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+    {
+        // The id `ScrollArea` gives its drag-to-scroll background.
+        ui.ctx().set_dragged_id(output.id.with("area"));
+    }
+}
+
+/// Whether a finger is down, or the log `scroll_id` still coasts from one.
+fn finger_scrolls(ctx: &egui::Context, scroll_id: Option<egui::Id>) -> bool {
+    msg_select::touch_input(ctx)
+        // The frame that lifts the finger has no touch left, and starts the fling.
+        && (ctx.input(|i| {
+            i.any_touches() || i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. }))
+        }) || scroll_id
+                .and_then(|id| egui::scroll_area::State::load(ctx, id))
+                .is_some_and(|s| s.velocity() != Vec2::ZERO))
 }
 
 /// Measures rows that still have an estimated height, newest first, until the frame's budget
@@ -1614,21 +1682,7 @@ fn body_text(body: &MessageBody) -> (String, bool) {
     }
 }
 
-/// A size as the official client shows it: decimal units, two decimals ("36.49 KB", "3.19 MB").
-#[expect(clippy::cast_precision_loss, reason = "a size shown to two decimals")]
-pub(crate) fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.2} {}", UNITS[unit])
-}
+pub(crate) use zalor_model::human_size;
 
 /// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
 /// trailing punctuation.
@@ -2801,14 +2855,20 @@ fn paint_row(
             egui::StrokeKind::Outside,
         );
     }
-    // Text bubbles also take drags (selecting text); the rest only clicks.
-    let sense = if matches!(layout.visual, Visual::Text) {
+    // Text bubbles also take drags (selecting text); the rest only clicks. A finger's drag
+    // scrolls, except in the bubble "Select text" is on.
+    let drag_selects = !msg_select::touch_input(ui.ctx())
+        || msg_select::text_mode(ui.ctx()).is_some_and(|(_, uid)| uid == m.uid);
+    let sense = if matches!(layout.visual, Visual::Text) && drag_selects {
         Sense::click_and_drag()
     } else {
         Sense::click()
     };
     // Under the bubble, so only the row's free space beside it is left to this.
     let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
+    if beside.clicked() {
+        set_tapped(ui.ctx(), None);
+    }
     let response = ui.interact(bubble, ui.scope_id().with(("bubble", m.uid)), sense);
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
@@ -2816,6 +2876,9 @@ fn paint_row(
         // Selection mode: the whole row toggles; no hover buttons or menu.
         msg_select::row_overlay(ui, m.uid, rect, bubble);
         return actions;
+    }
+    if response.clicked() && msg_select::touch_input(ui.ctx()) {
+        set_tapped(ui.ctx(), Some(m.uid));
     }
     actions.extend(hover_actions(
         ui, state, conv, m, bubble, &response, buttons,
@@ -2835,6 +2898,20 @@ fn paint_row(
         actions.push(LogAction::Reply(m.uid));
     }
     actions
+}
+
+fn tapped_id() -> egui::Id {
+    egui::Id::unique("zalor-tapped-bubble")
+}
+
+/// The bubble a finger last tapped, which shows its react button as a hovered one does.
+fn tapped(ctx: &egui::Context) -> Option<u64> {
+    ctx.data(|d| d.get_temp::<Option<u64>>(tapped_id()))
+        .flatten()
+}
+
+fn set_tapped(ctx: &egui::Context, uid: Option<u64>) {
+    ctx.data_mut(|d| d.insert_temp(tapped_id(), uid));
 }
 
 /// Where a text bubble's words are painted: under the sender name and the quote.
@@ -3088,10 +3165,21 @@ fn picture_caption(body: &MessageBody) -> Option<&str> {
     }
 }
 
+/// Where the pointer is over the widget, or was when it clicked: the lift of a finger takes
+/// the pointer away in the same frame as the click.
+fn pointed_at(response: &egui::Response) -> Option<Pos2> {
+    response.hover_pos().or_else(|| {
+        response
+            .clicked()
+            .then(|| response.interact_pointer_pos())
+            .flatten()
+    })
+}
+
 /// Links in a text body: pointer cursor on hover, open on click.
 fn open_links(ui: &Ui, layout: &RowLayout, body_pos: Pos2, response: &egui::Response) {
     if !layout.links.is_empty()
-        && let Some(pointer) = response.hover_pos()
+        && let Some(pointer) = pointed_at(response)
         && Rect::from_min_size(body_pos, layout.body.size()).contains(pointer)
     {
         let index = layout.body.cursor_from_pos(pointer - body_pos).index.0;
@@ -3218,7 +3306,7 @@ fn paint_sticker(
             ..detail
         };
     }
-    let over = response.hover_pos().is_some_and(|p| rect.contains(p));
+    let over = pointed_at(response).is_some_and(|p| rect.contains(p));
     let key = egui::Id::unique("zalor-message-sticker").with(m.uid);
     crate::sticker_view::paint(
         ui,
@@ -3710,10 +3798,14 @@ fn hover_actions(
     for b in &buttons {
         area = area.union(*b);
     }
-    let hovered = ui.rect_contains_pointer(area);
+    // A finger resting or scrolling is not a hover: it has the long-press menu instead of the
+    // buttons beside the bubble, and a tap instead of the hover for the react button.
+    let touch = msg_select::touch_input(ui.ctx());
+    let hovered = !touch && ui.rect_contains_pointer(area);
     if reactable
         && crate::chat_prefs::react_button(ui.ctx())
         && (hovered
+            || touch && tapped(ui.ctx()) == Some(m.uid)
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
             || !m.reactions.is_empty()
@@ -3903,6 +3995,16 @@ fn menu_items(
             .clicked()
     {
         ui.ctx().copy_text(text.to_owned());
+        ui.close();
+    }
+    // With a finger: dragging selects in this bubble until the bar's Done.
+    if right_click
+        && !blocked
+        && m.body.text().is_some()
+        && msg_select::touch_input(ui.ctx())
+        && ui.button(t("msg.select_text")).clicked()
+    {
+        msg_select::begin_text(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
     if reactable
@@ -5839,3 +5941,7 @@ mod tests {
         out.textures_delta.clear();
     }
 }
+
+#[cfg(test)]
+#[path = "message_log_touch_tests.rs"]
+mod touch_tests;

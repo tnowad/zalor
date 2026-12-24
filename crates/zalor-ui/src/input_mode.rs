@@ -91,6 +91,15 @@ pub fn mode(ctx: &Context) -> InputMode {
         .mode
 }
 
+/// Whether the pointer in use right now is a finger, for reading a gesture in progress. Sizes
+/// and layout follow [`mode`], which changes only once nothing is pressed.
+pub(crate) fn touching(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<Tracked>(key()))
+        .unwrap_or_default()
+        .pending
+        == InputMode::Touch
+}
+
 pub fn is_touch(ctx: &Context) -> bool {
     mode(ctx) == InputMode::Touch
 }
