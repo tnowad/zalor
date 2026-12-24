@@ -654,6 +654,7 @@ impl AttachUi {
     }
 
     /// Behind the lock the scanner's camera stops.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn hold_camera(&mut self) {
         if let Some((_, dialog)) = &mut self.scanning {
             dialog.close_camera();
