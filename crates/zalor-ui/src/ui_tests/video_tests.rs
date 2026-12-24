@@ -824,6 +824,7 @@ fn a_320_wide_voice_call_bar_has_the_loudspeaker() {
 /// The group call's name, its view button and the sharing line keep off the tiles, whatever
 /// the grid's shape.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one set-up, checked at every size")]
 fn the_group_call_tiles_stay_under_the_name_and_the_top_buttons() {
     fn tiles(out: &egui::FullOutput) -> Vec<egui::Rect> {
         out.shapes

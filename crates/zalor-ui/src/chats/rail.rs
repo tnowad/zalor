@@ -98,7 +98,7 @@ pub fn show(
     let mut action = scrolled.inner;
     if short {
         let view = scrolled.inner_rect;
-        let offset = scrolled.state.offset().y;
+        let offset = scrolled.state.clamped_offset().y;
         if offset > 0.5 {
             more_caret(ui, view, icons::CARET_UP, view.min.y);
         }

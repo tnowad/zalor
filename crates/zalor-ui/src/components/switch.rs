@@ -128,8 +128,8 @@ impl<'a> Switch<'a> {
         let painter = ui.painter();
         let corner = CornerRadius::same(TRACK_RADIUS);
         if !self.enabled {
-            let fade = |c: Color32| c.lerp_to_gamma(p.surface, 1.0 - theme::DISABLED_ALPHA);
-            track = fade(if self.on { p.primary } else { p.text_secondary });
+            let own = if self.on { p.primary } else { p.text_secondary };
+            track = own.lerp_to_gamma(p.surface, 1.0 - theme::DISABLED_ALPHA);
             if !self.on {
                 // Hollow: an outline and a knob of the same colour.
                 knob_fill = track;

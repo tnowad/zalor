@@ -1,7 +1,6 @@
 //! Native file dialogs (rfd, run on a background thread so the frame never blocks), dropped
 //! files and pasted images, turned into what the model's send intents take.
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::t;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

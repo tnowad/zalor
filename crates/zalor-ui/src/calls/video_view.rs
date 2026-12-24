@@ -297,6 +297,10 @@ impl VideoView {
     /// The group call grid: us and every member still there, with their picture or avatar,
     /// name, microphone state and a ring while they speak.
     #[allow(clippy::single_match_else, clippy::too_many_lines)] // picture or avatar
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the call and where its two parts go"
+    )]
     fn grid(
         &self,
         ui: &mut Ui,
