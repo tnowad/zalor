@@ -127,16 +127,17 @@ fn only_shown(what: &str, names: &str) {
 }
 
 fn row_names(rows: &[crate::picker::PickRow]) -> String {
-    rows.iter().map(|r| format!("{}\n", r.name)).collect()
+    let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+    names.join("\n")
 }
 
 #[test]
 fn recent_searches() {
     let s = state();
-    let names: String = crate::recent_panel::known(&s)
-        .map(|c| format!("{}\n", c.name))
+    let names: Vec<&str> = crate::recent_panel::known(&s)
+        .map(|c| c.name.as_str())
         .collect();
-    only_shown("recent", &names);
+    only_shown("recent", &names.join("\n"));
 }
 
 #[test]
@@ -158,11 +159,11 @@ fn people_and_group_pickers() {
     only_shown("forward", &row_names(&rows));
     let invite = crate::group_invite::groups_for(&s, &UserId::new("x"), "");
     only_shown("add to group (invite)", &row_names(&invite));
-    let people: String = crate::new_group::candidates(&s, "")
+    let people: Vec<String> = crate::new_group::candidates(&s, "")
         .into_iter()
-        .map(|(_, name)| format!("{name}\n"))
+        .map(|(_, name)| name)
         .collect();
-    only_shown("new group", &people);
+    only_shown("new group", &people.join("\n"));
 
     let mut picked = Vec::new();
     only_shown(
