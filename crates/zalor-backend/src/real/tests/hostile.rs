@@ -282,3 +282,56 @@ fn hostile_pushes_leave_the_app_working() {
         assert!(line.chars().count() <= zalor_model::PREVIEW_CHARS + 1);
     }
 }
+
+/// Answers of the server that hold anything at all, to the reads the app makes.
+#[test]
+fn hostile_answers_leave_the_app_working() {
+    let (mut h, conn) = restored();
+    let r = std::sync::Mutex::new(Rand(0x2545_F491_4F6C_DD1D));
+    h.http.route("https://", move |_| {
+        let mut r = r.lock().unwrap();
+        let data = value(&mut r, 0);
+        Ok(reply(match r.below(8) {
+            0 => word(&mut r),
+            1 => ok(&data),
+            _ => encrypted(&data),
+        }))
+    });
+    for _ in 0..40 {
+        h.send(Command::LoadConversations);
+        for conv in [u3(), ConvId::new("g:g1")] {
+            h.send(Command::LoadHistory {
+                conv: conv.clone(),
+                before: None,
+                limit: 50,
+            });
+            h.send(Command::LoadGroupMembers { conv });
+        }
+        h.send(Command::LoadStickerPacks);
+        h.send(Command::LoadStickerStore);
+        h.send(Command::SearchStickers {
+            keyword: "a".into(),
+        });
+        h.send(Command::LoadStickers { pack: 1 });
+        h.send(Command::LoadStickerPackInfo { id: 1 });
+        h.send(Command::LoadSticker { cate_id: 1, id: 1 });
+        h.send(Command::LoadSuggestKeywords);
+        h.send(Command::LoadQuickMessages);
+    }
+    assert!(conn.push(
+        501,
+        0,
+        &json!({"msgs": [{"msgId": "900001", "cliMsgId": "900001",
+        "uidFrom": "u3", "idTo": UID, "msgType": "webchat", "content": "still here",
+        "ts": "1900000000000"}]})
+    ));
+    h.run_until("the message after the storm", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("900001")).is_some())
+            || s.conversation(&u3()).is_some_and(|c| {
+                c.last_message
+                    .as_ref()
+                    .is_some_and(|p| p.text == "still here")
+            })
+    });
+}

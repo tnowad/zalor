@@ -320,3 +320,47 @@ mod keep_tests {
         assert_eq!(super::keep_on_zalo(other), other);
     }
 }
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    /// A link comes from a message, a web page or another app: any text is a link or nothing.
+    #[test]
+    fn any_text_is_a_link_or_nothing() {
+        const PARTS: [&str; 16] = [
+            "zalo://",
+            "https://",
+            "zalo.me",
+            "www.",
+            "/",
+            "g/",
+            "phone/",
+            "%",
+            "%2",
+            "%ff",
+            "+84",
+            "?#",
+            "..",
+            "\u{202e}",
+            "é",
+            "912345678",
+        ];
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for _ in 0..20_000 {
+            let text: String = (0..next(10)).map(|_| PARTS[next(PARTS.len())]).collect();
+            match parse_link(&text) {
+                Some(Link::Phone(p)) => assert!(p.chars().all(|c| c.is_ascii_digit()), "{text}"),
+                Some(Link::Username(u)) => assert!(u.is_ascii() && !u.contains('/'), "{text}"),
+                Some(Link::Group(g)) => assert!(g.starts_with("https://zalo.me/g/"), "{text}"),
+                Some(Link::CreateGroup) | None => {}
+            }
+        }
+    }
+}
