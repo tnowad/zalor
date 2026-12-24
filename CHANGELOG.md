@@ -10,7 +10,8 @@
 - Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
   recent apps while app lock is on; keep message notifications off the lock screen.
 - Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and
-  share targets; an unread widget; Zalo links open in the app; hardware keyboard shortcuts and drag
+  share targets; an unread widget; Zalo links open in the app (one that would look
+  someone up asks first, on the desktop too); hardware keyboard shortcuts and drag
   and drop from other apps.
 
 ### Reliability

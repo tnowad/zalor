@@ -2405,6 +2405,9 @@ autobackup.err_need_passphrase = Enter the passphrase again: the backup key cann
 autobackup.not_kept = No keyring is available, so zalor will ask for the passphrase again after a restart.
 autobackup.used = Used the backup made {when}.
 autobackup.used_older = Newer backups that could not be opened: {n}.
+linkask.title = Look this up on Zalo?
+linkask.body = A link asked to look up {who}. zalor sends it to Zalo to find the account.
+linkask.confirm = Look up
 
 # The phone's side of the app lock
 applock.biometric = Unlock with fingerprint or face

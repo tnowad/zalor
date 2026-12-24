@@ -380,8 +380,8 @@ screen, the permission prompt, and Back leaving the app running.
   chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
   last wrote, so they can lag while the app is not running.
 - **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
-  if the user allows it (Settings, Apps, zalor, "Open by default"). A phone link looks the number
-  up, as on the desktop.
+  if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
+  asks before it sends it to Zalo, as on the desktop.
 - **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
   `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
   chat in view chosen.

@@ -2405,6 +2405,9 @@ autobackup.err_need_passphrase = Hãy nhập lại cụm mật khẩu: không đ
 autobackup.not_kept = Không có kho khóa, nên zalor sẽ hỏi lại cụm mật khẩu sau khi khởi động lại.
 autobackup.used = Đã dùng bản sao lưu tạo lúc {when}.
 autobackup.used_older = Số bản sao lưu mới hơn không mở được: {n}.
+linkask.title = Tra cứu trên Zalo?
+linkask.body = Một liên kết muốn tra cứu {who}. zalor sẽ gửi thông tin này đến Zalo để tìm tài khoản.
+linkask.confirm = Tra cứu
 
 # Phần khóa ứng dụng trên điện thoại
 applock.biometric = Mở khóa bằng vân tay hoặc khuôn mặt

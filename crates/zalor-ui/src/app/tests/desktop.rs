@@ -1,6 +1,7 @@
 //! Tests of the window with desktop hooks: notifications, the lock, the tray and launches.
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use super::mutes::press_text;
 use super::*;
 
 pub(super) fn with_desktop(rig: Rig) -> (Rig, ShellSender, Rc<RefCell<Recorded>>) {
@@ -111,22 +112,35 @@ fn launch_intents_wait_for_sign_in_and_then_run() {
     rig.signed_in();
     h.frame(&mut rig, vec![]);
     assert!(rig.app.launches.is_empty());
-    assert_eq!(rig.app.section(), Section::Contacts);
+    // Nothing is asked of Zalo until the user says so.
+    let found = |sent: &[Command]| {
+        sent.iter().any(|c| {
+            matches!(
+                c,
+                Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone })
+                    if phone == "0912345678"
+            )
+        })
+    };
     assert!(rig.app.send_to.is_some(), "the picker is open for the file");
+    let before: Vec<_> = rig.commands.try_iter().collect();
+    assert!(!found(&before), "{before:?}");
+    // The question waits for the picker to close.
+    rig.app.drop_send_to();
+    h.frame(&mut rig, vec![]);
+    press_text(&mut rig, &mut h, crate::i18n::t("linkask.confirm"));
+    assert_eq!(rig.app.section(), Section::Contacts);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(found(&sent), "{sent:?}");
+    rig.app.launches.push(LaunchIntent::SendFiles(vec![
+        std::env::current_exe().unwrap(),
+    ]));
+    h.frame(&mut rig, vec![]);
+    assert!(rig.app.send_to.is_some());
     rig.events.send(ClientEvent::LoggedOut { reason: None });
     h.frame(&mut rig, vec![]);
     assert!(rig.app.send_to.is_none(), "it does not outlive the account");
     rig.signed_in();
-    let sent: Vec<_> = rig.commands.try_iter().collect();
-    assert!(
-        sent.iter().any(|c| matches!(
-            c,
-            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone })
-                if phone == "0912345678"
-        )),
-        "{sent:?}"
-    );
-
     rig.app.section = Section::Contacts;
     rig.app.launches.push(LaunchIntent::NewMessage);
     h.frame(&mut rig, vec![]);
@@ -783,4 +797,31 @@ fn activation_tokens_reach_the_window_with_the_request_that_raises_it() {
     shell.send_activated(Some("bad\ntoken".into()), ShellRequest::Raise);
     rig.app.shell_logic(&h.ctx);
     assert_eq!(got().len(), 2);
+}
+
+/// A refused lookup sends nothing, and a group link only fills its dialog.
+#[test]
+fn links_from_outside_ask_before_anything_is_sent() {
+    let mut h = Headless::new();
+    let mut rig = Rig::new();
+    rig.signed_in();
+    h.frame(&mut rig, vec![]);
+    let _ = rig.commands.try_iter().count();
+    rig.app.launches = vec![LaunchIntent::FindPhone("0912345678".into())];
+    h.frame(&mut rig, vec![]);
+    h.frame(&mut rig, vec![]);
+    press_text(&mut rig, &mut h, crate::i18n::t("common.cancel"));
+    assert!(rig.app.link_ask.show(&h.ctx).is_none());
+    rig.app.launches = vec![LaunchIntent::JoinGroup("https://zalo.me/g/abc".into())];
+    h.frame(&mut rig, vec![]);
+    h.frame(&mut rig, vec![]);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(
+        !sent.iter().any(|c| matches!(
+            c,
+            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { .. })
+                | Command::GroupAdmin(_)
+        )),
+        "{sent:?}"
+    );
 }
