@@ -493,7 +493,7 @@ mod tests {
             peer_camera_on: false,
             held: false,
             peer_held: false,
-            link: Default::default(),
+            link: zalor_model::CallLink::default(),
             sharing: false,
             group: None,
         }

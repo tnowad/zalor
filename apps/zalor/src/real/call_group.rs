@@ -262,6 +262,7 @@ impl<A: AudioIo> CallDriver<A> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per case
     pub(super) fn group_input(&mut self, input: GroupInput, now: Instant) {
         match input {
             GroupInput::Card(card) => return self.group.offer_card(card, now),

@@ -362,6 +362,7 @@ impl SeenWindow {
 }
 
 /// The relay media session of one call.
+#[allow(clippy::struct_excessive_bools)] // independent flags of one session
 pub struct RelaySession {
     cfg: RelayConfig,
     role: Role,
@@ -529,6 +530,7 @@ fn log_key_setup(params: &MediaParams, candidates: &[KeyCandidate]) {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one field per line
 impl RelaySession {
     /// Set up from the call's [`MediaParams`]. `seq0` / `ts0` are the random
     /// initial RTP sequence number and timestamp.

@@ -1519,9 +1519,8 @@ fn incoming_current(invite: &GroupInvite, config: &GroupCallConfig, now: Instant
 fn phase_of(c: &Current) -> GroupPhase {
     match c.state {
         State::Incoming => GroupPhase::Incoming,
-        State::Joining => GroupPhase::Connecting,
         State::Requesting | State::Preparing if c.caller => GroupPhase::Calling,
-        State::Requesting | State::Preparing => GroupPhase::Connecting,
+        State::Joining | State::Requesting | State::Preparing => GroupPhase::Connecting,
         State::Connected if c.caller && !c.answered => {
             if c.members.iter().any(|m| m.state == MemberState::Ringing) {
                 GroupPhase::Ringing

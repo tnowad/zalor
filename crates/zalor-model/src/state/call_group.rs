@@ -408,7 +408,7 @@ fn group_call(
         peer_camera_on: false,
         held: false,
         peer_held: false,
-        link: Default::default(),
+        link: crate::call::CallLink::default(),
         sharing: false,
         group: Some(group),
     }

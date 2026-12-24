@@ -1224,7 +1224,7 @@ impl<A: AudioIo> CallDriver<A> {
             relay,
             min_delay,
             audio: None,
-            quality: Default::default(),
+            quality: zalo_call::quality::Monitor::default(),
             sampled_at: now,
         });
     }
@@ -1402,6 +1402,7 @@ impl<A: AudioIo> CallDriver<A> {
         true
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per case
     fn call_event(&mut self, event: CallEvent) {
         match event {
             CallEvent::Incoming(inc) => {

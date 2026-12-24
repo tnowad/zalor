@@ -97,7 +97,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use zalor_ui::i18n::{t, tf};
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use zalo_client::api::pins::pin_event;
@@ -562,7 +562,7 @@ impl<T: Transport + 'static> Live<T> {
 
     /// Tells the call task about the group calls the lines of group `group_id` announce.
     fn group_call_cards(&self, group_id: &str, msgs: &[GroupMsg]) {
-        let Some(tx) = self.call_task.get().and_then(|t| t.upgrade()) else {
+        let Some(tx) = self.call_task.get().and_then(WeakUnboundedSender::upgrade) else {
             return;
         };
         for input in group_cards::inputs(&self.uid, group_id, msgs, map::now().millis()) {

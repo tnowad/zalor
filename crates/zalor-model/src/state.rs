@@ -1191,7 +1191,7 @@ impl State {
             peer_camera_on: video,
             held: false,
             peer_held: false,
-            link: Default::default(),
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });
@@ -1607,7 +1607,7 @@ impl State {
                     peer_camera_on: video,
                     held: false,
                     peer_held: false,
-                    link: Default::default(),
+                    link: crate::call::CallLink::default(),
                     sharing: false,
                     group: None,
                 });
@@ -1651,7 +1651,7 @@ impl State {
             peer_camera_on: video,
             held: false,
             peer_held: false,
-            link: Default::default(),
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });

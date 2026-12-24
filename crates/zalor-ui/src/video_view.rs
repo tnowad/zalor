@@ -440,7 +440,7 @@ impl VideoView {
 
     /// The group call grid: us and every member still there, with their picture or avatar,
     /// name, microphone state and a ring while they speak.
-    #[allow(clippy::single_match_else)] // picture or avatar
+    #[allow(clippy::single_match_else, clippy::too_many_lines)] // picture or avatar
     fn grid(
         &self,
         ui: &mut Ui,
@@ -650,6 +650,7 @@ impl VideoView {
         action
     }
 
+    #[allow(clippy::too_many_lines)] // one row of buttons
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let mut action = None;
         let inner = rect.shrink2(vec2(MARGIN, 12.0));
