@@ -23,5 +23,22 @@ pub fn set_call_controls(controls: CallControls) {
 
 /// The installed controls, `None` on the desktop and the web.
 pub fn call_controls() -> Option<&'static CallControls> {
+    #[cfg(test)]
+    if let Some(controls) = TEST.get() {
+        return Some(controls);
+    }
     CONTROLS.get()
+}
+
+// Tests give their own thread controls: the global ones would show in every other test.
+#[cfg(test)]
+thread_local! {
+    static TEST: std::cell::Cell<Option<&'static CallControls>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_call_controls(controls: &'static CallControls) {
+    TEST.set(Some(controls));
 }

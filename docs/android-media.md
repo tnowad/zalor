@@ -59,12 +59,13 @@ the service must check the permission. `phoneCall` as a type would instead need
 
 The camera is closed while the activity is paused, so the service does not keep video going.
 
-## Controls still to add in the call views
+## Controls in the call views
 
-- A loudspeaker switch in the call bar and the video call controls, shown when
-  `zalor_ui::call_controls()` is `Some`: `speaker_on()` for its state, `set_speaker(bool)`.
-- A visible "switch camera" button (`flip_camera()`), if the tap on the preview is not enough;
-  the group call's own tile does not switch.
+Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
+
+- a loudspeaker switch, in the video stage (an icon next to Mute) and in the voice call bar;
+- "Switch camera" in the stage's control row or its overflow menu, and a tap on your own picture
+  (the group call's own tile does not switch on a tap).
 
 ## To confirm on a device
 

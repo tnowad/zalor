@@ -102,6 +102,8 @@ async fn prefetch<T: Transport + 'static>(
 ) -> Result<(), String> {
     let root = live.sync_root.clone().ok_or("no data directory")?;
     let dir = download_index::downloads_dir(&root, &live.uid).ok_or("bad account id")?;
+    // Held until the file is indexed, so that opening it meanwhile waits instead of downloading.
+    let claim = live.in_flight.claim(url).await;
     if files::known_file(live, url).await.is_some() {
         return Ok(());
     }
@@ -110,9 +112,14 @@ async fn prefetch<T: Transport + 'static>(
         return Err(format!("{} bytes is over the limit", bytes.len()));
     }
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));
-    tokio::task::spawn_blocking(move || write(&live, &dir, &url, &name, &bytes))
-        .await
-        .map_err(|e| e.to_string())?
+    // The claim goes with the write: it outlives this future if that is dropped.
+    tokio::task::spawn_blocking(move || {
+        let written = write(&live, &dir, &url, &name, &bytes);
+        drop(claim);
+        written
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn write<T>(live: &Live<T>, dir: &Path, url: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
