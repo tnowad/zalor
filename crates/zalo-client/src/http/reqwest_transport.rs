@@ -3,20 +3,28 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, LOCATION};
+use url::Url;
 
-use super::{CookieJar, HttpRequest, HttpResponse, Method, Transport, TransportError};
+use super::{CookieJar, HttpRequest, HttpResponse, Method, Transport, TransportError, guard};
 
 /// Connect timeout for every request.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default overall timeout; QR long-polls pass their own.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 
+/// Most redirects a download follows (reqwest's own default).
+const MAX_REDIRECTS: usize = 10;
+
 /// A reqwest client (rustls, cookies from the shared jar).
 #[derive(Debug, Clone)]
 pub struct ReqwestTransport {
     client: reqwest::Client,
+    /// For downloads: follows no redirect by itself and stores no cookie.
+    downloads: reqwest::Client,
     jar: CookieJar,
+    /// Downloads from this machine are refused unless a test sets this.
+    loopback: bool,
 }
 
 impl ReqwestTransport {
@@ -35,16 +43,61 @@ impl ReqwestTransport {
                 HeaderValue::from_str(v).map_err(|e| TransportError::Other(e.to_string()))?;
             headers.insert(name, value);
         }
-        let client = reqwest::Client::builder()
-            .use_rustls_tls()
-            .user_agent(user_agent)
-            .default_headers(headers)
-            .cookie_provider(Arc::new(jar.clone()))
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|e| TransportError::Other(e.to_string()))?;
-        Ok(Self { client, jar })
+        let builder = || {
+            reqwest::Client::builder()
+                .use_rustls_tls()
+                .user_agent(user_agent)
+                .default_headers(headers.clone())
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(REQUEST_TIMEOUT)
+        };
+        let build =
+            |b: reqwest::ClientBuilder| b.build().map_err(|e| TransportError::Other(e.to_string()));
+        let client = build(builder().cookie_provider(Arc::new(jar.clone())))?;
+        let downloads = build(builder().redirect(reqwest::redirect::Policy::none()))?;
+        Ok(Self {
+            client,
+            downloads,
+            jar,
+            loopback: false,
+        })
+    }
+
+    /// `GET url`, checking the address of the request and of every redirect (see [`guard`]).
+    /// Cookies from the jar go to the hosts they belong to; answers cannot add to the jar.
+    async fn fetch(
+        &self,
+        mut url: Url,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, TransportError> {
+        for _ in 0..=MAX_REDIRECTS {
+            guard::check(&url, self.loopback)
+                .await
+                .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
+            let mut rb = self.downloads.get(url.clone()).timeout(timeout);
+            if let Some(cookie) = self.jar.cookie_header(&url) {
+                rb = rb.header(COOKIE, cookie);
+            }
+            let resp = rb.send().await.map_err(|e| map_err(&e))?;
+            if !matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok(resp);
+            }
+            let Some(next) = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|l| l.to_str().ok())
+                .and_then(|l| url.join(l).ok())
+            else {
+                return Ok(resp);
+            };
+            if url.scheme() == "https" && next.scheme() != "https" {
+                return Err(TransportError::Other(
+                    "refused: redirect from https to plain http".into(),
+                ));
+            }
+            url = next;
+        }
+        Err(TransportError::Other("too many redirects".into()))
     }
 }
 
@@ -85,13 +138,7 @@ impl Transport for ReqwestTransport {
         url: url::Url,
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), TransportError> {
-        let resp = self
-            .client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| map_err(&e))?;
+        let resp = self.fetch(url, timeout).await?;
         let status = resp.status().as_u16();
         let body = resp.bytes().await.map_err(|e| map_err(&e))?;
         Ok((status, body.to_vec()))
@@ -104,13 +151,7 @@ impl Transport for ReqwestTransport {
         max_bytes: u64,
         progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Result<(u16, Vec<u8>), TransportError> {
-        let mut resp = self
-            .client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| map_err(&e))?;
+        let mut resp = self.fetch(url, timeout).await?;
         let status = resp.status().as_u16();
         let total = resp.content_length();
         if resp.status().is_success()
@@ -144,13 +185,7 @@ impl Transport for ReqwestTransport {
         progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Result<u16, TransportError> {
         use std::io::Write;
-        let mut resp = self
-            .client
-            .get(url)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| map_err(&e))?;
+        let mut resp = self.fetch(url, timeout).await?;
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
             return Ok(status);
@@ -222,3 +257,6 @@ impl reqwest::cookie::CookieStore for CookieJar {
             .and_then(|s| HeaderValue::from_str(&s).ok())
     }
 }
+
+#[cfg(test)]
+mod tests;
