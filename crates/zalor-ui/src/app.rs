@@ -1051,6 +1051,11 @@ impl UiApp {
         if let Some(call) = core.state().call().cloned()
             && let Some(action) = call_bar::locked(ui, &call, time_fmt::now())
         {
+            // The camera a shared screen replaced must not take over when the share stops:
+            // turning it on needs an unlock.
+            if action == CallAction::ShareScreen(None) && call.camera_on {
+                self.call_action(core, CallAction::Camera(false));
+            }
             self.call_action(core, action);
         }
         if let Some(crate::app_lock_ui::LockAction::Logout) =
@@ -3591,6 +3596,76 @@ mod tests {
             matches!(ended, None | Some(zalor_model::CallPhase::Ending)),
             "{ended:?}"
         );
+    }
+
+    /// While our camera or screen is being sent behind the lock, the lock screen says so and can
+    /// stop it; it can start neither again.
+    #[test]
+    fn the_lock_screen_shows_and_stops_what_is_being_sent() {
+        use crate::i18n::t;
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        use zalor_model::{CallPhase, ScreenSource};
+        for share in [false, true] {
+            let mut h = Headless::new();
+            let mut rig = Rig::new();
+            rig.signed_in();
+            for event in [
+                ClientEvent::CallStarted {
+                    call_id: 5,
+                    conv: ConvId::new("u:1"),
+                    peer: zalor_model::UserId::new("1"),
+                    video: true,
+                },
+                ClientEvent::CallPhase {
+                    call_id: 5,
+                    phase: CallPhase::Connected,
+                    at: time_fmt::now(),
+                },
+            ] {
+                rig.events.send(event);
+            }
+            rig.pump();
+            if share {
+                let screen = ScreenSource::Monitor {
+                    id: 1,
+                    name: "Built-in".into(),
+                };
+                let model = rig.app.model();
+                model
+                    .lock()
+                    .call_intent(|state| state.share_screen(Some(screen)));
+            }
+            let mut store = LockStore::default();
+            store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+            rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+            assert!(rig.app.lock.lock_now("me", &store));
+            h.frame(&mut rig, vec![]);
+            h.frame(&mut rig, vec![]);
+            let call = |rig: &Rig| rig.app.model().lock().state().call().cloned().unwrap();
+            assert!(call(&rig).camera_on, "locking leaves the camera as it was");
+
+            let (mark, stop) = if share {
+                (t("call.lock_sharing_on"), t("call.stop_sharing"))
+            } else {
+                (t("call.lock_camera_on"), t("call.camera_off"))
+            };
+            let painted = h.painted(&mut rig);
+            assert!(painted.contains_key(mark), "{painted:?}");
+            h.click(&mut rig, painted[stop]);
+            let after = call(&rig);
+            assert!(!after.sharing && !after.camera_on, "{share}");
+            assert!(rig.app.lock.is_locked());
+            let painted = h.painted(&mut rig);
+            for gone in [
+                t("call.lock_camera_on"),
+                t("call.lock_sharing_on"),
+                t("call.camera_on"),
+                t("call.camera_off"),
+                t("call.stop_sharing"),
+            ] {
+                assert!(!painted.contains_key(gone), "{gone}: {painted:?}");
+            }
+        }
     }
 
     /// A notification tapped before the chat list is in opens its chat when the list arrives,

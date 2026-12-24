@@ -53,7 +53,8 @@ keep video going.
 
 "Accept" on the incoming-call notification opens the app and answers once it is in front. With
 the app lock on, it answers only after unlocking: the lock screen can end, mute and switch the
-loudspeaker of a call, and decline one, but does not answer it.
+loudspeaker of a call, and decline one, but does not answer it. While our camera or screen is
+being sent it says so and can turn it off; turning it on again needs an unlock.
 
 ## Controls in the call views
 

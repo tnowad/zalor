@@ -717,6 +717,24 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
     fits_a_finger("lock call bar", |ui| {
         crate::call_bar::locked(ui, &call, Timestamp(65_000));
     });
+    for sharing in [false, true] {
+        let video = zalor_model::Call {
+            video: true,
+            camera_on: true,
+            sharing,
+            ..call.clone()
+        };
+        let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20);
+        let mut store = zalor_model::app_lock::LockStore::default();
+        store.set("me", entry.clone());
+        // The bar and the passcode under it, as the lock screen stacks them.
+        let mut lock = crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        assert!(lock.lock_now("me", &store));
+        fits_a_finger("lock screen in a video call", |ui| {
+            crate::call_bar::locked(ui, &video, Timestamp(65_000));
+            lock.screen(ui, &state, Some(&entry));
+        });
+    }
 }
 
 #[test]
