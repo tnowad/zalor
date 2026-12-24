@@ -1914,3 +1914,5 @@ search.pause_history = Tạm dừng lịch sử tìm kiếm
 search.resume_history = Lưu lại lịch sử tìm kiếm
 search.clear_history = Xóa tất cả
 search.history_paused = Lịch sử tìm kiếm đang không được lưu.
+banners.group_notify_off = Đang tắt thông báo tin nhắn nhóm.
+search.settings = Cài đặt

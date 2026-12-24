@@ -115,6 +115,8 @@ pub struct ChatList {
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
     chips_held: bool,
+    /// The settings page picked from the search, until the window takes it.
+    open_settings: Option<crate::dialogs::Page>,
     /// The number "Find friend via phone number" was clicked for, until the window takes it.
     find_phone: Option<String>,
     /// The chip clicked; the window takes it and opens the notification center.
@@ -468,6 +470,10 @@ impl ChatList {
         }
     }
 
+    pub(crate) fn take_open_settings(&mut self) -> Option<crate::dialogs::Page> {
+        self.open_settings.take()
+    }
+
     /// The phone number the search asked to look up, once.
     pub(crate) fn take_find_phone(&mut self) -> Option<String> {
         self.find_phone.take()
@@ -601,6 +607,11 @@ impl ChatList {
         }
         if looks_like_phone(&query) && find_phone_row(ui, &query) {
             self.find_phone = Some(query.clone());
+            self.search.clear();
+            return None;
+        }
+        if let Some(page) = crate::settings_search::show(ui, &query) {
+            self.open_settings = Some(page);
             self.search.clear();
             return None;
         }

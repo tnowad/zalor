@@ -1107,6 +1107,7 @@ impl UiApp {
             BannerAction::TurnOnNotifications => {
                 prefs.notify.enabled = true;
                 prefs.notify.calls = true;
+                prefs.notify.groups = true;
             }
             BannerAction::DismissSyncSuggestion => {
                 crate::sync_suggest::dismiss(core.state(), prefs);
@@ -1684,6 +1685,9 @@ impl UiApp {
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
     fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+        if let Some(page) = self.chat_list.take_open_settings() {
+            self.dialog = Some(Dialog::Settings(page));
+        }
         if let Some(phone) = self.chat_list.take_find_phone() {
             self.contacts.find_phone(core, &phone);
             self.section = Section::Contacts;

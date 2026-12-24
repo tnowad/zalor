@@ -222,6 +222,8 @@ fn off_key(prefs: &crate::app_prefs::NotifyPrefs) -> Option<&'static str> {
         Some("banners.notify_off")
     } else if !prefs.calls {
         Some("banners.call_notify_off")
+    } else if !prefs.groups {
+        Some("banners.group_notify_off")
     } else {
         None
     }

@@ -110,6 +110,7 @@ mod search_filter_ui;
 mod search_panel;
 mod seen_dialog;
 mod send_to;
+mod settings_search;
 mod settings_ui;
 mod shell;
 pub mod shortcuts;

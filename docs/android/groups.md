@@ -15,7 +15,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [x] Undo after deleting a conversation — ✅ — optional setting "Undo delete conversation": the delete is sent 5 seconds later, with an Undo button until then; quitting in that time keeps the conversation — `str_private_settings_undo_delete_conversations`, `str_undo_delete_conversations`
 - [x] Reaction line in the row preview ("X reacted ...") — ✅ — "X reacted ❤️ to your message" for reactions of others to my messages, live only (not kept over a restart); the row moves up until a newer message — `str_tab_msg_reaction_content`
 - [ ] "Recording" and "on computer" indicators — 🟡 — zalor shows typing only (`presence.rs` has no recording state) — S — yes — `str_typing_voice_1_friend`, `str_typing_text_1_friend_on_PC`
-- [ ] Banner when message/call notifications are off — ❌ — "Message notifications from groups are muted" with a way to turn them on — S — yes — `str_tab_msg_banner_notify_group_muted`
+- [x] Banner when message or call notifications are off — ✅ — a strip above the list with Turn on, also when group messages are switched off; closing hides it until restart — `str_tab_msg_banner_notify_group_muted`
 - [ ] Upcoming reminder strip on top of the Messages list — ❌ — today's events and reminders from all chats, hideable — M — yes — `str_action_mute_calendar_thread`, `str_instruction_calendar_hide_thread_title` — left: not reached; needs a reminder list per conversation at sign-in (`board/listReminder` is per group), many requests
 - [x] Bulk actions on the Strangers folder (delete all, mark all read) — ✅ — "…" menu in the Strangers folder: mark all as read, delete all (asks first) — `str_stranger_delete_all`, `str_mark_as_read_stranger_folder_confirm`
 - [ ] Media Box folder for Official Account chats (mark read, delete all) — ❌ — zalor lists OAs as ordinary chats — M — yes — `str_delete_oa_folder_confirm`, layout `item_channel_media_box`
@@ -32,7 +32,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [x] Filter search by "mentions" — ✅ — "Mention…" beside the sender filter, in global and in-chat search (@All counts) — `str_prefix_search_filter_by_mention_full`
 - [x] Date presets (yesterday, last 7 / 30 days) — ✅ — Yesterday, last 7 days, last 30 days in the date filter — `str_chat_filter_date_last_7_days`
 - [x] "Search in" summary: result count per conversation, then open it — ✅ — "Search in" lists the matching messages per chat with counts; picking one shows only its hits — `str_search_global_section_search_in`
-- [ ] Settings and features as search results — ❌ — type "dark" or "privacy" and jump to it — M — yes — `str_search_global_section_setting`, `str_search_setting_theme_dark`, `str_search_global_section_feature`
+- [x] Settings and features as search results — ✅ — a "Settings" section in the search results opens the page that has the setting (main settings only, not every feature) — `str_search_global_section_setting`, `str_search_setting_theme_dark`, `str_search_global_section_feature`
 - [ ] Quick access items and "most accessed" before typing — ❌ — user-pinned friends, groups, OAs, utilities — M — yes — `str_search_global_pre_state_quick_access`, `str_search_global_section_top_most_results`
 - [ ] Find Official Accounts by name / @username — ❌ — discover OAs not yet chatted with — M — yes — `global_search_tab_explore_oa_username_section_title`, `str_search_global_section_discover_oa`
 - [ ] Phonebook names in search results — ❌ — `READ_CONTACTS` — M — android-only — `str_search_result_from_phonebook`
