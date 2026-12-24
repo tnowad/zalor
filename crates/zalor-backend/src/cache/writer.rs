@@ -67,6 +67,8 @@ struct Disk {
     stub: Option<Stubbed>,
     /// Something may have been renamed or removed since the folders were last synced.
     unsynced: bool,
+    /// The same for the folders above it: the folder's own name and the stub's.
+    parents_unsynced: bool,
     /// `<uid>.json` still is a whole cache: the stub takes its place only once the folder is
     /// written and read back.
     moving: bool,
@@ -153,6 +155,7 @@ impl Disk {
             people_made: None,
             stub,
             unsynced: true,
+            parents_unsynced: true,
             moving,
         })
     }
@@ -306,7 +309,7 @@ impl Disk {
     fn write_stub(&mut self, hidden: &Stubbed) -> io::Result<()> {
         if self.stub.as_ref() != Some(hidden) {
             write_file(&self.single, &store::stub(hidden.0.clone())?)?;
-            self.unsynced = true;
+            self.parents_unsynced = true;
             self.stub = Some(Stubbed(hidden.0.clone()));
         }
         Ok(())
@@ -349,17 +352,19 @@ impl Disk {
 
     /// Puts the names of everything written on the disk too.
     fn sync(&mut self) -> io::Result<()> {
-        if !self.unsynced {
-            return Ok(());
+        if self.unsynced {
+            sync_dir(&self.dir)?;
+            self.unsynced = false;
         }
-        sync_dir(&self.dir)?;
-        if let Some(caches) = self.dir.parent() {
-            sync_dir(caches)?;
-            if let Some(data) = caches.parent() {
-                sync_dir(data)?;
+        if self.parents_unsynced {
+            if let Some(caches) = self.dir.parent() {
+                sync_dir(caches)?;
+                if let Some(data) = caches.parent() {
+                    sync_dir(data)?;
+                }
             }
+            self.parents_unsynced = false;
         }
-        self.unsynced = false;
         Ok(())
     }
 
