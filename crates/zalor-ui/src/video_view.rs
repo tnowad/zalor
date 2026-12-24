@@ -98,6 +98,64 @@ fn inline(buttons: &[(u8, f32)], room: f32, gap: f32, more: f32) -> Vec<bool> {
     kept
 }
 
+/// A button in the control row; the loudspeaker is an icon, `label` its name.
+fn control_button(
+    ui: &mut Ui,
+    control: Control,
+    label: &str,
+    fill: Color32,
+    size: Vec2,
+) -> egui::Response {
+    if control != Control::Speaker {
+        return ui.add(filled(label, fill).min_size(size));
+    }
+    let on = call_controls().is_some_and(|c| (c.speaker_on)());
+    ui.add(
+        IconButton::new(icons::SPEAKER_HIGH, label)
+            .size(32.0)
+            .overlay()
+            .round()
+            .active(on),
+    )
+}
+
+/// The button behind which the controls with no room in the row wait; returns the one clicked.
+fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<Control> {
+    let mut clicked = None;
+    let more = ui
+        .add(
+            filled(icons::DOTS_THREE, Color32::from_white_alpha(40)).min_size(vec2(height, height)),
+        )
+        .on_hover_text(t("viewer.more"));
+    // The menu scrolls where the window is too short for it.
+    let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
+    egui::Popup::menu(&more)
+        .align(egui::RectAlign::TOP_END)
+        .show(|ui| {
+            egui::ScrollArea::vertical()
+                .max_height(above.max(height))
+                .show(ui, |ui| {
+                    for &(control, label) in rest {
+                        let entry = egui::Button::new(label).min_size(vec2(160.0, height));
+                        if ui.add(entry).clicked() {
+                            clicked = Some(control);
+                        }
+                    }
+                });
+        });
+    clicked
+}
+
+/// The platform's own switches: nothing for the call engine to do.
+fn platform_switch(control: Control) {
+    let Some(c) = call_controls() else { return };
+    if control == Control::Speaker {
+        (c.set_speaker)(!(c.speaker_on)());
+    } else {
+        (c.flip_camera)();
+    }
+}
+
 /// A picture uploaded as a texture, and the feed generation it shows.
 #[derive(Default)]
 struct Tex {
@@ -880,18 +938,8 @@ impl VideoView {
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
         let mut clicked = None;
         for (&(control, label, tip, fill), _) in buttons.iter().zip(&kept).filter(|(_, k)| **k) {
-            let mut response = if control == Control::Speaker {
-                let on = call_controls().is_some_and(|c| (c.speaker_on)());
-                ui.add(
-                    IconButton::new(icons::SPEAKER_HIGH, label)
-                        .size(32.0)
-                        .overlay()
-                        .round()
-                        .active(on),
-                )
-            } else {
-                ui.add(filled(label, fill).min_size(vec2(min_width, height)))
-            };
+            let size = vec2(min_width, height);
+            let mut response = control_button(ui, control, label, fill, size);
             if let Some(tip) = tip {
                 response = response.on_hover_text(tip);
             }
@@ -900,45 +948,14 @@ impl VideoView {
             }
         }
         if !all {
-            let more = ui
-                .add(
-                    filled(icons::DOTS_THREE, Color32::from_white_alpha(40))
-                        .min_size(vec2(height, height)),
-                )
-                .on_hover_text(t("viewer.more"));
-            // The menu scrolls where the window is too short for it.
-            let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
-            egui::Popup::menu(&more)
-                .align(egui::RectAlign::TOP_END)
-                .show(|ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(above.max(height))
-                        .show(ui, |ui| {
-                            for (&(control, label, ..), _) in
-                                buttons.iter().zip(&kept).filter(|(_, k)| !**k)
-                            {
-                                let entry = egui::Button::new(label).min_size(vec2(160.0, height));
-                                if ui.add(entry).clicked() {
-                                    clicked = Some(control);
-                                }
-                            }
-                        });
-                });
+            let left = buttons.iter().zip(&kept).filter(|(_, k)| !**k);
+            let left: Vec<(Control, &str)> = left.map(|(b, _)| (b.0, b.1)).collect();
+            clicked = overflow_menu(ui, &left, height).or(clicked);
         }
         match clicked? {
             Control::Camera => return Some(CallAction::Camera(!call.camera_on)),
             Control::Mute => return Some(CallAction::Mute(!call.muted)),
-            // The platform's own switches: nothing for the call engine to do.
-            Control::Speaker => {
-                if let Some(c) = call_controls() {
-                    (c.set_speaker)(!(c.speaker_on)());
-                }
-            }
-            Control::Flip => {
-                if let Some(c) = call_controls() {
-                    (c.flip_camera)();
-                }
-            }
+            c @ (Control::Speaker | Control::Flip) => platform_switch(c),
             Control::Hold => return Some(CallAction::Hold(!call.held)),
             Control::Share if call.sharing => return Some(CallAction::ShareScreen(None)),
             Control::Share => self.picker = Some((self.sources)()),
