@@ -532,6 +532,12 @@ enum PollAnswer {
     Body(Result<Value>),
 }
 
+/// How long a QR code lives: the server's `qr_timeout`, at most an hour (it is added to an
+/// `Instant`).
+fn qr_lifetime(secs: u64) -> Duration {
+    Duration::from_secs(secs.min(3600))
+}
+
 /// Parses the `reqqr` `data` object.
 fn parse_ticket(d: &Value, require_code: bool) -> Result<Ticket> {
     let s = |k: &str| {
@@ -564,7 +570,7 @@ fn parse_ticket(d: &Value, require_code: bool) -> Result<Ticket> {
             image_base64,
             content,
             token_id: s("token_id").unwrap_or_default(),
-            expires_in: Duration::from_secs(qr_timeout),
+            expires_in: qr_lifetime(qr_timeout),
         },
         chk_wait_scan,
         chk_wait_cfirm,

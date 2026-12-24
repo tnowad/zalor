@@ -16,6 +16,7 @@
 //! The envelope rules live in [`zalo_proto::session`] ([`parse_envelope`]).
 
 mod cookies;
+mod guard;
 mod multipart;
 mod reqwest_transport;
 

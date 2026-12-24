@@ -233,7 +233,9 @@ pub(crate) fn parse_set_cookie(url: &Url, header: &str, now: u64) -> Option<Stor
             "domain" => {
                 let d = v.trim_start_matches('.').to_ascii_lowercase();
                 if !d.is_empty() {
-                    if !domain_match(&host, &d) {
+                    // A top-level domain is shared by sites that have nothing to do
+                    // with each other (RFC 6265 §5.3, public suffixes).
+                    if !domain_match(&host, &d) || (d != host && !d.contains('.')) {
                         return None;
                     }
                     c.domain = d;
@@ -296,7 +298,12 @@ pub(crate) fn parse_http_date(s: &str) -> Option<u64> {
         }
     }
     let (day, month, year) = (day?, month?, year?);
-    if time.len() != 3 || !(1..=31).contains(&day) || year < 1970 {
+    // Bounded so that the arithmetic below cannot overflow.
+    if time.len() != 3
+        || !(1..=31).contains(&day)
+        || !(1970..=9999).contains(&year)
+        || time.iter().any(|&t| t > 60)
+    {
         return None;
     }
     let days = days_from_civil(year, month, day);
@@ -413,5 +420,67 @@ mod tests {
         assert_eq!(jar.snapshot().len(), 3);
         let jar2 = CookieJar::from_cookies(jar.snapshot());
         assert_eq!(jar2.snapshot(), jar.snapshot());
+    }
+
+    #[test]
+    fn a_whole_top_level_domain_cannot_be_claimed() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            &u("https://evil.com/a.jpg"),
+            "zpw_sek=theirs; Domain=com; Path=/",
+        );
+        assert_eq!(jar.cookie_header(&u("https://wpa.zaloapp.com/api/x")), None);
+        // A host without a dot may still name itself.
+        jar.store_set_cookie(&u("http://localhost/"), "a=1; Domain=localhost");
+        assert_eq!(jar.get(&u("http://localhost/"), "a").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn huge_dates_do_not_overflow() {
+        for s in [
+            "Thu, 01 Jan 18446744073709551615 00:00:00 GMT",
+            "Thu, 01 Jan 2030 18446744073709551615:00:00 GMT",
+            "Thu, 01 Jan 2030 00:00:18446744073709551615 GMT",
+        ] {
+            assert_eq!(parse_http_date(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn mangled_set_cookie_headers_never_panic() {
+        const PIECES: [&str; 18] = [
+            "a",
+            "=",
+            ";",
+            " ",
+            "Domain",
+            ".",
+            "Path",
+            "/",
+            "Expires",
+            "Max-Age",
+            "Jan",
+            "-",
+            ":",
+            "0",
+            "99999999999999999999",
+            "é",
+            ",",
+            "\"",
+        ];
+        let url = u("https://chat.zalo.me/a/b");
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        for _ in 0..20_000 {
+            let header: String = (0..24)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    PIECES[usize::from(x.to_le_bytes()[0]) % PIECES.len()]
+                })
+                .collect();
+            let _ = parse_set_cookie(&url, &header, u64::MAX);
+            let _ = parse_http_date(&header);
+        }
     }
 }
