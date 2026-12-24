@@ -8,7 +8,9 @@
 
 use crate::i18n::{t, tf};
 use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
-use zalor_model::{Call, CallLink, CallPhase, ScreenSource, State, Timestamp, format_duration};
+use zalor_model::{
+    Call, CallLink, CallPhase, ConvId, ScreenSource, State, Timestamp, UserId, format_duration,
+};
 
 use crate::{avatar, icons, input_mode, modal, theme};
 
@@ -121,6 +123,25 @@ pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
 /// [`filled`], tall enough for a finger on a touchscreen.
 fn call_button(ui: &Ui, text: &str, fill: Color32) -> Button<'static> {
     filled(text, fill).min_size(vec2(96.0, input_mode::target(ui.ctx(), 32.0)))
+}
+
+/// `call` as the window may show it: a hidden chat's call (or any, while the hidden chats are
+/// not known) says neither who calls nor who is in it, like its notification.
+pub(crate) fn shown(state: &State, mut call: Call) -> Call {
+    if state.is_hidden(&call.conv) {
+        "Zalo".clone_into(&mut call.peer_name);
+        // Nothing to look a picture up by.
+        call.conv = ConvId::new("");
+        call.peer = UserId::new("");
+        if let Some(group) = &mut call.group {
+            "Zalo".clone_into(&mut group.title);
+            group.inviter.clear();
+            for member in &mut group.members {
+                member.name.clear();
+            }
+        }
+    }
+    call
 }
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
@@ -280,7 +301,8 @@ fn sending_mark(ui: &mut Ui, what: Sending) {
 /// mute and the loudspeaker. While our camera or screen is being sent it says so and can stop it;
 /// nothing here starts either again. It takes no [`State`] and draws neither a name nor a
 /// picture: what is locked stays hidden, and a call that rings is answered after unlocking.
-pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+/// `waiting`: the call was accepted from its notification and is answered after the unlock.
+pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
     strip(ui, "zalor-lock-call-bar", |ui, narrow| {
@@ -295,6 +317,13 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 };
                 ui.label(RichText::new(icon).size(18.0).color(p.on_primary));
                 ui.label(RichText::new(status_text(call, now)).color(p.on_primary));
+                if waiting {
+                    ui.label(
+                        RichText::new(t("call.lock_waiting"))
+                            .font(theme::semibold(14.0))
+                            .color(p.on_primary),
+                    );
+                }
                 if let Some(what) = sending(call) {
                     sending_mark(ui, what);
                 }

@@ -31,6 +31,7 @@ use super::metrics::HEADER;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::PAD;
+use super::metrics::REACT_SIZE;
 use super::metrics::REACT_SPACE;
 use super::metrics::SEPARATOR;
 use super::metrics::STATUS_GAP;

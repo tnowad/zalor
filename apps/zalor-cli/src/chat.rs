@@ -238,10 +238,17 @@ pub async fn groups(ctx: &Ctx, out: &OutputArgs) -> anyhow::Result<()> {
 }
 
 pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
-    let list = fetch_chat_list(&ctx.client, &ctx.codec)
+    let mut list = fetch_chat_list(&ctx.client, &ctx.codec)
         .await
         .map_err(|e| api_error(&e))
         .context("loading the chat list failed")?;
+    if !list.hidden_known() {
+        eprintln!(
+            "warning: could not read which chats are hidden; hidden chats may be listed. Only \
+             those the app's chat cache knows of are left out."
+        );
+        list.state.hidden.extend(cached_hidden(&ctx.uid));
+    }
     if args.out.json {
         return print_json(&json!({
             "groupList": list.group_list,
@@ -313,6 +320,35 @@ pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// The hidden chats the app last stored for `uid` (its chat cache); none if there is no cache.
+fn cached_hidden(uid: &str) -> Vec<(bool, String)> {
+    zalo_client::session::data_dir()
+        .ok()
+        .and_then(|dir| std::fs::read(dir.join("chat-cache").join(format!("{uid}.json"))).ok())
+        .map(|bytes| hidden_in_cache(&bytes))
+        .unwrap_or_default()
+}
+
+/// The `(is_group, id)` keys of a chat cache file's hidden set (`g:<id>` and `u:<id>`).
+fn hidden_in_cache(bytes: &[u8]) -> Vec<(bool, String)> {
+    /// The one field of `zalor_model::Snapshot` that matters here.
+    #[derive(serde::Deserialize)]
+    struct Cache {
+        #[serde(default)]
+        hidden: Option<Vec<zalor_model::ConvId>>,
+    }
+    serde_json::from_slice::<Cache>(bytes)
+        .ok()
+        .and_then(|s| s.hidden)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let (kind, id) = c.as_str().split_once(':')?;
+            Some((kind == "g", id.to_owned()))
+        })
+        .collect()
 }
 
 /// The `zalor chats` table.
@@ -484,4 +520,20 @@ fn print_synced(ctx: &Ctx, group: bool, id: &str, args: &HistoryArgs) -> anyhow:
         );
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chat_cache_says_which_chats_are_hidden() {
+        let cache = json!({"conversations": [], "hidden": ["u:1", "g:2"]});
+        let bytes = serde_json::to_vec(&cache).unwrap();
+        assert_eq!(
+            hidden_in_cache(&bytes),
+            [(false, "1".to_owned()), (true, "2".to_owned())]
+        );
+        assert!(hidden_in_cache(b"not json").is_empty());
+    }
 }

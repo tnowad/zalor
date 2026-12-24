@@ -330,9 +330,10 @@ pub(super) fn react_room(m: &Message, spec: RowSpec) -> f32 {
 /// From a bubble's bottom edge to its status pill: under the reaction chip and the react button
 /// (their targets in touch mode) that straddle that edge.
 pub(super) fn status_top(m: &Message, spec: RowSpec) -> f32 {
-    if m.reactions.is_empty() {
+    if m.server_id.is_none() {
+        // Pending and failed sends take no reaction, so nothing straddles their edge.
         STATUS_GAP
-    } else if spec.touch {
+    } else if spec.touch && !m.reactions.is_empty() {
         TOUCH_REACT_SPACE
     } else {
         // Under the react button, which is taller than the chip.

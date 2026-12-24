@@ -554,11 +554,94 @@ const SIZES: [(f32, f32); 5] = [
     (1280.0, 800.0),
 ];
 
+/// The pressable things of an accessibility tree.
+fn pressables(
+    update: &egui::accesskit::TreeUpdate,
+) -> impl Iterator<
+    Item = (
+        egui::accesskit::NodeId,
+        &egui::accesskit::Node,
+        egui::accesskit::Rect,
+    ),
+> {
+    use egui::Role;
+    update.nodes.iter().filter_map(|(id, node)| {
+        let pressable = matches!(
+            node.role(),
+            Role::Button
+                | Role::CheckBox
+                | Role::RadioButton
+                | Role::ComboBox
+                | Role::Tab
+                | Role::TextInput
+                | Role::PasswordInput
+        );
+        node.bounds()
+            .filter(|_| pressable)
+            .map(|at| (*id, node, at))
+    })
+}
+
+/// Turns the wheel over the middle and the sides of the window (a second list) in turn until everything in `update` that is above or
+/// below it has been wholly on screen. Returns what never was.
+fn out_of_reach(
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    mut update: egui::accesskit::TreeUpdate,
+    screen: &mut dyn FnMut(&mut egui::Ui),
+) -> Vec<String> {
+    let mut reached = std::collections::HashSet::new();
+    let mut waiting = std::collections::HashMap::new();
+    let mut time = 1.0;
+    for step in 0..=240 {
+        for (id, node, at) in pressables(&update) {
+            if at.y0 >= -0.5 && at.y1 <= f64::from(size.y) + 0.5 {
+                reached.insert(id);
+            } else {
+                let name = node.label().unwrap_or_default();
+                waiting.insert(id, format!("{:?} {name:?} {at:?}", node.role()));
+            }
+        }
+        waiting.retain(|id, _| !reached.contains(id));
+        if waiting.is_empty() || step == 240 {
+            break;
+        }
+        let across = [0.5, 0.1, 0.9][step % 3];
+        for frame in 0..4 {
+            let events = (frame == 0).then(|| {
+                [
+                    egui::Event::PointerMoved(Pos2::new(size.x * across, size.y / 2.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -size.y / 5.0),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                        source: egui::MouseWheelSource::Wheel,
+                    },
+                ]
+            });
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(time),
+                events: events.into_iter().flatten().collect(),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| screen(ui));
+            output.textures_delta.clear();
+            if let Some(next) = output.platform_output.accesskit_update {
+                update = next;
+            }
+        }
+    }
+    waiting.into_values().collect()
+}
+
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
-/// each way, and none of them past a side of the window. Once with the modifier keys named as on
+/// each way, none of them past a side of the window, and those above or below it reached by
+/// scrolling. Once with the modifier keys named as on
 /// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
-    use egui::Role;
     use egui::os::OperatingSystem::{Mac, Nix};
     for (os, (width, height)) in [Nix, Mac].into_iter().flat_map(|os| SIZES.map(|s| (os, s))) {
         let ctx = egui::Context::default();
@@ -578,21 +661,9 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
             output.textures_delta.clear();
             update = output.platform_output.accesskit_update.or(update);
         }
+        let update = update.expect("an accessibility tree");
         let mut seen = 0;
-        for (_, node) in &update.expect("an accessibility tree").nodes {
-            let pressable = matches!(
-                node.role(),
-                Role::Button
-                    | Role::CheckBox
-                    | Role::RadioButton
-                    | Role::ComboBox
-                    | Role::Tab
-                    | Role::TextInput
-                    | Role::PasswordInput
-            );
-            let Some(at) = node.bounds().filter(|_| pressable) else {
-                continue;
-            };
+        for (_, node, at) in pressables(&update) {
             let name = node.label().unwrap_or_default();
             seen += 1;
             let place = format!(
@@ -603,7 +674,21 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
         assert!(seen > 0, "{what} {width}x{height}: nothing to press");
+        let lost = out_of_reach(&ctx, vec2(width, height), update, &mut screen);
+        assert!(
+            lost.is_empty(),
+            "{what} {width}x{height} {os:?}: scrolling does not reach {lost:?}"
+        );
     }
+}
+
+#[test]
+#[should_panic(expected = "scrolling does not reach")]
+fn a_button_below_a_window_that_does_not_scroll_is_reported() {
+    fits_a_finger("tall column", |ui| {
+        ui.add_space(1100.0);
+        ui.add_sized(vec2(100.0, 48.0), egui::Button::new("OK"));
+    });
 }
 
 pub(crate) fn signed_in_state() -> zalor_model::State {
@@ -715,7 +800,7 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         group: None,
     };
     fits_a_finger("lock call bar", |ui| {
-        crate::call_bar::locked(ui, &call, Timestamp(65_000));
+        crate::call_bar::locked(ui, &call, Timestamp(65_000), true);
     });
     for sharing in [false, true] {
         let video = zalor_model::Call {
@@ -732,7 +817,7 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
             crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
         assert!(lock.lock_now("me", &store));
         fits_a_finger("lock screen in a video call", |ui| {
-            crate::call_bar::locked(ui, &video, Timestamp(65_000));
+            crate::call_bar::locked(ui, &video, Timestamp(65_000), false);
             lock.screen(ui, &state, Some(&entry));
         });
     }
@@ -787,15 +872,7 @@ fn details_follow_the_window_width() {
             "{width}"
         );
     }
-    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Escape);
-    let escape = Event::Key {
-        key: egui::Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![escape]);
+    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Done);
     let output = frames(&mut bench, 4);
     assert!(!painted(&output, "Group Info"));
     assert_eq!(bench.app.back_depth(&bench.ctx), closed);

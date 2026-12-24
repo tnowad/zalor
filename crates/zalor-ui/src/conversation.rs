@@ -739,6 +739,24 @@ impl ConversationView {
         self.forward = Some(ForwardDialog::new(conv, uid));
     }
 
+    /// Whether the in-chat search bar is open.
+    pub fn search_open(&self) -> bool {
+        self.search.is_open()
+    }
+
+    pub fn close_search(&mut self) {
+        self.search.close();
+    }
+
+    /// The composer's lists and voice recording, for Back.
+    pub fn composer(&self) -> &Composer {
+        &self.composer
+    }
+
+    pub fn composer_mut(&mut self) -> &mut Composer {
+        &mut self.composer
+    }
+
     /// Opens or closes the in-chat search bar.
     pub fn toggle_search(&mut self) {
         self.search.toggle();

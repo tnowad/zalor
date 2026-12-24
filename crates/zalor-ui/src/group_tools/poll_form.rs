@@ -19,6 +19,7 @@ use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::components::scroll::finger_scroll;
 use crate::components::switch::Switch;
+use crate::components::tabs;
 use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::touch_rows;
@@ -176,8 +177,11 @@ fn add_option(ui: &mut Ui) -> bool {
 }
 
 /// A [`Switch`] in `rect`. Returns whether it was clicked.
-fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id) -> bool {
-    let response = Switch::new(id, on).enabled(enabled).show_at(ui, rect);
+fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id, name: &str) -> bool {
+    let response = Switch::new(id, on)
+        .label(name)
+        .enabled(enabled)
+        .show_at(ui, rect);
     enabled && response.clicked()
 }
 
@@ -227,6 +231,7 @@ fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled
         *value,
         enabled,
         ui.scope_id().with(("poll-switch", text)),
+        text,
     ) {
         *value = !*value;
     }
@@ -298,22 +303,21 @@ fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
     ui.set_width(width);
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
     touch_rows(ui);
-    ui.horizontal_wrapped(|ui| {
-        for q in [Quick::In15, Quick::In30, Quick::TomorrowNine] {
-            let active = form.has_deadline && form.deadline.quick == q;
-            if ui.selectable_label(active, q.label()).clicked() {
-                let chip = TimeInput {
-                    quick: q,
-                    ..form.deadline.clone()
-                };
-                if let Some(at) = chip.resolve(now) {
-                    form.deadline = TimeInput::at(at, q);
-                    form.has_deadline = true;
-                    form.picker_month = None;
-                }
-            }
+    let chips = [Quick::In15, Quick::In30, Quick::TomorrowNine].map(|q| (Some(q), q.label()));
+    let mut chosen = form.has_deadline.then_some(form.deadline.quick);
+    if tabs::show_wrapped(ui, "poll-deadline", &chips, &mut chosen)
+        && let Some(q) = chosen
+    {
+        let chip = TimeInput {
+            quick: q,
+            ..form.deadline.clone()
+        };
+        if let Some(at) = chip.resolve(now) {
+            form.deadline = TimeInput::at(at, q);
+            form.has_deadline = true;
+            form.picker_month = None;
         }
-    });
+    }
     let today = Local::now().date_naive();
     let picked = time::parse(&form.deadline.date, "00:00")
         .map(|d| d.date())

@@ -311,6 +311,11 @@ pub enum ListEvent {
     },
     /// The hidden conversations, in full (at sign-in).
     HiddenSet(Vec<ConvId>),
+    /// This client has hidden chats and has not said which they are yet: until a set is known
+    /// (from this session or the stored one), no chat is shown. Sent right after signing in.
+    HiddenPending,
+    /// The hidden chats could not be read. Says nothing about which chats are hidden.
+    HiddenUnavailable,
     /// Messages of the synced history that match `query`.
     StoredHits { query: String, hits: Vec<StoredHit> },
     /// The account's mutes on the server (at sign-in).
@@ -336,6 +341,8 @@ zalo_redact::redacted_debug!(
         UnreadMarksSet,
         HiddenChanged,
         HiddenSet,
+        HiddenPending,
+        HiddenUnavailable,
         StoredHits,
         MutesLoaded,
         MuteChanged,
@@ -407,6 +414,10 @@ zalo_redact::redacted_debug!(
 
 /// The chat list's side data, kept next to (not inside) each [`Conversation`].
 #[derive(Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the hidden set"
+)]
 pub(crate) struct ListMeta {
     /// Groups with an unread message that mentions the account (or everyone).
     pub mentions: HashSet<ConvId>,
@@ -414,6 +425,18 @@ pub(crate) struct ListMeta {
     pub hidden: HashSet<ConvId>,
     /// The client has said which chats are hidden since the account signed in.
     pub hidden_known: bool,
+    /// [`Self::hidden`] was filled from the stored snapshot, so it can be used until then.
+    pub hidden_cached: bool,
+    /// Nothing says which chats are hidden: every chat is treated as hidden.
+    pub hidden_withheld: bool,
+    /// The last attempt to read the hidden chats failed while they were withheld.
+    pub hidden_failed: bool,
+    /// The user chose to see the chats without that answer, for this session.
+    pub hidden_overridden: bool,
+    /// A hidden chat something tried to open: its PIN is asked for.
+    pub pin_asked: Option<ConvId>,
+    /// The hidden chat whose PIN was just given.
+    pub pin_passed: Option<ConvId>,
     pub labels: Vec<Label>,
     pub labels_version: i64,
     pub next_ticket: u64,

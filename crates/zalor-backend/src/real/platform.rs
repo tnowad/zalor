@@ -44,7 +44,7 @@ pub trait Platform: Send + Sync + 'static {
     /// (`history/<uid>/`): the data directory, next to the session.
     fn sync_root(&self) -> zalo_client::Result<PathBuf>;
 
-    /// Where the E2EE key store's wrapping key lives (`real/e2ee.rs`): the OS keyring. `None`
+    /// Where the E2EE key store's wrapping key lives (`real/e2ee/vault.rs`): the OS keyring. `None`
     /// (the default, and in tests unless they bring a fake) keeps the store a plain 0600 file.
     fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
         None
@@ -58,7 +58,7 @@ pub trait Platform: Send + Sync + 'static {
         }
     }
 
-    /// Where Zalo's emoji sheet is cached (`real/emoji.rs`). `None` (the default, and in
+    /// Where Zalo's emoji sheet is cached (`real/composer/emoji.rs`). `None` (the default, and in
     /// tests) skips fetching the sheet: emoji stay drawn with fonts.
     fn emoji_cache(&self) -> Option<zalo_client::emoji_sheet::Cache> {
         None

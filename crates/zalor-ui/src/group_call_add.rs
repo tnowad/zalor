@@ -1,7 +1,10 @@
 //! "Add members to the call" (Zalo PC's `GROUP_CALL` picker with `isAddUser`): the group's
 //! members who are not in the running group call, to tick and ring.
 
-use egui::{Button, Context, ScrollArea, TextEdit};
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::text_field::TextField;
+use egui::{Context, ScrollArea};
 use zalor_model::{Call, MAX_GROUP_CALL_USERS, State, UserId, text::matches_search};
 
 use crate::components::scroll::finger_scroll;
@@ -44,12 +47,9 @@ impl AddPicker {
             |ui| {
                 let p = theme::palette(ui);
                 ui.add_space(8.0);
-                let field = ui.add(
-                    TextEdit::singleline(&mut self.search)
-                        .hint_text(t("group_call.add_search"))
-                        .desired_width(f32::INFINITY),
-                );
-                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
+                TextField::search("call-add-search", &mut self.search)
+                    .hint(t("group_call.add_search"))
+                    .show(ui);
                 ui.add_space(8.0);
                 if candidates.is_empty() {
                     ui.label(t("group_call.add_nobody"));
@@ -60,16 +60,15 @@ impl AddPicker {
                         if !self.search.trim().is_empty() && !matches_search(name, &self.search) {
                             continue;
                         }
-                        let mut on = self.picked.contains(user);
+                        let on = self.picked.contains(user);
                         let room = on || self.picked.len() < free;
-                        if ui
-                            .add_enabled(room, egui::Checkbox::new(&mut on, name))
-                            .changed()
-                        {
+                        let id = egui::Id::unique(("call-add", user));
+                        let row = Checkbox::new(id, on, name).enabled(room);
+                        if row.show_row(ui, None).clicked() {
                             if on {
-                                self.picked.push(user.clone());
-                            } else {
                                 self.picked.retain(|u| u != user);
+                            } else {
+                                self.picked.push(user.clone());
                             }
                         }
                     }
@@ -85,11 +84,10 @@ impl AddPicker {
                     );
                 }
                 ui.add_space(8.0);
-                ui.add_enabled(
-                    !self.picked.is_empty(),
-                    Button::new(t("group_call.add_confirm")),
-                )
-                .clicked()
+                Button::primary(t("group_call.add_confirm"))
+                    .enabled(!self.picked.is_empty())
+                    .show(ui)
+                    .clicked()
             },
         );
         if confirmed || closed {

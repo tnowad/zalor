@@ -589,6 +589,9 @@ pub(crate) fn notifications(
             note(ui, t("settings.muted_none"));
         }
         for (id, until) in muted {
+            if state.is_hidden(&ConvId::new(&id)) {
+                continue;
+            }
             let name = state
                 .conversation(&ConvId::new(&id))
                 .map_or(id.as_str(), |c| c.name.as_str())

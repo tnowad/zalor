@@ -1,12 +1,8 @@
 //! Small shared widgets.
 
-use egui::{Align2, FontId, Response, Ui, Vec2};
+use egui::{Align2, FontId, Vec2};
 use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
-use crate::components::icon_button::IconButton;
-
-/// The glyph size of an icon button of `size`: the official client's 24 px icons in a 32 px or
-/// larger button, three quarters of the button in a smaller one.
 /// The inset of the chips above the composer input (reply quote, pasted images, uploads): the
 /// composer panel has no margin of its own, so they sit 12 px in from its sides.
 pub fn chip_inset() -> egui::Frame {
@@ -18,6 +14,8 @@ pub fn chip_inset() -> egui::Frame {
     })
 }
 
+/// The glyph size of an icon button of `size`: the official client's 24 px icons in a 32 px or
+/// larger button, three quarters of the button in a smaller one.
 pub fn icon_glyph_size(size: f32) -> f32 {
     (size * 0.75).min(24.0).round()
 }
@@ -41,42 +39,6 @@ pub fn paint_icon(
             color,
         );
     }
-}
-
-/// [`IconButton`] as a function, for the screens not yet on the component.
-///
-/// A square, frameless icon button: `row_hover` fill on hover, `row_selected` fill and the accent
-/// colour when `active`. The glyph is 24 px (see [`icon_glyph_size`]) in the primary text colour;
-/// disabled buttons are dimmed and show `hint` as their disabled hover text.
-pub fn icon_button(
-    ui: &mut Ui,
-    icon: &str,
-    size: f32,
-    hint: &str,
-    enabled: bool,
-    active: bool,
-) -> Response {
-    icon_button_colored(ui, icon, size, hint, enabled, active, None)
-}
-
-/// [`icon_button`] with the icon in `color` (when enabled and not active).
-pub fn icon_button_colored(
-    ui: &mut Ui,
-    icon: &str,
-    size: f32,
-    hint: &str,
-    enabled: bool,
-    active: bool,
-    color: Option<egui::Color32>,
-) -> Response {
-    IconButton::new(icon, hint)
-        .size(size)
-        .enabled(enabled)
-        .active(active)
-        .color(color)
-        // These callers sit in strips too tight to grow; migrating one drops this.
-        .fixed_size()
-        .show(ui)
 }
 
 /// How an icon is drawn into a button: centre, colour.

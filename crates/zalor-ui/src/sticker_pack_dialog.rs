@@ -14,6 +14,8 @@
     reason = "pixel and frame counts are small"
 )]
 
+use crate::components::button::Button;
+use crate::components::loading;
 use egui::{Context, RichText, ScrollArea, Ui, vec2};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerInfo};
@@ -70,7 +72,7 @@ impl StickerPackDialog {
                 if composer.sticker_pack_missing(self.pack) {
                     ui.label(RichText::new(t("sticker.pack_missing")).color(p.text_secondary));
                 } else {
-                    ui.spinner();
+                    loading::compact(ui, None);
                 }
             });
             ui.add_space(24.0);
@@ -103,7 +105,7 @@ impl StickerPackDialog {
                 };
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(16.0);
-                    if ui.button(t(label)).clicked() {
+                    if Button::secondary(t(label)).show(ui).clicked() {
                         out.requests.push(Request::EditPacks(edit));
                     }
                 });
@@ -116,7 +118,7 @@ impl StickerPackDialog {
             .map(|it| it.cloned().collect());
         let Some(list) = list else {
             ui.add_space(24.0);
-            ui.vertical_centered(egui::Ui::spinner);
+            loading::compact(ui, None);
             ui.add_space(24.0);
             return;
         };

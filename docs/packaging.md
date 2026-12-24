@@ -140,13 +140,19 @@ for AppImageUpdate, e.g. `gh-releases-zsync|OWNER|REPO|latest|zalor-*-x86_64.App
 packaging/flatpak/generate-sources.sh   # writes cargo-sources.json from Cargo.lock (not committed)
 cd packaging/flatpak
 flatpak install --user flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 \
-    org.freedesktop.Sdk.Extension.rust-stable//26.08
+    org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+    org.freedesktop.Sdk.Extension.llvm22//26.08
 flatpak-builder --user --install --force-clean build-dir io.github.tnowad.Zalor.yml
 flatpak run io.github.tnowad.Zalor
 # A single-file bundle:
 flatpak-builder --repo=repo --force-clean build-dir io.github.tnowad.Zalor.yml
 flatpak build-bundle repo zalor.flatpak io.github.tnowad.Zalor
 ```
+
+The LLVM extension is there for `libclang`, which `bindgen` needs for `libspa-sys` and
+`pipewire-sys` (screen sharing) and the SDK lacks. Its version follows the runtime: change it
+together with `runtime-version`. CI installs both extensions from the manifest
+(`--install-deps-from=flathub`).
 
 The build is offline: `generate-sources.sh` runs `flatpak-cargo-generator.py` from
 flatpak-builder-tools (in a venv under `~/.cache/zalor-packaging/`) to vendor every crate and the
@@ -300,7 +306,9 @@ System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Ap
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
 artifacts without creating a release.
 
-Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`.
+Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`. A pre-release's `.deb` and
+`.rpm` carry `~` in their package version but `.` in their file name, which is what GitHub would
+serve anyway.
 
 ## Signing and store submission (not set up)
 

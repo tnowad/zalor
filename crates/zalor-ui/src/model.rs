@@ -113,6 +113,8 @@ pub struct ModelCore {
     focused: bool,
     /// The platform said the app is in the background ([`Self::set_background`]).
     background: bool,
+    /// It went there since the UI last asked: a frame may only be drawn once it is back.
+    went_to_background: bool,
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
@@ -182,9 +184,14 @@ impl ModelCore {
     /// For a platform whose window cannot be trusted to report that it left the screen
     /// (Android stops drawing instead): while set, nobody is reading, whatever the last frame
     /// said, so no read receipt goes out and messages in the open chat notify.
+    pub(crate) fn take_went_to_background(&mut self) -> bool {
+        std::mem::take(&mut self.went_to_background)
+    }
+
     pub fn set_background(&mut self, background: bool) {
         self.background = background;
         if background {
+            self.went_to_background = true;
             self.set_presence(false, false);
         }
     }
@@ -495,6 +502,7 @@ impl SharedModel {
             visible: false,
             focused: false,
             background: false,
+            went_to_background: false,
             call_notices: Vec::new(),
             video: options.video.clone(),
         };

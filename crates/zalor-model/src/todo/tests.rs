@@ -86,7 +86,7 @@ fn tabs_and_sections() {
     assert_eq!(ids(Tab::Received, Section::Accepted), ["2"]);
     assert_eq!(ids(Tab::Assigned, Section::Doing), ["4"]);
     assert_eq!(ids(Tab::Follow, Section::Doing), ["5"]);
-    let n = s.counts(Tab::Received, &me(), now);
+    let n = s.counts(Tab::Received, &me(), now, |_| true);
     assert_eq!(
         n,
         Counts {

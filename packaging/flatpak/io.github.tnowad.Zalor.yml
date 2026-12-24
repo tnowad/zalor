@@ -15,6 +15,8 @@ runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang for bindgen (libspa-sys and pipewire-sys, through the portal's screen sharing).
+  - org.freedesktop.Sdk.Extension.llvm22
 command: zalor-desktop
 finish-args:
   - --share=network
@@ -44,8 +46,10 @@ finish-args:
   # Session secrets go to the Secret Service (keyring crate, zalo-client).
   - --talk-name=org.freedesktop.secrets
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+  prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
   env:
+    LIBCLANG_PATH: /usr/lib/sdk/llvm22/lib
     CARGO_HOME: /run/build/zalor/cargo
     CARGO_NET_OFFLINE: 'true'
 modules:

@@ -97,7 +97,9 @@ fn tiles(
         .active()
         .and_then(|id| state.conversation(id))
         .is_some_and(is_cloud);
-    let has_cloud = state.conversations().any(is_cloud);
+    let has_cloud = state
+        .conversations()
+        .any(|c| is_cloud(c) && !state.is_hidden(&c.id));
     let mut action = None;
     let p = theme::palette(ui);
     let x = rect.center().x;

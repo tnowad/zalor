@@ -29,6 +29,7 @@ pub fn known(state: &State) -> impl Iterator<Item = &zalor_model::Conversation> 
     state
         .recent_searches()
         .iter()
+        .filter(|id| !state.is_hidden(id))
         .filter_map(|id| state.conversation(id))
 }
 

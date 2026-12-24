@@ -650,3 +650,61 @@ fn pasted_cells_with_a_picture_ask_which_to_paste() {
     rig.frame("u:2", vec![paste()]);
     assert_eq!(rig.composer.drafts[&conv].text, "a\tb\n1\t2");
 }
+
+/// Zalo's text for everyone is `@All` in every language, and the list shows it so.
+#[test]
+fn mention_all_reads_and_sends_the_same_in_each_language() {
+    for lang in crate::i18n::Lang::ALL {
+        crate::i18n::with_lang(lang, || {
+            let mut rig = Rig::new();
+            rig.type_text("g:1", "@al");
+            // The list's first frame only measures it.
+            rig.frame("g:1", vec![]);
+            let conv = ConvId::new("g:1");
+            let mut full = rig.ctx.run_ui(RawInput::default(), |ui| {
+                rig.composer.show(ui, &rig.state, &conv);
+            });
+            full.textures_delta.clear();
+            let shown: Vec<String> = full.shapes.iter().flat_map(|s| texts(&s.shape)).collect();
+            assert!(shown.iter().any(|t| t == "@All"), "{lang:?}: {shown:?}");
+            assert!(!shown.iter().any(|t| t == "/All"), "{lang:?}: {shown:?}");
+            rig.frame("g:1", vec![key(Key::Tab, Modifiers::NONE)]);
+            assert_eq!(rig.text("g:1"), "@All ");
+            let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+            let (text, _) = sent(&out).expect("sent");
+            let m = &text.mentions[0];
+            assert_eq!(
+                (text.text.as_str(), m.uid.as_str(), m.pos, m.len, m.kind),
+                ("@All ", "-1", 0, 4, MentionKind::All)
+            );
+        });
+    }
+}
+
+/// The texts painted by `shape`.
+fn texts(shape: &egui::Shape) -> Vec<String> {
+    match shape {
+        egui::Shape::Text(t) => vec![t.galley.text().to_owned()],
+        egui::Shape::Vec(v) => v.iter().flat_map(texts).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A draft saved when the mention read "@Tất cả" in Vietnamese keeps its text and its mention,
+/// and is sent with the offsets of that text.
+#[test]
+fn a_draft_with_the_old_mention_all_text_still_sends_it() {
+    let old = RichText {
+        text: "chào @Tất cả ơi".into(),
+        mentions: vec![zalor_model::Mention {
+            pos: 5,
+            len: 7,
+            uid: "-1".into(),
+            kind: MentionKind::All,
+        }],
+        ..RichText::default()
+    };
+    let back = super::draft::Draft::from_rich(&old, None).to_rich();
+    assert_eq!(back.text, old.text);
+    assert_eq!(back.mentions, old.mentions);
+}

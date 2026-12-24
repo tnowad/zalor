@@ -1,12 +1,14 @@
 //! Profile pictures and covers: viewing them full size, the cover banner, the account's earlier
 //! pictures, and the "Allow them to view my activities" box of friend requests.
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::loading;
 use egui::{Context, Rect, Response, Sense, Ui, vec2};
 use zalor_model::{OldAvatar, State, UserId};
 
 use crate::components::scroll::finger_scroll;
 use crate::contacts::ContactsAction;
-use crate::contacts::pages::button;
 use crate::i18n::t;
 use crate::image_viewer::{self, ViewerItem};
 use crate::model::ModelCore;
@@ -54,14 +56,15 @@ pub(crate) fn activities_box(
     user: &UserId,
     actions: &mut Vec<ContactsAction>,
 ) {
-    let mut allow = !state.contacts().hides_activities_from(user);
-    if ui
-        .checkbox(&mut allow, t("profile.allow_activities"))
-        .changed()
+    let allow = !state.contacts().hides_activities_from(user);
+    let id = egui::Id::unique(("allow-activities", user));
+    if Checkbox::new(id, allow, t("profile.allow_activities"))
+        .show(ui)
+        .clicked()
     {
         actions.push(ContactsAction::HideActivities {
             user: user.clone(),
-            hide: !allow,
+            hide: allow,
         });
     }
 }
@@ -149,15 +152,19 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
                 });
             finger_scroll(ui, &scrolled);
             if history.loading {
-                ui.spinner();
+                loading::compact(ui, None);
             } else if history.failed {
                 ui.colored_label(p.badge, t("myprofile.old_pictures_failed"));
-                if button(ui, t("common.retry"), false, true).clicked() {
+                if Button::secondary(t("common.retry")).show(ui).clicked() {
                     picked = Some(Picked::Retry);
                 }
             } else if history.photos.is_empty() {
                 ui.weak(t("myprofile.no_old_pictures"));
-            } else if history.next.is_some() && ui.link(t("myprofile.more_pictures")).clicked() {
+            } else if history.next.is_some()
+                && Button::text(t("myprofile.more_pictures"))
+                    .show(ui)
+                    .clicked()
+            {
                 picked = Some(Picked::More);
             }
             let chosen = history
@@ -165,11 +172,19 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
                 .iter()
                 .find(|o| selected.as_deref() == Some(o.id.as_str()));
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if button(ui, t("myprofile.view_picture"), false, chosen.is_some()).clicked() {
+            ui.horizontal_wrapped(|ui| {
+                if Button::secondary(t("myprofile.view_picture"))
+                    .enabled(chosen.is_some())
+                    .show(ui)
+                    .clicked()
+                {
                     picked = chosen.cloned().map(Picked::View);
                 }
-                if button(ui, t("myprofile.use_picture"), true, chosen.is_some()).clicked() {
+                if Button::primary(t("myprofile.use_picture"))
+                    .enabled(chosen.is_some())
+                    .show(ui)
+                    .clicked()
+                {
                     picked = chosen.cloned().map(Picked::Use);
                 }
             });

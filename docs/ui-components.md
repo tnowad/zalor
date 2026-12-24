@@ -27,7 +27,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
 | An unread count | `Badge::new(n)`; `.cap(badge::CAP_CHAT_LIST)` in the chat list only |
 | A settings line that is on / off, with an explanation | `Switch::new(id, on).show_row(ui, label, hint)`: both wrap, the whole line is the target |
-| A switch beside text you draw yourself | `Switch::new(id, on).label(name).show(ui)` |
+| A switch beside text you draw yourself | `Switch::new(id, on).label(name).show_at(ui, rect)` |
 | Ticking things in a list, or an option that a button then applies | `Checkbox::new(id, on, label)`, `.show(ui)` inline or `.show_row(ui, hint)`; `.hide_label()` for the box alone |
 | One of a few choices, all in view | `radio::show(ui, id, &[(value, label)], &mut current)`; `Radio::new(id, selected, label)` for one line |
 | One of many choices, or little room | `Dropdown::new(id, name).show(ui, &[(value, label)], &mut current)`; `.width(w)`, `.full_width()` |
@@ -79,11 +79,10 @@ The composer and message bubbles have no component.
 
 1. Replace literals with `tokens` (`text`, `space`, `radius`, `size`, `overlay`). Keep a literal
    only when it is geometry of that one drawing.
-2. Replace hand-painted controls with components, then delete the local helper. The old public
-   helpers (`widgets::icon_button`, `contacts::pages::button`, both `search_field`s,
-   `dialogs::card`, `chat_list::paint_badge`) are wrappers: move their callers, then remove them.
-   `widgets::icon_button` keeps its size under a finger (tight toolbars would overflow); the
-   screen's migration to `IconButton` must make room for 44 pt and check it at 320 wide.
+2. Replace hand-painted controls with components, then delete the local helper.
+   `ui_guard_tests.rs` fails on egui's own buttons, checkboxes, radios, combo boxes, selectable
+   labels and text edits outside `components/`; deliberate uses are listed there, a count per file
+   with its reason, so one more in a listed file fails too.
 3. In a modal body use `modal::max_width(ui, w)`, never `ui.set_max_width(w)`. Do not set widths
    above the room there is (`w.min(ui.available_width())`).
 4. Give every component with an `id` one that is unique on screen, built from the item's own key

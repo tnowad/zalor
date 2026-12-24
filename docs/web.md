@@ -22,9 +22,14 @@ unavailable) on the web:
 
 ## Back
 
-The browser's Back (button, gesture or Android key) pops one level, as the Android app does: it
-closes what is open over the screen, then the info drawer or notification list, then returns to
-the chat list. On the chat list it leaves the site.
+The browser's Back (button, gesture or Android key) closes one thing at a time, as the Android
+app does, topmost first: a menu, each dialog, the photo or video viewer, a call's full-window
+stage (the call goes on), the details drawer, the mention, command or sticker suggestions,
+"Select text" or multi-select, in-chat search, the chat list's search and chat selection, the
+conversation (a voice recording asks before it is discarded), the notification list, then it
+returns to the Messages tab. On the chat list it leaves the site. Where the conversation does
+not cover the chat list, the list's search and selection close before it. The list is `Layer` in
+`crates/zalor-ui/src/app/back.rs`.
 
 A page cannot cancel Back, so the script in `index.html` keeps one history entry for each level
 the app can go back. `WebBack` (given to `launch_web`) reports that depth, which the script matches
@@ -32,7 +37,8 @@ with `pushState` or `history.go`, and takes a request for each level Back went u
 exported by `apps/zalor-web`). Limits:
 
 - Forward cannot reopen what Back closed; it does nothing visible, and the Back after it may too.
-- Dialogs stacked over each other count as one level.
+- A dialog that Escape does not close (an incoming call) does not get its history entry back, so
+  a further Back leaves the site.
 - A reload starts the demo over and drops the extra entries.
 
 ## Building and running locally

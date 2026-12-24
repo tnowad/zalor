@@ -49,6 +49,7 @@ pub(crate) fn candidates(state: &State, search: &str) -> Vec<(UserId, String)> {
     let mut out: Vec<(UserId, String)> = Vec::new();
     let mut recent: Vec<_> = state
         .conversations()
+        .filter(|c| !state.is_hidden(&c.id))
         .filter_map(|c| match &c.kind {
             ConversationKind::Direct { peer } if c.special == zalor_model::SpecialChat::None => {
                 Some((c.last_activity, peer.clone(), c.name.clone()))

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- Hidden chats no longer show at startup before the server says which they are: they are kept with
+  the chat cache, and without them no chat is shown until the answer comes. They are also left out
+  of starred messages, recent searches, search results, to-do lists, unread badges and more
+  pickers.
+- Opening a hidden chat from Contacts, a link or a notification asks for the hidden-chat PIN.
+- If the hidden chats cannot be read, "Show chats anyway" shows the chats for that session.
+- "Mark as read" and "Reply" on a notification do nothing while zalor is locked.
+- `zalor chats` warns when it cannot read which chats are hidden.
+- Accepting a call from its notification while zalor is locked answers only after unlocking.
+- A reply typed on a desktop notification while zalor is locked now says that it was not sent.
+- Android: a voice recording releases the microphone as soon as the app goes to the background.
+
 ## 0.1.1-nightly.20261224.1
 
 Android and touch screens have not been tried on a real phone, and most of this has not been

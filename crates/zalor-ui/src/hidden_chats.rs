@@ -3,14 +3,20 @@
 //! `docs/re/chat-list-actions.md` §11). Each chat can be opened or unhidden; the PIN can be
 //! changed from here.
 
-use egui::{RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::{ConvId, State};
+use egui::{Context, Id, RichText, ScrollArea, Ui};
+use zalor_model::{ConvId, HiddenPin, State};
 
+use crate::components::button::Button;
+use crate::components::dialog;
+use crate::components::empty_state::EmptyState;
+use crate::components::list_row::ListRow;
 use crate::components::scroll::finger_scroll;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
-use crate::{avatar, theme};
-
-const ROW_HEIGHT: f32 = 56.0;
+use crate::keyboard::Kind;
+use crate::model::ModelCore;
+use crate::tokens::size;
+use crate::{avatar, modal, theme};
 
 /// What the viewer asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,10 +39,10 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
                 .color(p.text),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button(t("common.close")).clicked() {
+            if Button::text(t("common.close")).show(ui).clicked() {
                 out.push(HiddenAction::Close);
             }
-            if ui.small_button(t("hidden.change_pin")).clicked() {
+            if Button::text(t("hidden.change_pin")).show(ui).clicked() {
                 out.push(HiddenAction::ChangePin);
             }
         });
@@ -44,37 +50,21 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
     ui.add_space(4.0);
     let chats = state.hidden_conversations();
     if chats.is_empty() {
-        ui.add_space(16.0);
-        ui.vertical_centered(|ui| ui.weak(t("hidden.none")));
+        EmptyState::new(t("hidden.none")).show(ui);
         return out;
     }
     let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for c in chats {
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
-            if response.hovered() {
-                ui.painter().rect_filled(rect, 8.0, p.row_hover);
-            }
-            avatar::Avatar::conversation(c).paint(
-                ui,
-                state,
-                rect.left_center() + vec2(32.0, 0.0),
-                40.0,
-            );
-            crate::emoji_art::text(
-                ui.painter(),
-                rect.left_center() + vec2(64.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                &c.name,
-                theme::regular(14.0),
-                p.text,
-            );
-            let button = egui::Rect::from_center_size(
-                rect.right_center() - vec2(44.0, 0.0),
-                vec2(76.0, 28.0),
-            );
-            let unhide = ui.put(button, egui::Button::new(t("hidden.unhide")));
-            if unhide.clicked() {
+            let paint = |ui: &Ui, center: egui::Pos2| {
+                avatar::Avatar::conversation(c).paint(ui, state, center, size::AVATAR_SMALL);
+            };
+            let mut unhide = false;
+            let response = ListRow::new(Id::unique(("hidden-chat", c.id.as_str())), &c.name)
+                .avatar_sized(size::AVATAR_SMALL, &paint)
+                .show_with(ui, |ui| {
+                    unhide = Button::secondary(t("hidden.unhide")).show(ui).clicked();
+                });
+            if unhide {
                 out.push(HiddenAction::Unhide(c.id.clone()));
             } else if response.clicked() {
                 out.push(HiddenAction::Open(c.id.clone()));
@@ -83,6 +73,79 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
     });
     finger_scroll(ui, &scrolled);
     out
+}
+
+/// The PIN question for a hidden chat opened from anywhere but the viewer above (Contacts, a
+/// link, a notification). It names no chat.
+#[derive(Default)]
+pub(crate) struct PinGate {
+    pin: String,
+    wrong: bool,
+    /// The field has taken the focus once.
+    focused: bool,
+}
+
+impl PinGate {
+    /// Draws the question while one is open. Returns the chat whose PIN was just given, for
+    /// the caller to open.
+    pub(crate) fn show(&mut self, ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
+        if core.state().pin_request().is_none() {
+            *self = Self::default();
+            return None;
+        }
+        let checkable = matches!(core.state().hidden_pin(), HiddenPin::Set(_));
+        let (submit, closed) = modal::show(
+            ctx,
+            "hidden-pin-gate",
+            t("hidden.title"),
+            380.0,
+            true,
+            |ui| self.body(ui, checkable),
+        );
+        if submit {
+            if let Some(conv) = core.state_mut().answer_pin_request(&self.pin) {
+                return Some(conv);
+            }
+            self.wrong = true;
+            self.pin.clear();
+        }
+        if closed {
+            core.state_mut().cancel_pin_request();
+        }
+        None
+    }
+
+    fn body(&mut self, ui: &mut Ui, checkable: bool) -> bool {
+        let p = theme::palette(ui);
+        let mut submit = false;
+        dialog::body(ui, |ui| {
+            let intro = if checkable {
+                "hidden.open_intro"
+            } else {
+                "hidden.open_unavailable"
+            };
+            ui.label(RichText::new(t(intro)).color(p.text_secondary));
+            if !checkable {
+                return;
+            }
+            ui.add_space(8.0);
+            let field = TextField::new("hidden-pin-open", &mut self.pin)
+                .password()
+                .char_limit(4)
+                .kind(Kind::Number)
+                .show(ui);
+            if !std::mem::replace(&mut self.focused, true) {
+                field.request_focus();
+            }
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if self.wrong {
+                ui.label(RichText::new(t("hidden.open_wrong")).color(p.error));
+            }
+            ui.add_space(8.0);
+            submit = Button::primary(t("common.open")).show(ui).clicked() || enter;
+        });
+        submit
+    }
 }
 
 #[cfg(test)]

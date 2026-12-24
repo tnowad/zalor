@@ -5,7 +5,7 @@
 //!
 //! - `PrepareForSleep(false)`, the machine woke up: the connection reconnects at once
 //!   ([`zalor_model::Command::NetworkChanged`]) instead of waiting for the client's clock check
-//!   (`real/connection.rs`), which stays as the fallback without logind.
+//!   (`real/session/connection.rs`), which stays as the fallback without logind.
 //! - `PrepareForShutdown(true)`: the app quits as from the tray, so the chat cache and settings
 //!   are written. A *delay* inhibitor taken at start (`Inhibit("shutdown", ..., "delay")`) gives
 //!   it the few seconds that takes; it is released when the process exits.

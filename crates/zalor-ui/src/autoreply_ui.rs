@@ -4,6 +4,7 @@
 //! The PC client offers preset windows and a full schedule picker; zalor asks for the two times
 //! of day, which is what a rule's `startTime`/`endTime` mean. The same time twice is "all day".
 
+use crate::components::text_area::TextArea;
 use chrono::{Duration, NaiveDateTime, NaiveTime};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::auto_reply::MAX_PICKED;
@@ -229,13 +230,11 @@ impl AutoReplyUi {
             return;
         };
         let p = theme::palette(ui);
-        ui.add(
-            egui::TextEdit::multiline(&mut ed.rule.content)
-                .hint_text(t("autoreply.placeholder"))
-                .char_limit(zalor_model::auto_reply::MAX_CONTENT)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
+        let hint = t("autoreply.placeholder");
+        TextArea::new("auto-reply-content", hint, &mut ed.rule.content)
+            .hint(hint)
+            .char_limit(zalor_model::auto_reply::MAX_CONTENT)
+            .show(ui);
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
@@ -304,12 +303,12 @@ const PICKER_HEIGHT: f32 = 160.0;
 const TIME_WIDTH: f32 = 72.0;
 
 /// The friends of the 1-1 chats, with a tick each.
-fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
+pub(crate) fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
     let scrolled = ScrollArea::vertical()
         .id_salt("auto-reply-people")
         .max_height(PICKER_HEIGHT)
         .show(ui, |ui| {
-            for c in state.conversations() {
+            for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
                 let ConversationKind::Direct { peer } = &c.kind else {
                     continue;
                 };

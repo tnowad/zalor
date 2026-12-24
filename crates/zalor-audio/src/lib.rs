@@ -38,7 +38,7 @@ pub use player::{FakeOutput, Feed, Output, OutputError, Player};
 
 pub use record::{
     Capture, MAX_DURATION_MS, METER_BARS, MIN_DURATION_MS, Meter, RecordError, Recorded, Recorder,
-    input_devices, start_recording,
+    input_devices, release_microphones, start_recording,
 };
 
 #[cfg(feature = "cpal")]

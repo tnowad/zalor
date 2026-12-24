@@ -8,8 +8,14 @@ use image::{Rgba, RgbaImage, imageops};
 use super::annotate::{self, Mark, Point, Tool};
 use super::capture;
 use super::edit_ops::{self, Filter};
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, Footer};
+use crate::components::menu_body;
+use crate::components::radio::Radio;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
 use crate::modal;
+use crate::tokens::radius;
 
 /// Undo steps kept (each is a whole picture).
 const UNDO_MAX: usize = 8;
@@ -180,14 +186,13 @@ impl EditorDialog {
                         ui.set_width((width - 32.0).max(64.0));
                         self.toolbar(ui);
                         self.preview(ui, texture, (width - 32.0).max(64.0), screen.y);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                            if ui.button(done_label).clicked() {
+                        match Footer::new(done_label).flush().show(ui) {
+                            Some(Choice::Confirm) => {
                                 outcome = EditOutcome::Done(self.image.clone());
                             }
-                            if ui.button(t("common.cancel")).clicked() {
-                                outcome = EditOutcome::Cancel;
-                            }
-                        });
+                            Some(Choice::Cancel) => outcome = EditOutcome::Cancel,
+                            None => {}
+                        }
                     });
                 ui.add_space(12.0);
             },
@@ -202,38 +207,63 @@ impl EditorDialog {
     fn toolbar(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             for (tool, key) in EditTool::ALL {
-                ui.selectable_value(&mut self.tool, tool, t(key));
+                let id = egui::Id::unique(("editor-tool", key));
+                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
+                    self.tool = tool;
+                }
             }
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(t("editor.rotate_left")).clicked() {
+            if Button::secondary(t("editor.rotate_left"))
+                .show(ui)
+                .clicked()
+            {
                 self.rotate_left();
             }
-            if ui.button(t("editor.rotate_right")).clicked() {
+            if Button::secondary(t("editor.rotate_right"))
+                .show(ui)
+                .clicked()
+            {
                 self.rotate_right();
             }
-            if ui.button(t("editor.flip")).clicked() {
+            if Button::secondary(t("editor.flip")).show(ui).clicked() {
                 self.flip();
             }
-            ui.menu_button(t("editor.filters"), |ui| {
-                for f in Filter::ALL {
-                    if ui.button(t(f.key())).clicked() {
-                        self.filter(f);
-                        ui.close();
+            let filters = Button::secondary(t("editor.filters")).show(ui);
+            egui::Popup::menu(&filters).show(|ui| {
+                menu_body(ui, |ui| {
+                    for f in Filter::ALL {
+                        if ui.button(t(f.key())).clicked() {
+                            self.filter(f);
+                            ui.close();
+                        }
                     }
-                }
+                });
             });
-            if ui
-                .add_enabled(
-                    !self.undo.is_empty(),
-                    egui::Button::new(t("attach.undo_mark")),
-                )
+            if Button::secondary(t("attach.undo_mark"))
+                .enabled(!self.undo.is_empty())
+                .show(ui)
                 .clicked()
             {
                 self.undo();
             }
             for color in COLORS {
-                let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+                let side = crate::input_mode::target(ui.ctx(), 18.0);
+                let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+                response.widget_info(|| {
+                    let [r, g, b, _] = color.to_array();
+                    let name = format!("#{r:02x}{g:02x}{b:02x}");
+                    let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, name);
+                    info.selected = Some(color == self.color);
+                    info
+                });
+                crate::components::focus_ring(
+                    ui,
+                    &response,
+                    rect,
+                    radius::CARD,
+                    ui.visuals().text_color(),
+                );
                 ui.painter().circle_filled(rect.center(), 7.0, color);
                 let ring = if color == self.color { 2.0 } else { 0.5 };
                 ui.painter().circle_stroke(
@@ -247,11 +277,9 @@ impl EditorDialog {
             }
         });
         if self.tool == EditTool::Text {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.text)
-                    .hint_text(t("editor.text_hint"))
-                    .desired_width(f32::INFINITY),
-            );
+            TextField::new("editor-text", &mut self.text)
+                .hint(t("editor.text_hint"))
+                .show(ui);
         }
     }
 

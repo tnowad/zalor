@@ -4,7 +4,9 @@
 use std::fs;
 use std::path::Path;
 
-use zalo_client::api::{GetFriends, GetGroupInfo, GetGroupList, GetGroupMembers, GetLastMsgs};
+use zalo_client::api::{
+    GetFriends, GetGroupInfo, GetGroupList, GetGroupMembers, GetLastMsgs, ListHidden,
+};
 
 use super::*;
 use crate::real::map::now_ms;
@@ -54,6 +56,11 @@ pub(super) fn warm(cache: &Value, script: impl FnOnce(&ScriptedTransport)) -> Ha
         &device,
         |http| {
             me_reply(http);
+            http.push_ok(
+                &url::<ListHidden>(),
+                200,
+                &encrypted(&json!({"pin": null, "threads": []})),
+            );
             script(http);
         },
         move |dir| {

@@ -62,7 +62,7 @@ pub fn groups_for(state: &State, user: &UserId, search: &str) -> Vec<PickRow> {
     let mut groups: Vec<_> = state
         .conversations()
         .filter(|c| matches!(c.kind, ConversationKind::Group { .. }))
-        .filter(|c| !known.contains(&c.id))
+        .filter(|c| !known.contains(&c.id) && !state.is_hidden(&c.id))
         .filter(|c| {
             state
                 .composer()

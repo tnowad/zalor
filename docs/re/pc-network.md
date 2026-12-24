@@ -489,7 +489,7 @@ takes the slot back. This matches the user's "disconnected without reconnect" re
 desktop that treats close 3000/3003 as terminal, or that gets the cmd 3000 kick, stays
 offline.
 
-**zalor's implementation** (`crates/zalo-realtime`, `RetryPolicy`; `crates/zalor-backend/src/real/connection.rs`):
+**zalor's implementation** (`crates/zalo-realtime`, `RetryPolicy`; `crates/zalor-backend/src/real/session/connection.rs`):
 
 | Official | zalor | |
 |---|---|---|

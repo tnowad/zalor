@@ -1,6 +1,6 @@
 //! The pages of the contacts screen other than the friends list.
 
-use crate::components::button::{Button as TextButton, ButtonKind};
+use crate::components::button::{Button, ButtonKind};
 use crate::components::scroll::finger_scroll;
 use chrono::Datelike;
 use egui::{Id, Pos2, RichText, ScrollArea, Ui};
@@ -671,7 +671,7 @@ fn find_body(
         *greeting = None;
         actions.push(ContactsAction::Find(phone.trim().to_owned()));
     }
-    if button(ui, t("contacts.my_qr"), false, true).clicked() {
+    if Button::secondary(t("contacts.my_qr")).show(ui).clicked() {
         *show_qr = !*show_qr;
         if *show_qr {
             actions.push(ContactsAction::LoadMyQr);
@@ -680,7 +680,7 @@ fn find_body(
     if *show_qr {
         my_qr(ui, state);
     }
-    if crate::qr_scan::SCREEN && button(ui, t("qr.scan_screen"), false, true).clicked() {
+    if crate::qr_scan::SCREEN && Button::secondary(t("qr.scan_screen")).show(ui).clicked() {
         crate::qr_scan::request_screen(ui.ctx());
     }
     ui.add_space(12.0);
@@ -714,9 +714,7 @@ fn find_body(
 fn my_qr(ui: &mut Ui, state: &State) {
     const SIDE: f32 = 200.0;
     match state.contacts().my_qr() {
-        None => {
-            ui.spinner();
-        }
+        None => loading::compact(ui, None),
         Some(url) => match crate::media::texture(ui, state, url) {
             Some(texture) => {
                 // A click opens it large, where it can be saved or copied.
@@ -787,19 +785,14 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
     ui.add_space(8.0);
 }
 
-/// The shared text button as a function, for the screens not yet on the component.
-pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {
+/// A button of a row or card; returns whether it was clicked.
+fn action(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {
     let kind = if primary {
         ButtonKind::Primary
     } else {
         ButtonKind::Secondary
     };
-    TextButton::new(kind, label).enabled(enabled).show(ui)
-}
-
-/// A button of a row or card; returns whether it was clicked.
-fn action(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {
-    button(ui, label, primary, enabled).clicked()
+    Button::new(kind, label).enabled(enabled).show(ui).clicked()
 }
 
 fn row_id(list: &str, user: &UserId) -> Id {
@@ -819,6 +812,7 @@ fn person_avatar<'a>(
 }
 
 /// The card of a found person: picture, name, what is known, and the actions.
+#[expect(clippy::too_many_lines, reason = "one card, laid out top to bottom")]
 fn result_card(
     ui: &mut Ui,
     state: &State,
@@ -857,7 +851,7 @@ fn result_card(
     let is_me = state.account().is_some_and(|a| a.user_id == user);
     let busy = state.contacts().is_busy(&user);
     ui.horizontal_wrapped(|ui| {
-        if !is_me && button(ui, t("contacts.message"), false, true).clicked() {
+        if !is_me && Button::secondary(t("contacts.message")).show(ui).clicked() {
             actions.push(ContactsAction::Message {
                 user: user.clone(),
                 name: found.name.clone(),
@@ -874,17 +868,29 @@ fn result_card(
             }
             Relation::RequestSent => {
                 ui.weak(t("contacts.request_sent"));
-                if button(ui, t("contacts.cancel_request"), false, !busy).clicked() {
+                if Button::secondary(t("contacts.cancel_request"))
+                    .enabled(!busy)
+                    .show(ui)
+                    .clicked()
+                {
                     actions.push(ContactsAction::Undo(user.clone()));
                 }
             }
             Relation::RequestReceived => {
-                if button(ui, t("contacts.accept"), true, !busy).clicked() {
+                if Button::primary(t("contacts.accept"))
+                    .enabled(!busy)
+                    .show(ui)
+                    .clicked()
+                {
                     actions.push(ContactsAction::Accept(user.clone()));
                 }
             }
             Relation::Stranger => {
-                if greeting.is_none() && button(ui, t("contacts.add_friend"), true, !busy).clicked()
+                if greeting.is_none()
+                    && Button::primary(t("contacts.add_friend"))
+                        .enabled(!busy)
+                        .show(ui)
+                        .clicked()
                 {
                     *greeting = Some(default_greeting(state));
                 }
@@ -908,13 +914,17 @@ fn result_card(
         crate::profile_media_ui::activities_box(ui, state, &user, actions);
         let mut cancel = false;
         ui.horizontal_wrapped(|ui| {
-            if button(ui, t("contacts.send_request"), true, !busy).clicked() {
+            if Button::primary(t("contacts.send_request"))
+                .enabled(!busy)
+                .show(ui)
+                .clicked()
+            {
                 actions.push(ContactsAction::Send {
                     user: user.clone(),
                     message: text.clone(),
                 });
             }
-            cancel = button(ui, t("common.cancel"), false, true).clicked();
+            cancel = Button::secondary(t("common.cancel")).show(ui).clicked();
         });
         if cancel {
             *greeting = None;
