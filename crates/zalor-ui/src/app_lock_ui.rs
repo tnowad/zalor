@@ -435,7 +435,7 @@ impl AppLock {
         // between the lock screen's controls, which are all there is to focus.
         if let Some(field) = field
             && !self.logout_confirm
-            && (self.grab_focus || ui.memory(|m| m.focused()).is_none())
+            && (self.grab_focus || ui.memory(egui::Memory::focused).is_none())
         {
             self.grab_focus = false;
             ui.memory_mut(|m| m.request_focus(field));
@@ -1025,7 +1025,7 @@ mod tests {
         }
 
         fn focused(&self) -> Option<Id> {
-            self.ctx.memory(|m| m.focused())
+            self.ctx.memory(egui::Memory::focused)
         }
     }
 
@@ -1042,7 +1042,7 @@ mod tests {
     fn typing_after_locking_goes_to_the_passcode_even_if_something_else_had_the_keyboard() {
         let mut screen = Screen::new();
         let mut lock = AppLock::new(&LockStore::default());
-        let behind = Id::new("behind");
+        let behind = Id::unique("behind");
         screen.ctx.memory_mut(|m| m.request_focus(behind));
         assert!(lock.lock_now("42", &store_with("42", "1234")));
         screen.frame(&mut lock, vec![]);
