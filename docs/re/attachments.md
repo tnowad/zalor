@@ -7,7 +7,7 @@ card", "screenshot" and "send bank account", and the evidence for each shape.
 request shape is read from the official client, and checked against zca-js where that helps.
 The user tests live. Implementation: `crates/zalo-client/src/api/upload.rs` (calls, upload
 driver), `crates/zalor-backend/src/real/attach.rs` and `photo.rs` (backend), `crates/zalor-ui/src/attach/`
-(UI), `crates/zalor-model/src/attach.rs` (commands, events).
+(UI), `crates/zalor-model/src/media/attach.rs` (commands, events).
 
 ## Sources and marks
 

@@ -115,7 +115,7 @@ including albums, the `photo_success`/`file_done` wait, contact cards and bank c
 `UserDelivered` in `api/unverified.rs`, used by `crates/zalor-backend/src/real/presence.rs`. All of
 them are still unverified on the wire.
 
-The `unverified_shapes` tests in `crates/zalo-client/src/api/tests.rs` assert the current
+The `unverified_shapes` tests in `crates/zalo-client/src/api/tests/unverified_shapes.rs` assert the current
 key lists, so update them with each fix above.
 
 ## Password login (`login/password.rs`, unverified)

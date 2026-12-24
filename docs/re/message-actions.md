@@ -16,7 +16,7 @@ unit-tested only (`crates/zalo-client/src/api/message_actions/tests.rs`).
 
 The calls are in `crates/zalo-client/src/api/message_actions.rs` (behind `unverified-api`, like
 reactions and pins). The backend is `crates/zalor-backend/src/real/actions.rs`. The model side is
-`crates/zalor-model/src/state/msg_actions.rs`.
+`crates/zalor-model/src/state/message/msg_actions.rs`.
 
 ## 1. Forward
 
