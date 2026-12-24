@@ -64,7 +64,7 @@ impl UiApp {
         }
         self.call_bar(ui, core);
         if let Some(problem) = core.state().call_problem()
-            && call_problem::show(ui.ctx(), problem)
+            && call_bar::show_problem(ui.ctx(), problem)
         {
             core.state_mut().dismiss_call_problem();
         }
@@ -192,12 +192,12 @@ impl UiApp {
         &mut self,
         ctx: &egui::Context,
         core: &mut ModelCore,
-        tool: crate::tools_menu::Tool,
+        tool: crate::rail::Tool,
     ) {
         match tool {
-            crate::tools_menu::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
-            crate::tools_menu::Tool::AutoReply => crate::autoreply_ui::request(ctx),
-            crate::tools_menu::Tool::Labels => {
+            crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
+            crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::rail::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;
                 self.noti_open = false;

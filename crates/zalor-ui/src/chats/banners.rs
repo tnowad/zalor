@@ -3,8 +3,8 @@
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.
 
-use crate::clock::Duration;
 use crate::i18n::{t, tf};
+use crate::time_fmt::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
@@ -276,8 +276,8 @@ pub(crate) fn sync_suggestion(ui: &mut Ui) -> Option<BannerAction> {
 }
 
 fn now() -> Timestamp {
-    let ms = crate::clock::SystemTime::now()
-        .duration_since(crate::clock::UNIX_EPOCH)
+    let ms = crate::time_fmt::SystemTime::now()
+        .duration_since(crate::time_fmt::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     Timestamp::from_millis(i64::try_from(ms).unwrap_or(i64::MAX))
 }

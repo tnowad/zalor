@@ -7,6 +7,13 @@ use crate::i18n::{t, tf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Weekday};
 use zalor_model::Timestamp;
 
+// Time that also works in the browser: `std::time` panics on wasm32-unknown-unknown.
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(target_arch = "wasm32")]
+pub use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
 pub fn now() -> Timestamp {
     Timestamp(Local::now().timestamp_millis())
 }

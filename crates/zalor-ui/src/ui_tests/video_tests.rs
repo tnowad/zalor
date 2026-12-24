@@ -768,7 +768,7 @@ fn named(bench: &mut Bench, name: &str) -> Option<egui::Rect> {
 
 #[test]
 fn a_320_wide_video_call_has_the_loudspeaker_in_reach_and_the_camera_switch_in_the_menu() {
-    crate::platform_call::set_test_call_controls(&PLATFORM);
+    crate::calls::set_test_call_controls(&PLATFORM);
     let size = vec2(320.0, 568.0);
     let (mut bench, commands, feed) = setup(size);
     connected_video_call(&bench);
@@ -793,7 +793,7 @@ fn a_320_wide_video_call_has_the_loudspeaker_in_reach_and_the_camera_switch_in_t
 
 #[test]
 fn a_320_wide_voice_call_bar_has_the_loudspeaker() {
-    crate::platform_call::set_test_call_controls(&PLATFORM);
+    crate::calls::set_test_call_controls(&PLATFORM);
     let size = vec2(320.0, 568.0);
     let (mut bench, _commands, _feed) = setup(size);
     for event in [

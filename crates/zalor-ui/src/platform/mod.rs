@@ -16,7 +16,6 @@ pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
-pub(crate) mod platform_call;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
 

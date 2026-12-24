@@ -18,7 +18,7 @@ pub mod shortcuts;
 pub(crate) mod window_state;
 pub(crate) mod wiring;
 
-use crate::clock::Instant;
+use crate::time_fmt::Instant;
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
@@ -29,7 +29,6 @@ use crate::attach::AttachUi;
 use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
-use crate::call_problem;
 use crate::chat_list::ChatList;
 use crate::contacts::{ContactsAction, ContactsView};
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
@@ -144,7 +143,7 @@ pub struct UiApp {
     /// The "Auto reply" dialog.
     auto_reply: crate::autoreply_ui::AutoReplyUi,
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
-    tools_ui: crate::tools_menu::ToolsUi,
+    tools_ui: crate::rail::ToolsUi,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// The maintenance popup ([`crate::maintenance_ui`]).
@@ -289,7 +288,7 @@ impl UiApp {
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
-            tools_ui: crate::tools_menu::ToolsUi::default(),
+            tools_ui: crate::rail::ToolsUi::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),

@@ -29,8 +29,8 @@ use zalor_model::{
 };
 
 use crate::call_bar::{self, CallAction, RED, filled};
+use crate::calls::call_controls;
 use crate::components::icon_button::IconButton;
-use crate::platform_call::call_controls;
 use crate::{avatar, icons, input_mode, modal, theme};
 
 /// Height of the control row at the bottom of the stage.

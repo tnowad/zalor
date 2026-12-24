@@ -7,9 +7,10 @@
 //! buttons.
 
 use crate::i18n::{t, tf};
-use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
+use egui::{Button, Color32, Context, RichText, TextureHandle, Ui, vec2};
 use zalor_model::{
-    Call, CallLink, CallPhase, ConvId, ScreenSource, State, Timestamp, UserId, format_duration,
+    Call, CallLink, CallPhase, CallProblem, ConvId, ScreenSource, State, Timestamp, UserId,
+    format_duration,
 };
 
 use crate::{avatar, icons, input_mode, modal, theme};
@@ -379,7 +380,7 @@ fn mute_button(ui: &mut Ui, call: &Call) -> bool {
 
 /// The loudspeaker switch of a voice call, on platforms that have one.
 fn speaker_button(ui: &mut Ui) {
-    let Some(platform) = crate::platform_call::call_controls() else {
+    let Some(platform) = crate::calls::call_controls() else {
         return;
     };
     let on = (platform.speaker_on)();
@@ -678,6 +679,45 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
         }
     });
     action
+}
+
+// The dialog for a call device that is missing or does not open
+// ([`zalor_model::CallProblem`]), as Zalo PC's `STR_CALL_NO_*` / `STR_CALL_CRASH` alerts.
+
+fn problem_text(problem: CallProblem) -> &'static str {
+    t(match problem {
+        CallProblem::NoMicrophone => "call.no_mic",
+        CallProblem::NoSpeaker => "call.no_speaker",
+        CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
+        CallProblem::NoCamera => "call.no_camera",
+        CallProblem::DeviceFailed => "call.device_failed",
+        CallProblem::MicrophoneDenied => "call.mic_denied",
+        CallProblem::CameraDenied => "call.camera_denied",
+    })
+}
+
+/// Draws the dialog. Returns whether the user closed it.
+pub(crate) fn show_problem(ctx: &Context, problem: CallProblem) -> bool {
+    let (ok, closed) = modal::show(
+        ctx,
+        "zalor-call-problem",
+        t("call.problem_title"),
+        360.0,
+        true,
+        |ui| {
+            let p = theme::palette(ui);
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(problem_text(problem)).color(p.text));
+                ui.add_space(16.0);
+                let ok = ui.add(filled(t("call.problem_ok"), GREEN)).clicked();
+                ui.add_space(16.0);
+                ok
+            })
+            .inner
+        },
+    );
+    ok || closed
 }
 
 #[cfg(test)]

@@ -7,9 +7,9 @@ use egui::Context;
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{State, Timestamp};
 
-use crate::clock::Duration;
 use crate::i18n::{t, tf};
 use crate::modal;
+use crate::time_fmt::Duration;
 
 /// How long before the start the countdown appears.
 const COUNTDOWN_MS: i64 = 60_000;

@@ -1,7 +1,7 @@
 //! Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3),
 //! and the list's limits.
 
-use crate::clock::Duration;
+use crate::time_fmt::Duration;
 use crate::tokens::radius;
 use crate::tokens::size;
 use crate::tokens::space;
