@@ -539,3 +539,53 @@ fn preview(ui: &mut Ui, e: &mut Editing) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    /// A dark square on white.
+    fn editing() -> Editing {
+        Editing::new(RgbaImage::from_fn(40, 40, |x, y| {
+            if (10..30).contains(&x) && (10..30).contains(&y) {
+                Rgba([20, 20, 20, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        }))
+    }
+
+    #[test]
+    fn each_tool_changes_the_picture_and_undo_takes_it_back() {
+        let mut e = editing();
+        e.tool = Tool::Colour;
+        e.pointer((0.0, 0.0), true);
+        e.released();
+        assert_eq!(e.image.get_pixel(0, 0)[3], 0);
+        e.tool = Tool::Erase;
+        e.brush = 4.0;
+        e.pointer((0.5, 0.5), true);
+        e.released();
+        assert_eq!(e.image.get_pixel(20, 20)[3], 0);
+        e.tool = Tool::Crop;
+        e.pointer((0.2, 0.2), true);
+        e.pointer((0.8, 0.8), false);
+        e.released();
+        assert_eq!(e.crop, Crop::between((0.2, 0.2), (0.8, 0.8)));
+        e.undo();
+        assert_eq!(e.crop, Crop::default());
+        e.undo();
+        assert_eq!(e.image.get_pixel(20, 20)[3], 255);
+        e.undo();
+        assert_eq!(e.image, e.original);
+    }
+
+    #[test]
+    fn a_press_without_a_drag_crops_nothing() {
+        let mut e = editing();
+        e.pointer((0.5, 0.5), true);
+        e.released();
+        assert_eq!(e.crop, Crop::default());
+    }
+}

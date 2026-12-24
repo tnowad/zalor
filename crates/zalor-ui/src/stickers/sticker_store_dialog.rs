@@ -9,7 +9,9 @@ use crate::components::{loading, tabs};
 use crate::input_mode;
 use crate::tokens::{size, space};
 use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::my_stickers::{MAX_OWN, MyStickers, MyStickersEdit};
+#[cfg(not(target_arch = "wasm32"))]
+use zalor_model::my_stickers::MAX_OWN;
+use zalor_model::my_stickers::{MyStickers, MyStickersEdit};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerPack};
 
@@ -22,6 +24,7 @@ fn open_id() -> Id {
     Id::unique("zalor-open-sticker-store")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn make_id() -> Id {
     Id::unique("zalor-make-sticker")
 }
