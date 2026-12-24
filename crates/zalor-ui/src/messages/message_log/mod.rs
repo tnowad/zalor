@@ -32,6 +32,7 @@ mod blocks;
 mod bubble;
 mod file_card;
 mod frame;
+mod guard;
 mod header;
 mod hover;
 mod layout;

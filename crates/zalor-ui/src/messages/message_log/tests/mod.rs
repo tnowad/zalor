@@ -501,3 +501,44 @@ fn album_photo(uid: u64, caption: &str) -> Message {
         rev: 0,
     }
 }
+
+/// A row that panics while it is measured or painted says that it cannot be shown; the other
+/// messages are shown, frame after frame.
+#[test]
+fn a_message_that_panics_when_drawn_is_replaced_by_a_line() {
+    use super::guard::{PANIC_IN_LAYOUT, PANIC_IN_PAINT};
+    for bad in [PANIC_IN_LAYOUT, PANIC_IN_PAINT] {
+        let mut state = text_state("first");
+        let mut broken = incoming(2, 1_700_000_000_000);
+        broken.body = MessageBody::Text(bad.into());
+        state.apply(zalor_model::ClientEvent::HistoryLoaded {
+            conv: ConvId::new("a"),
+            messages: vec![broken, incoming(3, 1_700_000_000_000)],
+            has_older: false,
+        });
+        let ctx = harness();
+        let mut log = MessageLog::default();
+        for _ in 0..3 {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 600.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                log.show(ui, &state, &ConvId::new("a"));
+            });
+            out.textures_delta.clear();
+            let painted: Vec<String> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect();
+            let has = |wanted: &str| painted.iter().any(|t| t.contains(wanted));
+            assert!(has(crate::i18n::t("msg.cannot_show")), "{bad}: {painted:?}");
+            assert!(has("first") && has("number 3"), "{bad}: {painted:?}");
+            assert!(!has(bad), "{bad}");
+        }
+    }
+}
