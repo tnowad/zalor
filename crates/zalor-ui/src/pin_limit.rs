@@ -35,7 +35,7 @@ impl PinLimitDialog {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
-                    ui.set_max_width(400.0);
+                    crate::modal::max_width(ui, 400.0);
                     if let Some((limit, pinned)) = &blocked {
                         ui.label(tf("list.pin_limit_max", &[("limit", &limit.to_string())]));
                         let count = pinned.len() - *limit as usize + 1;

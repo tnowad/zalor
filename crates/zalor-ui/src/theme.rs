@@ -274,6 +274,7 @@ pub fn visuals(theme: Theme) -> Visuals {
 /// Sets zalor's visuals for both themes on `ctx`. Call once at start-up, after
 /// [`fonts::install`].
 pub fn apply(ctx: &egui::Context) {
+    crate::input_mode::install(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(Theme::Light));
     ctx.set_visuals_of(Theme::Dark, visuals(Theme::Dark));
 }
