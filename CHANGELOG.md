@@ -1,13 +1,5 @@
 # Changelog
 
-## Unreleased
-
-### Reliability
-- A very small picture file that claims to be enormous can no longer crash zalor. Received
-  GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
-  too large to show is now a warning tile with its size.
-- A message with very many styles, mentions, links or emoticons no longer freezes the window.
-
 ## 0.1.1-nightly.20261224.2
 
 This nightly is mostly about not losing messages, keeping each account's data its own and being
@@ -134,6 +126,12 @@ Limits to know before you rely on it:
   the app's language.
 
 ### Security
+- A manipulated picture could crash zalor, and again each time its chat was opened. A picture too
+  large to show is now a warning tile with its size.
+- A message with very many links or mentions could freeze zalor. This also covers very many text
+  styles and emoticons.
+- Both affect 0.1.1-nightly.20261224.1 and earlier versions with the same code: updating is
+  recommended.
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.
 - Linux: the folder of the single-instance socket is private to you.
