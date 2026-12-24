@@ -204,7 +204,27 @@ impl TopicParams {
             }
         };
         p.msg_type = IntOrStr::Int(kind);
+        p.drop_media_keys();
         (p, emoji)
+    }
+
+    /// A media URL of an end-to-end encrypted message carries the key that opens the file
+    /// (`?e2esession=`). A pin goes to the server unencrypted, so such a URL is left out: the
+    /// pin then has no picture.
+    fn drop_media_keys(&mut self) {
+        const KEY: &str = "e2esession=";
+        for url in [&mut self.thumb, &mut self.href] {
+            if url.contains(KEY) {
+                url.clear();
+            }
+        }
+        if self
+            .extra
+            .as_ref()
+            .is_some_and(|v| v.to_string().contains(KEY))
+        {
+            self.extra = None;
+        }
     }
 
     /// The `params` object in PC's key order: the ids, the type's keys, `msg_type`.

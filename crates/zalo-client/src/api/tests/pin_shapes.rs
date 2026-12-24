@@ -247,3 +247,30 @@ fn realtime_pin_events() {
 fn topic_string() -> Value {
     json!(json!({"id": "8", "type": 2, "params": {"global_msg_id": "901"}}).to_string())
 }
+
+#[test]
+fn a_pin_never_carries_the_key_of_encrypted_media() {
+    for (msg_type, content) in [
+        (
+            "chat.photo",
+            json!({"thumb": "https://f/t.jpg?e2esession=SECRET", "title": "cap"}),
+        ),
+        (
+            "chat.video.msg",
+            json!({"thumb": "", "href": "https://f/v?e2esession=SECRET"}),
+        ),
+        (
+            "chat.link",
+            json!({"href": "https://f/a?e2esession=SECRET", "thumb": "", "title": "t"}),
+        ),
+    ] {
+        let m: GroupMsg = from_value_lenient(json!({
+            "msgId": "900", "cliMsgId": "1", "uidFrom": "u2", "idTo": "g1",
+            "msgType": msg_type, "content": content, "ts": "1"
+        }))
+        .unwrap();
+        let (params, _) = TopicParams::for_message(&m, "me");
+        let sent = format!("{:?}{}{}{:?}", params.extra, params.href, params.thumb, params.title);
+        assert!(!sent.contains("SECRET"), "{msg_type}");
+    }
+}
