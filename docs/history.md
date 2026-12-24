@@ -15,13 +15,17 @@ list with its look at the model and writes it in the same pass. It does not wait
 to fall out of the cache, so a message is durable as soon as the cache is, and a burst longer
 than a window holds loses nothing. A queue cursor is committed only after both are on the disk
 (`docs/re/delivery.md`); if the history cannot be written, nothing is acknowledged and the
-writer tries again. A history that does not exist yet starts with what is loaded.
+writer tries again. A history that does not exist yet starts with what is loaded; until that
+first write is complete (file `seeded`) it is made again at the next start, so it can be
+interrupted at any point.
 
 **Layout.** One folder per account and one per conversation, named like the chat cache's files
 (a salted MD5), 0700, files 0600:
 
 ```
 <data>/messages/<uid>/salt
+<data>/messages/<uid>/seeded              the first write is complete
+<data>/messages/<uid>/lock                held while writing
 <data>/messages/<uid>/<hash>/meta          per segment: size, time and id range, removed ids
 <data>/messages/<uid>/<hash>/0000000001.seg   JSON lines: the conversation, then one per message
 ```
@@ -30,16 +34,20 @@ A segment is append-only until something in it changes, and takes at most 500 li
 128 KiB. A change (recall, delete, reaction, expiry) rewrites that one segment beside itself and
 renames it, so removed text leaves the disk, as do set-aside copies of that conversation. A new
 message is one append and one `fdatasync`. `meta` is written when a segment is added or
-rewritten; a segment whose size differs from what `meta` says is read again, so a stale or lost
-`meta` costs nothing. An interrupted append is cut off; a file with an unreadable line is set
-aside (`.unreadable`) and its readable lines written again.
+rewritten; a segment whose size differs from what `meta` says is read again. A lost `meta` is
+rebuilt from the segments, except the time up to which a deleted chat or a limit removed
+everything. An interrupted append is cut off, and one whose write or sync fails is taken back. A
+file with an unreadable line is set aside (`.unreadable`), its readable lines are written again,
+and the app says that part of the history is damaged. The lock file keeps a second process from
+cutting off what the first appended. Temporary files of an interrupted rewrite are removed when
+the conversation is next opened.
 
 No database: the figures below do not call for one.
 
 **Joined sources.** What a phone sync stored (`history/<uid>/`) is copied into the history when
 a conversation is opened after the sync; imported and freshly synced messages pass through the
-model and are recorded like any other. Ids removed here are remembered, so a copy from
-elsewhere does not bring a message back.
+model and are recorded like any other. Ids removed or recalled here are remembered, so a copy
+from elsewhere does not bring a message back, also not into global search.
 
 **Reading.**
 
@@ -62,17 +70,22 @@ elsewhere does not bring a message back.
 **Holes in a group.** The server's pages are recorded as verified stretches
 (`docs/re/cache-system.md` §3.2). Where a stretch starts after an older loaded message, the two
 may not be next to each other: a "Load missing messages" button sits there and asks the server
-for the page before it. It goes once the stretches join. 1-1 chats have no history call and no
-button.
+for the page before it. It goes once the stretches join. When the server answers with nothing,
+it turns into a line saying so and is not asked again (until the next start). 1-1 chats have no
+history call and no button.
 
 **Backups.** "Include message history" in the export adds `message-history/<uid>.json` (a JSON
 record a line) to the archive, under the same password as the rest. The newest 128 MiB are taken;
 the app says when that left older ones out. A restore adds them to what is here: a message
-recalled or deleted on this computer, or older than a chat's deletion, does not come back.
+recalled or deleted on this computer, older than a chat's deletion or a limit, or whose
+disappearing time is over, does not come back. A restore never brings a smaller limit.
 
 **Limits.** Settings, Data & storage, "Message history limits": at most 256 MB, 1 GB (default), 4 GB or
-everything, and 30 days, 1 year, 3 years or everything (default). The oldest segments go first,
-and what a limit removed is not stored again. They are applied when the writer starts, after 4
+everything, and 30 days, 1 year, 3 years or everything (default). Choosing a smaller limit asks
+first and says what it will remove. The oldest segments go first (a segment holds up to 500
+messages in the order they arrived, so the order is by segment), the deleted ids stay, and what a
+limit removed is not stored again. Starred messages have their own copy and stay; a pin keeps
+only its preview. The limits are applied when the writer starts, after 4
 MiB were added and when a new limit is first seen. The page shows the size. Sign-out and "Remove
 other accounts' data" remove the folder.
 
@@ -86,22 +99,30 @@ are removed from the disk at the next limit check, or at once when a running app
 
 ## Cost
 
-`perf_heavy_account`, 100 000 messages in one chat (ext4 SSD, release):
+`perf_heavy_account`, release, ext4 SSD, on a busy 72-thread machine (load 17 to 55), so the
+times are upper bounds. 100 000 messages in one chat:
 
 | What | Time |
 |---|---|
-| First write of 100 000 messages (25 MiB on disk) | 0.7 s, in the background |
-| One new message, synced | 4 ms |
+| First write of 100 000 messages (25 MiB on disk) | 1.0 to 1.3 s |
+| One new message, synced | 6 ms |
 | Newest page / a page from the middle (50) | 4 ms / 5 ms |
-| Recall of an old message | 10 ms |
-| Search through all of it | 0.23 s, off the UI thread |
+| Recall of an old message | 10 to 20 ms |
+| Search through all of it | 0.2 s, off the UI thread |
 | Limit check at start | 2 ms |
 | Paging all 100 000 into the window, 500 at a time | 0.9 s in total |
-| Frame with 100 000 messages loaded, idle / scrolling | 9 ms / 10 ms (1 ms with a normal chat) |
+| Frame with 100 000 messages loaded, idle / scrolling | 6 ms / 7 ms (1 to 2 ms with a normal chat) |
+| Memory: before / with all loaded / after leaving the chat | 180 / 287 / 200 MiB |
 
-Start-up does not read the history. The first run with it writes what the cache holds: 3 s in
-the background for 1 000 conversations of 68 messages. A burst over 200 conversations costs
-one more sync each (0.4 s in all for chat cache and history together).
+Start-up does not read the history. Restoring a heavy account's cache, warm, took 170 to 230 ms
+on `integrate/round2` and 170 to 215 ms with the history (medians about 200 and 210 ms; single
+runs under load reached 410 ms). The writer's first look after a start takes about 50 ms longer,
+in the background.
+
+The first run writes what the cache holds: 7 to 9 s for 1 000 conversations of 68 messages on
+the loaded machine (3 to 4.5 s measured before on a quieter one), in the background, three
+syncs a conversation. It can be interrupted and is then made again. While it runs, a chat that
+needs the history waits for it, and so does quitting.
 
 ## Not done
 
@@ -111,3 +132,11 @@ one more sync each (0.4 s in all for chat cache and history together).
 - When the server says a group has nothing older, what this device holds beyond that is not
   asked for.
 - A recall that arrives before its message and is not followed by it leaves only the id.
+- A deletion made in this app is lost if the app is killed before the writer's next pass (about
+  2 s), as in the chat cache; a recall or deletion from the server comes again.
+- The phone sync's own copy (`history/<uid>/`) and its search index are not rewritten by a
+  recall or a deletion; the history only hides what they hold.
+- An earlier zalor leaves the folder alone, also when signing out. What it received meanwhile is
+  not added when this version runs again, beyond what later arrives or is paged.
+- A message that disappears while zalor is not running stays on the disk, unreadable to the app,
+  until the next limit check.

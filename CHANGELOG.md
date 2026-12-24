@@ -9,7 +9,9 @@
   ([docs/history.md](docs/history.md)).
 - The search inside a chat covers all of it that is stored, pinned messages older than what is
   loaded are jumped to, and "Go to date" (beside the search filters) scrolls to a day.
-- Groups: where messages may be missing, "Load missing messages" fetches them from the server.
+- Groups: where messages may be missing, "Load missing messages" fetches them from the server,
+  or says that the server has none.
+- Choosing a smaller history limit first says what it will remove.
 - Backups can include the message history ("Include message history" when exporting).
 
 ### Reliability
