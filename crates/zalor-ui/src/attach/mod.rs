@@ -78,7 +78,12 @@ enum Shot {
 /// Attachment state for the open conversation.
 pub struct AttachUi {
     store: PrefsStore,
+    /// The switches of the device and the bank accounts of `account`.
     prefs: Prefs,
+    /// Whose saved bank accounts `prefs` holds.
+    account: Option<String>,
+    /// How many saved bank accounts of an earlier version wait for their owner.
+    unowned: usize,
     capture: Arc<dyn ScreenCapture>,
     /// The wait before the next capture.
     delay: Duration,
@@ -103,10 +108,12 @@ impl Default for AttachUi {
 
 impl AttachUi {
     pub fn new(store: PrefsStore, capture: Box<dyn ScreenCapture>) -> Self {
-        let prefs = store.load();
+        let prefs = store.load(None);
         Self {
+            unowned: store.unowned(),
             store,
             prefs,
+            account: None,
             capture: Arc::from(capture),
             delay: Duration::ZERO,
             dialogs: Vec::new(),
@@ -119,6 +126,18 @@ impl AttachUi {
             sent: SentCopies::default(),
             show_toolbar: true,
         }
+    }
+
+    /// Takes the saved bank accounts of the account that is signed in now.
+    pub fn set_account(&mut self, account: Option<&str>) {
+        if self.account.as_deref() == account {
+            return;
+        }
+        self.account = account.map(str::to_owned);
+        self.prefs = self.store.load(account);
+        self.unowned = self.store.unowned();
+        // An open dialog is about the account that left.
+        self.bank = None;
     }
 
     /// Starts `request` for `conv`. Returns commands to dispatch (the bank list).
@@ -531,8 +550,10 @@ impl AttachUi {
             }
         }
         if let Some((conv, dialog)) = &mut self.bank {
-            match dialog.show(ctx, core.state(), &self.prefs.bank_accounts) {
+            let unowned = self.account.as_ref().map_or(0, |_| self.unowned);
+            match dialog.show(ctx, core.state(), &self.prefs.bank_accounts, unowned) {
                 BankOutcome::Open => {}
+                BankOutcome::Claim => self.claim_banks(),
                 BankOutcome::Cancel => self.bank = None,
                 BankOutcome::Send(card) => {
                     let conv = conv.clone();
@@ -592,8 +613,22 @@ impl AttachUi {
         }
     }
 
+    /// The user says the bank accounts waiting for an owner are the signed-in account's.
+    fn claim_banks(&mut self) {
+        let Some(uid) = self.account.clone() else {
+            return;
+        };
+        match self.store.claim(&uid) {
+            Ok(()) => {
+                self.prefs = self.store.load(Some(&uid));
+                self.unowned = self.store.unowned();
+            }
+            Err(e) => self.notice = Some(tf("attach.err_save", &[("e", e.as_str())])),
+        }
+    }
+
     fn save_prefs(&mut self) {
-        if let Err(e) = self.store.save(&self.prefs) {
+        if let Err(e) = self.store.save(self.account.as_deref(), &self.prefs) {
             self.notice = Some(tf("attach.err_save", &[("e", e.as_str())]));
         }
     }
@@ -728,5 +763,32 @@ mod tests {
         capturing(&mut a);
         a.captured(Ok(RgbaImage::new(8, 6)));
         assert!(matches!(a.shot.1, Shot::Cropping(_)));
+    }
+
+    #[test]
+    fn another_accounts_bank_accounts_and_dialog_do_not_stay() {
+        let mut a = ui();
+        let account = |n: &str| store::SavedAccount {
+            account_number: n.into(),
+            ..store::SavedAccount::default()
+        };
+        a.set_account(Some("1"));
+        a.prefs.add_account(account("111"));
+        a.save_prefs();
+        a.bank = Some((ConvId::new("c"), BankDialog::default()));
+        a.set_account(Some("2"));
+        assert!(a.prefs.bank_accounts.is_empty() && a.bank.is_none());
+        a.prefs.add_account(account("222"));
+        a.save_prefs();
+        a.set_account(None);
+        assert!(a.prefs.bank_accounts.is_empty());
+        a.set_account(Some("1"));
+        assert_eq!(
+            a.prefs.bank_accounts,
+            [store::SavedAccount {
+                is_default: true,
+                ..account("111")
+            }]
+        );
     }
 }

@@ -1006,6 +1006,7 @@ impl UiApp {
             self.drop_send_files();
             self.held_open = None;
         }
+        self.attach.set_account(account.as_deref());
         self.account = account;
     }
 

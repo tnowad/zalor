@@ -163,6 +163,25 @@ fn start_session_watchers(
     network::spawn(nudge(model));
 }
 
+/// Gives what earlier versions stored for every account together to its owner, or sets it
+/// aside.
+fn migrate_account_data() {
+    let Ok(data) = zalo_client::session::data_dir() else {
+        return;
+    };
+    let known = zalo_client::accounts::known_accounts(&data);
+    if let Err(e) =
+        zalo_client::accounts::remember_accounts(&data, known.iter().map(String::as_str))
+    {
+        log::warn!("cannot note the accounts: {e}");
+        // Without the note an account could be forgotten: nothing is given away now.
+        return;
+    }
+    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate(&known) {
+        log::warn!("cannot move the saved bank accounts: {e}");
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
     logging::init();
@@ -268,6 +287,10 @@ fn main() -> ExitCode {
                     log::warn!("cannot refresh the start-at-login entry: {e}");
                 }
             });
+    }
+    if !fake {
+        // Before the client: its start removes what earlier sign-outs left, traces included.
+        migrate_account_data();
     }
     real::file_prefs::set(&loaded.files);
     let settings = SharedSettings::new(loaded, config_dir.clone());

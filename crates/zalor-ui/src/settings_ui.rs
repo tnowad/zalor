@@ -20,6 +20,7 @@ use crate::app_prefs::{
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
+use crate::components::claim;
 use crate::components::dropdown::Dropdown;
 use crate::components::list_row::ListRow;
 use crate::components::section::{self, card};
@@ -846,32 +847,19 @@ pub(crate) fn backup(
         note(ui, t("backup.import_scope"));
     });
 
-    if status.unowned_history {
-        card(ui, t("backup.unowned_title"), |ui| {
-            note(ui, t("backup.unowned_hint"));
-            if page.claiming {
-                ui.label(RichText::new(t("backup.unowned_confirm")).color(p.warn));
-                ui.horizontal_wrapped(|ui| {
-                    if Button::primary(t("backup.unowned_yes"))
-                        .enabled(idle)
-                        .show(ui)
-                        .clicked()
-                    {
-                        page.claiming = false;
-                        actions.push(DialogAction::Backup(BackupRequest::ClaimHistory));
-                    }
-                    if Button::secondary(t("common.cancel")).show(ui).clicked() {
-                        page.claiming = false;
-                    }
-                });
-            } else if Button::secondary(t("backup.unowned_add"))
-                .enabled(idle)
-                .show(ui)
-                .clicked()
-            {
-                page.claiming = true;
-            }
-        });
+    if status.unowned_history
+        && claim::card(
+            ui,
+            &mut page.claiming,
+            idle,
+            claim::Words {
+                title: t("backup.unowned_title"),
+                hint: t("backup.unowned_hint"),
+                confirm: t("backup.unowned_confirm"),
+            },
+        )
+    {
+        actions.push(DialogAction::Backup(BackupRequest::ClaimHistory));
     }
 
     card(ui, t("backup.own_title"), |ui| {

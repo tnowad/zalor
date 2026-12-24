@@ -44,6 +44,7 @@ pub fn logout() -> anyhow::Result<()> {
 /// for the app, whose own sign-out code removes the rest. Other accounts keep their files.
 fn remove_account_files(root: &Path, uid: Option<&str>) -> anyhow::Result<()> {
     if let Some(uid) = uid {
+        zalo_client::accounts::remember_accounts(root, [uid]).context("noting the account")?;
         note_signed_out(root, uid).context("noting what the app has to remove")?;
     }
     FileQueueStore::remove_account(root, uid).context("removing the realtime queue cursors")?;

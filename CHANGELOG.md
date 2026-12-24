@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Accounts sharing a computer
+- Saved bank accounts belong to the account that saved them. Those saved by an earlier version go
+  to the only account ever used on this computer; with several, they wait in the bank account
+  dialog until one takes them.
+
 ## 0.1.1-nightly.20261224
 
 Most of this has not been tried against live Zalo yet.

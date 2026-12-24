@@ -78,7 +78,7 @@ on its prompt. `crates/zalor-backend/src/real/files/sign_out.rs` does the work.
 |---|---|
 | The login (session and its keyring item) | The end-to-end encryption key store (`<data>/e2ee/<uid>.json`) and its keyring key `e2ee:<uid>` |
 | The account's chat list and messages, synced history, search index, drafts, to-dos, recent searches, sticker list, settings cache | Files you saved ("Save to Downloads", "Save as"), and history you imported from a backup (`imported-history/<uid>.json`): only that account is shown it ("Imported history" below) |
-| Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json` with saved bank accounts, call devices) |
+| Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json`, call devices). Saved bank accounts (`attachments/<uid>.json`), which exist nowhere else: only that account is shown them |
 | Queue cursors; the sync key (`sync2.json`) when it is this account's | Other accounts' files; the device identity and trusted-device links (`device.json`, `trust.json`) |
 | The whole picture and avatar cache and the "not found" list, **other accounts' pictures included**: files are named by URL, not by account; they are downloaded again when needed | Zalo's emoji sheet |
 | Videos for the in-app player and other passing copies (`<cache>/tmp/<process>`), calendar files of reminders, on Android `cacheDir/shared` | |
@@ -96,6 +96,28 @@ earlier versions (only if it is yours and not a link) and calendar files older t
 
 `zalor logout` (CLI) removes the login, this account's queue cursors, sync key and synced history,
 and notes the account in `signed-out/`: the desktop app removes the rest the next time it starts.
+
+## Accounts sharing a computer
+
+What earlier versions kept for every account together is moved at the first start of a newer
+one, before anything is removed:
+
+- If only one account has ever had data on this computer, it gets it.
+- Otherwise (several, or none that can be told) it is set aside, no account sees it, and the
+  signed-in account can take it where it is shown. Taking it asks first. Nothing is deleted.
+
+Which accounts have been here is noted in `accounts.json` in the data directory, which sign-out
+keeps, and read from the traces accounts left (per-account files, the stored session,
+trusted-device links, the sync key, queue cursors). An account that signed out of an earlier
+version and left none of these cannot be counted.
+
+The new files are written before the old ones are changed, so a move cut short is finished at the
+next start. An earlier version run again does not touch the new files; what it stores for every
+account together is moved by the same rules at the next start of a newer one.
+
+| Data | Now | Taken at |
+|---|---|---|
+| Saved bank accounts | `attachments/<uid>.json` (0600); set aside in `attachments/unowned-data.json`. "HD photos" and "capture without zalor" stay in `attachments.json`, for the device | The bank account dialog of a chat |
 
 ## Notifications
 

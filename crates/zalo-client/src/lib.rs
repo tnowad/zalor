@@ -23,6 +23,7 @@
 //!
 //! Byte-level encoding (ciphers, websocket frames) lives in `zalo-proto`.
 
+pub mod accounts;
 pub mod api;
 pub mod call;
 pub mod codec;

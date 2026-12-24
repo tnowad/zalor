@@ -120,6 +120,7 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
+mod private_file;
 mod profile_media_ui;
 mod qr;
 mod qr_scan;
