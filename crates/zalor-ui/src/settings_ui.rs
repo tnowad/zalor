@@ -322,6 +322,15 @@ pub(crate) fn general(
             Some(t("settings.suggest_mentions_hint")),
             true,
         );
+        // Like the PC, not offered in the dark theme, which has no picture behind messages.
+        let light = !ui.visuals().dark_mode;
+        switch(
+            ui,
+            &mut prefs.avatar_background,
+            t("settings.avatar_background"),
+            Some(t("settings.avatar_background_hint")),
+            light,
+        );
         // Stored on the account, not on this computer (`archived_chat_status`).
         ui.add_enabled_ui(state.privacy().loaded(), |ui| {
             let mut on = state.privacy().separate_tabs();

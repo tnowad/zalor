@@ -164,6 +164,8 @@ pub struct AppPrefs {
     pub double_click_reply: bool,
     /// Typing `@` in a group offers its members (PC's "Suggest mentions").
     pub suggest_mentions: bool,
+    /// The conversation's picture behind its messages (light theme).
+    pub avatar_background: bool,
     /// The screenshot shortcuts.
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
     pub mutes: Arc<MuteList>,
@@ -209,6 +211,7 @@ impl Default for AppPrefs {
             show_typing: true,
             double_click_reply: true,
             suggest_mentions: true,
+            avatar_background: false,
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             desktop_search: true,
             mutes: Arc::default(),

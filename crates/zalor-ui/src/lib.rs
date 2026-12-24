@@ -22,6 +22,7 @@ mod brand;
 mod call_bar;
 pub mod call_devices_ui;
 mod call_text;
+mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
 mod clock;

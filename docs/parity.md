@@ -347,7 +347,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 - [x] Interface language (English, Vietnamese), applies live — ✅ — — — STR_SETTINGS_MENU_LANGUAGE
 - [x] Light, dark, system theme — ✅ — follows portal accent — — STR_SETTINGS_THEME
-- [ ] Chat background and personalised themes ("Set up theme", avatar as background) — ❌ — — M — STR_SETTINGS_BACKGROUND @8659385, STR_USER_AVATAR_AS_BACKGROUND, STR_THEME_TRY_NOW
+- [ ] Chat background and personalised themes ("Set up theme", avatar as background) — 🟡 — "Use avatar as background" is in Settings > General (light theme, off by default, as the PC); the downloadable themes are not done — M — STR_SETTINGS_BACKGROUND @8659385, STR_USER_AVATAR_AS_BACKGROUND, STR_THEME_TRY_NOW
 - [x] Zoom — ✅ — — — STR_ZOOM_IN
 - [x] Start at login, start minimised, close to tray — ✅ — — — STR_SETTINGS_REMINDER
 - [x] Keyboard shortcuts: view list — ✅ — Ctrl+/ — — STR_MENU_HOTKEYS
@@ -362,8 +362,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Typing indicator toggle, double-click reply switch, mention suggestions, sticker suggestions — ✅ — Settings > General; link previews have no switch (dismissed per message) — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY, STR_SETTING_SUGGEST_MENTION_TITLE
 - [x] "Separate Focused and Other tabs" setting — ✅ — Settings > General, stored on the account (`archived_chat_status`, unverified) — — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
 - [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
-- [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
-- [ ] Change or create login password — ❌ — — S — Modal CHANGE_PW @74163; `/api/update/password`
+- [ ] Two-factor authentication on / off (OTP) — ❌ — not done: Zalo PC hides it unless the server config turns it on (`tfa.enable` 0 by default) and the OTP flow needs a live capture — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
+- [ ] Change or create login password — ❌ — not done: sends the password itself in a signed `/api/update/password` query never seen on the wire; needs a capture before it can be trusted — S — Modal CHANGE_PW @74163; `/api/update/password`
 - [ ] Edit profile (name, avatar, birthday, gender, bio) — ❌ — the account dialog is read-only — M — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
 - [ ] Status text ("What is on your mind") — ❌ — — S — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
 - [ ] Health center (CPU/memory, title-bar info) — ⛔ — Zalo PC's own diagnostics — — STR_HEALTH_CENTER_*

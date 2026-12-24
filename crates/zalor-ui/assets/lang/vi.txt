@@ -1485,3 +1485,5 @@ msg.view_details = Xem chi tiết
 msg.report = Báo xấu
 msg.detail_title = Chi tiết tin nhắn
 report.attached = Tin nhắn đính kèm
+settings.avatar_background = Dùng ảnh đại diện làm hình nền
+settings.avatar_background_hint = Hiện ảnh của nhóm hoặc bạn bè phía sau tin nhắn (giao diện sáng).

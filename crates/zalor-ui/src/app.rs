@@ -840,6 +840,7 @@ impl UiApp {
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
+        crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),
