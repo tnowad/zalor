@@ -361,9 +361,18 @@ pub(crate) fn cancel(ctx: &Context) {
     multi_set(ctx, None);
 }
 
-/// Leaves the mode when the log shows another conversation.
+/// Leaves the modes when the log shows another conversation. "Select text" also ends when the
+/// log was not shown for a pass: the conversation was closed and opened again.
 pub(crate) fn sync_conv(ctx: &Context, conv: &str) {
-    if text_mode(ctx).is_some_and(|(c, _)| c != conv) {
+    let pass = ctx.cumulative_pass_nr();
+    let last = Id::NULL.with("zalor-log-shown-pass");
+    let before = ctx.data_mut(|d| {
+        let before = d.get_temp::<u64>(last);
+        d.insert_temp(last, pass);
+        before
+    });
+    let away = before.is_some_and(|b| b + 1 < pass);
+    if text_mode(ctx).is_some_and(|(c, _)| away || c != conv) {
         end_text(ctx);
     }
     if multi_get(ctx).is_some_and(|m| m.conv != conv) {

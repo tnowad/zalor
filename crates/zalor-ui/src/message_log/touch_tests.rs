@@ -717,6 +717,20 @@ fn a_pinch_or_a_cancelled_touch_does_not_reply() {
     assert!(rig.replied());
 }
 
+#[test]
+fn closing_the_conversation_ends_select_text() {
+    let mut rig = Rig::new(Platform::Winit, one("hello there"));
+    let uid = rig.log.rows.as_ref().unwrap().uids[0];
+    msg_select::begin_text(&rig.ctx, "a", uid);
+    rig.idle(2);
+    assert!(msg_select::text_mode(&rig.ctx).is_some());
+    // Back to the chat list for a frame, then the same conversation again.
+    let mut out = rig.ctx.run_ui(egui::RawInput::default(), |_| {});
+    out.textures_delta.clear();
+    rig.idle(1);
+    assert_eq!(msg_select::text_mode(&rig.ctx), None);
+}
+
 /// The targets under a bubble are 44 pt under a finger and do not overlap each other.
 #[test]
 fn reaction_targets_are_apart_for_a_finger() {
