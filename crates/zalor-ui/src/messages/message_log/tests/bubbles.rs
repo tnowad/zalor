@@ -500,7 +500,7 @@ fn a_theme_change_is_a_line_and_the_words_of_a_link_stand_above_its_card() {
     theme.body = MessageBody::Unsupported {
         msg_type: "chat.sync.theme".into(),
     };
-    let link = |text: &str| {
+    let shared = |text: &str| {
         MessageBody::Link(zalor_model::LinkPreview {
             url: "https://a.vn/".into(),
             title: "Title".into(),
@@ -509,9 +509,9 @@ fn a_theme_change_is_a_line_and_the_words_of_a_link_stand_above_its_card() {
         })
     };
     let mut bare = msg(2, "lan", 1, false);
-    bare.body = link("");
+    bare.body = shared("");
     let mut with = msg(3, "lan", 2, false);
-    with.body = link("look at https://a.vn/");
+    with.body = shared("look at https://a.vn/");
     let messages = [theme, bare, with];
     let state = State::new();
     let ctx = harness();

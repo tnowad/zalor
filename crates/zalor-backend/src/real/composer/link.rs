@@ -66,7 +66,7 @@ fn pdf_target(url: &str) -> Option<(url::Url, String)> {
 /// that size (docs/re/link-preview.md). `None` (no answer, no size) leaves it to `parselink`.
 async fn pdf_card<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<OutLink> {
     let (parsed, name) = pdf_target(url)?;
-    let site = parsed.host_str().unwrap_or_default().to_owned();
+    let host = parsed.host_str().unwrap_or_default().to_owned();
     let (status, length) = live.api.transport().head(parsed, HEAD_TIMEOUT).await.ok()?;
     let size = length.filter(|n| *n > 0 && (200..300).contains(&status))?;
     Some(OutLink {
@@ -74,7 +74,7 @@ async fn pdf_card<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<O
         title: name,
         desc: zalor_model::human_size(size),
         thumb: String::new(),
-        src: site,
+        src: host,
         media: "{}".to_owned(),
         kind: 0,
     })
