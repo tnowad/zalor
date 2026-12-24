@@ -64,7 +64,7 @@ pub fn decode_png_payload(b64: &str) -> anyhow::Result<String> {
     let png = base64::engine::general_purpose::STANDARD
         .decode(b64.trim())
         .context("QR image is not base64")?;
-    let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+    let img = zalor_ui::picture::decode(&png)
         .context("QR image is not a PNG")?
         .to_luma8();
     let (w, h) = img.dimensions();

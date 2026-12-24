@@ -41,7 +41,7 @@ pub(super) fn row_specs_with(
     for m in messages {
         let date = clock.date(m.ts);
         let new_day = prev.is_none_or(|(_, d)| d != date);
-        let pause = prev.map_or(0, |(p, _)| m.ts.millis() - p.ts.millis());
+        let pause = prev.map_or(0, |(p, _)| m.ts.millis().saturating_sub(p.ts.millis()));
         let separator = if new_day {
             date.map(Separator::Day)
         } else if pause > BLOCK_BREAK_MS {

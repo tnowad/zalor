@@ -17,7 +17,7 @@ pub use parse::{Child, Doc, Node, parse};
 #[cfg(test)]
 use parse::{Dim, color, dim, parse_css, sides};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use egui::epaint::text::TextWrapping;
@@ -117,7 +117,13 @@ pub fn layout(painter: &Painter, doc: &Doc, width: f32) -> Laid {
         bold: false,
     };
     let avail = width.min(MAX_WIDTH);
-    let size = place_children(&mut cx, &doc.root, Pos2::ZERO, avail, inherit, false);
+    let mut size = place_children(&mut cx, &doc.root, Pos2::ZERO, avail, inherit, false);
+    if doc.shortened {
+        let note = crate::i18n::t("widget.shortened");
+        let below = Pos2::new(8.0, size.y + 4.0);
+        let used = place_text(&mut cx, note, below, (avail - 16.0).max(20.0), inherit);
+        size = vec2(size.x.max(used.x + 16.0).min(avail), size.y + used.y + 8.0);
+    }
     Laid {
         size: vec2(size.x.max(1.0), size.y.max(1.0)),
         items: cx.items,
@@ -305,7 +311,14 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
             }
             Item::Image { rect, url, radius } => {
                 let r = rect.translate(off);
-                match crate::media::texture(ui, state, url) {
+                let address = fetch_address(url);
+                if !may_load(url)
+                    || (address != *url && crate::media::failed(ui.ctx(), state, &address))
+                {
+                    held_picture(ui, url, r);
+                    continue;
+                }
+                match crate::media::texture(ui, state, &address) {
                     Some(texture) => crate::message_parts::paint_cover(ui, &texture, r, *radius),
                     None => crate::message_parts::placeholder(ui, r, crate::icons::IMAGE, 8),
                 }
@@ -320,6 +333,31 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
     }
 }
 
+/// The place of a picture from outside Zalo: the host's name, loaded when pressed.
+fn held_picture(ui: &Ui, url: &str, rect: Rect) {
+    crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, 8);
+    let id = ui
+        .scope_id()
+        .with(("widget-held", url, rect.min.y.to_bits()));
+    let response = ui.interact(rect, id, egui::Sense::click());
+    let text = crate::i18n::tf("widget.picture_from", &[("host", &shown_host(url))]);
+    let color = ui.visuals().text_color();
+    let galley = ui.painter().layout(
+        text,
+        theme::regular(crate::tokens::text::CAPTION),
+        color,
+        (rect.width() - 8.0).max(20.0),
+    );
+    let at = rect.center() - galley.size() / 2.0;
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .galley(at, galley, color);
+    if response.clicked() {
+        allow(url);
+        ui.ctx().request_repaint();
+    }
+}
+
 // ---- fetching ----------------------------------------------------------------------------------
 
 /// What is known of one widget document.
@@ -329,12 +367,17 @@ enum Entry {
     Ready(Arc<Doc>),
     /// The download or the parse failed: the card keeps its fallback text.
     Failed,
+    /// A download nobody asked for did not arrive (a redirect out of Zalo, or the network):
+    /// the user may press to load it.
+    Held,
 }
 
 #[derive(Default)]
 struct Registry {
     entries: HashMap<String, Entry>,
     wanted: Vec<String>,
+    /// Addresses outside Zalo the user pressed to load.
+    allowed: HashSet<String>,
     /// Bumps when a document arrives, so rows laid out with the fallback are measured again.
     revision: u64,
 }
@@ -343,13 +386,56 @@ thread_local! {
     static REGISTRY: RefCell<Registry> = RefCell::new(Registry::default());
 }
 
-/// The parsed document of `url`, once it has arrived; asks for it the first time.
+/// Whether what is at `url` may be fetched without the user asking: a message names the
+/// address, and fetching it tells that site who reads it, and when.
+pub fn may_load(url: &str) -> bool {
+    zalor_model::links::is_zalo_address(url) || REGISTRY.with(|r| r.borrow().allowed.contains(url))
+}
+
+/// Whether the card shows a button that loads `url`.
+pub fn waits_for_user(url: &str) -> bool {
+    !may_load(url) || REGISTRY.with(|r| matches!(r.borrow().entries.get(url), Some(Entry::Held)))
+}
+
+/// What is asked for to load `url`: unless the user pressed, every redirect has to stay with
+/// Zalo too.
+fn fetch_address(url: &str) -> String {
+    if REGISTRY.with(|r| r.borrow().allowed.contains(url)) {
+        url.to_owned()
+    } else {
+        zalor_model::links::zalo_only(url)
+    }
+}
+
+/// The user pressed to load `url`.
+pub fn allow(url: &str) {
+    REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        if matches!(r.entries.get(url), Some(Entry::Held)) {
+            r.entries.remove(url);
+        }
+        r.allowed.insert(url.to_owned());
+        r.revision += 1;
+    });
+}
+
+/// The host of `url` as shown to the user before they load it.
+pub fn shown_host(url: &str) -> String {
+    zalor_model::links::plain_host(url)
+        .map_or_else(|| "?".to_owned(), |h| h.chars().take(60).collect())
+}
+
+/// The parsed document of `url`, once it has arrived; asks for it the first time. `None` for
+/// an address that waits for the user ([`may_load`]).
 pub fn lookup(url: &str) -> Option<Arc<Doc>> {
+    if !may_load(url) {
+        return None;
+    }
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
         match r.entries.get(url) {
             Some(Entry::Ready(doc)) => Some(doc.clone()),
-            Some(Entry::Fetching | Entry::Failed) => None,
+            Some(Entry::Fetching | Entry::Failed | Entry::Held) => None,
             None => {
                 r.entries.insert(url.to_owned(), Entry::Fetching);
                 r.wanted.push(url.to_owned());
@@ -370,9 +456,16 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
         let wanted: Vec<String> = std::mem::take(&mut r.wanted);
+        let address = |r: &Registry, url: &str| {
+            if r.allowed.contains(url) {
+                url.to_owned()
+            } else {
+                zalor_model::links::zalo_only(url)
+            }
+        };
         let mut commands: Vec<Command> = wanted
             .iter()
-            .filter_map(|url| state.request_media(url))
+            .filter_map(|url| state.request_media(&address(&r, url)))
             .collect();
         let fetching: Vec<String> = r
             .entries
@@ -381,20 +474,31 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
             .map(|(u, _)| u.clone())
             .collect();
         for url in fetching {
-            match state.media(&url) {
+            let at = address(&r, &url);
+            match state.media(&at) {
                 Some(Media::Loaded(bytes)) => {
-                    let parsed = std::str::from_utf8(bytes).ok().and_then(parse);
+                    // It comes from whoever sent the message: should the parser ever panic,
+                    // the card keeps its fallback text.
+                    let parsed = std::str::from_utf8(bytes)
+                        .ok()
+                        .and_then(|html| zalo_redact::catching(|| parse(html)).ok().flatten());
                     let entry = parsed.map_or(Entry::Failed, |d| Entry::Ready(Arc::new(d)));
                     if matches!(entry, Entry::Ready(_)) {
                         r.revision += 1;
                     }
                     r.entries.insert(url.clone(), entry);
-                    state.take_media(&url);
+                    state.take_media(&at);
                 }
                 Some(Media::Failed) => {
-                    r.entries.insert(url, Entry::Failed);
+                    let entry = if at == url {
+                        Entry::Failed
+                    } else {
+                        r.revision += 1;
+                        Entry::Held
+                    };
+                    r.entries.insert(url, entry);
                 }
-                None => commands.extend(state.request_media(&url)),
+                None => commands.extend(state.request_media(&at)),
                 Some(Media::Pending) => {}
             }
         }
@@ -604,25 +708,262 @@ mod tests {
             avatar_url: None,
         }));
         let before = revision();
-        assert!(lookup("https://w.test/ok").is_none());
-        assert!(lookup("https://w.test/ok").is_none(), "asked once");
-        assert!(lookup("https://w.test/bad").is_none());
+        assert!(lookup("https://w.zadn.vn/ok").is_none());
+        assert!(lookup("https://w.zadn.vn/ok").is_none(), "asked once");
+        assert!(lookup("https://w.zadn.vn/bad").is_none());
         let cmds = after_frame(&mut s);
         assert_eq!(cmds.len(), 2);
         s.apply(ClientEvent::MediaLoaded {
-            url: "https://w.test/ok".into(),
+            url: zalor_model::links::zalo_only("https://w.zadn.vn/ok"),
             bytes: SAMPLE.as_bytes().to_vec(),
         });
         s.apply(ClientEvent::MediaLoaded {
-            url: "https://w.test/bad".into(),
+            url: zalor_model::links::zalo_only("https://w.zadn.vn/bad"),
             bytes: b"<html></html>".to_vec(),
         });
         assert!(after_frame(&mut s).is_empty());
-        assert!(lookup("https://w.test/ok").is_some());
+        assert!(lookup("https://w.zadn.vn/ok").is_some());
         assert!(
-            lookup("https://w.test/bad").is_none(),
+            lookup("https://w.zadn.vn/bad").is_none(),
             "a failed card stays on its fallback"
         );
         assert!(revision() > before);
+    }
+
+    /// A redirect out of Zalo fails the download: the card offers to load it, and then asks
+    /// for it without the restriction.
+    #[test]
+    fn a_refused_download_waits_for_the_user() {
+        use zalor_model::{Account, ClientEvent, UserId};
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let url = "https://w.zadn.vn/moved";
+        let only = zalor_model::links::zalo_only(url);
+        assert!(lookup(url).is_none());
+        assert_eq!(
+            after_frame(&mut s),
+            [Command::FetchMedia { url: only.clone() }]
+        );
+        assert!(!waits_for_user(url));
+        s.apply(ClientEvent::MediaFailed {
+            url: only,
+            reason: "refused".into(),
+        });
+        after_frame(&mut s);
+        assert!(waits_for_user(url));
+        allow(url);
+        assert!(!waits_for_user(url));
+        assert!(lookup(url).is_none());
+        assert_eq!(
+            after_frame(&mut s),
+            [Command::FetchMedia { url: url.into() }]
+        );
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    fn depth(n: &Node) -> usize {
+        1 + n
+            .children
+            .iter()
+            .map(|c| match c {
+                Child::Node(n) => depth(n),
+                Child::Text(_) => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn lays_out(doc: &Doc) {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let laid = layout(ui.painter(), doc, 360.0);
+            assert!(laid.size.x.is_finite() && laid.size.y.is_finite());
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn documents_that_crashed_the_app_are_read() {
+        for html in [
+            "<style </style><body><p>a</p></body>",
+            "<body><div style=\"color:#\u{e9}1\">a</div></body>",
+            "<body><div style=\"color:#a\u{e9}bcd\">a</div></body>",
+            "<body><div style=\"font-size:1e30px;width:inf;aspect-ratio:1e38/1e-38\">a</div></body>",
+        ] {
+            if let Some(doc) = parse(html) {
+                lays_out(&doc);
+            }
+        }
+    }
+
+    #[test]
+    fn nesting_size_and_count_are_bounded() {
+        let deep = format!("<body>{}a", "<div>".repeat(450));
+        let doc = parse(&deep).unwrap();
+        assert!(depth(&doc.root) <= 34, "{}", depth(&doc.root));
+        lays_out(&doc);
+        assert!(parse(&"<p>a</p>".repeat(100_000)).is_none(), "too large");
+        // Past the number of elements read, and no stack to overflow on the way.
+        if let Some(doc) = parse(&format!("<body>{}a", "<div>".repeat(40_000))) {
+            lays_out(&doc);
+        }
+        // Very many selectors of very many declarations, and very many comments.
+        let css = format!(
+            "<style>{}{}.a{{{}}}</style><body><p class=\"{}\">a</p></body>",
+            "/**/".repeat(50_000),
+            ".a,".repeat(20_000),
+            "gap:1;".repeat(20_000),
+            "a ".repeat(2_000),
+        );
+        assert!(parse(&css).is_some());
+    }
+
+    #[test]
+    fn a_long_property_name_is_not_copied_into_the_rules() {
+        let selectors: Vec<String> = (0..20_000).map(|i| format!(".c{i}")).collect();
+        let css = format!("{}{{{}:1}}", selectors.join(","), "p".repeat(370_000));
+        let started = std::time::Instant::now();
+        let rules = parse_css(&css);
+        let took = started.elapsed();
+        assert_eq!(rules.len(), 20_000);
+        assert!(rules.values().all(Vec::is_empty));
+        assert!(took.as_secs() < 8, "{took:?}");
+    }
+
+    /// Half a megabyte of each character the parser looks for: none may take long (a search of
+    /// the whole rest for every one of them took 13 s).
+    #[test]
+    fn half_a_megabyte_of_any_special_character_is_read_quickly() {
+        let fill = |unit: &str| unit.repeat((500 * 1024) / unit.len());
+        let units = [
+            "&",
+            "<",
+            ">",
+            ";",
+            "{",
+            "}",
+            "/",
+            "*",
+            "\"",
+            "'",
+            "\n",
+            "=",
+            " ",
+            "a<>",
+            "x&",
+            ":)",
+            "\u{1f600}",
+            "a</b>",
+            "<!",
+            "<!--",
+            "/*",
+            ".a,",
+            "a=",
+        ];
+        for unit in units {
+            let body = fill(unit);
+            for html in [
+                format!("<body>{body}"),
+                format!("<style>{body}</style><body>a</body>"),
+                format!("<style>.a{{{body}}}</style><body><p class=a>a</p></body>"),
+                format!("<body><p style=\"{body}\" class=\"{body}\">a</p></body>"),
+            ] {
+                if html.len() > 512 * 1024 {
+                    continue;
+                }
+                let started = std::time::Instant::now();
+                if let Some(doc) = parse(&html) {
+                    lays_out(&doc);
+                }
+                // Far above what a linear pass takes in a debug build, far below a quadratic one.
+                let took = started.elapsed();
+                assert!(took.as_secs() < 8, "{unit:?}: {took:?}");
+            }
+        }
+    }
+
+    /// Many elements that each take every large rule.
+    #[test]
+    fn styles_times_elements_is_bounded() {
+        let classes: Vec<String> = (0..16).map(|i| format!("c{i}")).collect();
+        let selectors: Vec<String> = classes.iter().map(|c| format!(".{c}")).collect();
+        let decl = format!("padding:{};", "1 ".repeat(1000));
+        let html = format!(
+            "<style>{}{{{}}}</style><body>{}</body>",
+            selectors.join(","),
+            decl.repeat(128),
+            format!("<p class=\"{}\">a</p>", classes.join(" ")).repeat(1000),
+        );
+        let doc = parse(&html).unwrap();
+        assert!(doc.shortened);
+        lays_out(&doc);
+    }
+
+    #[test]
+    fn a_long_card_says_it_is_shortened() {
+        let doc = parse(&format!("<body><p>{}</p></body>", "a ".repeat(10_000))).unwrap();
+        assert!(doc.shortened);
+        let doc = parse(&format!("<body>{}</body>", "a<br>".repeat(2_000))).unwrap();
+        assert!(doc.shortened);
+        assert!(doc.root.children.len() <= 500);
+        assert!(!parse("<body><p>a</p></body>").unwrap().shortened);
+    }
+
+    /// Seeded damage to a small card.
+    #[test]
+    fn damaged_documents_do_not_panic() {
+        const PIECES: [&str; 14] = [
+            "<", ">", "</", "\"", "'", "=", "{", "}", "/*", "#", "&", ";", "\u{e9}", "<style",
+        ];
+        let sample = "<style>.a{color:#abc;width:50%}</style><body><div class=\"a\" style=\"\
+                      padding:1px 2px\"><p>xin ch\u{e0}o &amp; &#x1F600;</p><img src=x></div></body>";
+        let rounds = std::env::var("ZALOR_FUZZ_ROUNDS")
+            .ok()
+            .and_then(|r| r.parse().ok())
+            .unwrap_or(4000_u64);
+        let chars: Vec<char> = sample.chars().collect();
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % n as u64).unwrap()
+        };
+        for _ in 0..rounds {
+            let mut doc: Vec<String> = chars.iter().map(ToString::to_string).collect();
+            for _ in 0..=next(8) {
+                let at = next(doc.len());
+                doc[at] = PIECES[next(PIECES.len())].to_owned();
+            }
+            let _ = parse(&doc.concat());
+        }
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    /// A document outside Zalo is not asked for until the user presses.
+    #[test]
+    fn a_foreign_document_waits_for_the_user() {
+        let url = "https://card.example.com/layout";
+        assert!(!may_load(url));
+        assert!(lookup(url).is_none());
+        REGISTRY.with(|r| assert!(r.borrow().wanted.is_empty()));
+        assert_eq!(shown_host(url), "card.example.com");
+        allow(url);
+        assert!(lookup(url).is_none());
+        REGISTRY.with(|r| assert_eq!(r.borrow().wanted, [url]));
     }
 }

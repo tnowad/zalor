@@ -194,3 +194,64 @@ fn the_check_sees_calls_and_imports() {
         assert!(one_more.contains("src/a.rs:9:"), "{one_more}");
     }
 }
+
+/// Every decoder of a picture from outside goes through [`crate::picture`], which reads the
+/// declared size before anything is allocated for it.
+#[test]
+fn pictures_are_decoded_only_in_the_picture_module() {
+    const DECODERS: [&str; 7] = [
+        "load_from_memory",
+        "ImageReader::",
+        "image::open(",
+        "GifDecoder::new",
+        "PngDecoder::new",
+        "JpegDecoder::new",
+        "WebPDecoder::new",
+    ];
+    const ALLOWED: [&str; 3] = [
+        "zalor-ui/src/picture.rs",
+        // Pictures built into the app.
+        "zalor-ui/src/style/zalo_icons/mod.rs",
+        // Frames of this computer's own camera.
+        "zalo-call-media/src/video/camera.rs",
+    ];
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut folders = vec![root.join("crates"), root.join("apps")];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("the sources") {
+            let path = entry.expect("an entry").path();
+            let name = path.to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                if !["/target", "/tests", "_tests", "/benches"]
+                    .iter()
+                    .any(|d| name.ends_with(d))
+                {
+                    folders.push(path);
+                }
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs")
+                || name.ends_with("tests.rs")
+                || ALLOWED.iter().any(|a| name.ends_with(a))
+            {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("a source file");
+            // Tests at the end of a file build and read their own pictures.
+            let product = text
+                .split("#[cfg(test)]\nmod ")
+                .next()
+                .unwrap_or(&text)
+                .split("#[cfg(test)]\r\nmod ")
+                .next()
+                .unwrap_or(&text);
+            for decoder in DECODERS {
+                if product.contains(decoder) {
+                    found.push(format!("{name}: {decoder}"));
+                }
+            }
+        }
+    }
+    assert_eq!(found, Vec::<String>::new());
+}

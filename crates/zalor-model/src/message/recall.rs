@@ -50,7 +50,7 @@ pub fn recallable(m: &Message, now_ms: i64) -> bool {
             DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
         )
         && !matches!(m.body, MessageBody::Call(_) | MessageBody::Recalled)
-        && now_ms - m.ts.millis() < RECALL_MAX_MS
+        && now_ms.saturating_sub(m.ts.millis()) < RECALL_MAX_MS
 }
 
 /// How old another member's message may be for an admin to delete it, in milliseconds.
@@ -69,7 +69,7 @@ pub fn admin_deletable(m: &Message, mine: Role, sender: Role, now_ms: i64) -> bo
         && m.server_id.is_some()
         && !m.body.is_notice()
         && !matches!(m.body, MessageBody::Call(_) | MessageBody::Recalled)
-        && now_ms - m.ts.millis() < ADMIN_DELETE_MAX_MS
+        && now_ms.saturating_sub(m.ts.millis()) < ADMIN_DELETE_MAX_MS
 }
 
 /// Why `m` cannot be recalled, or `None` when it can: [`RecallRefusal::Expired`] when only the
