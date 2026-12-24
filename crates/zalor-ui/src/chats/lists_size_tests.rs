@@ -265,7 +265,22 @@ fn the_lists_fit_every_window_with_a_mouse_and_a_finger() {
 
 #[test]
 fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
+    for os in [
+        egui::os::OperatingSystem::Nix,
+        egui::os::OperatingSystem::Mac,
+    ] {
+        the_short_rail_on(os);
+    }
+}
+
+fn the_short_rail_on(os: egui::os::OperatingSystem) {
     let mut bench = bench(vec2(800.0, 360.0), InputMode::Touch);
+    bench.ctx.set_os(os);
+    bench.settle(5);
+    // The toggle's words end in this system's keys.
+    let keys = crate::shortcuts::keys_text(&bench.ctx, crate::shortcuts::Action::ToggleSidebar);
+    let with_keys = |words: &str| words.replace("Ctrl+Shift+B", &keys);
+    let hide = with_keys(t("rail.hide_sidebar"));
     let names = [
         t("rail.messages"),
         t("rail.contacts"),
@@ -273,7 +288,7 @@ fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
         t("rail.storage"),
         t("rail.tools"),
         t("info.settings"),
-        t("rail.hide_sidebar"),
+        hide.as_str(),
     ];
     let all = nodes(&mut bench);
     // Settings is in reach before anything is scrolled.
@@ -307,7 +322,7 @@ fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
     ]);
     bench.settle(60);
     let all = nodes(&mut bench);
-    let toggle = find(&all, t("rail.hide_sidebar")).expect("the toggle");
+    let toggle = find(&all, &hide).expect("the toggle");
     let settings = find(&all, t("info.settings")).expect("Settings");
     assert!(toggle.rect.y1 <= settings.rect.y0, "{:?}", toggle.rect);
     assert!(
@@ -317,7 +332,7 @@ fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
     );
     let at = centre(toggle);
     click(&mut bench, at);
-    assert!(find(&nodes(&mut bench), t("rail.show_sidebar")).is_some());
+    assert!(find(&nodes(&mut bench), &with_keys(t("rail.show_sidebar"))).is_some());
 }
 
 /// The top of the row of chat `n`, while it is drawn.
