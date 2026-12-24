@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Accessibility
+- Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
+  new messages of the open chat are read out, without flooding and never for hidden, muted or
+  covered chats.
+- Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
+  lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
+  time, and Tab leaving the message box.
+- An off switch is easier to see; the member count stays readable in narrow windows.
+
 ### Fixed
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
