@@ -3,6 +3,8 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
 
@@ -66,6 +68,73 @@ fn check_tables(reader: &Mp4Reader<BufReader<File>>, size: u64) -> Result<(), Cl
         }
     }
     Ok(())
+}
+
+/// The quarter turns clockwise a track header asks for. Flips and odd angles are left alone.
+fn turn_of(a: i32, b: i32, c: i32, d: i32) -> u8 {
+    match (a.signum(), b.signum(), c.signum(), d.signum()) {
+        (0, 1, -1, 0) => 1,
+        (-1, 0, 0, -1) => 2,
+        (0, -1, 1, 0) => 3,
+        _ => 0,
+    }
+}
+
+/// The RGBA picture of `width` by `height` turned by `turn` quarter turns clockwise.
+pub fn upright(turn: u8, width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (width as usize, height as usize);
+    if turn.is_multiple_of(4) || w == 0 || h == 0 || pixels.len() != w * h * 4 {
+        return (width, height, pixels);
+    }
+    let (to_w, to_h) = if turn % 2 == 1 { (h, w) } else { (w, h) };
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..to_h {
+        for x in 0..to_w {
+            let (from_x, from_y) = match turn % 4 {
+                1 => (y, h - 1 - x),
+                2 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            let at = (from_y * w + from_x) * 4;
+            out.extend_from_slice(&pixels[at..at + 4]);
+        }
+    }
+    let size = |v: usize| u32::try_from(v).unwrap_or(0);
+    (size(to_w), size(to_h), out)
+}
+
+/// A clip being read on a thread of its own: a large or slow file's header does not hold up
+/// the caller.
+#[derive(Debug)]
+pub struct Opening(Receiver<Result<Clip, ClipError>>);
+
+impl Opening {
+    /// Starts reading `path`; `wake` is called once it is done.
+    pub fn start(path: &Path, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let path = path.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-video-open".into())
+            .spawn(move || {
+                let _ = tx.send(Clip::open(&path));
+                wake();
+            });
+        if let Err(e) = spawned {
+            log::warn!("video header thread: {e}");
+        }
+        Self(rx)
+    }
+
+    /// The clip, once; `None` while it is being read.
+    pub fn take(&mut self) -> Option<Result<Clip, ClipError>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(ClipError::Open("the reader stopped".into())))
+            }
+        }
+    }
 }
 
 /// Presentation times of one track's samples.
@@ -192,6 +261,11 @@ pub struct AudioConfig {
 
 pub struct Clip {
     reader: Mp4Reader<BufReader<File>>,
+    /// Quarter turns clockwise a picture takes to stand upright (a phone held upright films
+    /// sideways and says so in the header). `info` has the upright size.
+    pub turn: u8,
+    /// The size of the pictures as they are stored.
+    pub coded: (u32, u32),
     pub info: ClipInfo,
     pub video: VideoConfig,
     pub video_times: Timeline,
@@ -228,7 +302,7 @@ impl Clip {
     }
 
     fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
-        let (video, video_times, width, height, fps) = {
+        let (video, video_times, width, height, fps, turn) = {
             let track = reader
                 .tracks()
                 .values()
@@ -266,6 +340,10 @@ impl Clip {
                 u32::from(track.width()),
                 u32::from(track.height()),
                 track.frame_rate() as f32,
+                {
+                    let m = &track.trak.tkhd.matrix;
+                    turn_of(m.a, m.b, m.c, m.d)
+                },
             )
         };
         if video_times.is_empty() {
@@ -292,6 +370,12 @@ impl Clip {
         };
         let origin = video_times.pts_ms.iter().copied().min().unwrap_or(0);
         let duration_ms = video_times.end_ms().saturating_sub(origin);
+        let coded = (width, height);
+        let (width, height) = if turn % 2 == 1 {
+            (height, width)
+        } else {
+            coded
+        };
         let info = ClipInfo {
             width,
             height,
@@ -301,6 +385,8 @@ impl Clip {
         };
         Ok(Self {
             reader,
+            turn,
+            coded,
             info,
             video,
             video_times,
@@ -308,6 +394,10 @@ impl Clip {
             audio,
             audio_times,
         })
+    }
+
+    pub(crate) fn reader_ref(&self) -> &Mp4Reader<BufReader<File>> {
+        &self.reader
     }
 
     /// The reader, for copying samples as they are ([`crate::trim`]).

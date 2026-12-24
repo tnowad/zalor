@@ -112,7 +112,32 @@ impl VideoPlayer {
         wake: Arc<dyn Fn() + Send + Sync>,
         sound: bool,
     ) -> Result<Self, ClipError> {
-        let clip = Clip::open(path)?;
+        Self::start(Clip::open(path)?, output, wake, sound)
+    }
+
+    /// [`Self::open`] for a clip already read ([`crate::Opening`]).
+    pub fn from_clip(
+        clip: Clip,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, ClipError> {
+        Self::start(clip, output, wake, true)
+    }
+
+    /// [`Self::open_silent`] for a clip already read.
+    pub fn from_clip_silent(
+        clip: Clip,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, ClipError> {
+        Self::start(clip, Box::new(Silent), wake, false)
+    }
+
+    fn start(
+        clip: Clip,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        sound: bool,
+    ) -> Result<Self, ClipError> {
         let video = VideoStream::new()?;
         let audio_stream = sound.then(|| AudioStream::new(&clip)).flatten();
         let mut audio = Player::new(output);
@@ -365,12 +390,14 @@ impl Engine {
 
     fn publish(&self, frame: &DecodedFrame) {
         let rgba = frame.image.to_rgba();
+        let (width, height, pixels) =
+            crate::clip::upright(self.clip.turn, rgba.width, rgba.height, rgba.pixels);
         let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
         *lock(&self.shared.frame) = Some(Arc::new(VideoFrame {
             generation,
-            width: rgba.width,
-            height: rgba.height,
-            rgba: rgba.pixels,
+            width,
+            height,
+            rgba: pixels,
             pts_ms: frame.pts_ms,
         }));
         (self.wake)();

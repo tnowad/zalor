@@ -40,9 +40,31 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
         .rev()
         .find(|&i| clip.video_times.pts_ms[i] < end_ms + origin)
         .ok_or(ClipError::Damaged("nothing to keep"))?;
-    let audio: Vec<usize> = (0..clip.audio_times.len())
-        .filter(|&i| (start..end_ms).contains(&clip.audio_times.pts_ms[i]))
-        .collect();
+    // The sound an encoder puts in front of the first real one, which the source's edit list
+    // skips. The new file has none, so the sound is taken that much later: the frame nearest to
+    // where the picture starts comes first. An AAC frame is 1024 samples.
+    let audio: Vec<usize> = {
+        let (priming, half) = clip.audio.as_ref().map_or((0, 0), |a| {
+            let track = clip.reader_ref().tracks().get(&a.track_id);
+            track.map_or((0, 0), |t| {
+                let scale = u64::from(t.timescale().max(1));
+                let skipped = t
+                    .trak
+                    .edts
+                    .as_ref()
+                    .and_then(|e| e.elst.as_ref())
+                    .and_then(|e| e.entries.iter().find(|e| e.media_time < 1 << 31))
+                    .map_or(0, |e| e.media_time);
+                (skipped * 1000 / scale, 512 * 1000 / scale)
+            })
+        });
+        (0..clip.audio_times.len())
+            .filter(|&i| {
+                let at = (clip.audio_times.pts_ms[i] + half).checked_sub(priming);
+                at.is_some_and(|at| (start..end_ms).contains(&at))
+            })
+            .collect()
+    };
 
     // A sound track zalor cannot read would be left out without a word.
     let has_sound = clip
@@ -59,8 +81,8 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
     let video_id = clip.video.track_id;
     let audio_id = clip.audio.as_ref().map(|a| a.track_id);
     let video = AvcConfig {
-        width: u16::try_from(clip.info.width).map_err(|e| failed(&e))?,
-        height: u16::try_from(clip.info.height).map_err(|e| failed(&e))?,
+        width: u16::try_from(clip.coded.0).map_err(|e| failed(&e))?,
+        height: u16::try_from(clip.coded.1).map_err(|e| failed(&e))?,
         seq_param_set: clip.video.sps.clone(),
         pic_param_set: clip.video.pps.clone(),
     };
@@ -130,7 +152,7 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
     let turn = [
         matrix.a, matrix.b, matrix.u, matrix.c, matrix.d, matrix.v, matrix.x, matrix.y, matrix.w,
     ];
-    set_matrix(target, turn).map_err(|e| failed(&e))
+    finish_header(target, turn).map_err(|e| failed(&e))
 }
 
 /// The header of the new file.
@@ -227,8 +249,10 @@ fn find(
     Ok(None)
 }
 
-/// Writes `matrix` into the header of the first track of the MP4 at `path`.
-fn set_matrix(path: &Path, matrix: [i32; 9]) -> std::io::Result<()> {
+/// What the writer leaves out of the header of the MP4 at `path`: the turn of its first track
+/// (`matrix`), and that the picture's composition offsets may be negative (`ctts` version 1;
+/// as version 0 they read as huge numbers in a strict player).
+fn finish_header(path: &Path, matrix: [i32; 9]) -> std::io::Result<()> {
     let mut file = File::options().read(true).write(true).open(path)?;
     let end = file.metadata()?.len();
     let Some((moov, moov_end)) = find(&mut file, 0, end, *b"moov")? else {
@@ -247,12 +271,22 @@ fn set_matrix(path: &Path, matrix: [i32; 9]) -> std::io::Result<()> {
     let skip = if version[0] == 1 { 52 } else { 40 };
     file.seek(SeekFrom::Start(tkhd + skip))?;
     let bytes: Vec<u8> = matrix.iter().flat_map(|n| n.to_be_bytes()).collect();
-    file.write_all(&bytes)
+    file.write_all(&bytes)?;
+    let mut at = (trak, trak_end);
+    for name in [*b"mdia", *b"minf", *b"stbl", *b"ctts"] {
+        let Some(inside) = find(&mut file, at.0, at.1, name)? else {
+            return Ok(());
+        };
+        at = inside;
+    }
+    file.seek(SeekFrom::Start(at.0))?;
+    file.write_all(&[1])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clip::upright;
     use crate::poster::frame_at;
     use crate::testing::{TempClip, picture_number_of_rgb, sample_clip};
 
@@ -286,8 +320,15 @@ mod tests {
         trim(source.path(), target.path(), 0, before.info.duration_ms).unwrap();
         let after = Clip::open(target.path()).unwrap();
         assert_eq!(after.video_origin_ms, 0);
+        // The delay taken off leaves offsets below zero, which only version 1 may hold.
+        let bytes = std::fs::read(target.path()).unwrap();
+        let ctts = bytes.windows(4).position(|w| w == b"ctts").unwrap();
+        assert_eq!(bytes[ctts + 4], 1);
         assert_eq!(after.video_times.len(), before.video_times.len());
         assert!(after.info.has_audio);
+        // The one frame the encoder put in front, which the source's edit list skips, is left
+        // out: the sound would otherwise come that much after the picture.
+        assert_eq!(after.audio_times.len(), before.audio_times.len() - 1);
     }
 
     #[test]
@@ -303,11 +344,33 @@ mod tests {
     fn the_turn_of_a_portrait_video_is_kept() {
         let source = TempClip::new(&sample_clip(10, 10, 5, false));
         let quarter = [0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x4000_0000];
-        set_matrix(source.path(), quarter).unwrap();
+        finish_header(source.path(), quarter).unwrap();
         let target = TempClip::new(b"");
         trim(source.path(), target.path(), 0, 500).unwrap();
         let mut clip = Clip::open(target.path()).unwrap();
         let m = &clip.reader().tracks()[&1].trak.tkhd.matrix;
         assert_eq!((m.a, m.b, m.c, m.d), (0, 0x10000, -0x10000, 0));
+    }
+
+    #[test]
+    fn a_portrait_video_has_an_upright_size_cover_and_picture() {
+        let source = TempClip::new(&sample_clip(10, 10, 5, false));
+        let quarter = [0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x4000_0000];
+        finish_header(source.path(), quarter).unwrap();
+        let mut clip = Clip::open(source.path()).unwrap();
+        assert_eq!((clip.info.width, clip.info.height), (48, 64));
+        let (w, h, _) = frame_at(&mut clip, 0).unwrap();
+        assert_eq!((w, h), (48, 64));
+        // A trimmed copy stores its pictures as they were, with the same turn.
+        let target = TempClip::new(b"");
+        trim(source.path(), target.path(), 0, 500).unwrap();
+        let after = Clip::open(target.path()).unwrap();
+        assert_eq!((after.coded, after.turn), ((64, 48), 1));
+        // Two by one, `a b`: turned once it reads downwards, three times upwards.
+        let row = vec![1, 1, 1, 1, 2, 2, 2, 2];
+        assert_eq!(upright(1, 2, 1, row.clone()), (1, 2, row.clone()));
+        let back = vec![2, 2, 2, 2, 1, 1, 1, 1];
+        assert_eq!(upright(3, 2, 1, row.clone()), (1, 2, back.clone()));
+        assert_eq!(upright(2, 2, 1, row), (2, 1, back));
     }
 }

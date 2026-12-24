@@ -1,7 +1,7 @@
 //! The poster picture of a clip: its first decoded frame, for the thumbnail of a video message
 //! that is about to be sent (`/api/message/video/thumb/upload`).
 
-use crate::clip::{Clip, ClipError};
+use crate::clip::{Clip, ClipError, upright};
 use crate::pipeline::VideoStream;
 
 /// The first picture of `clip` as RGBA, with its size.
@@ -11,7 +11,7 @@ pub fn first_frame(clip: &mut Clip) -> Result<(u32, u32, Vec<u8>), ClipError> {
         .next_frame(clip)?
         .ok_or(ClipError::Damaged("no picture could be decoded"))?;
     let rgba = frame.image.to_rgba();
-    Ok((rgba.width, rgba.height, rgba.pixels))
+    Ok(upright(clip.turn, rgba.width, rgba.height, rgba.pixels))
 }
 
 /// The picture shown at `ms`, as RGBA with its size: the first at or after it, else the last.
@@ -32,7 +32,7 @@ pub fn frame_at(clip: &mut Clip, ms: u64) -> Result<(u32, u32, Vec<u8>), ClipErr
     let rgba = last
         .ok_or(ClipError::Damaged("no picture could be decoded"))?
         .to_rgba();
-    Ok((rgba.width, rgba.height, rgba.pixels))
+    Ok(upright(clip.turn, rgba.width, rgba.height, rgba.pixels))
 }
 
 #[cfg(test)]
