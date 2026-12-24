@@ -210,7 +210,10 @@ impl State {
                 .then(|| cached.messages.first().map(|m| m.ts))
                 .flatten();
             let conv = cached.conv.clone();
-            let before = self.before(&conv);
+            let Some(first) = cached.messages.first() else {
+                continue;
+            };
+            let before = self.before(&conv, first);
             let added = self.caught(&conv, &before, |s| {
                 for message in cached.messages {
                     let id = message.server_id.clone();

@@ -126,7 +126,7 @@ impl<P: Platform> Runner<P> {
             Err(e) => {
                 return self.sign_in_failed(
                     restored,
-                    format!("Cannot build the HTTP client: {e}"),
+                    zalor_ui::i18n::tf("err.http_client", &[("e", &e.to_string())]),
                     t(phrases::SESSION_UNREADABLE).into(),
                 );
             }
@@ -136,7 +136,7 @@ impl<P: Platform> Runner<P> {
             Err(e) => {
                 return self.sign_in_failed(
                     restored,
-                    format!("The session key is unusable: {e}"),
+                    zalor_ui::i18n::tf("err.session_key", &[("e", &e.to_string())]),
                     t(phrases::SESSION_UNREADABLE).into(),
                 );
             }
