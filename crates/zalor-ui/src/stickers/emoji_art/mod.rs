@@ -46,7 +46,7 @@ const SCALE: f32 = 1.25;
 /// See [`append_cluster`]: too small to see, big enough that sections do not merge.
 const NO_MERGE: f32 = 0.001;
 /// First code point of the emoticon markers (Supplementary Private Use Area-A, which no bundled
-/// font uses); marker `n` names `super::composer::shortcuts::EMOTICONS[n]`.
+/// font uses); marker `n` names `crate::composer::shortcuts::EMOTICONS[n]`.
 const MARKER_BASE: u32 = 0xF_0000;
 
 /// The uploaded sheet.

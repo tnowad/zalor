@@ -24,11 +24,11 @@ use std::sync::OnceLock;
 use egui::{FontData, FontDefinitions, FontFamily, FontTweak};
 
 /// Inter Regular 4.001, from craft-libs `crates/ui-contract/fonts/inter` at the pinned rev.
-pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+pub const INTER_REGULAR: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
 
 /// `Inter-SemiBold`, from the upstream Inter 4.0 release (`extras/ttf/Inter-SemiBold.ttf`),
 /// subset with `pyftsubset` to the same code points as the bundled Regular.
-pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
+pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
 
 /// Uncompressed size of the bundled `Phosphor.ttf`.
 const PHOSPHOR_LEN: usize = 488_636;
@@ -42,7 +42,7 @@ pub fn phosphor() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
         decompress(
-            include_bytes!("../assets/fonts/Phosphor.ttf.br"),
+            include_bytes!("../../assets/fonts/Phosphor.ttf.br"),
             PHOSPHOR_LEN,
         )
     })
@@ -54,7 +54,7 @@ pub fn noto_color_emoji() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
         decompress(
-            include_bytes!("../assets/fonts/Noto-COLRv1.ttf.br"),
+            include_bytes!("../../assets/fonts/Noto-COLRv1.ttf.br"),
             NOTO_COLOR_EMOJI_LEN,
         )
     })

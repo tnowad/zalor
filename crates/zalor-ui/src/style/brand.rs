@@ -7,7 +7,7 @@ use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{Color32, Context, Id, Painter, Rect, TextureHandle, TextureOptions};
 
 /// The 128 px app icon, rendered from `packaging/icons/io.github.tnowad.Zalor.svg`.
-pub const ICON_PNG: &[u8] = include_bytes!("../../../packaging/icons/png/128x128.png");
+pub const ICON_PNG: &[u8] = include_bytes!("../../../../packaging/icons/png/128x128.png");
 
 /// The icon's gradient stops: indigo to teal.
 pub const INDIGO: Color32 = Color32::from_rgb(0x4f, 0x46, 0xe5);

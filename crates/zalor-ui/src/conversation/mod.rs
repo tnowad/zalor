@@ -1,5 +1,17 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
+pub(crate) mod chat_bg;
+pub(crate) mod composer;
+pub(crate) mod e2ee;
+pub(crate) mod info_panel;
+pub(crate) mod jump_buttons;
+pub(crate) mod last_pos;
+pub(crate) mod pin_banner;
+pub(crate) mod presence;
+pub(crate) mod sharing_ui;
+pub(crate) mod special_chat;
+pub(crate) mod vanish_ui;
+
 use crate::i18n::{t, tf};
 use egui::Ui;
 use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State, UserId};

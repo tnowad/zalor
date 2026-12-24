@@ -5,6 +5,13 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+pub(crate) mod frame_stats;
+pub(crate) mod lifecycle;
+pub(crate) mod model;
+pub mod shortcuts;
+pub(crate) mod window_state;
+pub(crate) mod wiring;
+
 use crate::clock::Instant;
 use std::sync::Arc;
 

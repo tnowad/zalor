@@ -7,6 +7,19 @@
 //! The rules for what other apps send in (URIs, names, text) live here too, so that they are
 //! tested on the desktop.
 
+#[cfg(target_os = "android")]
+pub(crate) mod android;
+#[cfg(target_os = "android")]
+pub(crate) mod android_ime;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod files;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod ime_bridge;
+pub(crate) mod keyboard;
+pub(crate) mod platform_call;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod web_back;
+
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};

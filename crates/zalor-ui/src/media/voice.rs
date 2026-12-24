@@ -790,11 +790,11 @@ mod tests {
         for (key, bytes) in [
             (
                 "adts",
-                &include_bytes!("../../zalor-audio/tests/fixtures/tone.aac")[..],
+                &include_bytes!("../../../zalor-audio/tests/fixtures/tone.aac")[..],
             ),
             (
                 "m4a",
-                &include_bytes!("../../zalor-audio/tests/fixtures/tone.m4a")[..],
+                &include_bytes!("../../../zalor-audio/tests/fixtures/tone.m4a")[..],
             ),
         ] {
             assert_eq!(d.click(key), Click::Fetch);

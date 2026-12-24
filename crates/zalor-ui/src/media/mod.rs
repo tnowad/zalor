@@ -10,6 +10,16 @@
 //! for a repaint when a picture is ready, and the UI uploads it. Textures are kept in a bounded
 //! least-recently-used cache in the egui context.
 
+pub(crate) mod avatar;
+pub(crate) mod image_viewer;
+pub(crate) mod qr;
+pub(crate) mod qr_scan;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod video_viewer;
+pub(crate) mod voice;
+pub(crate) mod voice_rec;
+pub(crate) mod voice_text_ui;
+
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{Receiver, Sender, channel};

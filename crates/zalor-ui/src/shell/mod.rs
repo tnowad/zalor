@@ -6,6 +6,15 @@
 //! window exists (see [`crate::launch`]). New-message notices do not go through the hooks: the
 //! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
 
+pub(crate) mod activation;
+pub(crate) mod extra_notices;
+#[cfg(target_os = "android")]
+pub mod jni_policy;
+pub(crate) mod media_session;
+pub mod mobile_notify;
+pub mod mute;
+pub mod notify_rules;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
