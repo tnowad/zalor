@@ -110,6 +110,10 @@ pub struct SetupRecord {
     /// Registered, and the account's phone has not answered yet.
     #[serde(default)]
     pub awaiting_phone: bool,
+    /// The keys were taken and the phone has not been told (541/543) yet: zalor asks it
+    /// once by itself at the next connection.
+    #[serde(default)]
+    pub ask_owed: bool,
     /// Another device registered keys in this device's slot since.
     #[serde(default)]
     pub replaced: bool,

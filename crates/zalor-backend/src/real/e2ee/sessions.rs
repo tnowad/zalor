@@ -197,6 +197,7 @@ pub(super) async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeH
     let Some(mut next) = live.e2ee.store().local.clone() else {
         return;
     };
+    let old = next.registration_id;
     if let Err(e) = next.renew(&mut OsRng, map::now().millis()) {
         return log::warn!("e2ee: cannot make a new bundle: {e}");
     }
@@ -218,6 +219,11 @@ pub(super) async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeH
     next.registered = true;
     {
         let mut store = live.e2ee.store();
+        // Another process set new keys while this was on its way: those stay, and the next
+        // connection's 564 says which the server has.
+        if store.local.as_ref().map(|l| l.registration_id) != Some(old) {
+            return;
+        }
         store.local = Some(next);
         live.e2ee.save(&store);
     }
@@ -307,6 +313,8 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
             s.decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
         });
         if store.local.as_ref().map_or(0, |l| l.prekeys.len()) < before {
+            // Written before the store is let go: another process may write it next.
+            live.e2ee.save(&store);
             drop(store);
             after_prekey_use(&live);
             store = live.e2ee.store();
