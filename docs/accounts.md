@@ -23,14 +23,21 @@ makes a new one.
 `Command::Accounts(Switch)`:
 
 1. The UI hands over unsent composer text (drafts) and asks about a running recording. It does
-   not offer switching during a call.
+   not offer switching during a call, or while a message or file is still being sent: the result
+   of a send is heard only while its account is signed in. From the choice until the model holds
+   the next account, the window shows "Switching accounts" and notification buttons are refused.
 2. The backend mutes the old sign-in (its late tasks reach nothing), ends the connection, and
-   moves the session files.
+   moves the session files. Conversation ids repeat across accounts, so it then drops every
+   command until the model says it has applied step 3 (`AccountsCommand::Switched`): a send or
+   a read receipt queued for the old account is not carried out by the new one.
 3. `ClientEvent::AccountSwitched { next, cache }` clears the model through the code an account
    change already uses and puts the next account and its cached chats in, in one step. Just
    before clearing, the old account's state goes to the cache writer, which writes it at once.
    Messages not yet saved are not acknowledged, so the server delivers them again.
+   Dialogs, pickers, viewers, voice playback and a message selection left open are closed.
 4. The usual sign-in of a stored session follows.
+
+A message that failed to send is not kept across a switch.
 
 "Add account" does steps 1 and 2 without moving the active session, and shows the sign-in
 screen, with the remembered accounts under it. Closing the app at that point comes back to the
@@ -41,8 +48,10 @@ account that was active. A new sign-in replaces `session.json`; the old account 
 
 - **Log out this account** (the active one): as before (docs/settings.md), its login and data
   leave this computer. The others stay, and the sign-in screen lists them.
-- **Remove from this device** (another one): the same removal, without switching to it. The
-  session on Zalo's server is not revoked in either case.
+- **Remove from this device** (another one): the same removal, without switching to it, and
+  also what a sign-out keeps: imported history, saved bank accounts, the account's preferences
+  and its app lock passcode. Encrypted-chat keys and the record of trusted devices stay, as after
+  a sign-out. The session on Zalo's server is not revoked in either case.
 - An **expired session** shows on that account only; the prompt offers the others.
 
 ## Receiving
@@ -57,17 +66,22 @@ notifications and share sheet belong to the active account.
 
 The app lock is the device's: a passcode set under any account locks all of them, an account's
 own passcode first. Turning it off removes every one. After "Log out" on the lock screen with
-other accounts remembered, the next account to sign in starts locked. The hidden-chat PIN is
+other accounts remembered, after a lock that ended on a sign-in screen (the session was
+refused), and when the active account was added from the command line, the next account to sign
+in starts locked. The command line does not ask for the passcode. The hidden-chat PIN is
 Zalo's, per account, as before.
 
 ## Command line
 
 `zalor accounts` lists them. `--account <uid>` runs a command as that account without changing
 the active one. `zalor login --add` keeps the current account and adds another;
-`zalor --account <uid> logout` removes one.
+`zalor --account <uid> logout` removes one (the app deletes its files at its next start, and
+keeps what only "Remove from this device" deletes).
 
 ## Note on risk
 
 Using several accounts from one computer was flagged in docs/android/open-items.md as a possible
-reason for Zalo to restrict an account. zalor never connects two at once; nothing here was tried
-against Zalo's servers.
+reason for Zalo to restrict an account: all of them use the one device identity (the same
+`imei`, user agent and computer name), each with its own cookies and session key. The app never
+connects two at once; `zalor --account <uid> tail` or `sync` beside the running app does.
+Nothing here was tried against Zalo's servers.

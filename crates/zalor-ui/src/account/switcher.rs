@@ -30,8 +30,10 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
     if others.is_empty() && place == Place::Plain {
         return None;
     }
-    // A call is this account's: it ends first.
-    let free = state.call().is_none();
+    // A call is this account's, and so is a message on its way: they end first.
+    let in_call = state.call().is_some();
+    let sending = state.sending();
+    let free = !in_call && !sending;
     let p = theme::palette(ui);
     let caption = |ui: &mut Ui, words: &str| {
         ui.label(
@@ -96,7 +98,14 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
         }
     }
     if !free && (place == Place::Dialog || !others.is_empty()) {
-        caption(ui, t("accounts.in_call"));
+        caption(
+            ui,
+            t(if in_call {
+                "accounts.in_call"
+            } else {
+                "accounts.sending"
+            }),
+        );
     }
     asked
 }

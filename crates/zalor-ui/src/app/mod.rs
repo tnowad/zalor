@@ -268,6 +268,8 @@ pub struct UiApp {
     removing_account: Option<zalor_model::UserId>,
     /// Whoever signs in next has not been asked for the passcode yet ([`accounts`]).
     lock_due: bool,
+    /// A sign-in screen that listed accounts has been up since [`Self::lock_due`].
+    lock_listed: bool,
     /// The account "Log out" of the lock screen is on its way for.
     logging_out: Option<zalor_model::UserId>,
 }
@@ -365,6 +367,7 @@ impl UiApp {
             recording_visible: false,
             removing_account: None,
             lock_due: true,
+            lock_listed: false,
             logging_out: None,
             lifecycle: Lifecycle::new(surface),
             activator: Box::<crate::activation::NativeActivator>::default(),
@@ -642,7 +645,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
-        self.follow_account(&core);
+        self.follow_account(ui.ctx(), &mut core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
@@ -652,6 +655,13 @@ impl UiApp {
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
+        if core.state().switching_accounts() {
+            // Nothing of the account that is being left is shown or typed into.
+            accounts::switching_screen(ui);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -838,7 +848,7 @@ impl UiApp {
 
     /// When the account signs out, drops what was waiting to be sent from it: a share must not
     /// turn up for whoever signs in next.
-    fn follow_account(&mut self, core: &ModelCore) {
+    fn follow_account(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         let account = match core.state().session() {
             Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
             _ => None,
@@ -852,6 +862,7 @@ impl UiApp {
             self.conversation.composer_mut().drop_recording();
             self.leaving = None;
             self.gated = None;
+            self.close_account_overlays(ctx, core);
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)
@@ -865,6 +876,26 @@ impl UiApp {
         self.follow_account_prefs(account.as_deref());
         self.cover_accounts(core, account.as_deref());
         self.account = account;
+    }
+
+    /// What lies over the window, plays or waits for an answer on behalf of the account that
+    /// is leaving: none of it may act once another one is signed in.
+    fn close_account_overlays(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        image_viewer::close(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(command) = crate::video_viewer::close(ctx, core.state_mut()) {
+            core.dispatch(command);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = core;
+        crate::voice::forget();
+        crate::msg_select::forget(ctx);
+        self.attach.forget();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.file_jobs.forget();
+        self.open_gate = crate::storage_ui::OpenGate::default();
+        self.expired_logout = false;
+        self.removing_account = None;
     }
 
     /// What the views hold in memory is the previous account's: unsent text and recent emoji
@@ -900,7 +931,6 @@ impl UiApp {
         self.hidden_gate = crate::hidden_chats::PinGate::default();
         self.gated = None;
         self.pending_accept = None;
-        self.removing_account = None;
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted

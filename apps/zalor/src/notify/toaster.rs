@@ -242,8 +242,9 @@ impl Toaster for SystemToaster {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             let shown = std::mem::take(&mut *lock(&self.shown));
+            let calls = std::mem::take(&mut self.calls);
             if let Some(bus) = self.bus() {
-                for id in shown.by_conv.into_values() {
+                for id in shown.by_conv.into_values().chain(calls.into_values()) {
                     bus.close(id);
                 }
             }

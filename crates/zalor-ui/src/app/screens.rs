@@ -94,6 +94,14 @@ impl UiApp {
         {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
+            // Another account's scan lists its files and could delete them.
+            let account = core.state().account().map(|a| a.user_id.as_str());
+            if !self.storage_status.account.is_empty()
+                && account != Some(self.storage_status.account.as_str())
+            {
+                self.storage_status.report = None;
+                self.storage_status.outcome = None;
+            }
         }
         if let Some(desktop) = &mut self.desktop {
             crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());

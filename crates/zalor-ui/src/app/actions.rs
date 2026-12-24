@@ -16,8 +16,9 @@ impl UiApp {
             Session::QrLogin(_) => crate::app_lock_ui::Who::LoginScreen,
             Session::SignedOut => crate::app_lock_ui::Who::Unknown,
         };
+        let was_locked = self.lock.is_locked();
         self.lock.sync(who, &self.app_prefs.app_lock, time);
-        self.lock_after_logout(core);
+        self.follow_lock(core, was_locked);
         if !self.lock.is_locked() {
             self.answer_pending(core);
             return false;
@@ -64,6 +65,7 @@ impl UiApp {
             }
             // The other accounts stay, behind their lock.
             self.lock_due = true;
+            self.lock_listed = false;
             self.logging_out = user.as_deref().map(zalor_model::UserId::new);
             core.dispatch(Command::Logout);
         }

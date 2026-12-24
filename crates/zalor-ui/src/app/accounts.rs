@@ -20,15 +20,24 @@ impl UiApp {
         }
         match command {
             AccountsCommand::Remove(uid) => self.removing_account = Some(uid),
-            // Asks first about a recording in the chat that goes away.
-            command => self.leave(core, Leave::Account(command)),
+            // A message on its way is this account's too: the rows say to wait for it.
+            command if !core.state().sending() => {
+                // Asks first about a recording in the chat that goes away.
+                self.leave(core, Leave::Account(command));
+            }
+            _ => {}
         }
     }
 
     /// Hands over what is still in the window, then asks the client to change accounts.
     pub(super) fn change_account(&mut self, core: &mut ModelCore, command: AccountsCommand) {
+        // Either may have started while a question was open.
+        if core.state().call().is_some() || core.state().sending() {
+            return;
+        }
         self.conversation.composer_mut().flush_draft(core);
         self.dialog = None;
+        core.state_mut().begin_account_switch();
         core.dispatch(Command::Accounts(command));
     }
 
@@ -65,9 +74,22 @@ impl UiApp {
         if let Some(choice) = choice {
             self.removing_account = None;
             if choice == Choice::Confirm {
-                Arc::make_mut(&mut self.app_prefs.app_lock).remove(uid.as_str());
+                self.forget_account_here(uid.as_str());
                 core.dispatch(Command::Accounts(AccountsCommand::Remove(uid)));
             }
+        }
+    }
+
+    /// What the window and the app keep of an account that is removed from this device; the
+    /// client removes the login, the chats and the files.
+    fn forget_account_here(&mut self, uid: &str) {
+        Arc::make_mut(&mut self.app_prefs.app_lock).remove(uid);
+        Arc::make_mut(&mut self.app_prefs.accounts).remove(uid);
+        Arc::make_mut(&mut self.app_prefs.sync_handled).remove(uid);
+        if let Some(desktop) = &mut self.desktop {
+            desktop.hooks.app_prefs_changed(&self.app_prefs);
+            self.reported_app_prefs = self.app_prefs.clone();
+            desktop.hooks.forget_account(uid);
         }
     }
 
@@ -89,6 +111,14 @@ impl UiApp {
         let Some(current) = account.filter(|_| !core.state().other_accounts().is_empty()) else {
             return;
         };
+        // "Log out" on the lock screen took its passcode away: it does not come back.
+        if self
+            .logging_out
+            .as_ref()
+            .is_some_and(|u| u.as_str() == current)
+        {
+            return;
+        }
         let store = &self.app_prefs.app_lock;
         let all = Self::everyone(core, current);
         let Some(entry) = store
@@ -123,10 +153,17 @@ impl UiApp {
         }
     }
 
-    /// After a start, or a "Log out" from the lock screen, the next account to show up is
-    /// locked: the sign-in screen in between must not be a way past the lock.
-    pub(super) fn lock_after_logout(&mut self, core: &ModelCore) {
+    /// The lock is not left behind by a screen on the way to another account: after a start, a
+    /// "Log out" from the lock screen or a lock that ended with a sign-in screen, the account
+    /// picked there is locked.
+    pub(super) fn follow_lock(&mut self, core: &ModelCore, was_locked: bool) {
+        let others = !core.state().other_accounts().is_empty();
         let Session::SignedIn(account) = core.state().session() else {
+            self.logging_out = None;
+            if was_locked && !self.lock.is_locked() {
+                self.lock_due = true;
+            }
+            self.lock_listed |= self.lock_due && others;
             return;
         };
         // Still the frames of the account that is being logged out.
@@ -134,14 +171,35 @@ impl UiApp {
             return;
         }
         self.logging_out = None;
-        if self.lock_due && !self.lock.is_locked() && !core.state().other_accounts().is_empty() {
-            let user = account.user_id.as_str();
-            self.cover_accounts(core, Some(user));
-            self.lock.lock_now(user, &self.app_prefs.app_lock);
+        if !self.lock_due {
+            return;
+        }
+        let user = account.user_id.as_str();
+        if !self.lock.is_locked() {
+            if self.lock_listed || others {
+                self.cover_accounts(core, Some(user));
+                self.lock.lock_now(user, &self.app_prefs.app_lock);
+            } else if !self.app_prefs.app_lock.is_empty()
+                && self.app_prefs.app_lock.get(user).is_none()
+            {
+                // An account `zalor login --add` made the active one has no passcode until
+                // the others are listed.
+                return;
+            }
         }
         // From here the lock screen decides.
         self.lock_due = false;
+        self.lock_listed = false;
     }
+}
+
+/// In place of the window while the client changes accounts.
+pub(super) fn switching_screen(ui: &mut egui::Ui) {
+    egui::CentralPanel::default().show(ui, |ui| {
+        ui.centered_and_justified(|ui| {
+            ui.label(t("accounts.switching"));
+        });
+    });
 }
 
 fn store_lacks(store: &zalor_model::app_lock::LockStore, user: &UserId) -> bool {
@@ -151,7 +209,7 @@ fn store_lacks(store: &zalor_model::app_lock::LockStore, user: &UserId) -> bool 
 #[cfg(test)]
 mod tests {
     use zalor_model::app_lock::LockEntry;
-    use zalor_model::{Account, ClientEvent, RememberedAccount};
+    use zalor_model::{Account, ClientEvent, RememberedAccount, Timestamp};
 
     use super::super::back::tests::{CONV, Screen};
     use super::*;
@@ -280,5 +338,111 @@ mod tests {
         });
         s.settle();
         assert!(!s.rig.app.lock.is_locked());
+    }
+
+    fn switched(s: &mut Screen) {
+        s.rig.events.send(ClientEvent::AccountSwitched {
+            next: Some(two()),
+            cache: None,
+        });
+        s.settle();
+    }
+
+    #[test]
+    fn a_message_on_its_way_holds_the_switch() {
+        let mut s = screen(1000.0);
+        let model = s.rig.app.model().clone();
+        model
+            .lock()
+            .state_mut()
+            .send_text(&zalor_model::ConvId::new(CONV), "đang gửi", Timestamp(1))
+            .expect("a send");
+        do_(&mut s, AccountsCommand::Switch(UserId::new("two")));
+        do_(&mut s, AccountsCommand::Add);
+        s.settle();
+        assert!(asked(&s).is_empty());
+        assert!(!model.lock().state().switching_accounts());
+    }
+
+    #[test]
+    fn nothing_acts_on_the_old_account_while_the_switch_is_under_way() {
+        let mut s = screen(1000.0);
+        let model = s.rig.app.model().clone();
+        let conv = zalor_model::ConvId::new(CONV);
+        do_(&mut s, AccountsCommand::Switch(UserId::new("two")));
+        assert!(model.lock().state().switching_accounts());
+        s.settle();
+        while s.rig.commands.try_recv().is_ok() {}
+        let reply = crate::shell::ShellRequest::Reply {
+            conv: conv.clone(),
+            text: "trả lời".into(),
+        };
+        let applied = crate::shell::apply_conversation_request(&model, &reply, false);
+        assert!(applied == crate::shell::Applied::Refused);
+        s.frame(vec![egui::Event::Text("gõ vào đâu".into())]);
+        s.settle();
+        assert!(s.rig.commands.try_recv().is_err());
+        switched(&mut s);
+        assert!(!model.lock().state().switching_accounts());
+    }
+
+    #[test]
+    fn what_was_left_open_closes_with_the_account() {
+        let mut s = screen(1000.0);
+        let item = crate::image_viewer::ViewerItem {
+            url: "https://p.test/a".into(),
+            name: "a.jpg".into(),
+            thumb_url: "https://p.test/t".into(),
+            origin: None,
+        };
+        crate::image_viewer::open(&s.ctx, vec![item], 0);
+        assert!(crate::image_viewer::is_open(&s.ctx));
+        s.rig.app.expired_logout = true;
+        switched(&mut s);
+        assert!(!crate::image_viewer::is_open(&s.ctx));
+        assert!(!s.rig.app.expired_logout);
+    }
+
+    #[test]
+    fn a_lock_that_ended_on_the_sign_in_screen_asks_the_next_account() {
+        let mut s = screen(1000.0);
+        lock_me(&mut s);
+        s.settle();
+        s.rig.app.lock.lock_now("me", &s.rig.app.app_prefs.app_lock);
+        assert!(s.rig.app.lock.is_locked());
+        // The server refused the session while the window was locked.
+        s.rig.events.send(ClientEvent::LoggedOut { reason: None });
+        s.settle();
+        s.rig.events.send(other());
+        s.settle();
+        assert!(!s.rig.app.lock.is_locked());
+        switched(&mut s);
+        assert!(s.rig.app.lock.is_locked());
+    }
+
+    #[test]
+    fn an_account_the_command_line_added_is_locked_too() {
+        let mut s = Screen::with_chat(1000.0);
+        let store = Arc::make_mut(&mut s.rig.app.app_prefs.app_lock);
+        store.set("two", LockEntry::with_iterations("1234", [3; 16], 20));
+        // As at a start: the others are not listed yet.
+        s.rig.app.lock_due = true;
+        s.settle();
+        assert!(!s.rig.app.lock.is_locked());
+        s.rig.events.send(other());
+        s.settle();
+        assert!(s.rig.app.lock.is_locked());
+        assert!(s.rig.app.app_prefs.app_lock.get("me").is_some());
+    }
+
+    #[test]
+    fn the_logged_out_accounts_passcode_does_not_come_back() {
+        let mut s = screen(1000.0);
+        lock_me(&mut s);
+        s.settle();
+        Arc::make_mut(&mut s.rig.app.app_prefs.app_lock).remove("me");
+        s.rig.app.logging_out = Some(UserId::new("me"));
+        s.settle();
+        assert!(s.rig.app.app_prefs.app_lock.get("me").is_none());
     }
 }

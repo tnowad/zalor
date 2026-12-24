@@ -363,6 +363,11 @@ thread_local! {
     static DECK: RefCell<Option<Deck>> = const { RefCell::new(None) };
 }
 
+/// Stops playback and drops what the deck holds of the account that is leaving.
+pub(crate) fn forget() {
+    DECK.with(|cell| cell.borrow_mut().take());
+}
+
 /// Runs `f` on the UI thread's deck, made on first use.
 pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
     DECK.with(|cell| {

@@ -293,6 +293,12 @@ impl DesktopHooks for Hooks {
         }
     }
 
+    fn forget_account(&mut self, uid: &str) {
+        if let Some(storage) = &self.storage {
+            storage.forget_account(uid);
+        }
+    }
+
     fn storage_status(&mut self) -> StorageStatus {
         self.storage
             .as_ref()
@@ -689,6 +695,7 @@ fn with_string<R: Default>(
 /// The conversation, if a notification button may still act on it.
 fn actionable(state: &State, conv: &ConvId) -> bool {
     state.account().is_some()
+        && !state.switching_accounts()
         && state.conversation(conv).is_some()
         && !state.is_hidden(conv)
         && !zalor_ui::app_lock_ui::is_locked()
