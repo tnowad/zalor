@@ -42,7 +42,7 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
         Format::Wav => wav(bytes),
         Format::Mp3 => mp3(bytes),
         Format::Aac => aac::adts(bytes),
-        Format::Mp4 => std::panic::catch_unwind(|| aac::m4a(bytes))
+        Format::Mp4 => zalo_redact::catching(|| aac::m4a(bytes))
             .unwrap_or(Err(DecodeError::Damaged("bad MP4 file"))),
         Format::Ogg => ogg_opus::decode(bytes),
         other => Err(DecodeError::Unsupported(other)),

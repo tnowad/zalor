@@ -20,6 +20,8 @@ use crate::{avatar, icons, input_mode, modal, theme};
 /// What the user asked for in the call bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallAction {
+    /// The system's page about this app, to allow what it was refused.
+    AppSettings,
     Answer,
     /// Answer a video call with the camera off.
     AnswerVoiceOnly,
@@ -168,6 +170,31 @@ pub fn show(
     // The duration (and the ringing state) change without client events.
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(500));
+    action
+}
+
+/// Under the call's bar while the system does not let zalor use the microphone.
+pub(crate) fn microphone_off(ui: &mut Ui) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-call-mic-off", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let text = RichText::new(t("call.mic_off")).color(p.on_primary);
+                ui.add(egui::Label::new(text).wrap());
+            },
+            |ui| {
+                if ui
+                    .add(call_button(ui, t("call.open_settings"), overlay::FILL))
+                    .clicked()
+                {
+                    action = Some(CallAction::AppSettings);
+                }
+            },
+        );
+    });
     action
 }
 

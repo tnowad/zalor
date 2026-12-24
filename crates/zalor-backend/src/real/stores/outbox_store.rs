@@ -129,7 +129,11 @@ pub(in crate::real) enum Payload {
         hd: bool,
     },
     Files(Vec<QueuedFile>),
-    Videos(Vec<QueuedFile>),
+    Videos {
+        files: Vec<QueuedFile>,
+        /// Where each video's poster is taken, in milliseconds.
+        cover_ms: u32,
+    },
     Voice {
         file: QueuedFile,
         duration_ms: u32,
@@ -148,7 +152,7 @@ pub(in crate::real) enum Payload {
 impl Payload {
     pub(in crate::real) fn files(&self) -> &[QueuedFile] {
         match self {
-            Self::Photos { files, .. } | Self::Files(files) | Self::Videos(files) => files,
+            Self::Photos { files, .. } | Self::Files(files) | Self::Videos { files, .. } => files,
             Self::Voice { file, .. } => std::slice::from_ref(file),
             _ => &[],
         }
@@ -156,7 +160,7 @@ impl Payload {
 
     pub(in crate::real) fn files_mut(&mut self) -> &mut [QueuedFile] {
         match self {
-            Self::Photos { files, .. } | Self::Files(files) | Self::Videos(files) => files,
+            Self::Photos { files, .. } | Self::Files(files) | Self::Videos { files, .. } => files,
             Self::Voice { file, .. } => std::slice::from_mut(file),
             _ => &mut [],
         }

@@ -4,9 +4,9 @@ use crate::real::{
     Arc, ClientEvent, Command, Live, Platform, Runner, ThreadKind, UserId, account_security,
     actions, attach, auto_reply, call, catalog, chat_list, composer, contacts, e2ee, emit_to,
     fetch_media, files, gif, group_admin, group_cache, group_create, group_invite, group_tools,
-    link, load_conversations, load_group_history, load_synced_history, map, mark_group_read,
-    my_profile, outbox, presence, privacy, recent_store, social, t, todo, translate, vanish,
-    voice_text,
+    link, load_conversations, load_group_history, load_synced_history, local_history, map,
+    mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
+    translate, vanish, voice_text,
 };
 
 impl<P: Platform> Runner<P> {
@@ -66,7 +66,7 @@ impl<P: Platform> Runner<P> {
                 }
                 (Some(live), Some((ThreadKind::User, uid))) => {
                     let uid = uid.to_owned();
-                    tokio::spawn(load_synced_history(live, conv, uid, before));
+                    tokio::spawn(load_synced_history(live, conv, uid, before, limit));
                 }
                 (None, _) => self.emit(ClientEvent::HistoryUnavailable {
                     conv,
@@ -77,6 +77,35 @@ impl<P: Platform> Runner<P> {
                     reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
+            Command::LoadHistoryUntil {
+                conv,
+                target,
+                before,
+            } => {
+                if let Some(live) = live {
+                    tokio::spawn(local_history::load_until(live, conv, target, before));
+                } else {
+                    // The log waits for an answer before it loads anything else.
+                    self.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
+                }
+            }
+            Command::SearchHistory {
+                conv,
+                query,
+                filter,
+            } => {
+                if let Some(live) = live {
+                    let asked = live
+                        .history_searches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
+                    tokio::spawn(local_history::search(live, conv, query, filter, asked));
+                }
+            }
             Command::SendText {
                 conv,
                 local_id,

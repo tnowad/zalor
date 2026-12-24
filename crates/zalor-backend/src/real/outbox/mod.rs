@@ -15,6 +15,7 @@
 //! The model is told the whole queue on every change ([`ClientEvent::Outbox`]).
 
 pub(super) mod classify;
+mod copies;
 mod pump;
 mod rows;
 

@@ -85,6 +85,14 @@ zalo_redact::redacted_debug!(
     struct WindowSpec {}
 );
 
+/// Behind the lock nothing plays, and no chat video keeps a decoder.
+#[cfg(not(target_arch = "wasm32"))]
+fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
+    crate::video_viewer::pause();
+    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
+    core.dispatch_all(commands);
+}
+
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
 
@@ -135,6 +143,8 @@ pub struct UiApp {
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The jump whose message was asked from the history on this device.
+    jump_asked: Option<(ConvId, MsgId)>,
     /// The Starred tab ([`Section::Starred`]).
     starred: StarredList,
     /// The Cloud storage page (My Documents).
@@ -216,6 +226,8 @@ pub struct UiApp {
     /// The "open this file?" question for unusual extensions.
     open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
+    /// The welcome, the crash offer and "What's new".
+    notices: crate::diagnostics::welcome::Notices,
     section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
@@ -309,6 +321,7 @@ impl UiApp {
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
             pending_jump: None,
+            jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),
@@ -364,6 +377,7 @@ impl UiApp {
             unsent_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
+            notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
@@ -422,6 +436,12 @@ impl UiApp {
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
         self
+    }
+
+    /// The welcome, the crash offer and "What's new" with their marks in `dir`.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_in(&mut self, dir: std::path::PathBuf) {
+        self.notices = crate::diagnostics::welcome::Notices::new(Some(dir));
     }
 
     /// Starts with the app preferences the app stored (the theme and language are already in
@@ -668,6 +688,60 @@ impl UiApp {
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
     }
 
+    /// The crash offer and "What's new", over the main window only.
+    fn main_notices(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        // Not over an open chat's composer, a dialog or a call.
+        let busy = self.dialog.is_some()
+            || core.state().active().is_some()
+            || core.state().call().is_some();
+        if let Some(view) = self.notices.over_main(ctx, busy) {
+            crate::diagnostics::page::open(ctx, view);
+            self.dialog = Some(Dialog::Settings(Page::Help));
+        }
+    }
+
+    /// What every screen needs, whichever is drawn.
+    fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        self.follow_account(core);
+        // The sign-in screens and the lock have it too, not only what comes after them.
+        crate::theme::use_accent(ctx, self.app_prefs.look.accent);
+        crate::diagnostics::report::observe(core.state());
+    }
+
+    /// The videos playing by themselves in the chat, then the player over (or beside) the app.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_videos(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let downloads = Some(&self.app_prefs.files);
+        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), downloads);
+        core.dispatch_all(commands);
+        match crate::video_viewer::show(ctx, core.state_mut()) {
+            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
+            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// What was picked for sending: what is still being looked into or asked about, then the
+    /// copies nothing needs any more.
+    fn tidy_sent(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.poll_videos(ctx, core);
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+        // A copy whose video is still being looked into is not uploading yet, and is needed.
+        if !self.attach.holding_files() {
+            discard_copies(&self.attach.sent.take_done(core.state()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.discard_trimmed(core.state());
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -675,7 +749,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
-        self.follow_account(&core);
+        self.before_screen(ui.ctx(), &core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
@@ -688,6 +762,11 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                hold_videos(ui.ctx(), &mut core);
+                self.attach.hold_camera();
+            }
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
             #[cfg(not(target_arch = "wasm32"))]
@@ -705,10 +784,15 @@ impl UiApp {
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
+            self.main_notices(ui.ctx(), &core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
             core.set_watched(None);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
+                core.dispatch(command);
+            }
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
@@ -722,24 +806,14 @@ impl UiApp {
             core.dispatch_all(commands);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
-            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
-            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
-                // A video is named by its sender: the same question as any other file.
-                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
-                    let command = core.state_mut().open_file(&url, &name);
-                    core.dispatch_all(command);
-                }
-            }
-            None => {}
-        }
+        self.draw_videos(ui.ctx(), &mut core);
         if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
             self.section = Section::Messages;
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
-        discard_copies(&self.attach.sent.take_done(core.state()));
+        self.tidy_sent(ui.ctx(), &mut core);
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
@@ -893,10 +967,21 @@ impl UiApp {
         } else {
             LOGIN_BG
         };
+        self.notices.signed_out(ui, core.state(), fill);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
-                self.login_screen(ui, core);
+                // Only once it is sure a sign-in is needed, not while one is restored.
+                let asking = matches!(core.state().session(), Session::QrLogin(_));
+                let mut language = None;
+                if asking && self.notices.welcome(ui, &mut language) {
+                    if let Some(lang) = language {
+                        self.app_prefs.language = Some(lang);
+                        crate::i18n::set_language(lang);
+                    }
+                } else {
+                    self.login_screen(ui, core);
+                }
             });
     }
 
@@ -918,6 +1003,8 @@ impl UiApp {
             self.conversation.composer_mut().drop_recording();
             self.leaving = None;
             self.gated = None;
+            // Its report and check notes are removed from the disk with the sign-out.
+            self.settings_page.help = crate::diagnostics::page::HelpState::default();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)

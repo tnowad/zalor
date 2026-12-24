@@ -8,6 +8,7 @@ impl Composer {
     /// Draws the composer for `conv`.
     #[allow(clippy::too_many_lines)] // one pass: keys, chips, toolbar, input, popup, send
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<ComposerOutput> {
+        crate::e2ee::set_search_line(ui.ctx(), !state.may_look_up(conv));
         let mut out = Vec::new();
         self.picker = None;
         let group = state

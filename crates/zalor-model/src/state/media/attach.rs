@@ -149,12 +149,71 @@ impl State {
             self.keep_for_retry(AttachCommand::SendVideos {
                 conv: conv.clone(),
                 items: vec![item.clone()],
+                cover_ms: 0,
             });
         }
         Some(Command::Attach(AttachCommand::SendVideos {
             conv: conv.clone(),
             items,
+            cover_ms: 0,
         }))
+    }
+
+    /// Sends video files that cannot go out as video messages: rows and uploads as for
+    /// [`State::send_files`], but the command is the videos' one, so that the client takes
+    /// their location and device details off first.
+    pub fn send_video_files(
+        &mut self,
+        conv: &ConvId,
+        files: Vec<(MediaSource, u64)>,
+        now: Timestamp,
+    ) -> Option<Command> {
+        match self.send_files(conv, files, now)? {
+            Command::Attach(AttachCommand::SendFiles { conv, items }) => {
+                // Trying again cleans them again.
+                for item in &items {
+                    self.keep_for_retry(AttachCommand::SendVideos {
+                        conv: conv.clone(),
+                        items: vec![item.clone()],
+                        cover_ms: 0,
+                    });
+                }
+                Some(Command::Attach(AttachCommand::SendVideos {
+                    conv,
+                    items,
+                    cover_ms: 0,
+                }))
+            }
+            other => Some(other),
+        }
+    }
+
+    /// [`State::send_videos`] for one video whose cover the user chose: its poster is the
+    /// picture at `cover_ms`.
+    pub fn send_video_with_cover(
+        &mut self,
+        conv: &ConvId,
+        video: PickedVideo,
+        cover_ms: u32,
+        now: Timestamp,
+    ) -> Option<Command> {
+        let mut command = self.send_videos(conv, vec![video], now)?;
+        if let Command::Attach(AttachCommand::SendVideos {
+            items,
+            cover_ms: at,
+            ..
+        }) = &mut command
+        {
+            *at = cover_ms;
+            for item in items.iter() {
+                if let Some(AttachCommand::SendVideos { cover_ms: kept, .. }) =
+                    self.pending_sends.get_mut(&item.local_id)
+                {
+                    *kept = cover_ms;
+                }
+            }
+        }
+        Some(command)
     }
 
     /// Sends a recorded voice message (`mp3` bytes, `duration_ms` long) to `conv`. The pending
@@ -449,6 +508,20 @@ mod tests {
         let chip = s.uploads(&conv).next().unwrap();
         assert_eq!(chip.name, "holiday.mp4");
         assert!(s.send_videos(&conv, Vec::new(), Timestamp(11)).is_none());
+        let video = PickedVideo {
+            source: MediaSource::Path("clip.mp4".into()),
+            size: 1,
+            width: 2,
+            height: 2,
+            duration_ms: 2_000,
+        };
+        assert!(matches!(
+            s.send_video_with_cover(&conv, video, 1_500, Timestamp(12)),
+            Some(Command::Attach(AttachCommand::SendVideos {
+                cover_ms: 1_500,
+                ..
+            }))
+        ));
     }
 
     #[test]
@@ -521,6 +594,50 @@ mod tests {
         });
         assert_eq!(s.uploads(&conv).count(), 0);
         assert_eq!(attachment(&s, &conv).duration_ms, 4200);
+    }
+
+    /// Trying a failed video again cleans it again and keeps the cover the user chose.
+    #[test]
+    fn a_video_tried_again_goes_the_same_way() {
+        let (mut s, conv) = signed_in();
+        let video = PickedVideo {
+            source: MediaSource::Path("a.mp4".into()),
+            size: 1,
+            width: 2,
+            height: 2,
+            duration_ms: 2_000,
+        };
+        let commands = [
+            s.send_video_with_cover(&conv, video, 1_500, Timestamp(10)),
+            s.send_video_files(
+                &conv,
+                vec![(MediaSource::Path("a.heic".into()), 1)],
+                Timestamp(11),
+            ),
+        ];
+        for command in commands {
+            let Some(Command::Attach(AttachCommand::SendVideos {
+                items, cover_ms, ..
+            })) = command
+            else {
+                panic!("no command");
+            };
+            let local_id = items[0].local_id;
+            s.apply(ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id,
+                reason: "offline".into(),
+            });
+            let Some(Command::Attach(AttachCommand::SendVideos {
+                items: again,
+                cover_ms: kept,
+                ..
+            })) = s.retry_send(&conv, local_id)
+            else {
+                panic!("not tried again as a video");
+            };
+            assert_eq!((again, kept), (items, cover_ms));
+        }
     }
 
     #[test]

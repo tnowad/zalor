@@ -17,6 +17,7 @@ use super::metrics::BOTTOM_PAD;
 use super::metrics::LOAD_OLDER_WITHIN;
 use super::metrics::MAX_CACHED_HEIGHTS;
 use super::notice::expand_id;
+use super::notice::gap_id;
 use super::notice::status_id;
 use super::rows::Rows;
 use super::scroll::finger_scrolls;
@@ -85,8 +86,10 @@ impl MessageLog {
             .rev()
             .wrapping_add(crate::widget_card::revision() << 40)
             .wrapping_add(self.expanded_rev << 52)
-            .wrapping_add(state.voice_text_rev() << 24);
+            .wrapping_add(state.voice_text_rev() << 24)
+            .wrapping_add(state.gaps_closed() << 40);
         let divider = state.first_unread(conv);
+        let ranges = state.verified_ranges(conv);
         // A switch of the input mode waits for a fling to end, as measuring does.
         let touch = match &self.rows {
             Some(rows)
@@ -99,9 +102,14 @@ impl MessageLog {
         let density = crate::look::density(ui.ctx());
         if !self.rows.as_ref().is_some_and(|r| {
             r.is_for(
-                conv, window, is_group, width, board, divider, touch, density,
+                conv, window, is_group, width, board, divider, ranges, touch, density,
             )
         }) {
+            let holes: Vec<(u64, bool)> = state
+                .history_gaps(conv)
+                .into_iter()
+                .map(|(uid, msg)| (uid, state.gap_closed(conv, &msg)))
+                .collect();
             self.rows = Some(Rows::build(
                 conv,
                 window,
@@ -110,6 +118,8 @@ impl MessageLog {
                 width,
                 board,
                 divider,
+                &holes,
+                ranges.to_vec(),
                 touch,
                 density,
                 &|m| state.not_encrypted(m.server_id.as_ref(), &m.body),
@@ -390,6 +400,12 @@ impl MessageLog {
             self.expanded.extend(folded);
             self.expanded_rev += 1;
             ui.ctx().request_repaint();
+        }
+        if let Some(uid) = ui
+            .data_mut(|d| d.remove_temp::<Vec<u64>>(gap_id()))
+            .and_then(|uids| uids.first().copied())
+        {
+            actions.push(LogAction::LoadGap(uid));
         }
         if let Some(uid) = ui.data_mut(|d| d.remove_temp::<u64>(fold_id())) {
             if !self.expanded.remove(&uid) {

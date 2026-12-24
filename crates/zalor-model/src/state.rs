@@ -7,6 +7,8 @@ mod composer;
 mod conversations;
 mod group;
 mod guard;
+mod history_log;
+mod history_query;
 mod media;
 mod message;
 mod messaging;
@@ -47,6 +49,8 @@ use crate::window::MessageWindow;
 
 pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
+pub use history_log::HistoryOp;
+pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
@@ -175,6 +179,8 @@ pub struct State {
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
+    pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
@@ -207,6 +213,8 @@ pub struct State {
     /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
+    history_log: history_log::HistoryLog,
+    history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
@@ -267,6 +275,8 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// Whether a 1-1 chat, and a group, without a status is known not to be encrypted.
+    e2ee_listed: (bool, bool),
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
     /// Messages of encrypted chats that came in the clear; kept in the snapshot.

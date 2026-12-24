@@ -214,6 +214,10 @@ impl State {
                 self.vanish.forget(uid, server_id.as_ref());
                 if let Some(id) = server_id {
                     self.drop_star(&conv, &id);
+                    self.log_history(crate::state::HistoryOp::Delete {
+                        conv: conv.clone(),
+                        msg: id.clone(),
+                    });
                     ids.push(id);
                 }
             }

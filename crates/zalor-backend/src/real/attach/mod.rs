@@ -90,8 +90,12 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
         AttachCommand::SendFiles { conv, items } => {
             tokio::spawn(send_files(live.clone(), conv, items));
         }
-        AttachCommand::SendVideos { conv, items } => {
-            tokio::spawn(video::send_videos(live.clone(), conv, items));
+        AttachCommand::SendVideos {
+            conv,
+            items,
+            cover_ms,
+        } => {
+            tokio::spawn(video::send_videos(live.clone(), conv, items, cover_ms));
         }
         AttachCommand::SendVoice { conv, item, .. } => {
             tokio::spawn(send_voice(live.clone(), conv, item));
@@ -135,7 +139,7 @@ pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reaso
     };
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
-        | AttachCommand::SendVideos { conv, items }
+        | AttachCommand::SendVideos { conv, items, .. }
         | AttachCommand::SendFiles { conv, items } => {
             for i in items {
                 fail(conv.clone(), i.local_id);
@@ -175,6 +179,24 @@ async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
                 .map_err(|e| e.to_string())
         }
     }
+}
+
+/// A video's bytes without its location and device details ([`zalor_video::scrub`]). Fails when
+/// they cannot be removed: the video is then not sent.
+async fn cleaned(data: Arc<[u8]>) -> Result<Arc<[u8]>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut bytes = data.to_vec();
+        drop(data);
+        match zalor_video::scrub::scrub(&mut bytes) {
+            Ok(()) => Ok(bytes.into()),
+            Err(e) => {
+                log::info!("a video is not sent: {e}");
+                Err(zalor_ui::i18n::t("err.video_unclean").to_owned())
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// `jcp.sendSource` for a source: pasted / captured bytes or a picked file.
@@ -474,7 +496,7 @@ pub(in crate::real) async fn send_files<T: Transport + 'static>(
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one_file(&live, &conv, &item, &token).await;
+        let result = send_one_file(&live, &conv, &item, &token, false).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
@@ -603,8 +625,8 @@ pub(in crate::real) async fn resend<T: Transport + 'static>(
             }
             Err(e) => Err(e),
         },
-        Resend::File => send_one_file(live, conv, &item, &token).await,
-        Resend::Video => video::send_one(live, conv, &item, &token).await,
+        Resend::File => send_one_file(live, conv, &item, &token, false).await,
+        Resend::Video => video::send_one(live, conv, &item, 0, &token).await,
         Resend::Voice => send_voice_encrypted(live, conv, &dest, &item, &token).await,
     };
     live.attachments.finish(item.local_id);
@@ -639,6 +661,7 @@ async fn send_one_file<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     cancel: &CancelToken,
+    video: bool,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
     // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
@@ -676,6 +699,19 @@ async fn send_one_file<T: Transport + 'static>(
     if let Some(why) = file_refusal(&name, size) {
         return Err(why);
     }
+    // Picked as a video and going as a file: cleaned all the same, before anything is made of
+    // it (a checksum, the ciphertext, the upload).
+    let (plain, size) = if video {
+        let data = match plain {
+            Plain::Bytes(data) => data,
+            Plain::Path(_) => read_source(&item.source).await?,
+        };
+        let data = cleaned(data).await?;
+        let size = data.len() as u64;
+        (Plain::Bytes(data), size)
+    } else {
+        (plain, size)
+    };
     let (data, key, checksum, plain_size) = if encrypted {
         let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
         (e.data, Some(e.key), e.md5, e.size)

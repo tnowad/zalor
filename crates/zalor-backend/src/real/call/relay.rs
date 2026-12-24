@@ -294,9 +294,6 @@ impl<A: AudioIo> CallDriver<A> {
 
     /// Whether a device error of a running call is one to repair by opening the devices again.
     pub(super) fn repairs_audio(&mut self, error: &str, now: Instant) -> bool {
-        if error == crate::platform_media::MICROPHONE_DENIED {
-            return false;
-        }
         let audio = match &mut self.media {
             Some(m) => m.audio.as_mut(),
             None => self
@@ -305,6 +302,17 @@ impl<A: AudioIo> CallDriver<A> {
                 .and_then(|g| g.audio.as_mut())
                 .map(|g| &mut g.audio),
         };
+        // Told once; a device opened again says it again.
+        if error == crate::platform_media::MICROPHONE_DENIED {
+            return audio.is_some_and(|a| a.devices.refuse_microphone());
+        }
+        if error == crate::platform_media::MICROPHONE_ALLOWED {
+            if let Some(a) = audio {
+                a.devices.allow_microphone();
+                self.emit(ClientEvent::CallUpdate(CallUpdate::MicrophoneAllowed));
+            }
+            return true;
+        }
         let opening = error.starts_with(super::audio::AUDIO_OPEN_FAILED);
         audio.is_some_and(|a| a.devices.failed(opening, now))
     }

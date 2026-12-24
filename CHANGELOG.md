@@ -19,6 +19,36 @@
 - Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
   are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
   Ctrl+Shift+X strikes through.
+### Media
+- Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
+  to save, forward or delete for you, and lists the chat's largest files.
+- Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
+  colour, grey or black and white, several pages, sent as pictures or one PDF.
+- Videos in a chat can play muted by themselves (Settings, General; off by default), but not
+  under a dialog or during a call. Only videos already on the device play, unless "Videos too"
+  is on under Auto-download.
+- Videos and pictures go without their location, device name and times: photos as before, and
+  now videos, HEIC, AVIF, JPEG XL, 3GP and GIF; the picture and sound are not touched. Where that
+  cannot be done, zalor asks before sending. What is attached with "Attach a file" is not
+  changed, except a video that goes as a video message.
+- iPhone .mov videos open, play and trim, and are sent as video messages.
+- Videos a phone filmed upright play upright, with an upright cover.
+- Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text
+  and emoji stickers.
+- "Edit and send" also takes videos: trim them and choose the cover picture.
+- The video player has playback speeds and can shrink into a corner of the window.
+### Message history on this device
+- Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
+  search, and jump to old messages. Recalled, deleted and disappeared messages leave it too.
+- Settings, Data & storage: how much of it to keep (by size and by age), and its size
+  ([docs/history.md](docs/history.md)).
+- The search inside a chat covers all of it that is stored, pinned messages older than what is
+  loaded are jumped to, and "Go to date" (beside the search filters) scrolls to a day.
+- Groups: where messages may be missing, "Load missing messages" fetches them from the server,
+  or says that the server has none.
+- Choosing a smaller history limit first says what it will remove.
+- Backups can include the message history ("Include message history" when exporting).
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.
@@ -94,6 +124,10 @@
   after a restart.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
+- Nothing you type in an encrypted chat leaves your computer before you send it: no preview is
+  looked up for a typed link, stickers are suggested only from what is already here, and the
+  sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
+  yet known whether a chat is encrypted.
 ### Export
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.
@@ -108,6 +142,26 @@
 - CLI: `chats` and `history` now read what is on this device and connect only with `--online`.
   `chats --json` and `history --json` print zalor's own documented shape, no longer the
   server's answer.
+
+### Help and first start
+- Settings, Help, Diagnostics: self-checks (key protection, writable folders, notifications,
+  microphone, camera, background delivery, battery limits) and a report saved as one text file you
+  can read before sharing. It holds no message text, names, numbers, ids, addresses or file names
+  (your own notes on the live checks are included, with numbers and addresses masked), and zalor
+  never sends it.
+- A small log is kept on this device, also on Android, private to you and removed at sign-out. A
+  detailed level turns itself off after a day.
+- After a crash, the next start offers once to show where it happened.
+- The checks to do with a real account are a guided page under Diagnostics.
+- A welcome before the first sign-in, in Vietnamese or English, with the risks.
+- Search in Settings, in Vietnamese or English, with or without accents.
+- The start-up and tray settings are no longer shown on Android or the web, where they did
+  nothing.
+- Android: the checks in Settings > Calls wait for the system's permission question and go on
+  when you allow it. A call without the microphone says so, with a way to the system settings,
+  does not ask again when the sound devices reopen, and uses the microphone once it is allowed.
+- The sign-in screens and the lock are drawn in your accent colour from the start.
+- "What's new" after an update.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

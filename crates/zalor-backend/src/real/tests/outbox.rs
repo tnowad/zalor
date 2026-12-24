@@ -340,3 +340,90 @@ fn a_queued_file_is_copied_and_sent_from_the_copy() {
     h.send(Command::Outbox(OutboxCommand::Delete { local_id }));
     wait_until("the copy is removed", || !copy.exists());
 }
+
+/// Pictures and videos are cleaned of where they were made before the queue copies them: no
+/// other form of them lies there, and what goes out later is that copy.
+#[test]
+fn the_queue_keeps_pictures_and_videos_without_their_location() {
+    use zalor_model::AttachCommand;
+    const SECRET: &[u8] = b"+10.7769+106.7009";
+    let holds = |data: &[u8]| data.windows(SECRET.len()).any(|w| w == SECRET);
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(4, 4)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let mut exif = b"Exif\0\0".to_vec();
+    exif.extend_from_slice(SECRET);
+    let mut photo = jpeg[..2].to_vec();
+    photo.extend([0xff, 0xe1]);
+    photo.extend(u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
+    photo.extend(exif);
+    photo.extend_from_slice(&jpeg[2..]);
+    let mut clip = zalor_video::testing::sample_clip(10, 10, 5, false);
+    clip.extend(u32::try_from(SECRET.len() + 8).unwrap().to_be_bytes());
+    clip.extend_from_slice(b"uuid");
+    clip.extend_from_slice(SECRET);
+
+    let mut h = offline(
+        |_| {},
+        |http| {
+            http.route(&upload(), |_| Ok(reply(super::reactions::api_error(114))));
+        },
+    );
+    let pick = |name: &str, data: &[u8], id: u64| {
+        let path = h.dir.path().join(name);
+        std::fs::write(&path, data).unwrap();
+        OutgoingItem {
+            local_id: LocalId(id),
+            source: MediaSource::Path(path),
+            size: data.len() as u64,
+        }
+    };
+    let (video, picture) = (
+        pick("phim.3gp", &clip, 1_800_000_000_601),
+        pick("hình.jpg", &photo, 1_800_000_000_602),
+    );
+    let pasted = OutgoingItem {
+        local_id: LocalId(1_800_000_000_603),
+        source: MediaSource::Bytes {
+            data: photo.clone().into(),
+            name: "dán.jpg".into(),
+        },
+        size: photo.len() as u64,
+    };
+    h.send(Command::Attach(AttachCommand::SendVideos {
+        conv: u3(),
+        items: vec![video],
+        cover_ms: 700,
+    }));
+    h.send(Command::Attach(AttachCommand::SendPhotos {
+        conv: u3(),
+        items: vec![picture, pasted],
+        hd: false,
+    }));
+    wait_until("the copies", || {
+        let items = store::load(h.dir.path(), UID);
+        items.len() == 2
+            && items
+                .iter()
+                .flat_map(|i| i.payload.files())
+                .all(|f| f.path.is_relative() && !f.path.as_os_str().is_empty())
+    });
+    let dir = store::files_dir(h.dir.path(), UID).unwrap();
+    let items = store::load(h.dir.path(), UID);
+    assert!(matches!(
+        items[0].payload,
+        Payload::Videos { cover_ms: 700, .. }
+    ));
+    for file in items.iter().flat_map(|i| i.payload.files()) {
+        let copy = std::fs::read(dir.join(&file.path)).unwrap();
+        assert!(!holds(&copy), "{}", file.name);
+        assert_eq!(copy.len() as u64, file.size, "{}", file.name);
+    }
+    let _conn = online(&mut h);
+    let uploads = h.requests_to(&upload(), 1);
+    let part = &uploads[0].multipart.as_ref().unwrap().parts[0];
+    assert!(!holds(part.data.as_ref()));
+    assert_eq!(part.data.len(), clip.len(), "the video, cleaned in place");
+}

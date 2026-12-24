@@ -5,7 +5,7 @@ use crate::real::{
     MAX_HISTORY, MsgId, Profile, RECEIPT_DELAY, SendGroupText, SendText, SubtabSeen, ThreadKind,
     Transport, UnboundedReceiver, UserId, avatar_renew, chat_list, cloud_segments, contacts, e2ee,
     fetch_chat_list_reporting, fetch_group_history, fetch_names, group_avatars, group_cache,
-    is_self, map, merge_synced_rows, presence,
+    is_self, local_history, map, merge_synced_rows, presence,
 };
 
 pub(in crate::real) fn text_now_for<T: Transport + 'static>(
@@ -217,35 +217,57 @@ pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Ar
     group_cache::start_timer(&live);
 }
 
-/// 1-1 history: the copy synced from the phone, or a notice that points at the sync.
+/// 1-1 history: the history on this device, which the phone sync's copy goes into, or a notice
+/// that points at the sync. The server keeps none.
 pub(in crate::real) async fn load_synced_history<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     uid: String,
     before: Option<MsgId>,
+    limit: u32,
 ) {
-    if before.is_some() {
-        // The whole synced copy was loaded with the first page.
-        live.emit(ClientEvent::HistoryLoaded {
+    if before.is_none() {
+        local_history::take_synced(&live, &conv, false, &uid).await;
+    }
+    let page = local_history::page(&live, &conv, before.as_ref(), limit).await;
+    let shown = page.as_ref().map_or(0, |p| p.messages.len());
+    log::debug!("history on this device for {conv}: {shown} message(s)");
+    match page {
+        Some(page) if !page.messages.is_empty() => local_history::show(&live, conv, page),
+        _ if before.is_some() => live.emit(ClientEvent::HistoryLoaded {
             conv,
             messages: Vec::new(),
             has_older: false,
-        });
-        return;
-    }
-    let messages = live.stored_history(false, &uid).await;
-    log::debug!("synced history for {conv}: {} message(s)", messages.len());
-    if messages.is_empty() {
-        live.emit(ClientEvent::HistoryUnavailable {
+        }),
+        _ => live.emit(ClientEvent::HistoryUnavailable {
             conv,
             reason: map::ONE_TO_ONE_HISTORY.into(),
-        });
-    } else {
-        live.emit(ClientEvent::HistoryLoaded {
-            conv,
-            messages,
-            has_older: false,
-        });
+        }),
+    }
+}
+
+/// What this device holds of a group before `before`, when the server gives nothing. Returns
+/// whether that was shown.
+async fn show_local_group_history<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    conv: &ConvId,
+    group: &str,
+    before: Option<&MsgId>,
+    limit: u32,
+) -> bool {
+    if before.is_none() {
+        local_history::take_synced(live, conv, true, group).await;
+    }
+    match local_history::page(live, conv, before, limit).await {
+        Some(page) if !page.messages.is_empty() => {
+            log::debug!(
+                "history for {conv}: {} stored message(s)",
+                page.messages.len()
+            );
+            local_history::show(live, conv.clone(), page);
+            true
+        }
+        _ => false,
     }
 }
 
@@ -273,18 +295,19 @@ pub(in crate::real) async fn load_group_history<T: Transport + 'static>(
                 page.has_more,
                 page.is_filtered
             );
+            if let (true, Some(before)) = (page.group_msgs.is_empty(), &before) {
+                live.emit(ClientEvent::HistoryEmptyBefore {
+                    conv: conv.clone(),
+                    before: before.clone(),
+                });
+            }
+            if page.group_msgs.is_empty()
+                && show_local_group_history(&live, &conv, &group, before.as_ref(), limit).await
+            {
+                // The server hides it, or keeps nothing that old.
+                return;
+            }
             if page.group_msgs.is_empty() && before.is_none() {
-                // The server hides it; the copy synced from the phone may have it.
-                let synced = live.stored_history(true, &group).await;
-                if !synced.is_empty() {
-                    log::debug!("history for {conv}: {} synced message(s)", synced.len());
-                    live.emit(ClientEvent::HistoryLoaded {
-                        conv,
-                        messages: synced,
-                        has_older: false,
-                    });
-                    return;
-                }
                 // Nothing to show and no cursor to page back from: say why instead of an empty
                 // log that looks like a bug.
                 let reason = if page.is_filtered != 0 {
@@ -336,6 +359,9 @@ pub(in crate::real) async fn load_group_history<T: Transport + 'static>(
         }
         Err(e) => {
             log::warn!("history for {conv} failed: {e}");
+            if show_local_group_history(&live, &conv, &group, before.as_ref(), limit).await {
+                return;
+            }
             live.emit(ClientEvent::HistoryUnavailable {
                 conv,
                 reason: zalor_ui::i18n::tf("err.history", &[("e", &e.to_string())]),

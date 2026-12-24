@@ -7956,6 +7956,7 @@ dependencies = [
  "directories",
  "env_logger",
  "flate2",
+ "image",
  "interprocess",
  "ksni",
  "log",
@@ -8014,6 +8015,7 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror 2.0.21",
+ "zalo-redact",
 ]
 
 [[package]]
@@ -8171,6 +8173,7 @@ dependencies = [
  "mp4",
  "thiserror 2.0.21",
  "zalo-call-media",
+ "zalo-redact",
  "zalor-audio",
  "zalor-video",
 ]

@@ -1,6 +1,6 @@
 //! Takes the send commands into the queue and sends from it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
@@ -16,6 +16,7 @@ use zalor_model::{
     OutgoingItem,
 };
 
+use super::copies;
 use super::{
     BLOCKED, CHAT_DELETED, CLOCK_SLACK_MS, FILE_GONE, FULL, Inner, Item, Live, MAX_QUEUED, Outbox,
     Saved, WAS_ENCRYPTED, announce, map,
@@ -124,7 +125,11 @@ fn payload(command: Command) -> Result<(ConvId, Vec<u64>, Payload, Bytes), Box<C
                 files(conv, items, &|files| Payload::Photos { files, hd })
             }
             AttachCommand::SendFiles { conv, items } => files(conv, items, &Payload::Files),
-            AttachCommand::SendVideos { conv, items } => files(conv, items, &Payload::Videos),
+            AttachCommand::SendVideos {
+                conv,
+                items,
+                cover_ms,
+            } => files(conv, items, &|files| Payload::Videos { files, cover_ms }),
             AttachCommand::SendVoice {
                 conv,
                 item,
@@ -251,71 +256,6 @@ fn queue<T: Transport + 'static>(
     }
 }
 
-fn modified(meta: &std::fs::Metadata) -> Option<u64> {
-    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
-    since.ok().and_then(|d| u64::try_from(d.as_millis()).ok())
-}
-
-/// The bytes of the files below `dir`.
-fn dir_size(dir: &Path) -> u64 {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    entries
-        .map(|e| match e.metadata() {
-            Ok(m) if m.is_dir() => dir_size(&e.path()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
-        })
-        .sum()
-}
-
-/// Copies `file` (or writes its `data`) into the queue's folder. A folder, a file too large to
-/// copy, or one that cannot be, keeps its path.
-fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
-    // The name is the sender's own, and becomes one path component. Kept relative to the
-    // queue's folder, which moves with the data directory.
-    let relative =
-        Path::new(&file.local_id.to_string()).join(zalor_model::storage::disk_name(&file.name));
-    let to = dir.join(&relative);
-    let folder = dir.join(file.local_id.to_string());
-    let kept = (|| -> std::io::Result<bool> {
-        if let Some(data) = data {
-            zalo_client::session::write_private_with(&to, data, true)
-                .map_err(|e| std::io::Error::other(e.to_string()))?;
-            return Ok(true);
-        }
-        let meta = std::fs::metadata(&file.path)?;
-        file.modified = modified(&meta);
-        if meta.is_dir()
-            || meta.len() > store::MAX_COPY_BYTES
-            || dir_size(dir).saturating_add(meta.len()) > store::MAX_COPIES_BYTES
-        {
-            return Ok(false);
-        }
-        let mut b = std::fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-        b.create(&folder)?;
-        std::fs::copy(&file.path, &to)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600))?;
-        }
-        // A kill now must not leave a queue that names a copy which is not all there.
-        std::fs::File::open(&to)?.sync_all()?;
-        Ok(true)
-    })();
-    match kept {
-        Ok(true) => file.path = relative,
-        Ok(false) => {}
-        Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
-    }
-    if let Ok((w, h)) = image::image_dimensions(dir.join(&file.path)) {
-        (file.width, file.height) = (w, h);
-    }
-}
-
 async fn prepare<T: Transport + 'static>(
     live: Arc<Live<T>>,
     key: u64,
@@ -329,9 +269,12 @@ async fn prepare<T: Transport + 'static>(
         .and_then(|r| store::files_dir(r, &outbox.uid));
     let copied = tokio::task::spawn_blocking(move || {
         if let Some(dir) = dir {
+            // A picture or video that was not attached as a file goes without its location and
+            // device details, and no other form of it lies in the queue.
+            let clean = matches!(payload, Payload::Photos { .. } | Payload::Videos { .. });
             for (i, file) in payload.files_mut().iter_mut().enumerate() {
                 let data = bytes.get(i).and_then(Option::as_deref);
-                keep(&dir, file, data);
+                copies::keep(&dir, file, data, clean);
             }
         }
         payload
@@ -737,7 +680,7 @@ async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<Out
                     let same = f.path.is_relative()
                         || dir.as_ref().is_some_and(|d| f.path.starts_with(d))
                         || f.modified.is_none()
-                        || f.modified == modified(&meta);
+                        || f.modified == copies::modified(&meta);
                     ((meta.len() == f.size || f.size == 0) && same)
                         .then_some(MediaSource::Path(f.path))?
                 };
@@ -828,8 +771,8 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
             Some(items) => attach::send_files(live.clone(), conv2, items).await,
             None => fail(FILE_GONE),
         },
-        Payload::Videos(files) => match sources(dir(), files).await {
-            Some(items) => attach::video::send_videos(live.clone(), conv2, items).await,
+        Payload::Videos { files, cover_ms } => match sources(dir(), files).await {
+            Some(items) => attach::video::send_videos(live.clone(), conv2, items, cover_ms).await,
             None => fail(FILE_GONE),
         },
         Payload::Voice { file, .. } => match sources(dir(), vec![file]).await {

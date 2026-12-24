@@ -64,7 +64,11 @@ final class CallAudio {
         }
     };
 
-    CallAudio(Activity activity, long session) {
+    /** Whether the user may be asked for the microphone. */
+    private final boolean ask;
+
+    CallAudio(Activity activity, long session, boolean ask) {
+        this.ask = ask;
         this.activity = activity;
         this.session = session;
         audio = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
@@ -263,6 +267,9 @@ final class CallAudio {
         if (Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
             return true;
         }
+        if (!ask) {
+            return false; // refused earlier in this call
+        }
         CountDownLatch answered = new CountDownLatch(1);
         Permissions.request(
                 activity, Manifest.permission.RECORD_AUDIO, granted -> answered.countDown());
@@ -276,13 +283,31 @@ final class CallAudio {
         return Permissions.granted(activity, Manifest.permission.RECORD_AUDIO);
     }
 
+    /** Waits for the microphone to be allowed in the system's settings; false: the call ended. */
+    private boolean allowedLater() {
+        try {
+            while (running
+                    && !Permissions.granted(activity, Manifest.permission.RECORD_AUDIO)) {
+                Thread.sleep(500);
+            }
+        } catch (InterruptedException e) {
+            return false;
+        }
+        return running;
+    }
+
     private void record() {
         if (!microphoneAllowed()) {
-            if (running) {
-                // zalor_backend::platform_media::MICROPHONE_DENIED: the app says it.
-                nativeError(session, "microphone permission denied");
+            if (!running) {
+                return;
             }
-            return;
+            // zalor_backend::platform_media::MICROPHONE_DENIED: the app says it.
+            nativeError(session, "microphone permission denied");
+            if (!allowedLater()) {
+                return;
+            }
+            // zalor_backend::platform_media::MICROPHONE_ALLOWED
+            nativeError(session, "microphone permission granted");
         }
         int min = AudioRecord.getMinBufferSize(
                 RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);

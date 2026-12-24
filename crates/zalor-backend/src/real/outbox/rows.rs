@@ -1,5 +1,7 @@
 //! A stored item as the model shows it.
 
+use std::path::Path;
+
 use zalor_model::outbox::{OutboxEntry, OutboxRow, OutboxState};
 use zalor_model::{
     Attachment, AttachmentKind, ContactCard, ConvId, LocalId, MessageBody, ReplyQuote, RichText,
@@ -68,10 +70,22 @@ fn bodies(item: &Item) -> Vec<OutboxRow> {
                 height: f.height,
             });
         }
-        Payload::Videos(f) => {
-            return files(f, |f| AttachmentKind::Video {
-                width: f.width,
-                height: f.height,
+        Payload::Videos { files: f, .. } => {
+            return files(f, |f| {
+                // A HEIC picture or a 3GP comes this way too, to be cleaned: a file.
+                let video = Path::new(&f.name).extension().is_some_and(|e| {
+                    ["mp4", "mov", "m4v"]
+                        .iter()
+                        .any(|v| e.eq_ignore_ascii_case(v))
+                });
+                if video {
+                    AttachmentKind::Video {
+                        width: f.width,
+                        height: f.height,
+                    }
+                } else {
+                    AttachmentKind::File
+                }
             });
         }
         Payload::Files(f) => return files(f, |_| AttachmentKind::File),
@@ -123,7 +137,7 @@ pub(super) fn entry(item: &Item) -> OutboxEntry {
 /// `payload` without the file of `local_id` (it arrived).
 pub(super) fn without(payload: &Payload, local_id: u64) -> Payload {
     let mut payload = payload.clone();
-    if let Payload::Photos { files, .. } | Payload::Files(files) | Payload::Videos(files) =
+    if let Payload::Photos { files, .. } | Payload::Files(files) | Payload::Videos { files, .. } =
         &mut payload
     {
         files.retain(|f| f.local_id != local_id);

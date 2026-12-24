@@ -450,12 +450,14 @@ impl ComposerData {
 
     /// The commands the text typed in the input needs for sticker suggestions: the keyword list
     /// once, then the suggestions for the matching keyword once.
-    pub(crate) fn suggest_for(&mut self, text: &str) -> Vec<Command> {
+    /// Without `ask` nothing of `text` is sent: only what is here already is suggested.
+    pub(crate) fn suggest_for(&mut self, text: &str, ask: bool) -> Vec<Command> {
         let mut out = Vec::new();
         if !std::mem::replace(&mut self.suggest_keywords_requested, true) {
             out.push(Command::LoadSuggestKeywords);
         }
-        if let Some(keyword) = self.suggestion_keyword(text)
+        if ask
+            && let Some(keyword) = self.suggestion_keyword(text)
             && !self.suggestions.contains_key(&keyword)
         {
             self.suggestions.insert(keyword.clone(), None);

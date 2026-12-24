@@ -133,10 +133,33 @@ async fn save_synced<T: Transport + 'static>(
     let store = live.history_store().ok_or("no data directory")?;
     let (result, fence) = (result.clone(), live.fence.clone());
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
+    let (root, uid) = (live.sync_root.clone(), live.uid.clone());
     blocking(move || {
-        fence
-            .write(|| store.save(&result, now))
-            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())))
+        let done = fence
+            .write(|| {
+                let _synced = crate::real::scrub::SYNCED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                store.save(&result, now)
+            })
+            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())));
+        // The phone may still have what was removed here.
+        if let Some(root) = root {
+            let convs: Vec<_> = result
+                .conversations
+                .iter()
+                .filter_map(|c| {
+                    let kind = if c.group {
+                        ThreadKind::Group
+                    } else {
+                        ThreadKind::User
+                    };
+                    Some(map::conv_id(kind, c.thread_id.as_deref()?))
+                })
+                .collect();
+            crate::real::scrub::removed(&root, &uid, &convs);
+        }
+        done
     })
     .await
     .map(drop)

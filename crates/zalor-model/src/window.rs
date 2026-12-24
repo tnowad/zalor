@@ -22,6 +22,9 @@ pub struct MessageWindow {
     by_server: HashMap<MsgId, u64>,
     by_local: HashMap<LocalId, u64>,
     pub(crate) has_older: bool,
+    /// Older messages the user paged back to, held above [`crate::MAX_WINDOW_MESSAGES`] until
+    /// the conversation is left.
+    pub(crate) extra: usize,
     pub(crate) loading_older: bool,
     pub(crate) requested: bool,
     /// Set when the window was restored from the cache: the time of its newest server

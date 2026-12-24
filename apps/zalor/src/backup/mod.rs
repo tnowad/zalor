@@ -13,7 +13,8 @@
 //!    claims it in Settings. It is never deleted unless its messages are first saved elsewhere.
 //! 2. **Export and restore zalor's own data**, of the signed-in account only
 //!    ([`scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
-//!    composer drafts (`drafts/<uid>.json`), its mutes and the like (`accounts/<uid>.json`) and
+//!    composer drafts (`drafts/<uid>.json`), when asked the message history
+//!    (`message-history/<uid>.json`, the newest [`HISTORY_BUDGET`] bytes), its mutes and the like (`accounts/<uid>.json`) and
 //!    `settings.json` without other accounts' parts,
 //!    in one gzip-compressed JSON file ([`write_archive`](archive::write_archive), [`read_archive`](archive::read_archive)). An archive of an
 //!    earlier version, which holds every account, restores the signed-in one's part only. The login session and everything else in the data directory are never put
@@ -46,6 +47,11 @@ pub(crate) const CACHE_DIR: &str = "chat-cache";
 /// The per-account composer drafts ([`crate::real`]'s `draft_store`): unlike the derived caches
 /// they cannot be rebuilt, so the archive holds them.
 pub(crate) const DRAFTS_DIR: &str = "drafts";
+/// The message history's name in an archive (`message-history/<uid>.json`). On disk it is a
+/// folder of its own, so this entry is read and restored through [`crate::cache::history`].
+pub(crate) const MESSAGES_DIR: &str = "message-history";
+/// The most history an export takes, newest first; the archive is put together in memory.
+pub(crate) const HISTORY_BUDGET: usize = 128 * 1024 * 1024;
 
 /// What the backup tests share.
 #[cfg(test)]

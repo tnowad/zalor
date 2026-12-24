@@ -18,6 +18,7 @@ mod chats;
 mod components;
 mod contacts;
 mod conversation;
+pub mod diagnostics;
 pub mod export_ui;
 mod groups;
 pub mod i18n;
@@ -40,9 +41,12 @@ pub use account::account_prefs;
 pub use account::app_lock_ui;
 pub use app::keymap;
 pub use app::shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
+pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
@@ -99,7 +103,7 @@ pub use platform::stored;
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use search::{palette, recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui,
     privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
@@ -123,7 +127,7 @@ pub use app_prefs::{
     AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, call_controls, set_call_controls, set_picture_in_picture};
+pub use calls::{CallControls, Capture, call_controls, set_call_controls, set_picture_in_picture};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

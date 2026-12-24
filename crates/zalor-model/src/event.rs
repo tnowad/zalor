@@ -284,6 +284,33 @@ pub enum ClientEvent {
         reason: String,
     },
     /// The sender recalled `msg`: its content is replaced by the recall notice.
+    /// A page read from the history on this device ([`Command::LoadHistory`]): shown like
+    /// [`Self::HistoryLoaded`], not stored again.
+    LocalHistoryLoaded {
+        conv: ConvId,
+        messages: Vec<IncomingMessage>,
+        has_older: bool,
+    },
+    /// The server has no message of the group `conv` before `before`.
+    HistoryEmptyBefore {
+        conv: ConvId,
+        before: MsgId,
+    },
+    /// The stored messages of `conv` that match a search ([`Command::SearchHistory`]), oldest
+    /// first.
+    HistorySearched {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+        hits: Vec<(MsgId, Timestamp)>,
+    },
+    /// The answer to [`Command::LoadHistoryUntil`], after the messages themselves. `found` is
+    /// `None` when this device does not have it.
+    HistoryLocated {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        found: Option<MsgId>,
+    },
     MessageRecalled {
         conv: ConvId,
         msg: MsgId,
@@ -473,6 +500,12 @@ pub enum ClientEvent {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// Which chats without an [`Self::E2eeStatus`] are now known not to be encrypted: 1-1
+    /// chats (`peers`), groups (`groups`).
+    E2eeListed {
+        peers: bool,
+        groups: bool,
+    },
     /// A device of the contact in `conv` could not take an encrypted message: the user may
     /// turn encryption off for this chat ([`Command::DisableE2ee`]).
     E2eeDowngradeOffer {
@@ -599,6 +632,10 @@ zalo_redact::redacted_debug!(
         CallPeerCamera,
         MediaLoaded,
         MediaFailed,
+        LocalHistoryLoaded,
+        HistorySearched,
+        HistoryEmptyBefore,
+        HistoryLocated,
         MessageRecalled,
         NoticeUpdated,
         MessageRevealed,
@@ -634,6 +671,7 @@ zalo_redact::redacted_debug!(
         VoiceText,
         MyProfile,
         E2eeStatus,
+        E2eeListed,
         E2eeDowngradeOffer,
         Unencrypted,
         E2eeNotice,

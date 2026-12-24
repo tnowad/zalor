@@ -279,6 +279,7 @@ pub(in crate::real) fn owe<P: Platform>(platform: &P, uid: &str) {
 /// Everything sign-out removes, after the account's writes have stopped. `uid` is `None` when
 /// no account is known. Blocks.
 pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
+    zalor_ui::diagnostics::clear();
     platform.clear_queue_store(uid);
     let mut all = remove_shared_cache(platform);
     remove_temporary(platform);

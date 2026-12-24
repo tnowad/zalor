@@ -18,10 +18,15 @@
 
 mod backup;
 mod desktop;
+mod diagnostics;
 mod fake;
 mod launcher_search;
 mod media;
 mod notify;
+#[cfg(target_os = "linux")]
+mod saver;
+#[cfg(feature = "call-camera")]
+mod scan_camera;
 mod settings;
 mod speech;
 mod startup;
@@ -259,6 +264,12 @@ fn main() -> ExitCode {
         );
     }
 
+    // Early, so that a crash while the stored data is read is kept too. The fake backend
+    // leaves the user's own data alone.
+    if !fake {
+        diagnostics::keep();
+    }
+
     let config_dir = dirs.as_ref().map(|d| d.config.clone());
     if !fake {
         // Before the client: its start removes what earlier sign-outs left, traces included.
@@ -277,7 +288,13 @@ fn main() -> ExitCode {
     // The microphone, speaker and camera picked in Settings > Calls.
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
+    #[cfg(feature = "call-camera")]
+    scan_camera::register();
     zalor_ui::call_devices_ui::load();
+    #[cfg(target_os = "linux")]
+    saver::watch();
+    // Trimmed videos go where the other passing copies go.
+    zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     if loaded.autostart && autostart::sandbox().is_none() {
         // Keeps the entry's program path current; a failure only means it may point elsewhere.
         // Inside a sandbox the entry is host-invisible and a Flatpak portal request would prompt
@@ -294,6 +311,9 @@ fn main() -> ExitCode {
     }
     real::file_prefs::set(&loaded.files);
     let settings = SharedSettings::new(loaded, config_dir.clone());
+    if !fake {
+        diagnostics::probe(settings.clone());
+    }
     if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
         log::warn!("later launches cannot be handled: {e}");
     }
@@ -452,6 +472,7 @@ fn main() -> ExitCode {
     match result {
         Ok(surface) => {
             log::debug!("quit ({surface:?})");
+            zalor_ui::diagnostics::crash::clean_exit();
             ExitCode::SUCCESS
         }
         Err(e) => {

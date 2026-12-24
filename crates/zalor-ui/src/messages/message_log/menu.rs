@@ -218,7 +218,7 @@ fn menu_list(
     }
     if reactable
         && !blocked
-        && state.e2ee(conv).is_none()
+        && state.may_look_up(conv)
         && m.body
             .text()
             .is_some_and(|text| zalor_model::translate::detect(text).is_some())
@@ -352,6 +352,7 @@ pub(super) fn file_items(
     if copyable {
         items.push((FileAction::CopyImage, "files.copy_image"));
         items.push((FileAction::ScanQr, "qr.scan"));
+        items.push((FileAction::ScanDocument, "scan.title"));
     }
     // A phone has no folder to show; its menu has "Share" (`msg_menu`).
     if crate::platform::get().is_none() {

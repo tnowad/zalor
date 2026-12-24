@@ -293,12 +293,15 @@ impl UiApp {
                 .or_else(|| call_bar::redial(ui, core.state()))
                 .or_else(|| call_bar::outcomes(ui, core.state())),
         };
-        let action = action.or_else(|| {
-            core.state()
-                .volume_offer()
-                .then(|| call_bar::volume_offer(ui))
-                .flatten()
-        });
+        let mic_off = core.state().microphone_off();
+        let action = action
+            .or(mic_off.then(|| call_bar::microphone_off(ui)).flatten())
+            .or_else(|| {
+                core.state()
+                    .volume_offer()
+                    .then(|| call_bar::volume_offer(ui))
+                    .flatten()
+            });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -324,6 +327,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::AppSettings {
+            if let Some(controls) = crate::calls::call_controls() {
+                (controls.app_settings)();
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -340,7 +349,10 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
+            CallAction::OpenAddMembers
+            | CallAction::Snapshot
+            | CallAction::PopOut
+            | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
             CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
             CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),
@@ -507,8 +519,10 @@ impl UiApp {
     }
 
     /// Scrolls to the message a search result named, when it has loaded (and gives up when the
-    /// user went elsewhere or it takes more than 15 s).
-    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, state: &State) {
+    /// user went elsewhere or it takes more than 15 s). One older than what is loaded is read
+    /// from the history on this device.
+    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let state = core.state();
         let Some(((conv, msg), asked)) = &self.pending_jump else {
             return;
         };
@@ -521,8 +535,21 @@ impl UiApp {
             self.pending_jump = None;
             ctx.request_repaint();
         } else {
+            let wanted = (conv.clone(), msg.clone());
+            // Once the newest page is there: what is asked for goes before its oldest message.
+            let loaded = state
+                .messages(&wanted.0)
+                .is_some_and(|w| !w.is_empty() && !w.is_loading_older());
+            if loaded && self.jump_asked.as_ref() != Some(&wanted) {
+                let target = zalor_model::HistoryTarget::Message(wanted.1.clone());
+                let command = core.state_mut().request_history_at(&wanted.0, target);
+                core.dispatch_all(command);
+                self.jump_asked = Some(wanted);
+            }
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
         }
+        self.jump_asked = None;
     }
 
     /// Mutes or unmutes conversations, from the chat list's row menu or the info panel's Mute.

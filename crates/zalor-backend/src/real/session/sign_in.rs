@@ -227,6 +227,7 @@ impl<P: Platform> Runner<P> {
         });
         let live = Arc::new(Live {
             outbox: Arc::new(queue),
+            history_searches: std::sync::atomic::AtomicU64::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
             device_name: if device.computer_name.is_empty() {
@@ -280,7 +281,7 @@ impl<P: Platform> Runner<P> {
         )));
         if let Some(live) = &self.live {
             // Held sends have their way out in the notice, also while offline.
-            e2ee::trust::announce_all(live);
+            e2ee::trust::announce_notices(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
             live.outbox.show(&self.events, &live.fence);
             if let Some(root) = live.sync_root.clone() {

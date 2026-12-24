@@ -1,6 +1,7 @@
 package io.github.tnowad.zalor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Fragment;
 import android.app.FragmentManager;
 import android.content.Context;
@@ -9,8 +10,10 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -43,6 +46,19 @@ final class Permissions {
     private static final List<Ask> QUEUE = new ArrayList<>();
     /** Refused since the app started. */
     private static final Set<String> REFUSED = new HashSet<>();
+
+    /** Why each permission is asked, in the app's language. */
+    private static final Map<String, String> REASONS = new HashMap<>();
+    private static String proceed;
+
+    /** What is said just before Android's question, and its button. */
+    static synchronized void setReasons(
+            String next, String notifications, String microphone, String camera) {
+        proceed = next;
+        REASONS.put(android.Manifest.permission.POST_NOTIFICATIONS, notifications);
+        REASONS.put(android.Manifest.permission.RECORD_AUDIO, microphone);
+        REASONS.put(android.Manifest.permission.CAMERA, camera);
+    }
 
     static boolean granted(Activity activity, String permission) {
         return activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
@@ -83,6 +99,10 @@ final class Permissions {
             }
             // Before asking: a refusal for good takes the flag away.
             noteRationale(activity, permission);
+            // An activity that went away took its dialog along, and no answer comes for it.
+            if (!QUEUE.isEmpty() && QUEUE.get(0).activity.isDestroyed()) {
+                QUEUE.clear();
+            }
             QUEUE.add(new Ask(activity, permission, done));
             if (QUEUE.size() == 1) {
                 show();
@@ -95,8 +115,38 @@ final class Permissions {
         return !QUEUE.isEmpty();
     }
 
+    /** Says why, then lets Android ask. */
     private static void show() {
         Ask ask = QUEUE.get(0);
+        String reason;
+        String next;
+        synchronized (Permissions.class) {
+            reason = REASONS.get(ask.permission);
+            next = proceed;
+        }
+        // Refused for good, Android shows no question, so there is nothing to explain.
+        boolean never = preferences(ask.activity).getBoolean(ask.permission, false)
+                && !ask.activity.shouldShowRequestPermissionRationale(ask.permission);
+        if (reason == null || never || ask.activity.isFinishing() || ask.activity.isDestroyed()) {
+            prompt(ask);
+            return;
+        }
+        new AlertDialog.Builder(ask.activity)
+                .setMessage(reason)
+                .setPositiveButton(next, null)
+                // Also after Back or a tap outside: Android's own question can still be refused.
+                .setOnDismissListener(dialog -> prompt(ask))
+                .show();
+    }
+
+    private static void prompt(Ask ask) {
+        if (QUEUE.isEmpty() || QUEUE.get(0) != ask) {
+            return;
+        }
+        if (ask.activity.isFinishing() || ask.activity.isDestroyed()) {
+            answered(new int[0]);
+            return;
+        }
         FragmentManager manager = ask.activity.getFragmentManager();
         Fragment fragment = manager.findFragmentByTag(TAG);
         if (fragment == null) {

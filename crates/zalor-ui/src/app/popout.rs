@@ -281,7 +281,14 @@ impl UiApp {
         if core.state().active() == Some(conv) {
             core.state_mut().swap_active(before);
         }
-        discard_copies(&self.attach.sent.take_done(core.state()));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.attach.poll_videos(ui.ctx(), core);
+            self.attach.discard_trimmed(core.state());
+        }
+        if !self.attach.holding_files() {
+            discard_copies(&self.attach.sent.take_done(core.state()));
+        }
     }
 }
 

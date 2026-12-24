@@ -1,6 +1,10 @@
 //! Sync from the phone and reconnects.
 
 use super::*;
+use zalor_model::search_filter::Filter;
+use zalor_model::{
+    HistoryOp, HistoryTarget, IncomingMessage, MessageBody, Reactions, State, Timestamp,
+};
 
 // ---- sync from phone ---------------------------------------------------------------------------
 
@@ -372,4 +376,193 @@ fn reconnect_after_takeover() {
         s.connection() == ConnectionState::Online
     });
     assert_eq!(h.state.terminated(), None);
+}
+
+/// 300 kept messages of the chat with `u9`, one of them removed since.
+fn with_kept_history(device: &DeviceId) -> Harness {
+    let session = stored_session(device);
+    let u9 = ConvId::new("u:u9");
+    let at = u9.clone();
+    Harness::start_with(
+        Some(session),
+        device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+            gid_routes(http);
+        },
+        move |root| {
+            let history = crate::cache::history::History::open(root, UID).unwrap();
+            let ops: Vec<HistoryOp> = (1000..1300)
+                .map(|n| HistoryOp::Put {
+                    conv: at.clone(),
+                    message: Box::new(IncomingMessage {
+                        server_id: MsgId::new(n.to_string()),
+                        local_id: None,
+                        sender: UserId::new("u9"),
+                        ts: Timestamp(1_600_000_000_000 + n),
+                        body: MessageBody::Text(format!("kept {n}")),
+                        reactions: Reactions::default(),
+                    }),
+                    ttl: 0,
+                    plain: false,
+                })
+                .collect();
+            history.apply(&ops).unwrap();
+            history
+                .apply(&[HistoryOp::Delete {
+                    conv: at.clone(),
+                    msg: MsgId::new("1298"),
+                }])
+                .unwrap();
+        },
+    )
+}
+
+/// What this device kept of a 1-1 chat is paged, jumped into and searched; a removed message of
+/// the synced copy stays removed.
+#[test]
+fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let mut h = with_kept_history(&device);
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    let load = |before: Option<&str>| Command::LoadHistory {
+        conv: u9.clone(),
+        before: before.map(MsgId::new),
+        limit: 50,
+    };
+    let count = |s: &State| s.messages(&u9).map_or(0, zalor_model::MessageWindow::len);
+    h.send(load(None));
+    h.run_until("the newest page", |s, _| count(s) == 50);
+    assert!(h.state.messages(&u9).unwrap().has_older());
+    h.send(load(Some("1249")));
+    h.run_until("the older page", |s, _| count(s) == 100);
+
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        target: HistoryTarget::Message(MsgId::new("1100")),
+        before: Some(MsgId::new("1199")),
+    });
+    h.run_until("the jump", |s, _| {
+        s.messages(&u9)
+            .is_some_and(|w| w.by_server_id(&MsgId::new("1100")).is_some())
+    });
+    assert_eq!(count(&h.state), 100 + 99 + 25);
+
+    let command = h.state.search_stored("kept 1005").unwrap();
+    h.send(command);
+    h.run_until("the hits", |s, _| s.stored_hits().is_some());
+    let (_, hits) = h.state.stored_hits().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message.server_id, MsgId::new("1005"));
+}
+
+/// A day is found and the chat is searched in what this device kept.
+#[test]
+fn the_history_on_this_device_is_entered_by_day_and_searched_whole() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let mut h = with_kept_history(&device);
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    h.send(Command::LoadHistory {
+        conv: u9.clone(),
+        before: None,
+        limit: 50,
+    });
+    h.run_until("the newest page", |s, _| s.messages(&u9).is_some());
+
+    // A day: the first message from then on, and everything from it.
+    let day = HistoryTarget::Since(Timestamp(1_600_000_000_000 + 1050));
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        target: day.clone(),
+        before: Some(MsgId::new("1250")),
+    });
+    h.run_until("the day", |s, _| s.history_located(&u9, &day).is_some());
+    assert_eq!(
+        h.state.history_located(&u9, &day),
+        Some(Some(&MsgId::new("1050")))
+    );
+    let missing = HistoryTarget::Message(MsgId::new("7"));
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        target: missing.clone(),
+        before: None,
+    });
+    h.run_until("not here", |s, _| {
+        s.history_located(&u9, &missing).is_some()
+    });
+    assert_eq!(h.state.history_located(&u9, &missing), Some(None));
+
+    // The search of this chat reads all of it, what was removed left out.
+    let filter = Filter::default();
+    let command = h.state.request_history_search(&u9, "kept 129", &filter);
+    h.send(command);
+    h.run_until("the matches", |s, _| {
+        !s.history_hits(&u9, "kept 129", &filter).is_empty()
+    });
+    let ids: Vec<&str> = h
+        .state
+        .history_hits(&u9, "kept 129", &filter)
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "1290", "1291", "1292", "1293", "1294", "1295", "1296", "1297", "1299"
+        ]
+    );
+}
+
+/// A disappearing message paged back from the history still has its time in the model, and the
+/// global search does not show what was recalled here but is still in the synced copy.
+#[test]
+fn a_paged_disappearing_message_still_vanishes() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let at = u9.clone();
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis())).unwrap();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+            gid_routes(http);
+        },
+        move |root| {
+            let history = crate::cache::history::History::open(root, UID).unwrap();
+            history
+                .apply(&[HistoryOp::Put {
+                    conv: at.clone(),
+                    message: Box::new(IncomingMessage {
+                        server_id: MsgId::new("4242"),
+                        local_id: None,
+                        sender: UserId::new("u9"),
+                        ts: Timestamp(now),
+                        body: MessageBody::Text("soon gone".into()),
+                        reactions: Reactions::default(),
+                    }),
+                    ttl: 3_600_000,
+                    plain: false,
+                }])
+                .unwrap();
+        },
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    h.send(Command::LoadHistory {
+        conv: u9.clone(),
+        before: None,
+        limit: 50,
+    });
+    let id = MsgId::new("4242");
+    let held = |s: &State| {
+        s.messages(&u9)
+            .is_some_and(|w| w.by_server_id(&id).is_some())
+    };
+    h.run_until("the page", |s, _| held(s));
+    h.state.sweep_vanished(now + 7_200_000);
+    assert!(!held(&h.state), "it kept no disappearing time");
 }
