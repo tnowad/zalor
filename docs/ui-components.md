@@ -59,7 +59,10 @@ Multi-line editors, the composer and message bubbles have no component.
 - egui's own `checkbox`, `radio_value`, `selectable_value`, `ComboBox` and menu items stay small
   under a finger: use `Switch`, `Checkbox`, `radio`, `Dropdown`, `tabs` or a `ListRow`.
 - Call `scroll::finger_scroll(ui, &output)` after every `ScrollArea` you show: without it the
-  first finger drag of a session does not scroll. `modal::show` and `menu_body` already do.
+  first finger drag of a session does not scroll. `modal::show`, `menu_body` and `Dropdown`
+  already do.
+- A widget inside a layout you painted yourself goes through `components::place(ui, rect, w)`,
+  which leaves the cursor where it is.
 - A popup or context menu puts its items in `components::menu_body` (finger-sized, scrolls in a
   short window). `components::touch_rows` alone enlarges egui's buttons in an inline row.
 - Hover must not be the only way to reach an action.
