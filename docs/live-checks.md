@@ -1,0 +1,124 @@
+# Checks to do with a real account
+
+Nothing on this page has been tried against Zalo's servers. The tests run on a made-up account,
+so only you can do these. Use an account you can afford to have trouble with, and send harmless
+text.
+
+## Before you start (desktop)
+
+Encrypted chats work only when this computer has registered its own keys. That changes the
+account: quit the official Zalo PC first (zalor takes its device slot), then start zalor as
+
+```
+ZALOR_E2EE=register RUST_LOG=info,zalor=debug,zalo_e2ee=debug zalor 2> zalor.log
+```
+
+To undo, start the official Zalo PC again. More detail is in `docs/re/e2ee.md`, section 12.
+The log holds no message text and no keys.
+
+The Android app cannot register, so it cannot take part in encrypted chats. The encryption
+checks below are for the desktop.
+
+## Encrypted chats: nothing may be marked
+
+A message marked "Not encrypted" (Vietnamese: "Không mã hóa") means zalor believes it came in
+the clear. In the checks below everything is encrypted, so any mark is a mistake on our side.
+The mark shows beside the message's time, above a reply that quotes it, in search results and
+in notifications.
+
+Send each of these **from the phone**, then **from another account**, into an encrypted 1-1 chat,
+and then the same into an encrypted group:
+
+- [ ] text
+- [ ] photo
+- [ ] file
+- [ ] voice message
+- [ ] video
+- [ ] sticker
+
+Then:
+
+- [ ] Send the same six from **Zalo Web** (chat.zalo.me), in the 1-1 chat and in the group.
+- [ ] Each one is readable in zalor, and pictures, files and videos open.
+- [ ] No "Not encrypted" mark anywhere.
+
+Also send something from zalor to each chat and check that the other phone and your own phone
+can read it.
+
+## Turning encryption off and on
+
+- [ ] On the phone, turn encryption off for the 1-1 chat. zalor should say "End-to-end encryption
+      was turned off for this chat." under the chat's header.
+- [ ] Before pressing anything, send a text from zalor. It must fail ("Encryption was turned off.
+      Confirm it in the chat, then send again.") and must not arrive on the phone.
+- [ ] Press "Send without encryption", retry the message: now it goes.
+- [ ] Turn encryption on again from the phone. The notice goes away, and a text from zalor
+      arrives encrypted.
+
+## Restart, history and phone sync
+
+- [ ] Restart zalor. The encrypted chats still show the lock, old messages are readable, and
+      nothing gained a mark.
+- [ ] Scroll up to load older history. No mark, and nothing unreadable that was readable before.
+- [ ] Run "sync messages from the phone" twice. Both finish, nothing is duplicated, no mark.
+
+## Notices about keys
+
+- [ ] After a reinstall of Zalo on the contact's phone, or a new device, the chat says once that
+      the security key changed or that there is a new device. "Dismiss" closes it for good, and
+      messages keep working.
+
+## Where zalor says text leaves the encryption
+
+In an encrypted chat, each of these should show one line saying the text is not encrypted:
+creating a task or a reminder from a message, pinning a text, reporting a person with a
+message, typing a link (the preview), forwarding to a chat without encryption, and saving to My
+Documents. Check that what Zalo then keeps matches what the line says.
+
+## Log lines that matter
+
+Search the log for `e2ee:`.
+
+| Line | Meaning |
+|---|---|
+| `no encryption marker in an encrypted chat (cmd …, type …, marked …)` | A message came without its marker. With `marked true` you saw a mark. With `marked false` it was old history, which is not judged. After the checks above, neither should come from the things you sent. |
+| `nothing encrypted in an encrypted … message` | A message came the encrypted way but its content was not encrypted. It is marked. |
+| `an encrypted message of type … is not checked for a mark` | A kind zalor does not judge. Note the type. |
+| `message(s) without an encryption marker in an encrypted group's history` | Note the number: it tells us whether group history keeps the marker. |
+| `cannot decrypt a message` | It shows as unreadable. Note the type and the reason. |
+| `a device changed its keys` | The key notice. It should follow a real change only. |
+| `a chat is no longer encrypted; sends wait for the user` | Encryption was turned off. |
+| `the list omits … encrypted chat(s); they stay encrypted` | Harmless, but tell us if a chat is shown as encrypted when the phone says it is not. |
+| `the phone's sync key differs from the last sync` | Note whether this appears on the second phone sync. |
+
+## Downloads
+
+Downloads now refuse addresses on your own computer and network. Real Zalo downloads must still
+work:
+
+- [ ] Open a picture, a file and a video you received (also an older one, and one in a group).
+- [ ] Avatars and stickers load.
+- [ ] The same behind a **VPN**.
+- [ ] The same behind a **proxy** (`HTTPS_PROXY=…`), if you use one.
+- [ ] The same on Android, on mobile data and on Wi-Fi.
+
+If something does not load, note the reason from the log ("a local address" means the guard
+refused it).
+
+## Android
+
+On a real phone, with a build that already holds a signed-in account from before this round
+(install over it, do not remove it first).
+
+- [ ] After the update you are still signed in, chats are there, and the phone's sync still
+      works (the old plain files are sealed on first use).
+- [ ] Restart the phone, open zalor before and after unlocking: still signed in.
+- [ ] With background delivery on and the phone locked for a while, new messages still arrive.
+- [ ] Sign out and in again: it works, and "Settings, Data & storage" can remove another
+      account's data without touching the current one.
+- [ ] If the sign-in screen ever says the saved sign-in could not be used, the chats must come
+      back after signing in to the same account.
+- [ ] App lock: set a passcode, restart, and it asks for it.
+- [ ] Change the phone's font size, dark mode and language while zalor is open: it follows
+      (dark mode and language only while zalor's setting is "System"), and a running call is
+      not cut.
