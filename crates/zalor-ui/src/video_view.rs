@@ -1026,7 +1026,7 @@ impl VideoView {
                     if Button::secondary(t("common.cancel")).show(ui).clicked() {
                         close = true;
                     }
-                })
+                });
             },
         );
         if close {

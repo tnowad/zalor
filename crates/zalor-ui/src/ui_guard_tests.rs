@@ -2,6 +2,7 @@
 //! `components/` that uses one of egui's controls with a shared replacement fails here, unless
 //! it is listed below with the reason.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 /// What a screen should not call: the component for each is in `docs/ui-components.md`.
@@ -102,7 +103,7 @@ fn complaint(file: &str, uses: &[(usize, &str)], allowed: usize) -> Option<Strin
     }
     let mut out = format!("src/{file}: {} uses, {allowed} allowed", uses.len());
     for (line, text) in uses {
-        out.push_str(&format!("\n  src/{file}:{line}: {text}"));
+        write!(out, "\n  src/{file}:{line}: {text}").expect("a string takes it");
     }
     Some(out)
 }

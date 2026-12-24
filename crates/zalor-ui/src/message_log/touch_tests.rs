@@ -1008,8 +1008,8 @@ fn the_newest_own_message_stays_in_view_when_the_server_takes_it() {
         let rows = rig.log.rows.as_ref().expect("rows");
         let newest = rig.state.messages(&conv).unwrap().last().unwrap();
         let spec = *rows.specs.last().expect("a row");
-        assert_eq!(
-            spec.touch, false,
+        assert!(
+            !spec.touch,
             "{what}: no reactions, the same row in both modes"
         );
         let estimate = super::rows::estimate_height(newest, spec, rig.size.x);
