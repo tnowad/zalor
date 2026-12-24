@@ -260,9 +260,46 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         RowEvent::Menu(_) | RowEvent::None => {}
                     }
                 }
+                suggestions(ui, state, actions);
             });
         });
     });
+}
+
+/// "Recommended friends": people you may know, with "Not interested" and "Add friend".
+fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let contacts = state.contacts();
+    if contacts.suggestions().is_empty() {
+        return;
+    }
+    ui.add_space(16.0);
+    let count = contacts.suggestions().len().to_string();
+    section_title(ui, &tf("contacts.suggested_n", &[("count", &count)]));
+    for s in contacts.suggestions() {
+        let busy = contacts.is_busy(&s.user);
+        let event = Row {
+            id: s.user.as_str(),
+            name: &s.name,
+            avatar_url: s.avatar_url.as_deref(),
+            subtitle: Some(t("contacts.src_suggestion").to_owned()),
+            menu: &[],
+            buttons: &[
+                Button::new(t("contacts.not_interested"), false).enabled(!busy),
+                Button::new(t("contacts.add_friend"), true).enabled(!busy),
+            ],
+        }
+        .show(ui, state);
+        match event {
+            RowEvent::Button(0) => {
+                actions.push(ContactsAction::DismissSuggestion(s.user.clone()));
+            }
+            // The profile dialog has the greeting to edit before anything is sent.
+            RowEvent::Button(_) | RowEvent::Row => {
+                actions.push(ContactsAction::Profile(s.user.clone()));
+            }
+            RowEvent::Menu(_) | RowEvent::None => {}
+        }
+    }
 }
 
 /// The group invitations page: who invited the account where, with Decline and Join.

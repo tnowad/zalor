@@ -58,6 +58,13 @@ impl ProfileDialog {
                     .and_then(|c| state.conversation(c))
                     .map(|c| c.name.as_str())
             })
+            .or_else(|| {
+                contacts
+                    .suggestions()
+                    .iter()
+                    .find(|s| s.user == user)
+                    .map(|s| s.name.as_str())
+            })
             .unwrap_or_else(|| user.as_str())
             .to_owned();
         let avatar_url = card

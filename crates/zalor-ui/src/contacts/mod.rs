@@ -103,6 +103,7 @@ pub enum ContactsAction {
     Accept(UserId),
     Decline(UserId),
     Undo(UserId),
+    DismissSuggestion(UserId),
     Block(UserId),
     Unblock(UserId),
     FeedBlock {
@@ -363,6 +364,7 @@ impl ContactsView {
                 ContactsAction::Accept(user) => state.accept_friend_request(&user),
                 ContactsAction::Decline(user) => state.decline_friend_request(&user),
                 ContactsAction::Undo(user) => state.undo_friend_request(&user),
+                ContactsAction::DismissSuggestion(user) => state.dismiss_suggestion(&user),
                 ContactsAction::Block(user) => state.block_user(&user),
                 ContactsAction::Unblock(user) => state.unblock_user(&user),
                 ContactsAction::FeedBlock { user, blocked } => {

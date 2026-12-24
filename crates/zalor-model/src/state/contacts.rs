@@ -67,10 +67,20 @@ impl State {
         Some(Command::Contacts(ContactsCommand::Load))
     }
 
-    /// Looks `phone` up. `None` when the text has no usable number (the lookup then says so).
+    /// Looks `phone` up; text with letters and no spaces is a username. `None` when the text
+    /// is neither (the lookup then says so).
     pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {
         self.account()?;
         let phone = phone.trim();
+        let username =
+            phone.chars().any(char::is_alphabetic) && !phone.contains(char::is_whitespace);
+        self.contacts.set_lookup_by_username(username);
+        if username {
+            self.contacts.begin_lookup(phone);
+            return Some(Command::Contacts(ContactsCommand::FindByUsername {
+                username: phone.to_owned(),
+            }));
+        }
         if phone.chars().filter(char::is_ascii_digit).count() < 8 {
             self.contacts.set_invalid_phone(phone);
             return None;
@@ -79,6 +89,23 @@ impl State {
         Some(Command::Contacts(ContactsCommand::FindByPhone {
             phone: phone.to_owned(),
         }))
+    }
+
+    /// Dismisses the suggestion of `user`.
+    pub fn dismiss_suggestion(&mut self, user: &UserId) -> Option<Command> {
+        let (src, kind) = self
+            .contacts
+            .suggestions()
+            .iter()
+            .find(|s| &s.user == user)
+            .map(|s| (s.src, s.kind))?;
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::DismissSuggestion {
+                user: user.clone(),
+                src,
+                kind,
+            })
+        })
     }
 
     /// Sends a friend request. `None` when one is running, or the person is the account.

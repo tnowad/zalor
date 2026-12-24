@@ -555,10 +555,10 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     let output = click(&mut bench, "Add friend");
     assert!(painted(
         &output,
-        "Type a phone number to find someone on Zalo."
+        "Type a phone number or a username to find someone on Zalo."
     ));
     // Type a number and search.
-    let field = text_at(&output, "Phone number").expect("the hint of the field");
+    let field = text_at(&output, "Phone number or username").expect("the hint of the field");
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0912345678".into())]);
     drain(&commands);
@@ -623,7 +623,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
 fn find_by_phone_message_opens_a_chat_with_a_stranger() {
     let (mut bench, _commands) = bench();
     click(&mut bench, "Add friend");
-    let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
+    let field = text_at(&frames(&mut bench, 1), "Phone number or username").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0987654321".into())]);
     click_last(&mut bench, "Search");
@@ -661,7 +661,7 @@ fn find_by_phone_message_opens_a_chat_with_a_stranger() {
 fn lookup_failures_are_shown() {
     let (mut bench, _commands) = bench();
     click(&mut bench, "Add friend");
-    let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
+    let field = text_at(&frames(&mut bench, 1), "Phone number or username").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0900000000".into())]);
     click_last(&mut bench, "Search");

@@ -251,9 +251,9 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Friends list filters and sort (labels, recently updated, A-Z / Z-A, business accounts, groups I own) — 🟡 — groups can be sorted; friends cannot be filtered — S — STR_CONTACT_TAB_FILTER_*
 - [x] Friend requests received and sent, accept, decline, undo — ✅ — — — STR_CONTACT_TAB_TITLE_RECEIVED_FRIEND; `/api/friend/*`
 - [x] Request badge and "seen" state — ✅ — — — `/api/friend/recommendsv2/read-requests`
-- [ ] Friend suggestions ("people you may know") and dismiss — ❌ — API returns them with the requests; not shown — S — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`
+- [x] Friend suggestions ("people you may know") and dismiss — ✅ — on the Friend requests page; unverified on the wire — — Modal FRIEND_SUGGESTION @12652763; `/api/friend/recommendsv2/list`, `recommendsv2/remove`
 - [x] Find by phone number and send a request with a greeting — ✅ — — — Modal FIND_FRIEND, ADD_FRIEND
-- [ ] Find by username — ❌ — — S — `/api/friend/search/by-user-name`; STR_FRIEND_REQ_SRC_USERNAME
+- [x] Find by username — ✅ — the find field takes a phone number or a username; unverified on the wire — — `/api/friend/search/by-user-name`; STR_FRIEND_REQ_SRC_USERNAME
 - [ ] Find by my QR / scan a friend's QR — ❌ — — M — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
 - [ ] Find friends nearby / on the same network (LAN radar) — ❌ — — M — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
 - [ ] Import phonebook contacts — ⛔ — needs the phone's address book — — `/api/social/friend/phonebook`

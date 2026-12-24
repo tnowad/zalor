@@ -23,15 +23,17 @@ use zalo_client::api::contact_tab::{
     DeleteGroupInvites, JoinFromInvites, ListGroupInvites, ReadContactTab, ReadRequests,
 };
 use zalo_client::api::contacts::{
-    AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
-    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend,
-    SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
+    AcceptFriend, BlockFeed, BlockUser, DismissRecommendation, FindByUsername, FindUser, FoundUser,
+    GetRequestStatus, ListBlocked, ListRecommendations, ListSentRequests, RejectFriend,
+    RelatedGroups, RemoveFriend, SendFriendRequest, UnblockUser, UndoFriendRequest,
+    normalize_phone,
 };
 use zalo_client::api::{GetFriends, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution, Timestamp, UserId,
+    Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution, Suggestion,
+    Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -198,6 +200,24 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         }
         ContactsCommand::LoadBlocked => load_blocked(&live).await,
         ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
+        ContactsCommand::FindByUsername { username } => {
+            let call = FindByUsername {
+                username: username.clone(),
+            };
+            let found = live.api.call_api(&call, &live.codec).await;
+            found_person(&live, username, "", found).await;
+        }
+        ContactsCommand::DismissSuggestion { user, src, kind } => {
+            let call = DismissRecommendation {
+                uid: user.to_string(),
+                src,
+                kind,
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::SuggestionDismissed { user }),
+                Err(e) => call_err(user.as_str(), "dismiss this suggestion", &e),
+            }
+        }
         ContactsCommand::SendRequest {
             user,
             message,
@@ -437,6 +457,9 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
         .filter(|r| new.as_ref().is_none_or(|n| n.user != r.user))
         .cloned()
         .collect();
+    if let Some(recs) = &recs {
+        live.contact(ContactsEvent::SuggestionsLoaded(suggestions(recs)));
+    }
     live.contact(ContactsEvent::RequestsLoaded {
         received: received_for_list,
         sent,
@@ -447,6 +470,23 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
     if let Some(request) = new {
         live.contact(ContactsEvent::RequestReceived(request));
     }
+}
+
+/// The "people you may know" entries.
+fn suggestions(recs: &zalo_client::api::contacts::Recommendations) -> Vec<Suggestion> {
+    recs.suggested()
+        .map(|d| Suggestion {
+            user: UserId::new(d.user_id.as_str()),
+            name: [&d.display_name, &d.zalo_name]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_else(|| d.user_id.to_string()),
+            avatar_url: non_empty(&d.avatar),
+            src: d.recomm_src,
+            kind: d.recomm_type,
+        })
+        .collect()
 }
 
 /// The people whose request received the server still counts as not looked at.
@@ -573,10 +613,23 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
             reason: "Enter a valid phone number.".into(),
         });
     };
-    let found = match live.api.call_api(&FindUser::new(phone), &live.codec).await {
+    let found = live.api.call_api(&FindUser::new(phone), &live.codec).await;
+    let number = typed.clone();
+    found_person(live, typed, &number, found).await;
+}
+
+/// Turns a lookup's answer into the card. `typed` names the lookup; `phone` is shown when the
+/// profile has no number of its own (empty for a username).
+async fn found_person<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    typed: String,
+    phone: &str,
+    found: Result<FoundUser, zalo_client::Error>,
+) {
+    let found = match found {
         Ok(f) => f,
         Err(e) => {
-            log::warn!("phone lookup failed: {e}");
+            log::warn!("lookup failed: {e}");
             return live.contact(ContactsEvent::LookupFailed {
                 phone: typed,
                 reason: e.to_string(),
@@ -590,7 +643,7 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
             relation: Relation::Stranger,
         });
     }
-    let card = card_of_found(&found, &typed);
+    let card = card_of_found(&found, phone);
     let relation = if found.is_fr == 1 {
         Relation::Friend
     } else {
@@ -760,6 +813,21 @@ mod tests {
         let wrapped = json!({"data": {"7": {"groups": ["5", "5"]}}});
         assert_eq!(related_group_ids(&wrapped, "7"), ["5"]);
         assert!(related_group_ids(&json!({}), "7").is_empty());
+    }
+
+    #[test]
+    fn suggestions_are_the_type_one_items() {
+        let recs = serde_json::from_value(json!({"recommItems": [
+            {"recommItemType": 1, "dataInfo": {"userId": "5", "zaloName": "An", "recommType": 1, "recommSrc": 7}},
+            {"recommItemType": 1, "dataInfo": {"userId": "6", "recommType": 2}}
+        ]}))
+        .unwrap();
+        let list = suggestions(&recs);
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].name.as_str(), list[0].src, list[0].kind),
+            ("An", 7, 1)
+        );
     }
 
     #[test]

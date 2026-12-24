@@ -188,6 +188,17 @@ pub struct FriendRequest {
     pub source: Option<RequestSource>,
 }
 
+/// A "people you may know" suggestion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suggestion {
+    pub user: UserId,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// The server's `recommSrc` and `recommType`, sent back when it is dismissed.
+    pub src: i64,
+    pub kind: i64,
+}
+
 /// A person on the block list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlockedUser {
@@ -311,6 +322,12 @@ pub enum ContactsEvent {
         user: UserId,
         code: i64,
     },
+    /// The "people you may know" suggestions (the whole list).
+    SuggestionsLoaded(Vec<Suggestion>),
+    /// A suggestion was dismissed; it leaves the list.
+    SuggestionDismissed {
+        user: UserId,
+    },
     /// An action on `user` failed: its busy mark goes away and `reason` is shown.
     ActionFailed {
         user: UserId,
@@ -373,6 +390,16 @@ pub enum ContactsCommand {
     /// Look up `phone` as typed (the client normalises it).
     FindByPhone {
         phone: String,
+    },
+    /// Look a person up by their Zalo username.
+    FindByUsername {
+        username: String,
+    },
+    /// "Not interested" in a suggestion.
+    DismissSuggestion {
+        user: UserId,
+        src: i64,
+        kind: i64,
     },
     SendRequest {
         user: UserId,
@@ -437,6 +464,9 @@ pub struct Contacts {
     birthdays: HashMap<UserId, Birthday>,
     lookup: Lookup,
     lookup_relation: Relation,
+    /// The lookup was by username, not by phone number.
+    lookup_by_username: bool,
+    suggestions: Vec<Suggestion>,
     /// The last friend request the server refused, and its error code.
     request_error: Option<(UserId, i64)>,
     busy: HashSet<UserId>,
@@ -603,7 +633,11 @@ impl Contacts {
     /// Where a request to `user` would come from: the search that found them, else the chat.
     pub(crate) fn source_of(&self, user: &UserId) -> RequestSource {
         match &self.lookup {
+            Lookup::Found(c) if &c.user == user && self.lookup_by_username => {
+                RequestSource::Username
+            }
             Lookup::Found(c) if &c.user == user => RequestSource::Phone,
+            _ if self.suggestions.iter().any(|s| &s.user == user) => RequestSource::Suggestion,
             _ => RequestSource::Chat,
         }
     }
@@ -622,6 +656,14 @@ impl Contacts {
     pub(crate) fn begin(&mut self, user: &UserId) -> bool {
         self.request_error = None;
         self.busy.insert(user.clone())
+    }
+
+    pub(crate) fn set_lookup_by_username(&mut self, by_username: bool) {
+        self.lookup_by_username = by_username;
+    }
+
+    pub fn suggestions(&self) -> &[Suggestion] {
+        &self.suggestions
     }
 
     pub(crate) fn begin_lookup(&mut self, phone: &str) {
@@ -681,6 +723,7 @@ impl Contacts {
                     }
                     Resolution::Undone => self.sent.retain(|r| r.user != user),
                     Resolution::Sent => {
+                        self.suggestions.retain(|s| s.user != user);
                         if let Some(request) = request {
                             self.sent.retain(|r| r.user != user);
                             self.sent.insert(0, request);
@@ -710,6 +753,15 @@ impl Contacts {
                         Relation::Stranger
                     };
                 }
+                Notice::None
+            }
+            ContactsEvent::SuggestionsLoaded(list) => {
+                self.suggestions = list;
+                Notice::None
+            }
+            ContactsEvent::SuggestionDismissed { user } => {
+                self.busy.remove(&user);
+                self.suggestions.retain(|s| s.user != user);
                 Notice::None
             }
             ContactsEvent::RequestFailed { user, code } => {

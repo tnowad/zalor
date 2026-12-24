@@ -387,3 +387,60 @@ fn a_refused_request_keeps_the_code_and_222_makes_friends() {
     }));
     assert_eq!(s.contacts().request_error(&user), Some(222));
 }
+
+#[test]
+fn text_with_letters_is_a_username_and_the_request_says_so() {
+    let mut s = signed_in();
+    let found = s.find_by_phone("minh.chau");
+    assert!(matches!(
+        found,
+        Some(Command::Contacts(ContactsCommand::FindByUsername { .. }))
+    ));
+    s.apply(ClientEvent::Contacts(ContactsEvent::LookupDone {
+        phone: "minh.chau".into(),
+        card: Some(PersonCard {
+            user: UserId::new("9"),
+            name: "Châu".into(),
+            avatar_url: None,
+            phone: None,
+            birthday: None,
+            gender: None,
+            status: String::new(),
+        }),
+        relation: Relation::Stranger,
+    }));
+    assert!(matches!(
+        s.send_friend_request(&UserId::new("9"), "Hi"),
+        Some(Command::Contacts(ContactsCommand::SendRequest {
+            source: RequestSource::Username,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn a_dismissed_suggestion_goes() {
+    let mut s = signed_in();
+    let user = UserId::new("5");
+    s.apply(ClientEvent::Contacts(ContactsEvent::SuggestionsLoaded(
+        vec![Suggestion {
+            user: user.clone(),
+            name: "An".into(),
+            avatar_url: None,
+            src: 3,
+            kind: 1,
+        }],
+    )));
+    assert!(matches!(
+        s.dismiss_suggestion(&user),
+        Some(Command::Contacts(ContactsCommand::DismissSuggestion {
+            src: 3,
+            kind: 1,
+            ..
+        }))
+    ));
+    s.apply(ClientEvent::Contacts(ContactsEvent::SuggestionDismissed {
+        user,
+    }));
+    assert!(s.contacts().suggestions().is_empty());
+}

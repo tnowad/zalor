@@ -127,6 +127,56 @@ impl FoundUser {
     }
 }
 
+/// `GET {friend}/api/friend/search/by-user-name` (10004): the profile behind a Zalo
+/// username. Params (PC `getUserByUsername`): `{user_name, avatar_size}`. The data is read
+/// as `profile/get`'s (the PC takes `data.uid`). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindByUsername {
+    pub username: String,
+}
+
+impl ApiCall for FindByUsername {
+    const COMMAND_ID: u32 = 10004;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/search/by-user-name";
+    const METHOD: Method = Method::Get;
+    type Response = FoundUser;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("user_name", self.username.as_str())
+                .with("avatar_size", LOOKUP_AVATAR_SIZE),
+        )
+    }
+}
+
+/// `POST {friend}/api/friend/recommendsv2/remove` (11438): dismisses a suggestion.
+/// Params (PC `removeRecommendedFriendV2`): `{uid, src, type}`. Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DismissRecommendation {
+    pub uid: String,
+    pub src: i64,
+    pub kind: i64,
+}
+
+impl ApiCall for DismissRecommendation {
+    const COMMAND_ID: u32 = 11438;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/recommendsv2/remove";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("uid", self.uid.as_str())
+                .with("src", self.src)
+                .with("type", self.kind),
+        )
+    }
+}
+
 /// `GET {friend}/api/friend/requested/list` (12203): the friend requests the
 /// account sent. Params `{imei}`; data is a map `userId -> SentRequest`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,10 +247,21 @@ pub struct Recommendations {
     pub extra: Map<String, Value>,
 }
 
+/// `dataInfo.recommType` of a "people you may know" suggestion.
+pub const RECOMM_SUGGESTION: i64 = 1;
+
 /// `dataInfo.recommType` of a request received.
 pub const RECOMM_REQUEST: i64 = 2;
 
 impl Recommendations {
+    /// The "people you may know" entries, in the server's order.
+    pub fn suggested(&self) -> impl Iterator<Item = &RecommInfoData> {
+        self.recomm_items
+            .iter()
+            .map(|i| &i.data_info)
+            .filter(|d| d.recomm_type == RECOMM_SUGGESTION && !d.user_id.as_str().is_empty())
+    }
+
     /// The requests received, newest first.
     pub fn received(&self) -> Vec<&RecommInfoData> {
         let mut list: Vec<&RecommInfoData> = self
