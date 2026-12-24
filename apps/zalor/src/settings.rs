@@ -55,6 +55,8 @@ pub struct Settings {
     pub autostart: bool,
     /// ... with the window closed to the tray.
     pub start_minimized: bool,
+    /// The tray icon shows the account's online or busy status.
+    pub status_on_taskbar: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
     /// Pause other media players while a call is connected, and resume them after it.
@@ -114,6 +116,7 @@ impl Settings {
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
             start_minimized: self.start_minimized,
+            status_on_taskbar: self.status_on_taskbar,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
@@ -145,6 +148,7 @@ impl Settings {
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
+        self.status_on_taskbar = prefs.status_on_taskbar;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
@@ -217,6 +221,7 @@ impl Default for Settings {
             dnd_until_ms: 0,
             autostart: false,
             start_minimized: false,
+            status_on_taskbar: false,
             desktop_search: true,
             pause_media_in_calls: true,
             lock_with_screen: true,
@@ -408,6 +413,7 @@ mod tests {
             dnd_until_ms: 1_900_000_000_000,
             autostart: true,
             start_minimized: true,
+            status_on_taskbar: true,
             desktop_search: false,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();

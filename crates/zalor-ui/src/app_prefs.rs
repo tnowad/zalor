@@ -156,6 +156,8 @@ pub struct AppPrefs {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (only with a passcode set).
     pub lock_with_screen: bool,
+    /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
+    pub status_on_taskbar: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
     /// Conversations whose messages the user let Zalo AI translate.
@@ -200,6 +202,7 @@ impl Default for AppPrefs {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            status_on_taskbar: false,
             translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),

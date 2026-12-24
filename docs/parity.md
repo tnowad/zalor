@@ -333,11 +333,11 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Mentions notify in muted groups — ✅ — — — isGroupMentionMeMuted
 - [x] Tray icon with unread count, top conversations, DND submenu — ✅ — Linux only for the richer menu — — tray.rs
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
-- [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy status on taskbar no — S — STR_SETTING_STATUS_TASKBAR_TITLE
+- [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy dot on the tray icon (off by default), not on the taskbar window icon — S — STR_SETTING_STATUS_TASKBAR_TITLE
 - [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — launch.rs
 - [ ] Notification center (all, mentions @You / @All, reactions, important) — ❌ — — M — STR_ALL_NOTFICATION_TAB, STR_FILTER_NOTIFICATION_TAB, STR_EMOTE_NOTIFICATION_TAB @13452179, STR_MENTION_ME_FILTER
-- [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them — S — Modal NOTI_GUIDE
-- [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — older menu there — S — STR_NOTI_*
+- [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them; the NOTI_GUIDE modal is the browser permission guide of Zalo Web, not needed here — S — Modal NOTI_GUIDE
+- [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray.rs
 - [ ] Server maintenance banner and popup — 🟡 — banner before, popup in the last minute, notice while it runs (the PC restarts itself, zalor does not); unverified on the wire — S — STR_BANNER_WARNING_MAINTENANCE_MODE, Modal WARNING_MAINTENANCE_MODE
 
 

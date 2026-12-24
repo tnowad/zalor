@@ -143,6 +143,7 @@ impl DesktopHooks for DesktopIntegration {
 
     fn status_changed(&mut self, status: &ShellStatus) {
         self.last_model = TrayModel::from_status(status);
+        self.last_model.show_status = self.settings.get().status_on_taskbar;
         if let Some(tray) = &mut self.tray {
             tray.update(&self.last_model);
         }
@@ -215,6 +216,7 @@ impl DesktopHooks for DesktopIntegration {
         crate::real::file_prefs::set(&now.files);
         // The tray's labels and ticks follow the language and the switches.
         zalor_ui::i18n::set_language(prefs.effective_language());
+        self.last_model.show_status = now.status_on_taskbar;
         if let Some(tray) = &mut self.tray {
             tray.update(&self.last_model);
         }

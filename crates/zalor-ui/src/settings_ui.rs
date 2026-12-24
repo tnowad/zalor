@@ -203,6 +203,10 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page: a flat list of cards and switches"
+)]
 pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
@@ -265,6 +269,13 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             &mut prefs.close_to_tray,
             t("settings.close_to_tray"),
             Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.status_on_taskbar,
+            t("settings.status_on_taskbar"),
+            None,
             true,
         );
     });

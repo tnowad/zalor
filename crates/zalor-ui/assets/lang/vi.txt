@@ -1520,3 +1520,4 @@ attach.tool_box = Khung
 attach.tool_arrow = Mũi tên
 attach.undo_mark = Hoàn tác
 composer.screenshot_delay = Chụp màn hình sau {s} giây
+settings.status_on_taskbar = Hiển thị trạng thái hoạt động/bận trên biểu tượng ở khay hệ thống

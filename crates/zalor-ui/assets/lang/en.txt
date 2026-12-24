@@ -1520,3 +1520,4 @@ attach.tool_box = Box
 attach.tool_arrow = Arrow
 attach.undo_mark = Undo
 composer.screenshot_delay = Screenshot in {s} seconds
+settings.status_on_taskbar = Show my online/busy status on the tray icon
