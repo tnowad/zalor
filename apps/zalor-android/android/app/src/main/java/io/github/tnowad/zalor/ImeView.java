@@ -344,7 +344,7 @@ final class ImeView extends View {
                 }
                 Uri uri = clip.getItemAt(0).getUri();
                 if (uri != null && clip.getDescription().hasMimeType("image/*")) {
-                    files.pasteImage(uri, () -> { });
+                    files.pasteClipboardImage(uri);
                     return true;
                 }
                 CharSequence text = clip.getItemAt(0).getText();

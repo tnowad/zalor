@@ -63,7 +63,7 @@ extern "system" fn Java_io_github_tnowad_zalor_ImeView_nativeState<'local>(
         });
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<crate::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

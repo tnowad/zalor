@@ -141,6 +141,10 @@ pub enum CallProblem {
     NoCamera,
     /// A device is there but cannot be opened (another program may hold it).
     DeviceFailed,
+    /// The system does not let the app use the microphone (Android).
+    MicrophoneDenied,
+    /// The system does not let the app use the camera (Android).
+    CameraDenied,
 }
 
 /// How the connection of a running 1-1 call is doing.

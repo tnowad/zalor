@@ -238,6 +238,9 @@ const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
 
 /// The dialog for an audio error, if it gets one.
 fn audio_problem(error: &str) -> Option<CallProblem> {
+    if error == crate::platform_media::MICROPHONE_DENIED {
+        return Some(CallProblem::MicrophoneDenied);
+    }
     let why = error.strip_prefix(AUDIO_OPEN_FAILED)?;
     Some(if why.contains("no input device") {
         CallProblem::NoMicrophone
@@ -637,7 +640,9 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::VideoError(Some(e)) => {
                     log::warn!("call video: {e}");
-                    if e.starts_with(CAMERA_OPEN_FAILED) {
+                    if e == crate::platform_media::CAMERA_DENIED {
+                        self.problem(CallProblem::CameraDenied, false);
+                    } else if e.starts_with(CAMERA_OPEN_FAILED) {
                         // Listing the cameras tells "none" from "busy".
                         let problem = if zalor_audio::devices::cameras().is_empty() {
                             CallProblem::NoCamera
