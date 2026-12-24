@@ -1905,3 +1905,5 @@ storage.disk_low = Máy tính sắp hết dung lượng.
 storage.free_up = Giải phóng dung lượng
 speech.read = Đọc tin nhắn
 speech.stop = Dừng đọc
+contacts.wish = Gửi lời chúc
+contacts.wish_text = Chúc mừng sinh nhật {name}!

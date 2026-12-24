@@ -94,6 +94,12 @@ pub enum ContactsAction {
         name: String,
         avatar: Option<String>,
     },
+    /// Open the chat with a birthday greeting typed in, not sent.
+    Wish {
+        user: UserId,
+        name: String,
+        avatar: Option<String>,
+    },
     /// Open the profile dialog.
     Profile(UserId),
     Find(String),
@@ -144,6 +150,8 @@ pub struct ContactsView {
     friends_filter: FriendFilter,
     owned_only: bool,
     show_qr: bool,
+    /// A greeting waiting for the composer of its chat ([`Self::take_wish`]).
+    wish: Option<(ConvId, String)>,
     groups_search: String,
     groups_sort: pages::GroupSort,
     phone: String,
@@ -463,6 +471,11 @@ impl ContactsView {
         self.profile = Some(profile::ProfileDialog::new(user));
     }
 
+    /// The birthday greeting to type into a chat, once.
+    pub(crate) fn take_wish(&mut self) -> Option<(ConvId, String)> {
+        self.wish.take()
+    }
+
     /// Applies what the screen, the dialog or the chat header asked for. Returns the
     /// conversation to show in Messages when one should open.
     pub fn handle(
@@ -490,6 +503,17 @@ impl ContactsView {
                         state.open_direct(&user, Some(&name), avatar.as_deref())
                     {
                         core.dispatch_all(commands);
+                        open = Some(conv);
+                    }
+                    continue;
+                }
+                ContactsAction::Wish { user, name, avatar } => {
+                    if let Some((conv, commands)) =
+                        state.open_direct(&user, Some(&name), avatar.as_deref())
+                    {
+                        core.dispatch_all(commands);
+                        let text = tf("contacts.wish_text", &[("name", &name)]);
+                        self.wish = Some((conv.clone(), text));
                         open = Some(conv);
                     }
                     continue;

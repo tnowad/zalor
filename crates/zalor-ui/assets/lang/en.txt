@@ -1905,3 +1905,5 @@ storage.disk_low = This computer is running low on space.
 storage.free_up = Free up space
 speech.read = Read aloud
 speech.stop = Stop reading
+contacts.wish = Send wishes
+contacts.wish_text = Happy birthday, {name}!

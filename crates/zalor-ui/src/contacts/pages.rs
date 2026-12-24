@@ -3,7 +3,7 @@
 use chrono::Datelike;
 use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
-use zalor_model::{
+use zalor_model::{UserId, 
     Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
     RequestSource, State,
 };
@@ -400,6 +400,29 @@ fn when(days: u32) -> String {
     }
 }
 
+/// "Message", and "Send wishes" on the day and after it.
+fn birthday_buttons(may_wish: bool) -> Vec<Button> {
+    let mut buttons = vec![Button::new(t("contacts.message"), false)];
+    if may_wish {
+        buttons.push(Button::new(t("contacts.wish"), true));
+    }
+    buttons
+}
+
+fn birthday_action(
+    event: RowEvent,
+    user: &UserId,
+    name: String,
+    avatar: Option<String>,
+) -> Option<ContactsAction> {
+    let user = user.clone();
+    match event {
+        RowEvent::None => None,
+        RowEvent::Button(1) => Some(ContactsAction::Wish { user, name, avatar }),
+        _ => Some(ContactsAction::Message { user, name, avatar }),
+    }
+}
+
 pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.birthdays");
     page(ui, icons::BELL, title, |ui, _| {
@@ -446,16 +469,10 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(line),
                         menu: &[],
-                        buttons: &[Button::new(t("contacts.message"), e.days == 0)],
+                        buttons: &birthday_buttons(e.days == 0),
                     }
                     .show(ui, state);
-                    if event != RowEvent::None {
-                        actions.push(ContactsAction::Message {
-                            user: e.user.clone(),
-                            name,
-                            avatar: avatar_url,
-                        });
-                    }
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
                 }
                 if !recent.is_empty() {
                     section_title(ui, t("contacts.recent_birthdays"));
@@ -469,16 +486,10 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(e.birthday.text()),
                         menu: &[],
-                        buttons: &[Button::new(t("contacts.message"), false)],
+                        buttons: &birthday_buttons(true),
                     }
                     .show(ui, state);
-                    if event != RowEvent::None {
-                        actions.push(ContactsAction::Message {
-                            user: e.user.clone(),
-                            name,
-                            avatar: avatar_url,
-                        });
-                    }
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
                 }
             });
         });

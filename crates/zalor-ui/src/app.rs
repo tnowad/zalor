@@ -2166,6 +2166,9 @@ impl UiApp {
             .inner;
         if self.contacts.handle(core, actions).is_some() {
             self.section = Section::Messages;
+            if let Some((conv, text)) = self.contacts.take_wish() {
+                crate::composer::request_prefill(ui.ctx(), conv, text);
+            }
         }
     }
 }
