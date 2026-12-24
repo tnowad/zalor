@@ -19,6 +19,8 @@ public class ZalorActivity extends NativeActivity {
 
     private ImeView ime;
     private FileActions files;
+    private BackupFolder backups;
+    private Guard guard;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -27,12 +29,19 @@ public class ZalorActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         report(getResources().getConfiguration());
         files = new FileActions(this);
+        backups = new BackupFolder(this);
+        // Before the first frame: the recent apps must not see a locked app's window.
+        guard = new Guard(this);
         if (savedInstanceState == null) {
             files.receive(getIntent());
+            link(getIntent());
         }
+        getWindow().getDecorView().setOnDragListener((view, event) -> files.drag(event));
         ime = new ImeView(this, files);
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
+        // Focused, it hears a hardware keyboard's modifiers (ImeView.onKeyPreIme).
+        ime.requestFocus();
         Notify.attach(this, savedInstanceState == null);
     }
 
@@ -52,6 +61,20 @@ public class ZalorActivity extends NativeActivity {
                 c.screenHeightDp);
     }
 
+    /** A tapped Zalo link or app shortcut; Rust reads it (zalor_model::links). */
+    private static void link(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String link = intent.getDataString();
+        if (link != null && link.length() < 2048) {
+            nativeLink(link);
+        }
+    }
+
+    private static native void nativeLink(String link);
+
     /** apps/zalor-android/src/platform.rs. */
     private static native void nativeConfiguration(
             float fontScale, boolean dark, String languages, int widthDp, int heightDp);
@@ -64,6 +87,16 @@ public class ZalorActivity extends NativeActivity {
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */
     public FileActions files() {
         return files;
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/guard.rs). */
+    public Guard guard() {
+        return guard;
+    }
+
+    /** Called from the Rust thread (apps/zalor-android/src/backups.rs). */
+    public BackupFolder backups() {
+        return backups;
     }
 
     /** Home, or another app: a running call goes on in a small floating window. */
@@ -95,12 +128,15 @@ public class ZalorActivity extends NativeActivity {
         super.onNewIntent(intent);
         Notify.open(intent);
         files.receive(intent);
+        link(intent);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        files.onResult(requestCode, resultCode, data);
+        if (!backups.onResult(requestCode, resultCode, data)) {
+            files.onResult(requestCode, resultCode, data);
+        }
     }
 
     public void imeStart(

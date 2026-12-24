@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use zalor_model::ConvId;
+use zalor_model::{ConvId, MsgId};
 use zalor_ui::MessageNotice;
 use zalor_ui::notify_rules::Toast;
 
@@ -33,7 +33,12 @@ impl Default for CoalesceLimits {
 struct Pending {
     latest: MessageNotice,
     count: u32,
+    /// The ones before `latest`, to fall back to when it is withdrawn.
+    earlier: Vec<MessageNotice>,
 }
+
+/// The most of [`Pending::earlier`].
+const EARLIER: usize = 8;
 
 /// Turns a stream of notices into a rate-limited stream of [`Toast`]s. Pure: time is passed in.
 ///
@@ -67,7 +72,10 @@ impl Coalescer {
                 p.count += 1;
                 // A mention in the burst keeps showing as one.
                 let mention = p.latest.mention || notice.mention;
-                p.latest = notice;
+                if p.earlier.len() >= EARLIER {
+                    p.earlier.remove(0);
+                }
+                p.earlier.push(std::mem::replace(&mut p.latest, notice));
                 p.latest.mention = mention;
             }
             None => {
@@ -76,6 +84,7 @@ impl Coalescer {
                     Pending {
                         latest: notice,
                         count: 1,
+                        earlier: Vec::new(),
                     },
                 );
             }
@@ -88,6 +97,26 @@ impl Coalescer {
         for conv in convs {
             self.pending.remove(conv);
         }
+    }
+
+    /// The message `msg` was recalled, deleted or disappeared: it is not told about.
+    pub fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) {
+        let Some(p) = self.pending.get_mut(conv) else {
+            return;
+        };
+        let is_it = |n: &MessageNotice| n.msg.as_ref() == Some(msg);
+        if is_it(&p.latest) {
+            let Some(before) = p.earlier.pop() else {
+                self.pending.remove(conv);
+                return;
+            };
+            p.latest = before;
+        } else if let Some(at) = p.earlier.iter().position(is_it) {
+            p.earlier.remove(at);
+        } else {
+            return;
+        }
+        p.count -= 1;
     }
 
     /// The user is looking at the window: drop everything held back.
@@ -179,7 +208,7 @@ impl Coalescer {
 
 #[cfg(test)]
 mod tests {
-    use zalor_model::ConvId;
+    use zalor_model::{ConvId, MsgId};
     use zalor_ui::notify_rules::newly_read;
 
     use super::*;
@@ -289,6 +318,31 @@ mod tests {
             &toasts[..],
             [Toast::Conversation { latest, count: 2 }] if latest.mention
         ));
+    }
+
+    #[test]
+    fn a_withdrawn_message_is_not_told_after_the_burst() {
+        let mut c = Coalescer::new(limits());
+        let start = Instant::now();
+        let message = |id: &str| {
+            let mut n = notice("d1", id);
+            n.msg = Some(MsgId::new(id));
+            n
+        };
+        assert_eq!(c.push(message("1"), start).len(), 1);
+        for id in ["2", "3"] {
+            assert!(c.push(message(id), start + secs(1)).is_empty());
+        }
+        let conv = ConvId::new("d1");
+        c.withdraw(&conv, &MsgId::new("3"));
+        let toasts = c.poll(start + secs(60));
+        assert!(matches!(
+            &toasts[..],
+            [Toast::Conversation { latest, count: 1 }] if latest.preview == "2"
+        ));
+        assert!(c.push(message("4"), start + secs(61)).is_empty());
+        c.withdraw(&conv, &MsgId::new("4"));
+        assert!(c.poll(start + secs(120)).is_empty());
     }
 
     #[test]

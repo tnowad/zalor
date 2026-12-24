@@ -300,6 +300,8 @@ pub struct State {
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::take_withdrawn`].
+    withdrawn: Vec<(ConvId, crate::MsgId)>,
     /// See [`State::on_change`].
     listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }

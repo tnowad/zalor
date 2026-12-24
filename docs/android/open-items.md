@@ -42,7 +42,7 @@ Android equivalents before the items below can be built there.
 - [ ] Unsafe-link warning on messages and before opening/sharing — ❌ — links open directly; data source of the verdict not traced — M — yes — key:unsafe_link_warning, unsafe_link_warning_bubble, unsafe_link_share_subtitle_dialog. Note: left: verdict source not traced
 - [ ] Inline video autoplay (muted) with Always/Wi-Fi/Off — 🟡 — on/off setting, off by default; metered networks and battery saver are detected on Linux and Android — M — yes — key:setting_video_auto_play, setting_video_mode_auto_play_*; layout:chat_row_video_inline. Note: left: a Wi-Fi-only choice, detection on the other desktops
 - [ ] View-once / self-destructing "secret" photo or message (open once, replay once, screenshot notice) — ❌ — zalor has conversation TTL only; strings look LEGACY, confirm live before building — L — adapted (screenshot detection android-only) — key:snap_*, secrete_dialog_title, secrete_3_secs. Note: left: needs confirmation on a live account first
-- [ ] Chat bubbles / mini chat over other apps — ❌ — Android SYSTEM_ALERT_WINDOW / Bubbles API; desktop equivalent is a pop-out chat window (parity gap; may overlap notifications audit) — L — adapted — key:setting_chat_head_title, setting_bubble_chat_title; `ZaloBubbleActivity`. Note: left: a pop-out chat window is a multi-window change (larger than this pass)
+- [x] Chat bubbles — ✅ Android 11 Bubbles API from a chat's notification (not with app lock); no SYSTEM_ALERT_WINDOW head, no desktop pop-out — `ZaloBubbleActivity`
 
 ### 3. Message types not shown
 - [ ] Payment / bank-bill card parsed from messages (with Pay button) — ❌ — MONEY — M — adapted — key:bill_card_preview_text, bill_pay, setting_privacy_parse_invoice_card. Note: left: needs user decision (money)
@@ -96,7 +96,7 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 ### Files
 
 - [ ] Separate auto-download rules for Wi-Fi and mobile data — ❌ — Android keeps one rule set per network type; zalor has one global switch — S — android-only (ACCESS_NETWORK_STATE; desktop metered flag optional) — str_setting_auto_download_wifi, _mobile_data — **Left:** android-only.
-- [ ] Receive files shared from other apps and pick a chat — 🟡 — zalor desktop has "Open with" for files (startup/launch.rs %F); no Android share target, no shared text/links — M — android-only for the share sheet (SEND/SEND_MULTIPLE intents) — TempShareViaActivity in AndroidManifest.xml — **Left:** the Android share sheet is android-only; desktop takes files already, shared text has no desktop source.
+- [x] Receive files shared from other apps and pick a chat — ✅ Android share sheet and direct share targets — TempShareViaActivity
 
 ### Shared media (files of a conversation; may overlap the chat-info auditor)
 
@@ -108,7 +108,7 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 
 - [ ] Free cloud text-message backup to Zalo's server and restore on a new device (zCloud basic) — ❌ — would give zalor history without the phone online; zalor has only the unused zcld/bkpc2mb hosts — L — yes [I: that the basic tier is free and usable by a non-phone client is unverified] — str_zcloud_basic_*, str_syncmes_text_message_backup_title; /api/msgbackup, /queue/mb/{verify,submitMediaExtInfo,v1/reset}. FLAG: writes to the account's backup; a bad upload or reset could destroy the phone's backup — **Left:** needs user decision (writes to the server backup).
 - [ ] Data access code (6 digits) for that backup: create, change, delete, enter on restore — ❌ — unrecoverable if forgotten — M — yes — str_zcloud_create_six_pin, str_zcloud_setting_access_code_*. FLAG: key material — **Left:** needs user decision (writes to the server backup).
-- [ ] Automatic backup with schedule and network condition, "last backup" and failure banners — ❌ — zalor has manual .zalorbak export only — M — yes (WorkManager on Android) — str_ask_if_wanna_autobackup, str_syncmes_sync_mes_setting_title — **Left:** not built this round: a schedule for the local export would need somewhere to keep its password.
+- [x] Automatic backup with schedule and network condition, "last backup" and failure notice — ✅ zalor's own encrypted export on a schedule (docs/settings.md, "Automatic backup"); not Zalo's cloud backup — str_ask_if_wanna_autobackup
 - [ ] "Include end-to-end encrypted messages in backup" switch — ❌ — choose whether encrypted messages go into the backup; zalor has no server backup — S — yes — str_setting_backup_e2ee_v2, str_off_setting_backup_e2ee_* — **Left:** there is no server backup; the local archive keeps no per-message encryption flag.
 - [ ] Restore a Zalo PC backup onto the phone (PC to phone) — ❌ — Android side lists and restores it; zalor cannot produce one either (parity.md PW_BACKUP) — L — android-only to restore; producing it is desktop — str_backup_pc_*, /api/backuppc2mb; zalor has 12096 /api/message/get_backupmsginfo unused — **Left:** android-only to restore.
 - [ ] Photo/video backup to Google Drive — ⛔ — third-party service (Google account) — L — no — str_syncmes_sync_media_title, str_backup_media_* — **Left:** third-party service.
@@ -178,7 +178,7 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 - [ ] Recent scans history — ❌ — S — yes — `str_scan_qr_code_history`, `com/zing/zalo/qrcode/ui/recent` — **Left:** not built: scanned codes can hold secrets (logins, Wi-Fi), so keeping them needs a decision.
 - [ ] My QR: save, share into a chat, change (invalidates old), turn off — 🟡 — zalor only shows it on the find page — S/M — yes — `qrcode_change_code_warning`, `str_title_dialog_disable_qrcode`, `str_qr_my_qr_download/share`; zalor `contacts/pages.rs` `my_qr` — **Left:** save and copy work (click the code; paste it into a chat to share); change/turn off have no call read.
 - [ ] Approve a Zalo Web/PC login by scanning its QR — ❌ — Android confirms "Log in on device X?"; needs `CAMERA` and the phone-side login calls (capture) — L — android-only — [BAN] account takeover surface; show the device and never auto-approve — `str_loginpc_confirm`, `str_web_login_*` — **Left:** android-only; account takeover surface.
-- [ ] Share to Zalo from other apps (text, images, video, files) — 🟡 — zalor takes files ("Open with") and links, not shared text; Android build: `ACTION_SEND/SEND_MULTIPLE` + sharing shortcuts — S (desktop) / M (Android) — adapted — `TempShareViaActivity`, `res/xml/sharing_shortcut.xml`; `launch.rs` — **Left:** files already work; the share sheet is android-only.
+- [x] Share to Zalo from other apps (text, images, video, files) — ✅ on Android with share targets; desktop takes files and links
 - [ ] "Login with Zalo" provider for third-party apps (grant / revoke permissions) — ❌ — `zalo://login` and SDK activities — L — android-only — [BAN] issues tokens to other apps; not recommended — `thirdparty.ui.AuthorizationAppActivityAlias`, `com.zing.zalo.intent.action.THIRD_PARTY_APP_AUTHORIZATION` — **Left:** needs user decision (third-party login).
 - [ ] Report a fake/bad QR code — ❌ — S — yes (after scanning exists) — `str_title_bottom_sheet_report_qr`, `com/zing/zalo/reportbadqr` — **Left:** report call not read.
 
@@ -236,8 +236,8 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 ### 10. Android integration (for the planned Android build; other auditors may overlap)
 
 - [ ] Push delivery while the app is closed — ❌ — FCM is third party and tied to the official app's sender id, so zalor would need a foreground service or its own relay; `POST_NOTIFICATIONS`, `FOREGROUND_SERVICE_DATA_SYNC` — L — android-only — [BAN] registering as the official push client — `service.ZaloFirebaseMessagingService`, `ZaloKeepAliveService` — **Left:** needs user decision (push registration).
-- [ ] Home-screen shortcuts to a chat, call, QR scanner, calendar — ❌ — `INSTALL_SHORTCUT` / ShortcutManager; desktop equivalent: `.desktop` actions per chat — S/M — android-only (desktop adapted) — `str_shortcut_mini_chat_*`, `str_shortcut_call_*`, `str_scan_qr_code_create_shortcut` — **Left:** android-only; for the Android build.
-- [ ] Chat bubbles / mini chat over other apps — ❌ — `SYSTEM_ALERT_WINDOW` or Bubbles API — M — android-only — `setting_bubble_chat_title`, `comm.chathead.*` — **Left:** android-only; for the Android build.
+- [ ] Home-screen shortcuts to a call, QR scanner, calendar — 🟡 chat, new message and new group shortcuts are there on Android
+- [x] Chat bubbles — ✅ Android 11 Bubbles API from a chat's notification (not with app lock); no SYSTEM_ALERT_WINDOW head, no desktop pop-out — `ZaloBubbleActivity`
 - [ ] App links for zalo.me / zaloapp.com and `tel:` call handling — ❌ — intent filters; unofficial apps cannot verify the domains, so the user must enable them — S — android-only — AndroidManifest `IntentHandlerActivity`, `CallIntentHandlerActivityAlias` — **Left:** android-only; for the Android build.
 - [ ] Android account and contact sync ("Call via Zalo" in the system Contacts app) — ❌ — `READ/WRITE_CONTACTS`, `MANAGE_ACCOUNTS`, sync adapter — M — android-only — `service.AuthenticationService`, `service.SyncService` — **Left:** android-only; for the Android build.
 
@@ -256,8 +256,8 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [x] Media Box folder for Official Account chats (mark read, delete all) — ✅ — `str_delete_oa_folder_confirm`, layout `item_channel_media_box` — **Done:** see "Official Accounts" above.
 - [ ] Business Box folder — ❌ — separate folder for business chats — S — yes — `biz_box_thread_title`, `str_delete_biz_box_folder_confirm` — left: zalor does not know which chats are business accounts
 - [ ] Separate text size for the chat list and for messages — 🟡 — zalor has whole-app zoom only — S — yes — `str_setting_font_section_title_message` — left: not reached; rows and message layout use fixed sizes
-- [ ] Conversation shortcut on the home screen / launcher — ❌ — desktop: `.desktop` file or jump list (zalor has tray top chats); Android: `ShortcutManager` pinned shortcuts — S — adapted — `str_create_shortcut_mini_chat_v2` — left: not reached; needs a launch argument that opens a chat, passed to the running instance (tray top chats cover part of it)
-- [ ] Chat bubbles / mini chat over other apps — ❌ — Android Bubbles API or `SYSTEM_ALERT_WINDOW`; desktop counterpart is the already listed "open in own window" — L — android-only — `str_setting_message_bubble_chat`
+- [x] Conversation shortcut on the home screen / launcher — ✅ Android dynamic shortcuts (pinnable); desktop has tray top chats
+- [x] Chat bubbles — ✅ Android 11 Bubbles API from a chat's notification (not with app lock); no SYSTEM_ALERT_WINDOW head, no desktop pop-out — `ZaloBubbleActivity`
 
 ### 2. Search
 

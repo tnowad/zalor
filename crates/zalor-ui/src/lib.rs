@@ -55,6 +55,7 @@ pub use platform::files::calendar_dir;
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
 pub use settings::screenshot_keys;
+pub use shell::home_view;
 #[cfg(target_os = "android")]
 pub use shell::jni_policy;
 pub use shell::mobile_notify;
@@ -133,6 +134,8 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use settings::auto_backup;
+pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

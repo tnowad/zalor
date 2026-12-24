@@ -27,6 +27,7 @@ use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::toast::Toast;
 use crate::i18n::{t, tf};
+use crate::platform::device::{Biometric, Device};
 use crate::tokens::{space, text};
 use crate::{avatar, brand, input_mode, modal, theme};
 
@@ -189,6 +190,15 @@ pub struct AppLock {
     /// The window just locked: the passcode field takes the keyboard from whatever had it.
     grab_focus: bool,
     toast: Toast,
+    /// The phone's biometric unlock and screen guard.
+    device: Option<Arc<dyn Device>>,
+    /// Counts the times the window locked, so that a late answer of the system's prompt opens
+    /// nothing later.
+    ticket: u64,
+    /// The lock whose prompt was shown by itself.
+    prompted: u64,
+    /// Whether the signed-in account had a passcode when the device was last told.
+    told_passcode: Option<(String, bool)>,
 }
 
 /// The "Do you want to log out?" question, of the lock screen and the expired-session prompt.
@@ -222,6 +232,10 @@ impl AppLock {
             logout_confirm: false,
             grab_focus: true,
             toast: Toast::default(),
+            device: crate::platform::device::device(),
+            ticket: 1,
+            prompted: 0,
+            told_passcode: None,
         };
         publish(lock.locked);
         lock
@@ -246,6 +260,7 @@ impl AppLock {
         self.check = None;
         self.logout_confirm = false;
         if locked {
+            self.ticket += 1;
             self.grab_focus = true;
             self.dialog = None;
         }
@@ -277,6 +292,7 @@ impl AppLock {
     /// the passcode is gone or the account signed out.
     pub fn sync(&mut self, who: Who<'_>, store: &LockStore, time: f64) {
         let started = *self.started.get_or_insert(time);
+        self.tell_device(who, store);
         match who {
             Who::SignedIn(user) => {
                 let has = store.get(user).is_some();
@@ -300,6 +316,72 @@ impl AppLock {
                     self.set_locked(false);
                 }
             }
+        }
+    }
+
+    /// Tells the phone when the account or its passcode changed: without one, biometric unlock
+    /// goes and the screen is no longer guarded.
+    fn tell_device(&mut self, who: Who<'_>, store: &LockStore) {
+        let Some(device) = &self.device else {
+            return;
+        };
+        let (user, has) = match who {
+            Who::SignedIn(user) => (user, store.get(user).is_some()),
+            Who::LoginScreen => ("", false),
+            Who::Unknown => return,
+        };
+        let same = self
+            .told_passcode
+            .as_ref()
+            .is_some_and(|(u, h)| u == user && *h == has);
+        if same {
+            return;
+        }
+        // Whatever the phone says now: with every finger removed it offers nothing, but what was
+        // sealed and its key are still there.
+        if !has && !user.is_empty() {
+            device.set_biometric(user, false);
+        }
+        device.passcode_set(has);
+        self.told_passcode = Some((user.to_owned(), has));
+    }
+
+    /// The system's prompt: shown once by itself for each lock, then by the button. Returns
+    /// what the lock screen should offer.
+    fn biometric(&mut self, user: &str) -> Biometric {
+        let Some(device) = self.device.clone() else {
+            return Biometric::Unavailable;
+        };
+        let state = device.biometric(user);
+        if device.take_unlocked() == Some(self.ticket) && state == Biometric::On {
+            self.set_locked(false);
+            return state;
+        }
+        if state == Biometric::On
+            && self.prompted != self.ticket
+            && device.ask_biometric(user, self.ticket)
+        {
+            self.prompted = self.ticket;
+        }
+        state
+    }
+
+    /// The button under the passcode field, or why it is gone.
+    fn biometric_row(&mut self, ui: &mut Ui, user: &str, state: Biometric, p: &theme::Palette) {
+        match state {
+            Biometric::On => {
+                if Button::secondary(t("applock.biometric_use"))
+                    .show(ui)
+                    .clicked()
+                    && let Some(device) = &self.device
+                {
+                    device.ask_biometric(user, self.ticket);
+                }
+            }
+            Biometric::Changed => {
+                ui.label(RichText::new(t("applock.biometric_changed")).color(p.text_secondary));
+            }
+            Biometric::Off | Biometric::Unavailable => {}
         }
     }
 
@@ -375,6 +457,13 @@ impl AppLock {
         let p = theme::palette(ui);
         let mut action = None;
         let secs = self.lockout_secs(now);
+        let signed_in = state.account().map(|a| a.user_id.as_str().to_owned());
+        let biometric = match (&signed_in, entry) {
+            (Some(user), Some(entry)) if self.locked && entry.can_be_checked() => {
+                self.biometric(user)
+            }
+            _ => Biometric::Unavailable,
+        };
         // The passcode field, while it can be typed into.
         let mut field = None;
         egui::CentralPanel::default()
@@ -423,6 +512,9 @@ impl AppLock {
                             field = self.input_row(ui, entry, secs.is_some());
                             ui.add_space(space::M);
                             self.alert_line(ui, secs, p);
+                            if let Some(user) = &signed_in {
+                                self.biometric_row(ui, user, biometric, p);
+                            }
                             // At the foot of the window where there is room.
                             let link = input_mode::target(ui.ctx(), 24.0);
                             let gap = ui.available_height() - link - space::XL;

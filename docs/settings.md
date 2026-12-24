@@ -88,7 +88,8 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   It keeps the autostart switches, `store_in_keyring`, the save folder, trusted file types, the
   window's place, running mutes and do-not-disturb timers, the account's chat mutes and its
   consent to translate. It can turn message previews and desktop search off but not on, and
-  screen-lock locking on but not off.
+  screen-lock locking on but not off. A background picture is a path on the machine that made
+  the archive: it is never taken, and one chosen here stays.
 - Export and restore are for the signed-in account (`apps/zalor/src/backup/scope.rs`): its chat
   cache, drafts and imported history, and `settings.json` without other accounts' app-lock
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
@@ -198,6 +199,11 @@ that conversation: window shown, focused and the conversation open) and `notify:
 thread reads the settings for every message, so a change applies at once. Muted conversations are
 also left out of the unread count on the tray badge and the launcher badge, unless the conversation
 holds an unread mention.
+
+A message that is recalled, deleted or disappears leaves what was shown of it: the model thread
+keeps the time of the next disappearing message, so this needs no window. On the desktop the
+conversation's notification closes if it shows that message (Linux; macOS and Windows cannot close
+one), and one still held back is not shown.
 
 The tray menu lists the five most recently active unread conversations with their counts (same
 rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
@@ -355,6 +361,34 @@ files name; the global ones follow other chat clients. `Ctrl+Tab` may be taken b
 or by egui's focus handling on some setups, which is why `Ctrl+PageDown` is bound too.
 
 ## Backup and restore
+
+### Automatic backup
+
+Settings, Sync & backup, "Automatic backup" (`crates/zalor-backend/src/backup/auto.rs`), desktop
+and Android. Choose a folder (Android: the system's folder picker, no storage permission), set a
+passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 days, keeping 3, 5,
+10 or 30. Android can wait for unmetered Wi-Fi and for the charger; Linux for mains power.
+
+- The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
+  (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
+- The passphrase is not kept. The key derived from it is, in the system's secret store: the
+  keyring the login uses on the desktop (none while "Store login in system keyring" is off), a file
+  sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt
+  and the schedule. With no secret store, or a key that can no longer be read, the key stays in
+  memory only and the passphrase is asked for again at the next backup (with one notification).
+  Builds that wrote the key into that file have it moved out at the next start. Sign-out removes
+  the file and the stored key.
+- A backup is written as `….zalorbak.part`, read back and opened, and then renamed. Where an
+  Android folder cannot rename, an empty `….part.ok` beside it marks it as whole instead. An
+  interrupted one never counts as a backup, and goes after a day. One that reads back different is
+  removed. Only this account's automatic backups beyond the number kept are deleted.
+- "Restore" and "Test restore" use the newest backup that reads, opens and holds what it should,
+  passing over up to four that do not, and say which one was used.
+- "Restore" adds back the chat cache and drafts of the signed-in account and keeps what is newer
+  here: a chat that has a draft now keeps it. "Test restore" changes nothing.
+- It runs while zalor runs (on Android, while its process does, which background delivery keeps
+  alive). A missed backup is made at the next start. A failure is notified once, then retried
+  hourly.
 
 Settings, Sync & backup. Jobs run on a thread of their own; the page shows the step, a progress bar
 and the result, and its buttons are off while one runs.

@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::settings::SharedSettings;
-use zalor_ui::{LaunchIntent, ShellRequest, ShellSender};
+use zalor_ui::{LaunchIntent, ShellRequest, ShellSender, link_intent};
 
 /// `--new-message`: the "New message" desktop action.
 pub const NEW_MESSAGE_FLAG: &str = "--new-message";
@@ -184,17 +184,6 @@ pub fn absolutize(args: &[String], cwd: &Path) -> Vec<String> {
         .collect()
 }
 
-pub use zalor_model::links::{Link, parse_link};
-
-fn link_intent(text: &str) -> Option<LaunchIntent> {
-    Some(match parse_link(text)? {
-        Link::Group(link) => LaunchIntent::JoinGroup(link),
-        // The find page takes a username as it takes a number.
-        Link::Phone(who) | Link::Username(who) => LaunchIntent::FindPhone(who),
-        Link::CreateGroup => LaunchIntent::CreateGroup,
-    })
-}
-
 /// A file argument: a path, or a `file://` URI as file managers and portals pass for `%u`.
 /// Whether it is a readable file is checked when the picker opens.
 fn file_arg(text: &str) -> Option<PathBuf> {
@@ -210,6 +199,7 @@ fn file_arg(text: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zalor_model::links::{Link, parse_link};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

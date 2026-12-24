@@ -2516,6 +2516,72 @@ video_edit.range = Part to send
 video_edit.preparing = Preparing the video...
 video_edit.failed = Could not prepare the video: {e}
 
+# Automatic backup
+autobackup.title = Automatic backup
+autobackup.hint = Saves this account's chats cache, drafts and zalor's settings to a folder you choose, encrypted with your passphrase. No login or other accounts' data.
+autobackup.no_folder = No folder chosen
+autobackup.choose_folder = Choose folder
+autobackup.passphrase_hint = The passphrase encrypts every backup. At least 8 characters. It cannot be recovered: without it the backups cannot be opened.
+autobackup.passphrase = Backup passphrase
+autobackup.passphrase_set = A passphrase is set.
+autobackup.change_passphrase = Change passphrase
+autobackup.set_passphrase = Set passphrase
+autobackup.enabled = Back up automatically
+autobackup.enabled_needs = Choose a folder and set a passphrase first.
+autobackup.every = How often
+autobackup.daily = Every day
+autobackup.weekly = Every week
+autobackup.monthly = Every 30 days
+autobackup.keep = Backups to keep
+autobackup.wifi_only = Only on unmetered Wi-Fi
+autobackup.charging_only = Only while charging
+autobackup.when_running = A backup is made while zalor is running; a missed one is made at the next start.
+autobackup.working = Backing up…
+autobackup.last = {when}: {result}
+autobackup.saved = Backup saved and checked.
+autobackup.tested = The backup opens and can be restored.
+autobackup.restored = Chats and drafts were restored.
+autobackup.err_folder = The folder cannot be used. Choose it again.
+autobackup.err_verify = The backup did not read back correctly and was removed.
+autobackup.err_data = This account's data could not be read.
+autobackup.err_none = No backup of this account is in the folder.
+autobackup.err_passphrase = Wrong passphrase, or the file is damaged.
+autobackup.waiting_wifi = A backup is due and waits for Wi-Fi.
+autobackup.waiting_charging = A backup is due and waits for the charger.
+autobackup.now = Back up now
+autobackup.test = Test restore
+autobackup.restore = Restore
+autobackup.test_hint = Opens the newest good backup with the passphrase and changes nothing.
+autobackup.restore_hint = Adds back the chats and drafts of the newest good backup. Anything newer here is kept.
+autobackup.notify_failed = Automatic backup failed. Open Settings, Sync & backup.
+autobackup.err_need_passphrase = Enter the passphrase again: the backup key cannot be read.
+autobackup.not_kept = No keyring is available, so zalor will ask for the passphrase again after a restart.
+autobackup.used = Used the backup made {when}.
+autobackup.used_older = Newer backups that could not be opened: {n}.
+linkask.title = Look this up on Zalo?
+linkask.body = A link asked to look up {who}. zalor sends it to Zalo to find the account.
+linkask.confirm = Look up
+
+# The phone's side of the app lock
+applock.biometric = Unlock with fingerprint or face
+applock.biometric_hint = The passcode still works. Adding a new fingerprint or face turns this off.
+applock.biometric_use = Use fingerprint or face
+applock.biometric_changed = A fingerprint or face was added: unlock with the passcode, then turn this on again in Settings.
+applock.hide_screen = Hide screen contents
+applock.hide_screen_hint = Blocks screenshots and the preview in recent apps.
+applock.prompt_title = Unlock zalor
+applock.prompt_enable = Confirm to turn on unlocking
+applock.prompt_passcode = Use passcode
+settings.notify_lock_screen = Show on the lock screen
+settings.notify_lock_screen_hint = With app lock on, message notifications are never shown on the lock screen.
+notify.channel_groups = Group messages
+notify.channel_mentions = Mentions
+notify.channel_other = Reminders, reactions and requests
+
+# The home-screen widget
+home.signed_out = Signed out
+home.none = No unread messages
+home.unread = Unread messages: {n}
 # Diagnostics, help and first start
 settings.page_help = Help
 settings.search = Search settings

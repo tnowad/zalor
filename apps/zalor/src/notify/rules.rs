@@ -112,6 +112,8 @@ mod tests {
         };
         let reminder = MessageNotice {
             reminder: true,
+            msg: None,
+            expires_ms: None,
             ..notice("g1", "họp")
         };
         let allowed = |s: &Settings| [&me, &all, &reminder].map(|n| notice_allowed(s, n, clock));

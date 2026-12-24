@@ -14,7 +14,7 @@ use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
-    android_ime, mobile_notify,
+    android_ime, keyboard, mobile_notify,
 };
 
 /// How often the content rect is read again while nothing else repaints the window.
@@ -74,6 +74,7 @@ pub fn launch_android(
                 inner,
                 android_app,
                 ime: Bridge::default(),
+                modifiers: egui::Modifiers::NONE,
             }))
         }),
     )
@@ -84,6 +85,8 @@ struct AndroidShell {
     inner: UiApp,
     android_app: AndroidApp,
     ime: Bridge,
+    /// The modifiers last told to egui.
+    modifiers: egui::Modifiers,
 }
 
 impl AndroidShell {
@@ -197,6 +200,14 @@ impl eframe::App for AndroidShell {
             self.ime.receive(message);
         }
         self.ime.before_frame(&mut events);
+        let held = android_ime::modifiers();
+        keyboard::with_modifiers(&mut events, held, || {
+            crate::platform::get().and_then(|p| p.clipboard_text())
+        });
+        if held != self.modifiers {
+            self.modifiers = held;
+            events.insert(0, egui::Event::ModifiersChanged(held));
+        }
         events.extend(crate::platform::take_paste_events());
         raw_input.events = events;
     }

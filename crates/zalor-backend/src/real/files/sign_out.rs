@@ -149,6 +149,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         recent_store::path(root, uid),
         recent_store::words_path(root, uid),
         todo_store::path(root, uid),
+        crate::backup::auto::setup_path(root, uid),
         index.clone(),
     ];
     let mut paths = crate::cache::account_paths(root, uid);
@@ -167,6 +168,26 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// Removes `uid`'s backup key from the keyring or Keystore. False only when `setup` says one is
+/// stored there and it cannot be removed now.
+fn forget_backup_key<P: Platform>(platform: &P, setup: Option<&Path>, uid: &str) -> bool {
+    let Some(setup) = setup else {
+        return true;
+    };
+    if !setup.exists() {
+        return true;
+    }
+    let kept = crate::backup::auto::says_kept(setup);
+    let failed = match platform.e2ee_keyring() {
+        Some(secrets) => crate::backup::auto::forget_key(secrets.as_ref(), uid).is_err(),
+        None => true,
+    };
+    if failed && kept {
+        log::warn!("the backup key cannot be removed yet");
+    }
+    !(failed && kept)
+}
+
 /// Removes the files of account `uid`. Returns whether all are gone. A sync key that does not
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
@@ -174,8 +195,15 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
     // The cache writer may be writing this account from what the model held a moment ago.
     let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();
-    let mut all = each(account_paths(root, uid), |path| {
-        holds_saved(platform, &path) || remove_below(root, &path)
+    // The backup key first: while it cannot be removed, the file that says it is stored stays,
+    // and the next start tries again.
+    let backup = crate::backup::auto::setup_path(root, uid);
+    let key_left = !forget_backup_key(platform, backup.as_deref(), uid);
+    let mut all = !key_left;
+    all &= each(account_paths(root, uid), |path| {
+        (key_left && Some(&path) == backup.as_ref())
+            || holds_saved(platform, &path)
+            || remove_below(root, &path)
     });
     if plain(uid) {
         // Empty now, unless something else is in it.

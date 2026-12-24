@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Added
+- Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
+  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
+  which use the newest backup that is whole. The key is kept in the keyring or Android's Keystore.
+  Android can wait for unmetered Wi-Fi or the charger.
+- Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
+  recent apps while app lock is on; keep message notifications off the lock screen.
+- Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and
+  share targets; an unread widget; Zalo links open in the app (one that would look
+  someone up asks first, on the desktop too); hardware keyboard shortcuts and drag
+  and drop from other apps.
+- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
+  Vietnamese accents, recent first. Hidden chats are never listed.
+- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
+  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
+- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
+  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
+- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
+  errors announced to screen readers (never the message text), and focus returns to where it was
+  when a dialog closes.
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.
@@ -60,21 +80,12 @@
   reminders some days ahead and a whole-year birthday view.
 - To-do: a month calendar, a due-date filter and local reminders for due tasks, from the board as
   it was last opened on this computer.
-### Added
-- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
-  Vietnamese accents, recent first. Hidden chats are never listed.
-- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
-  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
-- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
-  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
-- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
-  errors announced to screen readers (never the message text), and focus returns to where it was
-  when a dialog closes.
 
 ### Speed
 - Far less work per frame with many unread chats; an open search no longer runs again for every
   message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
   message redraws 20 times a second instead of every frame.
+
 ### Calls
 - Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
   blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
@@ -149,6 +160,7 @@
 - "What's new" after an update.
 
 ### Reliability
+- A recalled, deleted or disappeared message no longer stays in its notification or bubble.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
   Repeats change nothing: no second message, notification, unread count or reaction, and an
