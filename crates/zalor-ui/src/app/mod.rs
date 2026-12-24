@@ -234,6 +234,8 @@ pub struct UiApp {
     desktop: Option<Desktop>,
     started: bool,
     last_status: Option<ShellStatus>,
+    /// The tray's unread figures, kept until the model or the mutes change.
+    counted: Option<desktop::Counted>,
     /// Effects decided outside a pass (a failed window open), applied by the next `logic`.
     pending: Vec<Effect>,
     /// The pictures of a video call.
@@ -368,6 +370,7 @@ impl UiApp {
             desktop: None,
             started: false,
             last_status: None,
+            counted: None,
             pending: Vec::new(),
             video: VideoView::default(),
             add_members: AddPicker::default(),

@@ -359,6 +359,9 @@ impl Deck {
     }
 }
 
+/// How often a playing voice message is redrawn.
+const PROGRESS_REPAINT: std::time::Duration = std::time::Duration::from_millis(50);
+
 thread_local! {
     static DECK: RefCell<Option<Deck>> = const { RefCell::new(None) };
 }
@@ -434,8 +437,11 @@ pub fn after_frame(
             deck.click(&next);
             ctx.request_repaint();
         }
-        if deck.poll() || deck.is_busy() {
+        if deck.poll() {
             ctx.request_repaint();
+        } else if deck.is_busy() {
+            // The progress of a playing clip moves slowly: no need for every frame.
+            ctx.request_repaint_after(PROGRESS_REPAINT);
         }
         commands
     })

@@ -106,6 +106,7 @@ impl State {
         c.rev += 1;
         self.list.mentions.remove(conv);
         self.busy.remove(conv);
+        self.mark_changed();
         self.windows
             .get(conv)
             .and_then(MessageWindow::newest_server_id)

@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// What [`UiApp::counted_unread_cached`] last counted, and from what.
+pub(crate) struct Counted {
+    revision: (u64, u64),
+    mutes: std::sync::Arc<crate::mute::MuteList>,
+    valid_until: i64,
+    total: u32,
+    top: std::sync::Arc<[crate::UnreadConv]>,
+}
+
 impl UiApp {
     /// Tells the model whether anyone is looking, and the hooks the status if it changed.
     pub(super) fn sync(&mut self) {
@@ -21,7 +30,7 @@ impl UiApp {
             }
             crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
-            let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
+            let (unread, top) = self.counted_unread_cached(&core, now);
             status.unread = unread;
             status.top_unread = top;
             status.locked = self.lock.is_locked();
@@ -48,6 +57,37 @@ impl UiApp {
             desktop.hooks.window_state_changed(&self.window_state);
             self.reported_window_state = self.window_state;
         }
+    }
+
+    /// [`counted_unread`], counted again only when the model or the mutes changed, or a mute
+    /// ran out: it walks every chat and copies the names, far too much for every frame.
+    fn counted_unread_cached(
+        &mut self,
+        core: &ModelCore,
+        now: i64,
+    ) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
+        if let Some(c) = &self.counted
+            && c.revision == core.revision()
+            && *c.mutes == *self.app_prefs.mutes
+            && now < c.valid_until
+        {
+            return (c.total, c.top.clone());
+        }
+        let mutes = &self.app_prefs.mutes;
+        let (total, top) = counted_unread(core.state(), mutes, now);
+        let valid_until = mutes
+            .active(now)
+            .map(|(_, until)| *until)
+            .min()
+            .unwrap_or(i64::MAX);
+        self.counted = Some(Counted {
+            revision: core.revision(),
+            mutes: self.app_prefs.mutes.clone(),
+            valid_until,
+            total,
+            top: top.clone(),
+        });
+        (total, top)
     }
 
     /// Keeps the mutes of the settings and the server's in step. What the user muted or
