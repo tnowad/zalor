@@ -3312,7 +3312,7 @@ mod tests {
     fn the_app_lock_holds_back_a_conversation_asked_for_by_a_notification() {
         use zalor_model::app_lock::{LockEntry, LockStore};
         let h = Headless::new();
-        let mut rig = Rig::new();
+        let rig = Rig::new();
         rig.signed_in();
         rig.events
             .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
