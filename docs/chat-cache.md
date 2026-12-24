@@ -33,15 +33,17 @@ not followed.
 
 ## Writing
 
-The writer looks at the model every 2 s, so a crash loses at most what it lost before. It
-writes only the files whose content differs from what is on disk. Each file is written beside
-itself and renamed; `index`, `rows` and `people` change rarely and are also synced. A clean
-exit writes the rest; so does the Android app when it is paused.
+The writer sleeps until the model says something changed (`State::on_change`), waits 2 s and
+writes, so a crash loses at most what it lost before and an idle app does nothing. It writes only
+the files whose content differs from what is on disk, and looks again at everything when a file
+is no longer the size it wrote. Each file is written beside itself and renamed; `index`, `rows`
+and `people` change rarely and are also synced. A clean exit writes the rest; so does the Android
+app when it is paused. A write that fails is tried again after 2 s.
 
 The order keeps a crash at any point harmless: stub and `index` first (the hidden set is never
 older than the chats), then `people`, changed conversations, then files of removed conversations, then
 `rows`, then the files of conversations that moved into `rows`. A full disk leaves the old
-files; the writer tries again.
+files.
 
 ## Reading
 
@@ -59,6 +61,12 @@ When the account signs in again, or after another account, its folder is read ba
 model before anything is written, and what the writer remembered of it is forgotten (the key is
 the account and `State::data_epoch`). After `zalor logout` in a terminal the next start shows
 nothing of that account.
+
+When a disappearing message expires, its conversation file and `rows` are written without it,
+and every copy that was set aside and could hold its text is removed: those of that file and of
+`rows`, and those of the whole cache. This lasts while the account stays loaded
+(`State::expired_in`). Temporary files of an interrupted write are removed when the folder is
+next opened.
 
 ## Earlier versions
 
@@ -80,6 +88,8 @@ into the signed-in account goes into the running app, which saves it.
 ## Limits
 
 - Start-up opens up to about 1000 files.
+- An expired message's text stays in a set-aside copy until the message has been swept by a
+  running zalor; after one expiry, unrelated set-aside copies of the whole cache go too.
 - A change to names rewrites `people` (about 1 MiB on a heavy account).
 - After a sign-out with an earlier version, the folder stays on disk (set aside) until the
   account signs out again here or "Remove other accounts' data" is used.

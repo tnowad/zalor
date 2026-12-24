@@ -9,6 +9,8 @@ mod group;
 mod media;
 mod message;
 mod messaging;
+#[cfg(test)]
+mod order_random_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;
@@ -246,6 +248,10 @@ pub struct State {
     data_epoch: u64,
     /// See [`State::signed_out_by_user`].
     signed_out: Option<UserId>,
+    /// See [`State::expired_in`].
+    expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::on_change`].
+    listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
@@ -343,7 +349,7 @@ impl State {
             image: None,
             phase: QrPhase::Requesting,
         });
-        self.changes += 1;
+        self.mark_changed();
         Some(Command::LogInAgain)
     }
 

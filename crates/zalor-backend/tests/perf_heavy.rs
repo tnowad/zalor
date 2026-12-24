@@ -189,10 +189,15 @@ fn print_size(dir: &std::path::Path) {
 /// One write of the background saver after one new message: what it allocates, and the longest
 /// another thread (the UI) waits for the model meanwhile.
 fn saver_write(model: &SharedModel, dir: &std::path::Path) {
+    let live = LIVE.load(Relaxed);
     let saver =
         cache::CacheSaver::spawn(model.clone(), dir.to_owned(), Some("me".to_owned())).unwrap();
     // Its first write copies everything, as after a start.
     std::thread::sleep(Duration::from_secs(3));
+    eprintln!(
+        "PERF memory: {} KiB held by the cache saver",
+        LIVE.load(Relaxed).saturating_sub(live) / 1024
+    );
     model.lock().apply(ClientEvent::MessageReceived {
         conv: chat_id(5),
         message: message(3_000_000, tip(0) + 100_000),
@@ -284,6 +289,9 @@ fn saver_writes(model: &SharedModel, dir: &std::path::Path) {
             });
     };
     written("one message", dir, &flush, || receive(1, 5));
+    written("one message to a chat without a file", dir, &flush, || {
+        receive(2, CACHED_CHATS + 5);
+    });
     written("1000 messages in one chat", dir, &flush, || {
         (0..1_000).for_each(|n| receive(100 + n, 5));
     });

@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{
     CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Snapshot, State, UserId,
 };
@@ -66,6 +67,8 @@ struct Look {
     other: Vec<ConvId>,
     rows: Option<Vec<Row>>,
     people: Option<Vec<Profile>>,
+    /// The conversations in which messages disappeared.
+    expired: Vec<ConvId>,
 }
 
 fn row(state: &State, conv: &ConvId) -> Option<Row> {
@@ -104,6 +107,11 @@ impl Disk {
             Err(store::Unusable::Damaged) if store::set_aside(&dir) => None,
             Err(store::Unusable::Damaged) => return None,
         };
+        // Text an interrupted write left, possibly of messages that are gone since.
+        for name in store::temporary_files(&dir) {
+            // A folder under such a name is not zalor's: left where it is.
+            drop(fs::remove_file(dir.join(name)));
+        }
         let chats = store::chat_files(&dir)
             .unwrap_or_default()
             .into_iter()
@@ -173,8 +181,11 @@ impl Disk {
             .filter(|c| !cached.contains(&c.id))
             .map(|c| c.id.clone())
             .collect();
+        // A row left in `rows` for a conversation that has a file now would keep its old
+        // line on disk.
         let rows_differ = self.rows_made.as_ref().is_none_or(|made| {
-            made.keys().any(|conv| state.conversation(conv).is_none())
+            made.keys()
+                .any(|conv| cached.contains(conv) || state.conversation(conv).is_none())
                 || other
                     .iter()
                     .any(|conv| made.get(conv).is_none_or(|r| !row_is(state, conv, r)))
@@ -203,6 +214,38 @@ impl Disk {
             other,
             rows,
             people,
+            expired: state.expired_in().cloned().collect(),
+        }
+    }
+
+    /// Whether the files are still the size they were written: another process may remove or
+    /// truncate them.
+    fn intact(&self) -> bool {
+        let whole = |path: PathBuf, digest: Option<Digest>| {
+            digest.is_none_or(|digest| {
+                fs::symlink_metadata(path).is_ok_and(|m| m.len() == digest.len())
+            })
+        };
+        (self.stub.is_none() || fs::symlink_metadata(&self.single).is_ok())
+            && whole(self.dir.join(INDEX), self.index)
+            && whole(self.dir.join(ROWS), self.rows)
+            && whole(self.dir.join(PEOPLE), self.people)
+            && self
+                .chats
+                .iter()
+                .all(|(name, digest)| whole(self.dir.join(name), *digest))
+    }
+
+    /// Removes every copy that was set aside and could hold a message that disappeared.
+    fn forget_copies(&mut self, expired: &[ConvId]) {
+        let mut names: Vec<String> = expired.iter().map(|conv| self.name(conv)).collect();
+        names.push(ROWS.to_owned());
+        let files = names.iter().map(|name| self.dir.join(name));
+        // And the copies of the whole cache, which hold every conversation.
+        for path in files.chain([self.dir.clone(), self.single.clone()]) {
+            for suffix in ASIDE_SUFFIXES {
+                store::remove_path(&store::beside(&path, suffix));
+            }
         }
     }
 
@@ -249,6 +292,7 @@ impl Disk {
             other,
             rows,
             people,
+            expired,
         } = look;
         let hidden = Stubbed(head.hidden.clone());
         store::private_dir(&self.dir)?;
@@ -305,6 +349,10 @@ impl Disk {
             self.remove_chat(name)?;
         }
 
+        if !expired.is_empty() {
+            self.forget_copies(&expired);
+        }
+
         if self.moving {
             match store::read_folder(&self.dir) {
                 Ok(folder) if folder.damaged.is_empty() => {
@@ -323,7 +371,7 @@ pub(super) struct Writer {
     /// Whose cache is in the model, and since which [`State::data_epoch`].
     account: Option<(String, u64)>,
     /// [`State::changes`] that is on disk.
-    written: Option<u64>,
+    pub(super) written: Option<u64>,
     disk: Option<Disk>,
 }
 
@@ -367,21 +415,18 @@ impl Writer {
         true
     }
 
-    pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) {
-        // Somebody else removed the folder: everything is to be written again.
-        if self
-            .disk
-            .as_ref()
-            .is_some_and(|d| d.index.is_some() && fs::symlink_metadata(d.dir.join(INDEX)).is_err())
-        {
+    /// Brings the files up to date. `false` when that failed and has to be tried again.
+    pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
+        // Somebody else touched the files: look at them again.
+        if self.disk.as_ref().is_some_and(|disk| !disk.intact()) {
             self.disk = None;
             self.written = None;
         }
         if self.written == Some(model.lock().state().changes()) {
-            return;
+            return true;
         }
         if !self.read_back(model, data_dir) {
-            return;
+            return false;
         }
         let (changes, account, signed_out) = {
             let core = model.lock();
@@ -404,23 +449,20 @@ impl Writer {
             self.account = None;
             self.disk = None;
             self.written = Some(changes);
-            return;
+            return true;
         };
-        if self.account.as_ref() != Some(&account) {
-            // Its cache is not in the model: nothing to write it from.
-            return;
+        // Its cache is not in the model: nothing to write it from. Or not a plain id: nothing
+        // can be stored.
+        if self.account.as_ref() != Some(&account) || path_for(data_dir, &account.0).is_none() {
+            self.written = Some(changes);
+            return true;
         }
         if self.disk.as_ref().is_none_or(|d| d.account != account) {
             // Outside the lock: it reads every file once.
             self.disk = Disk::open(data_dir, &account);
         }
-        if path_for(data_dir, &account.0).is_none() {
-            // Not a plain id: nothing can be stored.
-            self.written = Some(changes);
-            return;
-        }
         let Some(disk) = self.disk.as_mut() else {
-            return;
+            return false;
         };
         let (changes, look) = {
             let core = model.lock();
@@ -429,13 +471,19 @@ impl Writer {
                 head.account.user_id.as_str() == account.0 && state.data_epoch() == account.1
             });
             let Some(head) = head else {
-                return;
+                return false;
             };
             (state.changes(), disk.look(state, head))
         };
         match disk.write(look) {
-            Ok(()) => self.written = Some(changes),
-            Err(e) => log::warn!("cannot save the chat cache: {}", e.kind()),
+            Ok(()) => {
+                self.written = Some(changes);
+                true
+            }
+            Err(e) => {
+                log::warn!("cannot save the chat cache: {}", e.kind());
+                false
+            }
         }
     }
 }

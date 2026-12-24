@@ -1,7 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use zalor_model::group_admin::AdminEvent;
+use zalor_model::vanish::VanishEvent;
 use zalor_model::{
     Account, Command, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
     MessageBody, MsgId, Profile, Reactions, Timestamp, UserId,
@@ -741,4 +743,313 @@ fn an_account_signed_out_from_outside_is_not_restored() {
     save_model(&populated(), d.path());
     zalo_client::session::note_signed_out(d.path(), "me").unwrap();
     assert_eq!(restore(&quiet_model().0, d.path()), None);
+}
+
+/// The text of a message that disappeared leaves the folder, also the copies that were set
+/// aside and could hold it.
+#[test]
+fn a_disappeared_message_leaves_every_copy() {
+    let d = dir("vanish");
+    let model = populated();
+    receive(&model, "g:2", "777");
+    let mut writer = save_model(&model, d.path());
+    let chat = chat_file(d.path(), "g:2");
+    let copies = [
+        beside(&chat, ".unreadable"),
+        beside(&chat, ".unreadable.last"),
+        folder(d.path()).join("rows.unreadable"),
+    ];
+    let whole = beside(&folder(d.path()), ".unreadable");
+    fs::create_dir(&whole).unwrap();
+    fs::write(whole.join("x.chat"), "hello 777").unwrap();
+    let single_copy = beside(&single_path(&folder(d.path())), ".unreadable");
+    for copy in copies.iter().chain([&single_copy]) {
+        fs::write(copy, "hello 777").unwrap();
+    }
+    // What an interrupted write left is gone with the next run.
+    fs::write(beside(&chat, ".tmp"), "hello 777").unwrap();
+    writer = {
+        drop(writer);
+        writer_for(&model)
+    };
+    apply(
+        &model,
+        ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(MsgId::new("777"), 1_000)])),
+    );
+    writer.tick(&model, d.path());
+    model.lock().state_mut().sweep_vanished(1_000_000);
+    writer.tick(&model, d.path());
+    let left: Vec<u8> = files(d.path()).into_values().flatten().collect();
+    assert!(!String::from_utf8_lossy(&left).contains("hello 777"));
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+}
+
+/// Deleting, pinning, marking and reading are saved without waiting for the server's answer.
+#[test]
+fn what_the_user_does_is_saved_at_once() {
+    let d = dir("intents");
+    let model = populated();
+    receive(&model, "g:2", "778");
+    let mut writer = save_model(&model, d.path());
+    let conv = ConvId::new("g:2");
+    let row = |data: &Path| {
+        loaded(data)
+            .conversations
+            .into_iter()
+            .find(|c| c.id == conv)
+    };
+    let step = |writer: &mut Writer, act: &dyn Fn(&mut zalor_model::State)| {
+        let before = model.lock().state().changes();
+        act(model.lock().state_mut());
+        assert_ne!(model.lock().state().changes(), before);
+        writer.tick(&model, d.path());
+        assert_eq!(loaded(d.path()), snapshot_of(&model));
+    };
+    step(&mut writer, &|s| drop(s.open_conversation(&conv)));
+    assert_eq!(row(d.path()).unwrap().unread, 0);
+    step(&mut writer, &|s| drop(s.mark_unread(&conv, true)));
+    assert!(row(d.path()).unwrap().marked_unread);
+    step(&mut writer, &|s| {
+        drop(s.pin_conversation(&conv, true, Timestamp(5)));
+    });
+    assert!(row(d.path()).unwrap().pin_ts.is_some());
+    step(&mut writer, &|s| drop(s.delete_conversation(&conv)));
+    assert!(row(d.path()).is_none());
+}
+
+/// A file that cannot be read and cannot be moved out of the way stops the writing, and the
+/// writer says it has to try again.
+#[cfg(unix)]
+#[test]
+fn something_in_the_way_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("intheway");
+    let single = single_path(&folder(d.path()));
+    let parent = single.parent().unwrap();
+    fs::create_dir_all(parent).unwrap();
+    fs::write(&single, "not json").unwrap();
+    let set = |mode| fs::set_permissions(parent, fs::Permissions::from_mode(mode)).unwrap();
+    set(0o500);
+    // As root the folder can still be written; there is nothing to show then.
+    if fs::write(parent.join("probe"), "").is_ok() {
+        set(0o700);
+        return;
+    }
+    let model = populated();
+    let mut writer = Writer::new(None);
+    assert!(!writer.tick(&model, d.path()));
+    assert_eq!(fs::read(&single).unwrap(), b"not json");
+    set(0o700);
+    assert!(writer.tick(&model, d.path()));
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+}
+
+/// The writer sleeps while nothing changes, and writes after a change and when stopped.
+#[test]
+fn the_saver_sleeps_until_something_changes() {
+    let d = dir("sleep");
+    let model = populated();
+    let interval = Duration::from_millis(5);
+    let data = d.path().to_owned();
+    let saver = CacheSaver::spawn_every(interval, model.clone(), data, None).unwrap();
+    let ticks = Arc::clone(&saver.ticks);
+    let reach = |n: usize| {
+        for _ in 0..2_000 {
+            if ticks.load(Ordering::SeqCst) >= n {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        // And it stays there.
+        thread::sleep(interval * 20);
+        assert_eq!(ticks.load(Ordering::SeqCst), n);
+    };
+    reach(1);
+    assert!(
+        load(&folder(d.path())).is_some(),
+        "what was there at the start is written"
+    );
+    receive(&model, "g:2", "a1");
+    reach(2);
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
+    receive(&model, "g:2", "a2");
+    saver.finish();
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 3);
+}
+
+/// What the folder of an account holds after `full` was written to it: a restore keeps what
+/// belongs to a listed conversation only.
+fn listed(mut snapshot: Snapshot) -> Snapshot {
+    let ids: BTreeSet<ConvId> = snapshot
+        .conversations
+        .iter()
+        .map(|c| c.id.clone())
+        .collect();
+    snapshot.messages.retain(|m| ids.contains(&m.conv));
+    snapshot.mentions.retain(|c| ids.contains(c));
+    snapshot.segments.retain(|c| ids.contains(c));
+    snapshot.vanish.messages.sort();
+    snapshot.vanish.messages.dedup_by(|a, b| a.0 == b.0);
+    comparable(snapshot)
+}
+
+/// Every kind of change at random (fixed seed): after each, the folder reads back as a full
+/// snapshot, so no file is stale. Now and then another process removes or truncates one.
+#[test]
+#[allow(clippy::too_many_lines)] // one arm per kind of change
+fn the_folder_is_always_the_full_snapshot() {
+    let d = dir("random");
+    let (model, _) = quiet_model();
+    let mut writer = Writer::new(None);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = move |n: u64| {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % n
+    };
+    apply(&model, ClientEvent::LoggedIn(account("me")));
+    apply(&model, ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    let mut saved = None;
+    let mut compared = 0;
+    for n in 0..2_500 {
+        {
+            let mut core = model.lock();
+            let s = core.state_mut();
+            // Few chats and ids, so that changes meet what is there.
+            let conv = ConvId::new(format!("u:{}", below(6)));
+            let held: Vec<MsgId> = s
+                .messages(&conv)
+                .map(|w| w.iter().filter_map(|m| m.server_id.clone()).collect())
+                .unwrap_or_default();
+            let pick = below(held.len().max(1) as u64);
+            let msg = held
+                .get(usize::try_from(pick).unwrap())
+                .cloned()
+                .unwrap_or_else(|| MsgId::new("0"));
+            let at = i64::try_from(below(1_000)).unwrap();
+            let incoming = |id: u64, text: u64| IncomingMessage {
+                server_id: MsgId::new(id.to_string()),
+                local_id: None,
+                sender: UserId::new("an"),
+                ts: Timestamp(at),
+                body: MessageBody::Text(format!("chữ {text}")),
+                reactions: Reactions::default(),
+            };
+            match below(20) {
+                0..=2 => drop(s.apply(ClientEvent::MessageReceived {
+                    conv,
+                    message: incoming(below(10_000), n),
+                })),
+                3 => drop(
+                    s.apply(ClientEvent::HistoryLoaded {
+                        conv,
+                        messages: (0..below(100))
+                            .map(|i| incoming(20_000 + n * 100 + i, i))
+                            .collect(),
+                        has_older: true,
+                    }),
+                ),
+                4 => drop(s.apply(ClientEvent::MessageDeleted { conv, msg })),
+                5 => drop(s.apply(ClientEvent::MessageRecalled { conv, msg })),
+                6 => drop(s.apply(ClientEvent::ReactionChanged {
+                    conv,
+                    msg,
+                    user: UserId::new("an"),
+                    emoji: (below(2) == 0).then(|| "❤️".into()),
+                })),
+                7 => {
+                    if let Some(Command::SendText { local_id, .. }) =
+                        s.send_text(&conv, "gửi", Timestamp(at))
+                        && below(2) == 0
+                    {
+                        s.apply(ClientEvent::SendAcked {
+                            conv,
+                            local_id,
+                            server_id: MsgId::new(format!("s{n}")),
+                            ts: Timestamp(at + 1),
+                        });
+                    }
+                }
+                8 => drop(s.hide_conversation(&conv, below(2) == 0)),
+                9 => drop(s.delete_conversation(&conv)),
+                10 => drop(s.open_conversation(&conv)),
+                11 => drop(s.pin_conversation(&conv, below(2) == 0, Timestamp(at))),
+                12 if below(2) == 0 => saved = s.snapshot(MESSAGES_PER_CONVERSATION),
+                12 => {
+                    if let Some(snapshot) = saved.clone() {
+                        s.apply(ClientEvent::Restored(Box::new(snapshot)));
+                    }
+                }
+                13 if below(3) == 0 => {
+                    let uid = ["me", "other"][usize::from(below(2) == 0)];
+                    drop(s.apply(ClientEvent::LoggedIn(account(uid))));
+                }
+                14 if below(4) == 0 => {
+                    drop(s.apply(ClientEvent::LoggedOut { reason: None }));
+                }
+                15 if below(3) == 0 => {
+                    drop(s.apply(ClientEvent::SessionUnavailable { reason: None }));
+                }
+                16 => drop(s.mark_unread(&conv, below(2) == 0)),
+                17 => drop(s.apply(ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(
+                    msg,
+                    i64::try_from(below(2_000)).unwrap(),
+                )])))),
+                18 => drop(s.sweep_vanished(at + 500)),
+                _ => {
+                    if s.account().is_none() {
+                        s.apply(ClientEvent::LoggedIn(account("me")));
+                    }
+                }
+            }
+        }
+        if below(20) == 0 && d.path().join(DIR_NAME).exists() {
+            // A part of a folder, not the stub.
+            let parts: Vec<PathBuf> = files(&d.path().join(DIR_NAME))
+                .into_keys()
+                .filter(|p| p.extension().is_none_or(|x| x == "chat"))
+                .filter(|p| !p.to_string_lossy().contains(".unreadable"))
+                .collect();
+            if !parts.is_empty() {
+                let part = &parts[usize::try_from(below(parts.len() as u64)).unwrap()];
+                if below(2) == 0 {
+                    fs::remove_file(part).unwrap();
+                } else {
+                    fs::write(part, b"{").unwrap();
+                }
+            }
+        }
+        // Looked at even when `changes` did not move, so that what is compared is what the
+        // writer remembers and not the gate in front of it.
+        writer.written = None;
+        assert!(writer.tick(&model, d.path()), "step {n}");
+        let full = model.lock().state().snapshot(MESSAGES_PER_CONVERSATION);
+        let signed_out = model
+            .lock()
+            .state()
+            .signed_out_by_user()
+            .map(|u| u.as_str().to_owned());
+        if let Some(full) = full {
+            let path = path_for(d.path(), full.account.user_id.as_str()).unwrap();
+            let read = load(&path).map(comparable);
+            let want = listed(full);
+            let Some(got) = read else {
+                panic!("step {n}: unreadable");
+            };
+            macro_rules! same {
+                ($($field:ident)*) => {$(
+                    assert!(got.$field == want.$field, "step {n}: {}", stringify!($field));
+                )*};
+            }
+            same!(account profiles conversations messages mentions segments starred notices vanish hidden);
+            compared += 1;
+        } else if let Some(uid) = signed_out {
+            assert!(
+                account_paths(d.path(), &uid).iter().all(|p| !p.exists()),
+                "step {n}"
+            );
+        }
+    }
+    assert!(compared > 1_500, "{compared} folders compared");
 }

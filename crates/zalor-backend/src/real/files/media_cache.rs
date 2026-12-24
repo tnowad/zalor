@@ -12,7 +12,7 @@
 //!
 //! Deliberate differences: one flat directory (`<cache dir>/media`) instead of
 //! `sticker/<cateId>/<id>/` and `picture/<conversation>/z<msgId>_` (the backend only has the URL
-//! at this point); and the directory is trimmed to [`MAX_BYTES`], least recently used first,
+//! at this point); and the directory is trimmed to under [`MAX_BYTES`], least recently used first,
 //! because the original only grows until the user clears it (`.rescache` just tracks the size).
 //! Entries are the raw response bodies (still encrypted for an E2EE file).
 
@@ -21,14 +21,14 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 /// The directory is trimmed to about this many bytes.
 const MAX_BYTES: u64 = 1024 * 1024 * 1024;
-/// Trim after this many writes (and once at start-up), not on every one.
-const TRIM_EVERY: usize = 64;
+/// The directory's size before it was first looked at: over any limit, with room to add to.
+const UNKNOWN: u64 = u64::MAX / 2;
 
 /// The extension of `url` the way the original derives it: Node's `path.extname` of the URL
 /// (so it may include a query), cut at the first character that is not `.`, a letter or a digit
@@ -70,7 +70,13 @@ pub fn file_name(url: &str) -> String {
 pub struct MediaCache {
     dir: PathBuf,
     max_bytes: u64,
-    writes: AtomicUsize,
+    /// The bytes the directory holds, so that it is only read when over the limit: as of the
+    /// last trim, plus what was written since. Counting a replaced file twice just brings the
+    /// next trim sooner.
+    size: AtomicU64,
+    /// Reads of the whole directory.
+    #[cfg(test)]
+    scans: AtomicU64,
     tmp: AtomicU64,
     /// One lock per key being downloaded, so concurrent requests for the same picture (under
     /// different URLs that share a key) download it once and the rest read it from disk.
@@ -86,7 +92,9 @@ impl MediaCache {
         Self {
             dir: dir.into(),
             max_bytes,
-            writes: AtomicUsize::new(0),
+            size: AtomicU64::new(UNKNOWN),
+            #[cfg(test)]
+            scans: AtomicU64::new(0),
             tmp: AtomicU64::new(0),
             inflight: Mutex::new(HashMap::new()),
         }
@@ -145,7 +153,9 @@ impl MediaCache {
             log::debug!("cannot cache a picture in {}: {e}", self.dir.display());
             return;
         }
-        if self.writes.fetch_add(1, Ordering::Relaxed) % TRIM_EVERY == TRIM_EVERY - 1 {
+        let added = body.len() as u64;
+        let before = self.size.fetch_add(added, Ordering::Relaxed);
+        if before.saturating_add(added) > self.max_bytes {
             self.trim();
         }
     }
@@ -163,9 +173,12 @@ impl MediaCache {
         result
     }
 
-    /// Deletes the least recently used files until the directory is under the limit, and any
-    /// temporary file a crash left behind.
+    /// Over the limit, deletes the least recently used files down to nine tenths of it, so that
+    /// the next pictures do not each bring another trim. Removes any temporary file a crash left
+    /// behind.
     pub fn trim(&self) {
+        #[cfg(test)]
+        self.scans.fetch_add(1, Ordering::Relaxed);
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;
         };
@@ -185,15 +198,19 @@ impl MediaCache {
             files.push((modified, meta.len(), path));
         }
         let mut total: u64 = files.iter().map(|f| f.1).sum();
-        files.sort_unstable_by_key(|f| f.0);
-        for (_, len, path) in files {
-            if total <= self.max_bytes {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                total -= len;
+        if total > self.max_bytes {
+            files.sort_unstable_by_key(|f| f.0);
+            let target = self.max_bytes - self.max_bytes / 10;
+            for (_, len, path) in files {
+                if total <= target {
+                    break;
+                }
+                if fs::remove_file(&path).is_ok() {
+                    total -= len;
+                }
             }
         }
+        self.size.store(total, Ordering::Relaxed);
     }
 
     /// The lock to hold while downloading `key`.
@@ -259,6 +276,31 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
             .count();
         assert_eq!(leftovers, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_directory_is_read_only_when_over_the_limit() {
+        let dir = temp("scans");
+        let cache = MediaCache::with_limit(&dir, 1_000);
+        let scans = || cache.scans.load(Ordering::Relaxed);
+        for n in 0..100 {
+            cache.put(&n.to_string(), &[1; 10]);
+        }
+        assert_eq!(scans(), 1, "once, to learn the size");
+        // Over: trimmed to 900, with room for ten more.
+        cache.put("over", &[1; 10]);
+        assert_eq!(scans(), 2);
+        for n in 100..110 {
+            cache.put(&n.to_string(), &[1; 10]);
+        }
+        assert_eq!(scans(), 2);
+        let held: u64 = fs::read_dir(cache.dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.metadata().unwrap().len())
+            .sum();
+        assert!(held <= 1_000, "{held}");
         let _ = fs::remove_dir_all(&dir);
     }
 

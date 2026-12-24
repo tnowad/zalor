@@ -15,7 +15,7 @@ impl State {
     pub fn set_favorite_sticker(&mut self, sticker: &StickerInfo, on: bool) -> Option<Command> {
         self.account()?;
         let list = self.composer.set_favorite(sticker, on)?;
-        self.changes += 1;
+        self.mark_changed();
         Some(Command::SetFavoriteStickers(list))
     }
 

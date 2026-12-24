@@ -137,20 +137,24 @@ impl State {
         {
             return commands;
         }
+        if self.notices.read_conv(conv) {
+            self.mark_changed();
+        }
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
         self.active = Some(conv.clone());
-        if self.notices.read_conv(conv) {
-            self.changes += 1;
-        }
-        self.list.mentions.remove(conv);
+        let mut read = self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;
         if c.has_unread() {
             c.unread = 0;
             c.marked_unread = false;
             c.rev += 1;
+            read = true;
+        }
+        if read {
+            self.mark_changed();
         }
         if had_unread {
             self.note_unread_on_open(conv, unread_now);
@@ -201,6 +205,7 @@ impl State {
         c.unread = 0;
         c.rev += 1;
         self.list.mentions.remove(&conv);
+        self.mark_changed();
         self.windows
             .get(&conv)
             .and_then(MessageWindow::newest_server_id)

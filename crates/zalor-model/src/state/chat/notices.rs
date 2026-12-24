@@ -45,13 +45,13 @@ impl State {
     /// Clicking a row or "Mark as read" on a mention.
     pub fn dismiss_mention(&mut self, conv: &ConvId, msg: &MsgId) {
         if self.notices.dismiss_mention(conv, msg) {
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 
     pub fn dismiss_reaction(&mut self, conv: &ConvId, msg: &MsgId) {
         if self.notices.dismiss_reaction(conv, msg) {
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 
@@ -90,7 +90,7 @@ impl State {
             unread,
         });
         if added {
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 
@@ -116,7 +116,7 @@ impl State {
         }
         if m.reactions.is_empty() {
             if self.notices.clear_reactions_of(conv, msg) {
-                self.changes += 1;
+                self.mark_changed();
             }
             return;
         }
@@ -134,7 +134,7 @@ impl State {
             unread: !self.reading(conv),
         };
         self.notices.add_reaction(item);
-        self.changes += 1;
+        self.mark_changed();
     }
 
     /// A message was recalled or deleted (`Some`), or its chat went (`None`).
@@ -144,7 +144,7 @@ impl State {
             None => self.notices.remove_conv(conv),
         };
         if changed {
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 

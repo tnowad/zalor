@@ -662,6 +662,8 @@ fn hits_of(
         let Some(keys) = wanted.remove(&conv) else {
             continue;
         };
+        #[cfg(test)]
+        stored_search_tests::CONVERSIONS.set(stored_search_tests::CONVERSIONS.get() + 1);
         let synced = s.to_synced();
         for m in &s.messages {
             let Some(&key) = keys.get(m.key().as_str()) else {
@@ -845,7 +847,13 @@ pub(in crate::real) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>) {
 #[cfg(test)]
 mod stored_search_tests {
     use super::*;
+    use std::cell::Cell;
     use zalo_client::sync2::SyncedMessage;
+
+    thread_local! {
+        /// Stored conversations copied for their hits.
+        pub(super) static CONVERSIONS: Cell<usize> = const { Cell::new(0) };
+    }
 
     fn stored(thread: &str, texts: &[(u64, &str)]) -> StoredConversation {
         StoredConversation {
@@ -889,5 +897,113 @@ mod stored_search_tests {
             .collect();
         let expected = [("u:1", 30), ("u:2", 20), ("u:1", 10)].map(|(c, t)| (c.to_owned(), t));
         assert_eq!(hits, expected);
+    }
+
+    /// A hundred hits in one long conversation copy it once, not once per hit, and a
+    /// conversation without a hit not at all.
+    #[test]
+    fn each_conversation_with_hits_is_converted_once() {
+        let texts: Vec<(u64, &str)> = (1..=2_000)
+            .map(|n| (n, if n % 20 == 0 { "báo cáo" } else { "khác" }))
+            .collect();
+        let stored = [stored("1", &texts), stored("2", &[(1, "khác")])];
+        let q = Query::new("bao cao").unwrap();
+        CONVERSIONS.set(0);
+        assert_eq!(stored_hits(None, "me", &stored, &q).len(), 100);
+        assert_eq!(CONVERSIONS.get(), 1);
+    }
+
+    /// The loop `hits_of` replaced (47c569d), which searched the conversations once per hit.
+    fn old_hits_of(
+        stored: &[StoredConversation],
+        found: &[search_index::Found],
+        uid: &str,
+        now_ms: u64,
+    ) -> Vec<StoredHit> {
+        let mut hits = Vec::new();
+        for f in found {
+            let Some(s) = stored
+                .iter()
+                .find(|s| s.group == f.group && s.thread_id == f.thread)
+            else {
+                continue;
+            };
+            let Some(m) = s
+                .messages
+                .iter()
+                .find(|m| m.key() == f.key && !m.vanished(&[], now_ms))
+            else {
+                continue;
+            };
+            let kind = if s.group {
+                ThreadKind::Group
+            } else {
+                ThreadKind::User
+            };
+            let g = zalo_client::sync2::to_group_msg(&s.to_synced(), m, uid);
+            hits.push(StoredHit {
+                conv: map::conv_id(kind, &s.thread_id),
+                message: map::incoming(&g, uid),
+            });
+        }
+        hits
+    }
+
+    /// Random conversations and hits (fixed seed): repeated keys and conversations, messages
+    /// without an id, expired ones, hits for what is not there, NFD text.
+    #[test]
+    fn hits_are_the_ones_the_old_loop_gave() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = move |n: u64| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % n
+        };
+        let mut total = 0;
+        for _ in 0..3_000 {
+            let stored: Vec<StoredConversation> = (0..below(6))
+                .map(|_| {
+                    let mut c = stored(&below(5).to_string(), &[]);
+                    c.group = below(2) == 0;
+                    c.messages = (0..below(12))
+                        .map(|_| {
+                            let ts = 1 + below(20);
+                            SyncedMessage {
+                                msg_id: below(10).to_string(),
+                                cli_msg_id: below(10).to_string(),
+                                uid_from: (below(3) != 0).then(|| below(4).to_string()),
+                                sender_gid: String::new(),
+                                ts,
+                                msg_type: 1,
+                                status: 3,
+                                content: ["báo cáo", "ba\u{301}o ca\u{301}o", "Đà"]
+                                    [usize::try_from(below(3)).unwrap()]
+                                .into(),
+                                meta: (below(4) == 0).then(|| serde_json::json!({"ttl": 5})),
+                            }
+                        })
+                        .collect();
+                    c
+                })
+                .collect();
+            let found: Vec<search_index::Found> = (0..below(15))
+                .map(|_| search_index::Found {
+                    group: below(2) == 0,
+                    thread: below(6).to_string(),
+                    key: if below(3) == 0 {
+                        format!("c{}", below(10))
+                    } else {
+                        below(10).to_string()
+                    },
+                    ts: below(20),
+                })
+                .collect();
+            let now = below(30);
+            let new = hits_of(&stored, &found, "me", now);
+            assert_eq!(new, old_hits_of(&stored, &found, "me", now));
+            total += new.len();
+        }
+        assert!(total > 500, "{total} hits");
     }
 }

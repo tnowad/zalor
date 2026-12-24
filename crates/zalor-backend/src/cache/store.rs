@@ -150,6 +150,10 @@ pub(super) fn encode<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
 pub(super) struct Digest(usize, u64);
 
 impl Digest {
+    pub(super) fn len(self) -> u64 {
+        self.0 as u64
+    }
+
     pub(super) fn of(bytes: &[u8]) -> Self {
         let mut hasher = DefaultHasher::new();
         hasher.write(bytes);
@@ -170,6 +174,18 @@ pub(super) fn beside(path: &Path, suffix: &str) -> PathBuf {
 
 fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// The names of what interrupted writes left in `dir`.
+pub(super) fn temporary_files(dir: &Path) -> Vec<std::ffi::OsString> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.file_name())
+        .filter(|name| Path::new(name).extension().is_some_and(|x| x == "tmp"))
+        .collect()
 }
 
 pub(super) fn is_real_dir(path: &Path) -> bool {

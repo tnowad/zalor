@@ -294,4 +294,26 @@ mod tests {
         let json = serde_json::to_string(&d).unwrap();
         assert_eq!(serde_json::from_str::<StoredDraft>(&json).unwrap(), d);
     }
+
+    /// Chats have the same ids under another account, which must not see the drafts typed here.
+    #[test]
+    fn another_account_starts_without_the_drafts() {
+        let account = |id: &str| {
+            crate::ClientEvent::LoggedIn(crate::Account {
+                user_id: UserId::new(id),
+                display_name: id.into(),
+                phone: None,
+                avatar_url: None,
+            })
+        };
+        let mut s = State::new();
+        s.apply(account("a"));
+        s.save_draft(
+            &conv("u:1"),
+            Some((RichText::plain("riêng"), None)),
+            Timestamp(1),
+        );
+        s.apply(account("b"));
+        assert_eq!(s.draft(&conv("u:1")), None);
+    }
 }

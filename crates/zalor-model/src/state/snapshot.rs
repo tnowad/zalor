@@ -3,6 +3,7 @@
 //! it at startup, so the first frame needs no network.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -197,7 +198,7 @@ impl State {
             window.has_older = true;
             window.restored_tip = window.newest_server_ts();
         }
-        self.changes += 1;
+        self.mark_changed();
     }
 
     /// The first chat list from the server after a restore: a restored window is up to date when
@@ -227,19 +228,29 @@ impl State {
 
     /// The part of [`Self::snapshot`] that belongs to no single conversation, for a cache that
     /// stores each conversation on its own: profiles, conversations, messages, mentions and
-    /// segments are empty, and `vanish` has the ttl of those messages only that no loaded
-    /// window holds ([`Self::cached_ttls`] has the others).
+    /// segments are empty, and `vanish` has the ttl of those messages only that no window of a
+    /// listed conversation holds ([`Self::cached_ttls`] has the others).
     pub fn cache_head(&self) -> Option<Snapshot<()>> {
         let account = self.account().or(self.kept_account.as_ref())?.clone();
         let mut vanish = self.vanish.snapshot();
-        if !vanish.messages.is_empty() {
-            let held: HashSet<&MsgId> = self
+        if self.vanish.any_message() {
+            // A window of no listed conversation is stored nowhere else.
+            let (listed, unlisted): (Vec<_>, Vec<_>) = self
                 .windows
-                .values()
-                .flat_map(MessageWindow::iter)
+                .iter()
+                .partition(|(conv, _)| self.conversations.contains_key(*conv));
+            let held: HashSet<&MsgId> = listed
+                .into_iter()
+                .flat_map(|(_, window)| window.iter())
                 .filter_map(|m| m.server_id.as_ref())
                 .collect();
             vanish.messages.retain(|(id, _)| !held.contains(id));
+            for (_, window) in unlisted {
+                vanish.messages.extend(self.cached_ttls(window));
+            }
+            // Stable: what was remembered by id wins, as in a full snapshot.
+            vanish.messages.sort_by(|a, b| a.0.cmp(&b.0));
+            vanish.messages.dedup_by(|a, b| a.0 == b.0);
         }
         Some(Snapshot {
             version: SNAPSHOT_VERSION,
@@ -287,8 +298,28 @@ impl State {
         ttls
     }
 
+    /// The conversations in which messages have disappeared since the account's data was
+    /// loaded: no stored copy of those may stay.
+    pub fn expired_in(&self) -> impl ExactSizeIterator<Item = &ConvId> {
+        self.expired_in.iter()
+    }
+
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// Has `listener` called whenever [`Self::changes`] moves, so that a writer can sleep until
+    /// then. It runs inside the change, with the state borrowed: it may only signal. One
+    /// listener at a time.
+    pub fn on_change(&mut self, listener: Arc<dyn Fn() + Send + Sync>) {
+        self.listener = Some(listener);
+    }
+
+    pub(super) fn mark_changed(&mut self) {
+        self.changes += 1;
+        if let Some(listener) = &self.listener {
+            listener();
+        }
     }
 }

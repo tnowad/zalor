@@ -4,8 +4,8 @@
 //!
 //! [`restore`] runs before the window opens and before any network call, so the first frame
 //! already shows the chat list. [`CacheSaver`] keeps the files current in the background: it
-//! watches [`zalor_model::State::changes`], and at most once per interval writes the files
-//! whose content changed. When the user signs out, the account's files are removed. A session
+//! sleeps until [`zalor_model::State::changes`] moves ([`zalor_model::State::on_change`]),
+//! writes the files whose content changed after at most one interval, and sleeps again. When the user signs out, the account's files are removed. A session
 //! that cannot be used (a locked keyring, an expired login) removes nothing, and the files are
 //! read back when the account signs in again. A file that cannot be understood is kept aside,
 //! never written over.
@@ -30,7 +30,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
@@ -304,7 +306,9 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
     Some(uid)
 }
 
+/// What wakes the writer.
 enum Ask {
+    Changed,
     /// Write now, then answer.
     Flush(Sender<()>),
     Stop,
@@ -327,7 +331,10 @@ impl CacheFlush {
 /// The background writer.
 pub struct CacheSaver {
     ask: Sender<Ask>,
-    handle: JoinHandle<()>,
+    handle: Option<JoinHandle<()>>,
+    /// Writes looked at.
+    #[cfg(test)]
+    ticks: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl CacheSaver {
@@ -338,24 +345,57 @@ impl CacheSaver {
         data_dir: PathBuf,
         restored: Option<String>,
     ) -> io::Result<Self> {
-        let (ask, rx) = mpsc::channel::<Ask>();
+        Self::spawn_every(SAVE_INTERVAL, model, data_dir, restored)
+    }
+
+    fn spawn_every(
+        interval: Duration,
+        model: SharedModel,
+        data_dir: PathBuf,
+        restored: Option<String>,
+    ) -> io::Result<Self> {
+        let (ask, rx) = mpsc::channel();
+        // Set while a wake-up is under way, so that many changes send one. The first is for
+        // what is there already.
+        let pending = Arc::new(AtomicBool::new(true));
+        ask.send(Ask::Changed).ok();
+        let (signal, raised) = (ask.clone(), Arc::clone(&pending));
+        model.lock().state_mut().on_change(Arc::new(move || {
+            if !raised.swap(true, Ordering::SeqCst) {
+                signal.send(Ask::Changed).ok();
+            }
+        }));
         // What `restore` put into the model is as current as the model is now.
         let account = restored.map(|uid| (uid, model.lock().state().data_epoch()));
+        #[cfg(test)]
+        let ticks = Arc::<std::sync::atomic::AtomicUsize>::default();
+        #[cfg(test)]
+        let counted = Arc::clone(&ticks);
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
                 let mut writer = Writer::new(account);
+                let mut retry = false;
                 loop {
-                    let asked = rx.recv_timeout(SAVE_INTERVAL);
-                    writer.tick(&model, &data_dir);
-                    match asked {
-                        Ok(Ask::Flush(done)) => drop(done.send(())),
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                    let next = wait(&rx, interval, retry);
+                    // Before reading the model: a change from here on wakes it again.
+                    pending.store(false, Ordering::SeqCst);
+                    retry = !writer.tick(&model, &data_dir);
+                    #[cfg(test)]
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    match next {
+                        Next::Write => {}
+                        Next::Answer(done) => drop(done.send(())),
+                        Next::Stop => break,
                     }
                 }
             })?;
-        Ok(Self { ask, handle })
+        Ok(Self {
+            ask,
+            handle: Some(handle),
+            #[cfg(test)]
+            ticks,
+        })
     }
 
     pub fn flusher(&self) -> CacheFlush {
@@ -363,10 +403,41 @@ impl CacheSaver {
     }
 
     /// Writes any last changes and stops.
-    pub fn finish(self) {
+    pub fn finish(mut self) {
         self.ask.send(Ask::Stop).ok();
-        if self.handle.join().is_err() {
+        if self.handle.take().is_some_and(|h| h.join().is_err()) {
             log::warn!("the cache thread panicked");
         }
+    }
+}
+
+/// Dropped without [`CacheSaver::finish`], it still writes once more and stops.
+impl Drop for CacheSaver {
+    fn drop(&mut self) {
+        self.ask.send(Ask::Stop).ok();
+    }
+}
+
+/// What the writer does once it has looked.
+enum Next {
+    Write,
+    Answer(Sender<()>),
+    Stop,
+}
+
+/// Sleeps until there is something to write and `interval` has passed since, or until somebody
+/// does not want to wait.
+fn wait(rx: &Receiver<Ask>, interval: Duration, retry: bool) -> Next {
+    if !retry {
+        match rx.recv() {
+            Ok(Ask::Changed) => {}
+            Ok(Ask::Flush(done)) => return Next::Answer(done),
+            Ok(Ask::Stop) | Err(_) => return Next::Stop,
+        }
+    }
+    match rx.recv_timeout(interval) {
+        Ok(Ask::Changed) | Err(RecvTimeoutError::Timeout) => Next::Write,
+        Ok(Ask::Flush(done)) => Next::Answer(done),
+        Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => Next::Stop,
     }
 }

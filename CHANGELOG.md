@@ -8,6 +8,9 @@
   while messages arrive. The single file of earlier versions is moved on the first start
   ([docs/chat-cache.md](docs/chat-cache.md)).
 - Android: the chat cache is saved as soon as the app is paused.
+- Deleting, pinning, archiving, reading and marking a chat unread are saved without waiting for
+  the server's answer.
+- A disappeared message's text is also removed from the set-aside copies of the chat cache.
 
 ### Fixed
 - A sign-in that could not be used no longer deletes the account's chats on this computer or

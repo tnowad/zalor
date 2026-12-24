@@ -15,7 +15,9 @@ impl State {
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         self.end_upload(&event);
-        self.changes += u64::from(Self::is_cached(&event));
+        if Self::is_cached(&event) {
+            self.mark_changed();
+        }
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -281,7 +283,12 @@ impl State {
 
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
+        self.expired_in.clear();
         self.pins.clear();
+        // These are merged with what the next account has stored, not replaced by it.
+        self.drafts = crate::drafts::Drafts::default();
+        self.recent_searches.clear();
+        self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
