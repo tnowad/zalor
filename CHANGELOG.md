@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Places
+- A received place is a card with its name, address and coordinates, and a dialog that copies
+  them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps
+  elsewhere). No map picture is fetched from anyone but Zalo.
+- A live location says who shares it and, once stopped, when; it changes in place.
+- A chat's places are listed in its info panel and found by search, name or address.
+- Notifications say that a location was sent, never where.
+
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.

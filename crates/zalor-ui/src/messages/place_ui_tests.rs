@@ -1,5 +1,7 @@
 use super::*;
-use zalor_model::Live;
+use zalor_model::{
+    Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, Live, MsgId, UserId,
+};
 
 fn place(lat: &str, lng: &str) -> Location {
     Location {
@@ -53,4 +55,100 @@ fn map_targets_are_built_from_the_numbers_only_and_may_be_opened() {
     for url in ["geo:0,0?q=intent://x", "file:///etc/passwd", "intent://x"] {
         assert!(!crate::card_actions::may_open(url), "{url}");
     }
+}
+
+fn shared(body: Location) -> (State, ConvId) {
+    let mut s = State::new();
+    s.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let conv = ConvId::new("c");
+    s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        conv.clone(),
+        ConversationKind::Direct {
+            peer: UserId::new("lan"),
+        },
+        "Lan",
+    )]));
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv.clone(),
+        message: incoming("1", body),
+    });
+    (s, conv)
+}
+
+fn incoming(id: &str, body: Location) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(id),
+        local_id: None,
+        sender: UserId::new("lan"),
+        ts: Timestamp(1_000),
+        body: MessageBody::Location(body),
+        reactions: zalor_model::Reactions::default(),
+    }
+}
+
+#[test]
+fn the_dialog_closes_when_its_message_is_recalled_and_opens_nothing_by_itself() {
+    let (mut state, conv) = shared(place("21", "105"));
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    let uid = state.messages(&conv).unwrap().iter().next().unwrap().uid;
+    request(&ctx, uid);
+    let mut dialog = PlaceDialog::wanted(&ctx, &conv).expect("asked for");
+    let mut frame = |state: &State| {
+        let mut done = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
+            done = dialog.show(&ctx, state, &conv);
+        });
+        let opened = out
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::OpenUrl(_)));
+        assert!(!opened, "a map opens only from its button");
+        out.textures_delta.clear();
+        done
+    };
+    assert!(!frame(&state));
+    state.apply(ClientEvent::MessageRecalled {
+        conv: conv.clone(),
+        msg: MsgId::new("1"),
+    });
+    assert!(frame(&state));
+}
+
+#[test]
+fn a_notification_never_says_where() {
+    let (state, conv) = shared(place("21.028511", "105.852"));
+    let mut live = place("21.028511", "105.852");
+    live.live = Some(Live::default());
+    let mut end = place("21.028511", "105.852");
+    end.live = Some(Live {
+        ended_at: None,
+        update_of: Some(MsgId::new("1")),
+    });
+    let check = |body| crate::shell::PendingNotice::check(&state, &conv, &incoming("2", body));
+    for (body, key) in [
+        (place("21.028511", "105.852"), "notify.location"),
+        (live, "notify.live_location"),
+    ] {
+        let preview = check(body).expect("a notice").finish(&state).preview;
+        assert_eq!(preview, t(key));
+    }
+    assert!(check(end).is_none());
+}
+
+#[test]
+fn a_live_location_is_not_forwarded_and_the_address_is_searched() {
+    let mut live = place("21", "105");
+    live.live = Some(Live::default());
+    assert!(!zalor_model::forwardable(&MessageBody::Location(live)));
+    let body = MessageBody::Location(place("21", "105"));
+    assert!(zalor_model::forwardable(&body));
+    let text = zalor_model::search::searchable_text(&body).unwrap();
+    assert!(text.contains("Ho Guom") && text.contains("Hoan Kiem"));
 }

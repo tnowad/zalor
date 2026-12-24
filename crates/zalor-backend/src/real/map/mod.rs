@@ -500,6 +500,13 @@ mod tests {
             from_value_lenient::<GroupMsg>(v).unwrap()
         };
         let none = json!({});
+        // A message update maps to an update of the message it names, never to a row's text.
+        let end = json!({"action": "live.location.end",
+            "params": "{\"globalMsgId\":9,\"lat\":21.5,\"long\":105.8}"});
+        assert!(matches!(
+            body(&msg("chat.msg.update", end, none.clone()), false),
+            MessageBody::Location(l) if l.update_of().is_some_and(|m| m.as_str() == "9")
+        ));
         assert_eq!(
             body(&msg("webchat", json!("hi"), none.clone()), false),
             MessageBody::Text("hi".into())

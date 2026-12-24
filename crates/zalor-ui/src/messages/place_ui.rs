@@ -11,7 +11,7 @@ use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::i18n::{t, tf};
-use crate::tokens::{size, space};
+use crate::tokens::{size, space, text};
 use crate::{icons, modal, theme, time_fmt};
 
 /// Places listed in the info panel before "Show all".
@@ -149,7 +149,10 @@ impl PlaceDialog {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 crate::components::dialog::body(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(title(place)).strong()).wrap());
+                    let name = RichText::new(title(place))
+                        .font(theme::semibold(text::TITLE))
+                        .color(p.text);
+                    ui.add(egui::Label::new(name).wrap());
                     if place.live.is_some() {
                         let sharer = sharer(state, message);
                         for line in live_lines(place, &sharer) {
