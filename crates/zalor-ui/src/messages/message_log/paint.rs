@@ -144,8 +144,9 @@ pub(super) fn paint_row(
             more.clone(),
             Color32::PLACEHOLDER,
         );
-        let click = ui
-            .interact(
+        // One the server has nothing for only says so.
+        let clicked = layout.hole != Some(true) && {
+            ui.interact(
                 pill.expand2(vec2(
                     0.0,
                     (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
@@ -153,9 +154,15 @@ pub(super) fn paint_row(
                 ui.scope_id().with(("more", m.uid)),
                 Sense::click(),
             )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if click.clicked() {
-            let clicked = if layout.hole { gap_id() } else { expand_id() };
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        };
+        if clicked {
+            let clicked = if layout.hole.is_some() {
+                gap_id()
+            } else {
+                expand_id()
+            };
             ui.data_mut(|d| {
                 d.get_temp_mut_or_default::<Vec<u64>>(clicked).push(m.uid);
             });

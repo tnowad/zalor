@@ -292,6 +292,12 @@ pub(in crate::real) async fn load_group_history<T: Transport + 'static>(
                 page.has_more,
                 page.is_filtered
             );
+            if let (true, Some(before)) = (page.group_msgs.is_empty(), &before) {
+                live.emit(ClientEvent::HistoryEmptyBefore {
+                    conv: conv.clone(),
+                    before: before.clone(),
+                });
+            }
             if page.group_msgs.is_empty()
                 && show_local_group_history(&live, &conv, &group, before.as_ref(), limit).await
             {

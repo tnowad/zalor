@@ -281,6 +281,11 @@ pub enum ClientEvent {
         messages: Vec<IncomingMessage>,
         has_older: bool,
     },
+    /// The server has no message of the group `conv` before `before`.
+    HistoryEmptyBefore {
+        conv: ConvId,
+        before: MsgId,
+    },
     /// The stored messages of `conv` that match a search ([`Command::SearchHistory`]), oldest
     /// first.
     HistorySearched {
@@ -595,6 +600,7 @@ zalo_redact::redacted_debug!(
         MediaFailed,
         LocalHistoryLoaded,
         HistorySearched,
+        HistoryEmptyBefore,
         HistoryLocated,
         MessageRecalled,
         NoticeUpdated,

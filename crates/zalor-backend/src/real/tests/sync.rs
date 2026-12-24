@@ -515,3 +515,54 @@ fn the_history_on_this_device_is_entered_by_day_and_searched_whole() {
         ]
     );
 }
+
+/// A disappearing message paged back from the history still has its time in the model, and the
+/// global search does not show what was recalled here but is still in the synced copy.
+#[test]
+fn a_paged_disappearing_message_still_vanishes() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let at = u9.clone();
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis())).unwrap();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+            gid_routes(http);
+        },
+        move |root| {
+            let history = crate::cache::history::History::open(root, UID).unwrap();
+            history
+                .apply(&[HistoryOp::Put {
+                    conv: at.clone(),
+                    message: Box::new(IncomingMessage {
+                        server_id: MsgId::new("4242"),
+                        local_id: None,
+                        sender: UserId::new("u9"),
+                        ts: Timestamp(now),
+                        body: MessageBody::Text("soon gone".into()),
+                        reactions: Reactions::default(),
+                    }),
+                    ttl: 3_600_000,
+                    plain: false,
+                }])
+                .unwrap();
+        },
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    h.send(Command::LoadHistory {
+        conv: u9.clone(),
+        before: None,
+        limit: 50,
+    });
+    let id = MsgId::new("4242");
+    let held = |s: &State| {
+        s.messages(&u9)
+            .is_some_and(|w| w.by_server_id(&id).is_some())
+    };
+    h.run_until("the page", |s, _| held(s));
+    h.state.sweep_vanished(now + 7_200_000);
+    assert!(!held(&h.state), "it kept no disappearing time");
+}

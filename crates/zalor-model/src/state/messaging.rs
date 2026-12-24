@@ -338,13 +338,16 @@ impl State {
         messages: Vec<IncomingMessage>,
         has_older: bool,
     ) {
+        let gap = self.take_gap_answer(conv);
         let window = self.windows.entry(conv.clone()).or_default();
         window.requested = true;
         window.loading_older = false;
         let oldest = window.iter().next().map(|m| m.ts);
         let held = window.len();
         // An empty page cannot be paged back from.
-        window.has_older = has_older && !messages.is_empty();
+        if !(gap && messages.is_empty()) {
+            window.has_older = has_older && !messages.is_empty();
+        }
         // Messages arrived (for example synced from the phone): an earlier "unavailable" notice no
         // longer applies.
         if !messages.is_empty() && window.notice.take().is_some() {
@@ -432,10 +435,11 @@ impl State {
     }
 
     pub(super) fn history_unavailable(&mut self, conv: ConvId, reason: String) {
+        let gap = self.take_gap_answer(&conv);
         let window = self.windows.entry(conv).or_default();
         window.requested = true;
         window.loading_older = false;
-        window.has_older = false;
+        window.has_older &= gap;
         window.notice = Some(reason);
         window.rev += 1;
     }

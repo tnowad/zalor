@@ -796,3 +796,44 @@ fn a_group_has_a_gap_where_a_verified_stretch_starts_after_an_older_message() {
     });
     assert!(s.history_gaps(&c).is_empty());
 }
+
+#[test]
+fn a_hole_the_server_has_nothing_for_is_asked_once_and_keeps_older_paging() {
+    let mut s = signed_in();
+    let group = conv("b");
+    s.open_conversation(&group);
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: vec![incoming("200", "bob", 20, "b")],
+        has_older: true,
+    });
+    let msg = MsgId::new("200");
+    assert!(s.request_gap(&group, &msg).is_some());
+    s.apply(ClientEvent::HistoryEmptyBefore {
+        conv: group.clone(),
+        before: msg.clone(),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: Vec::new(),
+        has_older: false,
+    });
+    assert!(s.gap_closed(&group, &msg));
+    assert_eq!(s.request_gap(&group, &msg), None, "not asked again");
+    assert!(
+        s.messages(&group).unwrap().has_older(),
+        "a hole says nothing about the top"
+    );
+    // An empty page at the top is not a hole.
+    assert!(s.request_older(&group).is_some());
+    s.apply(ClientEvent::HistoryEmptyBefore {
+        conv: group.clone(),
+        before: msg.clone(),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: Vec::new(),
+        has_older: false,
+    });
+    assert!(!s.messages(&group).unwrap().has_older());
+}

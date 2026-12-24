@@ -70,7 +70,7 @@ pub(super) struct HeightKey {
     /// A "View more" pill sits above the row ([`RowSpec::more`]).
     pub(super) more: bool,
     /// The pill that loads missing messages sits above the row ([`RowSpec::hole`]).
-    pub(super) hole: bool,
+    pub(super) hole: Option<bool>,
     /// The poll card under a notice ([`RowSpec::card`]).
     pub(super) card: bool,
     /// [`RowSpec::touch`].
@@ -118,8 +118,8 @@ pub(super) struct RowSpec {
     /// it shows the others ([`fold_poll_events`]).
     pub(super) more: bool,
     /// The server may have messages between the row above and this one that are not loaded: a
-    /// pill above the row loads them.
-    pub(super) hole: bool,
+    /// pill above the row loads them. `true` once it turned out to have none.
+    pub(super) hole: Option<bool>,
     /// The newest message of this poll: the poll's card is drawn under its notice
     /// ([`latest_poll_messages`]).
     pub(super) card: Option<PollId>,
@@ -207,7 +207,7 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
-        holes: &[u64],
+        holes: &[(u64, bool)],
         ranges: Vec<(u64, u64)>,
         touch: bool,
         plain: &dyn Fn(&Message) -> bool,
@@ -222,14 +222,12 @@ impl Rows {
             spec.time |= shown.iter().any(|m| plain(m));
         }
         // A row drawn inside an album or a fold has no place of its own: the next one takes it.
-        for i in messages
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| holes.contains(&m.uid))
-            .map(|(i, _)| i)
-        {
+        for (i, closed) in messages.iter().enumerate().filter_map(|(i, m)| {
+            let hole = holes.iter().find(|h| h.0 == m.uid)?;
+            Some((i, hole.1))
+        }) {
             if let Some(spec) = specs[i..].iter_mut().find(|s| !s.hidden) {
-                spec.hole = true;
+                spec.hole = Some(closed);
             }
         }
         // Only rows that are taller under a finger take it, so the others keep their heights.
@@ -454,7 +452,7 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     if spec.divider {
         h += extras::DIVIDER_HEIGHT;
     }
-    if spec.more || spec.hole {
+    if spec.more || spec.hole.is_some() {
         h += MORE_BLOCK;
     }
     if spec.card.is_some() && visual == Visual::Notice {

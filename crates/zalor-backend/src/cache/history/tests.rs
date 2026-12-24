@@ -554,7 +554,9 @@ fn an_append_whose_sync_fails_is_taken_back() {
 fn what_an_interrupted_rewrite_left_is_removed() {
     let d = tempfile::tempdir().unwrap();
     let history = open(d.path());
-    history.apply(&[put(1, "secret-one"), put(2, "two")]).unwrap();
+    history
+        .apply(&[put(1, "secret-one"), put(2, "two")])
+        .unwrap();
     let segment = segments(d.path())[0].clone();
     let tmp = segment.with_extension("seg.tmp");
     fs::copy(&segment, &tmp).unwrap();
@@ -571,7 +573,9 @@ fn what_an_interrupted_rewrite_left_is_removed() {
 fn a_size_limit_remembers_what_was_deleted() {
     let d = tempfile::tempdir().unwrap();
     let history = open(d.path());
-    history.apply(&[put(1, "one"), put(2, "gone for good")]).unwrap();
+    history
+        .apply(&[put(1, "one"), put(2, "gone for good")])
+        .unwrap();
     history
         .apply(&[HistoryOp::Delete {
             conv: conv(),
@@ -595,9 +599,7 @@ fn a_size_limit_remembers_what_was_deleted() {
 fn an_age_limit_does_not_store_again_what_it_removed_and_stored_messages_still_change() {
     let d = tempfile::tempdir().unwrap();
     let history = open(d.path());
-    history
-        .apply(&[put(1, "too old"), put(5, "kept")])
-        .unwrap();
+    history.apply(&[put(1, "too old"), put(5, "kept")]).unwrap();
     let limits = Limits {
         max_bytes: 0,
         max_age_ms: 60,
@@ -649,7 +651,10 @@ fn a_damaged_file_is_reported_once_and_a_page_keeps_disappearing_times() {
         .unwrap();
     let page = history.page(&conv(), None, 10, 20).unwrap();
     assert_eq!(page.ttls, [(id(1), 1_000)]);
-    let until = history.until(&conv(), &id(1), None, 0, 20).unwrap().unwrap();
+    let until = history
+        .until(&conv(), &id(1), None, 0, 20)
+        .unwrap()
+        .unwrap();
     assert_eq!(until.ttls, [(id(1), 1_000)]);
     assert!(!history.take_damaged());
     let segment = segments(d.path())[0].clone();

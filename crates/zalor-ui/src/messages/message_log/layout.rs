@@ -233,7 +233,7 @@ pub(super) struct RowLayout {
     /// The "View more" pill above the row ([`RowSpec::more`]).
     pub(super) more: Option<Arc<Galley>>,
     /// The pill above the row loads missing messages ([`RowSpec::hole`]).
-    pub(super) hole: bool,
+    pub(super) hole: Option<bool>,
     /// The card of a poll under its newest notice: the poll, and the width and height of the
     /// content inside the card's padding.
     pub(super) poll_card: Option<(PollId, Vec2)>,
@@ -484,13 +484,13 @@ pub(super) fn layout_group(
             p.primary,
         )
     });
-    let more = (spec.more || spec.hole).then(|| {
-        let label = if spec.hole {
-            "chat.history_gap"
-        } else {
-            "parts.view_more"
+    let more = (spec.more || spec.hole.is_some()).then(|| {
+        let (label, color) = match spec.hole {
+            Some(false) => ("chat.history_gap", p.primary),
+            Some(true) => ("chat.history_gap_none", p.text_secondary),
+            None => ("parts.view_more", p.primary),
         };
-        painter.layout_no_wrap(t(label).to_owned(), theme::regular(text::BODY), p.primary)
+        painter.layout_no_wrap(t(label).to_owned(), theme::regular(text::BODY), color)
     });
     // The poll's card under its newest notice, when the poll is known.
     let poll_card = (visual == Visual::Notice)

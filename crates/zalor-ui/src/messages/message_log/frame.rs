@@ -85,7 +85,8 @@ impl MessageLog {
             .rev()
             .wrapping_add(crate::widget_card::revision() << 40)
             .wrapping_add(self.expanded_rev << 52)
-            .wrapping_add(state.voice_text_rev() << 24);
+            .wrapping_add(state.voice_text_rev() << 24)
+            .wrapping_add(state.gaps_closed() << 40);
         let divider = state.first_unread(conv);
         let ranges = state.verified_ranges(conv);
         // A switch of the input mode waits for a fling to end, as measuring does.
@@ -102,7 +103,11 @@ impl MessageLog {
             .as_ref()
             .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, ranges, touch))
         {
-            let holes: Vec<u64> = state.history_gaps(conv).into_iter().map(|g| g.0).collect();
+            let holes: Vec<(u64, bool)> = state
+                .history_gaps(conv)
+                .into_iter()
+                .map(|(uid, msg)| (uid, state.gap_closed(conv, &msg)))
+                .collect();
             self.rows = Some(Rows::build(
                 conv,
                 window,

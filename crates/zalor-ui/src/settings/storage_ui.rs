@@ -41,6 +41,11 @@ enum Confirm {
     OtherAccounts,
     Conversations,
     Items,
+    /// A smaller history limit, not applied yet: applying it removes messages.
+    History {
+        mb: u32,
+        days: u32,
+    },
 }
 
 /// What the page remembers between frames.
@@ -133,8 +138,9 @@ pub(crate) fn storage_page(
     } else {
         files(ui, &mut prefs.files, page);
         overview(ui, status, page, actions);
-        history_limits(ui, &mut prefs.files);
+        history_limits(ui, &mut prefs.files, page);
     }
+    history_dialog(ui.ctx(), &mut prefs.files, status, page);
     confirm_dialog(ui.ctx(), status, page, actions);
 }
 
@@ -206,42 +212,96 @@ fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
     });
 }
 
+fn size_label(mb: u32) -> String {
+    match mb {
+        0 => t("storage.history_all").to_owned(),
+        mb if mb < 1024 => format!("{mb} MB"),
+        mb => format!("{} GB", mb / 1024),
+    }
+}
+
+fn age_label(days: u32) -> String {
+    match days {
+        0 => t("storage.history_all").to_owned(),
+        365 => t("storage.history_year").to_owned(),
+        d if d % 365 == 0 => tf("storage.history_years", &[("n", &(d / 365).to_string())]),
+        d => tf("storage.history_days", &[("n", &d.to_string())]),
+    }
+}
+
+/// Whether `new` keeps less than `old`; zero keeps everything.
+fn stricter(new: u32, old: u32) -> bool {
+    new != 0 && (old == 0 || new < old)
+}
+
 /// How much of the message history on this computer is kept.
-fn history_limits(ui: &mut Ui, files: &mut FilePrefs) {
-    let all = || t("storage.history_all").to_owned();
+fn history_limits(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
+    let (mut mb, mut days) = (files.history_max_mb, files.history_max_days);
     card(ui, t("storage.history_title"), |ui| {
         let label = t("storage.history_max");
         section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
-            let options = HISTORY_SIZES_MB.map(|mb| match mb {
-                0 => (mb, all()),
-                mb if mb < 1024 => (mb, format!("{mb} MB")),
-                mb => (mb, format!("{} GB", mb / 1024)),
-            });
-            Dropdown::new("zalor-storage-history-size", label).show(
-                ui,
-                &options,
-                &mut files.history_max_mb,
-            );
+            let options = HISTORY_SIZES_MB.map(|mb| (mb, size_label(mb)));
+            Dropdown::new("zalor-storage-history-size", label).show(ui, &options, &mut mb);
         });
         let label = t("storage.history_age");
         section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
-            let options = HISTORY_DAYS.map(|days| match days {
-                0 => (days, all()),
-                365 => (days, t("storage.history_year").to_owned()),
-                d if d % 365 == 0 => (
-                    days,
-                    tf("storage.history_years", &[("n", &(d / 365).to_string())]),
-                ),
-                d => (days, tf("storage.history_days", &[("n", &d.to_string())])),
-            });
-            Dropdown::new("zalor-storage-history-age", label).show(
-                ui,
-                &options,
-                &mut files.history_max_days,
-            );
+            let options = HISTORY_DAYS.map(|days| (days, age_label(days)));
+            Dropdown::new("zalor-storage-history-age", label).show(ui, &options, &mut days);
         });
         muted(ui, t("storage.history_hint"));
     });
+    if stricter(mb, files.history_max_mb) || stricter(days, files.history_max_days) {
+        page.confirm = Some(Confirm::History { mb, days });
+    } else {
+        (files.history_max_mb, files.history_max_days) = (mb, days);
+    }
+}
+
+/// What a smaller history limit will remove, before it applies.
+fn history_dialog(
+    ctx: &egui::Context,
+    files: &mut FilePrefs,
+    status: &StorageStatus,
+    page: &mut PageState,
+) {
+    let Some(Confirm::History { mb, days }) = page.confirm else {
+        return;
+    };
+    let mut body = Vec::new();
+    if stricter(mb, files.history_max_mb) {
+        let now = status.report.as_ref().map_or(0, |r| r.history);
+        body.push(tf(
+            "storage.history_confirm_size",
+            &[("now", &format_bytes(now)), ("limit", &size_label(mb))],
+        ));
+    }
+    if stricter(days, files.history_max_days) {
+        body.push(tf(
+            "storage.history_confirm_age",
+            &[("age", &age_label(days))],
+        ));
+    }
+    body.push(t("storage.history_confirm_note").to_owned());
+    let (choice, ()) = ConfirmDialog::new(
+        "zalor-storage-history-confirm",
+        t("storage.history_confirm"),
+        t("storage.history_apply"),
+    )
+    .width(420.0)
+    .danger()
+    .show(ctx, |ui| {
+        for line in &body {
+            ui.label(line);
+        }
+    });
+    match choice {
+        Some(Choice::Confirm) => {
+            (files.history_max_mb, files.history_max_days) = (mb, days);
+            page.confirm = None;
+        }
+        Some(Choice::Cancel) => page.confirm = None,
+        None => {}
+    }
 }
 
 /// `…/last/two` for a long path.
@@ -646,6 +706,10 @@ fn confirm_dialog(
     actions: &mut Vec<DialogAction>,
 ) {
     let Some(which) = page.confirm else { return };
+    // Asked by [`history_dialog`].
+    if matches!(which, Confirm::History { .. }) {
+        return;
+    }
     let Some(report) = &status.report else {
         page.confirm = None;
         return;
@@ -686,6 +750,7 @@ fn confirm_dialog(
                     types: page.view.types(),
                 },
                 Confirm::Items => StorageJob::DeleteItems(std::mem::take(&mut page.items)),
+                Confirm::History { .. } => return,
             };
             actions.push(DialogAction::Storage(job));
         }
@@ -701,6 +766,7 @@ fn confirm_text(
     view: &CleanupView,
 ) -> (&'static str, &'static str, Vec<String>) {
     match which {
+        Confirm::History { .. } => unreachable!("asked by history_dialog"),
         Confirm::Cache => (
             t("storage.clear_cache"),
             t("storage.clear"),

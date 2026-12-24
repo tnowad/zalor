@@ -127,6 +127,9 @@ impl State {
                 messages,
                 has_older,
             } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
+            ClientEvent::HistoryEmptyBefore { conv, before } => {
+                self.history_empty_before(&conv, &before);
+            }
             ClientEvent::HistorySearched {
                 conv,
                 query,

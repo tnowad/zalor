@@ -619,3 +619,31 @@ fn the_login_status_uses_the_words_of_the_device() {
         general::login_status(At::None, false)
     );
 }
+
+#[test]
+fn a_smaller_history_limit_says_what_goes_before_it_applies() {
+    let mut h = Harness::new(Page::Storage);
+    h.storage.report = Some(report());
+    with_lang(Lang::En, || {
+        h.settle();
+        h.scroll_to_end();
+        h.click("1 GB");
+        let shapes = h.click("256 MB");
+        assert!(
+            painted(&shapes, "Remove older messages?"),
+            "{:?}",
+            texts(&shapes)
+        );
+        assert_eq!(h.prefs.files.history_max_mb, 1024, "not yet");
+        h.click("Cancel");
+        assert_eq!(h.prefs.files.history_max_mb, 1024);
+        h.click("1 GB");
+        h.click("256 MB");
+        h.click("Apply limit");
+        assert_eq!(h.prefs.files.history_max_mb, 256);
+        // A larger one removes nothing.
+        h.click("256 MB");
+        h.click("4 GB");
+        assert_eq!(h.prefs.files.history_max_mb, 4096);
+    });
+}

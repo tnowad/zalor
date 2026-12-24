@@ -72,7 +72,7 @@ pub(super) fn row_specs_with(
             divider: divider == Some(m.uid),
             album_caption: 0,
             more: false,
-            hole: false,
+            hole: None,
             card: None,
             touch: false,
         });
@@ -259,7 +259,7 @@ pub(super) fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     divider: false,
                     album_caption: 0,
                     more: false,
-                    hole: false,
+                    hole: None,
                     card: None,
                     touch: false,
                 };

@@ -1061,3 +1061,59 @@ mod stored_search_tests {
         assert!(total > 500, "{total} hits");
     }
 }
+
+#[cfg(test)]
+mod removed_hit_tests {
+    use super::*;
+    use zalor_model::{HistoryOp, IncomingMessage, MessageBody, Reactions, Timestamp, UserId};
+
+    #[test]
+    fn a_hit_of_the_synced_copy_that_was_recalled_or_deleted_here_is_not_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::open(dir.path(), "me").unwrap();
+        let message = |id: &str, ts: i64| IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new("7"),
+            ts: Timestamp(ts),
+            body: MessageBody::Text("planted words".into()),
+            reactions: Reactions::default(),
+        };
+        let [recalled, chat] = [ConvId::new("u:7"), ConvId::new("u:8")];
+        let put = |conv: &ConvId, m: IncomingMessage| HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(m),
+            ttl: 0,
+            plain: false,
+        };
+        history
+            .apply(&[
+                put(&recalled, message("1", 10)),
+                HistoryOp::Recall {
+                    conv: recalled.clone(),
+                    msg: MsgId::new("1"),
+                },
+                HistoryOp::DropChat {
+                    conv: chat.clone(),
+                    up_to: Timestamp(50),
+                },
+            ])
+            .unwrap();
+        let synced =
+            [(&recalled, "1", 10), (&chat, "2", 40), (&chat, "3", 60)].map(|(conv, id, ts)| {
+                StoredHit {
+                    conv: conv.clone(),
+                    message: message(id, ts),
+                }
+            });
+        let hits = with_local_hits(
+            Some(dir.path()),
+            "me",
+            synced.to_vec(),
+            &Query::new("planted").unwrap(),
+            &mut Vec::new(),
+        );
+        let ids: Vec<&str> = hits.iter().map(|h| h.message.server_id.as_str()).collect();
+        assert_eq!(ids, ["3"]);
+    }
+}

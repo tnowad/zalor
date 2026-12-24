@@ -40,6 +40,10 @@ pub(super) struct HistoryQueries {
     located: Option<Located>,
     /// Grows with every answer.
     rev: u64,
+    /// The hole whose messages were asked for, until the page is there.
+    gap_asked: Option<(ConvId, MsgId)>,
+    /// The holes the server had nothing for.
+    closed: std::collections::HashSet<(ConvId, MsgId)>,
 }
 
 impl State {
@@ -186,13 +190,46 @@ impl State {
         gaps
     }
 
+    /// Whether the server answered that it has nothing before `msg` to fill the hole with.
+    pub fn gap_closed(&self, conv: &ConvId, msg: &MsgId) -> bool {
+        self.history_queries
+            .closed
+            .contains(&(conv.clone(), msg.clone()))
+    }
+
+    /// How many holes turned out to have nothing.
+    pub fn gaps_closed(&self) -> u64 {
+        self.history_queries.closed.len() as u64
+    }
+
+    /// The server's page before `before` is empty.
+    pub(super) fn history_empty_before(&mut self, conv: &ConvId, before: &MsgId) {
+        let asked = (conv.clone(), before.clone());
+        if self.history_queries.gap_asked.as_ref() == Some(&asked) {
+            self.history_queries.closed.insert(asked);
+        }
+    }
+
+    /// An answer for `conv` arrived: whether it was for a hole, which says nothing about what
+    /// is older than everything loaded.
+    pub(super) fn take_gap_answer(&mut self, conv: &ConvId) -> bool {
+        self.history_queries
+            .gap_asked
+            .take_if(|(c, _)| c == conv)
+            .is_some()
+    }
+
     /// Asks the server for the page before `msg`, to fill a hole there.
     pub fn request_gap(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Command> {
+        if self.gap_closed(conv, msg) {
+            return None;
+        }
         let window = self.windows.get_mut(conv)?;
         if window.loading_older {
             return None;
         }
         window.loading_older = true;
+        self.history_queries.gap_asked = Some((conv.clone(), msg.clone()));
         Some(Command::LoadHistory {
             conv: conv.clone(),
             before: Some(msg.clone()),

@@ -329,10 +329,16 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
     }
     // Not where files are saved, nor which types open without asking.
     new.files.auto_download = files.auto_download;
-    if HISTORY_SIZES_MB.contains(&files.history_max_mb) {
+    // Never a smaller limit than here: it would remove messages without saying so.
+    let looser = |new: u32, kept: u32| new == 0 || (kept != 0 && new > kept);
+    if HISTORY_SIZES_MB.contains(&files.history_max_mb)
+        && looser(files.history_max_mb, new.files.history_max_mb)
+    {
         new.files.history_max_mb = files.history_max_mb;
     }
-    if HISTORY_DAYS.contains(&files.history_max_days) {
+    if HISTORY_DAYS.contains(&files.history_max_days)
+        && looser(files.history_max_days, new.files.history_max_days)
+    {
         new.files.history_max_days = files.history_max_days;
     }
     new.files.auto_download_videos = files.auto_download_videos;
@@ -462,5 +468,18 @@ mod tests {
         assert_eq!(restored.mutes, here.mutes);
         assert!(restored.translate_allowed.is_empty());
         assert!(restored.favorites.contains("u:d"));
+    }
+
+    #[test]
+    fn a_restore_never_brings_a_smaller_history_limit() {
+        let mut kept = Settings::default();
+        kept.files.history_max_mb = 0;
+        kept.files.history_max_days = 30;
+        let mut archived = Settings::default();
+        archived.files.history_max_mb = 256;
+        archived.files.history_max_days = 0;
+        let restored = restored_settings(&kept, archived, "me");
+        assert_eq!(restored.files.history_max_mb, 0, "it would remove messages");
+        assert_eq!(restored.files.history_max_days, 0, "a larger one is taken");
     }
 }
