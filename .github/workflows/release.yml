@@ -269,6 +269,23 @@ jobs:
       # Only whether the key exists; the key itself goes to the signing step alone.
       SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
+      # A partly configured key would fail only at signing, after the whole build.
+      - name: Check the signing secrets
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          HAS_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          HAS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          HAS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          case "$HAS_KEYSTORE $HAS_STORE_PASSWORD $HAS_ALIAS $HAS_KEY_PASSWORD" in
+            "true true true true" | "false false false false") ;;
+            *)
+              message="Android signing secrets are only partly set, so no APK is built. Set all of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, or none."
+              echo "::error::$message"
+              echo "**$message**" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+              ;;
+          esac
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
