@@ -35,7 +35,7 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod account;
-mod attach;
+pub(crate) mod attach;
 mod call;
 mod chat;
 mod composer;

@@ -7,6 +7,7 @@
 //! anyway, as for pictures.
 
 pub(super) mod autodl;
+mod decrypted;
 pub mod download_index;
 pub mod file_prefs;
 pub(super) mod media;
@@ -24,6 +25,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
+pub(super) use decrypted::fetch_into;
 pub(super) use tasks::*;
 pub(super) use write::*;
 
@@ -135,6 +137,18 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         let reuse = known
             .clone()
             .filter(|p| (open || p.parent() == Some(dir.as_path())) && same_type(p, &name));
+        // A file of an encrypted chat not here yet is decrypted on disk, not in memory.
+        let keyed = super::e2ee::media_target(&url)?.1.is_some();
+        let decrypted = if reuse.is_none() && known.is_none() && keyed {
+            let progress = reporter(&live, 0, |done, total| ClientEvent::FileProgress {
+                url: url.clone(),
+                done,
+                total,
+            });
+            Some(fetch_into(&live, &url, &dir, &progress).await?)
+        } else {
+            None
+        };
         let bytes = match (&reuse, known) {
             (Some(_), _) => None,
             (None, Some(from)) => {
@@ -143,6 +157,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     .map_err(|e| format!("file task failed: {e}"))?;
                 Some(read.map_err(|e| format!("cannot read the downloaded file: {e}"))?)
             }
+            (None, None) if decrypted.is_some() => None,
             (None, None) => Some(fetch(&live, &url).await?),
         };
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
@@ -158,7 +173,20 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                     remember(&live, &url, &path, bytes.len() as u64, !open);
                     path
                 }
-                (None, None) => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
+                (None, None) => match decrypted {
+                    Some(plain) => {
+                        let (path, _) = create_unique(&dir, &name)
+                            .map_err(|e| format!("cannot write in {}: {e}", dir.display()))?;
+                        let size = plain.as_file().metadata().map_or(0, |m| m.len());
+                        plain.persist(&path).map_err(|e| {
+                            let _ = std::fs::remove_file(&path);
+                            format!("cannot write {}: {e}", path.display())
+                        })?;
+                        remember(&live, &url, &path, size, !open);
+                        path
+                    }
+                    None => return Err(zalor_ui::i18n::t("err.nothing_save").to_owned()),
+                },
             };
             // Indexed: the waiters can have it.
             drop(claim);
@@ -254,13 +282,18 @@ fn video_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("video-{:016x}.mp4", h.finish()))
 }
 
-/// Writes the decrypted video over the one as served, unless the sign-in has ended: it would
+/// Puts the decrypted video over the one as served, unless the sign-in has ended: it would
 /// stay when the folder has been emptied.
-fn write_decrypted(fence: &Fence, path: &Path, plain: &[u8]) -> Result<(), String> {
+fn write_decrypted(
+    fence: &Fence,
+    path: &Path,
+    plain: tempfile::NamedTempFile,
+) -> Result<(), String> {
     fence
-        .write(|| std::fs::write(path, plain))
+        .write(|| plain.persist(path))
         .ok_or_else(|| "signed out".to_owned())?
-        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(())
 }
 
 /// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
@@ -317,14 +350,16 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
             404 | 410 => return Err("the video is no longer on Zalo's server".to_owned()),
             s => return Err(format!("HTTP {s}")),
         }
-        if key.is_some() {
-            let decrypted = std::fs::read(&path)
-                .map_err(|e| format!("cannot read {}: {e}", path.display()))
-                .and_then(|body| super::e2ee::media_plain(key.as_ref(), body))
-                .and_then(|plain| {
-                    write_decrypted(&live.fence, &path, &plain)
-                });
-            if let Err(e) = decrypted {
+        if let Some(key) = key {
+            let (fence, to) = (live.fence.clone(), path.clone());
+            let done = tokio::task::spawn_blocking(move || {
+                let plain = decrypted::decrypt(&key, &to, &dir)?;
+                write_decrypted(&fence, &to, plain)
+            })
+            .await
+            .map_err(|e| format!("file task failed: {e}"))
+            .and_then(|r| r);
+            if let Err(e) = done {
                 let _ = std::fs::remove_file(&path);
                 return Err(e);
             }

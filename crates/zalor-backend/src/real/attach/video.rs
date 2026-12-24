@@ -71,7 +71,7 @@ pub(super) async fn send_videos<T: Transport + 'static>(
     }
 }
 
-async fn send_one<T: Transport + 'static>(
+pub(super) async fn send_one<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,

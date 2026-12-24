@@ -542,6 +542,54 @@ async fn send_voice_encrypted<T: Transport + 'static>(
     })
 }
 
+/// What [`resend`] sends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::real) enum Resend {
+    Photo,
+    File,
+    Video,
+    Voice,
+}
+
+/// Sends the file at `path` to `conv` as a new message of `kind`, with no optimistic row: a
+/// forward into an encrypted chat.
+pub(in crate::real) async fn resend<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    path: &Path,
+    kind: Resend,
+) -> Result<String, String> {
+    let dest = dest(conv).ok_or("unknown conversation")?;
+    let item = OutgoingItem {
+        local_id: LocalId(u64::try_from(map::now().millis()).unwrap_or_default()),
+        source: MediaSource::Path(path.to_owned()),
+        size: file_len(path),
+    };
+    let token = live.attachments.start(item.local_id);
+    let sent = match kind {
+        Resend::Photo => match read_source(&item.source).await {
+            Ok(bytes) => {
+                let name = item.source.name();
+                let prepared =
+                    tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, true))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()));
+                match prepared {
+                    Ok(p) => send_one_photo(live, conv, &dest, &item, p, None, &token).await,
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        },
+        Resend::File => send_one_file(live, conv, &item, &token).await,
+        Resend::Video => video::send_one(live, conv, &item, &token).await,
+        Resend::Voice => send_voice_encrypted(live, conv, &dest, &item, &token).await,
+    };
+    live.attachments.finish(item.local_id);
+    sent?.msg_id
+        .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned())
+}
+
 /// Why a file cannot be sent before uploading it, per the PC defaults.
 pub(super) fn file_refusal(name: &str, size: u64) -> Option<String> {
     if upload::is_blocked_file(name) {

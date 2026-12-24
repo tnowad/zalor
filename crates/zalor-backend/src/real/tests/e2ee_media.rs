@@ -121,6 +121,7 @@ fn serve_until(
             Instant::now() < deadline,
             "no request to {url}: {:?}; {:?}",
             h.events.try_iter().filter_map(|e| match e {
+                ClientEvent::Forwarded { failed, .. } => Some(format!("{:?}", failed)),
                 ClientEvent::SendFailed { reason, .. } => Some(reason),
                 _ => None,
             }).collect::<Vec<_>>(),
@@ -533,4 +534,160 @@ fn what_a_member_sends_is_shown() {
             gif && card && place
         })
     });
+}
+
+/// Messages of a plain group forwarded to an encrypted peer are sent again, encrypted.
+#[test]
+fn forwards_into_an_encrypted_chat_go_by_kind() {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = ready(&mine, &phone);
+    uploads(&h);
+    let mut others = Others {
+        stores: vec![(PEER, phone)],
+        named: 0,
+    };
+    let document = b"%PDF forwarded".to_vec();
+    h.http
+        .serve_bytes("https://plain.zdn.vn/doc", 200, document.clone());
+    let messages = [
+        (
+            "61",
+            "share.file",
+            json!({"href": "https://plain.zdn.vn/doc", "title": "r.pdf"}),
+        ),
+        (
+            "62",
+            "chat.gif",
+            json!({"href": "https://g/o.gif", "thumb": "https://g/n.gif",
+                   "params": "{\"width\":4,\"height\":3}"}),
+        ),
+        (
+            "63",
+            "chat.location.new",
+            json!({"title": "Home", "description": "1",
+                   "params": "{\"latitude\":21.5,\"longitude\":105.25}"}),
+        ),
+        (
+            "64",
+            "chat.recommended",
+            json!({"action": "recommened.misscall", "params": "{}"}),
+        ),
+    ];
+    let items: Vec<Value> = messages
+        .iter()
+        .map(|(id, kind, content)| {
+            json!({"msgId": id, "cliMsgId": format!("17000000000{id}"), "uidFrom": "u5",
+                "idTo": "g1", "dName": "N", "msgType": kind, "content": content,
+                "ts": format!("18000000000{id}")})
+        })
+        .collect();
+    conn.push(521, 0, &json!({"lastActionId": "10", "groupMsgs": items}));
+    h.run_until("the messages", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("64")).is_some())
+    });
+    let base = format!("{}/api/e2ee/pc/message", host(DomainType::ChatE2ee));
+    for (n, (id, endpoint)) in [("61", "file"), ("62", "gif"), ("63", "forward")]
+        .into_iter()
+        .enumerate()
+    {
+        let url = format!("{base}/{endpoint}");
+        let before = h.http.requests_to(&url).len();
+        h.http
+            .push_ok(&url, 200, &ok(&json!({"msgId": format!("{}", 940 + n)})));
+        h.send(Command::Forward {
+            conv: g1(),
+            msg: MsgId::new(id),
+            targets: vec![u3()],
+            note: None,
+            drop_caption: false,
+        });
+        let p = serve_until(&h, &mut conn, &mut others, &url, before);
+        let list: Value = serde_json::from_str(p["listParams"].as_str().unwrap()).unwrap();
+        let entry = list[0].clone();
+        let store = others.get(PEER);
+        let mut read = |v: &str| {
+            String::from_utf8(
+                store
+                    .decrypt(&mut OsRng, &Address::new(UID, 2), v, 2)
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        match n {
+            0 => {
+                let url = entry["fileUrl"].as_str().unwrap();
+                let key = read(media::key_param(url).unwrap());
+                assert_eq!(uploaded(&h, &media::with_key_param(url, &key)), document);
+                assert_eq!(read(entry["fileName"].as_str().unwrap()), "r.pdf");
+            }
+            1 => assert_eq!(read(entry["href"].as_str().unwrap()), "https://g/o.gif"),
+            _ => {
+                assert_eq!(p["msgType"], 7);
+                let info: Value =
+                    serde_json::from_str(entry["msgInfo"].as_str().unwrap()).unwrap();
+                assert!(read(info["prmE2EE"].as_str().unwrap()).contains("21.5"));
+                assert!(!entry.to_string().contains("21.5"));
+            }
+        }
+        h.run_until("the row", |s, _| {
+            s.messages(&u3()).is_some_and(|w| {
+                w.by_server_id(&MsgId::new(format!("{}", 940 + n)))
+                    .is_some()
+            })
+        });
+    }
+    // A call log has no encrypted form: refused, in words.
+    h.send(Command::Forward {
+        conv: g1(),
+        msg: MsgId::new("64"),
+        targets: vec![u3()],
+        note: None,
+        drop_caption: false,
+    });
+    h.run_until("the refusal", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::Forwarded { sent, failed }
+                if sent.is_empty() && failed.len() == 1)
+        })
+    });
+}
+
+/// A file of an encrypted chat is saved decrypted; one that does not match its key is not
+/// saved at all.
+#[test]
+fn an_encrypted_file_is_saved_decrypted() {
+    let (mut h, _conn) = super::e2ee::restored_with(None);
+    let (cipher, key) = media::encrypt(&mut OsRng, b"the report");
+    let good = media::url_with_key("https://f.zdn.vn/good", &key);
+    let bad = media::url_with_key("https://f.zdn.vn/bad", &key);
+    let mut broken = cipher.clone();
+    broken[0] ^= 1;
+    h.http.serve_bytes("https://f.zdn.vn/good", 200, cipher);
+    h.http.serve_bytes("https://f.zdn.vn/bad", 200, broken);
+    for url in [&good, &bad] {
+        h.send(Command::SaveFile {
+            url: url.clone(),
+            name: "r.txt".into(),
+        });
+    }
+    h.run_until("both", |_, seen| {
+        let saved = seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::FileDownloaded { url, .. } if *url == good));
+        let failed = seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::FileFailed { url, .. } if *url == bad));
+        saved && failed
+    });
+    let dir = h.dir.path().join("Downloads");
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["r.txt"], "no leftovers");
+    assert_eq!(std::fs::read(dir.join("r.txt")).unwrap(), b"the report");
 }
