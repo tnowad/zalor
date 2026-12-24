@@ -3,6 +3,11 @@
 Nothing here is built. zalor receives and shows places; it asks for no location permission and
 never reads this device's position.
 
+**In short.** Recommendation of this note: do not build it yet. The call that sends a position is
+not documented, so it needs a capture from the Android app first; and a zalor session presents
+itself as a PC client, which never sends one. What Zalo does about that is not known: assume the
+worst case is a restricted or locked account.
+
 ## What would be built
 
 One action in the composer's attach menu, Android only: "Send my location". Desktop and web get
@@ -42,7 +47,7 @@ encrypted chat) showing the command or endpoint, every field and its value (`isU
 ## The risk to the account
 
 - The official desktop client never sends a location. A "PC" session that does so is unusual
-  and may be flagged.
+  and may be flagged. Nothing in the notes says whether it is, or what follows.
 - Android Zalo detects mock locations (`warning_mock_location_detected`); zalor on a rooted or
   modified phone cannot rule them out.
 - Sending a place that was picked or typed would be the riskiest, and this design has neither.
