@@ -405,6 +405,7 @@ fn with_kept_history(device: &DeviceId) -> Harness {
                         reactions: Reactions::default(),
                     }),
                     ttl: 0,
+                    plain: false,
                 })
                 .collect();
             history.apply(&ops).unwrap();

@@ -15,6 +15,8 @@ pub enum HistoryOp {
         conv: ConvId,
         message: Box<IncomingMessage>,
         ttl: i64,
+        /// It came without encryption into an encrypted chat and is marked so.
+        plain: bool,
     },
     /// A reaction was added (`icon`) or the user's reactions taken back (`None`).
     React {
@@ -69,6 +71,10 @@ fn put(state: &State, conv: &ConvId, m: &Message) -> Option<HistoryOp> {
     Some(HistoryOp::Put {
         conv: conv.clone(),
         ttl: state.message_ttl(m),
+        plain: m
+            .server_id
+            .as_ref()
+            .is_some_and(|id| state.is_unencrypted(id)),
         message: Box::new(IncomingMessage {
             server_id: m.server_id.clone()?,
             local_id: m.local_id,

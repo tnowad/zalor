@@ -18,6 +18,7 @@ struct Written<'a> {
     c: &'a ConvId,
     m: &'a IncomingMessage,
     ttl: i64,
+    plain: bool,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +27,8 @@ struct Read {
     m: IncomingMessage,
     #[serde(default)]
     ttl: i64,
+    #[serde(default)]
+    plain: bool,
 }
 
 /// A history written out.
@@ -42,7 +45,7 @@ fn each_record(history: &History, now: i64, mut f: impl FnMut(i64, &[u8])) -> io
         for at in 0..open.segments.len() {
             let conv = open.meta.conv.clone();
             for line in open.lines(at)?.iter() {
-                if let Line::M { m, ttl } = line
+                if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
                     record.clear();
@@ -50,6 +53,7 @@ fn each_record(history: &History, now: i64, mut f: impl FnMut(i64, &[u8])) -> io
                         c: &conv,
                         m,
                         ttl: *ttl,
+                        plain: *plain,
                     };
                     serde_json::to_writer(&mut record, &written)?;
                     record.push(b'\n');
@@ -117,6 +121,7 @@ pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
                 conv: r.c,
                 message: Box::new(r.m),
                 ttl: r.ttl,
+                plain: r.plain,
             })
             .collect();
         let files = crate::cache::files();

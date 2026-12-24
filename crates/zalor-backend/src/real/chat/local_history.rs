@@ -95,6 +95,7 @@ fn puts<T: Transport + 'static>(
                 conv: conv.clone(),
                 message: Box::new(map::incoming(&g, &live.uid)),
                 ttl: m.ttl_ms(),
+                plain: false,
             }
         })
         .collect()
@@ -135,12 +136,18 @@ pub(in crate::real) async fn page<T: Transport + 'static>(
     .await
 }
 
-pub(in crate::real) fn event(conv: ConvId, page: Page) -> ClientEvent {
-    ClientEvent::LocalHistoryLoaded {
+/// Puts a page into the model, its "Not encrypted" marks before the messages.
+pub(in crate::real) fn show<T: Transport + 'static>(live: &Live<T>, conv: ConvId, page: Page) {
+    if !page.unencrypted.is_empty() {
+        live.emit(ClientEvent::Unencrypted {
+            msgs: page.unencrypted,
+        });
+    }
+    live.emit(ClientEvent::LocalHistoryLoaded {
         conv,
         messages: page.messages,
         has_older: page.has_older,
-    }
+    });
 }
 
 /// A jump to something that is not loaded: everything from it on, then what was found.
@@ -171,7 +178,7 @@ pub(in crate::real) async fn load_until<T: Transport + 'static>(
             page.has_older = true;
         }
         if !page.messages.is_empty() {
-            live.emit(event(conv.clone(), page));
+            show(&live, conv.clone(), page);
         }
         msg
     });
@@ -204,7 +211,7 @@ pub(in crate::real) async fn search<T: Transport + 'static>(
     let now = map::now().millis();
     let hits = with(&live, move |h| {
         let mut hits = Vec::new();
-        h.scan_conv(&at, now, |_, m| {
+        h.scan_conv(&at, now, |_, m, _| {
             if narrow.allows(&m.sender, m.ts)
                 && narrow.allows_mentions(&m.body)
                 && search::searchable_text(&m.body)
@@ -229,18 +236,26 @@ pub(in crate::real) async fn search<T: Transport + 'static>(
     });
 }
 
-/// The stored messages that match `matches`, newest first, at most `limit`.
+/// Messages found in the history, and the ids of those marked "Not encrypted".
+pub(in crate::real) type Matches = (Vec<(ConvId, IncomingMessage)>, Vec<MsgId>);
+
+/// The stored messages that match `matches`, newest first, at most `limit`; with the ids of the
+/// matches that are marked "Not encrypted".
 pub(in crate::real) fn matching(
     history: &History,
     now: i64,
     limit: usize,
     mut matches: impl FnMut(&IncomingMessage) -> bool,
-) -> std::io::Result<Vec<(ConvId, IncomingMessage)>> {
+) -> std::io::Result<Matches> {
     let mut found: Vec<(ConvId, IncomingMessage)> = Vec::new();
+    let mut unencrypted = Vec::new();
     let mut floor = i64::MIN;
-    history.scan(now, |conv, m| {
+    history.scan(now, |conv, m, plain| {
         if m.ts.millis() < floor || !matches(m) {
             return;
+        }
+        if plain {
+            unencrypted.push(m.server_id.clone());
         }
         found.push((conv.clone(), m.clone()));
         if found.len() >= limit * 2 {
@@ -251,5 +266,5 @@ pub(in crate::real) fn matching(
     })?;
     found.sort_by_key(|(_, m)| std::cmp::Reverse(m.ts));
     found.truncate(limit);
-    Ok(found)
+    Ok((found, unencrypted))
 }

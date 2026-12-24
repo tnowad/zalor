@@ -530,6 +530,7 @@ fn message_history(dir: &std::path::Path) {
             Box::new(m)
         },
         ttl: 0,
+        plain: false,
     };
     let ops: Vec<HistoryOp> = (0..STORED).map(put).collect();
     measure("stored history: first write of 100 000", || {
@@ -557,7 +558,7 @@ fn message_history(dir: &std::path::Path) {
     measure("stored history: search all of it", || {
         let mut found = 0;
         history
-            .scan(0, |_, m| {
+            .scan(0, |_, m, _| {
                 found += usize::from(matches!(&m.body, MessageBody::Text(t) if t.contains("so 1")));
             })
             .unwrap();

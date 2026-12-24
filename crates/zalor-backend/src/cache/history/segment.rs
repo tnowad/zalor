@@ -24,6 +24,9 @@ pub(super) enum Line {
         m: IncomingMessage,
         #[serde(default, skip_serializing_if = "is_zero")]
         ttl: i64,
+        /// Marked "Not encrypted".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        plain: bool,
     },
     /// A message that was removed, or recalled before it arrived.
     G(MsgId),
@@ -86,7 +89,7 @@ impl Info {
             None => self.ids = Some((id.clone(), id.clone())),
         }
         match line {
-            Line::M { m, ttl } => {
+            Line::M { m, ttl, .. } => {
                 let ts = m.ts.millis();
                 if self.messages == 0 {
                     (self.min_ts, self.max_ts) = (ts, ts);

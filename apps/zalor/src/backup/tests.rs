@@ -735,6 +735,7 @@ fn the_message_history_is_in_the_archive_only_when_asked() {
                 reactions: zalor_model::Reactions::default(),
             }),
             ttl: 0,
+            plain: false,
         }])
         .unwrap();
     let (runner, _) = new_runner(&dirs, &settings);

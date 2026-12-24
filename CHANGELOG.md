@@ -7,6 +7,10 @@
   search, and jump to old messages. Recalled, deleted and disappeared messages leave it too.
 - Settings, Data & storage: how much of it to keep (by size and by age), and its size
   ([docs/history.md](docs/history.md)).
+- The search inside a chat covers all of it that is stored, pinned messages older than what is
+  loaded are jumped to, and "Go to date" (beside the search filters) scrolls to a day.
+- Groups: where messages may be missing, "Load missing messages" fetches them from the server.
+- Backups can include the message history ("Include message history" when exporting).
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

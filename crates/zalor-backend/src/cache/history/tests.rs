@@ -25,6 +25,7 @@ fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
         conv: conv.clone(),
         message: Box::new(m),
         ttl: 0,
+        plain: false,
     }
 }
 
@@ -289,7 +290,7 @@ fn a_lost_meta_is_rebuilt() {
     assert_eq!(all(&history), ["one"]);
     let mut found = Vec::new();
     history
-        .scan(0, |c, m| found.push((c.clone(), m.server_id.clone())))
+        .scan(0, |c, m, _| found.push((c.clone(), m.server_id.clone())))
         .unwrap();
     assert_eq!(found, [(conv(), id(1))]);
 }
@@ -305,6 +306,7 @@ fn disappearing_messages_are_not_read_and_are_removed() {
                 conv: conv(),
                 message: Box::new(msg(2, 1_000, "vanishes")),
                 ttl: 500,
+                plain: false,
             },
         ])
         .unwrap();
@@ -450,4 +452,39 @@ fn a_later_change_finds_its_message_after_another_was_appended() {
         .unwrap();
     assert!(!on_disk(d.path(), "older words"));
     assert_eq!(all(&open(d.path())).len(), 2);
+}
+
+#[test]
+fn the_not_encrypted_mark_stays_through_changes_and_export() {
+    let d = tempfile::tempdir().unwrap();
+    let marked = HistoryOp::Put {
+        conv: conv(),
+        message: Box::new(msg(1, 10, "in the clear")),
+        ttl: 0,
+        plain: true,
+    };
+    let history = open(d.path());
+    history.apply(&[marked]).unwrap();
+    // Another copy without the mark, then a reaction.
+    history
+        .apply(&[
+            put(1, "in the clear"),
+            HistoryOp::React {
+                conv: conv(),
+                msg: id(1),
+                user: UserId::new("2"),
+                icon: Some("/-heart".into()),
+                action: None,
+            },
+        ])
+        .unwrap();
+    assert_eq!(
+        history.page(&conv(), None, 10, 0).unwrap().unencrypted,
+        [id(1)]
+    );
+    let out = export(d.path(), "me", usize::MAX).unwrap().unwrap();
+    let to = tempfile::tempdir().unwrap();
+    import(to.path(), "me", &out.data).unwrap();
+    let back = open(to.path()).page(&conv(), None, 10, 0).unwrap();
+    assert_eq!(back.unencrypted, [id(1)]);
 }

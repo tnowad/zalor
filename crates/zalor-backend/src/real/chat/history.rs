@@ -230,7 +230,7 @@ pub(in crate::real) async fn load_synced_history<T: Transport + 'static>(
     let shown = page.as_ref().map_or(0, |p| p.messages.len());
     log::debug!("history on this device for {conv}: {shown} message(s)");
     match page {
-        Some(page) if !page.messages.is_empty() => live.emit(local_history::event(conv, page)),
+        Some(page) if !page.messages.is_empty() => local_history::show(&live, conv, page),
         _ if before.is_some() => live.emit(ClientEvent::HistoryLoaded {
             conv,
             messages: Vec::new(),
@@ -261,7 +261,7 @@ async fn show_local_group_history<T: Transport + 'static>(
                 "history for {conv}: {} stored message(s)",
                 page.messages.len()
             );
-            live.emit(local_history::event(conv.clone(), page));
+            local_history::show(live, conv.clone(), page);
             true
         }
         _ => false,

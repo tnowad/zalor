@@ -46,6 +46,8 @@ pub struct Limits {
 pub struct Page {
     pub messages: Vec<IncomingMessage>,
     pub has_older: bool,
+    /// Those of them that are marked "Not encrypted".
+    pub unencrypted: Vec<MsgId>,
 }
 
 /// The history of one account.
@@ -187,14 +189,18 @@ impl Conv {
     }
 
     /// Calls `f` with every message, one segment in memory at a time.
-    fn visit(&mut self, now: i64, f: &mut impl FnMut(&ConvId, &IncomingMessage)) -> io::Result<()> {
+    fn visit(
+        &mut self,
+        now: i64,
+        f: &mut impl FnMut(&ConvId, &IncomingMessage, bool),
+    ) -> io::Result<()> {
         for at in 0..self.segments.len() {
             let conv = self.meta.conv.clone();
             for line in self.lines(at)?.iter() {
-                if let Line::M { m, ttl } = line
+                if let Line::M { m, ttl, plain } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
-                    f(&conv, m);
+                    f(&conv, m, *plain);
                 }
             }
             self.segments[at].unload();
@@ -225,7 +231,12 @@ impl Conv {
 
     fn apply(&mut self, op: &HistoryOp) -> io::Result<()> {
         match op {
-            HistoryOp::Put { message, ttl, .. } => self.put(message, *ttl),
+            HistoryOp::Put {
+                message,
+                ttl,
+                plain,
+                ..
+            } => self.put(message, *ttl, *plain),
             HistoryOp::React {
                 msg,
                 user,
@@ -236,10 +247,10 @@ impl Conv {
                 let Some((at, line)) = self.find(msg)? else {
                     return Ok(());
                 };
-                let Line::M { m, ttl } = &self.lines(at)?[line] else {
+                let Line::M { m, ttl, plain } = &self.lines(at)?[line] else {
                     return Ok(());
                 };
-                let (mut m, ttl) = (m.clone(), *ttl);
+                let (mut m, ttl, plain) = (m.clone(), *ttl, *plain);
                 if m.body == MessageBody::Recalled
                     || action
                         .as_ref()
@@ -253,23 +264,23 @@ impl Conv {
                         m.reactions.remove_user(user);
                     }
                 }
-                self.set(at, line, Line::M { m, ttl })
+                self.set(at, line, Line::M { m, ttl, plain })
             }
             HistoryOp::Recall { msg, .. } => {
                 let Some((at, line)) = self.find(msg)? else {
                     self.append(Line::G(msg.clone()))?;
                     return Ok(());
                 };
-                let Line::M { m, ttl } = &self.lines(at)?[line] else {
+                let Line::M { m, ttl, plain } = &self.lines(at)?[line] else {
                     return Ok(());
                 };
                 if m.body == MessageBody::Recalled {
                     return Ok(());
                 }
-                let (mut m, ttl) = (m.clone(), *ttl);
+                let (mut m, ttl, plain) = (m.clone(), *ttl, *plain);
                 m.body = MessageBody::Recalled;
                 m.reactions = Reactions::default();
-                self.set(at, line, Line::M { m, ttl })
+                self.set(at, line, Line::M { m, ttl, plain })
             }
             HistoryOp::Delete { msg, .. } => {
                 let Some((at, line)) = self.find(msg)? else {
@@ -290,16 +301,23 @@ impl Conv {
         }
     }
 
-    fn put(&mut self, new: &IncomingMessage, ttl: i64) -> io::Result<()> {
+    fn put(&mut self, new: &IncomingMessage, ttl: i64, plain: bool) -> io::Result<()> {
         if self.meta.cleared_before != 0 && new.ts.millis() <= self.meta.cleared_before {
             return Ok(());
         }
-        let line = |m: IncomingMessage| Line::M { m, ttl };
+        let line = |m: IncomingMessage, plain: bool| Line::M { m, ttl, plain };
         let Some((at, i)) = self.find(&new.server_id)? else {
-            return self.append(line(new.clone()));
+            return self.append(line(new.clone(), plain));
         };
         match &self.lines(at)?[i] {
-            Line::M { m: old, ttl: had } => {
+            Line::M {
+                m: old,
+                ttl: had,
+                plain: marked,
+            } => {
+                // The mark is never taken back.
+                let plain = plain || *marked;
+                let marked = *marked;
                 // A recall is final.
                 if old.body == MessageBody::Recalled {
                     return Ok(());
@@ -316,13 +334,13 @@ impl Conv {
                 {
                     merged.body = old.body.clone();
                 }
-                if merged == *old && *had == ttl {
+                if merged == *old && *had == ttl && marked == plain {
                     return Ok(());
                 }
-                self.set(at, i, line(merged))
+                self.set(at, i, line(merged, plain))
             }
             // It was recalled before it arrived; anything else that is gone stays gone.
-            _ if new.body == MessageBody::Recalled => self.set(at, i, line(new.clone())),
+            _ if new.body == MessageBody::Recalled => self.set(at, i, line(new.clone(), plain)),
             _ => Ok(()),
         }
     }
@@ -527,6 +545,7 @@ impl History {
         let empty = Page {
             messages: Vec::new(),
             has_older: false,
+            unencrypted: Vec::new(),
         };
         let Some(mut open) = self.conv(conv)? else {
             return Ok(empty);
@@ -558,6 +577,7 @@ impl History {
         let mut segments: Vec<usize> = (0..open.segments.len()).collect();
         segments.sort_by_key(|&at| std::cmp::Reverse(open.segments[at].info.max_ts));
         let mut found: Vec<IncomingMessage> = Vec::new();
+        let mut marked: HashSet<MsgId> = HashSet::new();
         let newest_first = |a: &IncomingMessage, b: &IncomingMessage| {
             (b.ts, id_key(&b.server_id)).cmp(&(a.ts, id_key(&a.server_id)))
         };
@@ -573,10 +593,13 @@ impl History {
                 }
             }
             for line in open.lines(at)?.iter() {
-                if let Line::M { m, ttl } = line
+                if let Line::M { m, ttl, plain } = line
                     && older(m)
                     && !vanish::expired(*ttl, m.ts, now)
                 {
+                    if *plain {
+                        marked.insert(m.server_id.clone());
+                    }
                     found.push(m.clone());
                 }
             }
@@ -585,9 +608,16 @@ impl History {
         let has_older = found.len() > limit;
         found.truncate(limit);
         found.reverse();
+        let unencrypted = found
+            .iter()
+            .map(|m| &m.server_id)
+            .filter(|id| marked.contains(id))
+            .cloned()
+            .collect();
         Ok(Page {
             messages: found,
             has_older,
+            unencrypted,
         })
     }
 
@@ -627,11 +657,14 @@ impl History {
                 continue;
             }
             for line in open.lines(at)?.iter() {
-                if let Line::M { m, ttl } = line
+                if let Line::M { m, ttl, plain } = line
                     && (from..=to).contains(&m.ts.millis())
                     && !(m.ts.millis() == from && id_key(&m.server_id) < id_key(msg))
                     && !vanish::expired(*ttl, m.ts, now)
                 {
+                    if *plain {
+                        page.unencrypted.push(m.server_id.clone());
+                    }
                     page.messages.push(m.clone());
                 }
             }
@@ -642,7 +675,11 @@ impl History {
     }
 
     /// Calls `f` with every stored message.
-    pub fn scan(&self, now: i64, mut f: impl FnMut(&ConvId, &IncomingMessage)) -> io::Result<()> {
+    pub fn scan(
+        &self,
+        now: i64,
+        mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
+    ) -> io::Result<()> {
         self.each_conv(|mut open| open.visit(now, &mut f))
     }
 
@@ -651,7 +688,7 @@ impl History {
         &self,
         conv: &ConvId,
         now: i64,
-        mut f: impl FnMut(&ConvId, &IncomingMessage),
+        mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
     ) -> io::Result<()> {
         match self.conv(conv)? {
             Some(mut open) => open.visit(now, &mut f),
@@ -675,7 +712,7 @@ impl History {
                 continue;
             }
             for line in open.lines(at)?.iter() {
-                if let Line::M { m, ttl } = line
+                if let Line::M { m, ttl, .. } = line
                     && !vanish::expired(*ttl, m.ts, now)
                 {
                     let found = (m.ts.millis(), m.server_id.clone());
@@ -733,7 +770,7 @@ impl History {
             });
             if due {
                 open.retain(|line| {
-                    !matches!(line, Line::M { m, ttl }
+                    !matches!(line, Line::M { m, ttl, .. }
                         if m.ts.millis() < cutoff || vanish::expired(*ttl, m.ts, now))
                 })?;
                 open.write()?;

@@ -577,12 +577,17 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     let search = move || {
         fence.write(|| {
             let hits = stored_hits(root.as_deref(), &uid, &stored, &q);
-            with_local_hits(root.as_deref(), &uid, hits, &q)
+            let mut marked = Vec::new();
+            let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
+            (hits, marked)
         })
     };
-    let hits = super::blocking(move || Ok(search().unwrap_or_default()))
+    let (hits, marked) = super::blocking(move || Ok(search().unwrap_or_default()))
         .await
         .unwrap_or_default();
+    if !marked.is_empty() {
+        live.emit(ClientEvent::Unencrypted { msgs: marked });
+    }
     live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));
 }
 
@@ -593,19 +598,21 @@ fn with_local_hits(
     uid: &str,
     mut hits: Vec<StoredHit>,
     q: &Query,
+    unencrypted: &mut Vec<MsgId>,
 ) -> Vec<StoredHit> {
     let Some(history) = root.and_then(|root| History::open(root, uid)) else {
         return hits;
     };
     let now = map::now().millis();
     let _files = crate::cache::files();
-    let found = local_history::matching(&history, now, STORED_LIMIT, |m| {
+    let (found, marked) = local_history::matching(&history, now, STORED_LIMIT, |m| {
         searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
     })
     .unwrap_or_else(|e| {
         log::warn!("cannot search the message history: {}", e.kind());
-        Vec::new()
+        (Vec::new(), Vec::new())
     });
+    unencrypted.extend(marked);
     let mut gone: HashMap<ConvId, HashSet<MsgId>> = HashMap::new();
     hits.retain(|hit| {
         !gone

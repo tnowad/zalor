@@ -49,11 +49,28 @@ elsewhere does not bring a message back.
   answers instead.
 - A jump (search result, star, notice) to a message older than what is loaded reads
   everything from it on.
+- The search inside a chat reads every stored message of it: the count covers them, and going to
+  an older match loads the history back to it. It waits 150 ms for the typing to stop, and keeps
+  the newest 2 000 matches.
+- A pinned message that is not loaded is loaded from the history and jumped to; when it is not
+  here, the pin's copy is shown.
+- "Go to date" (beside the search filters) loads back to the first message of that day or later.
 - Global search reads every segment, as well as the synced copy's index.
 - The shared photos, files and links lists are of the loaded messages; "Load older messages"
   pages the history.
 
-**Limits.** Settings, Data & storage, "Message history": at most 256 MB, 1 GB (default), 4 GB or
+**Holes in a group.** The server's pages are recorded as verified stretches
+(`docs/re/cache-system.md` §3.2). Where a stretch starts after an older loaded message, the two
+may not be next to each other: a "Load missing messages" button sits there and asks the server
+for the page before it. It goes once the stretches join. 1-1 chats have no history call and no
+button.
+
+**Backups.** "Include message history" in the export adds `message-history/<uid>.json` (a JSON
+record a line) to the archive, under the same password as the rest. The newest 128 MiB are taken;
+the app says when that left older ones out. A restore adds them to what is here: a message
+recalled or deleted on this computer, or older than a chat's deletion, does not come back.
+
+**Limits.** Settings, Data & storage, "Message history limits": at most 256 MB, 1 GB (default), 4 GB or
 everything, and 30 days, 1 year, 3 years or everything (default). The oldest segments go first,
 and what a limit removed is not stored again. They are applied when the writer starts, after 4
 MiB were added and when a new limit is first seen. The page shows the size. Sign-out and "Remove
@@ -61,7 +78,8 @@ other accounts' data" remove the folder.
 
 ## Privacy
 
-Hidden chats are stored like any other and left out of search while hidden; they cannot be
+The "Not encrypted" mark of a message is kept with it and put back when it is read, searched or
+restored from a backup. Hidden chats are stored like any other and left out of search while hidden; they cannot be
 opened without the PIN. The files are protected as the chat cache's are: by their permissions,
 not by encryption. Disappearing messages carry their time: they are not read once it is over and
 are removed from the disk at the next limit check, or at once when a running app sees them go.
@@ -87,13 +105,9 @@ one more sync each (0.4 s in all for chat cache and history together).
 
 ## Not done
 
+- A hole is only known between two stretches the server has answered for: messages missed with no
+  later page are not marked.
 - Media are not kept by the history: it holds their addresses.
-- "Go to date" has no screen yet.
-- A pinned message older than what is loaded still shows the pin's own text instead of jumping.
-- The in-chat search bar looks in the loaded messages only.
-- A group's page from the history can have holes where this device missed messages; the server's
-  pages have none.
 - When the server says a group has nothing older, what this device holds beyond that is not
   asked for.
-- A backup archive holds the chat cache, not the history.
 - A recall that arrives before its message and is not followed by it leaves only the id.
