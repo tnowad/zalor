@@ -7,12 +7,34 @@ use std::io::Cursor;
 
 use image::{DynamicImage, ImageDecoder, ImageError, ImageReader, ImageResult, Limits};
 
-/// The largest width or height.
-pub const MAX_SIDE: u32 = 16_384;
-/// The most pixels: more than a 50 megapixel camera's.
-pub const MAX_PIXELS: u64 = 64_000_000;
-/// The most memory one decoded picture, or a decoder's own buffers, may take.
-pub const MAX_ALLOC: u64 = 256 * 1024 * 1024;
+/// How large a picture may be before it is not decoded.
+#[derive(Clone, Copy, Debug)]
+pub struct Bounds {
+    /// The largest width or height.
+    pub side: u32,
+    /// The most pixels.
+    pub pixels: u64,
+    /// The most memory one decoded picture, or a decoder's own buffers, may take.
+    pub alloc: u64,
+}
+
+/// For what others send: more than a 50 megapixel camera's.
+pub const RECEIVED: Bounds = Bounds {
+    side: 16_384,
+    pixels: 64_000_000,
+    alloc: 256 * 1024 * 1024,
+};
+
+/// For a file the user picked: 200 megapixel phone photos, panoramas and long screenshots, as
+/// sending a photo allows (`zalor-backend`, `attach::photo`).
+pub const OWN: Bounds = Bounds {
+    side: 30_000,
+    pixels: 200_000_000,
+    alloc: 1024 * 1024 * 1024,
+};
+
+/// The largest width or height of a received picture.
+pub const MAX_SIDE: u32 = RECEIVED.side;
 
 /// Why a picture was not decoded.
 #[derive(Debug)]
@@ -44,40 +66,105 @@ impl From<ImageError> for Error {
     }
 }
 
-/// What every decoder of a picture from outside is told it may use.
-pub fn limits() -> Limits {
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_ALLOC);
-    limits
+impl Bounds {
+    /// What a decoder is told it may use.
+    pub fn limits(self) -> Limits {
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(self.side);
+        limits.max_image_height = Some(self.side);
+        limits.max_alloc = Some(self.alloc);
+        limits
+    }
+
+    /// Whether a picture of this declared size is decoded.
+    pub fn check(self, width: u32, height: u32) -> Result<(), Error> {
+        let pixels = u64::from(width) * u64::from(height);
+        if width > self.side || height > self.side || pixels > self.pixels {
+            return Err(Error::TooLarge { width, height });
+        }
+        Ok(())
+    }
 }
 
-/// Whether a picture of this declared size is decoded.
-pub fn check(width: u32, height: u32) -> Result<(), Error> {
-    if width > MAX_SIDE || height > MAX_SIDE || u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(Error::TooLarge { width, height });
+/// What every decoder of a received picture is told it may use.
+pub fn limits() -> Limits {
+    RECEIVED.limits()
+}
+
+/// The sizes of the pictures inside a WebP file. Its header names a canvas, and the decoder
+/// allocates for what the frames inside say, which can be far larger.
+fn webp_frames(bytes: &[u8]) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    if bytes.get(..4) != Some(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
+        return found;
     }
-    Ok(())
+    let mut at = 12;
+    while let Some(head) = bytes.get(at..at + 8) {
+        let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        let body = &bytes[at + 8..];
+        match &head[..4] {
+            // An animation frame: 16 bytes of its own, then chunks like the file's.
+            b"ANMF" => {
+                at += 24;
+                continue;
+            }
+            b"VP8 " => {
+                if let Some(h) = body.get(..10)
+                    && h[3..6] == [0x9d, 0x01, 0x2a]
+                {
+                    let side = |a: u8, b: u8| u32::from(u16::from_le_bytes([a, b]) & 0x3fff);
+                    found.push((side(h[6], h[7]), side(h[8], h[9])));
+                }
+            }
+            b"VP8L" => {
+                if let Some(h) = body.get(..5)
+                    && h[0] == 0x2f
+                {
+                    let bits = u32::from_le_bytes([h[1], h[2], h[3], h[4]]);
+                    found.push(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1));
+                }
+            }
+            _ => {}
+        }
+        // Chunks start at even offsets.
+        at = at.saturating_add(8 + len + (len & 1));
+    }
+    found
 }
 
 fn reader(bytes: &[u8]) -> ImageResult<ImageReader<Cursor<&[u8]>>> {
     Ok(ImageReader::new(Cursor::new(bytes)).with_guessed_format()?)
 }
 
-/// A decoder of `bytes`, whose declared size has been checked.
+/// A decoder of a received picture, whose declared size has been checked.
 pub fn decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_, Error> {
+    decoder_within(bytes, RECEIVED)
+}
+
+/// A decoder of `bytes`, whose declared sizes are within `bounds`.
+pub fn decoder_within(
+    bytes: &[u8],
+    bounds: Bounds,
+) -> Result<impl ImageDecoder + '_, Error> {
     // The header alone, before any limit of the crate hides the size from the message.
     let (width, height) = reader(bytes)?.into_dimensions()?;
-    check(width, height)?;
+    bounds.check(width, height)?;
+    for (width, height) in webp_frames(bytes) {
+        bounds.check(width, height)?;
+    }
     let mut reader = reader(bytes)?;
-    reader.limits(limits());
+    reader.limits(bounds.limits());
     let decoder = reader.into_decoder()?;
     // 16-bit samples take twice what the pixel limit allows for.
-    if decoder.total_bytes() > MAX_ALLOC {
+    if decoder.total_bytes() > bounds.alloc {
         return Err(Error::TooLarge { width, height });
     }
     Ok(decoder)
+}
+
+/// The picture in a file the user picked, upright or not as the decoder gives it.
+pub fn decode_own(bytes: &[u8]) -> Result<DynamicImage, Error> {
+    Ok(DynamicImage::from_decoder(decoder_within(bytes, OWN)?)?)
 }
 
 /// The picture in `bytes` (the first frame of an animation).
@@ -216,7 +303,60 @@ pub(crate) mod tests {
             photo.write_to(&mut Cursor::new(&mut out), format).unwrap();
             assert_eq!(decode(&out).unwrap().width(), 4096);
         }
-        assert!(check(8160, 6120).is_ok());
-        assert!(check(16_000, 16_000).is_err());
+        assert!(RECEIVED.check(8160, 6120).is_ok());
+        assert!(RECEIVED.check(16_000, 16_000).is_err());
+    }
+
+    /// Phone photos of 108 and 200 megapixels, panoramas and long screenshots the user picks.
+    #[test]
+    fn the_users_own_large_pictures_are_allowed() {
+        for (w, h) in [(12_000, 9_000), (16_320, 12_240), (30_000, 2_000), (1_440, 25_000)] {
+            assert!(OWN.check(w, h).is_ok(), "{w} x {h}");
+            assert!(RECEIVED.check(w, h).is_err(), "{w} x {h}");
+        }
+        assert!(OWN.check(30_001, 10).is_err());
+        assert!(OWN.check(20_000, 20_000).is_err());
+        let long = jpeg_of(20_000, 100);
+        assert!(decode(&long).is_err());
+        assert_eq!(decode_own(&long).unwrap().width(), 20_000);
+    }
+
+    /// The canvas is tiny and the frame inside it is huge.
+    #[test]
+    fn a_webp_is_judged_by_its_frames_too() {
+        let chunk = |out: &mut Vec<u8>, kind: &[u8], data: &[u8]| {
+            out.extend_from_slice(kind);
+            out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
+            out.extend_from_slice(data);
+            out.resize(out.len() + data.len() % 2, 0);
+        };
+        let frame = [0x10, 0, 0, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
+        for animated in [false, true] {
+            let mut body = b"WEBP".to_vec();
+            chunk(&mut body, b"VP8X", &[if animated { 2 } else { 0 }, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if animated {
+                chunk(&mut body, b"ANIM", &[0; 6]);
+                let mut anmf = vec![0; 16];
+                chunk(&mut anmf, b"VP8 ", &frame);
+                chunk(&mut body, b"ANMF", &anmf);
+            } else {
+                chunk(&mut body, b"VP8 ", &frame);
+            }
+            let mut file = Vec::new();
+            chunk(&mut file, b"RIFF", &body);
+            assert_eq!(webp_frames(&file), [(16_383, 16_383)], "animated: {animated}");
+            assert!(
+                matches!(decode(&file), Err(Error::TooLarge { .. })),
+                "animated: {animated}"
+            );
+        }
+    }
+
+    fn jpeg_of(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        DynamicImage::new_rgb8(width, height)
+            .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Jpeg)
+            .unwrap();
+        out
     }
 }
