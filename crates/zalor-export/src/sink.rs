@@ -66,9 +66,7 @@ fn closed() -> io::Error {
     io::Error::other("the zip file is closed")
 }
 
-fn open(
-    writer: &mut Option<Box<Zip>>,
-) -> io::Result<&mut Zip> {
+fn open(writer: &mut Option<Box<Zip>>) -> io::Result<&mut Zip> {
     writer.as_deref_mut().ok_or_else(closed)
 }
 

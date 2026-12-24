@@ -243,13 +243,7 @@ impl HistoryStore {
     /// Forgets what the message with `key` held, after it was recalled (`recalled`: its line
     /// stays, as a recalled one) or deleted for this account (the line goes). Returns whether
     /// anything changed.
-    pub fn retract(
-        &self,
-        group: bool,
-        thread_id: &str,
-        key: &str,
-        recalled: bool,
-    ) -> Result<bool> {
+    pub fn retract(&self, group: bool, thread_id: &str, key: &str, recalled: bool) -> Result<bool> {
         let Some(mut stored) = self.load(group, thread_id)? else {
             return Ok(false);
         };

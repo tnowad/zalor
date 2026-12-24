@@ -263,7 +263,8 @@ pub struct ExportArgs {
     /// The folder to write, which must be new or empty; a name ending in .zip makes a zip file
     #[arg(short, long, value_name = "PATH")]
     pub output: PathBuf,
-    /// Encrypt the zip file (AES-256, for 7-Zip or WinZip)
+    /// Encrypt the zip file (AES-256, for 7-Zip or WinZip). The file names inside stay
+    /// visible; they are numbers, not chat or file names
     #[allow(clippy::doc_markdown)] // shown in --help as it is
     #[arg(
         long,

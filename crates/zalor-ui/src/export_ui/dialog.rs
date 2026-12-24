@@ -116,9 +116,12 @@ impl Form {
     }
 
     /// `zalor-export-<chat>-<date>`.
-    fn name(&self, state: &State) -> String {
+    /// The chat's name is left out where the file's name must not tell: initials, a password
+    /// and a hidden chat.
+    pub(super) fn name(&self, state: &State) -> String {
+        let tells = !self.initials && self.password().is_none() && !self.needs_pin(state);
         let chat = match self.selected.iter().next() {
-            Some(conv) if self.selected.len() == 1 && !self.initials => state
+            Some(conv) if self.selected.len() == 1 && tells => state
                 .conversation(conv)
                 .map_or_else(String::new, |c| format!("-{}", c.name)),
             _ => String::new(),
@@ -352,6 +355,20 @@ impl ExportUi {
         }
     }
 
+    /// Another account or none: the dialog, its job and the Android copy go.
+    pub(crate) fn reset(&mut self) {
+        self.close();
+        self.account = None;
+        clear_temp();
+    }
+
+    /// The app is locked: the hidden chats' PIN is asked again.
+    pub(crate) fn lock(&mut self) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.form.pin.clear();
+        }
+    }
+
     fn close(&mut self) {
         if let Some(Dialog {
             stage: Stage::Writing(job, _),
@@ -372,8 +389,7 @@ impl ExportUi {
         if account != self.account {
             // Signed out or another account: nothing of the last one stays.
             if self.account.is_some() {
-                self.close();
-                clear_temp();
+                self.reset();
             }
             self.account = account;
         }

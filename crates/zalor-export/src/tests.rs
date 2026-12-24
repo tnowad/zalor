@@ -61,7 +61,12 @@ impl Words for English {
     }
     fn system(&self, text: &str) -> String {
         match zalor_model::system_line::decode(text) {
-            Some(line) => line.args.iter().map(|(_, v)| *v).collect::<Vec<_>>().join(" / "),
+            Some(line) => line
+                .args
+                .iter()
+                .map(|(_, v)| *v)
+                .collect::<Vec<_>>()
+                .join(" / "),
             None => text.to_owned(),
         }
     }
@@ -506,7 +511,9 @@ fn a_password_zip_names_no_chat_and_no_file() {
         "{names:?}"
     );
     assert!(
-        !names.iter().any(|n| n.contains("salary") || n.contains("Hội")),
+        !names
+            .iter()
+            .any(|n| n.contains("salary") || n.contains("Hội")),
         "{names:?}"
     );
     for i in 0..zip.len() {
@@ -559,9 +566,7 @@ fn a_folder_is_named_at_the_end_and_cleaned_of_its_own_files_only() {
 fn initials_reach_system_lines_and_quotes() {
     let mut source = Fake::default();
     names(&mut source);
-    source
-        .names
-        .insert(UserId::new("9"), "Lê Thị Quiet".into());
+    source.names.insert(UserId::new("9"), "Lê Thị Quiet".into());
     let line = zalor_model::system_line::encode(
         "Phạm Stranger removed Lê Thị Quiet",
         "event.removed",

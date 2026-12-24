@@ -279,7 +279,12 @@ mod tests {
     fn json_keeps_its_value_and_no_terminal_control() {
         let value = json!({"name": "a\u{9b}2J\u{202e}b\u{7f}\u{1b}"});
         let text = for_terminal(&value.to_string());
-        assert!(!text.chars().any(|c| c.is_control() || crate::table::steers(c)), "{text}");
+        assert!(
+            !text
+                .chars()
+                .any(|c| c.is_control() || crate::table::steers(c)),
+            "{text}"
+        );
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
     }
 

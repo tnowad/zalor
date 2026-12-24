@@ -31,11 +31,40 @@ fn history_and_loaded_messages_are_joined() {
         reactions: zalor_model::Reactions::default(),
     };
     let history = vec![
+        // Disappearing as loaded: the history's copy says nothing of it.
+        message("4", 5, "vanishing"),
         message("1", 10, "old"),
         message("2", 20, "before the recall"),
     ];
     let loaded = [message("2", 20, "as loaded"), message("3", 30, "new")];
-    let all = data::merge(history, &loaded);
+    let vanishing = [zalor_model::MsgId::new("4")].into_iter().collect();
+    let all = data::merge(history, &loaded, &vanishing);
     let texts: Vec<_> = all.iter().map(|m| m.body.preview_text()).collect();
     assert_eq!(texts, ["old", "as loaded", "new"]);
+}
+
+#[test]
+fn the_file_name_tells_of_a_chat_only_where_it_may() {
+    let conv = zalor_model::ConvId::new("u:lan");
+    let mut state = zalor_model::State::default();
+    state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            conv.clone(),
+            zalor_model::ConversationKind::Direct {
+                peer: UserId::new("lan"),
+            },
+            "Lan",
+        ),
+    ]));
+    let mut form = dialog::Form::new(Some(conv));
+    assert!(form.name(&state).starts_with("zalor-export-Lan-"));
+    form.zip = true;
+    form.password = "secret".into();
+    assert!(!form.name(&state).contains("Lan"));
 }

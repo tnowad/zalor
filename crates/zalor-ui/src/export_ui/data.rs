@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use zalor_export::{Chat, Source};
-use zalor_model::{ConvId, DeliveryStatus, IncomingMessage, MessageBody, State, UserId};
+use zalor_model::{ConvId, DeliveryStatus, IncomingMessage, MessageBody, MsgId, State, UserId};
 
 use super::LocalData;
 
@@ -19,6 +19,8 @@ pub(super) struct Loaded {
     pub names: HashMap<UserId, String>,
     pub chats: Vec<Chat>,
     windows: HashMap<ConvId, Vec<IncomingMessage>>,
+    /// The loaded messages that disappear: not from the history either.
+    vanishing: HashSet<MsgId>,
     /// URL to file, for what was downloaded in this run.
     files: HashMap<String, PathBuf>,
 }
@@ -70,6 +72,12 @@ impl Loaded {
             let Some(window) = state.messages(conv) else {
                 continue;
             };
+            loaded.vanishing.extend(
+                window
+                    .iter()
+                    .filter(|m| state.message_ttl(m) > 0)
+                    .filter_map(|m| m.server_id.clone()),
+            );
             let messages = window
                 .iter()
                 .filter(|m| {
@@ -104,11 +112,12 @@ impl Loaded {
 pub(super) fn merge(
     history: Vec<IncomingMessage>,
     loaded: &[IncomingMessage],
+    vanishing: &HashSet<MsgId>,
 ) -> Vec<IncomingMessage> {
     let known: HashSet<_> = loaded.iter().map(|m| &m.server_id).collect();
     let mut all: Vec<IncomingMessage> = history
         .into_iter()
-        .filter(|m| !known.contains(&m.server_id))
+        .filter(|m| !known.contains(&m.server_id) && !vanishing.contains(&m.server_id))
         .chain(loaded.iter().cloned())
         .collect();
     all.sort_by_key(|m| m.ts);
@@ -143,7 +152,7 @@ impl<'a> AppSource<'a> {
             .map(|l| (l.history)(&self.loaded.uid, conv))
             .unwrap_or_default();
         let window = self.loaded.windows.get(conv).map_or(&[][..], Vec::as_slice);
-        let messages = Rc::new(merge(history, window));
+        let messages = Rc::new(merge(history, window, &self.loaded.vanishing));
         *self.last.borrow_mut() = Some((conv.clone(), messages.clone()));
         messages
     }

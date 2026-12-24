@@ -646,6 +646,8 @@ impl UiApp {
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.lock();
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -837,6 +839,8 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.export.reset();
             discard_copies(&crate::platform::drop_shares());
             self.drop_send_to();
             self.drop_send_files();

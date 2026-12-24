@@ -147,7 +147,11 @@ fn delete_for_me_sends_only_me_and_removes_the_message_when_confirmed() {
             .is_some_and(|w| w.by_server_id(&MsgId::new("73")).is_none())
     });
 
-    assert!(!std::fs::read_to_string(&file).unwrap().contains("to delete"));
+    assert!(
+        !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("to delete")
+    );
 
     // A refusal keeps the message and says so.
     let uid = group_text(&mut h, &conn, "74", "keeper");
