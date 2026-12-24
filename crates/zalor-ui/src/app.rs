@@ -211,6 +211,9 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
+    /// A conversation a notification asked for, held while the app lock is on: opening it
+    /// would mark it read behind the lock screen.
+    held_open: Option<ConvId>,
     /// The "Send to..." picker for files from "Open with".
     send_to: Option<SendToDialog>,
 }
@@ -293,6 +296,7 @@ impl UiApp {
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            held_open: None,
             send_to: None,
             lifecycle: Lifecycle::new(surface),
             activator: Box::<crate::activation::NativeActivator>::default(),
@@ -672,14 +676,12 @@ impl UiApp {
             effects.extend(more);
             open = conv.or(open);
         }
-        if let Some(conv) = open {
-            let mut core = self.model.lock();
-            // A notification click only shows the window for a hidden chat: opening it would
-            // get past its PIN.
-            if !core.state().is_hidden(&conv) {
-                let follow_ups = core.state_mut().open_conversation(&conv);
-                core.dispatch_all(follow_ups);
-            }
+        if open.is_some() {
+            self.held_open = open;
+        }
+        if !self.lock.is_locked() {
+            let model = self.model.clone();
+            self.open_held(&mut model.lock());
         }
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
@@ -687,6 +689,18 @@ impl UiApp {
         }
         self.sync();
         self.sync_app_prefs(ctx);
+    }
+
+    /// Opens the conversation a notification asked for.
+    fn open_held(&mut self, core: &mut ModelCore) {
+        if let Some(conv) = self.held_open.take()
+            // A notification click only shows the window for a hidden chat: opening it would
+            // get past its PIN.
+            && !core.state().is_hidden(&conv)
+        {
+            let follow_ups = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(follow_ups);
+        }
     }
 
     /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
@@ -824,6 +838,7 @@ impl UiApp {
             return;
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
+            self.open_held(&mut core);
             self.main_screen(ui, &mut core);
         } else {
             self.signed_out_screen(ui, &mut core);
@@ -905,6 +920,7 @@ impl UiApp {
         self.dialog = None;
         // Its chats are the account that left.
         self.drop_send_to();
+        self.held_open = None;
         Self::signed_out_banners(ui, core);
         let fill = if ui.visuals().dark_mode {
             theme::DARK.chat_bg
@@ -3294,6 +3310,32 @@ mod tests {
 
     /// A notification's "Mark as read" and inline reply act on the model without showing the
     /// window or opening the conversation.
+    #[test]
+    fn the_app_lock_holds_back_a_conversation_asked_for_by_a_notification() {
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let h = Headless::new();
+        let rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
+        rig.pump();
+        let (mut rig, shell, _seen) = with_desktop(rig);
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        assert!(rig.app.lock.lock_now("me", &store));
+
+        shell.send(ShellRequest::OpenConversation(ConvId::new("a")));
+        rig.app.shell_logic(&h.ctx);
+        let model = rig.app.model.clone();
+        assert_eq!(model.lock().state().active(), None, "held while locked");
+
+        // Unlocked (here by the passcode going away).
+        let who = crate::app_lock_ui::Who::SignedIn("me");
+        rig.app.lock.sync(who, &LockStore::default(), 1.0);
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(model.lock().state().active(), Some(&ConvId::new("a")));
+    }
+
     #[test]
     fn notification_buttons_act_without_opening_the_window() {
         let h = Headless::new();

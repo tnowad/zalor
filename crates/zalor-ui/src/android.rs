@@ -12,7 +12,8 @@ pub use winit::platform::android::activity::AndroidApp;
 use crate::app::Back;
 use crate::ime_bridge::{Bridge, ToJava};
 use crate::{
-    LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec, android_ime,
+    Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
+    android_ime, mobile_notify,
 };
 
 /// How often the content rect is read again while nothing else repaints the window.
@@ -33,6 +34,7 @@ pub fn launch_android(
     waker: &Waker,
     model: SharedModel,
     android_app: AndroidApp,
+    desktop: Option<Desktop>,
 ) -> Result<(), LaunchError> {
     let window = WindowSpec {
         title: options.title.clone(),
@@ -57,7 +59,7 @@ pub fn launch_android(
                 window,
                 crate::WindowState::default(),
                 prefs,
-                None,
+                desktop,
             );
             cc.egui_ctx
                 .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
@@ -168,6 +170,11 @@ impl eframe::App for AndroidShell {
                         continue;
                     }
                     Back::Leave => {
+                        // Quitting ends the connection: with background delivery the app only
+                        // goes to the background.
+                        if mobile_notify::leave_to_background() {
+                            continue;
+                        }
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         continue;
                     }
