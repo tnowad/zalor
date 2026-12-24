@@ -81,7 +81,7 @@ pub(crate) fn use_output(make: impl Fn() -> Box<dyn Output> + 'static) {
 }
 
 /// Whether the video overlay is open.
-#[cfg(test)]
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn is_open() -> bool {
     VIEWER.with(|v| v.borrow().session.is_some())
 }

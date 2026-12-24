@@ -162,6 +162,12 @@ pub fn strip_visible(ctx: &Context) -> bool {
     strip_shown(ctx)
 }
 
+/// Whether the viewer covers the screen.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn is_open(ctx: &Context) -> bool {
+    viewer(ctx).is_some()
+}
+
 fn viewer(ctx: &Context) -> Option<Viewer> {
     ctx.data(|d| d.get_temp::<Option<Viewer>>(id()).flatten())
 }

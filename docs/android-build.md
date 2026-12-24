@@ -181,3 +181,31 @@ working, composer visible above the keyboard, and a written verdict on Vietnames
 
 Items 1 to 4 and the check half of 14. It needs no account and no backend refactor, and it
 answers the question that decides the app shape. It does require the SDK/NDK licence acceptance.
+
+## 9. Building the demo APK
+
+`apps/zalor-android` is the first part of M1: a `cdylib` with `android_main` that runs `zalor-ui`
+on the fake backend inside `android.app.NativeActivity` (no Java or Kotlin). NativeActivity was
+chosen over GameActivity (§5) because it needs no code of its own and winit reads no
+`GameTextInput` yet. The §2 to §4 text describes the tree before this.
+
+Needs a JDK 17 or newer, Gradle 9.x, the Android SDK with `platforms;android-36`,
+`build-tools;36.0.0` and `ndk;28.2.13676358`, `cargo install cargo-ndk`, and
+`rustup target add aarch64-linux-android` (and `x86_64-linux-android` for that ABI).
+
+```sh
+ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh             # arm64-v8a
+ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh x86_64
+adb install -r apps/zalor-android/android/app/build/outputs/apk/debug/app-debug.apk
+adb logcat -s zalor
+```
+
+The APK is signed with the local debug key, so an install over one built on another machine fails
+until the old one is removed. It asks for no permission.
+
+Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
+(read from the content rect, polled because winit does not report changes) and the Back key.
+
+Not done: it has not been run on a device or emulator; the Vietnamese typing spike (item 3);
+long-press for right-click menus (item 8); app-private paths (item 6), so settings are not kept
+and features that write files may fail; the CI check (item 14).

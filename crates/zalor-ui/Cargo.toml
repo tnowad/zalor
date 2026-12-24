@@ -62,6 +62,8 @@ xcap = { version = "0.9", default-features = false, optional = true }
 # No `accesskit` here: eframe only allows it on Android with the game-activity backend.
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { workspace = true, features = ["wgpu", "default_fonts"] }
+# For `AndroidApp` (src/android.rs); the backend comes from the activity features below.
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 # Wayland screen capture comes from the xdg-desktop-portal (src/attach/capture.rs); these are the
 # same versions xcap already pulls in, so the dependency graph does not grow.
