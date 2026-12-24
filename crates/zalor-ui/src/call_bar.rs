@@ -193,6 +193,9 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 {
                     action = Some(CallAction::Mute(!call.muted));
                 }
+                if !call.video && call.phase == CallPhase::Connected {
+                    speaker_button(ui);
+                }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
                         (t("call.resume"), Color32::from_black_alpha(90))
@@ -241,6 +244,22 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
         );
     });
     action
+}
+
+/// The loudspeaker switch of a voice call, on platforms that have one.
+fn speaker_button(ui: &mut Ui) {
+    let Some(platform) = crate::platform_call::call_controls() else {
+        return;
+    };
+    let on = (platform.speaker_on)();
+    let (label, fill) = if on {
+        (t("call.speaker_off"), Color32::from_black_alpha(90))
+    } else {
+        (t("call.speaker_on"), Color32::from_white_alpha(40))
+    };
+    if ui.add(call_button(ui, label, fill)).clicked() {
+        (platform.set_speaker)(!on);
+    }
 }
 
 /// Below this width a call strip puts its text above its buttons.

@@ -65,6 +65,8 @@ pub struct SenderStats {
 pub struct VideoSender {
     cfg: SenderConfig,
     encoder: Option<H264Encoder>,
+    /// The size `encoder` was made for.
+    size: (u32, u32),
     next_due: Option<Instant>,
     last_key: Option<Instant>,
     force_key: bool,
@@ -76,6 +78,7 @@ impl VideoSender {
         Self {
             cfg,
             encoder: None,
+            size: (0, 0),
             next_due: None,
             last_key: None,
             force_key: true,
@@ -127,10 +130,12 @@ impl VideoSender {
         } else {
             self.next_due = Some(now + interval);
         }
-        if self.encoder.is_none() {
+        let (width, height) = oriented(&self.cfg, frame, cfg!(target_os = "android"));
+        if self.encoder.is_none() || self.size != (width, height) {
+            self.size = (width, height);
             self.encoder = Some(H264Encoder::new(EncoderSettings {
-                width: self.cfg.width,
-                height: self.cfg.height,
+                width,
+                height,
                 fps: self.cfg.fps,
                 bitrate_bps: self.cfg.bitrate_bps,
             })?);
@@ -140,7 +145,7 @@ impl VideoSender {
             || self
                 .last_key
                 .is_none_or(|t| now.saturating_duration_since(t) >= self.cfg.key_interval);
-        let scaled = frame.scale_cover(self.cfg.width, self.cfg.height);
+        let scaled = frame.scale_cover(width, height);
         let encoder = self.encoder.as_mut().expect("created above");
         let out = encoder.encode(&scaled, key)?;
         if let Some(e) = &out {
@@ -153,6 +158,16 @@ impl VideoSender {
             }
         }
         Ok(out)
+    }
+}
+
+/// The size to encode `frame` at. A phone held upright sends an upright picture (`upright`):
+/// the rung's sides are swapped, not most of the picture cut away.
+fn oriented(cfg: &SenderConfig, frame: &I420Frame, upright: bool) -> (u32, u32) {
+    if upright && frame.height() > frame.width() && cfg.width > cfg.height {
+        (cfg.height, cfg.width)
+    } else {
+        (cfg.width, cfg.height)
     }
 }
 
@@ -258,5 +273,19 @@ impl VideoReceiver {
             self.stats.key_wanted += 1;
         }
         self.want_key = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_upright_picture_keeps_its_shape_on_a_phone() {
+        let cfg = SenderConfig::default();
+        let portrait = I420Frame::new(480, 640);
+        assert_eq!(oriented(&cfg, &portrait, true), (360, 640));
+        assert_eq!(oriented(&cfg, &portrait, false), (640, 360));
+        assert_eq!(oriented(&cfg, &I420Frame::new(640, 480), true), (640, 360));
     }
 }
