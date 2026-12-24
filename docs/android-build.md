@@ -247,4 +247,4 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
 - Settings (theme, language, app lock) are not saved between runs.
-- CI only type-checks `zalor-android`: nothing links it or builds the APK.
+- The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
