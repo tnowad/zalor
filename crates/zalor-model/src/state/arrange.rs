@@ -210,7 +210,12 @@ impl State {
             .iter()
             .filter(|(c, _)| known(c))
             .map(|(_, t)| *t)
-            .chain(a.messages.iter().filter(|m| known(&m.conv)).map(|m| m.until))
+            .chain(
+                a.messages
+                    .iter()
+                    .filter(|m| known(&m.conv))
+                    .map(|m| m.until),
+            )
             .min()
     }
 

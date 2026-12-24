@@ -308,6 +308,8 @@ impl ChatList {
             let mut chosen = None;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(strip));
             child.spacing_mut().item_spacing.x = 0.0;
+            // A mouse's wheel reaches the folders that do not fit.
+            child.style_mut().always_scroll_the_only_direction = true;
             let view = self.view;
             let mut draw = |ui: &mut Ui| {
                 ui.horizontal(|ui| {
@@ -393,7 +395,8 @@ fn strip_tab(ui: &mut Ui, tab: &Tab, active: bool, height: f32, moved: bool) -> 
     let extra =
         number.as_ref().map_or(0.0, |n| n.size().x + space::XS) + if dot { 10.0 } else { 0.0 };
     let width = galley.size().x + extra;
-    let (hit, _) = ui.allocate_exact_size(vec2(width + 12.0, height), Sense::hover());
+    let target = input_mode::target(ui.ctx(), width + 12.0);
+    let (hit, _) = ui.allocate_exact_size(vec2(target, height), Sense::hover());
     let response = ui
         .interact(
             hit,

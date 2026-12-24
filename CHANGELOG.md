@@ -10,8 +10,10 @@
   like, the Media Box are entries of the same list.
 - Archive a chat: it leaves the list and its counts, and by default comes back with a new
   message. Archived chats are under "…" and at the end of the list, and search finds them.
+  Archived and snoozed chats are in no unread count: tabs, tray, window title, widget, badge.
 - Snooze a chat or a message until tonight, tomorrow morning, next week or a time of your own;
-  it comes back to the top with a notification.
+  it comes back to the top with a notification, also when the chat is muted. A new message
+  does not end a snooze early. zalor has to be running (on Android, in front).
 - Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
   A bulk "mark as read" is sent only once "Undo" is gone.
 

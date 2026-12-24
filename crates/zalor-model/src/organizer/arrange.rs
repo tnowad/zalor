@@ -242,7 +242,8 @@ impl Arrangement {
             self.messages.extend(was);
         }
         for folder in &mut self.folders {
-            let (Some(was), Some(made)) = (before.folder(folder.id), after.folder(folder.id)) else {
+            let (Some(was), Some(made)) = (before.folder(folder.id), after.folder(folder.id))
+            else {
                 continue;
             };
             for conv in was.rules.chats.symmetric_difference(&made.rules.chats) {

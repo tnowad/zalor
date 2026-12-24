@@ -552,4 +552,23 @@ mod tests {
         let mac = egui::os::OperatingSystem::Mac;
         assert_eq!(polled(mac, &[(Key::Tab, command(mac))]), []);
     }
+
+    /// The filters' keys, also next to Ctrl+L (lock) and in the list of the palette.
+    #[test]
+    fn the_filter_keys_are_told_apart_from_the_lock() {
+        for os in SYSTEMS {
+            let shift = command(os).plus(Modifiers::SHIFT);
+            assert_eq!(
+                polled(os, &[(Key::L, shift)]),
+                [Action::OpenFilters],
+                "{os:?}"
+            );
+            assert_eq!(
+                polled(os, &[(Key::U, shift)]),
+                [Action::FilterUnread],
+                "{os:?}"
+            );
+            assert_eq!(polled(os, &[(Key::L, command(os))]), [Action::LockApp]);
+        }
+    }
 }

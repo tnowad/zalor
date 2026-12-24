@@ -62,11 +62,8 @@ pub(crate) fn run(
         unmute: Vec::new(),
         held: Vec::new(),
     };
-    let before = matches!(
-        bulk,
-        Bulk::Archive(_) | Bulk::Folder(..) | Bulk::Unsnooze
-    )
-    .then(|| core.state().arrangement().clone());
+    let before = matches!(bulk, Bulk::Archive(_) | Bulk::Folder(..) | Bulk::Unsnooze)
+        .then(|| core.state().arrangement().clone());
     let count = match bulk {
         Bulk::Read => {
             for conv in &convs {

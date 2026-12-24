@@ -141,7 +141,7 @@ fn a_folder_is_a_tab_with_its_own_unread_count_and_order() {
     let core = rig.model.lock();
     let tabs = rig.list.tabs_now(core.state());
     let work = tabs.iter().find(|t| t.slot == Slot::Folder(id)).unwrap();
-    assert_eq!((work.name.as_str(), work.unread), ("Work", 1));
+    assert_eq!((work.name.as_ref(), work.unread), ("Work", 1));
     drop(core);
     rig.model
         .lock()
@@ -257,9 +257,13 @@ fn mark_all_read_leaves_what_is_set_aside() {
         .state_mut()
         .snooze_chat(&an, Timestamp(i64::MAX));
     let model = rig.model.clone();
-    rig.list.picked(model.lock().state(), FilterPick::MarkAllRead);
+    rig.list
+        .picked(model.lock().state(), FilterPick::MarkAllRead);
     rig.drive();
-    assert_eq!(rig.model.lock().state().conversation(&an).unwrap().unread, 2);
+    assert_eq!(
+        rig.model.lock().state().conversation(&an).unwrap().unread,
+        2
+    );
 }
 
 /// A filtered list is of chats: the strangers' ones are behind a line only while unfiltered.

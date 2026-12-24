@@ -154,7 +154,32 @@ fn folders_filters_and_snooze_fit_every_size() {
                 let row = s.text_at("Lan Phương").expect("a row");
                 s.right_click_at(row);
                 save(&mut s, &format!("row-menu-{tag}"));
-                s.frames(2);
+                // The menu is longer than a short window: it scrolls to what is below.
+                if let Some(at) = s.text_at(t("list.archive")) {
+                    s.click_at(at);
+                    s.frames(2);
+                    save(&mut s, &format!("undo-{tag}"));
+                    if s.whole_text(t("list.undo")) != Some(true) {
+                        failed.push(format!("{tag}: no Undo after archiving"));
+                    }
+                } else {
+                    failed.push(format!("{tag}: the row menu has no Archive"));
+                }
+
+                let mut s = shell(size);
+                let row = s.text_at("Lan Phương").expect("a row");
+                s.right_click_at(row);
+                if let Some(at) = s.text_at(t("select.menu")) {
+                    s.click_at(at);
+                    s.frames(2);
+                    save(&mut s, &format!("selection-{tag}"));
+                    // The bar must leave the chats in sight.
+                    if size[1] > 500 && s.whole_text("Lan Phương") != Some(true) {
+                        failed.push(format!("{tag}: the selection bar pushes the chats away"));
+                    }
+                } else {
+                    failed.push(format!("{tag}: the row menu has no selection"));
+                }
 
                 let mut s = shell(size);
                 crate::snooze::request(&s.ctx, ConvId::new("c2"), None);
@@ -193,4 +218,16 @@ fn folders_stand_beside_the_chats_in_a_wide_column() {
             assert!(s.text_at("Nhóm Gia Đình").is_some());
         });
     }
+}
+
+/// With two folders the desktop's column is too narrow for every tab: the wheel reaches them.
+#[test]
+fn a_mouse_wheel_reaches_the_folders_that_do_not_fit() {
+    let mut s = shell([1280, 800]);
+    let last = "Bạn bè thân thiết";
+    assert_ne!(s.whole_text(last), Some(true));
+    let tab = s.text_at(t("chats.other")).expect("the tabs");
+    s.scroll_at(tab, -400.0);
+    s.settle();
+    assert_eq!(s.whole_text(last), Some(true));
 }

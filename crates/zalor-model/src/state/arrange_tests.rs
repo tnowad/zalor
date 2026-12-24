@@ -351,7 +351,12 @@ fn folder_counts_agree_with_what_the_folders_list() {
         .arrangement()
         .folders
         .iter()
-        .map(|f| (f.id, s.matching(&f.rules).filter(|c| c.has_unread()).count()))
+        .map(|f| {
+            (
+                f.id,
+                s.matching(&f.rules).filter(|c| c.has_unread()).count(),
+            )
+        })
         .collect();
     assert_eq!(s.folder_unread(), listed);
     assert_eq!(listed, [(1, 1), (2, 2), (3, 0)]);

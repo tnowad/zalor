@@ -7,9 +7,9 @@
 
 mod desktop;
 #[cfg(test)]
-use desktop::{counted_unread_with, left_out};
-#[cfg(test)]
 pub(crate) use desktop::counted_unread;
+#[cfg(test)]
+use desktop::{counted_unread_with, left_out};
 use desktop::{discard_copies, send_snapshot};
 mod actions;
 mod announce;
