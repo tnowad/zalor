@@ -438,7 +438,13 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
             crate::backup_scope::account_files(uid)
                 .into_iter()
                 .filter_map(|name| {
-                    let bytes = fs::read(data.join(&name)).ok()?;
+                    // The chat cache is a folder; the archive holds it as one document.
+                    let bytes = if name.starts_with("chat-cache/") {
+                        let folder = crate::cache::path_for(data, uid)?;
+                        serde_json::to_vec(&crate::cache::load(&folder)?).ok()?
+                    } else {
+                        fs::read(data.join(&name)).ok()?
+                    };
                     Some((name, bytes))
                 }),
         );
@@ -753,7 +759,16 @@ impl BackupRunner {
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-            write_files(&self.dirs, &scoped.files)?;
+            // The chat cache goes into the running app below, which saves it. Written here it
+            // would pass for the newest cache at the next start.
+            let signed_in = self.account().as_deref() == Some(uid.as_str());
+            let files: Vec<(String, Vec<u8>)> = scoped
+                .files
+                .iter()
+                .filter(|(name, _)| !(signed_in && name.starts_with("chat-cache/")))
+                .cloned()
+                .collect();
+            write_files(&self.dirs, &files)?;
             if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
                 // Added to what already waits there, never written over it.
                 let path = history_path(data_dir);

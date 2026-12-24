@@ -1,0 +1,630 @@
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use zalor_model::group_admin::AdminEvent;
+use zalor_model::{
+    Account, Command, ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent,
+    MessageBody, MsgId, Profile, Reactions, Timestamp, UserId,
+};
+use zalor_ui::{CommandSink, ModelOptions};
+
+use super::store::{chat_name, read_index};
+use super::*;
+
+/// Records every command; a network call would show up here.
+struct Recorder(Arc<Mutex<Vec<Command>>>);
+
+impl CommandSink for Recorder {
+    fn send(&self, command: Command) -> bool {
+        self.0.lock().unwrap().push(command);
+        true
+    }
+}
+
+fn quiet_model() -> (SharedModel, Arc<Mutex<Vec<Command>>>) {
+    let sent = Arc::default();
+    let options = ModelOptions {
+        auto_start_login: false,
+        ..ModelOptions::default()
+    };
+    (
+        SharedModel::new(Box::new(Recorder(Arc::clone(&sent))), &options),
+        sent,
+    )
+}
+
+fn apply(model: &SharedModel, event: ClientEvent) {
+    model.lock().state_mut().apply(event);
+}
+
+fn account(uid: &str) -> Account {
+    Account {
+        user_id: UserId::new(uid),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }
+}
+
+fn group(id: &str, at: i64) -> Conversation {
+    let mut c = Conversation::new(
+        ConvId::new(id),
+        ConversationKind::Group { member_count: 3 },
+        format!("Team {id}"),
+    );
+    c.last_activity = Timestamp(at);
+    c
+}
+
+fn message(id: &str, ts: i64) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(id),
+        local_id: None,
+        sender: UserId::new("an"),
+        ts: Timestamp(ts),
+        body: MessageBody::Text(format!("hello {id}")),
+        reactions: Reactions::default(),
+    }
+}
+
+fn receive(model: &SharedModel, conv: &str, id: &str) {
+    apply(
+        model,
+        ClientEvent::MessageReceived {
+            conv: ConvId::new(conv),
+            message: message(id, 10_000),
+        },
+    );
+}
+
+/// Account `uid` with two chats that have messages (`g:1`: 120, `g:2`: one), one without
+/// (`g:3`), a known hidden set and a name.
+fn populated_as(uid: &str) -> SharedModel {
+    let (model, _) = quiet_model();
+    apply(&model, ClientEvent::LoggedIn(account(uid)));
+    apply(
+        &model,
+        ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new("g:3")])),
+    );
+    apply(
+        &model,
+        ClientEvent::ProfilesLoaded(vec![Profile {
+            user_id: UserId::new("an"),
+            display_name: "An".into(),
+            avatar_url: None,
+        }]),
+    );
+    apply(
+        &model,
+        ClientEvent::ConversationsLoaded(vec![
+            group("g:1", 500),
+            group("g:2", 400),
+            group("g:3", 300),
+        ]),
+    );
+    for (conv, count) in [("g:1", 120), ("g:2", 1)] {
+        apply(
+            &model,
+            ClientEvent::HistoryLoaded {
+                conv: ConvId::new(conv),
+                messages: (0..count)
+                    .map(|i| message(&format!("{}{i}", &conv[2..]), i))
+                    .collect(),
+                has_older: true,
+            },
+        );
+    }
+    model
+}
+
+fn populated() -> SharedModel {
+    populated_as("me")
+}
+
+fn dir(name: &str) -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .prefix(&format!("zalor-cache-{name}-"))
+        .tempdir()
+        .unwrap()
+}
+
+/// One look of a writer that starts now.
+fn save_model(model: &SharedModel, data: &Path) -> Writer {
+    let mut writer = Writer::new(Some("me".into()));
+    writer.tick(model, data);
+    writer
+}
+
+fn folder(data: &Path) -> PathBuf {
+    path_for(data, "me").unwrap()
+}
+
+fn chat_file(data: &Path, conv: &str) -> PathBuf {
+    let folder = folder(data);
+    let Ok(index) = read_index(&folder) else {
+        panic!("no index");
+    };
+    folder.join(chat_name(&index.salt, &ConvId::new(conv)))
+}
+
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(dir).unwrap().flatten() {
+        if entry.file_type().unwrap().is_dir() {
+            found.extend(files(&entry.path()));
+        } else {
+            found.insert(entry.path(), fs::read(entry.path()).unwrap());
+        }
+    }
+    found
+}
+
+/// What the cache holds, however it is laid out.
+fn comparable(mut snapshot: Snapshot) -> Snapshot {
+    for c in &mut snapshot.conversations {
+        c.rev = 0;
+    }
+    snapshot.conversations.sort_by(|a, b| a.id.cmp(&b.id));
+    snapshot.messages.sort_by(|a, b| a.conv.cmp(&b.conv));
+    snapshot
+}
+
+fn snapshot_of(model: &SharedModel) -> Snapshot {
+    let snapshot = model.lock().state().snapshot(MESSAGES_PER_CONVERSATION);
+    comparable(snapshot.unwrap())
+}
+
+fn loaded(data: &Path) -> Snapshot {
+    comparable(load(&folder(data)).expect("readable"))
+}
+
+fn messages_in(snapshot: &Snapshot, conv: &str) -> usize {
+    let conv = ConvId::new(conv);
+    snapshot
+        .messages
+        .iter()
+        .find(|m| m.conv == conv)
+        .map_or(0, |m| m.messages.len())
+}
+
+/// The startup state comes from the cache with zero network: no command is sent, and the chat
+/// list, the hidden set and the newest messages are there before any event arrives.
+#[test]
+fn startup_state_comes_from_the_cache_without_network() {
+    let d = dir("startup");
+    let saved = populated();
+    save_model(&saved, d.path());
+
+    let (model, sent) = quiet_model();
+    assert_eq!(restore(&model, d.path()).as_deref(), Some("me"));
+    let core = model.lock();
+    let state = core.state();
+    assert_eq!(state.account().unwrap().user_id.as_str(), "me");
+    assert!(state.is_hidden(&ConvId::new("g:3")));
+    assert!(!state.is_hidden(&ConvId::new("g:1")));
+    assert_eq!(state.conversations().len(), 3);
+    let window = state.messages(&ConvId::new("g:1")).unwrap();
+    assert_eq!(window.len(), MESSAGES_PER_CONVERSATION);
+    assert_eq!(MESSAGES_PER_CONVERSATION, 68, "new_msgcache.msgs_per_conv");
+    assert_eq!(
+        window.last().map(|m| m.body.clone()),
+        Some(MessageBody::Text("hello 1119".into()))
+    );
+    drop(core);
+    assert!(sent.lock().unwrap().is_empty(), "no command, so no network");
+}
+
+#[test]
+fn the_folder_holds_what_a_snapshot_holds() {
+    let d = dir("whole");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    receive(&model, "g:3", "900");
+    receive(&model, "u:9", "901");
+    writer.tick(&model, d.path());
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    // And the same when it is written in one go.
+    save(&folder(d.path()), &snapshot_of(&model)).unwrap();
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+}
+
+/// One new message writes one file; a start after it, or no change, writes none.
+#[test]
+fn only_what_changed_is_written() {
+    let d = dir("changed");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    let before = files(d.path());
+    receive(&model, "g:2", "902");
+    writer.tick(&model, d.path());
+    let after = files(d.path());
+    let changed: Vec<&PathBuf> = after
+        .iter()
+        .filter(|(path, bytes)| before.get(*path) != Some(bytes))
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(changed, [&chat_file(d.path(), "g:2")]);
+    assert_eq!(before.len(), after.len());
+
+    // A second run finds the files right. "Not touched" shows as the old modification time.
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+    for path in after.keys() {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(long_ago).unwrap();
+    }
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    let mut writer = save_model(&next, d.path());
+    writer.tick(&next, d.path());
+    for path in after.keys() {
+        assert_eq!(
+            fs::metadata(path).unwrap().modified().unwrap(),
+            long_ago,
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn a_conversation_without_messages_or_gone_loses_its_file() {
+    let d = dir("gone");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    let (one, two) = (chat_file(d.path(), "g:1"), chat_file(d.path(), "g:2"));
+    assert!(one.exists() && two.exists());
+    apply(
+        &model,
+        ClientEvent::MessageDeleted {
+            conv: ConvId::new("g:2"),
+            msg: MsgId::new("20"),
+        },
+    );
+    writer.tick(&model, d.path());
+    assert!(!two.exists(), "nothing left to cache");
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    assert_eq!(loaded(d.path()).conversations.len(), 3, "its row stays");
+
+    apply(
+        &model,
+        ClientEvent::GroupAdmin(AdminEvent::Left {
+            conv: ConvId::new("g:1"),
+        }),
+    );
+    writer.tick(&model, d.path());
+    assert!(!one.exists());
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    let all: Vec<u8> = files(d.path()).into_values().flatten().collect();
+    assert!(!String::from_utf8_lossy(&all).contains("hello 1119"));
+}
+
+#[test]
+fn sign_out_removes_the_account_and_only_it() {
+    let d = dir("signout");
+    save(&path_for(d.path(), "other").unwrap(), &{
+        let model = populated_as("other");
+        snapshot_of(&model)
+    })
+    .unwrap();
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    fs::write(
+        chat_file(d.path(), "g:1").with_extension("chat.unreadable"),
+        "x",
+    )
+    .unwrap();
+    apply(&model, ClientEvent::LoggedOut { reason: None });
+    writer.tick(&model, d.path());
+    for path in account_paths(d.path(), "me") {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    assert!(load(&path_for(d.path(), "other").unwrap()).is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn files_are_private_and_names_tell_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("mode");
+    let model = populated();
+    save_model(&model, d.path());
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&d.path().join(DIR_NAME)), 0o700);
+    assert_eq!(mode(&folder(d.path())), 0o700);
+    let all = files(d.path());
+    assert_eq!(all.len(), 6, "stub, index, rows, people, two chats");
+    for path in all.keys() {
+        assert_eq!(mode(path), 0o600, "{}", path.display());
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let fixed = ["index", "rows", "people", "me.json"].contains(&name);
+        let hashed = name
+            .strip_suffix(".chat")
+            .is_some_and(|stem| stem.len() == 32 && stem.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(fixed || hashed, "{name}");
+    }
+    // The salt differs from folder to folder, so the same chat has another name elsewhere.
+    let other = dir("mode-other");
+    save_model(&model, other.path());
+    assert_ne!(
+        chat_file(d.path(), "g:1").file_name(),
+        chat_file(other.path(), "g:1").file_name()
+    );
+}
+
+#[test]
+fn a_damaged_file_costs_what_it_holds_and_is_kept() {
+    let d = dir("damaged");
+    let model = populated();
+    save_model(&model, d.path());
+    let bad = chat_file(d.path(), "g:1");
+    fs::write(&bad, "{ nope").unwrap();
+    // Reading for the storage figures or an export changes nothing.
+    let read = loaded(d.path());
+    assert_eq!(
+        (messages_in(&read, "g:1"), messages_in(&read, "g:2")),
+        (0, 1)
+    );
+    assert!(bad.exists());
+
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    assert_eq!(fs::read(beside(&bad, ".unreadable")).unwrap(), b"{ nope");
+    assert!(!bad.exists());
+    assert_eq!(next.lock().state().conversations().len(), 2);
+    save_model(&next, d.path());
+    assert!(beside(&bad, ".unreadable").exists(), "kept");
+
+    for (name, left) in [("rows", 2), ("people", 3)] {
+        let d = dir(name);
+        save_model(&model, d.path());
+        fs::write(folder(d.path()).join(name), "?").unwrap();
+        let (next, _) = quiet_model();
+        restore(&next, d.path()).unwrap();
+        assert_eq!(next.lock().state().conversations().len(), left, "{name}");
+        assert!(folder(d.path()).join(format!("{name}.unreadable")).exists());
+    }
+}
+
+#[test]
+fn a_damaged_index_keeps_the_whole_folder_aside() {
+    let d = dir("index");
+    let model = populated();
+    save_model(&model, d.path());
+    let chat = chat_file(d.path(), "g:1");
+    fs::write(folder(d.path()).join("index"), "?").unwrap();
+    let (next, _) = quiet_model();
+    assert_eq!(restore(&next, d.path()), None);
+    let aside = beside(&folder(d.path()), ".unreadable");
+    assert!(aside.join(chat.file_name().unwrap()).exists());
+    // Signing in writes a new folder beside it.
+    save_model(&model, d.path());
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    assert!(aside.exists());
+}
+
+/// Each write stops at one file, as when the disk is full or the process dies there: what is
+/// on disk stays readable, the hidden set is never older than the chats, and the next look
+/// finishes.
+#[test]
+fn a_write_that_stops_anywhere_leaves_a_readable_cache() {
+    let change = |model: &SharedModel| {
+        apply(
+            model,
+            ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new("g:2")])),
+        );
+        apply(
+            model,
+            ClientEvent::ProfilesLoaded(vec![Profile {
+                user_id: UserId::new("binh"),
+                display_name: "Binh".into(),
+                avatar_url: None,
+            }]),
+        );
+        receive(model, "g:1", "910");
+        apply(
+            model,
+            ClientEvent::ConversationsLoaded(vec![group("g:4", 100)]),
+        );
+    };
+    let stops: [&dyn Fn(&Path) -> PathBuf; 5] = [
+        &|data| single_path(&folder(data)),
+        &|data| folder(data).join("index"),
+        &|data| folder(data).join("people"),
+        &|data| chat_file(data, "g:1"),
+        &|data| folder(data).join("rows"),
+    ];
+    for (step, stop) in stops.iter().enumerate() {
+        let d = dir("stops");
+        let model = populated();
+        let mut writer = save_model(&model, d.path());
+        let before = loaded(d.path());
+        // A folder in the way of the temporary file: that write fails.
+        let block = beside(&stop(d.path()), ".tmp");
+        fs::create_dir(&block).unwrap();
+        change(&model);
+        writer.tick(&model, d.path());
+        let after = loaded(d.path());
+        assert_eq!(messages_in(&after, "g:1"), 68, "step {step}");
+        assert_eq!(messages_in(&after, "g:2"), 1, "step {step}");
+        let stub = store::read_single(&single_path(&folder(d.path())));
+        let Single::Stub(stub_hidden) = stub else {
+            panic!("no stub at step {step}");
+        };
+        if step > 1 {
+            let hidden = Some(vec![ConvId::new("g:2")]);
+            assert_eq!(after.hidden, hidden, "step {step}");
+            assert_eq!(stub_hidden, hidden, "step {step}");
+        } else {
+            assert_eq!(after.hidden, before.hidden, "step {step}");
+        }
+        fs::remove_dir(block).unwrap();
+        writer.tick(&model, d.path());
+        assert_eq!(loaded(d.path()), snapshot_of(&model), "step {step}");
+    }
+}
+
+/// An earlier version's `<uid>.json` is moved; the move can be interrupted at any point.
+#[test]
+fn the_single_file_is_moved_into_the_folder() {
+    let d = dir("move");
+    let single = single_path(&folder(d.path()));
+    let old = serde_json::to_vec(&snapshot_of(&populated())).unwrap();
+    fs::create_dir_all(single.parent().unwrap()).unwrap();
+    fs::write(&single, &old).unwrap();
+
+    let (model, _) = quiet_model();
+    assert_eq!(restore(&model, d.path()).as_deref(), Some("me"));
+    let mut writer = Writer::new(Some("me".into()));
+    // The disk is full half way: the old file stays, and stays the one that is read.
+    fs::create_dir_all(folder(d.path()).join("rows.tmp")).unwrap();
+    writer.tick(&model, d.path());
+    assert_eq!(fs::read(&single).unwrap(), old);
+    let (again, _) = quiet_model();
+    restore(&again, d.path()).unwrap();
+    assert_eq!(again.lock().state().conversations().len(), 3);
+    assert!(folder(d.path()).exists(), "not yet wanted, not removed");
+
+    fs::remove_dir(folder(d.path()).join("rows.tmp")).unwrap();
+    writer.tick(&model, d.path());
+    assert!(matches!(store::read_single(&single), Single::Stub(Some(_))));
+    assert_eq!(
+        loaded(d.path()),
+        comparable(serde_json::from_slice(&old).unwrap())
+    );
+}
+
+/// An earlier version run after this one: it cannot take the stub for a cache, what it then
+/// writes is the newest, and an account it removed stays removed.
+#[test]
+fn an_earlier_version_can_run_afterwards() {
+    let d = dir("older");
+    let model = populated();
+    save_model(&model, d.path());
+    let single = single_path(&folder(d.path()));
+    let stub = fs::read(&single).unwrap();
+    assert!(serde_json::from_slice::<Snapshot>(&stub).is_err());
+
+    receive(&model, "g:2", "920");
+    let newer = serde_json::to_vec(&snapshot_of(&model)).unwrap();
+    fs::write(&single, newer).unwrap();
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    save_model(&next, d.path());
+    assert!(matches!(store::read_single(&single), Single::Stub(_)));
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
+
+    // Its sign-out removes `<uid>.json`, and knows nothing of the folder.
+    fs::remove_file(&single).unwrap();
+    assert!(load(&folder(d.path())).is_none());
+    let (next, _) = quiet_model();
+    assert_eq!(restore(&next, d.path()), None);
+    assert!(!folder(d.path()).exists());
+}
+
+#[test]
+fn the_earliest_single_file_is_adopted_once() {
+    let d = dir("legacy");
+    let legacy = d.path().join(LEGACY_FILE);
+    fs::write(
+        &legacy,
+        serde_json::to_vec(&snapshot_of(&populated())).unwrap(),
+    )
+    .unwrap();
+    let (model, _) = quiet_model();
+    assert_eq!(restore(&model, d.path()).as_deref(), Some("me"));
+    assert!(!legacy.exists());
+    assert_eq!(messages_in(&loaded(d.path()), "g:1"), 68);
+
+    fs::write(&legacy, "not a cache").unwrap();
+    restore(&quiet_model().0, d.path()).unwrap();
+    assert_eq!(
+        fs::read(beside(&legacy, ".unreadable")).unwrap(),
+        b"not a cache"
+    );
+}
+
+#[test]
+fn what_an_interrupted_replace_left_is_tidied() {
+    let d = dir("tidy");
+    let model = populated();
+    save_model(&model, d.path());
+    let folder = folder(d.path());
+    // Stopped between the two renames.
+    fs::rename(&folder, beside(&folder, ".old")).unwrap();
+    fs::create_dir(beside(&folder, ".new")).unwrap();
+    let (next, _) = quiet_model();
+    assert_eq!(restore(&next, d.path()).as_deref(), Some("me"));
+    assert!(folder.exists());
+    assert!(!beside(&folder, ".new").exists() && !beside(&folder, ".old").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_are_not_followed() {
+    use std::os::unix::fs::symlink;
+    let d = dir("links");
+    let outside = dir("outside");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    let target = outside.path().join("target");
+    fs::write(&target, "mine").unwrap();
+    // In place of a temporary file.
+    symlink(&target, beside(&chat_file(d.path(), "g:2"), ".tmp")).unwrap();
+    receive(&model, "g:2", "930");
+    writer.tick(&model, d.path());
+    assert_eq!(fs::read(&target).unwrap(), b"mine");
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
+
+    // In place of the account's folder.
+    let moved = outside.path().join("moved");
+    fs::rename(folder(d.path()), &moved).unwrap();
+    symlink(&moved, folder(d.path())).unwrap();
+    let held = files(&moved);
+    assert!(load(&folder(d.path())).is_none());
+    receive(&model, "g:2", "931");
+    writer.tick(&model, d.path());
+    save_model(&model, d.path());
+    assert_eq!(files(&moved), held);
+}
+
+/// An account whose chats are not in the model gets them back before its files are written.
+#[test]
+fn signing_in_again_reads_the_cache_before_writing() {
+    let d = dir("again");
+    save(
+        &path_for(d.path(), "other").unwrap(),
+        &snapshot_of(&populated_as("other")),
+    )
+    .unwrap();
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    apply(&model, ClientEvent::LoggedIn(account("other")));
+    writer.tick(&model, d.path());
+    assert_eq!(model.lock().state().conversations().len(), 3);
+    assert_eq!(
+        messages_in(&load(&path_for(d.path(), "other").unwrap()).unwrap(), "g:1"),
+        68
+    );
+    assert!(load(&folder(d.path())).is_some(), "the first keeps its own");
+    // No session file: the most recently written cache is restored.
+    let (next, _) = quiet_model();
+    receive(&model, "g:1", "940");
+    writer.tick(&model, d.path());
+    assert_eq!(restore(&next, d.path()).as_deref(), Some("other"));
+    assert!(path_for(d.path(), "../x").is_none());
+}
+
+#[test]
+fn a_flush_and_a_clean_exit_write_at_once() {
+    let d = dir("flush");
+    let model = populated();
+    let saver = CacheSaver::spawn(model.clone(), d.path().to_owned(), Some("me".into())).unwrap();
+    saver.flusher().flush(Duration::from_secs(30));
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+    receive(&model, "g:1", "950");
+    saver.finish();
+    assert_eq!(loaded(d.path()), snapshot_of(&model));
+}

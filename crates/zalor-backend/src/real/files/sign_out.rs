@@ -2,7 +2,7 @@
 //!
 //! | Removed | Where |
 //! |---|---|
-//! | the account's chat list and messages | `chat-cache/`, `list-cache/`, `history/<uid>/` |
+//! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
 //! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
@@ -139,7 +139,6 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
 fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     let index = download_index::index_path(root, uid);
     let files = [
-        crate::cache::path_for(root, uid),
         list_store::path(root, uid),
         search_index::path(root, uid),
         sticker_store::path(root, uid),
@@ -150,7 +149,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         todo_store::path(root, uid),
         index.clone(),
     ];
-    let mut paths = Vec::new();
+    let mut paths = crate::cache::account_paths(root, uid);
     for file in files.into_iter().flatten() {
         // What a killed process left while writing it.
         let mut tmp = file.as_os_str().to_owned();

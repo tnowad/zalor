@@ -177,6 +177,15 @@ fn write_cache(dir: &std::path::Path) -> PathBuf {
     path
 }
 
+fn print_size(dir: &std::path::Path) {
+    let all = files(dir);
+    eprintln!(
+        "PERF chat cache: {} KiB in {} files",
+        all.values().map(|(_, len)| len).sum::<u64>() / 1024,
+        all.len()
+    );
+}
+
 /// One write of the background saver after one new message: what it allocates, and the longest
 /// another thread (the UI) waits for the model meanwhile.
 fn saver_write(model: &SharedModel, dir: &std::path::Path) {
@@ -212,6 +221,92 @@ fn saver_write(model: &SharedModel, dir: &std::path::Path) {
         "PERF cache saver: the model was out of reach for {:.3} ms at most",
         probe.join().unwrap().as_secs_f64() * 1000.0
     );
+}
+
+/// The files of the cache, by path, with what tells a rewritten one apart and its size.
+fn files(dir: &std::path::Path) -> std::collections::HashMap<PathBuf, (u64, u64)> {
+    let mut found = std::collections::HashMap::new();
+    let mut dirs = vec![dir.join("chat-cache")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let meta = entry.metadata().unwrap();
+            if meta.is_dir() {
+                dirs.push(entry.path());
+            } else {
+                // Every write is a new file renamed over the old one.
+                #[cfg(unix)]
+                let id = std::os::unix::fs::MetadataExt::ino(&meta)
+                    ^ u64::try_from(std::os::unix::fs::MetadataExt::mtime_nsec(&meta)).unwrap();
+                #[cfg(not(unix))]
+                let id = 0;
+                found.insert(entry.path(), (id, meta.len()));
+            }
+        }
+    }
+    found
+}
+
+/// Runs `f`, has the saver write, and prints what it wrote.
+fn written(label: &str, dir: &std::path::Path, saver: &cache::CacheFlush, f: impl FnOnce()) {
+    let before = files(dir);
+    f();
+    let start = Instant::now();
+    saver.flush(Duration::from_secs(60));
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let after = files(dir);
+    let changed: Vec<u64> = after
+        .iter()
+        .filter(|(path, now)| before.get(*path) != Some(*now))
+        .map(|(_, (_, len))| *len)
+        .collect();
+    eprintln!(
+        "PERF written, {label}: {} bytes in {} file(s), {} removed, {ms:.3} ms",
+        changed.iter().sum::<u64>(),
+        changed.len(),
+        before.keys().filter(|p| !after.contains_key(*p)).count()
+    );
+}
+
+/// What the saver writes while `model` gets messages.
+fn saver_writes(model: &SharedModel, dir: &std::path::Path) {
+    let saver =
+        cache::CacheSaver::spawn(model.clone(), dir.to_owned(), Some("me".to_owned())).unwrap();
+    let flush = saver.flusher();
+    written("first look after a start", dir, &flush, || {});
+    let receive = |n: usize, chat: usize| {
+        let ts = tip(0) + 200_000 + i64::try_from(n).unwrap();
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::MessageReceived {
+                conv: chat_id(chat),
+                message: message(3_000_000 + n, ts),
+            });
+    };
+    written("one message", dir, &flush, || receive(1, 5));
+    written("1000 messages in one chat", dir, &flush, || {
+        (0..1_000).for_each(|n| receive(100 + n, 5));
+    });
+    written("1000 messages over 200 chats", dir, &flush, || {
+        (0..1_000).for_each(|n| receive(2_000 + n, n * 37 % 200));
+    });
+    written("ten idle minutes (300 looks)", dir, &flush, || {
+        (0..300).for_each(|_| flush.flush(Duration::from_secs(60)));
+    });
+    saver.finish();
+}
+
+/// Drops the cache files' contents from the page cache (names and inodes stay in memory).
+fn evict(dir: &std::path::Path) {
+    for path in files(dir).keys() {
+        let mut input = std::ffi::OsString::from("if=");
+        input.push(path);
+        let done = std::process::Command::new("dd")
+            .arg(input)
+            .args(["iflag=nocache", "count=0", "status=none"])
+            .status();
+        assert!(done.is_ok_and(|s| s.success()), "dd cannot evict");
+    }
 }
 
 struct Frames {
@@ -287,10 +382,20 @@ fn perf_heavy_account() {
     let dir = std::env::temp_dir().join(format!("zalor-perf-heavy-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&dir));
     let path = write_cache(&dir);
-    eprintln!(
-        "PERF chat cache file: {} KiB",
-        std::fs::metadata(&path).unwrap().len() / 1024
-    );
+    print_size(&dir);
+    for round in 0..3 {
+        for (kind, cold) in [("cold", true), ("warm", false)] {
+            if cold {
+                // What was just written has to be on the disk to be dropped.
+                assert!(std::process::Command::new("sync").status().is_ok());
+                evict(&dir);
+            }
+            let (model, _commands) = model();
+            measure(&format!("start-up {round}: restore, {kind}"), || {
+                cache::restore(&model, &dir).unwrap()
+            });
+        }
+    }
 
     // ---- start-up -------------------------------------------------------------------------
     let live = LIVE.load(Relaxed);
@@ -370,16 +475,14 @@ fn perf_heavy_account() {
     let snapshot = measure("cache: snapshot (holds the model lock)", || {
         model.lock().state().snapshot(PER_CHAT).unwrap()
     });
-    measure("cache: serialize and write", || {
+    measure("cache: write the whole folder", || {
         cache::save(&path, &snapshot).unwrap();
     });
-    eprintln!(
-        "PERF cache: {} KiB per write",
-        std::fs::metadata(&path).unwrap().len() / 1024
-    );
+    print_size(&dir);
     drop(snapshot);
 
     saver_write(&model, &dir);
+    saver_writes(&model, &dir);
 
     // ---- a long history -------------------------------------------------------------------
     let big = chat_id(1);

@@ -113,6 +113,14 @@ pub struct SegmentLog {
     convs: BTreeMap<ConvId, CloudSegment>,
 }
 
+impl FromIterator<(ConvId, CloudSegment)> for SegmentLog {
+    fn from_iter<I: IntoIterator<Item = (ConvId, CloudSegment)>>(rows: I) -> Self {
+        Self {
+            convs: rows.into_iter().collect(),
+        }
+    }
+}
+
 impl SegmentLog {
     pub fn is_empty(&self) -> bool {
         self.convs.is_empty()

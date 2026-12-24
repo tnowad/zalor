@@ -1,0 +1,422 @@
+//! The background writer's work: compare the model with what was written, and write the files
+//! that differ (docs/chat-cache.md).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use zalor_model::{
+    CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Snapshot, State, UserId,
+};
+use zalor_ui::SharedModel;
+
+use super::store::{
+    self, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, write_file,
+};
+use super::{MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path};
+
+/// What a conversation's file was made from.
+struct Made {
+    /// [`zalor_model::MessageWindow::stamp`] of the messages.
+    stamp: u64,
+    /// The file without its messages.
+    chat: Chat,
+}
+
+/// What the writer knows of one account's folder.
+struct Disk {
+    uid: String,
+    dir: PathBuf,
+    single: PathBuf,
+    salt: String,
+    index: Option<Digest>,
+    rows: Option<Digest>,
+    people: Option<Digest>,
+    /// The conversation files that are there, by name.
+    chats: HashMap<String, Option<Digest>>,
+    made: HashMap<ConvId, Made>,
+    /// The windows that had nothing to cache, by their stamp.
+    empty: HashMap<ConvId, u64>,
+    names: HashMap<ConvId, String>,
+    /// What `rows` and `people` hold, once this run has written or compared them.
+    rows_made: Option<HashMap<ConvId, Row>>,
+    people_made: Option<HashMap<UserId, Profile>>,
+    /// The hidden set of the stub; `None` while there is no stub.
+    stub: Option<Option<Vec<ConvId>>>,
+    /// `<uid>.json` still is a whole cache: the stub takes its place only once the folder is
+    /// written and read back.
+    moving: bool,
+}
+
+/// What the model had at one look.
+struct Look {
+    head: Snapshot<()>,
+    /// The conversations that have messages to cache.
+    cached: HashSet<ConvId>,
+    /// Those whose file may differ.
+    fresh: Vec<(ConvId, u64, Chat)>,
+    /// The conversations without messages to cache.
+    other: Vec<ConvId>,
+    rows: Option<Vec<Row>>,
+    people: Option<Vec<Profile>>,
+}
+
+fn row(state: &State, conv: &ConvId) -> Option<Row> {
+    let mut conversation = state.conversation(conv)?.clone();
+    conversation.rev = 0;
+    Some(Row {
+        mentioned: state.cached_mention(conv),
+        segment: state.cached_segment(conv).cloned(),
+        conversation,
+    })
+}
+
+fn row_is(state: &State, conv: &ConvId, row: &Row) -> bool {
+    state
+        .conversation(conv)
+        .is_some_and(|c| c.same_stored(&row.conversation))
+        && state.cached_mention(conv) == row.mentioned
+        && state.cached_segment(conv) == row.segment.as_ref()
+}
+
+impl Disk {
+    /// Looks at what is in the account's folder.
+    fn open(data_dir: &Path, uid: &str) -> Option<Self> {
+        let dir = path_for(data_dir, uid)?;
+        let single = single_path(&dir);
+        let (stub, moving) = match store::read_single(&single) {
+            Single::Missing => (None, false),
+            Single::Stub(hidden) => (Some(hidden), false),
+            Single::Cache(_) => (None, true),
+            Single::Unreadable => {
+                store::set_aside(&single);
+                (None, false)
+            }
+        };
+        let salt = match store::read_index(&dir) {
+            Ok(index) => Some(index.salt),
+            Err(store::Unusable::Empty) => None,
+            Err(store::Unusable::Damaged) => {
+                store::set_aside(&dir);
+                None
+            }
+        };
+        let chats = store::chat_files(&dir)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|name| {
+                let digest = Digest::of_file(&dir.join(&name));
+                (name, digest)
+            })
+            .collect();
+        Some(Self {
+            uid: uid.to_owned(),
+            index: Digest::of_file(&dir.join(INDEX)),
+            rows: Digest::of_file(&dir.join(ROWS)),
+            people: Digest::of_file(&dir.join(PEOPLE)),
+            salt: salt.unwrap_or_else(store::new_salt),
+            chats,
+            dir,
+            single,
+            made: HashMap::new(),
+            empty: HashMap::new(),
+            names: HashMap::new(),
+            rows_made: None,
+            people_made: None,
+            stub,
+            moving,
+        })
+    }
+
+    /// Compares the model with what was written. Holds the model's lock, so it copies only
+    /// what differs.
+    fn look(&mut self, state: &State, head: Snapshot<()>) -> Look {
+        let mut cached = HashSet::new();
+        let mut fresh = Vec::new();
+        for (conv, window) in state.cached_windows() {
+            if cached.len() == MAX_CACHED_CONVERSATIONS {
+                break;
+            }
+            let stamp = window.stamp();
+            if self.empty.get(conv) == Some(&stamp) {
+                continue;
+            }
+            let ttls = state.cached_ttls(window);
+            if self.made.get(conv).is_some_and(|made| {
+                made.stamp == stamp && made.chat.ttls == ttls && row_is(state, conv, &made.chat.row)
+            }) {
+                cached.insert(conv.clone());
+                continue;
+            }
+            let Some(messages) = CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION)
+            else {
+                self.empty.insert(conv.clone(), stamp);
+                continue;
+            };
+            let Some(row) = row(state, conv) else {
+                continue;
+            };
+            cached.insert(conv.clone());
+            let chat = Chat {
+                row,
+                messages: messages.messages,
+                ttls,
+            };
+            fresh.push((conv.clone(), stamp, chat));
+        }
+
+        let other: Vec<ConvId> = state
+            .conversations()
+            .filter(|c| !cached.contains(&c.id))
+            .map(|c| c.id.clone())
+            .collect();
+        let rows_differ = self.rows_made.as_ref().is_none_or(|made| {
+            made.keys().any(|conv| state.conversation(conv).is_none())
+                || other
+                    .iter()
+                    .any(|conv| made.get(conv).is_none_or(|r| !row_is(state, conv, r)))
+        });
+        let rows = rows_differ.then(|| {
+            let mut rows: Vec<Row> = other.iter().filter_map(|c| row(state, c)).collect();
+            rows.sort_by(|a, b| a.conversation.id.cmp(&b.conversation.id));
+            rows
+        });
+        let profiles = state.cached_profiles();
+        let people_differ = self.people_made.as_ref().is_none_or(|made| {
+            made.len() != profiles.len()
+                || state
+                    .cached_profiles()
+                    .any(|p| made.get(&p.user_id) != Some(p))
+        });
+        let people = people_differ.then(|| {
+            let mut people: Vec<Profile> = profiles.cloned().collect();
+            people.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+            people
+        });
+        Look {
+            head,
+            cached,
+            fresh,
+            other,
+            rows,
+            people,
+        }
+    }
+
+    fn name(&mut self, conv: &ConvId) -> String {
+        self.names
+            .entry(conv.clone())
+            .or_insert_with(|| store::chat_name(&self.salt, conv))
+            .clone()
+    }
+
+    fn write_stub(&mut self, hidden: &Option<Vec<ConvId>>) -> io::Result<()> {
+        if self.stub.as_ref() != Some(hidden) {
+            write_file(&self.single, &store::stub(hidden.clone())?, true)?;
+            self.stub = Some(hidden.clone());
+        }
+        Ok(())
+    }
+
+    fn part(dir: &Path, name: &str, on_disk: &mut Option<Digest>, bytes: &[u8]) -> io::Result<()> {
+        let digest = Digest::of(bytes);
+        if *on_disk != Some(digest) {
+            write_file(&dir.join(name), bytes, true)?;
+            *on_disk = Some(digest);
+        }
+        Ok(())
+    }
+
+    fn remove_chat(&mut self, name: &str) -> io::Result<()> {
+        match fs::remove_file(self.dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => {
+                self.chats.remove(name);
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes what differs, in an order in which every step leaves a readable folder.
+    fn write(&mut self, look: Look) -> io::Result<()> {
+        let Look {
+            head,
+            cached,
+            fresh,
+            other,
+            rows,
+            people,
+        } = look;
+        let hidden = head.hidden.clone();
+        store::private_dir(&self.dir)?;
+        if !self.moving {
+            self.write_stub(&hidden)?;
+        }
+        let index = encode(&Index::of(head, &self.salt))?;
+        Self::part(&self.dir, INDEX, &mut self.index, &index)?;
+        if let Some(people) = people {
+            let bytes = encode(&people)?;
+            Self::part(&self.dir, PEOPLE, &mut self.people, &bytes)?;
+            self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
+        }
+        for (conv, stamp, mut chat) in fresh {
+            let name = self.name(&conv);
+            let bytes = encode(&chat)?;
+            let digest = Some(Digest::of(&bytes));
+            if self.chats.get(&name) != Some(&digest) {
+                write_file(&self.dir.join(&name), &bytes, false)?;
+                self.chats.insert(name, digest);
+            }
+            chat.messages = Vec::new();
+            self.made.insert(conv, Made { stamp, chat });
+        }
+        self.made.retain(|conv, _| cached.contains(conv));
+
+        let wanted: HashSet<String> = cached.iter().map(|c| self.name(c)).collect();
+        let surplus: Vec<String> = self
+            .chats
+            .keys()
+            .filter(|name| !wanted.contains(*name))
+            .cloned()
+            .collect();
+        // A conversation that is gone loses its file first; one that only lost its messages
+        // keeps it until its row is in `rows`.
+        let emptied: HashSet<String> = if surplus.is_empty() {
+            HashSet::new()
+        } else {
+            other.iter().map(|c| self.name(c)).collect()
+        };
+        for name in surplus.iter().filter(|n| !emptied.contains(*n)) {
+            self.remove_chat(name)?;
+        }
+        if let Some(rows) = rows {
+            let bytes = encode(&rows)?;
+            Self::part(&self.dir, ROWS, &mut self.rows, &bytes)?;
+            self.rows_made = Some(
+                rows.into_iter()
+                    .map(|r| (r.conversation.id.clone(), r))
+                    .collect(),
+            );
+        }
+        for name in surplus.iter().filter(|n| emptied.contains(*n)) {
+            self.remove_chat(name)?;
+        }
+
+        if self.moving {
+            match store::read_folder(&self.dir) {
+                Ok(folder) if folder.damaged.is_empty() => {
+                    self.write_stub(&hidden)?;
+                    self.moving = false;
+                }
+                _ => return Err(io::Error::other("the moved chat cache does not read back")),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The state of the background writer.
+pub(super) struct Writer {
+    /// The account whose cache is in the model, and whose files sign-out removes.
+    account: Option<String>,
+    /// [`zalor_model::State::changes`] that is on disk.
+    written: Option<u64>,
+    disk: Option<Disk>,
+}
+
+impl Writer {
+    pub(super) fn new(account: Option<String>) -> Self {
+        Self {
+            account,
+            written: None,
+            disk: None,
+        }
+    }
+
+    /// Puts the cache of an account that has just signed in into the model, before anything is
+    /// written over it.
+    fn read_back(&mut self, model: &SharedModel, data_dir: &Path) {
+        let signed_in = model
+            .lock()
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned());
+        let Some(uid) = signed_in else {
+            return;
+        };
+        if self.account.as_ref() == Some(&uid) {
+            return;
+        }
+        if let Some(snapshot) = open_account(data_dir, &uid) {
+            let mut core = model.lock();
+            let state = core.state_mut();
+            if state.account().map(|a| a.user_id.as_str()) != Some(uid.as_str()) {
+                return;
+            }
+            state.apply(ClientEvent::Restored(Box::new(snapshot)));
+        }
+        self.account = Some(uid);
+    }
+
+    pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) {
+        // Somebody else removed the folder: everything is to be written again.
+        if self
+            .disk
+            .as_ref()
+            .is_some_and(|d| d.index.is_some() && fs::symlink_metadata(d.dir.join(INDEX)).is_err())
+        {
+            self.disk = None;
+            self.written = None;
+        }
+        if self.written == Some(model.lock().state().changes()) {
+            return;
+        }
+        self.read_back(model, data_dir);
+        let uid = {
+            let core = model.lock();
+            let state = core.state();
+            state
+                .cache_head()
+                .map(|head| head.account.user_id.as_str().to_owned())
+        };
+        let Some(uid) = uid else {
+            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
+            let changes = model.lock().state().changes();
+            if let Some(uid) = self.account.take() {
+                remove_account(data_dir, &uid);
+            }
+            self.disk = None;
+            self.written = Some(changes);
+            return;
+        };
+        if self.disk.as_ref().is_none_or(|d| d.uid != uid) {
+            // Outside the lock: it reads every file once.
+            self.disk = Disk::open(data_dir, &uid);
+        }
+        let (changes, look) = {
+            let core = model.lock();
+            let state = core.state();
+            let head = state
+                .cache_head()
+                .filter(|head| head.account.user_id.as_str() == uid);
+            let Some(head) = head else {
+                return;
+            };
+            let look = self.disk.as_mut().map(|disk| disk.look(state, head));
+            (state.changes(), look)
+        };
+        let (Some(disk), Some(look)) = (self.disk.as_mut(), look) else {
+            // Not a plain id: nothing can be stored.
+            self.written = Some(changes);
+            return;
+        };
+        match disk.write(look) {
+            Ok(()) => {
+                self.written = Some(changes);
+                self.account = Some(uid);
+            }
+            Err(e) => log::warn!("cannot save the chat cache: {}", e.kind()),
+        }
+    }
+}

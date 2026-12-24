@@ -2,12 +2,14 @@
 //! messages of the conversations that were opened. The desktop app stores it on disk and restores
 //! it at startup, so the first frame needs no network.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
-use crate::ids::ConvId;
-use crate::segments::SegmentLog;
+use crate::ids::{ConvId, MsgId};
+use crate::segments::{CloudSegment, SegmentLog};
 use crate::starred::StarredMessage;
 use crate::vanish::VanishSnapshot;
 use crate::window::MessageWindow;
@@ -221,6 +223,68 @@ impl State {
                 window.requested = true;
             }
         }
+    }
+
+    /// The part of [`Self::snapshot`] that belongs to no single conversation, for a cache that
+    /// stores each conversation on its own: profiles, conversations, messages, mentions and
+    /// segments are empty, and `vanish` has the ttl of those messages only that no loaded
+    /// window holds ([`Self::cached_ttls`] has the others).
+    pub fn cache_head(&self) -> Option<Snapshot<()>> {
+        let account = self.account().or(self.kept_account.as_ref())?.clone();
+        let mut vanish = self.vanish.snapshot();
+        if !vanish.messages.is_empty() {
+            let held: HashSet<&MsgId> = self
+                .windows
+                .values()
+                .flat_map(MessageWindow::iter)
+                .filter_map(|m| m.server_id.as_ref())
+                .collect();
+            vanish.messages.retain(|(id, _)| !held.contains(id));
+        }
+        Some(Snapshot {
+            version: SNAPSHOT_VERSION,
+            account,
+            profiles: Vec::new(),
+            conversations: Vec::new(),
+            messages: (),
+            mentions: Vec::new(),
+            segments: SegmentLog::default(),
+            starred: self.stars.items().to_vec(),
+            notices: self.notices.saved(),
+            vanish,
+            hidden: self.hidden_snapshot(),
+        })
+    }
+
+    /// The names a snapshot keeps, in no order.
+    pub fn cached_profiles(&self) -> impl ExactSizeIterator<Item = &Profile> {
+        self.profiles.values()
+    }
+
+    /// Whether `conv` has an unread message that mentions the account.
+    pub fn cached_mention(&self, conv: &ConvId) -> bool {
+        self.list.mentions.contains(conv)
+    }
+
+    /// The verified stretches of `conv`'s history.
+    pub fn cached_segment(&self, conv: &ConvId) -> Option<&CloudSegment> {
+        self.segments.get(conv)
+    }
+
+    /// The ttl of the disappearing messages in `window`, by message id.
+    pub fn cached_ttls(&self, window: &MessageWindow) -> Vec<(MsgId, i64)> {
+        if !self.vanish.any_message() {
+            return Vec::new();
+        }
+        let mut ttls: Vec<(MsgId, i64)> = window
+            .iter()
+            .filter_map(|m| {
+                let ttl = self.message_ttl(m);
+                Some((m.server_id.clone()?, ttl)).filter(|(_, ttl)| *ttl > 0)
+            })
+            .collect();
+        ttls.sort();
+        ttls
     }
 
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.

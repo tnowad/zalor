@@ -1,0 +1,329 @@
+//! The local cache that makes startup instant: the chat list, names, avatar urls and the latest
+//! messages of every conversation that was opened, as a folder of files (0600) in the data dir
+//! (docs/chat-cache.md).
+//!
+//! [`restore`] runs before the window opens and before any network call, so the first frame
+//! already shows the chat list. [`CacheSaver`] keeps the files current in the background: it
+//! watches [`zalor_model::State::changes`], and at most once per interval writes the files
+//! whose content changed. When the account signs out, its files are removed.
+//!
+//! The cache also holds the ids of the hidden chats ([`zalor_model::Snapshot::hidden`]), so
+//! they stay out from the first frame: private like the rest of it, never logged, removed with
+//! it. A chat hidden on another device since it was written is shown until the server's
+//! `hiddenconvers/get-all` answers, which is the first call of the chat list.
+//!
+//! One folder per account, `<data dir>/chat-cache/<uid>/`, like the original's per-uid stores
+//! (`Database/_production/<uid>/`; docs/re/cache-system.md): signing in as another account does
+//! not discard this one's chats. The cache of the account of the stored session (else the most
+//! recently written one) is restored at start-up. The files of earlier versions,
+//! `chat-cache/<uid>.json` and `chat-cache.json`, are moved into the folder.
+
+mod store;
+#[cfg(test)]
+mod tests;
+mod writer;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime};
+
+use zalor_model::{ClientEvent, Snapshot};
+use zalor_ui::SharedModel;
+
+use store::{Single, beside};
+use writer::Writer;
+
+/// Messages kept per conversation: `new_msgcache.msgs_per_conv` of the original (68), the depth
+/// it rolls an inactive conversation down to. Conversations are bounded by
+/// [`zalor_model::MAX_CACHED_CONVERSATIONS`] (`new_msgcache.max_conv`, 1000). The original's
+/// `preload` (15 conversations read into memory at start) has no counterpart: the cache holds
+/// only conversations that were opened, all restored at once.
+pub const MESSAGES_PER_CONVERSATION: usize = 68;
+/// The file of the earliest versions, one for every account.
+const LEGACY_FILE: &str = "chat-cache.json";
+const DIR_NAME: &str = "chat-cache";
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// `<data dir>`, where the session is. `None` without a home directory.
+pub fn data_dir() -> Option<PathBuf> {
+    zalo_client::session::data_dir().ok()
+}
+
+fn plain(uid: &str) -> bool {
+    !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// `<data_dir>/chat-cache/<uid>`, the account's folder; `None` for a uid that is not a plain id
+/// (never a path).
+pub fn path_for(data_dir: &Path, uid: &str) -> Option<PathBuf> {
+    plain(uid).then(|| data_dir.join(DIR_NAME).join(uid))
+}
+
+/// `<folder>.json`: the whole cache of earlier versions, then the stub left in its place.
+fn single_path(folder: &Path) -> PathBuf {
+    beside(folder, ".json")
+}
+
+/// Everything that can hold chats of `uid`: the folder, the file beside it, and what an
+/// interrupted write or a damaged file left of either.
+pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
+    let Some(folder) = path_for(data_dir, uid) else {
+        return Vec::new();
+    };
+    let single = single_path(&folder);
+    let mut paths = vec![beside(&single, ".tmp")];
+    paths.extend(store::ASIDE.map(|suffix| beside(&single, suffix)));
+    paths.extend(store::ASIDE.map(|suffix| beside(&folder, suffix)));
+    paths.push(beside(&folder, ".new"));
+    paths.push(beside(&folder, ".old"));
+    // The folder before the stub: a folder without its stub is removed at the next start.
+    paths.push(folder);
+    paths.push(single);
+    paths
+}
+
+fn remove_account(data_dir: &Path, uid: &str) {
+    for path in account_paths(data_dir, uid) {
+        store::remove_path(&path);
+    }
+}
+
+/// Whether the folder is still wanted: its stub is where an earlier version would have left it.
+/// That version removes it when the account signs out or its data is removed.
+fn has_stub(folder: &Path) -> bool {
+    let single = single_path(folder);
+    fs::symlink_metadata(&single).is_ok()
+        || store::ASIDE
+            .iter()
+            .any(|suffix| fs::symlink_metadata(beside(&single, suffix)).is_ok())
+}
+
+/// Reads the cache at `folder` ([`path_for`]) and changes nothing. A missing or unreadable one
+/// gives `None`; a damaged conversation is left out.
+pub fn load(folder: &Path) -> Option<Snapshot> {
+    match store::read_single(&single_path(folder)) {
+        Single::Cache(snapshot) => Some(*snapshot),
+        _ if has_stub(folder) => store::read_folder(folder).ok().map(|f| f.snapshot),
+        _ => None,
+    }
+}
+
+/// [`load`] for the account that is going to write: what cannot be understood is set aside.
+fn open_account(data_dir: &Path, uid: &str) -> Option<Snapshot> {
+    let folder = path_for(data_dir, uid)?;
+    let single = single_path(&folder);
+    match store::read_single(&single) {
+        Single::Cache(snapshot) => return Some(*snapshot),
+        Single::Unreadable => {
+            store::set_aside(&single);
+        }
+        Single::Stub(_) | Single::Missing => {}
+    }
+    if !has_stub(&folder) {
+        return None;
+    }
+    match store::read_folder(&folder) {
+        Ok(read) => {
+            for damaged in &read.damaged {
+                store::set_aside(damaged);
+            }
+            Some(read.snapshot)
+        }
+        Err(store::Unusable::Damaged) => {
+            store::set_aside(&folder);
+            None
+        }
+        Err(store::Unusable::Empty) => None,
+    }
+}
+
+/// Replaces the account's cache with `snapshot`.
+pub fn save(folder: &Path, snapshot: &Snapshot) -> io::Result<()> {
+    let [new, old] = [".new", ".old"].map(|suffix| beside(folder, suffix));
+    store::remove_path(&new);
+    store::remove_path(&old);
+    store::write_folder(&new, snapshot)?;
+    // The stub first: the folder is never there without it.
+    store::write_file(
+        &single_path(folder),
+        &store::stub(snapshot.hidden.clone())?,
+        true,
+    )?;
+    if fs::symlink_metadata(folder).is_ok() {
+        fs::rename(folder, &old)?;
+    }
+    fs::rename(&new, folder)?;
+    store::remove_path(&old);
+    Ok(())
+}
+
+/// The accounts that have a cache, and when each was last written.
+fn accounts(data_dir: &Path) -> BTreeSet<(Option<SystemTime>, String)> {
+    let Ok(entries) = fs::read_dir(data_dir.join(DIR_NAME)) else {
+        return BTreeSet::new();
+    };
+    let names: BTreeSet<String> = entries
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter_map(|name| {
+            let uid = name.strip_suffix(".json").unwrap_or(&name);
+            plain(uid).then(|| uid.to_owned())
+        })
+        .collect();
+    let modified = |path: &Path| fs::symlink_metadata(path).ok()?.modified().ok();
+    names
+        .into_iter()
+        .filter_map(|uid| {
+            let folder = path_for(data_dir, &uid)?;
+            let at = modified(&folder).max(modified(&single_path(&folder)));
+            Some((at, uid))
+        })
+        .collect()
+}
+
+/// Removes what interrupted writes left, and the folders whose stub an earlier version removed.
+fn tidy(data_dir: &Path) {
+    for (_, uid) in accounts(data_dir) {
+        let Some(folder) = path_for(data_dir, &uid) else {
+            continue;
+        };
+        let [new, old] = [".new", ".old"].map(|suffix| beside(&folder, suffix));
+        store::remove_path(&new);
+        if fs::symlink_metadata(&folder).is_ok() {
+            store::remove_path(&old);
+        } else if store::is_real_dir(&old)
+            && let Err(e) = fs::rename(&old, &folder)
+        {
+            log::warn!("cannot put the chat cache back: {}", e.kind());
+        }
+        if store::is_real_dir(&folder) && !has_stub(&folder) {
+            store::remove_path(&folder);
+        }
+    }
+}
+
+/// The account to restore at start-up: the stored session's, else the one whose cache was
+/// written last (the account that was signed in when the session was lost).
+fn startup_account(data_dir: &Path) -> Option<String> {
+    let session = zalo_client::session::FileSessionStore::new(
+        data_dir.join(zalo_client::session::SESSION_FILE),
+    );
+    session
+        .stored_uid()
+        .or_else(|| accounts(data_dir).pop_last().map(|(_, uid)| uid))
+}
+
+/// Moves the single cache file of the earliest versions to its account, unless that account
+/// already has a cache. An unreadable one is set aside.
+fn adopt_legacy(data_dir: &Path) {
+    let legacy = data_dir.join(LEGACY_FILE);
+    let snapshot = match store::read_single(&legacy) {
+        Single::Cache(snapshot) => snapshot,
+        Single::Missing => return,
+        Single::Stub(_) | Single::Unreadable => {
+            store::set_aside(&legacy);
+            return;
+        }
+    };
+    if let Some(folder) = path_for(data_dir, snapshot.account.user_id.as_str())
+        && load(&folder).is_none()
+        && let Err(e) = save(&folder, &snapshot).and_then(|()| {
+            load(&folder)
+                .map(drop)
+                .ok_or_else(|| io::Error::other("it does not read back"))
+        })
+    {
+        log::warn!("cannot move the chat cache: {}", e.kind());
+        return;
+    }
+    store::remove_path(&legacy);
+}
+
+/// Puts the cached chat list of the account that starts into the model. Sends no command, so
+/// nothing touches the network. Returns the account's id when there was a cache.
+pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
+    tidy(data_dir);
+    adopt_legacy(data_dir);
+    let snapshot = open_account(data_dir, &startup_account(data_dir)?)?;
+    log::info!(
+        "chat cache: {} conversation(s), {} with messages",
+        snapshot.conversations.len(),
+        snapshot.messages.len()
+    );
+    let uid = snapshot.account.user_id.as_str().to_owned();
+    // `apply` of a `Restored` event never returns follow-up commands.
+    model
+        .lock()
+        .state_mut()
+        .apply(ClientEvent::Restored(Box::new(snapshot)));
+    Some(uid)
+}
+
+enum Ask {
+    /// Write now, then answer.
+    Flush(Sender<()>),
+    Stop,
+}
+
+/// Asks the writer to save without waiting for its interval: the app is being paused.
+#[derive(Clone)]
+pub struct CacheFlush(Sender<Ask>);
+
+impl CacheFlush {
+    /// Writes what changed, waiting for it at most `wait`.
+    pub fn flush(&self, wait: Duration) {
+        let (done, written) = mpsc::channel();
+        if self.0.send(Ask::Flush(done)).is_ok() {
+            let _ = written.recv_timeout(wait);
+        }
+    }
+}
+
+/// The background writer.
+pub struct CacheSaver {
+    ask: Sender<Ask>,
+    handle: JoinHandle<()>,
+}
+
+impl CacheSaver {
+    /// Saves into `data_dir`, one folder per account; `restored` is the account [`restore`]
+    /// found.
+    pub fn spawn(
+        model: SharedModel,
+        data_dir: PathBuf,
+        restored: Option<String>,
+    ) -> io::Result<Self> {
+        let (ask, rx) = mpsc::channel::<Ask>();
+        let handle = thread::Builder::new()
+            .name("zalor-cache".into())
+            .spawn(move || {
+                let mut writer = Writer::new(restored);
+                loop {
+                    let asked = rx.recv_timeout(SAVE_INTERVAL);
+                    writer.tick(&model, &data_dir);
+                    match asked {
+                        Ok(Ask::Flush(done)) => drop(done.send(())),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })?;
+        Ok(Self { ask, handle })
+    }
+
+    pub fn flusher(&self) -> CacheFlush {
+        CacheFlush(self.ask.clone())
+    }
+
+    /// Writes any last changes and stops.
+    pub fn finish(self) {
+        self.ask.send(Ask::Stop).ok();
+        if self.handle.join().is_err() {
+            log::warn!("the cache thread panicked");
+        }
+    }
+}

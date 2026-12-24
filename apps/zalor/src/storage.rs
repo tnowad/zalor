@@ -158,7 +158,9 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
         let dir = config.join(zalor_ui::account_prefs::DIR);
         files.push(dir.join(format!("{uid}.json")));
     }
-    let mut paths = Vec::new();
+    // The chat cache is more than its `<uid>.json`.
+    let mut paths = crate::cache::account_paths(data, uid);
+    files.retain(|file| !paths.contains(file));
     for file in files {
         // What a killed process left while writing it, and what was set aside as damaged.
         for suffix in [".tmp", ".bad"] {
@@ -622,6 +624,7 @@ mod tests {
         put(&d.data.join("recent-search").join("old.json"), 5);
         put(&d.data.join("sticker-store").join("old.json"), 60);
         put(&d.data.join("chat-cache").join("old.json"), 90);
+        put(&d.data.join("chat-cache").join("old").join("index"), 7);
         put(
             &d.data
                 .join("media")
@@ -653,7 +656,7 @@ mod tests {
         assert_eq!(r.other_account_count, 1);
         assert_eq!(
             r.other_accounts,
-            60 + 90 + 400 + 5,
+            60 + 90 + 7 + 400 + 5,
             "the old account's files; its keys stay"
         );
         // System: session, drafts, both chat caches' own (me.json is the snapshot), index, e2ee.

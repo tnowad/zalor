@@ -134,6 +134,40 @@ impl Conversation {
         }
     }
 
+    /// Whether a stored copy of `self` and of `other` would say the same: everything but `rev`.
+    pub fn same_stored(&self, other: &Self) -> bool {
+        // Every field is named, so that a new one cannot be forgotten here.
+        let Self {
+            id,
+            kind,
+            name,
+            avatar_url,
+            last_message,
+            last_activity,
+            unread,
+            marked_unread,
+            pin_ts,
+            tab,
+            top_members,
+            stranger,
+            special,
+            rev: _,
+        } = self;
+        *id == other.id
+            && *kind == other.kind
+            && *name == other.name
+            && *avatar_url == other.avatar_url
+            && *last_message == other.last_message
+            && *last_activity == other.last_activity
+            && *unread == other.unread
+            && *marked_unread == other.marked_unread
+            && *pin_ts == other.pin_ts
+            && *tab == other.tab
+            && *top_members == other.top_members
+            && *stranger == other.stranger
+            && *special == other.special
+    }
+
     pub fn is_group(&self) -> bool {
         matches!(self.kind, ConversationKind::Group { .. })
     }

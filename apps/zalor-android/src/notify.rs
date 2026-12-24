@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_backend::cache::CacheFlush;
 use zalor_model::{CallPhase, ConvId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
@@ -642,6 +643,16 @@ fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
     true
 }
 
+/// What saves the chat cache when the activity is paused.
+static SAVE_ON_PAUSE: Mutex<Option<CacheFlush>> = Mutex::new(None);
+/// How long pausing waits for that write: far longer than it takes, and short of the system's
+/// patience.
+const PAUSE_SAVE_WAIT: Duration = Duration::from_millis(500);
+
+pub fn on_pause(save: Option<CacheFlush>) {
+    *SAVE_ON_PAUSE.lock().unwrap_or_else(PoisonError::into_inner) = save;
+}
+
 fn reconnect(wanted: bool) {
     if wanted && let Some((model, ..)) = model() {
         model.lock().dispatch(zalor_model::Command::NetworkChanged);
@@ -682,6 +693,13 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         // Here, not on the next frame, which may only come when the user returns. The UI then
         // keeps the recording as a preview. Calls record through `CallAudio`, not this.
         zalor_audio::release_microphones();
+        let save = SAVE_ON_PAUSE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(save) = save {
+            save.flush(PAUSE_SAVE_WAIT);
+        }
     }
     let Some((model, _, waker)) = model() else {
         return;
