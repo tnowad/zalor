@@ -671,7 +671,8 @@ fn go_to_date_fits_every_size_and_asks_for_that_day() {
             let mut screen = Screen::new(size, touch, false);
             screen.view.toggle_search();
             screen.frames(3);
-            let at = screen.on_screen(icons::CALENDAR_BLANK);
+            screen.save("search-bar");
+            let at = screen.on_screen(t("chat.date_go"));
             screen.press(at);
             screen.on_screen(t("chat.date_go"));
             screen.on_screen(t("chat.date_show"));

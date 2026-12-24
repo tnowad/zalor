@@ -309,6 +309,7 @@ impl SearchBar {
             senders.insert(0, (me.clone(), t("search.you").to_owned()));
         }
         let chips = if own_chat { Chips::None } else { Chips::Sender };
+        self.filter_row.date_jump = true;
         self.filter_row.show(ui, &mut self.filter, chips, &senders);
     }
 
@@ -344,9 +345,6 @@ impl SearchBar {
                 };
                 if button(ui, crate::icons::X, t("chat.search_close"), true) {
                     self.close();
-                }
-                if button(ui, crate::icons::CALENDAR_BLANK, t("chat.date_go"), true) {
-                    moves.push(Move::PickDate);
                 }
                 let can = !self.nav.is_empty();
                 if button(ui, crate::icons::CARET_DOWN, t("chat.search_next"), can) {
@@ -401,6 +399,9 @@ impl SearchBar {
             });
         }
         self.show_filters(ui, state, conv);
+        if std::mem::take(&mut self.filter_row.date_jump_asked) {
+            moves.push(Move::PickDate);
+        }
         if escape {
             self.close();
         }
