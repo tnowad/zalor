@@ -1291,7 +1291,9 @@ fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
                 error: None,
             }
         }
-        ListCommand::Report { ticket, .. } => ListEvent::Reported { ticket },
+        ListCommand::Report { ticket, .. } | ListCommand::ReportMessage { ticket, .. } => {
+            ListEvent::Reported { ticket }
+        }
     };
     shared.emit(ClientEvent::List(event));
 }

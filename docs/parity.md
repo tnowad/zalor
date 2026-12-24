@@ -178,8 +178,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
 - [ ] Translate while typing (suggestion bar) — ❌ — Zalo AI translation, plan-gated (zCloud) — L — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
 - [x] Reply bar with cancel — ✅ — — — STR_QUOTE_*
-- [ ] Reply to a selected part of a message ("quote selected content") — ❌ — only whole-message replies — S — PC@12409180 (QuoteSelectedContent)
-- [ ] Double-click a message to reply (setting) — ❌ — — S — STR_DOUBLE_CLICK_REPLY @8641961
+- [x] Reply to a selected part of a message ("quote selected content") — ✅ — select text, right-click, Quote; text messages in unencrypted chats; no floating button or highlight on jump; unverified on the wire — — PC@12409180 (QuoteSelectedContent)
+- [x] Double-click a message to reply (setting) — ✅ — on by default as the PC; switch in Settings > General — — STR_DOUBLE_CLICK_REPLY @8641961
 - [x] Like button (send a thumbs-up) — ✅ — — — STR_COMPOSE_*
 - [x] Typing indicator sent and shown — ✅ — — — `/api/message/typing`
 - [x] Failed-send pill with retry — ✅ — — — PC@12409965 (ResendMessage)
@@ -188,22 +188,22 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Reply — ✅ — hover button and menu — — PC@12409738
 - [x] Forward (multi-target, optional note, E2EE aware) — ✅ — — — PC@12404345; Modal SHARE_MSG_COMPOSE
-- [ ] Forward multiple selected messages at once — ❌ — "Select message" offers copy and delete only — M — STR_FORWARD_MSG; `/api/message/mforward` (merge forward)
-- [ ] Recall (delete for everyone) of own messages — ❌ — realtime recalls from others work; the menu has no recall — S — PC@12408851 (RECALL_MSG), STR_RECALL_MSG_TOAST_EXPIRED_TIME @5341854; `/api/message/undo` 11779, `multi_undo`
+- [x] Forward multiple selected messages at once — ✅ — Share in selection mode, one `mforward` per message; unverified on the wire — — STR_FORWARD_MSG; `/api/message/mforward`
+- [x] Recall (delete for everyone) of own messages — ✅ — menu and selection mode, 24 h window; E2EE chats not handled; unverified on the wire — — PC@12408851 (RECALL_MSG); `/api/message/undo`, `multi_undo`
 - [x] Delete for me — ✅ — — — PC@12404163
-- [ ] Delete several selected messages — ❌ — see Select message — S — STR_DELETE_MSG, STR_RECALL_SELECTED_MSG
+- [x] Delete several selected messages — ✅ — delete for me, at most 50 — — STR_DELETE_MSG, STR_RECALL_SELECTED_MSG
 - [x] Pin / unpin message (group and 1-1), pin banner with list — ✅ — — — PC@12408261; `/api/board/topic/createv2`, `/api/friendboard/create`
 - [x] Copy text, copy selected text, copy link, open link — ✅ — — — msg_select.rs
 - [x] Copy image to clipboard — ✅ — Copy image in the file menu — — PC@12401661 (CopyMedia)
 - [ ] Copy message info / copy zCloud info — ⛔ — debug-style helper — — PC@12400856
-- [ ] Select several messages: copy text, range select with Shift — 🟡 — no forward, no recall, no star — M — PC@12412404 (SelectMessage)
+- [x] Select several messages: copy text, range select with Shift — ✅ — Share, Copy text, Recall, Delete, Cancel as in the PC bar (which has no star) — — PC@12412404 (SelectMessage)
 - [x] Save media / Save as / Show in folder / Open with — ✅ — — — PC@708891 (SaveMedia), PC@12413129
-- [ ] Star a message and the Starred messages tab — ❌ — — M — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769, STR_STAR_EMPTY_LIST
-- [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
+- [x] Star a message and the Starred messages tab — ✅ — local only, as on the PC — — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769
+- [x] Report a message — ✅ — menu item on the other person's message in a 1-1 chat, sent through the v2 report form with that message; no photos or several messages attached; unverified on the wire — — `/api/report/abuse-v2`; STR_REPORT_*
 - [ ] Translate a message (Zalo AI, with copy / hide translation) — ❌ — — L — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
-- [ ] Create a reminder from a message — ❌ — reminders are created from the board, not from a message — S — PC@12402838 (CreateReminder)
-- [ ] Create a task (to-do) from a message / assign — ❌ — — M — PC@12400001 (AssignTask)
-- [ ] View message details (sender, times, delivered / seen list) — 🟡 — group "Read by" and 1-1 seen dialogs exist; no general message details — S — PC@12415809, Modal MSG_DETAIL @8816518
+- [x] Create a reminder from a message — ✅ — menu item on text messages; the time is not read out of the text — — PC@12402838 (CreateReminder)
+- [x] Create a task (to-do) from a message / assign — ✅ — menu item: the message (or selected text) with the mentioned members as assignees; unverified on the wire — — PC@12400001 (AssignTask)
+- [x] View message details (sender, times, delivered / seen list) — ✅ — "View details" in the menu; "received" means members who have not read it — — PC@12415809, Modal MSG_DETAIL @8816518
 - [ ] Select and copy text from a photo (OCR) — ❌ — — L — STR_OCR_COPY_SELECTED_CONTENT @5560777
 - [x] Reaction menu with all icons and "remove my reactions" — ✅ — — — STR_REACTION_BT
 - [ ] Auto-translate whole conversation (language pair, "translate received messages") — ❌ — plan-gated — L — STR_AI_TRANS_SETTINGS_TITLE, STR_AI_TRANS_PROMOTE_AUTO_DESC
@@ -359,7 +359,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Privacy: how others find me (phone, QR, group, name card) and friend-request sources — ✅ — Settings > Privacy — — STR_PRIVACY_SEARCH_SOURCE_TITLE @8723611, STR_PRIVACY_ALLOW_FR_REQ_TITLE
 - [x] Privacy: "people you may know" suggestions on/off — ✅ — Settings > Privacy — — STR_PRIVACY_RECCOMEND
 - [x] Privacy: blocked-messages list and add to block list — ✅ — Settings > Privacy > Block messages; add by a friend's name or by phone number — — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
-- [x] Typing indicator toggle, double-click reply, mention suggestions, sticker suggestions — ✅ — Settings > General; link previews have no switch (dismissed per message) — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY, STR_SETTING_SUGGEST_MENTION_TITLE
+- [x] Typing indicator toggle, double-click reply switch, mention suggestions, sticker suggestions — ✅ — Settings > General; link previews have no switch (dismissed per message) — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY, STR_SETTING_SUGGEST_MENTION_TITLE
 - [x] "Separate Focused and Other tabs" setting — ✅ — Settings > General, stored on the account (`archived_chat_status`, unverified) — — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
 - [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`

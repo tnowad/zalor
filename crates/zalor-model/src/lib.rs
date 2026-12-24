@@ -66,6 +66,7 @@ pub use contacts::{
     Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
     FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, Resolution,
 };
+pub mod partial_quote;
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,

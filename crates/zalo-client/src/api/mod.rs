@@ -56,6 +56,8 @@ pub mod quick_messages;
 #[cfg(feature = "unverified-api")]
 pub mod reaction_icons;
 #[cfg(feature = "unverified-api")]
+pub mod report;
+#[cfg(feature = "unverified-api")]
 pub mod row_actions;
 // The personal To-do board (`docs/re/todo.md`); unverified.
 #[cfg(feature = "unverified-api")]

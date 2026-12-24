@@ -179,6 +179,7 @@ fn quote_wire<T: Transport + 'static>(live: &Live<T>, group: Option<&str>, q: &Q
         msg_type: q.msg_type,
         ts: q.ts.millis(),
         text: q.text.clone(),
+        partial: q.partial.map(|p| (p.pos, p.len)),
         attach: recent
             .as_ref()
             .filter(|_| q.msg_type != zalo_client::api::composer::CLIENT_MSG_TEXT)

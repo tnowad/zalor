@@ -107,6 +107,13 @@ pub enum LogAction {
     },
     /// Reply to the message with this row id (the composer shows a quote chip).
     Reply(u64),
+    /// Reply to the selected part of a message (the composer quotes just that part).
+    ReplyToSelection {
+        uid: u64,
+        selected: String,
+        /// Where the selection starts, in UTF-16 units.
+        at: u32,
+    },
     /// A vote, unvote or "details" on a poll bubble (`group_tools::cards::poll_widget`).
     Poll {
         poll: PollId,
@@ -116,6 +123,17 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// The "Message detail" dialog of this message.
+    Details(u64),
+    /// Report this message.
+    Report(u64),
+    /// Open the reminder dialog filled in from this message.
+    Remind(u64),
+    /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
+    AssignTask {
+        uid: u64,
+        selected: Option<String>,
+    },
     /// Recall these own messages for everyone, without asking (the context menu's Recall).
     Recall(Vec<u64>),
     /// Selection mode: ask, then recall these rows for everyone.
@@ -2589,6 +2607,8 @@ fn paint_row(
     } else {
         Sense::click()
     };
+    // Under the bubble, so only the row's free space beside it is left to this.
+    let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
     let response = ui.interact(bubble, ui.scope_id().with(("bubble", m.uid)), sense);
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
@@ -2597,31 +2617,41 @@ fn paint_row(
         msg_select::row_overlay(ui, m.uid, rect, bubble);
         return actions;
     }
-    if matches!(layout.visual, Visual::Text)
-        && m.server_id.is_some()
-        && response.double_clicked()
-        && double_click_reply(ui.ctx())
-    {
-        actions.push(LogAction::Reply(m.uid));
-    }
     actions.extend(hover_actions(
         ui, state, conv, m, bubble, &response, buttons,
     ));
+    // "Double click near a message to reply": beside the bubble, or in a text bubble off its
+    // text (a double click on the text selects a word).
+    let off_text = matches!(layout.visual, Visual::Text)
+        && response.double_clicked()
+        && response
+            .interact_pointer_pos()
+            .is_some_and(|p| !text_area(layout, bubble).contains(p));
+    if (beside.double_clicked() || off_text)
+        && m.server_id.is_some()
+        && !matches!(m.body, MessageBody::Recalled)
+        && crate::msg_menu::double_click_reply(ui.ctx())
+    {
+        actions.push(LogAction::Reply(m.uid));
+    }
     actions
 }
 
-fn double_click_reply_id() -> egui::Id {
-    egui::Id::unique("zalor-double-click-reply")
-}
-
-/// The "Double-click to reply" setting, handed in by the app each frame (on by default).
-pub(crate) fn set_double_click_reply(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(double_click_reply_id(), on));
-}
-
-fn double_click_reply(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(double_click_reply_id()))
-        .unwrap_or(true)
+/// Where a text bubble's words are painted: under the sender name and the quote.
+fn text_area(layout: &RowLayout, bubble: Rect) -> Rect {
+    let mut y = bubble.min.y + layout.pad.y;
+    if !layout.sender_above
+        && let Some(sender) = &layout.sender
+    {
+        y += sender.size().y + NAME_GAP;
+    }
+    if layout.quote {
+        y += QUOTE_HEIGHT + QUOTE_GAP;
+    }
+    Rect::from_min_size(
+        Pos2::new(bubble.min.x + layout.pad.x, y),
+        layout.body.size(),
+    )
 }
 
 /// The role of `m`'s sender when `conv` highlights the owner's and admins' messages
@@ -3511,7 +3541,20 @@ fn menu_items(
         }
         star_item(ui, state, conv, m, actions);
     }
-    if reactable && ui.button(t("common.reply")).clicked() {
+    // With part of the text selected, "Quote" takes the place of "Reply".
+    let part = found.selected.as_deref().filter(|selected| {
+        crate::msg_menu::partial_quote_of(state, conv, m, selected, found.selected_at).is_some()
+    });
+    if let Some(selected) = part.filter(|_| reactable) {
+        if ui.button(t("msg.quote_selected")).clicked() {
+            actions.push(LogAction::ReplyToSelection {
+                uid: m.uid,
+                selected: selected.to_owned(),
+                at: found.selected_at,
+            });
+            ui.close();
+        }
+    } else if reactable && ui.button(t("common.reply")).clicked() {
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
@@ -3556,6 +3599,7 @@ fn menu_items(
         ui.close();
     }
     attachment_items(ui, m, actions);
+    crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
         // `RecallMessage` (danger) comes before "Delete for me" in the original's menu order
@@ -4770,39 +4814,6 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_on_a_text_bubble_replies_unless_switched_off() {
-        let state = text_state("hello there, this is a line of text");
-        let replies = |on: bool| {
-            let ctx = harness();
-            set_double_click_reply(&ctx, on);
-            let mut log = MessageLog::default();
-            for _ in 0..4 {
-                frame_with(&ctx, &mut log, &state, vec![]);
-            }
-            let mut replied = false;
-            for y in (270_u16..330).step_by(4) {
-                let at = Pos2::new(90.0, f32::from(y));
-                let click = vec![pointer(at, true), pointer(at, false)];
-                for events in [vec![egui::Event::PointerMoved(at)], click.clone(), click] {
-                    let raw = egui::RawInput {
-                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
-                        events,
-                        ..Default::default()
-                    };
-                    let mut out = ctx.run_ui(raw, |ui| {
-                        let actions = log.show(ui, &state, &ConvId::new("a"));
-                        replied |= actions.iter().any(|a| matches!(a, LogAction::Reply(_)));
-                    });
-                    out.textures_delta.clear();
-                }
-            }
-            replied
-        };
-        assert!(replies(true));
-        assert!(!replies(false));
-    }
-
-    #[test]
     fn dragging_across_text_selects_it_and_a_link_click_opens() {
         let state = text_state("see https://example.com/x now");
         let ctx = harness();
@@ -4861,6 +4872,50 @@ mod tests {
             }
         }
         assert!(opened, "clicking the link opens it");
+    }
+
+    #[test]
+    fn a_double_click_beside_a_message_replies_unless_turned_off() {
+        let state = text_state("hello there");
+        let replies = |on: bool| {
+            let ctx = harness();
+            crate::msg_menu::set_double_click_reply(&ctx, on);
+            let mut log = MessageLog::default();
+            for _ in 0..4 {
+                frame_with(&ctx, &mut log, &state, vec![]);
+            }
+            let mut replied = false;
+            for y in (270_u16..350).step_by(6) {
+                // Far to the right of the incoming bubble.
+                let at = Pos2::new(600.0, f32::from(y));
+                for events in [
+                    vec![egui::Event::PointerMoved(at)],
+                    vec![pointer(at, true)],
+                    vec![pointer(at, false)],
+                    vec![pointer(at, true)],
+                    vec![pointer(at, false)],
+                ] {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        replied |= log
+                            .show(ui, &state, &ConvId::new("a"))
+                            .iter()
+                            .any(|a| matches!(a, LogAction::Reply(_)));
+                    });
+                    out.textures_delta.clear();
+                }
+                if replied {
+                    break;
+                }
+            }
+            replied
+        };
+        assert!(replies(true));
+        assert!(!replies(false));
     }
 
     #[test]

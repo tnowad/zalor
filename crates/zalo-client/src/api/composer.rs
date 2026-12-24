@@ -138,6 +138,8 @@ pub struct QuoteWire {
     /// `qmsgAttach`: JSON text of the quoted attachment. PC sends it for groups when it has
     /// one and always for non-text quotes.
     pub attach: Option<String>,
+    /// `qmsgPartialQuote`: `(pos, len)` in UTF-16 units of the selected part of `text`.
+    pub partial: Option<(u32, u32)>,
 }
 
 /// What every formatted send can carry on top of its base params.
@@ -288,6 +290,12 @@ fn quote_tail(p: &mut Params, quote: &QuoteWire, extras: &RichExtras, group: boo
     }
     if group && !extras.mentions.is_empty() {
         p.set("mentionInfo", mention_info_json(&extras.mentions));
+    }
+    if let Some((pos, len)) = quote.partial {
+        p.set(
+            "qmsgPartialQuote",
+            format!(r#"{{"pos":{pos},"len":{len}}}"#),
+        );
     }
     p.set("ttl", 0);
 }

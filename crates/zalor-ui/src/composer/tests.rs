@@ -273,6 +273,7 @@ fn quote_goes_with_the_next_send() {
         msg_type: 1,
         text: "gốc".into(),
         preview: "gốc".into(),
+        partial: None,
     };
     let ctx = rig.ctx.clone();
     rig.composer
@@ -547,6 +548,7 @@ fn a_reply_is_reported_with_the_text() {
         msg_type: 1,
         text: "x".into(),
         preview: "x".into(),
+        partial: None,
     };
     rig.composer.set_quote(&rig.ctx, &ConvId::new("u:2"), quote);
     let out = rig.frame_with_links("u:2", vec![Event::Text("a".into())]);
