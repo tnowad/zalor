@@ -36,6 +36,7 @@ impl<P: Platform> Runner<P> {
                 }
             }
             Command::Logout => self.logout().await,
+            Command::Accounts(c) => self.accounts(c).await,
             Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {

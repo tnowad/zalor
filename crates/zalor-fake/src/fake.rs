@@ -389,7 +389,8 @@ impl Backend for FakeBackend {
                     message: "Not simulated in the demo.".into(),
                 }),
                 Command::SendTyping { .. } | Command::LoadLastOnline { .. } => {}
-                Command::NetworkChanged => {}
+                // The fake has the one account.
+                Command::NetworkChanged | Command::Accounts(_) => {}
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }

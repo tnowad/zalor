@@ -20,6 +20,9 @@ impl<P: Platform> Runner<P> {
             expired_rx,
             session_gen: 0,
             account: None,
+            profile: None,
+            has_others: false,
+            gate: None,
             ended: Vec::new(),
             live: None,
             receipts_task: None,
@@ -153,6 +156,8 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn log_in_again(&mut self) {
         let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
+        // With several accounts, this one stays on the list to come back to.
+        self.park_if_several().await;
         let p = self.platform.clone();
         let cleared = blocking(move || {
             // A session being saved must not come back after this.
@@ -166,6 +171,7 @@ impl<P: Platform> Runner<P> {
                 message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
+        self.announce_accounts().await;
         self.start_qr();
     }
 
@@ -189,6 +195,7 @@ impl<P: Platform> Runner<P> {
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
+        self.profile = None;
         let ended = std::mem::take(&mut self.ended);
         let p = self.platform.clone();
         let account = uid.clone();
@@ -205,6 +212,8 @@ impl<P: Platform> Runner<P> {
             // start finishes.
             if let Some(uid) = &account {
                 sign_out::owe(&*p, uid);
+                // Its copy among the remembered accounts, if there is one.
+                p.unpark_session(uid);
             }
             p.clear_session()
         })
@@ -220,6 +229,7 @@ impl<P: Platform> Runner<P> {
         self.emit(ClientEvent::LoggedOut {
             reason: Some(LOGGED_OUT.into()),
         });
+        self.announce_accounts().await;
         let p = self.platform.clone();
         let removed = tokio::task::spawn_blocking(move || sign_out::run(&*p, uid.as_deref()));
         if let Err(e) = removed.await {

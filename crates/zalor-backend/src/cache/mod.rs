@@ -444,9 +444,24 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
     Some(uid)
 }
 
+/// Writes what an account had when another took over ([`zalor_model::State::on_leave`]).
+fn save_leaving(data_dir: &Path, snapshot: &Snapshot) {
+    let Some(folder) = path_for(data_dir, snapshot.account.user_id.as_str()) else {
+        return;
+    };
+    let signed_out = files();
+    if !signed_out.contains(&folder)
+        && let Err(e) = save(&folder, snapshot)
+    {
+        log::warn!("cannot save the chat cache: {}", e.kind());
+    }
+}
+
 /// What wakes the writer.
 enum Ask {
     Changed,
+    /// Another account takes over: this is what the one before had, written at once.
+    Leaving(Box<Snapshot>),
     /// Write now, then answer.
     Flush(Sender<()>),
     Stop,
@@ -511,6 +526,10 @@ impl CacheSaver {
         let counted = Arc::clone(&ticks);
         // Before any event is applied: nothing is acknowledged that was not handed here.
         model.lock().state_mut().keep_save_marks();
+        let leaving = ask.clone();
+        model.lock().state_mut().on_leave(Arc::new(move |snapshot| {
+            leaving.send(Ask::Leaving(Box::new(snapshot))).ok();
+        }));
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
@@ -520,11 +539,16 @@ impl CacheSaver {
                     let next = wait(&rx, interval, retry);
                     // Before reading the model: a change from here on wakes it again.
                     pending.store(false, Ordering::SeqCst);
+                    // Before the look: were it the same account again, the model is newer.
+                    if let Next::Leaving(snapshot) = &next {
+                        save_leaving(&data_dir, snapshot);
+                    }
                     retry = !writer.tick(&model, &data_dir);
                     #[cfg(test)]
                     counted.fetch_add(1, Ordering::SeqCst);
                     match next {
                         Next::Write => {}
+                        Next::Leaving(_) => {}
                         Next::Answer(done) => drop(done.send(())),
                         Next::Stop => break,
                     }
@@ -561,6 +585,7 @@ impl Drop for CacheSaver {
 /// What the writer does once it has looked.
 enum Next {
     Write,
+    Leaving(Box<Snapshot>),
     Answer(Sender<()>),
     Stop,
 }
@@ -571,12 +596,14 @@ fn wait(rx: &Receiver<Ask>, interval: Duration, retry: bool) -> Next {
     if !retry {
         match rx.recv() {
             Ok(Ask::Changed) => {}
+            Ok(Ask::Leaving(snapshot)) => return Next::Leaving(snapshot),
             Ok(Ask::Flush(done)) => return Next::Answer(done),
             Ok(Ask::Stop) | Err(_) => return Next::Stop,
         }
     }
     match rx.recv_timeout(interval) {
         Ok(Ask::Changed) | Err(RecvTimeoutError::Timeout) => Next::Write,
+        Ok(Ask::Leaving(snapshot)) => Next::Leaving(snapshot),
         Ok(Ask::Flush(done)) => Next::Answer(done),
         Ok(Ask::Stop) | Err(RecvTimeoutError::Disconnected) => Next::Stop,
     }

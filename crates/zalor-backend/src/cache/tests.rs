@@ -1441,3 +1441,29 @@ fn one_to_one_messages_outlive_a_run_of_an_earlier_version() {
     assert_eq!(ids, ["961"]);
     assert!(now.conversations.iter().any(|c| c.id == conv));
 }
+
+#[test]
+fn switching_accounts_writes_the_old_ones_last_changes_at_once() {
+    let data = dir("switch");
+    let model = populated_as("1");
+    // An interval that never passes: only the switch can get it written.
+    let saver = CacheSaver::spawn_every(
+        std::time::Duration::from_secs(3600),
+        model.clone(),
+        data.path().to_owned(),
+        None,
+    )
+    .unwrap();
+    let had = snapshot_of(&model);
+    apply(
+        &model,
+        ClientEvent::AccountSwitched {
+            next: Some(account("2")),
+            cache: None,
+        },
+    );
+    saver.finish();
+    let folder = path_for(data.path(), "1").unwrap();
+    let written = load(&folder).expect("account 1 was saved");
+    assert_eq!(comparable(written).conversations, had.conversations);
+}

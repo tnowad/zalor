@@ -133,7 +133,7 @@ pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
 pub use window_state::WindowState;
-pub use wiring::{CommandSink, EventSink, Waker, event_channel};
+pub use wiring::{CommandSink, EventGate, EventSink, Waker, event_channel};
 
 use app::WindowSpec;
 #[cfg(not(target_arch = "wasm32"))]

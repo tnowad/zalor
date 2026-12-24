@@ -10,5 +10,6 @@ pub(super) mod phone_sync;
 pub(super) mod qr;
 pub(super) mod runner;
 pub(super) mod sign_in;
+mod switch;
 
 use super::{EventSink, Live, LoggedIn, Platform, Runner, blocking, emit_to, map, signed_in};

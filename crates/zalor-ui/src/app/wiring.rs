@@ -9,7 +9,7 @@
 //! None of these types expose egui, so the app crate does not need to depend on it.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use zalor_model::{ClientEvent, Command};
 
@@ -52,11 +52,46 @@ pub struct EventSink {
     tx: Sender<ClientEvent>,
     /// Set on the web, where no model thread wakes the UI after the event is applied.
     waker: Option<Waker>,
+    /// See [`EventSink::gated`].
+    closed: Option<Arc<RwLock<bool>>>,
+}
+
+/// Closes a [gated](EventSink::gated) sink.
+#[derive(Clone, Debug)]
+pub struct EventGate(Arc<RwLock<bool>>);
+
+impl EventGate {
+    /// Nothing sent through the gated sink or its clones arrives from here on.
+    pub fn close(&self) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = true;
+    }
 }
 
 impl EventSink {
+    /// A sink of its own for one sign-in, which its tasks keep: once another account takes
+    /// over, what they still report must not reach it.
+    pub fn gated(&self) -> (Self, EventGate) {
+        let closed = Arc::new(RwLock::new(false));
+        let sink = Self {
+            closed: Some(closed.clone()),
+            ..self.clone()
+        };
+        (sink, EventGate(closed))
+    }
+
     /// Sends `event`. Returns `false` once the model thread is gone.
     pub fn send(&self, event: ClientEvent) -> bool {
+        // Held while sending, so a close waits for what is being sent.
+        let _open = match &self.closed {
+            Some(closed) => {
+                let closed = closed.read().unwrap_or_else(PoisonError::into_inner);
+                if *closed {
+                    return true;
+                }
+                Some(closed)
+            }
+            None => None,
+        };
         let sent = self.tx.send(event).is_ok();
         if let Some(waker) = &self.waker {
             waker.wake();
@@ -77,7 +112,14 @@ impl EventSink {
 /// Creates the client → model event channel.
 pub fn event_channel() -> (EventSink, Receiver<ClientEvent>) {
     let (tx, rx) = mpsc::channel();
-    (EventSink { tx, waker: None }, rx)
+    (
+        EventSink {
+            tx,
+            waker: None,
+            closed: None,
+        },
+        rx,
+    )
 }
 
 /// Where the UI sends [`Command`]s. Sending must not block the frame.

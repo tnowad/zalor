@@ -21,6 +21,7 @@ use zalo_client::api::{
 use zalo_client::http::{HttpRequest, HttpResponse};
 use zalo_client::imei::{DeviceId, zalo_pc_user_agent};
 use zalo_client::login::qr::QrOptions;
+use zalo_client::roster::Remembered;
 use zalo_client::sync2::{
     HistoryStore, IDENTITY_FILE, SyncResult, SyncedConversation, SyncedMessage,
 };
@@ -140,7 +141,11 @@ struct TestPlatform {
     connector: FakeConnector,
     queues: Arc<MemoryQueueStore>,
     sync_root: PathBuf,
+    /// The accounts remembered beside the stored session.
+    parked: Arc<Mutex<Parked>>,
 }
+
+type Parked = std::collections::BTreeMap<String, (Session, Remembered)>;
 
 impl Platform for TestPlatform {
     type Transport = Arc<ScriptedTransport>;
@@ -162,6 +167,47 @@ impl Platform for TestPlatform {
         self.cleared
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *self.store.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn remembered(&self) -> Vec<Remembered> {
+        let parked = self.parked.lock().unwrap();
+        parked.values().map(|(_, label)| label.clone()).collect()
+    }
+
+    fn park_session(&self, label: &Remembered) -> zalo_client::Result<()> {
+        if let Some(s) = self.store.lock().unwrap().clone() {
+            let label = label.clone();
+            self.parked
+                .lock()
+                .unwrap()
+                .insert(s.uid.clone(), (s, label));
+        }
+        Ok(())
+    }
+
+    fn activate_session(&self, uid: &str) -> zalo_client::Result<()> {
+        let next = self.parked.lock().unwrap().remove(uid);
+        let Some((session, _)) = next else {
+            return Err(zalo_client::Error::Storage("not remembered".into()));
+        };
+        *self.store.lock().unwrap() = Some(session);
+        Ok(())
+    }
+
+    fn unpark_session(&self, uid: &str) {
+        let active = self.store.lock().unwrap().as_ref().map(|s| s.uid.clone());
+        if active.as_deref() == Some(uid) {
+            self.parked.lock().unwrap().remove(uid);
+        }
+    }
+
+    fn forget_session(&self, uid: &str) -> zalo_client::Result<()> {
+        self.parked.lock().unwrap().remove(uid);
+        let mut store = self.store.lock().unwrap();
+        if store.as_ref().is_some_and(|s| s.uid == uid) {
+            *store = None;
+        }
         Ok(())
     }
 
@@ -263,6 +309,8 @@ struct Harness {
     http: Arc<ScriptedTransport>,
     server: FakeServer,
     store: Arc<Mutex<Option<Session>>>,
+    /// The other remembered accounts.
+    parked: Arc<Mutex<Parked>>,
     cleared: Arc<std::sync::atomic::AtomicUsize>,
     rt: tokio::runtime::Runtime,
     /// The platform's data directory (sync key, synced history).
@@ -361,7 +409,9 @@ impl Harness {
         let dir = TempDir::new("zalor-desktop");
         prepare(dir.path());
         let cleared = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let parked: Arc<Mutex<Parked>> = Arc::default();
         let platform = TestPlatform {
+            parked: parked.clone(),
             store: store.clone(),
             cleared: cleared.clone(),
             device: device.clone(),
@@ -381,6 +431,7 @@ impl Harness {
             http,
             server,
             store,
+            parked,
             cleared,
             rt: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -638,6 +689,7 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     }
 }
 
+mod accounts;
 mod chat_list;
 mod delivery;
 mod e2ee;

@@ -41,6 +41,7 @@ impl<P: Platform> Runner<P> {
             }
             Ok(None) => {
                 self.emit(ClientEvent::SessionUnavailable { reason: None });
+                self.announce_accounts().await;
                 self.start_qr();
             }
             Err(e) => {
@@ -48,6 +49,7 @@ impl<P: Platform> Runner<P> {
                 self.emit(ClientEvent::SessionUnavailable {
                     reason: Some(t(phrases::SESSION_UNREADABLE).into()),
                 });
+                self.announce_accounts().await;
                 self.start_qr();
             }
         }
@@ -169,6 +171,10 @@ impl<P: Platform> Runner<P> {
             }
         };
         let account = map::account(&session.uid, me.as_ref());
+        self.remember_sign_in(&account).await;
+        // Its own sink: what this sign-in reports after another account took over is dropped.
+        let (events, gate) = self.events.gated();
+        self.gate = Some(gate);
         let p = self.platform.clone();
         let uid = session.uid.clone();
         // Signed in again: a removal still owed to an earlier sign-out is off.
@@ -223,7 +229,7 @@ impl<P: Platform> Runner<P> {
             task_setting: Mutex::new(session.task_setting.clone()),
             api,
             codec,
-            events: self.events.clone(),
+            events,
             names: Mutex::new(Names::new()),
             phone_found: Mutex::default(),
             list_cache: Mutex::new(list_cache),
@@ -255,6 +261,7 @@ impl<P: Platform> Runner<P> {
         self.start_calls(&live);
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        self.announce_accounts().await;
         // Before any chat data: no chat is shown until the hidden ones are known.
         self.emit(ClientEvent::List(zalor_model::ListEvent::HiddenPending));
         self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
@@ -337,7 +344,7 @@ impl<P: Platform> Runner<P> {
         let (tx, rx) = mpsc::unbounded_channel();
         let driver = call::CallDriver::new(
             live.imei.clone(),
-            self.events.clone(),
+            live.events.clone(),
             |id| map::conv_id(ThreadKind::User, id),
             call::CpalIo,
         )
