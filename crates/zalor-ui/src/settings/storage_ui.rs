@@ -211,7 +211,7 @@ fn history_limits(ui: &mut Ui, files: &mut FilePrefs) {
     let all = || t("storage.history_all").to_owned();
     card(ui, t("storage.history_title"), |ui| {
         let label = t("storage.history_max");
-        section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+        section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
             let options = HISTORY_SIZES_MB.map(|mb| match mb {
                 0 => (mb, all()),
                 mb if mb < 1024 => (mb, format!("{mb} MB")),
@@ -224,7 +224,7 @@ fn history_limits(ui: &mut Ui, files: &mut FilePrefs) {
             );
         });
         let label = t("storage.history_age");
-        section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+        section::setting(ui, label, None, HISTORY_CONTROL, |ui| {
             let options = HISTORY_DAYS.map(|days| match days {
                 0 => (days, all()),
                 365 => (days, t("storage.history_year").to_owned()),
@@ -385,6 +385,8 @@ fn row(
 
 /// About what a button and a size at the right of an overview row take.
 const ROW_CONTROL: f32 = 230.0;
+/// Wide enough for "Everything".
+const HISTORY_CONTROL: f32 = 120.0;
 
 /// `part` of `whole` as "3.2%".
 fn percent(part: u64, whole: u64) -> String {
