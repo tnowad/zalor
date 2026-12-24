@@ -1467,3 +1467,81 @@ fn switching_accounts_writes_the_old_ones_last_changes_at_once() {
     let written = load(&folder).expect("account 1 was saved");
     assert_eq!(comparable(written).conversations, had.conversations);
 }
+
+/// A message that panics while it is applied: the others are saved and acknowledged, it is kept
+/// in the folder, and a recall or the account's removal takes it away again.
+#[test]
+fn a_message_that_panics_is_kept_aside_and_does_not_hold_the_queue_back() {
+    let d = dir("aside");
+    let model = populated();
+    model.lock().state_mut().keep_save_marks();
+    let mut writer = save_model(&model, d.path());
+    for i in 0..40 {
+        let mut bad = message(&format!("9{i}"), 20_000);
+        bad.body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+        apply(
+            &model,
+            ClientEvent::MessageReceived {
+                conv: ConvId::new("g:2"),
+                message: bad,
+            },
+        );
+        writer.tick(&model, d.path());
+    }
+    receive(&model, "g:2", "990");
+    writer.tick(&model, d.path());
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
+    let aside = folder(d.path()).join("set-aside");
+    assert_eq!(fs::read_dir(&aside).unwrap().count(), 32, "bounded");
+    assert!(aside.join("39.json").exists() && !aside.join("7.json").exists());
+
+    apply(
+        &model,
+        ClientEvent::MessageRecalled {
+            conv: ConvId::new("g:2"),
+            msg: MsgId::new("990"),
+        },
+    );
+    writer.tick(&model, d.path());
+    assert_eq!(fs::read_dir(&aside).unwrap().count(), 0);
+    assert!(account_paths(d.path(), "me").contains(&folder(d.path())));
+}
+
+/// A cached conversation that panics while it is restored: its file is set aside, and the next
+/// start is an ordinary one.
+#[test]
+fn a_cached_chat_that_panics_is_set_aside() {
+    let d = dir("cached-panic");
+    let mut snapshot = snapshot_of(&populated());
+    for cached in &mut snapshot.messages {
+        if cached.conv == ConvId::new("g:2") {
+            cached.messages[0].body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+        }
+    }
+    save(&folder(d.path()), &snapshot).unwrap();
+    let file = chat_file(d.path(), "g:2");
+    let (model, _) = quiet_model();
+    restore(&model, d.path()).unwrap();
+    save_model(&model, d.path());
+    assert!(beside(&file, ".unreadable").exists() && !file.exists());
+    let (next, _) = quiet_model();
+    restore(&next, d.path()).unwrap();
+    assert!(next.lock().state_mut().take_rejected().is_empty());
+    assert_eq!(messages_in(&loaded(d.path()), "g:1"), 68);
+}
+
+/// A part whose parser panics counts as damaged.
+#[test]
+fn a_file_that_panics_the_parser_is_damaged() {
+    struct Panics;
+    impl<'de> serde::Deserialize<'de> for Panics {
+        fn deserialize<D: serde::Deserializer<'de>>(_: D) -> Result<Self, D::Error> {
+            panic!("the panic a test asked for");
+        }
+    }
+    let d = dir("parser-panic");
+    fs::write(d.path().join("part"), "1").unwrap();
+    let mut damaged = Vec::new();
+    assert!(store::read_part::<Panics>(d.path(), "part", &mut damaged).is_none());
+    assert_eq!(damaged, [d.path().join("part")]);
+}

@@ -8030,6 +8030,7 @@ name = "zalor-model"
 version = "0.1.1-nightly.20261224.1"
 dependencies = [
  "hmac 0.12.1",
+ "log",
  "md-5",
  "serde",
  "serde_json",

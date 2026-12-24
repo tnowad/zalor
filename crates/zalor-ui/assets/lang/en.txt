@@ -821,6 +821,7 @@ e2ee.not_set_up = End-to-end encrypted chat. This computer is not set up for enc
 e2ee.waiting_for_phone = End-to-end encrypted chat. Your phone has not accepted this computer yet: open Zalo on your phone, keep it online for a minute, then try again. Messages from before this computer was set up stay on the phone (Sync messages from phone copies them).
 e2ee.replaced = End-to-end encrypted chat. Another Zalo PC has registered encryption keys since zalor did, so this computer cannot read new encrypted messages. Restart zalor with ZALOR_E2EE=register to register again.
 e2ee.trusted_device = This chat needs a trusted device (Zalo error 10002). Open Zalo on your phone and confirm this computer, or read and reply on the phone.
+msg.cannot_show = This message can't be shown.
 e2ee.store_locked = End-to-end encrypted chat. zalor cannot open its encryption keys on this computer: the system keyring is locked or no longer has the key. Unlock the keyring and restart zalor; the keys file is left untouched.
 e2ee.plain_mark = Not encrypted
 e2ee.off = End-to-end encryption was turned off for this chat.
