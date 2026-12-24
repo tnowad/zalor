@@ -484,7 +484,7 @@ What exists now, and where it departs from §4.
   while `TextEditState::preedit()` is active. The §3.1 matrix has not been run, because no window
   could be opened while this was built.
 - **Desktop integration (§4.4 step 6), without craft-libs.** All in `apps/zalor`, with one hook
-  module in `zalor-ui` (`shell.rs`: `DesktopHooks`, `ShellRequest`, `ShellStatus`,
+  module in `zalor-ui` (`shell/mod.rs`: `DesktopHooks`, `ShellRequest`, `ShellStatus`,
   `MessageNotice`), so the app crate still has no egui dependency.
   - Single instance (`single_instance.rs`): an exclusive lock file (`File::try_lock`) plus an
     `interprocess` local socket (Unix socket in `$XDG_RUNTIME_DIR/zalor`, named pipe on Windows).
@@ -524,7 +524,7 @@ What exists now, and where it departs from §4.
       work on Linux, but between runs nothing pumps the main thread, and `tray-icon` on Windows and
       macOS lives on that thread; the egui context, fonts and GPU device would also be rebuilt on
       every Show.
-    - The state machine is `Lifecycle` in `crates/zalor-ui/src/lifecycle.rs` (pure, unit-tested): `Show`, `Hide`,
+    - The state machine is `Lifecycle` in `crates/zalor-ui/src/app/lifecycle.rs` (pure, unit-tested): `Show`, `Hide`,
       `ToggleVisible`, `OpenConversation` and `Quit` requests, the window's close, a failed window
       open (stay in the tray if there is one, else quit), and focus/minimize reports. Quit from the
       tray closes the root viewport (with or without a window); `on_exit` sends

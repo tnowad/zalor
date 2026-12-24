@@ -1,0 +1,513 @@
+//! The lock and sign-in screens, and what the window does with what its views report.
+#![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
+
+use super::*;
+use crate::tokens::pad;
+
+impl UiApp {
+    /// Follows the session for the app lock; while locked draws the lock screen and returns true:
+    /// nothing of the account is drawn then (`_closeActivityWhenLock`).
+    pub(super) fn lock_gate(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let time = ui.input(|i| i.time);
+        let who = match core.state().session() {
+            Session::SignedIn(account) => {
+                crate::app_lock_ui::Who::SignedIn(account.user_id.as_str())
+            }
+            Session::QrLogin(_) => crate::app_lock_ui::Who::LoginScreen,
+            Session::SignedOut => crate::app_lock_ui::Who::Unknown,
+        };
+        self.lock.sync(who, &self.app_prefs.app_lock, time);
+        if !self.lock.is_locked() {
+            self.answer_pending(core);
+            return false;
+        }
+        self.dialog = None;
+        self.lock_screen(ui, core);
+        true
+    }
+
+    /// The lock screen in place of the window; "Log out" there is the way out of a forgotten
+    /// passcode (the original has no other), and drops the passcode with the session.
+    fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let user = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned());
+        let entry = user
+            .as_deref()
+            .and_then(|u| self.app_prefs.app_lock.get(u))
+            .cloned();
+        // A call goes on behind the lock: it can be ended here, without showing with whom.
+        if let Some(call) = core.state().call().cloned()
+            && let Some(action) = call_bar::locked(
+                ui,
+                &call,
+                time_fmt::now(),
+                call.phase == zalor_model::CallPhase::Incoming
+                    && call.call_id == self.pending_accept
+                    && self.pending_accept.is_some(),
+            )
+        {
+            // The camera a shared screen replaced must not take over when the share stops:
+            // turning it on needs an unlock.
+            if action == CallAction::ShareScreen(None) && call.camera_on {
+                self.call_action(core, CallAction::Camera(false));
+            }
+            self.call_action(core, action);
+        }
+        if let Some(crate::app_lock_ui::LockAction::Logout) =
+            self.lock.screen(ui, core.state(), entry.as_ref())
+        {
+            if let Some(user) = &user {
+                std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
+            }
+            core.dispatch(Command::Logout);
+        }
+    }
+
+    /// What every frame ends with: hands changed preferences on and records the frame's timing.
+    pub(super) fn end_frame(
+        &mut self,
+        ui: &mut Ui,
+        started: Instant,
+        lock_wait: std::time::Duration,
+    ) {
+        if self.app_prefs != self.reported_app_prefs && self.desktop.is_some() {
+            // An edit in Settings: show it now, and have the root pass hand it to the app.
+            self.prefs_live = true;
+            self.apply_app_prefs(ui.ctx());
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
+        }
+        self.prefs.zoom = ui.ctx().zoom_factor();
+        self.prefs.info_open = self.info_open;
+        self.after_recording_bar(ui.ctx());
+        let time = ui.input(|i| i.time);
+        self.stats.record(time, started.elapsed(), lock_wait);
+        self.stats.show(ui.ctx());
+    }
+}
+
+impl UiApp {
+    /// The layout of the last drawn frame.
+    #[cfg(test)]
+    pub(crate) fn mode(&self) -> LayoutMode {
+        self.mode
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contacts_profile_open(&self) -> bool {
+        self.contacts.profile_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn section(&self) -> Section {
+        self.section
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_prefs(&self) -> &AppPrefs {
+        &self.app_prefs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn translate_ui(&mut self) -> &mut crate::translate_ui::TranslateUi {
+        &mut self.translate_ui
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dialog(&self) -> Option<Dialog> {
+        self.dialog
+    }
+
+    /// Opens the "Create Poll" dialog for `conv`, as the composer's "more" menu does (snapshot
+    /// tests).
+    #[cfg(test)]
+    pub(crate) fn open_create_poll(&mut self, conv: &ConvId) {
+        use crate::group_tools::{Intent, ToolDialog};
+        let model = self.model.clone();
+        self.tools.handle(
+            &mut model.lock(),
+            Intent::Open(ToolDialog::create_poll(conv)),
+        );
+    }
+
+    /// The open "Create Poll" form (snapshot tests fill it in).
+    #[cfg(test)]
+    pub(crate) fn poll_form_mut(&mut self) -> Option<&mut crate::group_tools::forms::PollForm> {
+        match self.tools.dialog_mut() {
+            Some(crate::group_tools::ToolDialog::CreatePoll { form, .. }) => Some(form),
+            _ => None,
+        }
+    }
+
+    /// Errors while signed out (a failed login, a stopped client) above the login screen.
+    pub(super) fn signed_out_banners(ui: &mut Ui, core: &mut ModelCore) {
+        if core.state().last_error().is_none() && !core.client_gone() {
+            return;
+        }
+        let gone = core.client_gone();
+        egui::Panel::top("zalor-login-banners")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::same(pad::M)))
+            .show(ui, |ui| {
+                if banners::show(ui, core.state(), gone) == Some(BannerAction::DismissError) {
+                    core.state_mut().dismiss_error();
+                }
+            });
+    }
+
+    pub(super) fn login_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        match self.login.show(ui, core.state(), time_fmt::now()) {
+            Some(LoginAction::StartQr) => {
+                let command = core.state_mut().start_qr_login();
+                core.dispatch(command);
+            }
+            Some(LoginAction::OpenPassword) => {
+                let commands = core.state_mut().open_password_login();
+                core.dispatch_all(commands);
+            }
+            Some(LoginAction::Password(action)) => {
+                use crate::password_ui::PasswordAction;
+                let command = match action {
+                    PasswordAction::Back => Some(core.state_mut().close_password_login()),
+                    PasswordAction::ReloadCaptcha => core.state_mut().reload_captcha(),
+                    PasswordAction::Forgot => core.state_mut().open_password_reset(),
+                    PasswordAction::Submit(command) => core.state_mut().submit_password(*command),
+                };
+                core.dispatch_all(command);
+            }
+            Some(LoginAction::SetLanguage(lang)) => {
+                // Stored like the Settings switch; shown now even where nothing is stored.
+                self.app_prefs.language = Some(lang);
+                crate::i18n::set_language(lang);
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn banner_action(core: &mut ModelCore, prefs: &mut AppPrefs, action: BannerAction) {
+        match action {
+            BannerAction::SyncNow => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+                if let Some(c) = core.state_mut().start_sync() {
+                    core.dispatch(c);
+                }
+            }
+            BannerAction::TurnOnNotifications => {
+                prefs.notify.enabled = true;
+                prefs.notify.calls = true;
+                prefs.notify.groups = true;
+            }
+            BannerAction::DismissSyncSuggestion => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+            }
+            BannerAction::Reconnect => core.dispatch(Command::Reconnect),
+            BannerAction::DismissError => core.state_mut().dismiss_error(),
+            BannerAction::DismissSync => core.state_mut().dismiss_sync(),
+            BannerAction::DismissInfo => core.state_mut().dismiss_info(),
+            BannerAction::CancelSync => {
+                if let Some(c) = core.state_mut().cancel_sync() {
+                    core.dispatch(c);
+                }
+            }
+        }
+    }
+
+    pub(super) fn dialog_action(core: &mut ModelCore, action: &DialogAction) {
+        let command = match action {
+            DialogAction::Logout => Some(Command::Logout),
+            DialogAction::StartSync => core.state_mut().start_sync(),
+            DialogAction::CancelSync => core.state_mut().cancel_sync(),
+            DialogAction::DismissSync => {
+                core.state_mut().dismiss_sync();
+                None
+            }
+            // Handled by the caller, which owns the desktop hooks.
+            DialogAction::PrivacyLoad => core.state_mut().request_privacy(),
+            DialogAction::PrivacyLoadBlocked => {
+                Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
+            }
+            DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
+            DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
+            DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
+            DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
+            DialogAction::Security(zalor_model::SecurityCommand::Load) => {
+                core.state_mut().load_security()
+            }
+            DialogAction::Security(c) => core.state_mut().change_security(c.clone()),
+            DialogAction::SecurityDismiss => {
+                core.state_mut().dismiss_security();
+                None
+            }
+            DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
+            // The profile dialogs were asked for already (`my_profile_ui::request`).
+            DialogAction::Backup(_)
+            | DialogAction::Storage(_)
+            | DialogAction::EditProfile
+            | DialogAction::ChangeAvatar => None,
+        };
+        core.dispatch_all(command);
+    }
+
+    /// The incoming-call prompt or the in-call bar, while there is a call; without one, the
+    /// "group call in progress" banner of the open group.
+    pub(super) fn call_bar(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let call = core.state().call().cloned();
+        let action = match call.map(|c| call_bar::shown(core.state(), c)) {
+            Some(call) => call_bar::show(
+                ui,
+                core.state(),
+                &call,
+                time_fmt::now(),
+                self.video.preview(),
+            ),
+            None => {
+                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
+            }
+        };
+        if let Some(action) = action {
+            if action == CallAction::LeaveVoiceMessage
+                && let Some(conv) = core.state().active().cloned()
+            {
+                crate::composer::request_voice(ui.ctx(), conv);
+            }
+            self.call_action(core, action);
+        }
+    }
+
+    fn call_action(&mut self, core: &mut ModelCore, action: CallAction) {
+        log::info!("call: {action:?}");
+        if action == CallAction::OpenAddMembers {
+            if let Some(call) = core.state().call().cloned() {
+                self.add_members.open(call.call_id);
+                core.call_intent(|state| state.request_group_members(&call.conv));
+            }
+            return;
+        }
+        if action == CallAction::Snapshot {
+            send_snapshot(core);
+            return;
+        }
+        if action == CallAction::AnswerVoiceOnly {
+            core.call_intent(|state| state.set_call_camera(false));
+        }
+        core.call_intent(|state| match action {
+            CallAction::Answer | CallAction::AnswerVoiceOnly => state.answer_call(),
+            CallAction::Decline => state.decline_call(),
+            CallAction::HangUp => state.hang_up(),
+            CallAction::Mute(muted) => state.set_call_muted(muted),
+            CallAction::Hold(on) => state.set_call_held(on),
+            CallAction::Camera(on) => state.set_call_camera(on),
+            CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
+            CallAction::ShareScreen(source) => state.share_screen(source),
+            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::CallAgain => state.call_again(),
+            CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
+                state.dismiss_redial();
+                None
+            }
+        });
+    }
+
+    /// The video call's stage over the whole content area. Returns whether it was drawn.
+    pub(super) fn video_stage(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let call = core.state().call().cloned();
+        self.video.sync(ui.ctx(), call.as_ref(), core.video());
+        let Some(call) = call.filter(|c| self.video.takes_window(Some(c))) else {
+            return false;
+        };
+        let call = call_bar::shown(core.state(), call);
+        let action = egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| {
+                self.video.show(ui, core.state(), &call, time_fmt::now())
+            })
+            .inner;
+        if let Some(action) = action {
+            self.call_action(core, action);
+        }
+        true
+    }
+
+    /// What the image viewer's buttons ask for.
+    pub(super) fn viewer_action(
+        &mut self,
+        action: image_viewer::ViewerAction,
+        core: &mut ModelCore,
+    ) {
+        use image_viewer::ViewerAction;
+        match action {
+            ViewerAction::Save { url, name } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let command = if crate::platform::get().is_some() {
+                    let to = crate::files::FileAction::SaveToGallery;
+                    self.file_jobs.request(core.state_mut(), &url, &name, to)
+                } else {
+                    core.state_mut().save_file(&url, &name)
+                };
+                #[cfg(target_arch = "wasm32")]
+                let command = core.state_mut().save_file(&url, &name);
+                core.dispatch_all(command);
+            }
+            ViewerAction::Forward { conv, uid } => self.conversation.open_forward(conv, uid),
+            ViewerAction::Jump { conv, msg } => {
+                self.pending_jump = Some(((conv, msg), time_fmt::now()));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Copy { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::CopyImage,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::ShowInFolder { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::ShowInFolder,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::ScanQr { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::ScanQr,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Edit { url, name, conv } => {
+                let command = self
+                    .file_jobs
+                    .request_edit(core.state_mut(), &url, &name, conv);
+                core.dispatch_all(command);
+            }
+            #[cfg(target_arch = "wasm32")]
+            ViewerAction::Copy { .. }
+            | ViewerAction::ShowInFolder { .. }
+            | ViewerAction::ScanQr { .. }
+            | ViewerAction::Edit { .. } => {}
+        }
+    }
+
+    /// Scrolls to the message a search result named, when it has loaded (and gives up when the
+    /// user went elsewhere or it takes more than 15 s).
+    pub(super) fn resolve_jump(&mut self, ctx: &egui::Context, state: &State) {
+        let Some(((conv, msg), asked)) = &self.pending_jump else {
+            return;
+        };
+        let expired = time_fmt::now().millis() - asked.millis() > 15_000;
+        if expired || state.active() != Some(conv) {
+            self.pending_jump = None;
+        } else if self.conversation.jump_to_message(state, conv, msg) {
+            self.pending_jump = None;
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// Mutes or unmutes conversations, from the chat list's row menu or the info panel's Mute.
+    pub(super) fn apply_mutes(&mut self, requests: Vec<crate::mute::MuteRequest>) {
+        if requests.is_empty() {
+            return;
+        }
+        for request in requests {
+            if let Some(exceptions) = request.exceptions {
+                Arc::make_mut(&mut self.app_prefs.mute_exceptions).insert(request.conv, exceptions);
+                continue;
+            }
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
+            match request.choice {
+                Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
+                None => mutes.unmute(&request.conv),
+            }
+        }
+    }
+
+    /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
+    pub(super) fn run_shortcut(
+        &mut self,
+        ctx: &egui::Context,
+        core: &mut ModelCore,
+        action: Action,
+    ) {
+        // Behind a modal dialog only the help and the settings keys are live.
+        if self.dialog.is_some()
+            && !matches!(
+                action,
+                Action::ShowShortcuts | Action::OpenSettings | Action::LockApp
+            )
+        {
+            return;
+        }
+        let leaves = match action {
+            Action::FocusSearch => self.mode.single_pane(),
+            Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => true,
+            _ => false,
+        };
+        if leaves && self.asks_before_leaving(Leave::Shortcut(action)) {
+            return;
+        }
+        match action {
+            Action::ShowShortcuts => {
+                self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
+                    None
+                } else {
+                    Some(Dialog::Shortcuts)
+                };
+            }
+            Action::OpenSettings => self.dialog = Some(Dialog::Settings(Page::default())),
+            // Locks at once; without a passcode it opens the dialog to set one.
+            Action::LockApp => {
+                if let Some(user) = core
+                    .state()
+                    .account()
+                    .map(|a| a.user_id.as_str().to_owned())
+                    && !self.lock.lock_now(&user, &self.app_prefs.app_lock)
+                {
+                    self.lock.open_dialog(&user, &self.app_prefs.app_lock);
+                }
+            }
+            Action::FocusSearch => {
+                if self.mode.single_pane() {
+                    // The list is the pane that has the search field.
+                    core.state_mut().close_conversation();
+                }
+                self.focus_search();
+            }
+            Action::NewGroup => {
+                self.section = Section::Messages;
+                self.chat_list.open_new_group();
+            }
+            Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => {
+                let step = match action {
+                    Action::NextConversation => Some(1),
+                    Action::PreviousConversation => Some(-1),
+                    _ => None,
+                };
+                let target = match action {
+                    Action::GoTo(n) => self.chat_list.nth(core.state(), usize::from(n)),
+                    _ => self.chat_list.neighbour(core.state(), step.unwrap_or(1)),
+                };
+                if let Some(conv) = target {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    ctx.request_repaint();
+                }
+            }
+            // Consumed where they are handled (zoom, sidebar, the composer, the viewer).
+            _ => {}
+        }
+    }
+}

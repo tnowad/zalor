@@ -23,30 +23,42 @@ pub struct Button<'a> {
     kind: ButtonKind,
     enabled: bool,
     full_width: bool,
+    one_line: bool,
+    /// Where it was made, and whether it is what its dialog is for: a test keeps those in view.
+    #[cfg(test)]
+    pub(super) origin: (&'static std::panic::Location<'static>, bool),
 }
 
 impl<'a> Button<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(kind: ButtonKind, label: &'a str) -> Self {
         Self {
             label,
             kind,
             enabled: true,
             full_width: false,
+            one_line: false,
+            #[cfg(test)]
+            origin: (std::panic::Location::caller(), kind == ButtonKind::Primary),
         }
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn primary(label: &'a str) -> Self {
         Self::new(ButtonKind::Primary, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn secondary(label: &'a str) -> Self {
         Self::new(ButtonKind::Secondary, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn danger(label: &'a str) -> Self {
         Self::new(ButtonKind::Danger, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn text(label: &'a str) -> Self {
         Self::new(ButtonKind::Text, label)
     }
@@ -62,6 +74,13 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// A label that is somebody else's text and may be long: cut short on one line, with the
+    /// whole of it on hover.
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         ui.add(self)
     }
@@ -74,7 +93,7 @@ impl Widget for Button<'_> {
             ButtonKind::Text if self.enabled => (Color32::TRANSPARENT, p.primary),
             ButtonKind::Text => (Color32::TRANSPARENT, p.text_secondary),
             _ if !self.enabled => (p.input_bg, p.text_secondary),
-            ButtonKind::Primary => (p.primary, p.on_primary),
+            ButtonKind::Primary => (p.primary_fill, p.on_primary),
             ButtonKind::Secondary => (p.input_bg, p.text),
             ButtonKind::Danger => (p.input_bg, p.error),
         };
@@ -95,14 +114,36 @@ impl Widget for Button<'_> {
         .fill(fill)
         .corner_radius(radius::SMALL)
         .min_size(vec2(width, height));
+        // The accent ring egui draws on focus does not show on a button filled with the accent.
+        let ring = (self.kind == ButtonKind::Primary).then_some(p.on_primary);
+        #[cfg(test)]
+        let (origin, label_shown) = (self.origin, self.label);
+        let ringed = |ui: &Ui, response: Response| {
+            #[cfg(test)]
+            if origin.1 {
+                crate::components::main_actions::record(ui, origin.0, label_shown, response.rect);
+            }
+            if let Some(colour) = ring {
+                let rect = response.rect.shrink(1.0);
+                crate::components::focus_ring(ui, &response, rect, radius::SMALL, colour);
+            }
+            response
+        };
         if !self.full_width {
-            return ui.add_enabled(self.enabled, button);
+            let response = ui.add_enabled(self.enabled, button);
+            return ringed(ui, response);
         }
+        let (label, one_line) = (self.label, self.one_line);
         // Across a column the label stays in the middle.
         let centred = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
-        ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
-            ui.add_enabled(self.enabled, button.wrap())
-        })
-        .inner
+        let response = ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
+            if one_line {
+                ui.add_enabled(self.enabled, button.truncate())
+                    .on_hover_text(label)
+            } else {
+                ui.add_enabled(self.enabled, button.wrap())
+            }
+        });
+        ringed(ui, response.inner)
     }
 }

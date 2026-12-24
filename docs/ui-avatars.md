@@ -1,6 +1,6 @@
 # Avatars
 
-How the official Zalo PC client draws an avatar, and how `crates/zalor-ui/src/avatar.rs` does the
+How the official Zalo PC client draws an avatar, and how `crates/zalor-ui/src/media/avatar/mod.rs` does the
 same. Source: the PC bundle (`compact-app-pc.*.css`, the avatar component and the module that
 holds the initials and colour functions, minified as `YfZ7`; `fLyd` holds the constants). Read
 only; everything here is reimplemented from what the code does, not copied.
@@ -24,7 +24,7 @@ The component takes a `size` prop that becomes the class `zavatar-<size>`:
 The older chat list uses its own `avatar--l` family (48 px box). The initials font of an off-table
 size is 3/8 of the diameter (`layout::initials_font`).
 
-Where zalor draws avatars (`CONTEXTS` in `avatar/tests.rs` renders each):
+Where zalor draws avatars (`CONTEXTS` in `media/avatar/tests.rs` renders each):
 
 | Context | px | Size class |
 |---|---|---|
@@ -68,7 +68,7 @@ The initials rule is used when the profile has no avatar URL, or the URL contain
 and last *words*, accents removed.
 
 Zalor strips accents with a generated table of the letters whose canonical decomposition starts
-with an ASCII letter (`avatar/latin.rs`), so no normalisation crate is needed.
+with an ASCII letter (`media/avatar/latin.rs`), so no normalisation crate is needed.
 
 ### Colour (`p(id)`)
 
@@ -91,7 +91,7 @@ Text is white (`--text-on-color`), weight 500 (zalor draws semibold, its nearest
 A non-numeric id would give `NaN` (no background) in the bundle; zalor picks by an FNV hash of it
 (only fakes and tests have such ids).
 
-Parity: `avatar/tests.rs` holds vectors produced by extracting `A` and `p` from the bundle and
+Parity: `media/avatar/tests.rs` holds vectors produced by extracting `A` and `p` from the bundle and
 running them with node on synthetic names and ids (initials: 46 names; colour: 35 ids).
 
 ### Other fallbacks

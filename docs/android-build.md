@@ -230,7 +230,7 @@ gh secret set ANDROID_KEY_PASSWORD             # PKCS12: the same as the keystor
 gh secret set ANDROID_KEY_ALIAS --body zalor
 ```
 
-Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
+Handled in `crates/zalor-ui/src/platform/android.rs`: the status bar, navigation bar and keyboard insets
 (read from the content rect, polled because winit does not report changes), the Back key, and a
 0.5 s long-press as right-click (egui's long touch).
 
@@ -243,11 +243,11 @@ winit or egui change, no GameActivity, no androidx.
 - `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
   autocorrect and swipe typing have what they need. After each change it sends the whole text and
   selection over JNI.
-- `crates/zalor-ui/src/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
+- `crates/zalor-ui/src/platform/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
   app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
-  tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
+  tested on the desktop against a real `TextEdit` (`platform/ime_bridge_tests.rs`).
 - The composing underline is not drawn in the field; the text itself appears as it is typed.
-- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/keyboard.rs`), which
+- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/platform/keyboard.rs`), which
   picks the keyboard (search, phone, number, date, time, code); passwords are never learned. In
   the message composer the soft keyboard's Return starts a new line and only the send button
   sends; elsewhere it is the Enter key. A hardware keyboard's Enter reaches egui through winit,

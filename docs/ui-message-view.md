@@ -40,7 +40,7 @@ names the `theme::Palette` field that carries each one.
 | `--timestamp` (separator and status pills) | `rgba(0,0,0,.2)` | `rgba(255,255,255,.05)` | `day_pill` (dark raised to .08 to stay readable) |
 | `--text-on-color` (pill text) | `#ffffff` | `#ffffff` | `day_pill_text` (dark: `text`) |
 | `--bg-message-info` (system lines, sender pill over media) | `rgba(255,255,255,.85)` | `rgba(255,255,255,.05)` | `notice_bg` |
-| `--text-mention` / `--link` | `#0068ff` | `#66a6ff` / `#0068ff` | `primary` (dark `#3384ff`, `--B60`) |
+| `--text-mention` / `--link` | `#0068ff` | `#0068ff` | `primary` (as text: light `#0061ec`, dark `#66a6ff`, for 4.5:1); `primary_fill` under white text |
 | `--blue-quote` / `--white-quote` | `#c7e0ff` / `#ebecf0` | `rgba(0,0,0,.3)` / `#22262b` | `quote_own` / `quote_other` |
 | `--reaction-background` | `#ffffff` | `#1d2025` | `reaction_bg` |
 | `--floating-menu` | `rgba(255,255,255,.8)` | `rgba(255,255,255,.1)` | `floating_menu` |
@@ -181,7 +181,7 @@ information in the bar over the composer (`presence::typing_bar`).
 - Line heights are set per section (`TextFormat::line_height`). egui centres the glyphs in the
   line, like CSS half-leading.
 - The bubble shadow is drawn as a faint 1 px halo plus a 1 px offset fill under the bubble.
-- `snapshot_tests.rs` rasterises the whole conversation view on the CPU. Set
+- `ui_tests/snapshot_tests.rs` rasterises the whole conversation view on the CPU. Set
   `ZALOR_SNAPSHOT_DIR` to get light and dark PNGs.
 
 ## 5. Remaining differences

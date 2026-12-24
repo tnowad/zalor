@@ -99,8 +99,8 @@ you" above the chat (`STR_TODO_BANNER_*`).
 - `crates/zalor-model/src/todo.rs`, `state/todo.rs`: tasks, classification, tabs and sections,
   optimistic status changes, `create_task`, live `chat.todo` lines.
 - `crates/zalor-backend/src/real/todo/mod.rs`: the wiring (sync loop, send-then-create, status then `get`).
-- `crates/zalor-ui/src/todo_ui.rs`: the rail section "To-do", the board, the editor; the card of a
-  `chat.todo` line is in `message_parts.rs` (`MessageBody::Task`).
+- `crates/zalor-ui/src/groups/todo_ui.rs`: the rail section "To-do", the board, the editor; the card of a
+  `chat.todo` line is in `messages/message_parts.rs` (`MessageBody::Task`).
 
 The creator edits a task with `todo/update`. The editor's reminder is `schedule {startTime,
 repeat, endTime}`, `repeat` being the cron text `0 M H * * ? *` with ` | d 1`, ` | w 1` or

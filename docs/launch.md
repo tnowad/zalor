@@ -1,8 +1,8 @@
 # Launching zalor: single instance, links, files, desktop actions
 
 Code: `apps/zalor/src/single_instance.rs` (the hand-off), `apps/zalor/src/launch.rs` (what a
-command line means), `crates/zalor-ui/src/send_to.rs` (the "Send to..." dialog),
-`ShellRequest::{Raise, Launch}` in `crates/zalor-ui/src/shell.rs`.
+command line means), `crates/zalor-ui/src/messages/send_to.rs` (the "Send to..." dialog),
+`ShellRequest::{Raise, Launch}` in `crates/zalor-ui/src/shell/mod.rs`.
 
 ## Single instance
 
@@ -51,7 +51,7 @@ Settings, General: "Start zalor when I log in" writes (or removes)
 winit's `focus_window` does nothing on Wayland; a client takes focus only by presenting an
 xdg-activation token the compositor issued. The eframe fork applies only the launch's own
 `XDG_ACTIVATION_TOKEN`, to the first window. For later tokens zalor does it itself, with no fork
-change (`crates/zalor-ui/src/activation.rs`): eframe's `NativeOptions::viewport_hooks` tells it each
+change (`crates/zalor-ui/src/shell/activation.rs`): eframe's `NativeOptions::viewport_hooks` tells it each
 window's `wl_display` and `wl_surface` pointers, and it binds `xdg_activation_v1` on that display
 and calls `activate(token, surface)`. Where the tokens come from:
 

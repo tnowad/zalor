@@ -38,7 +38,7 @@ toggle and "More" (`STR_MEDIA_ACTIONS`).
 - **OCR** (`STR_OCR`, `STR_OCR_COPY_SELECTED_CONTENT`, `STR_OCR_ONBOARDING_TITLE`) runs a text-recognition
   model and lets the user select and copy recognised text.
 
-### What zalor does (`crates/zalor-ui/src/image_viewer.rs`)
+### What zalor does (`crates/zalor-ui/src/media/image_viewer.rs`)
 
 Footer groups as above, plus Rotate right and "original size"; the sender line and time sit at the
 top left (the PC puts them in the footer). The photo list is a strip of thumbnails above the
@@ -91,7 +91,7 @@ bundle shows no code that writes a rotated copy, but this was not traced to the 
   nothing. File and video downloads run as tracked tasks; `CancelDownload` aborts the task and a
   `Partial` guard removes a half-written video file.
 - UI: a progress ring over the file tile, the voice button, the video's play disc and a photo
-  placeholder (`transfer_ui.rs`); the file card's second line reads "Downloading 45% · 1.20 MB /
+  placeholder (`messages/transfer_ui.rs`); the file card's second line reads "Downloading 45% · 1.20 MB /
   2.66 MB"; the card's download button becomes a cancel while it runs; the video player has a
   Cancel button and closing it stops the download; the viewer shows a ring and the percent
   while the full-size photo comes.

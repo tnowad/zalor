@@ -36,8 +36,8 @@ pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
     body_named(m, mine, &|_| None)
 }
 
-/// `names`, but the account's own messages name their sender "You" (PC `STR_YOU`) in the lines
-/// they make ("You voted in the poll: ...").
+/// `names`, but the account's own messages name their sender "You" (PC `STR_YOU`, in the
+/// window's language) in the lines they make ("You voted in the poll: ...").
 pub(super) fn own_name<'a>(
     m: &'a GroupMsg,
     mine: bool,
@@ -45,7 +45,7 @@ pub(super) fn own_name<'a>(
 ) -> impl Fn(&str) -> Option<String> + 'a {
     move |uid: &str| {
         if mine && (uid == m.uid_from.as_str() || uid == "0") {
-            Some("You".to_owned())
+            Some(zalor_ui::i18n::t("event.you").to_owned())
         } else {
             names(uid)
         }

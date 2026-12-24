@@ -151,7 +151,7 @@ From `ctdozlite/re-notes/01_login.md` §5.2 and `ctdozlite/src/qr.rs:92-305`:
    `chk_wait_cfirm` (`…/polling/qr/pc-status?src=pc&code=…`).
 3. Long-poll `chk_wait_scan&lang=vi`. HTTP 408 means still waiting.
 4. Poll `chk_wait_cfirm`. Before the scan it returns `18012`. Once confirmed it yields the
-   session (`zpw_sek` is extracted in `qr.rs:354`), then the client calls `getLoginInfo`.
+   session (`zpw_sek` is extracted in `media/qr.rs:354`), then the client calls `getLoginInfo`.
 5. The trusted-device variant appends `enc_link_data`/`enc_link_hmac` proofs, which the
    trusted_device wasm computes. It is only used when
    `setttings.authen.trusted_device.qr_format_trust_device=1`. That flag was 0 on all hosts

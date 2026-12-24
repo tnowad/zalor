@@ -585,7 +585,7 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 | send-side rate control on the ladder | `zalo_call::bwe::RateController` (in `RelaySession`, `RelayEvent::VideoRung`) |
 | camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `crates/zalor-backend/src/real/call/camera.rs` (`start_preview`), `zalor_ui::call_bar` |
 | pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
-| stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `video_view.rs`, `call_bar.rs` |
+| stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `calls/video_view.rs`, `calls/call_bar.rs` |
 
 Tests: `crates/zalo-call/tests/video.rs` (packetizer / assembler round trips with fragmentation,
 reordering and loss; ladder; RTCP parsing; relay video both ways, pacing, PLI / FIR, NACK and
@@ -593,7 +593,7 @@ retransmission, feedback timers), `crates/zalo-call-media/tests/video_loopback.r
 trip; a 3 s two-way call through a lossy fake relay with a lost first key frame, recovered by PLI,
 and lost packets recovered by NACK), `crates/zalor-backend/src/real/call/tests/video.rs` (a video call through
 the driver, a localhost relay and the test-pattern camera), `apps/zalor/src/fake.rs` (the
-simulated video call), `crates/zalor-ui/src/video_tests.rs` (headless UI).
+simulated video call), `crates/zalor-ui/src/ui_tests/video_tests.rs` (headless UI).
 
 ### 9.10 Open questions
 
@@ -786,7 +786,7 @@ incoming: group_request -> 12439 -> ring
 | the screen share peer: share `InitZRTP`, `ZaviPing`, paced screen video under `shareScreenId`, `EndCall`, PLI / FIR; the engine's 12044 state (`set_sharing`, `GroupMediaCommand::{ShareStart, ShareStop}`, `GroupEvent::ShareFailed`) | `zalo_call::group_share::ShareSession`, `GroupCallEngine` |
 | driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `crates/zalor-backend/src/real/call/group/` |
 | model: `Call::group` (members, speaking), `OngoingGroupCall`, `CallCommand` / `CallUpdate` | `zalor_model::call`, `state/call_group.rs` |
-| UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `call_bar.rs`, `video_view.rs` |
+| UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `calls/call_bar.rs`, `calls/video_view.rs` |
 
 Tests: `crates/zalo-call/tests/group_share.rs` (12044 in the engine: ask, answer, failure, stop
 before the answer, leaving; the share peer against a fake SFU: init bytes, token, ping, SSRC and
@@ -797,7 +797,7 @@ and on a refusal) and `crates/zalo-call/tests/group.rs` (request shapes byte for
 the engine through outgoing / incoming / decline / join later / busy / cancel / ping errors /
 invites, and the session against a fake SFU: layout fallback, retries, per-member decryption,
 plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/call_group.rs`,
-`zalor-ui` `video_tests.rs` (grid, prompts, banner).
+`zalor-ui` `ui_tests/video_tests.rs` (grid, prompts, banner).
 
 ### 10.7 Open questions
 

@@ -1,0 +1,285 @@
+//! The General page of Settings.
+#![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
+
+use super::*;
+
+/// What pasting copied spreadsheet cells does.
+fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.sheet_paste"), |ui| {
+        let options = [
+            (SheetPaste::Ask, t("settings.sheet_paste_ask")),
+            (SheetPaste::Photo, t("composer.sheet_photo")),
+            (SheetPaste::Text, t("composer.sheet_text")),
+        ];
+        radio::show(ui, "sheet-paste", &options, &mut prefs.sheet_paste);
+    });
+}
+
+/// The sticker suggestions switch.
+fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.stickers"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.sticker_suggest,
+            t("settings.sticker_suggest"),
+            Some(t("settings.sticker_suggest_hint")),
+            true,
+        );
+    });
+}
+
+pub(crate) fn general(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    // Asked for at sign-in; again while the page is open if that failed.
+    if !state.privacy().loaded() {
+        actions.push(DialogAction::PrivacyLoad);
+    }
+    card(ui, t("settings.language"), |ui| {
+        let label = t("settings.language_label");
+        section::setting(ui, label, None, LANGUAGE_WIDTH, |ui| {
+            let mut options = vec![(None, t("settings.language_system"))];
+            options.extend(Lang::ALL.into_iter().map(|l| (Some(l), l.native_name())));
+            Dropdown::new("zalor-language", label)
+                .width(LANGUAGE_WIDTH)
+                .show(ui, &options, &mut prefs.language);
+        });
+        note(ui, t("settings.language_note"));
+    });
+    card(ui, t("settings.appearance"), |ui| {
+        zoom_row(ui);
+        ui.label(t("settings.theme"));
+        let options = ThemeChoice::ALL.map(|c| (c, t(c.label_key())));
+        radio::show(ui, "theme", &options, &mut prefs.theme);
+        note(ui, t("settings.theme_note"));
+    });
+    card(ui, t("settings.calls_media"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.pause_media_in_calls,
+            t("settings.pause_media_calls"),
+            Some(t("settings.pause_media_calls_hint")),
+            true,
+        );
+    });
+    sticker_card(ui, prefs);
+    card(ui, t("settings.startup"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.autostart,
+            t("settings.autostart"),
+            Some(t("settings.autostart_hint")),
+            true,
+        );
+        let autostart = prefs.autostart;
+        switch::setting(
+            ui,
+            &mut prefs.start_minimized,
+            t("settings.start_minimized"),
+            None,
+            autostart,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.close_to_tray,
+            t("settings.close_to_tray"),
+            Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.status_on_taskbar,
+            t("settings.status_on_taskbar"),
+            None,
+            true,
+        );
+    });
+    card(ui, t("settings.security"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.keyring,
+            t("settings.keyring"),
+            Some(t("settings.keyring_hint")),
+            true,
+        );
+        note(
+            ui,
+            t(match prefs.login_storage {
+                LoginStorage::None => "settings.keyring_status_none",
+                LoginStorage::Keyring => "settings.keyring_status_keyring",
+                LoginStorage::File => "settings.keyring_status_file",
+                LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
+            }),
+        );
+        zalo_lock_row(ui, prefs, state);
+        lock_with_screen_row(ui, prefs);
+    });
+    messages_card(ui, prefs, state, actions);
+    // Only Linux has a desktop search to join (KRunner, GNOME Shell).
+    if cfg!(target_os = "linux") {
+        card(ui, t("settings.desktop"), |ui| {
+            switch::setting(
+                ui,
+                &mut prefs.desktop_search,
+                t("settings.desktop_search"),
+                Some(t("settings.desktop_search_hint")),
+                true,
+            );
+        });
+    }
+    sheet_paste_card(ui, prefs);
+}
+
+#[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]
+fn messages_card(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    card(ui, t("settings.messages"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.show_typing,
+            t("settings.show_typing"),
+            Some(t("settings.show_typing_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.react_button,
+            t("settings.react_button"),
+            None,
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.double_click_reply,
+            t("settings.double_click_reply"),
+            None,
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.suggest_mentions,
+            t("settings.suggest_mentions"),
+            Some(t("settings.suggest_mentions_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.enter_sends,
+            t("settings.enter_sends"),
+            Some(t("settings.enter_sends_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.play_voices_in_sequence,
+            t("settings.voice_sequence"),
+            None,
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.auto_voice_text,
+            t("settings.auto_voice_text"),
+            Some(t("settings.auto_voice_text_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.open_at_last_seen,
+            t("settings.open_at_last_seen"),
+            Some(t("settings.open_at_last_seen_hint")),
+            true,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch::setting(
+            ui,
+            &mut prefs.chat.detect_qr,
+            t("settings.detect_qr"),
+            None,
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.chat.undo_delete,
+            t("settings.undo_delete"),
+            Some(t("settings.undo_delete_hint")),
+            true,
+        );
+        ui.label(t("settings.text_size"));
+        let sizes: Vec<_> = (0u8..)
+            .zip(crate::chat_prefs::TEXT_SIZES)
+            .map(|(size, (key, _))| (size, t(key)))
+            .collect();
+        radio::show(ui, "text-size", &sizes, &mut prefs.chat.text_size);
+        // Like the PC, not offered in the dark theme, which has no picture behind messages.
+        let light = !ui.visuals().dark_mode;
+        switch::setting(
+            ui,
+            &mut prefs.avatar_background,
+            t("settings.avatar_background"),
+            Some(t("settings.avatar_background_hint")),
+            light,
+        );
+        // Stored on the account, not on this computer (`archived_chat_status`).
+        let mut on = state.privacy().separate_tabs();
+        if switch::setting(
+            ui,
+            &mut on,
+            t("settings.separate_tabs"),
+            Some(t("settings.separate_tabs_hint")),
+            state.privacy().loaded(),
+        )
+        .changed()
+        {
+            actions.push(DialogAction::PrivacySet(
+                PrivacyKey::ArchivedChatStatus,
+                on.into(),
+            ));
+        }
+    });
+}
+
+/// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
+/// service).
+fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
+    if cfg!(target_os = "linux") {
+        switch::setting(
+            ui,
+            &mut prefs.lock_with_screen,
+            t("applock.with_screen"),
+            Some(t("applock.with_screen_hint")),
+            true,
+        );
+    }
+}
+
+/// "Zalo Lock" (`SET_SETTINGS_LOCK_ZALO`, `SET_SETTINGS_LOCK_CONTENT`): a row showing whether the
+/// passcode is on; a click opens the dialog to set it, or to remove it while it is on.
+fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
+    let Some(account) = state.account() else {
+        return;
+    };
+    let on = prefs.app_lock.get(account.user_id.as_str()).is_some();
+    ui.add_space(space::S);
+    let row = ListRow::new(Id::NULL.with("zalor-app-lock-row"), t("applock.row"))
+        .note(Some(t(if on { "applock.on" } else { "applock.off" })));
+    if row.show(ui).clicked() {
+        crate::app_lock_ui::request(ui.ctx(), crate::app_lock_ui::Request::Manage);
+    }
+    note(
+        ui,
+        &tf(
+            "applock.row_hint",
+            &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
+        ),
+    );
+}
+
+// ---- notifications ---------------------------------------------------------------------------
