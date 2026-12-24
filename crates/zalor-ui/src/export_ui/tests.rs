@@ -68,3 +68,108 @@ fn the_file_name_tells_of_a_chat_only_where_it_may() {
     form.password = "secret".into();
     assert!(!form.name(&state).contains("Lan"));
 }
+
+/// A signed-in model with one encrypted chat and one that is not.
+fn two_chats() -> zalor_model::State {
+    let mut state = zalor_model::State::default();
+    state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let chat = |id: &str| {
+        zalor_model::Conversation::new(
+            zalor_model::ConvId::new(id),
+            zalor_model::ConversationKind::Direct {
+                peer: UserId::new(&id[2..]),
+            },
+            id,
+        )
+    };
+    state.apply(zalor_model::ClientEvent::ConversationsLoaded(vec![
+        chat("u:lan"),
+        chat("u:an"),
+    ]));
+    state.apply(zalor_model::ClientEvent::E2eeStatus {
+        conv: zalor_model::ConvId::new("u:an"),
+        status: Some(zalor_model::E2eeStatus::Ready),
+    });
+    state
+}
+
+#[test]
+fn the_button_says_why_it_is_off() {
+    let mut state = two_chats();
+    let mut form = dialog::Form::new(None);
+    assert_eq!(form.blocked(&state), Some("export.need_chat"));
+    form.selected.insert(zalor_model::ConvId::new("u:an"));
+    assert_eq!(form.blocked(&state), Some("export.need_e2ee_ok"));
+    form.unencrypted_ok = true;
+    assert_eq!(form.blocked(&state), Some("export.sharing_checking"));
+    state.apply(zalor_model::ClientEvent::Sharing(
+        zalor_model::sharing::SharingEvent::Loaded(Vec::new()),
+    ));
+    assert_eq!(form.blocked(&state), None);
+    form.from = "soon".into();
+    assert_eq!(form.blocked(&state), Some("export.bad_date"));
+    form.formats = zalor_export::Formats {
+        html: false,
+        text: false,
+        json: false,
+    };
+    assert_eq!(form.blocked(&state), Some("export.need_format"));
+}
+
+#[test]
+fn pictures_stay_out_while_blocked_sharing_is_unknown() {
+    use zalor_model::sharing::SharingEvent;
+    let mut state = two_chats();
+    let form = dialog::Form::new(Some(zalor_model::ConvId::new("u:lan")));
+    let options = |state: &zalor_model::State| {
+        let loaded = data::Loaded::take(state, &[zalor_model::ConvId::new("u:lan")]);
+        let include = form.options(&loaded).include;
+        (include.pictures, include.videos, include.files)
+    };
+    assert!(state.request_sharing().is_some(), "asked for");
+    assert_eq!(state.sharing_read(), None);
+    state.apply(zalor_model::ClientEvent::Sharing(SharingEvent::Failed));
+    assert_eq!(state.sharing_read(), Some(false));
+    assert_eq!(form.blocked(&state), None, "the rest can be exported");
+    assert_eq!(options(&state), (false, false, true));
+    // Asked again the next time, and once read it stays read.
+    assert!(state.request_sharing().is_some());
+    state.apply(zalor_model::ClientEvent::Sharing(SharingEvent::Loaded(
+        Vec::new(),
+    )));
+    assert_eq!(options(&state), (true, true, true));
+    assert!(state.request_sharing().is_none());
+    state.apply(zalor_model::ClientEvent::Sharing(SharingEvent::Failed));
+    assert_eq!(state.sharing_read(), Some(true));
+}
+
+/// Collections are the user's own lists, not part of a chat: an export does not bring them.
+#[test]
+fn what_was_collected_is_not_exported() {
+    let mut state = two_chats();
+    let conv = zalor_model::ConvId::new("u:lan");
+    state.organize(|o| {
+        let id = o.collections.create("Keep").unwrap();
+        o.collections.add(
+            id,
+            zalor_model::starred::StarredMessage {
+                encrypted: false,
+                conv: conv.clone(),
+                server_id: zalor_model::MsgId::new("1"),
+                sender: UserId::new("lan"),
+                outgoing: false,
+                ts: zalor_model::Timestamp(1),
+                body: MessageBody::Text("collected".into()),
+                starred_at: zalor_model::Timestamp(2),
+            },
+        )
+    });
+    let loaded = data::Loaded::take(&state, std::slice::from_ref(&conv));
+    let source = data::AppSource::new(&loaded, None);
+    assert!(source.chat(&conv).is_empty());
+}

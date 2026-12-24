@@ -229,6 +229,12 @@ impl<P: Platform> Runner<P> {
                     e2ee::off::command(live, conv);
                 }
             }
+            // Asked while a stored session is still signing in: the dialog that waits is told.
+            Command::Vanish(zalor_model::vanish::VanishCommand::LoadSharing) if live.is_none() => {
+                self.emit(ClientEvent::Sharing(
+                    zalor_model::sharing::SharingEvent::Failed,
+                ));
+            }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
                 None => self.emit(ClientEvent::Error {

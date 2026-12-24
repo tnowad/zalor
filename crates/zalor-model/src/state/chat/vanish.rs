@@ -282,9 +282,33 @@ impl State {
         self.sharing_blocked.contains(conv)
     }
 
+    /// Whether it is known in which chats sharing is blocked: `Some(true)` once the list was
+    /// read, `Some(false)` when that failed, `None` while nothing has answered. Until it is
+    /// `Some(true)`, [`Self::sharing_blocked`] says `false` of chats that may block it.
+    pub fn sharing_read(&self) -> Option<bool> {
+        self.sharing_read
+    }
+
+    /// Asks for the list again, unless it was read.
+    pub fn request_sharing(&mut self) -> Option<Command> {
+        self.account()?;
+        if self.sharing_read == Some(true) {
+            return None;
+        }
+        self.sharing_read = None;
+        Some(Command::Vanish(VanishCommand::LoadSharing))
+    }
+
     pub(in crate::state) fn apply_sharing(&mut self, event: SharingEvent) {
         match event {
-            SharingEvent::Loaded(list) => self.sharing_blocked = list.into_iter().collect(),
+            SharingEvent::Loaded(list) => {
+                self.sharing_blocked = list.into_iter().collect();
+                self.sharing_read = Some(true);
+            }
+            SharingEvent::Failed => {
+                // A list read earlier stays the best that is known.
+                self.sharing_read.get_or_insert(false);
+            }
             SharingEvent::Changed { conv, blocked } => {
                 if blocked {
                     self.sharing_blocked.insert(conv);

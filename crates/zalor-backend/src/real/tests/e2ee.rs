@@ -4,7 +4,7 @@
 //! peer's phone are decrypted and acknowledged. The peer is a second `zalo-e2ee` store.
 
 use rand_core::OsRng;
-use zalo_client::api::e2ee::SendE2eeText;
+use zalo_client::api::e2ee::{GetE2eeGroups, SendE2eeText};
 use zalo_client::api::unverified::{SendText, Undo};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, protocol};
 use zalor_model::E2eeStatus;
@@ -869,4 +869,31 @@ fn a_bank_card_is_not_sent_in_the_clear_to_an_e2ee_peer() {
             .iter()
             .all(|r| !r.url.as_str().contains("card") && !r.url.as_str().contains("forward")),
     );
+}
+
+/// Without keys the list of encrypted groups is not asked for: a group is known as encrypted
+/// from what it sends (a sender key, a message), and stays known at the next start.
+#[test]
+fn a_computer_without_keys_remembers_the_groups_it_saw_encrypted() {
+    let (mut h, mut conn) = restored_with(None);
+    answer(&h, &mut conn, 563, &list_answer(7));
+    h.run_until("the lock", |s, _| s.e2ee(&u3()).is_some());
+    assert!(h.state.e2ee(&g1()).is_none());
+    conn.push(
+        561,
+        0,
+        &session_push(561, "7", "u2", 0, &json!({"tId": "g1", "data": "x"})),
+    );
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    assert_eq!(
+        h.state.e2ee(&g1()),
+        Some(&E2eeStatus::NotReady(NOT_SET_UP.to_owned()))
+    );
+    assert!(h.http.requests_to(&url::<GetE2eeGroups>()).is_empty());
+    let stored = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
+    assert!(stored.is_group("g1"));
+    drop(h);
+    // The next start knows it before anything arrives.
+    let (mut h, _conn) = restored_with(Some(&stored));
+    h.run_until("the lock", |s, _| s.e2ee(&g1()).is_some());
 }

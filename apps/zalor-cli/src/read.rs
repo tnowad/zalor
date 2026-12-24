@@ -11,7 +11,7 @@ use zalo_client::api::{GetGroupRecent, GroupMsg, GroupRecent, JsonString};
 use zalo_client::compose::{ChatRow, is_self, unwrap_json_string};
 use zalor_export::{Options, Words as _, parse_date, write_json};
 use zalor_model::search::{find_matches, searchable_text};
-use zalor_model::{IncomingMessage, UserId};
+use zalor_model::{ConvId, IncomingMessage, UserId};
 use zalor_ui::export_ui::UiWords;
 
 use crate::chat::{Ctx, MAX_HISTORY, online_rows, parse, print_json};
@@ -26,7 +26,7 @@ const VERSION: u32 = 1;
     clippy::struct_excessive_bools,
     reason = "the fields of the JSON document"
 )]
-struct ChatOut {
+pub(crate) struct ChatOut {
     /// Empty for the row that stands for all strangers.
     id: String,
     /// `user`, `group`, `self`, `stranger` or `strangers`.
@@ -40,7 +40,7 @@ struct ChatOut {
     hidden: bool,
     last_time_ms: Option<i64>,
     last_time: Option<String>,
-    last_message: String,
+    pub(crate) last_message: String,
 }
 
 fn rfc3339(ms: i64) -> Option<String> {
@@ -72,7 +72,21 @@ pub fn range(args: &RangeArgs) -> anyhow::Result<(Option<i64>, Option<i64>)> {
     Ok((date(&args.since, false)?, date(&args.until, true)?))
 }
 
-fn device_chats(local: &Local) -> anyhow::Result<Vec<ChatOut>> {
+/// Whether the last message of `conv`, of time `ts`, disappears. A message the cache does not
+/// hold may, where the chat has disappearing messages on.
+fn disappears(s: &zalor_model::Snapshot, conv: &ConvId, ts: zalor_model::Timestamp) -> bool {
+    let cached = s
+        .messages
+        .iter()
+        .find(|m| m.conv == *conv)
+        .and_then(|c| c.messages.iter().find(|m| m.ts == ts));
+    match cached {
+        Some(m) => s.vanish.messages.iter().any(|(id, _)| *id == m.server_id),
+        None => s.vanish.conversations.iter().any(|(c, _)| c == conv),
+    }
+}
+
+pub(crate) fn device_chats(local: &Local) -> anyhow::Result<Vec<ChatOut>> {
     let words = words();
     let snapshot = local.snapshot();
     Ok(local
@@ -82,7 +96,14 @@ fn device_chats(local: &Local) -> anyhow::Result<Vec<ChatOut>> {
             let (group, id) = parts(&known.conv);
             let cached = snapshot.and_then(|s| s.conversations.iter().find(|c| c.id == known.conv));
             let (last_ms, last) = match cached.and_then(|c| c.last_message.as_ref()) {
-                Some(p) => (Some(p.ts.millis()), words.system(&p.text)),
+                Some(p) => {
+                    let shown = if snapshot.is_some_and(|s| disappears(s, &known.conv, p.ts)) {
+                        String::new()
+                    } else {
+                        words.system(&p.text)
+                    };
+                    (Some(p.ts.millis()), shown)
+                }
                 None => local
                     .history(&known.conv)
                     .last()
@@ -136,6 +157,7 @@ fn zalo_row(r: &ChatRow) -> ChatOut {
         last_time_ms: last,
         last_time: last.and_then(rfc3339),
         last_message: match () {
+            () if r.disappearing => String::new(),
             () if r.from == "me" => format!("You: {}", r.preview),
             () if r.group && !r.from.is_empty() => format!("{}: {}", r.from, r.preview),
             () => r.preview.clone(),

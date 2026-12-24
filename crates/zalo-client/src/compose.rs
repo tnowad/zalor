@@ -591,6 +591,8 @@ pub struct ChatRow {
     pub from_uid: String,
     /// The last message ([`GroupMsg::list_preview`]); empty when there is none.
     pub preview: String,
+    /// The last message disappears after a while: a copy of the row should not repeat it.
+    pub disappearing: bool,
     /// `None` when the server said nothing about this thread.
     pub unread: Option<i64>,
     /// Pin order, higher first; `None` when not pinned.
@@ -662,6 +664,7 @@ pub fn merge_chats(
         row.msg_id = id;
         row.ts = m.ts_ms();
         row.preview = m.list_preview(mine);
+        row.disappearing = m.ttl > 0;
         row.from_uid = if mine {
             self_uid.to_owned()
         } else {
@@ -716,6 +719,7 @@ pub fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
         from: String::new(),
         from_uid: String::new(),
         preview: String::new(),
+        disappearing: false,
         unread: None,
         pin_ts: None,
         other_tab: false,
