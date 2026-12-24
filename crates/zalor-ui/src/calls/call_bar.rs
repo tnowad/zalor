@@ -180,12 +180,27 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     icons::PHONE
                 };
                 ui.label(RichText::new(icon).size(size::ICON).color(on));
-                ui.label(
-                    RichText::new(&call.peer_name)
-                        .font(theme::semibold(text::SUBTITLE))
-                        .color(on),
-                );
-                ui.label(RichText::new(status_text(call, now)).color(on));
+                let status = status_text(call, now);
+                let name = RichText::new(&call.peer_name)
+                    .font(theme::semibold(text::SUBTITLE))
+                    .color(on);
+                if narrow {
+                    ui.label(name);
+                } else {
+                    // A long name gives way, so that the time stays in sight.
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let after = ui
+                        .painter()
+                        .layout_no_wrap(status.clone(), font, on)
+                        .size()
+                        .x;
+                    let room = (ui.available_width() - after - space::M).max(0.0);
+                    ui.scope(|ui| {
+                        ui.set_max_width(room);
+                        ui.label(name);
+                    });
+                }
+                ui.label(RichText::new(status).color(on));
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
                         RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))
@@ -432,8 +447,14 @@ fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: imp
         let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
         ui.allocate_ui_with_layout(row, layout, buttons);
     } else {
-        text(ui);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
+        // The buttons first: the words have what they leave, and are cut to it.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            buttons(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                text(ui);
+            });
+        });
     }
 }
 

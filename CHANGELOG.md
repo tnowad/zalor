@@ -59,6 +59,8 @@
 - Forwarding a long message no longer pushes the dialog's buttons off the window.
 - A group call's name, view button and sharing line no longer lie over the members' tiles, and
   a long name is cut short.
+- In the call bar along the top, a long group name is cut short instead of running under the
+  buttons.
 - In a short window Settings stays at the foot of the left rail while the rest scrolls, with a
   caret where there is more.
 - The jump buttons over a chat stand above the "Sent" mark of your newest message instead of

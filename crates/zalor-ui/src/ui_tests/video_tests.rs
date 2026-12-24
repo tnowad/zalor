@@ -884,6 +884,27 @@ fn the_group_call_tiles_stay_under_the_name_and_the_top_buttons() {
                 sharing,
                 "{size:?}: {t:?}"
             );
+            // Nor does the name in the call strip lie under the strip's buttons.
+            let words: Vec<(String, egui::Rect)> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let hang_up = ["Hang up", "Add members"];
+            for (name, at) in words.iter().filter(|(w, _)| w == title) {
+                for (button, under) in words.iter().filter(|(w, _)| hang_up.contains(&w.as_str())) {
+                    assert!(
+                        !at.shrink(1.0).intersects(*under),
+                        "{size:?}: {name:?} at {at:?} is under {button:?} at {under:?}"
+                    );
+                }
+            }
             for shape in &out.shapes {
                 let egui::Shape::Text(text) = &shape.shape else {
                     continue;
