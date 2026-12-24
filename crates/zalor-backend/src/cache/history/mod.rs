@@ -70,6 +70,49 @@ fn no_pause() -> io::Result<()> {
     Ok(())
 }
 
+/// How many conversations of one batch are written at the same time. Each is synced, and syncs
+/// made together share their commits: a burst over many chats costs a few, not one a chat.
+const TOGETHER: usize = 16;
+
+/// [`TOGETHER`]; one while a test counts the steps of its own thread.
+fn written_together() -> usize {
+    #[cfg(test)]
+    if fault::armed() {
+        return 1;
+    }
+    TOGETHER
+}
+
+/// Writes and syncs each, all of them on the disk when this returns.
+fn write_together(touched: &mut [(Conv, bool)], again: bool) -> io::Result<()> {
+    let write = |open: &mut Conv| {
+        open.write()?;
+        // Also when nothing changed now.
+        if again && store::is_real_dir(&open.dir) {
+            sync_dir(&open.dir)?;
+        }
+        Ok(())
+    };
+    if let [(open, _)] = touched {
+        return write(open);
+    }
+    std::thread::scope(|scope| {
+        let writing: Vec<_> = touched
+            .iter_mut()
+            .map(|(open, _)| {
+                std::thread::Builder::new()
+                    .name("zalor-history-write".into())
+                    .spawn_scoped(scope, move || write(open))
+            })
+            .collect();
+        writing.into_iter().try_for_each(|thread| {
+            thread?
+                .join()
+                .unwrap_or_else(|_| Err(io::Error::other("a history write panicked")))
+        })
+    })
+}
+
 /// A place where a write can be interrupted.
 #[cfg_attr(not(test), expect(clippy::unnecessary_wraps))]
 fn step() -> io::Result<()> {
@@ -755,33 +798,35 @@ impl History {
         }
         let mut added = 0;
         let mut new_folder = false;
-        for (n, conv) in order.into_iter().enumerate() {
+        for (n, group) in order.chunks(written_together()).enumerate() {
             if n > 0 {
                 pause()?;
             }
             let _lock = self.lock()?;
-            let dir = self.folder(&salt, conv);
-            new_folder |= !store::is_real_dir(&dir);
-            let Some(mut open) = Conv::read(dir, Some(conv))? else {
-                continue;
-            };
-            let mut removes = false;
-            for op in &by_conv[conv] {
-                open.apply(op)?;
-                removes |= match op {
-                    HistoryOp::Put { message, .. } => message.body == MessageBody::Recalled,
-                    HistoryOp::React { .. } => false,
-                    _ => true,
+            let mut touched = Vec::with_capacity(group.len());
+            for conv in group {
+                let dir = self.folder(&salt, conv);
+                new_folder |= !store::is_real_dir(&dir);
+                let Some(mut open) = Conv::read(dir, Some(conv))? else {
+                    continue;
                 };
+                let mut removes = false;
+                for op in &by_conv[conv] {
+                    open.apply(op)?;
+                    removes |= match op {
+                        HistoryOp::Put { message, .. } => message.body == MessageBody::Recalled,
+                        HistoryOp::React { .. } => false,
+                        _ => true,
+                    };
+                }
+                added += open.segments.iter().map(Seg::unwritten).sum::<u64>();
+                touched.push((open, removes));
             }
-            added += open.segments.iter().map(Seg::unwritten).sum::<u64>();
-            open.write()?;
-            // Also when nothing changed now.
-            if again && store::is_real_dir(&open.dir) {
-                sync_dir(&open.dir)?;
-            }
-            if removes {
-                open.forget_copies();
+            write_together(&mut touched, again)?;
+            for (open, removes) in &mut touched {
+                if *removes {
+                    open.forget_copies();
+                }
             }
         }
         if new_folder || again {
@@ -1244,6 +1289,10 @@ pub(super) mod fault {
 
     pub fn after(steps: Option<u32>) {
         LEFT.set(steps);
+    }
+
+    pub fn armed() -> bool {
+        LEFT.get().is_some()
     }
 
     pub fn step() -> io::Result<()> {

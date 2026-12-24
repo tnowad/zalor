@@ -17,14 +17,14 @@ use zalor_ui::account_prefs;
 use zalor_ui::home_view::{self, Home, HomeChat};
 use zalor_ui::i18n::{self, t, tf};
 use zalor_ui::mobile_notify::{
-    self, Board, Channel, NetworkGate, Post, StoredPrefs, Watch, Withdrawn,
+    self, Board, Channel, NetworkGate, Post, StoredPrefs, Unsent, Watch, Withdrawn,
 };
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LaunchIntent, LoginStorage,
     MessageNotice, NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest,
-    StorageStatus, Waker, link_intent, shell_channel,
+    StorageStatus, UiPrefs, Waker, link_intent, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -323,6 +323,16 @@ fn show_home(home: &Home, headline: &str, newly_hidden: &[&str]) {
     });
 }
 
+/// The layout (the zoom among it), beside the settings.
+const LAYOUT_FILE: &str = "layout.json";
+
+/// The layout of the last run.
+pub(crate) fn layout_prefs(app: &AndroidApp) -> UiPrefs {
+    app.internal_data_path()
+        .map(|dir| stored::load::<UiPrefs>(&dir.join(LAYOUT_FILE)).sanitized())
+        .unwrap_or_default()
+}
+
 /// Hands the backend the stored "Files" preferences. Call before the cache writer starts, which
 /// applies the history limits among them.
 pub(crate) fn apply_file_prefs(app: &AndroidApp) {
@@ -454,6 +464,13 @@ impl DesktopHooks for Hooks {
         hub(|h| h.home_looked = None);
     }
 
+    fn prefs_changed(&mut self, prefs: &UiPrefs) {
+        let file = hub(|h| h.file.with_file_name(LAYOUT_FILE));
+        if let Err(e) = stored::save(&file, prefs) {
+            log::warn!("the layout is not saved: {e}");
+        }
+    }
+
     fn status_changed(&mut self, status: &ShellStatus) {
         apply_status(status);
     }
@@ -567,6 +584,27 @@ impl NoticeSink for Sink {
             }
             CallNotice::Incoming { .. } => {}
         }
+    }
+
+    fn unsent(&mut self, count: usize, status: &ShellStatus) {
+        let Some(change) = hub(|h| h.board.unsent(count, status.visible)) else {
+            return;
+        };
+        // No name and no text, so it says the same on a locked screen.
+        let line = match change {
+            Unsent::Say(count) => i18n::tf("notify.unsent", &[("n", &count.to_string())]),
+            Unsent::TakeDown => String::new(),
+        };
+        call_java("unsent", |env, object| {
+            let line = env.new_string(&line)?;
+            env.call_method(
+                object,
+                jni_str!("unsent"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&line)],
+            )?;
+            Ok(())
+        });
     }
 
     fn batch_applied(&mut self, status: &ShellStatus) {

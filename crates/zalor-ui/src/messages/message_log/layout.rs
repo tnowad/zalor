@@ -18,6 +18,7 @@ use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::NAME_SIZE;
 use super::metrics::PILL_TEXT;
+use super::metrics::REACT_SIZE;
 use super::metrics::SEPARATOR;
 use super::metrics::STICKER;
 use super::metrics::TIME_GAP;
@@ -720,6 +721,11 @@ pub(super) fn layout_group(
         inner.y += TIME_GAP + meta.size().y;
     }
     let mut bubble = inner + 2.0 * pad;
+    // The react button and the chips straddle the bottom edge. With no time line under the
+    // content, the padding alone may be too thin to keep them off the last line.
+    if framed && reactions.is_some() && meta.is_none() {
+        bubble.y += (REACT_SIZE / 2.0 + 2.0 - pad.y).max(0.0);
+    }
     if visual == Visual::Text {
         bubble.x = bubble.x.max(MIN_TEXT_WIDTH + 2.0 * pad.x);
     }

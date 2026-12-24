@@ -75,6 +75,10 @@ pub trait NoticeSink: Send {
     /// A batch of events has been applied: `status` is the state after it. Runs whether or not
     /// a window draws.
     fn batch_applied(&mut self, _status: &ShellStatus) {}
+
+    /// How many queued messages need the user after a batch: failed, unconfirmed or held. A
+    /// count alone: nothing of the messages or their chats.
+    fn unsent(&mut self, _count: usize, _status: &ShellStatus) {}
 }
 
 /// What should be heard about the call: a ringtone while one rings us, a ringback tone while
@@ -838,7 +842,7 @@ impl ModelThread {
                             return;
                         }
                     };
-                    let (pump, calls, status, now_tone, gone) = {
+                    let (pump, calls, status, now_tone, gone, unsent) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(first, &events, &mut batch);
                         if notices.is_some() {
@@ -855,6 +859,7 @@ impl ModelThread {
                             core.status(),
                             now_tone,
                             gone,
+                            core.state().outbox_stuck(),
                         )
                     };
                     if let Some(sink) = &notices {
@@ -869,6 +874,7 @@ impl ModelThread {
                             sink.call(notice.tidied(), &status);
                         }
                         sink.batch_applied(&status);
+                        sink.unsent(unsent, &status);
                         // A call placed or answered in the window changes the state before
                         // the client says anything; its next event brings us here.
                         if now_tone != tone {
