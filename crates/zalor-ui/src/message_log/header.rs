@@ -1,8 +1,10 @@
 //! The block above the first row: loading, the start of a chat and a group's intro.
 
+use super::metrics::EDGE;
 use super::metrics::HEADER;
 use super::metrics::INTRO_AVATAR;
 use super::metrics::INTRO_CELLS;
+use super::metrics::INTRO_FIRST_ROW;
 use super::metrics::INTRO_HEIGHT;
 use crate::avatar;
 use crate::i18n::t;
@@ -87,13 +89,7 @@ pub(super) fn paint_intro(
         zalor_model::ConversationKind::Group { member_count } => *member_count as usize,
         zalor_model::ConversationKind::Direct { .. } => 0,
     };
-    ui.painter().text(
-        Pos2::new(rect.center().x, rect.min.y + 26.0),
-        Align2::CENTER_CENTER,
-        name,
-        theme::semibold(22.0),
-        p.text,
-    );
+    paint_intro_name(ui, name, rect);
     // Who to show: the loaded member list, else the first members the chat list carries.
     let people: Vec<(String, String, Option<String>)> =
         if let Some(members) = state.composer().members(conv) {
@@ -139,7 +135,7 @@ pub(super) fn paint_intro(
         #[expect(clippy::cast_precision_loss, reason = "four columns")]
         let center = Pos2::new(
             rect.center().x + (col as f32 - 1.5) * pitch,
-            rect.min.y + 84.0 + row as f32 * 71.0,
+            rect.min.y + INTRO_FIRST_ROW + row as f32 * 71.0,
         );
         if let Some((name, id, url)) = people.get(i).filter(|_| i < shown) {
             avatar::Avatar::new(name, id).url(url.as_deref()).paint(
@@ -165,6 +161,28 @@ pub(super) fn paint_intro(
             );
         }
     }
+}
+
+/// The intro's group name, centred above the avatars: one line, or two when the log is too
+/// narrow for it, the second ending in "…" when even that is not enough. The block's height is
+/// the same either way, so the rows under it never move.
+fn paint_intro_name(ui: &Ui, name: &str, rect: Rect) {
+    let p = theme::palette(ui);
+    let mut job = crate::emoji_art::single_line(name, theme::semibold(22.0), p.text);
+    job.wrap.max_width = rect.width() - 2.0 * EDGE;
+    job.wrap.max_rows = 2;
+    job.wrap.break_anywhere = false;
+    job.halign = egui::Align::Center;
+    let galley = ui.painter().layout_job(job);
+    // One line is centred 26 points down; two fill the room above the first avatars.
+    let room = INTRO_FIRST_ROW - INTRO_AVATAR / 2.0;
+    let top = (26.0 - galley.size().y / 2.0).min(room - galley.size().y);
+    crate::emoji_art::paint_galley(
+        ui.painter(),
+        Pos2::new(rect.center().x, rect.min.y + top.max(0.0)),
+        &galley,
+        p.text,
+    );
 }
 
 /// A pill `height` tall and at least `min_width` wide, centred on `center`.

@@ -67,6 +67,7 @@ impl Platform {
 
 struct Rig {
     ctx: egui::Context,
+    size: egui::Vec2,
     log: MessageLog,
     state: State,
     platform: Platform,
@@ -139,6 +140,7 @@ impl Rig {
         theme::apply(&ctx);
         let mut rig = Self {
             ctx,
+            size: vec2(400.0, 700.0),
             log: MessageLog::default(),
             state,
             platform,
@@ -157,7 +159,7 @@ impl Rig {
 
     fn frame(&mut self, events: Vec<Event>) {
         let raw = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
         };
@@ -851,5 +853,44 @@ fn the_status_pill_is_under_the_reactions() {
             below >= super::metrics::REACT_SIZE / 2.0,
             "touch={touch}: {below}"
         );
+    }
+}
+
+/// A long group name in the intro wraps inside a narrow log, above the avatars, and leaves the
+/// rows under it where they were.
+#[test]
+fn a_long_group_name_fits_the_intro() {
+    let name = "Hội đồng hương Thừa Thiên Huế tại Thành phố Hồ Chí Minh khóa hai nghìn hai mươi";
+    for width in [320.0, 360.0] {
+        let mut tops = Vec::new();
+        for name in ["Huế", name] {
+            let mut state = one("hello there");
+            let mut conv = state.conversation(&ConvId::new("a")).unwrap().clone();
+            conv.name = name.into();
+            state.apply(ClientEvent::ConversationsLoaded(vec![conv]));
+            let mut rig = Rig::new(Platform::Winit, state);
+            rig.size = vec2(width, 568.0);
+            rig.idle(4);
+            let painted = rig
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => Some(t.clone()),
+                    _ => None,
+                })
+                .expect("the name");
+            let rect = painted.galley.rect.translate(painted.pos.to_vec2());
+            assert!(
+                rect.min.x >= 0.0 && rect.max.x <= width,
+                "{width}: {rect:?}"
+            );
+            assert!(painted.galley.rows.len() <= 2);
+            let header = rig.log.rows.as_ref().unwrap().header;
+            assert!((header - super::metrics::INTRO_HEIGHT).abs() < f32::EPSILON);
+            let avatars = super::metrics::INTRO_FIRST_ROW - super::metrics::INTRO_AVATAR / 2.0;
+            assert!(rect.height() <= avatars, "{width}: {rect:?}");
+            tops.push(rig.at("hello there").y);
+        }
+        assert!((tops[0] - tops[1]).abs() < 0.5, "{width}: {tops:?}");
     }
 }

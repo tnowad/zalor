@@ -17,6 +17,9 @@ pub(super) const HEADER: f32 = 32.0;
 /// (the official client's "group created" block).
 pub(super) const INTRO_HEIGHT: f32 = 196.0;
 
+/// From the intro's top to the centre of its first row of avatars.
+pub(super) const INTRO_FIRST_ROW: f32 = 84.0;
+
 /// Avatars in the intro's grid, the last cell being the "+N" count when members are left.
 pub(super) const INTRO_CELLS: usize = 8;
 
