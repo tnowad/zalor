@@ -245,6 +245,13 @@ impl Toaster for SystemToaster {
         }
     }
 
+    fn hide_caller(&mut self, ringing: &CallNotice) {
+        // Only where the notification can be replaced: elsewhere this would add a second one.
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            self.call(ringing);
+        }
+    }
+
     fn update_available(&mut self, version: &str) {
         let mut n = notify_rust::Notification::new();
         n.appname("zalor")
@@ -382,7 +389,10 @@ impl Toaster for SystemToaster {
                 .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()))
                 .hint(notify_rust::Hint::Category("im".into()));
             match notice {
-                CallNotice::Incoming { .. } => {
+                CallNotice::Incoming { call_id, .. } => {
+                    if let Some(id) = self.calls.get(call_id) {
+                        n.id(*id);
+                    }
                     n.urgency(notify_rust::Urgency::Critical)
                         .hint(notify_rust::Hint::Resident(true))
                         .timeout(notify_rust::Timeout::Never)
@@ -408,8 +418,10 @@ impl Toaster for SystemToaster {
                 log::debug!("call notification shown: {notice:?}");
                 #[cfg(all(unix, not(target_os = "macos")))]
                 if let CallNotice::Incoming { call_id, conv, .. } = notice {
-                    self.calls.insert(*call_id, handle.id());
-                    self.watch_call(*call_id, conv.clone(), handle);
+                    // A replaced notification keeps its id and the thread waiting on it.
+                    if self.calls.insert(*call_id, handle.id()).is_none() {
+                        self.watch_call(*call_id, conv.clone(), handle);
+                    }
                 }
                 #[cfg(not(all(unix, not(target_os = "macos"))))]
                 drop(handle);

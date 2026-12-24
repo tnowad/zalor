@@ -60,6 +60,10 @@ pub trait Toaster: Send + 'static {
     /// The app lock engaged: take away every message notification on screen.
     fn close_all(&mut self) {}
 
+    /// The app lock engaged while `ringing` was on screen with the caller's name: show it
+    /// again without, where a notification can be replaced.
+    fn hide_caller(&mut self, _ringing: &CallNotice) {}
+
     /// A new version is out (the automatic check).
     fn update_available(&mut self, _version: &str) {}
 
@@ -153,6 +157,8 @@ fn run(
     mut toaster: impl Toaster,
 ) {
     let mut unread: Arc<[ConvId]> = Arc::from([]);
+    // The call notifications on screen, which name their caller.
+    let mut ringing: Vec<CallNotice> = Vec::new();
     loop {
         let msg = match coalescer.next_deadline() {
             Some(deadline) => {
@@ -193,6 +199,9 @@ fn run(
             Some(Msg::Locked) => {
                 coalescer.clear();
                 toaster.close_all();
+                for notice in &ringing {
+                    toaster.hide_caller(notice);
+                }
                 Vec::new()
             }
             Some(Msg::Update(version)) => {
@@ -202,8 +211,13 @@ fn run(
                 coalescer.poll(now)
             }
             Some(Msg::Call(notice)) => {
+                let id = call_id(&notice);
                 if call_allowed(&settings, &notice, Clock::now()) {
                     toaster.call(&notice);
+                    ringing.retain(|n| call_id(n) != id);
+                    if matches!(notice, CallNotice::Incoming { .. }) {
+                        ringing.push(notice);
+                    }
                 }
                 coalescer.poll(now)
             }
@@ -228,6 +242,12 @@ fn run(
             };
             toaster.show(toast, options);
         }
+    }
+}
+
+fn call_id(notice: &CallNotice) -> u32 {
+    match notice {
+        CallNotice::Incoming { call_id, .. } | CallNotice::Over { call_id, .. } => *call_id,
     }
 }
 
@@ -724,6 +744,56 @@ mod tests {
         );
         settings.notify_sound = false;
         assert_eq!(of(&settings, &toast(&|_| {}, "d1")), SoundChoice::Off);
+    }
+
+    #[test]
+    fn locking_takes_the_caller_off_a_ringing_notification() {
+        #[derive(Clone, Default)]
+        struct Calls(Arc<Mutex<Vec<String>>>);
+        impl Toaster for Calls {
+            fn show(&mut self, _: &Toast, _: ShowOptions) {}
+            fn call(&mut self, notice: &CallNotice) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("call {}", call_id(notice)));
+            }
+            fn hide_caller(&mut self, notice: &CallNotice) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(format!("hide {}", call_id(notice)));
+            }
+        }
+        let incoming = |id| CallNotice::Incoming {
+            call_id: id,
+            conv: ConvId::new("c"),
+            peer_name: "Lan".into(),
+            video: false,
+            group: false,
+        };
+        let calls = Calls::default();
+        let settings = SharedSettings::new(Settings::default(), None);
+        let mut notifier = Notifier::spawn(settings, limits(), calls.clone()).unwrap();
+        let status = ShellStatus::default();
+        NoticeSink::call(&mut notifier, incoming(1), &status);
+        notifier.locked();
+        NoticeSink::call(
+            &mut notifier,
+            CallNotice::Over {
+                call_id: 1,
+                text: String::new(),
+            },
+            &status,
+        );
+        notifier.locked();
+        NoticeSink::call(&mut notifier, incoming(2), &status);
+        wait_for(|| calls.0.lock().unwrap().len() == 4);
+        // The call that was over when the second lock came is not shown again.
+        assert_eq!(
+            *calls.0.lock().unwrap(),
+            ["call 1", "hide 1", "call 1", "call 2"]
+        );
     }
 
     #[test]
