@@ -50,7 +50,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Member list details: "Added by X", "Joined via link", Owner/admins and Invited tabs — 🟡 — zalor has Members / Requests / Blocked with role badges — S — yes — `str_subtitle_item_group_mem_tab_all`, `str_subtitle_item_group_mem_tab_all_join_by_link`
 - [ ] Invited-not-yet-accepted list with "remove invitation" — ❌ — S/M — yes — `str_group_tab_invited_empty_desc`, `str_title_dialog_remove_community_invitation`
 - [ ] Nicknames inside a group — ❌ — visible to every member; admins can lock changing others' — M — yes — `str_nickname_in_group`, `str_nickname_no_permission_set`
-- [ ] Block further invitations from a group (and inviter) when declining — ❌ — zalor's inbox has Join / Decline — S — yes — `str_block_invitation_from_group_checkbox_title`, `str_group_invitation_block_invitator_title`
+- [x] Block further invitations from a group (and inviter) when declining — ✅ — "Decline and block invitations from this group" in the invitation's menu (`mdel-inv` with `block` 1); blocking the inviter is the profile's block — S — yes — `str_block_invitation_from_group_checkbox_title`, `str_group_invitation_block_invitator_title`
 - [ ] Suggested new members — ❌ — server suggestions with one-tap add [BAN: mass adds] — M — yes — `str_suggest_invite_to_group`, `str_msg_toast_add_suggest_invite_member_success`
 - [ ] "Set as group avatar" from a photo in the chat or gallery — ❌ — zalor changes it from a file in settings — S — yes — `str_set_as_group_avatar`
 - [ ] "Create group with this person" / new group in common from a profile — 🟡 — zalor has mutual groups and New group, no preselected shortcut — S — yes — `str_create_group_common_with`, `str_group_in_common_create_group`

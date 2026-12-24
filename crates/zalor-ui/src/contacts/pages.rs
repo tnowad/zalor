@@ -350,12 +350,14 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                     } else {
                         tf("contacts.invited_by", &[("name", &i.inviter)])
                     };
+                    let block = [MenuItem::new(t("contacts.decline_block")).danger(true)];
+                    let menu: &[MenuItem<'_>] = if busy { &[] } else { &block };
                     let event = Row {
                         id: &i.group,
                         name: &i.name,
                         avatar_url: i.avatar_url.as_deref(),
                         subtitle: Some(format!("{by} - {}", members_text(i.members))),
-                        menu: &[],
+                        menu,
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
                             Button::new(t("contacts.join"), true).enabled(!busy),
@@ -368,6 +370,9 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                         }
                         RowEvent::Button(1) => {
                             actions.push(ContactsAction::AcceptInvite(i.group.clone()));
+                        }
+                        RowEvent::Menu(0) => {
+                            actions.push(ContactsAction::BlockInvite(i.group.clone()));
                         }
                         _ => {}
                     }

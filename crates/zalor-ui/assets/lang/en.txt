@@ -1915,3 +1915,4 @@ tools.only_me = Only me
 tools.in_60 = In 1 hour
 tools.later_today = Later today
 tools.zone_note = Times are in your time zone ({zone}).
+contacts.decline_block = Decline and block invitations from this group
