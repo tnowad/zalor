@@ -211,6 +211,14 @@ impl Local {
                 });
             }
         }
+        for id in zalor_backend::real::kept_chats(&self.dir, &self.uid) {
+            if seen.insert(id.clone()) {
+                chats.push(Known {
+                    name: self.chat_name(&id),
+                    conv: id,
+                });
+            }
+        }
         if chats.is_empty() {
             return Err(Failure::err(
                 EXIT_OFFLINE,
@@ -263,7 +271,7 @@ impl Local {
         {
             return messages.clone();
         }
-        let mut all = zalor_backend::real::synced_messages(&self.dir, &self.uid, id);
+        let mut all = zalor_backend::real::device_messages(&self.dir, &self.uid, id);
         if let Some(s) = &self.snapshot {
             let timed: HashSet<_> = s.vanish.messages.iter().map(|(m, _)| m).collect();
             if let Some(cached) = s.messages.iter().find(|m| m.conv == *id) {

@@ -68,7 +68,7 @@ use chat::{
 };
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
-pub use export_data::{from_group_msg, local_data, local_file, synced_messages};
+pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
 pub use files::media::cached_picture_path;
 use files::media::{fetch_body, fetch_media};
 use files::{autodl, media_cache, resp_cache};
