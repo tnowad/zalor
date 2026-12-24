@@ -66,9 +66,9 @@ use account::{
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_text, group_call_add, video_view};
 use chats::{
-    banners, busy_ui, chat_list, chat_list_menu, chat_select, favorites, hidden_chats,
-    my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs, starred_list,
-    sync_suggest, undo_delete, welcome,
+    banners, busy_ui, chat_list, chat_list_menu, chat_select, collections_ui, favorites,
+    hidden_chats, my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs,
+    starred_list, sync_suggest, undo_delete, welcome,
 };
 use conversation::{
     chat_bg, composer, e2ee, info_panel, jump_buttons, last_pos, pin_banner, presence, sharing_ui,

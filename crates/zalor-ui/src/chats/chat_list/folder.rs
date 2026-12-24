@@ -8,7 +8,9 @@ use egui::{
 use zalor_model::{ChatTab, Conversation, State, Timestamp};
 
 use super::rows::{elided, format, more_button, paint_time_and_pin};
-use super::{ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, tab_height, t, tf, preview_parts};
+use super::{
+    ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, preview_parts, t, tab_height, tf,
+};
 use crate::components::badge::Badge;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
 use crate::components::{focus_ring, menu_body};

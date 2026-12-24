@@ -98,6 +98,8 @@ pub enum LogAction {
         uid: u64,
         star: bool,
     },
+    /// Add the message with this row id to a collection ([`crate::collections_ui`]).
+    Collect(u64),
     /// Play the video in the app (it downloads to a temporary file first).
     PlayVideo {
         url: String,
@@ -185,6 +187,7 @@ zalo_redact::redacted_debug!(
         Translate,
         SetPinned,
         SetStarred,
+        Collect,
         PlayVideo,
         OpenFile,
         SaveFile,

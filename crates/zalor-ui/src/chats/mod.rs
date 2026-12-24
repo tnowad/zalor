@@ -6,6 +6,7 @@ pub(crate) mod busy_ui;
 pub(crate) mod chat_list;
 pub(crate) mod chat_list_menu;
 pub(crate) mod chat_select;
+pub(crate) mod collections_ui;
 pub(crate) mod favorites;
 pub(crate) mod hidden_chats;
 pub(crate) mod my_docs_picker;

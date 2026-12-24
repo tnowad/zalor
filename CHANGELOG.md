@@ -5,6 +5,8 @@
 ### Groups, contacts and tools
 - Media Box: chats with Official Accounts are folded into one line of the chat list, with mark all
   as read, delete all and pin to top. Settings > General turns it off.
+- Collections: put messages into named collections, and rename, delete and search them (Starred
+  tab > folder button). They are kept on this device only and do not match the phone.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
