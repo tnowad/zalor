@@ -22,6 +22,8 @@ pub struct Selection {
     picked: Option<Vec<ConvId>>,
     confirm: Option<Confirm>,
     silent: bool,
+    /// The picks came from [`Selection::ask_delete`]: refusing drops them.
+    asked: bool,
     /// Groups a bulk leave was sent for, to report the ones the server refused.
     leaving: Vec<ConvId>,
     /// The refusal to show: the group's name and the server's reason.
@@ -59,7 +61,17 @@ impl Selection {
         }
     }
 
+    /// Picks `convs` and asks to delete them (the Strangers folder's "Delete all").
+    pub fn ask_delete(&mut self, convs: Vec<ConvId>) {
+        if !convs.is_empty() {
+            self.picked = Some(convs);
+            self.confirm = Some(Confirm::Delete);
+            self.asked = true;
+        }
+    }
+
     pub fn cancel(&mut self) {
+        self.asked = false;
         self.picked = None;
         self.confirm = None;
     }
@@ -264,11 +276,19 @@ impl Selection {
                 }
                 self.cancel();
             }
-            Some(false) => self.confirm = None,
-            None if closed => self.confirm = None,
+            Some(false) => self.refuse(),
+            None if closed => self.refuse(),
             None => {}
         }
         out
+    }
+
+    fn refuse(&mut self) {
+        if self.asked {
+            self.cancel();
+        } else {
+            self.confirm = None;
+        }
     }
 
     fn report(&mut self, ctx: &Context, state: &State) {

@@ -618,3 +618,23 @@ fn several_picked_conversations_are_labelled_in_one_save_and_marked_read() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn delete_all_strangers_asks_about_every_one() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.list.select.ask_delete(vec![conv("a"), conv("b")]);
+    let ctx = rig.ctx.clone();
+    let mut texts_seen = Vec::new();
+    for _ in 0..2 {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.drive(ui.ctx(), &mut model.lock());
+        });
+        out.textures_delta.clear();
+        texts_seen = texts(&out);
+    }
+    assert!(texts_seen.iter().any(|t| t.contains('2')), "{texts_seen:?}");
+    assert!(rig.list.select.active());
+}

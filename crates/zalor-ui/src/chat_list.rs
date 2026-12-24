@@ -278,8 +278,21 @@ impl ChatList {
             }
             None => {}
         }
-        if self.strangers && strangers_header(ui) {
-            self.strangers = false;
+        if self.strangers {
+            match strangers_header(ui) {
+                Some(StrangersAction::Back) => self.strangers = false,
+                Some(StrangersAction::MarkAllRead) => self.out.intents.extend(
+                    state
+                        .strangers(self.tab)
+                        .filter(|c| c.has_unread())
+                        .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
+                ),
+                // Asks first, as "Delete" of a selection does.
+                Some(StrangersAction::DeleteAll) => self
+                    .select
+                    .ask_delete(state.strangers(self.tab).map(|c| c.id.clone()).collect()),
+                None => {}
+            }
         }
 
         self.select.bar(ui, state, self.tab, &mut self.out.intents);
@@ -960,8 +973,14 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect)
     (clicked, rect)
 }
 
-/// "< Strangers" above the stranger conversations. Returns whether "back" was clicked.
-fn strangers_header(ui: &mut Ui) -> bool {
+enum StrangersAction {
+    Back,
+    MarkAllRead,
+    DeleteAll,
+}
+
+/// "< Strangers" above the stranger conversations, with the folder's "…" menu.
+fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
     let p = theme::palette(ui);
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::click());
@@ -983,7 +1002,32 @@ fn strangers_header(ui: &mut Ui) -> bool {
         galley,
         Color32::PLACEHOLDER,
     );
-    response.clicked()
+    let mut action = response.clicked().then_some(StrangersAction::Back);
+    let dots = Rect::from_center_size(
+        Pos2::new(rect.max.x - HEADER_INSET - 12.0, rect.center().y),
+        vec2(24.0, 24.0),
+    );
+    let more = ui
+        .interact(dots, ui.scope_id().with("strangers-more"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("common.more"));
+    for dx in [-6.0, 0.0, 6.0] {
+        ui.painter()
+            .circle_filled(dots.center() + vec2(dx, 0.0), 1.6, p.text);
+    }
+    egui::Popup::menu(&more).show(|ui| {
+        ui.set_min_width(170.0);
+        if ui.button(t("list.mark_all_read")).clicked() {
+            action = Some(StrangersAction::MarkAllRead);
+            ui.close();
+        }
+        let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
+        if ui.button(delete).clicked() {
+            action = Some(StrangersAction::DeleteAll);
+            ui.close();
+        }
+    });
+    action
 }
 
 /// A filled, frameless search field with a magnifier and a clear button.

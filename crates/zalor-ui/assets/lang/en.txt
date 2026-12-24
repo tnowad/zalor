@@ -1896,3 +1896,4 @@ list.reacted = {name} reacted {icon} to your message
 list.filter_mentions = Mentions me
 list.mention_days = {n}d
 list.no_mention_conversations = No chat mentioned you in this time
+list.delete_all = Delete all

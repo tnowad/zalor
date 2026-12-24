@@ -17,7 +17,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] "Recording" and "on computer" indicators — 🟡 — zalor shows typing only (`presence.rs` has no recording state) — S — yes — `str_typing_voice_1_friend`, `str_typing_text_1_friend_on_PC`
 - [ ] Banner when message/call notifications are off — ❌ — "Message notifications from groups are muted" with a way to turn them on — S — yes — `str_tab_msg_banner_notify_group_muted`
 - [ ] Upcoming reminder strip on top of the Messages list — ❌ — today's events and reminders from all chats, hideable — M — yes — `str_action_mute_calendar_thread`, `str_instruction_calendar_hide_thread_title` — left: not reached; needs a reminder list per conversation at sign-in (`board/listReminder` is per group), many requests
-- [ ] Bulk actions on the Strangers folder (delete all, mark all read) — 🟡 — zalor has the Strangers row and per-chat actions — S — yes — `str_stranger_delete_all`, `str_mark_as_read_stranger_folder_confirm`
+- [x] Bulk actions on the Strangers folder (delete all, mark all read) — ✅ — "…" menu in the Strangers folder: mark all as read, delete all (asks first) — `str_stranger_delete_all`, `str_mark_as_read_stranger_folder_confirm`
 - [ ] Media Box folder for Official Account chats (mark read, delete all) — ❌ — zalor lists OAs as ordinary chats — M — yes — `str_delete_oa_folder_confirm`, layout `item_channel_media_box`
 - [ ] Business Box folder — ❌ — separate folder for business chats — S — yes — `biz_box_thread_title`, `str_delete_biz_box_folder_confirm`
 - [ ] Separate text size for the chat list and for messages — 🟡 — zalor has whole-app zoom only — S — yes — `str_setting_font_section_title_message`

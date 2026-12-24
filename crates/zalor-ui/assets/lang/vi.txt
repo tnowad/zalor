@@ -1896,3 +1896,4 @@ list.reacted = {name} đã bày tỏ {icon} tin nhắn của bạn
 list.filter_mentions = Nhắc đến tôi
 list.mention_days = {n} ngày
 list.no_mention_conversations = Không có trò chuyện nào nhắc đến bạn trong thời gian này
+list.delete_all = Xóa tất cả
