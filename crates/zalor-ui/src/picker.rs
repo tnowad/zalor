@@ -8,7 +8,7 @@ use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
 use crate::components::focus_ring;
-use crate::components::text_field::TextField;
+use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{dialog, empty_state::EmptyState};
 use crate::i18n::t;
 use crate::theme;
@@ -38,7 +38,10 @@ zalo_redact::redacted_debug!(
 /// The search field above a list. `hint` also tells the fields of a screen apart.
 pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str) {
     dialog::body(ui, |ui| {
-        TextField::search(hint, value).hint(hint).show(ui);
+        TextField::search(hint, value)
+            .hint(hint)
+            .style(FieldStyle::Filled)
+            .show(ui);
     });
 }
 
