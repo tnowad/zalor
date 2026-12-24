@@ -549,6 +549,8 @@ fn call(video: bool, phase: CallPhase) -> Call {
 /// Every button of the connected video call is on the stage or one tap away in its menu.
 #[test]
 fn every_call_control_is_reachable() {
+    // Too short for the whole menu: it scrolls, and never leaves the screen.
+    let short = vec2(320.0, 150.0);
     let labels = [
         "Camera off",
         "Mute",
@@ -566,7 +568,7 @@ fn every_call_control_is_reachable() {
         peer: UserId::new("1"),
         video: true,
     });
-    for size in SIZES {
+    for size in SIZES.into_iter().chain([short]) {
         crate::i18n::with_lang(crate::i18n::Lang::En, || {
             let screen = Screen::new(size);
             let mut view = VideoView::default();
@@ -600,6 +602,28 @@ fn every_call_control_is_reachable() {
                 run(up(more));
                 run(Vec::new());
                 let menu = run(Vec::new());
+                if size == short {
+                    // A finger scrolls from the first entry to the last.
+                    let first = at(&menu, "Hold").expect("the first entry");
+                    assert!(bounds.contains(first), "{size:?}: {first:?}");
+                    for _ in 0..3 {
+                        run(down(first));
+                        for step in 1..=4 {
+                            #[expect(clippy::cast_precision_loss, reason = "four steps")]
+                            let by = -60.0 * (step as f32 / 4.0);
+                            run(moved(first + vec2(0.0, by)));
+                        }
+                        run(up(first + vec2(0.0, -60.0)));
+                        for _ in 0..30 {
+                            run(Vec::new());
+                        }
+                    }
+                    let menu = run(Vec::new());
+                    let last = at(&menu, "Full screen").expect("scrolled to");
+                    assert!(bounds.contains(last), "{size:?}: {last:?}");
+                    assert!(at(&menu, "Hold").is_none_or(|p| p.y < first.y));
+                    return;
+                }
                 for label in labels {
                     let pos =
                         at(&menu, label).unwrap_or_else(|| panic!("{size:?}: {label} unreachable"));

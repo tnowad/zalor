@@ -851,17 +851,24 @@ impl VideoView {
                         .min_size(vec2(height, height)),
                 )
                 .on_hover_text(t("viewer.more"));
+            // The menu scrolls where the window is too short for it.
+            let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
             egui::Popup::menu(&more)
                 .align(egui::RectAlign::TOP_END)
                 .show(|ui| {
-                    for (&(control, label, ..), _) in
-                        buttons.iter().zip(&kept).filter(|(_, k)| !**k)
-                    {
-                        let entry = egui::Button::new(label).min_size(vec2(160.0, height));
-                        if ui.add(entry).clicked() {
-                            clicked = Some(control);
-                        }
-                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(above.max(height))
+                        .show(ui, |ui| {
+                            for (&(control, label, ..), _) in
+                                buttons.iter().zip(&kept).filter(|(_, k)| !**k)
+                            {
+                                let entry =
+                                    egui::Button::new(label).min_size(vec2(160.0, height));
+                                if ui.add(entry).clicked() {
+                                    clicked = Some(control);
+                                }
+                            }
+                        });
                 });
         }
         match clicked? {
