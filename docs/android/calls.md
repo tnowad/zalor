@@ -33,7 +33,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 
 ## B. Group calls
 
-- [ ] Join an ongoing group call that never rang this device — 🟡 — Android keeps a chat bubble "group call in progress / ended" with Join, and "call again?" when it has ended. zalor only remembers calls that rang here, for 10 minutes. Wire in H — M — yes — `recommened.groupcall`, `action.groupcall.joincall`, str_gc_info_*, i5c GroupCallOngoingData, cmd 457
+- [x] Join an ongoing group call that never rang this device — ✅ — the group's call line now offers Join and sends 12043 (`docs/re/calls.md` §10.8); never exercised live. Fake backend does not simulate group calls.
 - [ ] Start a group call with chosen friends, without a group — ❌ — from the Messages "+" menu; zalor starts only from a group — M — yes — CreateGroupCallZView from MainTabView (`extra_source_call`), str_call_groupcall_select_list_title
 - [ ] Speaker view vs grid view — 🟡 — zalor grid only — S — yes — str_gcall_view_mode_single/multi
 - [ ] Mute one participant locally; remove a participant (host) — ❌ — native calls exist; a visible menu item was not confirmed — S — yes — `group_call_peer_mute_partner_audio`, `group_call_peer_kick_partner`

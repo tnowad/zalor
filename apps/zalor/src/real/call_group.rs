@@ -13,7 +13,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use zalo_call::group::{GroupCommand, GroupControl, GroupInfo, GroupSignal};
 use zalo_call::group_call::{
     GroupEndReason, GroupEvent, GroupMediaCommand, GroupMediaParams, GroupOutput, GroupPhase,
-    Invitee, Member, MemberState,
+    GroupCard, Invitee, Member, MemberState,
 };
 use zalo_call::group_media::{GroupMediaConfig, GroupMediaEvent, GroupSession, pcm_level};
 use zalo_call::group_share::{ShareEvent, ShareSession};
@@ -100,8 +100,12 @@ pub enum GroupInput {
         invitees: Vec<Invitee>,
         video: bool,
     },
-    /// Join a group call that rang here earlier.
+    /// Join a group call that rang here earlier, or one known from its chat card.
     Join { call_id: u32, video: bool },
+    /// A group's chat says a call is going on.
+    Card(GroupCard),
+    /// A group's chat says a call is over.
+    CardEnded { call_id: u32 },
     /// Ring more members into the running call.
     Invite { invitees: Vec<UserId> },
 }
@@ -241,6 +245,11 @@ fn outcome(reason: &GroupEndReason, outgoing: bool, connected: bool) -> CallOutc
 
 impl<A: AudioIo> CallDriver<A> {
     pub(super) fn group_input(&mut self, input: GroupInput, now: Instant) {
+        match input {
+            GroupInput::Card(card) => return self.group.offer_card(card, now),
+            GroupInput::CardEnded { call_id } => return self.group.end_card(call_id),
+            _ => {}
+        }
         if let GroupInput::Invite { invitees } = input {
             let invitees = invitees
                 .iter()
@@ -263,7 +272,7 @@ impl<A: AudioIo> CallDriver<A> {
             return;
         }
         match input {
-            GroupInput::Invite { .. } => {}
+            GroupInput::Invite { .. } | GroupInput::Card(_) | GroupInput::CardEnded { .. } => {}
             GroupInput::Dial {
                 conv,
                 info,

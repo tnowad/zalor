@@ -93,15 +93,20 @@ impl State {
             return None;
         }
         let o = self.ongoing_calls.iter().find(|o| o.call_id == call_id)?;
+        // A call known from its chat card carries no title.
+        let title = self
+            .conversations
+            .get(&o.conv)
+            .map_or_else(|| o.title.clone(), |c| c.name.clone());
         self.call = Some(group_call(
             Some(call_id),
             o.conv.clone(),
-            o.title.clone(),
+            title.clone(),
             false,
             o.video,
             CallPhase::Connecting,
             GroupCall {
-                title: o.title.clone(),
+                title,
                 inviter: String::new(),
                 members: Vec::new(),
             },

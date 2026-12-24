@@ -701,8 +701,8 @@ incoming: group_request -> 12439 -> ring
 - **Alone.** Everyone else gone (left, or never answered while we were the only one), the
   helper ends the call (`_countIncallPartner`). **[V-engine]**
 - **Join later.** The PC bundle has no "group call in progress" banner and no join button: the
-  12043 wrapper exists, but nothing in the bundle or zcall sends it, and its `status` /
-  `srcJoinCall` values are unknown. Phones show such a banner. zalor remembers a group call that
+  12043 wrapper exists, but nothing in the bundle or zcall sends it. Phones show such a banner
+  and join from it: §10.8. zalor remembers a group call that
   rang here and was not taken (declined, missed, or rung while in a 1-1 call) for up to 10
   minutes after the last control about it, unless its host cancelled it, and offers to join it.
   Joining runs the accept path (group `InitZRTP`, 12436 status 0) with the stored
@@ -803,13 +803,36 @@ plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/ca
 
 - A capture of a zalor group call: which `InitZRTP` layout the SFU takes, whether a late 12436
   is accepted, the `ZaviPing` period.
-- 12043 `group/join` values and when the official clients send it; 12445 `group/state`'s answer
+- Whether 12043 with the Android values (§10.8) is accepted on the PC session; 12445 `group/state`'s answer
   (a better way to know whether a missed call is still going on).
 - The member tile size → layer request (`VidQual` ids).
 - Screen share on a capture: 12044's answer, the share peer's `InitZRTP` header UID and which
   SFU it goes to, the `ZaviPing` period, whether `EndCall` (or just silence) ends it, the SRTP
   context of the share SSRC, how members' share streams are announced (to show them as a tile),
   and whether the camera may run next to the screen.
+
+### 10.8 Joining from the chat line (12043)
+
+Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `cbt.groupJoin`,
+`b630.A`). Marked **[V-android]**: read from the client, never exercised from zalor.
+
+- **The line.** A group call posts a `chat.recommended` message with `action`
+  `recommened.groupcall`; `params` (JSON text) has `calltype` (1 video), `type` (0: going on,
+  otherwise over), `callId`, `hostId`, `data` (an object, called `extraData`) and `members[]`
+  (`{userId}`). **[V-android]** That the web session gets the same `params` as the phone is **[I]**.
+- **Join.** Android sends socket command 457: `i32 callId, i32 hostCall, i32 userId, u8 0,
+  i32 srcJoinCall, i32 0 (audiostate), i32 videostate, u16 len + data`. These are 12043's keys,
+  in order. `userId` is our own id, `hostCall` the line's `hostId`, `data` the line's `data`,
+  `srcJoinCall` 100 from the line and 101 from the banner button. **[V-android]**
+- **Answer.** `data`: `status`, `msg`, `hostCall`, `id`, `userId`, `interval` (ms),
+  `pingTimeout`, `gridMaxUser`, `callSetting` (`session`, and the object handed to the media
+  engine), `partnerInfo[]` (`userId, name, avatar, callState, audioState, videoState, ownerId`).
+  `status` 3: the call is over, drop the banner. **[V-android]**
+- **zalor.** Lines up to 2 hours old (live ones and the newest history page) make the banner
+  (`real/group_cards.rs`, `zalo_client::group_call_card`); a line with another `type` removes it.
+  Join sends 12043 (`GroupCallEngine::join`), takes `userId` (else `receiverId`) as our media UID
+  and `callSetting` as for 12433, then runs the SFU path of §10.5 without a 12436. A call that
+  rang here keeps the 12436 path. **[I]** (that the answer's `userId` is the media UID)
 
 ## 11. Parts not implemented
 

@@ -249,10 +249,12 @@ pub enum GroupSignal {
     Ping(MemberStateWire),
     /// 12098.
     Broadcast(MemberStateWire),
-    /// 12043, with the keys of the bundle. The values the official helper puts in them are
-    /// not known, so zalor does not send it (`docs/re/calls.md` §10.3).
+    /// 12043: join a call from its chat card (`docs/re/calls.md` §10.8). The keys are the PC
+    /// bundle's, the values those of Zalo Android's socket command 457.
     Join {
         state: MemberStateWire,
+        /// Our own Zalo id (`userId`).
+        user: String,
         status: i64,
         src_join_call: i64,
         data: String,
@@ -472,11 +474,16 @@ impl GroupSignal {
                 .put("videostate", s.video_state()),
             Self::Join {
                 state,
+                user,
                 status,
                 src_join_call,
                 data,
             } => Ordered::new()
-                .put("userId", state.user_id)
+                // A number when it is one, as Android sends it.
+                .put(
+                    "userId",
+                    user.parse::<u64>().map_or_else(|_| json!(user), |n| json!(n)),
+                )
                 .put("callId", state.call_id)
                 .put("hostCall", state.host_call)
                 .put("status", *status)

@@ -11,7 +11,7 @@ use zalo_call::group::{
     GroupSignal, MemberInfo, MemberStateWire, ping_error, share_screen_id,
 };
 use zalo_call::group_call::{
-    GroupCallConfig, GroupCallEngine, GroupEndReason, GroupEvent, GroupMediaCommand,
+    GroupCallConfig, GroupCallEngine, GroupCard, GroupEndReason, GroupEvent, GroupMediaCommand,
     GroupMediaParams, GroupOutput, GroupPhase, Invitee, MemberState,
 };
 use zalo_call::group_media::{
@@ -251,6 +251,7 @@ fn screen_share_and_join_shapes() {
     );
     let j = GroupSignal::Join {
         state: wire(5),
+        user: "10".into(),
         status: 1,
         src_join_call: 0,
         data: String::new(),
@@ -1035,4 +1036,85 @@ fn video_plan_and_helpers() {
     assert_eq!(strip_svc(&au), vec![0, 0, 0, 1, 0x65, 2]);
     assert_eq!(pcm_level(&[0; 320]), 127);
     assert!(pcm_level(&[16_000; 320]) < 10);
+}
+
+fn card(call_id: u32) -> GroupCard {
+    GroupCard {
+        call_id,
+        host_call: 111_111_111,
+        group_id: "77".into(),
+        group_name: String::new(),
+        kind: CallKind::Voice,
+        me: "10".into(),
+        data: r#"{"groupId":7}"#.into(),
+    }
+}
+
+fn join_answer() -> Value {
+    json!({
+        "status": 0, "hostCall": 111_111_111, "userId": 222_222_222, "interval": 5000,
+        "callSetting": setting(KEY).to_value(),
+    })
+}
+
+#[test]
+fn a_call_known_from_its_chat_card_is_joined_with_12043() {
+    let t0 = Instant::now();
+    let mut e = GroupCallEngine::new(GroupCallConfig::default());
+    e.offer_card(card(5), t0);
+    assert!(
+        drain(&mut e)
+            .iter()
+            .any(|o| matches!(o, GroupOutput::Event(GroupEvent::Ongoing(i)) if i.call_id == 5))
+    );
+    // Still offered long after a rung call would have expired.
+    e.handle_timeout(t0 + Duration::from_mins(30));
+    assert_eq!(e.ongoing().len(), 1);
+    e.join(5, false, t0).unwrap();
+    let out = drain(&mut e);
+    let sent = out
+        .iter()
+        .find_map(|o| match o {
+            GroupOutput::Signal(s @ GroupSignal::Join { .. }) => Some(s.http_params()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        sent,
+        r#"{"userId":10,"callId":5,"hostCall":111111111,"status":0,"srcJoinCall":101,"audiostate":0,"videostate":1,"data":"{\"groupId\":7}"}"#
+    );
+    assert_eq!(e.phase(), Some(GroupPhase::Connecting));
+    e.on_response(GroupCommand::Join, &join_answer(), t0);
+    let out = drain(&mut e);
+    assert!(out.iter().any(|o| matches!(o, GroupOutput::Media(GroupMediaCommand::Negotiate(p)) if !p.host && p.local_uid == 222_222_222)));
+    // No 12436 for a call that never rang here.
+    e.on_prepared(Some(server()), t0);
+    assert_eq!(signals(&drain(&mut e)), vec![GroupCommand::Broadcast]);
+    assert_eq!(e.phase(), Some(GroupPhase::Connected));
+}
+
+#[test]
+fn a_refused_join_is_offered_again_unless_the_call_is_over() {
+    let t0 = Instant::now();
+    for (status, left) in [(1, 1), (3, 0)] {
+        let mut e = GroupCallEngine::new(GroupCallConfig::default());
+        e.offer_card(card(5), t0);
+        e.join(5, false, t0).unwrap();
+        drain(&mut e);
+        e.on_response(
+            GroupCommand::Join,
+            &json!({"status": status, "msg": "no"}),
+            t0,
+        );
+        assert!(matches!(
+            ended(&drain(&mut e)),
+            Some(GroupEndReason::RequestFailed { .. })
+        ));
+        assert_eq!(e.ongoing().len(), left, "status {status}");
+    }
+    // The chat saying the call is over removes the offer.
+    let mut e = GroupCallEngine::new(GroupCallConfig::default());
+    e.offer_card(card(5), t0);
+    e.end_card(5);
+    assert!(e.ongoing().is_empty());
 }

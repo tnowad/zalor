@@ -28,6 +28,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::json;
+
 use crate::group::{
     GroupCallSetting, GroupCommand, GroupControl, GroupInfo, GroupInvite, GroupRequestCallResponse,
     GroupSignal, MemberStateWire, ping_error, share_screen_id,
@@ -228,8 +230,35 @@ pub enum GroupCallError {
     NoCall,
 }
 
+/// A running group call announced by its chat card (`recommened.groupcall`): enough to ask to
+/// join it with 12043 (`docs/re/calls.md` §10.8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupCard {
+    pub call_id: u32,
+    /// `hostId` of the card.
+    pub host_call: u32,
+    pub group_id: String,
+    pub group_name: String,
+    pub kind: CallKind,
+    /// Our own Zalo id.
+    pub me: String,
+    /// The card's `data` (Android's `extraData`), as JSON text.
+    pub data: String,
+}
+
+/// How long a chat card stays joinable without news of its end.
+const CARD_TTL: Duration = Duration::from_hours(2);
+/// How long 12043 may take.
+const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+/// `srcJoinCall` of a join from the chat banner.
+const SRC_JOIN_BUBBLE: i64 = 101;
+/// The join answer of a call that is over.
+const JOIN_ENDED: i64 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
+    /// 12043 sent, the answer is pending.
+    Joining,
     /// Outgoing: waiting for the 12433 answer.
     Requesting,
     /// Waiting for the SFU (`InitZRTP`).
@@ -279,12 +308,22 @@ struct Current {
     share: Share,
     /// The invite we answered (kept so a failed join can be offered again).
     invite: Option<Box<GroupInvite>>,
+    /// The chat card we are joining from (12043).
+    card: Option<GroupCard>,
 }
 
 #[derive(Debug)]
 struct Ongoing {
     invite: Box<GroupInvite>,
     last_seen: Instant,
+    /// Set for a call known only from its chat card.
+    card: Option<GroupCard>,
+}
+
+impl Ongoing {
+    fn ttl(&self, rung: Duration) -> Duration {
+        if self.card.is_some() { CARD_TTL } else { rung }
+    }
 }
 
 /// The group call engine. At most one group call runs; the app keeps it and the 1-1
@@ -364,7 +403,7 @@ impl GroupCallEngine {
         take(
             self.ongoing
                 .iter()
-                .map(|o| o.last_seen + self.config.ongoing_ttl)
+                .map(|o| o.last_seen + o.ttl(self.config.ongoing_ttl))
                 .min(),
         );
         t
@@ -422,6 +461,7 @@ impl GroupCallEngine {
             joined_ms: 0,
             share: Share::Off,
             invite: None,
+            card: None,
         });
         self.signal(GroupSignal::RequestCall {
             call_id,
@@ -477,7 +517,7 @@ impl GroupCallEngine {
             .iter()
             .position(|o| o.invite.call_id == call_id)
             .ok_or(GroupCallError::NoCall)?;
-        let invite = self.ongoing.remove(i).invite;
+        let Ongoing { invite, card, .. } = self.ongoing.remove(i);
         self.out
             .push_back(GroupOutput::Event(GroupEvent::OngoingGone { call_id }));
         self.current = Some(incoming_current(&invite, &self.config, now));
@@ -486,10 +526,121 @@ impl GroupCallEngine {
             c.state = State::Preparing;
             c.ring_deadline = None;
         }
+        // A call that rang here is taken with its own setting; one known from its chat card is
+        // asked for with 12043, whose answer brings the setting.
+        if let Some(card) = card.filter(|_| !invite.is_answerable()) {
+            self.ask_to_join(card, now);
+            return Ok(());
+        }
         self.emit_members();
         self.negotiate();
         self.emit_phase();
         Ok(())
+    }
+
+    fn ask_to_join(&mut self, card: GroupCard, now: Instant) {
+        let Some(c) = &mut self.current else { return };
+        c.state = State::Joining;
+        c.ring_deadline = Some(now + JOIN_TIMEOUT);
+        let sig = GroupSignal::Join {
+            state: wire_state(c),
+            user: card.me.clone(),
+            status: 0,
+            src_join_call: SRC_JOIN_BUBBLE,
+            data: card.data.clone(),
+        };
+        c.card = Some(card);
+        self.signal(sig);
+        self.emit_phase();
+    }
+
+    /// A call's chat card: it can be joined. A call that also rang here keeps what that gave.
+    pub fn offer_card(&mut self, card: GroupCard, now: Instant) {
+        let call_id = card.call_id;
+        if self.current.as_ref().is_some_and(|c| c.call_id == call_id) {
+            return;
+        }
+        if let Some(o) = self
+            .ongoing
+            .iter_mut()
+            .find(|o| o.invite.call_id == call_id)
+        {
+            o.last_seen = now;
+            if !o.invite.is_answerable() {
+                o.card = Some(card);
+            }
+            return;
+        }
+        let invite = Box::new(GroupInvite {
+            call_id,
+            host_call: card.host_call,
+            group_id: card.group_id.clone(),
+            receiver_uid: 0,
+            kind: card.kind,
+            setting: GroupCallSetting::default(),
+            members: Vec::new(),
+            ping_interval_ms: None,
+            group_name: card.group_name.clone(),
+            group_avatar: String::new(),
+            inviter_name: String::new(),
+        });
+        self.ongoing.push(Ongoing {
+            invite: invite.clone(),
+            last_seen: now,
+            card: Some(card),
+        });
+        self.out
+            .push_back(GroupOutput::Event(GroupEvent::Ongoing(invite)));
+    }
+
+    /// The chat says the call is over.
+    pub fn end_card(&mut self, call_id: u32) {
+        self.drop_ongoing(call_id);
+    }
+
+    fn on_join_answered(&mut self, data: &Value, now: Instant) {
+        let Some(c) = self.current.as_mut().filter(|c| c.state == State::Joining) else {
+            return;
+        };
+        let r = GroupRequestCallResponse::parse(data);
+        // Android reads `userId` here; `receiverId` is what `group_request` names it.
+        let uid = ["userId", "receiverId"]
+            .iter()
+            .filter_map(|k| json::uint32(data.get(*k)))
+            .find(|u| *u != 0);
+        let usable = r.status == 0
+            && !r.setting.session.is_empty()
+            && !r.setting.servers.is_empty();
+        let Some(uid) = uid.filter(|_| usable) else {
+            let msg = if r.msg.is_empty() && usable {
+                "the server named no media id".to_owned()
+            } else {
+                r.msg
+            };
+            self.join_failed(r.status, msg, now);
+            return;
+        };
+        c.local_uid = uid;
+        if r.host_call != 0 {
+            c.host_call = r.host_call;
+        }
+        if let Some(ms) = r.ping_interval_ms {
+            c.ping_every = Duration::from_millis(ms);
+        }
+        c.setting = r.setting;
+        c.state = State::Preparing;
+        c.ring_deadline = None;
+        self.emit_members();
+        self.negotiate();
+    }
+
+    /// The call stays offered unless the server says it is over.
+    fn join_failed(&mut self, status: i64, msg: String, now: Instant) {
+        let card = self.current.as_ref().and_then(|c| c.card.clone());
+        self.finish(GroupEndReason::RequestFailed { status, msg }, false, now);
+        if let Some(card) = card.filter(|_| status != JOIN_ENDED) {
+            self.offer_card(card, now);
+        }
     }
 
     /// Leaves (cancels, declines) the call.
@@ -497,6 +648,14 @@ impl GroupCallEngine {
         let c = self.current.as_ref().ok_or(GroupCallError::NoCall)?;
         if c.state == State::Incoming {
             return self.reject(now);
+        }
+        if c.state == State::Joining {
+            let card = c.card.clone();
+            self.finish(GroupEndReason::Local, false, now);
+            if let Some(card) = card {
+                self.offer_card(card, now);
+            }
+            return Ok(());
         }
         self.leave(GroupEndReason::Local, now);
         Ok(())
@@ -724,6 +883,7 @@ impl GroupCallEngine {
     pub fn on_response(&mut self, command: GroupCommand, data: &Value, now: Instant) {
         match command {
             GroupCommand::RequestCall => self.on_request_answered(data, now),
+            GroupCommand::Join => self.on_join_answered(data, now),
             // 12435's answer is taken to name the UIDs rung as 12434's does (inferred).
             GroupCommand::Request | GroupCommand::AddUser => {
                 let r = GroupRequestCallResponse::parse(data);
@@ -826,6 +986,9 @@ impl GroupCallEngine {
         let Some(server) = server else {
             if c.caller {
                 self.finish(GroupEndReason::NoServer, false, now);
+            } else if c.card.is_some() {
+                // Joined with 12043: there is no ring to decline.
+                self.join_failed(0, "no media server answered".to_owned(), now);
             } else {
                 let sig = answer_signal(c, 3);
                 self.signal(sig);
@@ -853,7 +1016,7 @@ impl GroupCallEngine {
                 invitees: c.invitees.clone(),
             };
             self.signal(sig);
-        } else {
+        } else if c.card.is_none() {
             let sig = answer_signal(c, 0);
             self.signal(sig);
         }
@@ -933,7 +1096,7 @@ impl GroupCallEngine {
         let expired: Vec<u32> = self
             .ongoing
             .iter()
-            .filter(|o| now >= o.last_seen + ttl)
+            .filter(|o| now >= o.last_seen + o.ttl(ttl))
             .map(|o| o.invite.call_id)
             .collect();
         for id in expired {
@@ -942,6 +1105,10 @@ impl GroupCallEngine {
         let Some(c) = &mut self.current else { return };
         if c.ring_deadline.is_some_and(|d| now >= d) {
             c.ring_deadline = None;
+            if c.state == State::Joining {
+                self.join_failed(-1, "no answer".to_owned(), now);
+                return;
+            }
             if c.state == State::Incoming {
                 self.finish_rejoinable(GroupEndReason::Missed, now);
                 return;
@@ -1176,10 +1343,12 @@ impl GroupCallEngine {
         {
             o.last_seen = now;
             o.invite.clone_from(&invite);
+            o.card = None;
         } else {
             self.ongoing.push(Ongoing {
                 invite: invite.clone(),
                 last_seen: now,
+                card: None,
             });
         }
         self.out
@@ -1344,12 +1513,14 @@ fn incoming_current(invite: &GroupInvite, config: &GroupCallConfig, now: Instant
         joined_ms: 0,
         share: Share::Off,
         invite: Some(Box::new(invite.clone())),
+        card: None,
     }
 }
 
 fn phase_of(c: &Current) -> GroupPhase {
     match c.state {
         State::Incoming => GroupPhase::Incoming,
+        State::Joining => GroupPhase::Connecting,
         State::Requesting | State::Preparing if c.caller => GroupPhase::Calling,
         State::Requesting | State::Preparing => GroupPhase::Connecting,
         State::Connected if c.caller && !c.answered => {
