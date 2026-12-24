@@ -25,7 +25,7 @@ use super::{Live, download_index, file_prefs, files};
 const PARALLEL: usize = 2;
 
 /// The URL and file name to prefetch for `body`, if the rules say so.
-pub(super) fn wanted(prefs: &FilePrefs, body: &MessageBody) -> Option<(String, String)> {
+pub(in crate::real) fn wanted(prefs: &FilePrefs, body: &MessageBody) -> Option<(String, String)> {
     let MessageBody::Attachment(a) = body else {
         return None;
     };
@@ -64,7 +64,7 @@ fn small_chat<T: Transport + 'static>(live: &Live<T>, thread: ThreadKind, id: &s
 }
 
 /// Starts the download of an incoming message, when auto-download wants it.
-pub(super) fn consider<T: Transport + 'static>(
+pub(in crate::real) fn consider<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     thread: ThreadKind,
     id: &str,
