@@ -686,8 +686,16 @@ mod tests {
         });
         tx.send(message("3", "again"));
         let mut notices = Vec::new();
-        let pump = shared.pump(&rx, &mut notices);
-        assert_eq!(pump.applied, 5);
+        // A batch also ends after its time slice, and a panic with a backtrace is slow.
+        let mut applied = 0;
+        loop {
+            let pump = shared.pump(&rx, &mut notices);
+            applied += pump.applied;
+            if !pump.more_pending {
+                break;
+            }
+        }
+        assert_eq!(applied, 5);
         assert!(!shared.0.is_poisoned());
         let mut core = shared.lock();
         let held = core.state().messages(&ConvId::new("a")).unwrap().len();
