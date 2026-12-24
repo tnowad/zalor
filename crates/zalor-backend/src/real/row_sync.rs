@@ -150,8 +150,7 @@ pub(super) fn announce_pin<T: Transport + 'static>(live: &Live<T>, hidden: &Valu
 }
 
 /// Starts the reads that follow the chat list's load.
-pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &Value) {
-    announce_pin(live, hidden);
+pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>) {
     let live = live.clone();
     tokio::spawn(async move {
         tokio::join!(

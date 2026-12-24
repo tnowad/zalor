@@ -5,7 +5,7 @@ use zalo_client::api::chat_actions::{
     AddUnreadMark, DeleteGroupConversation, DeleteUserConversation, RemoveUnreadMark,
     UpdateArchived, UpdateHidden, UpdateLabels, UpdatePinned,
 };
-use zalor_model::{ListCommand, ListEvent};
+use zalor_model::{HiddenPin, ListCommand, ListEvent};
 
 use super::*;
 
@@ -443,4 +443,65 @@ fn a_failed_hidden_list_fetch_reveals_no_chat() {
         assert!(h.state.is_hidden(&u3()));
         assert!(!h.state.is_hidden(&g1()));
     }
+}
+
+/// An account that never hid anything may answer without data, or with data that says nothing:
+/// that is "none hidden", not an answer that could not be read.
+#[test]
+fn an_empty_hidden_list_answer_means_nothing_is_hidden() {
+    for data in [
+        json!(null),
+        json!({}),
+        json!(""),
+        json!([]),
+        json!({"pin": null, "threads": null}),
+    ] {
+        let device = device();
+        let session = stored_session(&device);
+        let mut h = Harness::start(Some(session), &device, |http| {
+            me_reply(http);
+            http.push_ok(&url::<ListHidden>(), 200, &encrypted(&data));
+            chat_replies_after_hidden(http);
+        });
+        h.run_until("the chat list", |s, _| {
+            s.conversations().len() == 2 && s.hidden_known()
+        });
+        assert!(!h.state.hidden_withheld(), "{data}");
+        assert!(!h.state.is_hidden(&u3()), "{data}");
+        h.run_until("the PIN", |s, _| *s.hidden_pin() == HiddenPin::NotSet);
+    }
+}
+
+/// The hidden chats are asked for first: a rejected session ends the load right there.
+#[test]
+fn a_rejected_session_asks_nothing_after_the_hidden_chats() {
+    let device = device();
+    let session = stored_session(&device);
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.push_ok(&url::<ListHidden>(), 200, &api_error(102));
+    });
+    h.run_until("the failure", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::Error { message } if message.starts_with("Could not load"))
+        })
+    });
+    assert!(h.http.requests_to(&url::<GetGroupList>()).is_empty());
+    assert!(h.http.requests_to(&url::<GetLastMsgs>()).is_empty());
+}
+
+/// The PIN comes with the hidden set, so it can be asked for even when a later call fails.
+#[test]
+fn the_pin_is_known_with_the_hidden_set_although_the_list_fails() {
+    let device = device();
+    let session = stored_session(&device);
+    let hash = zalor_model::pin_hash("1234");
+    let answer = encrypted(&json!({"pin": hash, "threads": []}));
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.push_ok(&url::<ListHidden>(), 200, &answer);
+        http.push_ok(&url::<GetGroupList>(), 200, &api_error(160));
+    });
+    h.run_until("the PIN", |s, _| s.is_hidden_pin("1234"));
+    assert!(h.state.hidden_known());
 }

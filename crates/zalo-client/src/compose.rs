@@ -122,6 +122,11 @@ impl ChatList {
         self.friends.iter().map(|p| p.user_id.as_str()).collect()
     }
 
+    /// Whether `hiddenconvers/get-all` answered, so [`ChatList::finish`] leaves them all out.
+    pub fn hidden_known(&self) -> bool {
+        hidden_keys(&self.hidden).is_some()
+    }
+
     /// The 1-1 rows with someone who is not a friend (official accounts and strangers among
     /// them): whose mini profiles to look up before [`ChatList::finish`].
     pub fn non_friend_peers(&self, rows: &[ChatRow], send2me_id: Option<&str>) -> Vec<String> {
@@ -263,6 +268,13 @@ fn optional(what: &str, r: Result<Value>) -> Value {
     })
 }
 
+/// Whether an answer's `data` says nothing at all: `null`, `""` or an empty array.
+fn is_empty_data(data: &Value) -> bool {
+    data.is_null()
+        || data.as_str() == Some("")
+        || data.as_array().is_some_and(Vec::is_empty)
+}
+
 /// The threads of a `hiddenconvers/get-all` answer; `None` for a failed call (`Null`) or an
 /// answer of an unexpected shape.
 fn hidden_keys(hidden: &Value) -> Option<HashSet<ConvKey>> {
@@ -375,24 +387,30 @@ pub async fn fetch_chat_list_cached<T: Transport>(
     prior: &ListCache,
     now_ms: u64,
 ) -> Result<(ChatList, ListCache)> {
-    fetch_chat_list_reporting(client, codec, prior, now_ms, |_| {}).await
+    fetch_chat_list_reporting(client, codec, prior, now_ms, |_, _| {}).await
 }
 
 /// [`fetch_chat_list_cached`] that asks for the hidden chats before everything else and hands
-/// them to `on_hidden` at once, also when a later call then fails. `None`: the call failed or
-/// its answer could not be read, which is not the same as "nothing is hidden".
+/// them to `on_hidden` at once (with the raw answer, which also carries the PIN), also when a
+/// later call then fails. `None`: the call failed or its answer could not be read, which is not
+/// the same as "nothing is hidden". A rejected session stops here: no later call would pass.
 pub async fn fetch_chat_list_reporting<T: Transport>(
     client: &ApiClient<T>,
     codec: &SessionCodec,
     prior: &ListCache,
     now_ms: u64,
-    on_hidden: impl FnOnce(Option<&HashSet<ConvKey>>),
+    on_hidden: impl FnOnce(Option<&HashSet<ConvKey>>, &Value),
 ) -> Result<(ChatList, ListCache)> {
-    let hidden = optional(
-        "hiddenconvers/get-all",
-        client.call_api_raw(&ListHidden, codec).await,
-    );
-    on_hidden(hidden_keys(&hidden).as_ref());
+    let hidden = match client.call_api_raw(&ListHidden, codec).await {
+        // An answered call without data: the account has nothing hidden.
+        Ok(v) if is_empty_data(&v) => Value::Object(serde_json::Map::new()),
+        Err(e) if e.is_session_expired() => {
+            on_hidden(None, &Value::Null);
+            return Err(e);
+        }
+        answer => optional("hiddenconvers/get-all", answer),
+    };
+    on_hidden(hidden_keys(&hidden).as_ref(), &hidden);
     let mut cache = prior.clone().compatible();
     let mut group_list = Value::Null;
     let mut group_info = Value::Null;

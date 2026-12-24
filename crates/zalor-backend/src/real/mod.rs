@@ -721,7 +721,8 @@ async fn receipts_loop<T: Transport + 'static>(
 async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
     let prior = live.list_cache().clone();
-    let hidden = |keys: Option<&_>| chat_list::report_hidden(&live, keys);
+    let hidden =
+        |keys: Option<&_>, raw: &serde_json::Value| chat_list::report_hidden(&live, keys, raw);
     let fetched = fetch_chat_list_reporting(&live.api, &live.codec, &prior, now, hidden).await;
     let list = match fetched {
         Ok((list, cache)) => {
@@ -803,7 +804,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
-    chat_list::after_load(&live, &list.hidden);
+    chat_list::after_load(&live);
     group_avatars::spawn(&live, &list.groups);
     avatar_renew::spawn(&live);
     group_cache::start_timer(&live);
