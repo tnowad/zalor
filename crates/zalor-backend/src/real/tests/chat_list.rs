@@ -445,6 +445,29 @@ fn a_failed_hidden_list_fetch_reveals_no_chat() {
     }
 }
 
+/// While nothing says which chats are hidden the client keeps asking by itself.
+#[test]
+fn the_hidden_chats_are_asked_for_again_without_the_user() {
+    let device = device();
+    let session = stored_session(&device);
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.push_ok(&url::<ListHidden>(), 200, &api_error(160));
+        chat_replies_after_hidden(http);
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    assert!(h.state.hidden_check_failed());
+    h.http.push_ok(
+        &url::<ListHidden>(),
+        200,
+        &encrypted(&json!({"pin": null, "threads": [{"thread_id": "u3", "is_group": 0}]})),
+    );
+    h.run_until("the hidden chats", |s, _| s.hidden_known());
+    assert!(!h.state.hidden_withheld());
+    assert!(h.state.is_hidden(&u3()));
+    assert!(!h.state.is_hidden(&g1()));
+}
+
 /// An account that never hid anything may answer without data, or with data that says nothing:
 /// that is "none hidden", not an answer that could not be read.
 #[test]

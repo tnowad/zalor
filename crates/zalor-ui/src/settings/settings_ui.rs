@@ -698,6 +698,15 @@ pub(crate) fn backup(
     });
 
     progress(ui, status);
+    // Easily taken for the backup above: the export to files a person can read. Below the
+    // outcome, which stays beside its buttons.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        note(ui, t("backup.not_export"));
+        if Button::text(t("backup.to_export")).show(ui).clicked() {
+            actions.push(DialogAction::ShowPage(crate::dialogs::Page::Storage));
+        }
+    }
 }
 
 /// The width of the backup page's fields, where there is room.

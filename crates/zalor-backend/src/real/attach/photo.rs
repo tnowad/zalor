@@ -241,8 +241,9 @@ pub(in crate::real) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::Cursor;
+
+    use super::*;
 
     /// A file received and sent on can claim any size; none of it is allocated.
     #[test]

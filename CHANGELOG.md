@@ -14,7 +14,8 @@
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
-  be read, the last known one is used, you are asked, or the chat says it could not be checked.
+  be read, the last known one is used, you are asked (the answer is kept: "without a limit" for a day at most), or the chat says it could
+  not be checked. While it waits it can still be cancelled.
 
 ### Desktop
 - A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
@@ -352,14 +353,19 @@ Limits to know before you rely on it:
   large to show is now a warning tile with its size.
 - A message with very many links or mentions could freeze zalor. This also covers very many text
   styles and emoticons.
-- Both affect 0.1.1-nightly.20261224.1 and earlier versions with the same code: updating is
-  recommended.
+- The known ways in which a web card could close or freeze zalor are fixed. A very long one is now
+  shown shortened.
+- Web cards load by themselves only from Zalo. One from elsewhere shows the host's name and loads
+  when you press it. Photos, thumbnails and other cards still load from the address the message
+  names, which tells that server your IP address.
+- These picture, long-message and web card problems affect 0.1.1-nightly.20261224.1 and earlier
+  versions with the same code: updating is recommended.
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.
 - Linux: the folder of the single-instance socket is private to you.
 - Downloads are refused from addresses on your own computer or network, cookies are only taken
-  from and sent to Zalo's hosts, and oversized or malformed responses, files and call video are
-  rejected.
+  from and sent to Zalo's hosts (downloads send them only over https), and oversized or malformed
+  responses, files and call video are rejected.
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out
   of starred messages, recent searches, search results, to-do lists, unread badges and more

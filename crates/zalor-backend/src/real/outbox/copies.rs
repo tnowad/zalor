@@ -26,6 +26,26 @@ fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// Copies the bytes of `from` into a new private file and syncs it, so that a kill cannot leave
+/// a queue that names a copy which is not all there. Unlike `std::fs::copy` the source's
+/// permissions do not come along (a read-only one could not be synced on Windows, nor removed),
+/// and the sync has the handle that wrote: Windows refuses to flush one opened for reading.
+fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let done = options.open(to).and_then(|mut copy| {
+        std::io::copy(&mut source, &mut copy)?;
+        copy.sync_all()
+    });
+    if done.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    done
+}
+
 /// Copies `file` (or writes its `data`) into the queue's folder. A folder, a file too large to
 /// copy, or one that cannot be, keeps its path.
 pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean: bool) {
@@ -73,22 +93,68 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(&folder)?;
-        std::fs::copy(&file.path, &to)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600))?;
-        }
-        // A kill now must not leave a queue that names a copy which is not all there.
-        std::fs::File::open(&to)?.sync_all()?;
+        copy_private(&file.path, &to)?;
         Ok(true)
     })();
     match kept {
         Ok(true) => file.path = relative,
-        Ok(false) => {}
+        // The send reads the original then, and says so if it is gone by that time.
+        Ok(false) => {
+            log::info!("a queued file is not copied: a folder, too large or not cleanable");
+        }
         Err(e) => log::warn!("cannot keep a queued file: {}", e.kind()),
     }
     if let Ok((w, h)) = image::image_dimensions(dir.join(&file.path)) {
         (file.width, file.height) = (w, h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queued(path: std::path::PathBuf) -> QueuedFile {
+        QueuedFile {
+            local_id: 1,
+            name: "a.txt".into(),
+            size: 3,
+            path,
+            pasted: false,
+            modified: None,
+            width: 0,
+            height: 0,
+        }
+    }
+
+    /// A read-only original is copied too, and the copy can be removed with its message.
+    #[test]
+    fn a_read_only_original_is_copied_and_the_copy_can_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("a.txt");
+        std::fs::write(&original, b"abc").unwrap();
+        let mut only_read = std::fs::metadata(&original).unwrap().permissions();
+        only_read.set_readonly(true);
+        std::fs::set_permissions(&original, only_read).unwrap();
+        let queue = dir.path().join("queue");
+        let mut file = queued(original);
+        keep(&queue, &mut file, None, false);
+        assert!(file.path.is_relative(), "copied: {:?}", file.path);
+        let copy = queue.join(&file.path);
+        assert_eq!(std::fs::read(&copy).unwrap(), b"abc");
+        assert!(!std::fs::metadata(&copy).unwrap().permissions().readonly());
+    }
+
+    /// What cannot be copied keeps its path, so the send finds it or says it is gone.
+    #[test]
+    fn a_copy_that_fails_leaves_the_original_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("a.txt");
+        std::fs::write(&original, b"abc").unwrap();
+        // The queue's folder cannot be made: a file lies where it would be.
+        let queue = dir.path().join("queue");
+        std::fs::write(&queue, b"").unwrap();
+        let mut file = queued(original.clone());
+        keep(&queue, &mut file, None, false);
+        assert_eq!(file.path, original);
     }
 }

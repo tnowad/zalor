@@ -13,16 +13,12 @@
 //! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
 
 use std::collections::HashMap;
-#[cfg(any(not(target_arch = "wasm32"), test))]
-use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::{ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui};
 #[cfg(any(not(target_arch = "wasm32"), test))]
-use image::codecs::gif::GifDecoder;
-#[cfg(any(not(target_arch = "wasm32"), test))]
-use image::{AnimationDecoder, DynamicImage, ImageDecoder};
+use image::{AnimationDecoder, DynamicImage};
 
 #[cfg(any(not(target_arch = "wasm32"), test))]
 /// Frames are scaled to fit this many pixels on their longer side (the bubble is at most 368 pt).
@@ -182,12 +178,7 @@ fn decode_until(
     if !is_gif(bytes) {
         return None;
     }
-    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
-    // The decoder has no limits of its own, and the file names the canvas size.
-    let mut limits = crate::picture::limits();
-    limits.max_image_width = Some(MAX_CANVAS_SIDE);
-    limits.max_image_height = Some(MAX_CANVAS_SIDE);
-    decoder.set_limits(limits).ok()?;
+    let decoder = crate::picture::gif(bytes, MAX_CANVAS_SIDE).ok()?;
     let mut frames = Frames {
         images: Vec::new(),
         delays: Vec::new(),
