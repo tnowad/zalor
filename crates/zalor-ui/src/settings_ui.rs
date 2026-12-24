@@ -20,6 +20,7 @@ use crate::app_prefs::{
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 use crate::dialogs::{DialogAction, card, zoom_row};
 use crate::i18n::{Lang, t, tf};
+use crate::screenshot_keys::{self, ShotKeys};
 use crate::shortcuts::{self, Action, BINDINGS, Scope};
 use crate::theme;
 
@@ -37,6 +38,8 @@ pub(crate) struct SettingsState {
     /// The do-not-disturb fields as typed.
     dnd_start: Option<String>,
     dnd_end: Option<String>,
+    /// The last screenshot chord picked was in use.
+    shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
     /// The Calls page: the device lists.
@@ -589,10 +592,63 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
     }
 }
 
-pub(crate) fn shortcuts_page(ui: &mut Ui) {
+pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
+    screenshot_card(ui, prefs, &mut page.shortcut_taken);
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
         note(ui, t("settings.shortcuts_note"));
+    });
+}
+
+/// The two screenshot chords (`STR_SHORTCUT_SCREENSHOT`).
+fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
+    card(ui, t("settings.screenshot_keys"), |ui| {
+        let now = prefs.screenshot_keys;
+        let mut next = now;
+        for (id, label, chord) in [
+            ("shot", t("shortcuts.screenshot"), &mut next.capture),
+            (
+                "shot-hidden",
+                t("shortcuts.screenshot_hidden"),
+                &mut next.hidden,
+            ),
+        ] {
+            ui.label(label);
+            ui.horizontal(|ui| {
+                let command = if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl"
+                };
+                ui.checkbox(&mut chord.ctrl, command);
+                ui.checkbox(&mut chord.alt, "Alt");
+                ui.checkbox(&mut chord.shift, "Shift");
+                egui::ComboBox::from_id_salt(id)
+                    .width(48.0)
+                    .selected_text(chord.key.to_string())
+                    .show_ui(ui, |ui| {
+                        for key in ('A'..='Z').chain('0'..='9') {
+                            ui.selectable_value(&mut chord.key, key, key.to_string());
+                        }
+                    });
+            });
+        }
+        if next != now {
+            *taken = !(screenshot_keys::usable(next.capture, next.hidden)
+                && screenshot_keys::usable(next.hidden, next.capture));
+            if !*taken {
+                prefs.screenshot_keys = next;
+            }
+        }
+        if *taken {
+            ui.colored_label(theme::palette(ui).error, t("settings.shortcut_taken"));
+        }
+        if prefs.screenshot_keys != ShotKeys::default()
+            && ui.button(t("settings.shortcut_reset")).clicked()
+        {
+            prefs.screenshot_keys = ShotKeys::default();
+            *taken = false;
+        }
     });
 }
 

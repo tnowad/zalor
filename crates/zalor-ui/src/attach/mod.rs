@@ -188,7 +188,7 @@ impl AttachUi {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
-        let (dropped, pasted, shot, shot_hidden) = ctx.input_mut(|i| {
+        let (dropped, pasted) = ctx.input_mut(|i| {
             #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
             let mut dropped: Vec<PathBuf> = i
                 .raw
@@ -215,12 +215,10 @@ impl AttachUi {
                     _ => None,
                 })
                 .collect();
-            let chord = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
-            // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without.
-            let shot = i.consume_key(chord, egui::Key::S);
-            let shot_hidden = i.consume_key(chord, egui::Key::A);
-            (dropped, pasted, shot, shot_hidden)
+            (dropped, pasted)
         });
+        // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without, unless changed.
+        let (shot, shot_hidden) = crate::screenshot_keys::poll(ctx);
         if modal_open {
             return;
         }

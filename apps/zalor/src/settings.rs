@@ -69,6 +69,8 @@ pub struct Settings {
     pub double_click_reply: bool,
     /// `@` offers group members.
     pub suggest_mentions: bool,
+    /// The screenshot shortcuts.
+    pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -125,6 +127,7 @@ impl Settings {
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
             suggest_mentions: self.suggest_mentions,
+            screenshot_keys: self.screenshot_keys,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -160,6 +163,7 @@ impl Settings {
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
         self.suggest_mentions = prefs.suggest_mentions;
+        self.screenshot_keys = prefs.screenshot_keys;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -232,6 +236,7 @@ impl Default for Settings {
             show_typing: true,
             double_click_reply: true,
             suggest_mentions: true,
+            screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -411,6 +416,11 @@ mod tests {
             show_typing: false,
             double_click_reply: false,
             suggest_mentions: false,
+            screenshot_keys: {
+                let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
+                keys.capture.key = 'Q';
+                keys
+            },
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

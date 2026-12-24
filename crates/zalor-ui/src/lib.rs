@@ -79,6 +79,7 @@ mod reactions;
 #[cfg(test)]
 mod responsive_tests;
 mod row_dialogs;
+pub mod screenshot_keys;
 mod search_bar;
 mod search_filter_ui;
 mod search_panel;

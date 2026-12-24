@@ -1476,3 +1476,6 @@ privacy.block_find_phone = Find this number
 privacy.block_none = No one found with this number
 settings.suggest_mentions = Suggest mentions
 settings.suggest_mentions_hint = Typing @ in a group lists its members.
+settings.screenshot_keys = Screenshot shortcut
+settings.shortcut_taken = This shortcut is used, please select another one
+settings.shortcut_reset = Restore default

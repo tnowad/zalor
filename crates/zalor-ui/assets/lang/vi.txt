@@ -1476,3 +1476,6 @@ privacy.block_find_phone = Tìm số này
 privacy.block_none = Không tìm thấy ai với số này
 settings.suggest_mentions = Gợi ý nhắc tên
 settings.suggest_mentions_hint = Gõ @ trong nhóm để hiện danh sách thành viên.
+settings.screenshot_keys = Phím tắt chụp màn hình
+settings.shortcut_taken = Phím tắt đã được sử dụng, vui lòng chọn phím khác
+settings.shortcut_reset = Khôi phục mặc định

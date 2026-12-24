@@ -351,7 +351,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Zoom — ✅ — — — STR_ZOOM_IN
 - [x] Start at login, start minimised, close to tray — ✅ — — — STR_SETTINGS_REMINDER
 - [x] Keyboard shortcuts: view list — ✅ — Ctrl+/ — — STR_MENU_HOTKEYS
-- [ ] Customise shortcuts (screenshot shortcut, conflicts) — ❌ — fixed bindings — S — Modal SHORTCUT @5711190, STR_SHORTCUT_OTHER_KEY
+- [x] Customise shortcuts (screenshot shortcut, conflicts) — ✅ — Settings > Shortcuts; only the two screenshot chords, as on Zalo PC — — Modal SHORTCUT @5711190, STR_SHORTCUT_OTHER_KEY
 - [x] Privacy: show "seen" status (`display_seen_status`) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_SEEN @8722038; `/api/setting/update` 12033 (unverified)
 - [x] Privacy: show online status ("last active") — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_STATUS @8720267
 - [x] Privacy: show birthday (all / day and month / none) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_BIRTHDAY @8719757

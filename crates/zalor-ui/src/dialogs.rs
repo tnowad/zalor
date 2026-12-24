@@ -509,7 +509,9 @@ fn settings(
             Page::Privacy => {
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
             }
-            Page::Shortcuts => crate::settings_ui::shortcuts_page(body),
+            Page::Shortcuts => {
+                crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
+            }
             Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
             Page::Storage => crate::storage_ui::storage_page(
                 body,
