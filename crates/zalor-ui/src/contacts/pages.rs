@@ -1,5 +1,6 @@
 //! The pages of the contacts screen other than the friends list.
 
+use crate::components::button::{Button as TextButton, ButtonKind};
 use chrono::Datelike;
 use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
@@ -749,20 +750,14 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
     ui.add_space(8.0);
 }
 
+/// The shared text button as a function, for the screens not yet on the component.
 pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {
-    let p = theme::palette(ui);
-    let (fill, text) = if primary && enabled {
-        (p.primary, p.on_primary)
+    let kind = if primary {
+        ButtonKind::Primary
     } else {
-        (p.input_bg, if enabled { p.text } else { p.text_secondary })
+        ButtonKind::Secondary
     };
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(label).font(theme::semibold(13.0)).color(text))
-            .fill(fill)
-            .corner_radius(4)
-            .min_size(egui::vec2(88.0, 30.0)),
-    )
+    TextButton::new(kind, label).enabled(enabled).show(ui)
 }
 
 /// The card of a found person: picture, name, what is known, and the actions.

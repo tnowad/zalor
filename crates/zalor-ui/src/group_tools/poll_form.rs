@@ -15,6 +15,7 @@
 //!
 //! Whether the right column is open is kept for the session by [`super::GroupToolsUi`].
 
+use crate::components::switch::Switch;
 use chrono::{Datelike, Local, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -227,50 +228,18 @@ fn add_option(ui: &mut Ui) -> bool {
         .clicked()
 }
 
-/// A 34 x 20 switch. Returns whether it was clicked.
+/// A [`Switch`] in `rect`. Returns whether it was clicked.
 fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id) -> bool {
-    let p = theme::palette(ui);
-    let response = ui.interact(
-        rect,
-        id,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let response = if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    };
-    let off = if ui.visuals().dark_mode {
-        p.text_secondary
-    } else {
-        Color32::from_gray(0xb5)
-    };
-    let mut track = if on { p.primary } else { off };
-    if !enabled {
-        track = track.lerp_to_gamma(p.surface, 0.62);
-    }
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(10), track);
-    let knob = Pos2::new(
-        if on {
-            rect.max.x - 10.0
-        } else {
-            rect.min.x + 10.0
-        },
-        rect.center().y,
-    );
-    painter.circle_filled(knob, 6.5, Color32::WHITE);
+    let response = Switch::new(id, on).enabled(enabled).show_at(ui, rect);
     enabled && response.clicked()
 }
 
 /// One setting: its text, an optional "?" with a tooltip, and the switch at the right.
 fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled: bool) {
     let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(RIGHT, ROW), Sense::hover());
+    // Under a finger the rows are as tall as the switch's target, so targets do not overlap.
+    let height = crate::input_mode::target(ui.ctx(), ROW);
+    let (rect, _) = ui.allocate_exact_size(vec2(RIGHT, height), Sense::hover());
     // The switch takes 34 px at the right, and the "?" 22 px after the text.
     let room = RIGHT - 34.0 - 6.0 - if tip.is_some() { 22.0 } else { 0.0 };
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -766,4 +735,27 @@ pub(super) fn show(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timesta
         }
     }
     Outcome::Open
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The switches' 44 pt targets must not reach into the next row.
+    #[test]
+    fn setting_rows_are_apart_by_a_finger_target() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+        let mut pitch = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let top = ui.cursor().min.y;
+            setting(ui, "a", None, &mut false, true);
+            pitch = ui.cursor().min.y - top;
+        })
+        .textures_delta
+        .clear();
+        assert!(pitch >= 44.0, "{pitch}");
+    }
 }

@@ -38,6 +38,7 @@ mod chat_list_menu;
 mod chat_prefs;
 mod chat_select;
 mod clock;
+mod components;
 mod composer;
 mod contacts;
 mod conversation;
@@ -68,6 +69,7 @@ mod image_viewer;
 #[cfg(any(target_os = "android", test))]
 mod ime_bridge;
 mod info_panel;
+mod input_mode;
 mod jump_buttons;
 mod keyboard;
 mod last_pos;
@@ -145,6 +147,7 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 mod todo_ui;
+mod tokens;
 mod tools_menu;
 #[cfg(test)]
 mod transfer_tests;
