@@ -17,6 +17,14 @@ use super::cards::{PollAction, poll_widget};
 use super::poll_form;
 use super::time::{Quick, TimeInput};
 use super::{Intent, ToolDialog};
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{Choice, Footer};
+use crate::components::dropdown::Dropdown;
+use crate::components::loading;
+use crate::components::text_field::TextField;
+use crate::components::{finger_sized, radio, section};
+use crate::tokens::{space, text};
 use crate::{modal, theme};
 
 /// The poll creation form.
@@ -164,12 +172,7 @@ impl NoteForm {
 }
 
 fn heading(ui: &mut Ui, text: &str) {
-    let p = theme::palette(ui);
-    ui.label(
-        RichText::new(text)
-            .font(theme::semibold(14.0))
-            .color(p.text),
-    );
+    section::title(ui, text);
 }
 
 fn error(ui: &mut Ui, error: Option<&String>) {
@@ -181,23 +184,21 @@ fn error(ui: &mut Ui, error: Option<&String>) {
 
 /// Cancel and the main button, right-aligned. Returns `(cancel, submit)`.
 fn footer(ui: &mut Ui, submit: &str) -> (bool, bool) {
-    let mut out = (false, false);
-    ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let p = theme::palette(ui);
-        out.1 = ui
-            .add(egui::Button::new(RichText::new(submit).color(p.on_primary)).fill(p.primary))
-            .clicked();
-        out.0 = ui.button(t("common.cancel")).clicked();
-    });
-    out
+    ui.add_space(space::M);
+    let choice = Footer::new(submit).flush().show(ui);
+    (
+        choice == Some(Choice::Cancel),
+        choice == Some(Choice::Confirm),
+    )
 }
 
 fn body<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing.y = space::M;
+            // Chips and the other egui widgets without a component.
+            finger_sized(ui);
             f(ui)
         })
         .inner
@@ -241,26 +242,30 @@ pub const WEEKDAY_KEYS: [&str; 7] = [
 const EMOJI: [&str; 8] = ["⏰", "🎂", "🎉", "📅", "💼", "🍜", "⚽", "💊"];
 
 fn repeat_row(ui: &mut Ui, form: &mut ReminderForm, start: Option<Timestamp>) {
-    egui::ComboBox::from_id_salt("reminder-repeat")
-        .selected_text(repeat_label(form.repeat))
-        .show_ui(ui, |ui| {
-            for r in Repeat::ALL {
-                let on = std::mem::discriminant(&form.repeat) == std::mem::discriminant(&r);
-                if ui.selectable_label(on, repeat_label(r)).clicked() && !on {
-                    form.repeat = match (r, start) {
-                        // The start's own day is picked already.
-                        (Repeat::WeeklyOn(_), Some(at)) => {
-                            Repeat::WeeklyOn(1 << weekday(at, super::time::utc_offset_s()))
-                        }
-                        _ => r,
-                    };
-                }
+    // By kind: which weekdays are ticked does not make it another repeat.
+    let options = Repeat::ALL.map(|r| (std::mem::discriminant(&r), repeat_label(r)));
+    let mut kind = std::mem::discriminant(&form.repeat);
+    if Dropdown::new("reminder-repeat", t("tools.repeat")).show(ui, &options, &mut kind)
+        && let Some(r) = Repeat::ALL
+            .into_iter()
+            .find(|r| std::mem::discriminant(r) == kind)
+    {
+        form.repeat = match (r, start) {
+            // The start's own day is picked already.
+            (Repeat::WeeklyOn(_), Some(at)) => {
+                Repeat::WeeklyOn(1 << weekday(at, super::time::utc_offset_s()))
             }
-        });
+            _ => r,
+        };
+    }
     if let Repeat::WeeklyOn(days) = form.repeat {
         ui.horizontal_wrapped(|ui| {
             for (i, key) in WEEKDAY_KEYS.iter().enumerate() {
-                if ui.selectable_label(days & (1 << i) != 0, t(key)).clicked() {
+                let id = egui::Id::unique(("reminder-weekday", i));
+                if Checkbox::new(id, days & (1 << i) != 0, t(key))
+                    .show(ui)
+                    .clicked()
+                {
                     form.repeat = Repeat::WeeklyOn(days ^ (1 << i));
                 }
             }
@@ -306,10 +311,8 @@ fn reminder_form(
         });
         if group {
             heading(ui, t("tools.audience"));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut form.only_me, false, t("tools.everyone"));
-                ui.selectable_value(&mut form.only_me, true, t("tools.only_me"));
-            });
+            let audience = [(false, t("tools.everyone")), (true, t("tools.only_me"))];
+            radio::show(ui, "reminder-audience", &audience, &mut form.only_me);
         }
         error(ui, form.error.as_ref());
         let label = if form.editing.is_some() {
@@ -342,7 +345,13 @@ fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
                 .desired_rows(6)
                 .desired_width(f32::INFINITY),
         );
-        ui.checkbox(&mut form.pin, t("tools.pin_top"));
+        let id = egui::Id::unique("note-pin");
+        if Checkbox::new(id, form.pin, t("tools.pin_top"))
+            .show(ui)
+            .clicked()
+        {
+            form.pin = !form.pin;
+        }
         error(ui, form.error.as_ref());
         let label = if form.editing.is_some() {
             t("common.save")
@@ -432,34 +441,36 @@ fn poll_details(
                 not_voted(ui, state, conv, p);
             });
         if p.allow_add && p.is_open(now) {
+            let mut pressed = false;
             ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(new_option)
-                        .id_salt("poll-new-option")
-                        .hint_text(t("tools.add_option"))
-                        .desired_width(ui.available_width() - 60.0),
-                );
-                if ui.button(t("common.add")).clicked() && !new_option.trim().is_empty() {
-                    outcome = Outcome::Then(Intent::AddOption {
-                        conv: conv.clone(),
-                        poll,
-                        text: std::mem::take(new_option),
-                    });
-                }
+                let width = ui.available_width() - 96.0;
+                ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                    TextField::new("poll-new-option", new_option)
+                        .hint(t("tools.add_option"))
+                        .show(ui);
+                });
+                pressed = Button::secondary(t("common.add")).show(ui).clicked();
             });
+            if pressed && !new_option.trim().is_empty() {
+                outcome = Outcome::Then(Intent::AddOption {
+                    conv: conv.clone(),
+                    poll,
+                    text: std::mem::take(new_option),
+                });
+            }
         }
         let me = state.account().map(|a| &a.user_id);
-        ui.horizontal(|ui| {
-            if ui.button(t("common.refresh")).clicked() {
+        ui.horizontal_wrapped(|ui| {
+            if Button::secondary(t("common.refresh")).show(ui).clicked() {
                 outcome = Outcome::Then(Intent::Refresh {
                     conv: conv.clone(),
                     poll,
                 });
             }
-            if p.joined && p.is_open(now) && ui.button(t("tools.unvote")).clicked() {
+            if p.joined && p.is_open(now) && Button::secondary(t("tools.unvote")).show(ui).clicked() {
                 outcome = Outcome::Then(super::cards::poll_intent(conv, poll, PollAction::Unvote));
             }
-            if !p.closed && ui.button(t("tools.send_again")).clicked() {
+            if !p.closed && Button::secondary(t("tools.send_again")).show(ui).clicked() {
                 outcome = Outcome::Then(Intent::Share {
                     conv: conv.clone(),
                     poll,
@@ -468,8 +479,8 @@ fn poll_details(
             // The server checks who may lock (creator or admin); zalor offers it to the creator.
             if !p.closed
                 && me == Some(&p.creator)
-                && ui
-                    .button(t("tools.lock_poll"))
+                && Button::secondary(t("tools.lock_poll"))
+                    .show(ui)
                     .on_hover_text(t("tools.end_voting"))
                     .clicked()
             {
@@ -487,12 +498,10 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
     body(ui, |ui| {
         let board = state.group_tools().board(conv);
         if let Some(r) = board.and_then(|b| b.reminder(id)) {
-            ui.label(RichText::new(&r.title).font(theme::semibold(15.0)));
+            ui.label(RichText::new(&r.title).font(theme::semibold(text::SUBTITLE)));
         }
         match board.and_then(|b| b.responses.get(id)) {
-            None => {
-                ui.weak(t("common.loading"));
-            }
+            None => loading::show(ui, Some(t("common.loading"))),
             Some((accepted, declined)) => {
                 for (title, list) in [
                     (t("tools.joined"), accepted),
@@ -516,13 +525,14 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
 fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
     body(ui, |ui| {
         ui.label(t("tools.delete_reminder_q"));
-        match footer(ui, t("common.delete")) {
-            (true, _) => Outcome::Close,
-            (_, true) => Outcome::Then(Intent::RemoveReminder {
+        ui.add_space(space::M);
+        match Footer::new(t("common.delete")).danger().flush().show(ui) {
+            Some(Choice::Cancel) => Outcome::Close,
+            Some(Choice::Confirm) => Outcome::Then(Intent::RemoveReminder {
                 conv: conv.clone(),
                 id: id.to_owned(),
             }),
-            _ => Outcome::Open,
+            None => Outcome::Open,
         }
     })
 }

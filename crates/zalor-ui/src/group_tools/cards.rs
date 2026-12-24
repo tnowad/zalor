@@ -14,7 +14,10 @@ use zalor_model::{ConvId, State, Timestamp};
 use super::forms::{WEEKDAY_KEYS, repeat_label};
 use super::time::{utc_offset_s, when};
 use super::{Intent, ToolDialog, ToolKind};
-use crate::{icons, theme};
+use crate::components::button::{Button, ButtonKind};
+use crate::components::loading;
+use crate::tokens::text as font_size;
+use crate::{icons, input_mode, theme};
 
 /// What the user did in a [`poll_widget`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +157,11 @@ struct PollLayout {
     caret: bool,
     subtitle_y: f32,
     voters_y: f32,
+    voters_h: f32,
     rows_y: f32,
+    row_h: f32,
     button_y: f32,
+    button_h: f32,
     height: f32,
 }
 
@@ -172,7 +178,7 @@ fn layout(
         &mut title,
         &poll.question,
         0.0,
-        &egui::TextFormat::simple(theme::semibold(16.0), p.text),
+        &egui::TextFormat::simple(theme::semibold(font_size::TITLE), p.text),
     );
     title.wrap.max_width = width;
     title.wrap.max_rows = 2;
@@ -201,9 +207,21 @@ fn layout(
     };
     let show_voters = !card || results.voters > 0;
     let caret = !card || !(poll.anonymous || poll.hide_results && !poll.joined);
+    // Under a finger what is clicked is a target tall. On the card the voters and the options
+    // are not: the whole card opens the details.
+    let ctx = painter.ctx();
+    let target = |compact| {
+        if card {
+            compact
+        } else {
+            input_mode::target(ctx, compact)
+        }
+    };
+    let (voters_h, row_h) = (target(VOTERS_LINE), target(ROW_HEIGHT));
+    let button_h = input_mode::target(ctx, BUTTON_HEIGHT);
     let voters_y = y + 15.0;
     let voters = painter.layout_no_wrap(voters_text(results), theme::regular(14.0), p.primary);
-    let rows_y = voters_y + if show_voters { VOTERS_LINE + 10.0 } else { 0.0 };
+    let rows_y = voters_y + if show_voters { voters_h + 10.0 } else { 0.0 };
     let reserved = |voted: bool| 24.0 + if voted { 24.0 } else { 0.0 };
     let listed = if card { CARD_OPTIONS } else { usize::MAX };
     let options: Vec<Arc<Galley>> = results
@@ -224,7 +242,7 @@ fn layout(
     let rows_height = if options.is_empty() {
         0.0
     } else {
-        rows * ROW_HEIGHT + (rows - 1.0) * ROW_GAP
+        rows * row_h + (rows - 1.0) * ROW_GAP
     };
     let mut below = rows_y + rows_height;
     let hidden = results.rows.len().saturating_sub(options.len());
@@ -247,9 +265,12 @@ fn layout(
         caret,
         subtitle_y,
         voters_y,
+        voters_h,
         rows_y,
+        row_h,
         button_y,
-        height: button_y + BUTTON_HEIGHT,
+        button_h,
+        height: button_y + button_h,
     }
 }
 
@@ -338,7 +359,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
         at(l.voters_y),
         vec2(
             l.voters.size().x + 22.0,
-            if l.show_voters { VOTERS_LINE } else { 0.0 },
+            if l.show_voters { l.voters_h } else { 0.0 },
         ),
     );
     if l.show_voters {
@@ -365,12 +386,12 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
     // The options: a grey bar tinted blue up to the share of the voters.
     let bar_width = width - COUNT_WIDTH;
     for (i, row) in results.rows.iter().take(l.options.len()).enumerate() {
-        let top = l.rows_y + f32::from(u16::try_from(i).unwrap_or(0)) * (ROW_HEIGHT + ROW_GAP);
-        let bar = Rect::from_min_size(at(top), vec2(bar_width, ROW_HEIGHT));
+        let top = l.rows_y + f32::from(u16::try_from(i).unwrap_or(0)) * (l.row_h + ROW_GAP);
+        let bar = Rect::from_min_size(at(top), vec2(bar_width, l.row_h));
         painter.rect_filled(bar, CornerRadius::same(3), p.quote_other);
         if results.visible && row.fraction > 0.0 {
             painter.rect_filled(
-                Rect::from_min_size(bar.min, vec2(bar_width * row.fraction, ROW_HEIGHT)),
+                Rect::from_min_size(bar.min, vec2(bar_width * row.fraction, l.row_h)),
                 CornerRadius::same(3),
                 p.quote_own,
             );
@@ -413,7 +434,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
         painter.galley(at(*y), remain.clone(), egui::Color32::PLACEHOLDER);
     }
     // "View votes": white, with a blue outline.
-    let button = Rect::from_min_size(at(l.button_y), vec2(width, BUTTON_HEIGHT));
+    let button = Rect::from_min_size(at(l.button_y), vec2(width, l.button_h));
     let response = ui
         .interact(button, ui.scope_id().with("view-votes"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -440,7 +461,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
         } else {
             t("tools.view_votes")
         },
-        theme::semibold(15.0),
+        theme::semibold(font_size::SUBTITLE),
         p.primary,
     );
     if response.clicked() {
@@ -514,50 +535,45 @@ pub fn reminder_card(
     }
     ui.horizontal_wrapped(|ui| {
         if group && !r.only_me {
+            // The chosen answer is the filled button.
+            let answer = |ui: &mut Ui, label: String, chosen| {
+                let kind = if chosen {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                };
+                Button::new(kind, &label).show(ui).clicked()
+            };
             let joined = r.my_response == ReminderResponse::Accepted;
             let declined = r.my_response == ReminderResponse::Declined;
-            if ui
-                .selectable_label(
-                    joined,
-                    tf("tools.join_n", &[("n", &r.accepted.to_string())]),
-                )
-                .clicked()
-            {
+            let join = tf("tools.join_n", &[("n", &r.accepted.to_string())]);
+            if answer(ui, join, joined) {
                 action = Some(ReminderAction::Join);
             }
-            if ui
-                .selectable_label(
-                    declined,
-                    tf("tools.decline_n", &[("n", &r.declined.to_string())]),
-                )
-                .clicked()
-            {
+            let decline = tf("tools.decline_n", &[("n", &r.declined.to_string())]);
+            if answer(ui, decline, declined) {
                 action = Some(ReminderAction::Decline);
             }
-            if ui.small_button(t("tools.who")).clicked() {
+            if Button::text(t("tools.who")).show(ui).clicked() {
                 action = Some(ReminderAction::Details);
             }
         }
         // A rule zalor does not understand would be lost.
         if cfg!(not(target_arch = "wasm32"))
             && r.repeat != Repeat::Custom
-            && ui
-                .small_button(t("tools.to_calendar"))
+            && Button::text(t("tools.to_calendar"))
+                .show(ui)
                 .on_hover_text(t("tools.to_calendar_hint"))
                 .clicked()
         {
             action = Some(ReminderAction::Calendar);
         }
-        if ui
-            .small_button(format!("{} {}", icons::PENCIL_SIMPLE, t("tools.edit")))
-            .clicked()
-        {
+        let edit = format!("{} {}", icons::PENCIL_SIMPLE, t("tools.edit"));
+        if Button::text(&edit).show(ui).clicked() {
             action = Some(ReminderAction::Edit);
         }
-        if ui
-            .small_button(format!("{} {}", icons::X, t("common.delete")))
-            .clicked()
-        {
+        let delete = format!("{} {}", icons::X, t("common.delete"));
+        if Button::text(&delete).show(ui).clicked() {
             action = Some(ReminderAction::Delete);
         }
     });
@@ -570,6 +586,7 @@ pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
     let p = theme::palette(ui);
     let response = ui
         .scope(|ui| {
+            ui.set_min_height(input_mode::target(ui.ctx(), 0.0));
             let mut job = egui::text::LayoutJob::default();
             if n.pinned {
                 job.append(
@@ -624,20 +641,20 @@ fn status(
     out: &mut Vec<Intent>,
 ) -> bool {
     let Some(board) = state.group_tools().board(conv) else {
-        ui.weak(t("common.loading"));
+        loading::show(ui, Some(t("common.loading")));
         return false;
     };
     if let Some(e) = &board.error
         && !has
     {
         ui.weak(tf("tools.err_load", &[("e", e.as_str())]));
-        if ui.link(t("common.retry")).clicked() {
+        if Button::text(t("common.retry")).show(ui).clicked() {
             out.push(Intent::Reload { conv: conv.clone() });
         }
         return false;
     }
     if board.loading && !board.loaded {
-        ui.weak(t("common.loading"));
+        loading::show(ui, Some(t("common.loading")));
         return false;
     }
     if !has {
@@ -647,8 +664,7 @@ fn status(
 }
 
 fn create_link(ui: &mut Ui, label: &str) -> bool {
-    ui.link(RichText::new(format!("+ {label}")).size(13.0))
-        .clicked()
+    Button::text(&format!("+ {label}")).show(ui).clicked()
 }
 
 /// Body of the "Polls" info-panel section (groups).

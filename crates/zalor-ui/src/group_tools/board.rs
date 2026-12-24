@@ -8,8 +8,11 @@ use zalor_model::{ConvId, State, Timestamp};
 
 use super::time::{from_local, month_grid, shift_month, utc_offset_s, when};
 use super::{Intent, cards};
+use crate::components::button::Button;
+use crate::components::tabs;
+use crate::tokens::{size, space, text};
 use crate::i18n::{t, tf};
-use crate::{icons, theme};
+use crate::{icons, input_mode, theme};
 
 /// Which part of the board shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,7 +84,7 @@ fn pinned(ui: &mut Ui, state: &State, conv: &ConvId) {
         };
         ui.label(
             RichText::new(format!("{} {name}", icons::PUSH_PIN))
-                .font(theme::semibold(13.0))
+                .font(theme::semibold(text::SMALL))
                 .color(p.primary),
         );
         ui.label(&m.preview);
@@ -102,17 +105,29 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
     let offset = utc_offset_s();
     let (year, month) = view.month.unwrap_or((today.year(), today.month()));
     ui.horizontal(|ui| {
-        if ui.button(icons::CARET_LEFT).clicked() {
+        if Button::text(icons::CARET_LEFT).show(ui).clicked() {
             view.month = Some(shift_month(year, month, -1));
         }
-        ui.label(RichText::new(format!("{month:02}/{year}")).font(theme::semibold(14.0)));
-        if ui.button(icons::CARET_RIGHT).clicked() {
+        let shown = format!("{month:02}/{year}");
+        ui.label(RichText::new(shown).font(theme::semibold(text::BODY)));
+        if Button::text(icons::CARET_RIGHT).show(ui).clicked() {
             view.month = Some(shift_month(year, month, 1));
         }
     });
+    // Seven days across: no gaps and narrower cells where there is no room for more.
+    let full = 7.0 * size::TOUCH_TARGET + 6.0 * space::XS;
+    let gap = if ui.available_width() < full {
+        0.0
+    } else {
+        space::XS
+    };
+    let width = ((ui.available_width() - 6.0 * gap) / 7.0).min(size::TOUCH_TARGET);
+    let height = input_mode::target(ui.ctx(), 28.0);
     egui::Grid::new("board-calendar")
-        .spacing(vec2(4.0, 4.0))
+        .spacing(vec2(gap, space::XS))
+        .min_col_width(width)
         .show(ui, |ui| {
+            ui.spacing_mut().button_padding.x = 0.0;
             for key in super::forms::WEEKDAY_KEYS {
                 ui.weak(t(key));
             }
@@ -125,17 +140,13 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
                     }
                     let busy = !on_day(reminders, day, offset).is_empty();
                     let mark = if busy { " •" } else { "" };
-                    let mut text = RichText::new(format!("{}{mark}", day.day()));
+                    let mut label = RichText::new(format!("{}{mark}", day.day()));
                     if busy || day == today {
-                        text = text.color(p.primary).font(theme::semibold(13.0));
+                        label = label.color(p.primary).font(theme::semibold(text::SMALL));
                     }
-                    if ui
-                        .add_sized(
-                            vec2(44.0, 28.0),
-                            egui::Button::selectable(view.day == Some(day), text),
-                        )
-                        .clicked()
-                    {
+                    let cell = egui::Button::selectable(view.day == Some(day), label)
+                        .min_size(vec2(width, height));
+                    if ui.add(cell).clicked() {
                         view.day = Some(day);
                     }
                 }
@@ -146,7 +157,7 @@ fn calendar(ui: &mut Ui, view: &mut BoardView, state: &State, conv: &ConvId, tod
     ui.add_space(8.0);
     ui.label(
         RichText::new(day.format("%d/%m/%Y").to_string())
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
     );
     let list = on_day(reminders, day, offset);
@@ -177,12 +188,8 @@ pub fn show(
     let group = state
         .conversation(conv)
         .is_some_and(zalor_model::Conversation::is_group);
-    ui.horizontal_wrapped(|ui| {
-        for (tab, key) in BoardTab::ALL {
-            ui.selectable_value(&mut view.tab, tab, t(key));
-        }
-    });
-    ui.separator();
+    let entries = BoardTab::ALL.map(|(tab, key)| (tab, t(key)));
+    tabs::show(ui, "board-tabs", &entries, &mut view.tab);
     egui::ScrollArea::vertical()
         .max_height(460.0)
         .id_salt(("board", view.tab as u8))
