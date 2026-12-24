@@ -176,3 +176,10 @@ async fn load_falls_back_to_the_built_in_table() {
     assert_eq!(upgraded.index.cells.len(), 25);
     assert_eq!(upgraded.index.cells["/-heart"], (43, 5));
 }
+
+/// The window searched for `JSON.parse(` must not cut a character in half.
+#[test]
+fn a_multibyte_character_at_the_window_edge() {
+    let body = format!(r#"emojiRC:n("12") 12:function({}é"#, "a".repeat(63));
+    assert_eq!(cell_table(&body), None);
+}

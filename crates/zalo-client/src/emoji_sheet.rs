@@ -178,7 +178,7 @@ pub fn cell_table(bundle: &str) -> Option<BTreeMap<String, (u16, u16)>> {
 /// The string literal of the first `JSON.parse('...')` within the next few bytes of `body`,
 /// unescaped.
 fn json_parse_literal(body: &str) -> Option<String> {
-    let head = &body[..body.len().min(64)];
+    let head = &body[..body.floor_char_boundary(64)];
     let at = head.find("JSON.parse('")? + "JSON.parse('".len();
     unescape_single_quoted(&body[at..])
 }
