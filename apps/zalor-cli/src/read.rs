@@ -349,23 +349,6 @@ pub fn history(args: &HistoryArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_disappearing_message_from_zalo_is_not_printed() {
-        let message = |id: &str, ttl| GroupMsg {
-            msg_id: zalo_client::api::NumStr::from(id),
-            ttl,
-            ..GroupMsg::default()
-        };
-        let kept = lasting(&[message("1", 0), message("2", 3_600_000)], "9");
-        let ids: Vec<_> = kept.iter().map(|m| m.server_id.as_str()).collect();
-        assert_eq!(ids, ["1"]);
-    }
-}
-
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -457,4 +440,21 @@ pub fn search(args: &SearchArgs) -> anyhow::Result<()> {
         return Err(Local::not_found("No message matches."));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disappearing_message_from_zalo_is_not_printed() {
+        let message = |id: &str, ttl| GroupMsg {
+            msg_id: zalo_client::api::NumStr::from(id),
+            ttl,
+            ..GroupMsg::default()
+        };
+        let kept = lasting(&[message("1", 0), message("2", 3_600_000)], "9");
+        let ids: Vec<_> = kept.iter().map(|m| m.server_id.as_str()).collect();
+        assert_eq!(ids, ["1"]);
+    }
 }

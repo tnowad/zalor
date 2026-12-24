@@ -64,29 +64,6 @@ fn damaged(file: &Path) {
     }
 }
 
-/// The write steps left until one fails, to test an interruption at each.
-#[cfg(test)]
-pub(super) mod fault {
-    use std::cell::Cell;
-    use std::io;
-
-    thread_local!(static LEFT: Cell<Option<u32>> = const { Cell::new(None) });
-
-    pub fn after(steps: Option<u32>) {
-        LEFT.set(steps);
-    }
-
-    pub fn step() -> io::Result<()> {
-        match LEFT.get() {
-            Some(0) => Err(io::Error::from(io::ErrorKind::StorageFull)),
-            left => {
-                LEFT.set(left.map(|n| n - 1));
-                Ok(())
-            }
-        }
-    }
-}
-
 /// A [`Pause`] for work that keeps the files to itself.
 #[expect(clippy::unnecessary_wraps)]
 fn no_pause() -> io::Result<()> {
@@ -1224,5 +1201,28 @@ fn conv_of(op: &HistoryOp) -> &ConvId {
         | HistoryOp::Recall { conv, .. }
         | HistoryOp::Delete { conv, .. }
         | HistoryOp::DropChat { conv, .. } => conv,
+    }
+}
+
+/// The write steps left until one fails, to test an interruption at each.
+#[cfg(test)]
+pub(super) mod fault {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static LEFT: Cell<Option<u32>> = const { Cell::new(None) });
+
+    pub fn after(steps: Option<u32>) {
+        LEFT.set(steps);
+    }
+
+    pub fn step() -> io::Result<()> {
+        match LEFT.get() {
+            Some(0) => Err(io::Error::from(io::ErrorKind::StorageFull)),
+            left => {
+                LEFT.set(left.map(|n| n - 1));
+                Ok(())
+            }
+        }
     }
 }
