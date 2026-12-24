@@ -232,7 +232,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
 - [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
-- [ ] Pin Media Box to the top / media box for a conversation — ❌ — — S — STR_PIN_MEDIA_BOX
+- [ ] Pin Media Box to the top / media box for a conversation — ❌ — needs the "Media Box" folder of official accounts in the chat list, which zalor does not have — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — join and leave only — M — STR_TITLE_GROUP_CALL_ADD_MEMBERS
 - [x] Highlight messages from owner/admins, admin-only sending, admin-only pins — ✅ — — — STR_MARK_ADMIN_MESSAGE, STR_LOCK_SEND_MESSAGE_MESSAGE_FULL
@@ -243,7 +243,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
-- [ ] Block sharing (no screenshot, no save, no forward) — ❌ — Zalo gates it as a premium feature; a client can only honour the cover notice — M — STR_BLOCK_SHARING_* @263988
+- [ ] Block sharing (no screenshot, no save, no forward) — ❌ — not started. Shapes are in the bundle (`/api/conv/blocksharing/getConvers` -> `{convers:[{destId,isGroup,isActor,createdAt}]}`); honouring it means closing every forward, copy and save path; screenshots cannot be blocked — M — STR_BLOCK_SHARING_* @263988
 - [ ] E2EE for groups (upgrade, sender keys) — 🟡 — implemented, unverified; upgrade UI limited — L — Modal E2EE_GROUP_*; docs/re/e2ee.md
 - [x] Group size limit and role-gated UI — ✅ — — — `State::may`
 
