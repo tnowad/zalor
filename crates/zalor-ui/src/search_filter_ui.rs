@@ -14,8 +14,11 @@ use egui::{Color32, RichText, Ui};
 use zalor_model::search_filter::{FileType, Filter};
 use zalor_model::{Timestamp, UserId};
 
+use crate::components::dropdown::Dropdown;
+use crate::components::icon_button::IconButton;
+use crate::components::{menu_body, touch_rows};
 use crate::i18n::t;
-use crate::theme;
+use crate::{input_mode, theme};
 
 /// The date format of the fields and of the chip.
 const DATE_FORMAT: &str = "%d/%m/%Y";
@@ -54,6 +57,7 @@ impl FilterRow {
         let before = filter.clone();
         let p = theme::palette(ui);
         ui.horizontal_wrapped(|ui| {
+            touch_rows(ui);
             ui.add_space(12.0);
             ui.label(RichText::new(t("search.filter")).color(p.text_secondary));
             match chips {
@@ -77,44 +81,63 @@ impl FilterRow {
             t("search.send_date").to_owned()
         };
         let mut clear = false;
+        let label = format!("{label}  {}", crate::icons::CARET_DOWN);
+        // A row of its own does not wrap: move down when the chip would stick out.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text = ui
+            .painter()
+            .layout_no_wrap(label.clone(), font, Color32::PLACEHOLDER);
+        let cross = if active {
+            input_mode::target(ui.ctx(), 24.0) + ui.spacing().item_spacing.x
+        } else {
+            0.0
+        };
+        if ui.available_size_before_wrap().x
+            < text.size().x + 2.0 * ui.spacing().button_padding.x + cross
+        {
+            ui.end_row();
+        }
         ui.horizontal(|ui| {
-            let response = ui.menu_button(format!("{label}  {}", crate::icons::CARET_DOWN), |ui| {
+            touch_rows(ui);
+            let response = ui.menu_button(label, |ui| {
                 ui.set_min_width(220.0);
-                ui.label(t("search.from_date"));
-                let field = ui.text_edit_singleline(&mut self.from_text);
-                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
-                ui.label(t("search.to_date"));
-                let field = ui.text_edit_singleline(&mut self.to_text);
-                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
-                ui.horizontal_wrapped(|ui| {
-                    for (key, first, last) in PRESETS {
-                        if ui.button(t(key)).clicked() {
-                            (filter.from, filter.to) =
-                                preset_range(Local::now().date_naive(), first, last);
-                            self.bad_date = false;
-                            ui.close();
-                        }
-                    }
-                });
-                if self.bad_date {
-                    ui.colored_label(Color32::from_rgb(0xd9, 0x30, 0x25), t("search.bad_date"));
-                }
-                ui.horizontal(|ui| {
-                    if ui.button(t("search.apply")).clicked() {
-                        match parse_range(&self.from_text, &self.to_text) {
-                            Some((from, to)) => {
-                                filter.from = from;
-                                filter.to = to;
+                menu_body(ui, |ui| {
+                    ui.label(t("search.from_date"));
+                    let field = ui.text_edit_singleline(&mut self.from_text);
+                    crate::keyboard::set(&field, crate::keyboard::Kind::Date);
+                    ui.label(t("search.to_date"));
+                    let field = ui.text_edit_singleline(&mut self.to_text);
+                    crate::keyboard::set(&field, crate::keyboard::Kind::Date);
+                    ui.horizontal_wrapped(|ui| {
+                        for (key, first, last) in PRESETS {
+                            if ui.button(t(key)).clicked() {
+                                (filter.from, filter.to) =
+                                    preset_range(Local::now().date_naive(), first, last);
                                 self.bad_date = false;
                                 ui.close();
                             }
-                            None => self.bad_date = true,
                         }
+                    });
+                    if self.bad_date {
+                        ui.colored_label(Color32::from_rgb(0xd9, 0x30, 0x25), t("search.bad_date"));
                     }
-                    if ui.button(t("search.clear")).clicked() {
-                        clear = true;
-                        ui.close();
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(t("search.apply")).clicked() {
+                            match parse_range(&self.from_text, &self.to_text) {
+                                Some((from, to)) => {
+                                    filter.from = from;
+                                    filter.to = to;
+                                    self.bad_date = false;
+                                    ui.close();
+                                }
+                                None => self.bad_date = true,
+                            }
+                        }
+                        if ui.button(t("search.clear")).clicked() {
+                            clear = true;
+                            ui.close();
+                        }
+                    });
                 });
             });
             if response.response.clicked() && !active {
@@ -122,9 +145,9 @@ impl FilterRow {
                 self.bad_date = false;
             }
             if active
-                && ui
-                    .small_button(crate::icons::X)
-                    .on_hover_text(t("search.clear"))
+                && IconButton::new(crate::icons::X, t("search.clear"))
+                    .size(24.0)
+                    .show(ui)
                     .clicked()
             {
                 clear = true;
@@ -140,54 +163,58 @@ impl FilterRow {
     }
 }
 
+/// A dropdown chip `width` wide: on the next line when this one has no room for it.
+fn chip<T: Clone + PartialEq>(
+    ui: &mut Ui,
+    name: &'static str,
+    width: f32,
+    options: &[(T, &str)],
+    current: &mut T,
+) {
+    if ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+    Dropdown::new(name, t(name))
+        .width(width)
+        .show(ui, options, current);
+}
+
+/// "Anyone" (the chip's own label) and each of `people`.
+fn people_options<'a>(
+    none: &'a str,
+    people: &'a [(UserId, String)],
+) -> Vec<(Option<UserId>, &'a str)> {
+    std::iter::once((None, none))
+        .chain(
+            people
+                .iter()
+                .map(|(id, name)| (Some(id.clone()), name.as_str())),
+        )
+        .collect()
+}
+
 fn sender_chip(ui: &mut Ui, filter: &mut Filter, senders: &[(UserId, String)]) {
-    let shown = filter
-        .sender
-        .as_ref()
-        .and_then(|s| senders.iter().find(|(id, _)| id == s))
-        .map_or_else(|| t("search.sender").to_owned(), |(_, name)| name.clone());
-    egui::ComboBox::from_id_salt("zalor-search-filter-sender")
-        .selected_text(shown)
-        .width(150.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut filter.sender, None, t("search.sender"));
-            for (id, name) in senders {
-                ui.selectable_value(&mut filter.sender, Some(id.clone()), name);
-            }
-        });
+    let options = people_options(t("search.sender"), senders);
+    chip(ui, "search.sender", 150.0, &options, &mut filter.sender);
 }
 
 /// "Mention…": the same people as the sender chip, the account's own entry first.
 fn mention_chip(ui: &mut Ui, filter: &mut Filter, people: &[(UserId, String)]) {
-    let shown = filter
-        .mention
-        .as_ref()
-        .and_then(|s| people.iter().find(|(id, _)| id == s))
-        .map_or_else(|| t("search.mention").to_owned(), |(_, name)| name.clone());
-    egui::ComboBox::from_id_salt("zalor-search-filter-mention")
-        .selected_text(shown)
-        .width(120.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut filter.mention, None, t("search.mention"));
-            for (id, name) in people {
-                ui.selectable_value(&mut filter.mention, Some(id.clone()), name);
-            }
-        });
+    let options = people_options(t("search.mention"), people);
+    chip(ui, "search.mention", 120.0, &options, &mut filter.mention);
 }
 
 fn type_chip(ui: &mut Ui, filter: &mut Filter) {
-    let shown = filter
-        .file_type
-        .map_or_else(|| t("search.file_type"), FileType::label);
-    egui::ComboBox::from_id_salt("zalor-search-filter-type")
-        .selected_text(shown)
-        .width(120.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut filter.file_type, None, t("search.file_type"));
-            for ty in FileType::ALL {
-                ui.selectable_value(&mut filter.file_type, Some(ty), ty.label());
-            }
-        });
+    let options: Vec<(Option<FileType>, &str)> = std::iter::once((None, t("search.file_type")))
+        .chain(FileType::ALL.into_iter().map(|ty| (Some(ty), ty.label())))
+        .collect();
+    chip(
+        ui,
+        "search.file_type",
+        120.0,
+        &options,
+        &mut filter.file_type,
+    );
 }
 
 /// The chip's text for a range: "On 05/12/2026", or "From 01/12/2026 to 05/12/2026", or
