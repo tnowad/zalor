@@ -152,7 +152,9 @@ impl<'a> TextField<'a> {
             Pos2::new(left, rect.min.y),
             Pos2::new(rect.max.x - right_room, rect.max.y),
         );
-        let field = ui.put(
+        // `place`, not `put`: the field's own space is already taken, and what follows it in a
+        // row starts after its box, not after its text.
+        let field = ui.place(
             edit_rect,
             egui::TextEdit::singleline(self.value)
                 .id_salt(self.id)

@@ -592,3 +592,19 @@ fn a_radio_click_and_a_checkbox_click_are_reported() {
     bench.click(find("Tick"), &mut body);
     assert_eq!((current, ticks), (2, 1));
 }
+
+#[test]
+fn what_follows_a_field_in_a_row_starts_after_its_box() {
+    let mut bench = Bench::new(320.0);
+    let mut value = String::new();
+    let mut next = Rect::NOTHING;
+    bench.run(Vec::new(), |ui| {
+        ui.horizontal(|ui| {
+            let left = ui.cursor().min.x;
+            TextField::new("a", &mut value).width(60.0).show(ui);
+            next = ui.button("b").rect;
+            assert!(next.min.x >= left + 60.0, "{next:?}");
+        });
+    });
+    assert!(next.is_positive());
+}
