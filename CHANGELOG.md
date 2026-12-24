@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+- A sign-in that could not be used no longer deletes the account's chats on this computer or
+  phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
+  missing now shows the sign-in screen with the reason, and the chats come back on signing in to the
+  same account. Only signing out removes them.
+- Switching back to an account used earlier keeps its cached chats instead of starting over them.
+- A chat cache that cannot be read is kept aside instead of being written over or deleted.
+- Chats of an account signed out with `zalor logout` are not shown at the next start.
+
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out

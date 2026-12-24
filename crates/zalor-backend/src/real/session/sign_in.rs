@@ -6,7 +6,7 @@ use crate::real::{
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
     blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
     group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile,
-    password_login, phone_sync, qr_flow, receipts_loop, recent_store, t, todo, vanish,
+    password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
 
@@ -33,23 +33,17 @@ impl<P: Platform> Runner<P> {
                 self.sign_in(session, device, true).await;
             }
             Ok(None) => {
-                self.forget_restored();
+                self.emit(ClientEvent::SessionUnavailable { reason: None });
                 self.start_qr();
             }
             Err(e) => {
-                self.forget_restored();
-                self.emit(ClientEvent::Error {
-                    message: format!("Cannot read the stored session: {e}"),
+                log::warn!("cannot read the stored session: {e}");
+                self.emit(ClientEvent::SessionUnavailable {
+                    reason: Some(t(phrases::SESSION_UNREADABLE).into()),
                 });
                 self.start_qr();
             }
         }
-    }
-
-    /// The chat list restored from the local cache belongs to a session that is not there (any
-    /// more): drop it before the QR login.
-    pub(in crate::real) fn forget_restored(&self) {
-        self.emit(ClientEvent::LoggedOut { reason: None });
     }
 
     pub(in crate::real) fn password(&mut self, command: zalor_model::PasswordCommand) {
@@ -89,17 +83,17 @@ impl<P: Platform> Runner<P> {
         )));
     }
 
-    /// A stored session (`restored`) could not be used: say so and fall back to the QR login.
-    /// A fresh login that cannot be used fails the QR screen.
-    pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, reason: String) {
+    /// A stored session (`restored`) could not be used: show `shown` and fall back to the QR
+    /// login, deleting nothing. A fresh login that cannot be used fails the QR screen.
+    pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, why: String, shown: String) {
         if restored {
-            self.forget_restored();
-            self.emit(ClientEvent::Error {
-                message: format!("{reason}. Sign in again."),
+            log::warn!("the stored session cannot be used: {why}");
+            self.emit(ClientEvent::SessionUnavailable {
+                reason: Some(shown),
             });
             self.start_qr();
         } else {
-            self.emit(ClientEvent::LoginFailed { reason });
+            self.emit(ClientEvent::LoginFailed { reason: why });
         }
     }
 
@@ -123,13 +117,21 @@ impl<P: Platform> Runner<P> {
         let transport = match self.platform.transport(&device.user_agent, jar) {
             Ok(t) => t,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("Cannot build the HTTP client: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    format!("Cannot build the HTTP client: {e}"),
+                    t(phrases::SESSION_UNREADABLE).into(),
+                );
             }
         };
         let codec = match SessionCodec::from_session(&session) {
             Ok(c) => c,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    format!("The session key is unusable: {e}"),
+                    t(phrases::SESSION_UNREADABLE).into(),
+                );
             }
         };
         self.session_gen += 1;
@@ -147,8 +149,12 @@ impl<P: Platform> Runner<P> {
                 return self.session_expired();
             }
             Err(e) if restored && e.api_code().is_some() => {
-                return self
-                    .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
+                let shown = tf(phrases::SESSION_REJECTED, &[("error", &e.to_string())]);
+                return self.sign_in_failed(
+                    restored,
+                    format!("The stored session was rejected ({e})"),
+                    shown,
+                );
             }
             Err(e) => {
                 log::warn!("me-v2 failed, signing in with the uid only: {e}");

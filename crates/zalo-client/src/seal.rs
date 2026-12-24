@@ -12,8 +12,8 @@
 //!
 //! A file replaces what it held only after the sealed bytes were opened again and compared, by
 //! an atomic rename, so an interrupted write leaves the old file or the new one. A file whose key
-//! is lost is renamed to `<name>.unreadable` and never deleted; a key store that only fails for
-//! the moment leaves every file as it is.
+//! is lost is renamed to `<name>.unreadable` ([`set_aside`]); a key store that only fails for the
+//! moment leaves every file as it is.
 
 use std::fs;
 use std::io;
@@ -103,17 +103,14 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Renames `path` to `<name>.unreadable` (with a time when that is taken), so that nothing is
-/// written over it and nothing is lost.
+/// The names [`set_aside`] uses after `<name>`: the first file ever set aside, and the latest.
+pub const ASIDE_SUFFIXES: [&str; 2] = [".unreadable", ".unreadable.last"];
+
+/// Renames `path` to `<name>.unreadable`, so that nothing is written over it. At most two are
+/// kept: the first, and the latest in `<name>.unreadable.last`.
 pub fn set_aside(path: &Path) -> io::Result<()> {
-    let mut to = with_suffix(path, ".unreadable");
-    if to.exists() {
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis());
-        to = with_suffix(path, &format!(".unreadable.{at}"));
-    }
-    fs::rename(path, to)
+    let [first, last] = ASIDE_SUFFIXES.map(|suffix| with_suffix(path, suffix));
+    fs::rename(path, if first.exists() { last } else { first })
 }
 
 /// Flushes the rename itself, which syncing the file does not.

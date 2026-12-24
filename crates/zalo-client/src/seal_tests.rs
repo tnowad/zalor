@@ -224,3 +224,22 @@ fn the_session_moves_into_sealed_storage_and_survives_a_passing_failure() {
     store.save(&sample()).unwrap();
     assert_eq!(store.load().unwrap(), Some(sample()));
 }
+
+#[test]
+fn files_set_aside_do_not_pile_up() {
+    let dir = crate::testing::TempDir::new("aside");
+    let path = dir.path().join("x.bin");
+    for n in 0..5 {
+        std::fs::write(&path, n.to_string()).unwrap();
+        set_aside(&path).unwrap();
+    }
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["x.bin.unreadable", "x.bin.unreadable.last"]);
+    let read = |n: &str| std::fs::read_to_string(dir.path().join(n)).unwrap();
+    assert_eq!(read(&names[0]), "0", "the first is kept");
+    assert_eq!(read(&names[1]), "4", "and the latest");
+}

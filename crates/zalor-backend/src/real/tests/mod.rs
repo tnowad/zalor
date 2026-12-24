@@ -127,6 +127,10 @@ const SAVE_DIR_FILE: &str = "save-dir";
 /// While this file is in the data directory, sign-out waits before the account's files.
 const HOLD_FILE: &str = "hold-sign-out";
 
+/// While this file is in the data directory, the stored session cannot be read (a locked
+/// keyring, a key store that does not answer).
+const BROKEN_SESSION_FILE: &str = "broken-session";
+
 struct TestPlatform {
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
@@ -143,6 +147,9 @@ impl Platform for TestPlatform {
     type Connector = FakeConnector;
 
     fn load_session(&self) -> zalo_client::Result<Option<Session>> {
+        if self.sync_root.join(BROKEN_SESSION_FILE).exists() {
+            return Err(zalo_client::Error::Storage("the keyring is locked".into()));
+        }
         Ok(self.store.lock().unwrap().clone())
     }
 
@@ -630,6 +637,7 @@ mod reactions;
 mod relink;
 mod row_sync;
 mod sign_out;
+mod unusable_session;
 mod startup;
 mod sync;
 mod versions;

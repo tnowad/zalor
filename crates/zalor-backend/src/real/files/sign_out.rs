@@ -159,6 +159,13 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         paths.push(file);
     }
     paths.extend(index.map(|i| download_index::bad_copy(&i)));
+    if let Some(cache) = crate::cache::path_for(root, uid) {
+        paths.extend(zalo_client::seal::ASIDE_SUFFIXES.map(|suffix| {
+            let mut aside = cache.as_os_str().to_owned();
+            aside.push(suffix);
+            PathBuf::from(aside)
+        }));
+    }
     if plain(uid) {
         paths.push(HistoryStore::dir_in(root, uid));
     }

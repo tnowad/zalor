@@ -60,6 +60,16 @@ pub(super) const SYNC_KEYS: [&str; 33] = [
     "sync.not_saved",
 ];
 
+/// Why the stored session could not be used. A phone has no keyring to name.
+#[cfg(not(target_os = "android"))]
+pub(super) const SESSION_UNREADABLE: &str = "session.unreadable";
+#[cfg(target_os = "android")]
+pub(super) const SESSION_UNREADABLE: &str = "session.unreadable_phone";
+#[cfg(not(target_os = "android"))]
+pub(super) const SESSION_REJECTED: &str = "session.rejected";
+#[cfg(target_os = "android")]
+pub(super) const SESSION_REJECTED: &str = "session.rejected_phone";
+
 /// One line for a progress event of the phone sync, in the window's language.
 pub(super) fn sync_event_text(event: &SyncEvent) -> String {
     match event {
