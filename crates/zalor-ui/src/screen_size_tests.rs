@@ -305,16 +305,12 @@ fn ids(output: &egui::FullOutput) -> HashSet<NodeId> {
 #[test]
 fn contact_pages_fit_every_screen() {
     for size in SIZES {
-        // The rail needs a taller window than a phone on its side to show Contacts clear of
-        // its lower tiles; the page is opened first and the window shortened after.
-        let tall = vec2(size.x, size.y.max(700.0));
-        let (mut bench, _commands) = app(tall);
+        let (mut bench, _commands) = app(size);
         // The rail's or the bottom bar's icon, not one that the page beside it paints.
         let output = for_mouse(&mut bench);
         let at = first_text(&output, icons::ADDRESS_BOOK).expect("navigation");
         click_at(&mut bench, at);
-        bench.size = size;
-        let output = frames(&mut bench, 4);
+        let output = frames(&mut bench, 3);
         assert_eq!(
             bench.app.section(),
             crate::rail::Section::Contacts,
