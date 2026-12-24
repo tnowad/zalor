@@ -7,6 +7,7 @@ use crate::icons;
 use crate::log_extras as extras;
 use crate::message_parts as parts;
 use crate::theme;
+use crate::tokens::text;
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -55,7 +56,7 @@ pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, 
             Pos2::new(icon.max.x + 4.0, detail.center().y),
             Align2::LEFT_CENTER,
             text,
-            theme::regular(13.0),
+            theme::regular(text::SMALL),
             color,
         );
     }
@@ -132,7 +133,11 @@ pub(super) fn paint_file_card(
         } else {
             (
                 ext.to_uppercase(),
-                theme::regular(if ext.len() > 3 { 11.0 } else { 13.0 }),
+                theme::regular(if ext.len() > 3 {
+                    text::BADGE
+                } else {
+                    text::SMALL
+                }),
             )
         };
         painter.text(
@@ -161,7 +166,8 @@ pub(super) fn paint_file_card(
             a,
         ));
     } else {
-        let mut name = crate::emoji_art::single_line(a.title(), theme::semibold(14.0), p.text);
+        let mut name =
+            crate::emoji_art::single_line(a.title(), theme::semibold(text::BODY), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
         let name = painter.layout_job(name);
         crate::emoji_art::paint_galley(
@@ -187,7 +193,7 @@ pub(super) fn paint_file_card(
                             // A narrow card keeps the date and drops the size.
                             Some(note) => {
                                 let both = format!("{detail} · {note}");
-                                let font = theme::regular(13.0);
+                                let font = theme::regular(text::SMALL);
                                 let wide = painter
                                     .layout_no_wrap(both.clone(), font, p.text_secondary)
                                     .size()

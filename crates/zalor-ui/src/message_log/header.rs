@@ -7,6 +7,7 @@ use super::metrics::INTRO_HEIGHT;
 use crate::avatar;
 use crate::i18n::t;
 use crate::theme;
+use crate::tokens::text;
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -65,7 +66,7 @@ pub(super) fn paint_header(
             rect.center(),
             Align2::CENTER_CENTER,
             text,
-            theme::regular(12.0),
+            theme::regular(text::CAPTION),
             theme::palette(ui).text_secondary,
         );
     }

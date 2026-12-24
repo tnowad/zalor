@@ -55,6 +55,7 @@ use crate::message_parts::QUOTE_HEIGHT;
 use crate::reactions;
 use crate::theme;
 use crate::time_fmt;
+use crate::tokens::text;
 use egui::Color32;
 use egui::Galley;
 use egui::Ui;
@@ -466,21 +467,25 @@ pub(super) fn layout_group(
         .flatten()
         .map(|id| {
             (
-                painter.layout_no_wrap(t("parts.view").to_owned(), theme::regular(13.0), p.primary),
+                painter.layout_no_wrap(
+                    t("parts.view").to_owned(),
+                    theme::regular(text::SMALL),
+                    p.primary,
+                ),
                 id,
             )
         });
     let change_link = ttl_line.as_ref().filter(|l| l.change).map(|_| {
         painter.layout_no_wrap(
             t("vanish.change").to_owned(),
-            theme::regular(13.0),
+            theme::regular(text::SMALL),
             p.primary,
         )
     });
     let more = spec.more.then(|| {
         painter.layout_no_wrap(
             t("parts.view_more").to_owned(),
-            theme::regular(14.0),
+            theme::regular(text::BODY),
             p.primary,
         )
     });
@@ -689,11 +694,19 @@ pub(super) fn quote_width(painter: &egui::Painter, state: &State, body: &Message
         .map_or(t("common.reply"), |s| state.display_name(s));
     let first = quote.text.lines().next().unwrap_or_default();
     let head = painter
-        .layout_no_wrap(name.to_owned(), theme::semibold(13.0), Color32::BLACK)
+        .layout_no_wrap(
+            name.to_owned(),
+            theme::semibold(text::SMALL),
+            Color32::BLACK,
+        )
         .size()
         .x;
     let line = painter
-        .layout_no_wrap(first.to_owned(), theme::regular(13.0), Color32::BLACK)
+        .layout_no_wrap(
+            first.to_owned(),
+            theme::regular(text::SMALL),
+            Color32::BLACK,
+        )
         .size()
         .x;
     let thumb = if quote.thumb_url.is_some() { 48.0 } else { 0.0 };

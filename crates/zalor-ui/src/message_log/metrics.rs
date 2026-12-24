@@ -2,6 +2,10 @@
 //! and the list's limits.
 
 use crate::clock::Duration;
+use crate::tokens::radius;
+use crate::tokens::size;
+use crate::tokens::space;
+use crate::tokens::text;
 use egui::Vec2;
 use egui::vec2;
 
@@ -24,12 +28,12 @@ pub(super) const BOTTOM_PAD: f32 = 24.0;
 /// Inside a framed bubble: 12 px of padding within a 1 px border.
 pub(super) const PAD: Vec2 = vec2(13.0, 13.0);
 
-pub(super) const RADIUS: u8 = 6;
+pub(super) const RADIUS: u8 = radius::CONTROL;
 
 /// Space between the log's sides and the rows.
-pub(super) const EDGE: f32 = 16.0;
+pub(super) const EDGE: f32 = space::XL;
 
-pub(super) const AVATAR: f32 = 40.0;
+pub(super) const AVATAR: f32 = size::AVATAR_SMALL;
 
 /// From a row's left edge to its bubbles, own rows included: the avatar and its gap.
 pub(super) const AVATAR_COLUMN: f32 = 50.0;
@@ -46,18 +50,18 @@ pub(super) const GAP_OTHER_SENDER: u8 = 7;
 pub(super) const GAP_BLOCK: u8 = 16;
 
 /// Text sizes, with the line heights the reference lays them out at.
-pub(super) const BODY_SIZE: f32 = 15.0;
+pub(super) const BODY_SIZE: f32 = text::SUBTITLE;
 
 pub(super) const BODY_LINE: f32 = 22.0;
 
-pub(super) const NAME_SIZE: f32 = 13.0;
+pub(super) const NAME_SIZE: f32 = text::SMALL;
 
 pub(super) const NAME_LINE: f32 = 19.5;
 
 /// Under the sender name.
 pub(super) const NAME_GAP: f32 = 2.0;
 
-pub(super) const TIME_SIZE: f32 = 12.0;
+pub(super) const TIME_SIZE: f32 = text::CAPTION;
 
 /// Spaces before the time of a disappearing message, where the countdown circle is drawn.
 pub(super) const TTL_MARK_PAD: &str = "\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}";
@@ -69,16 +73,16 @@ pub(super) const VANISH_PILL_EXTRA: f32 = 80.0;
 pub(super) const TIME_LINE: f32 = 18.0;
 
 /// Above the send time.
-pub(super) const TIME_GAP: f32 = 4.0;
+pub(super) const TIME_GAP: f32 = space::XS;
 
 /// Date and time separators: a pill at least this wide, with this much room above and below.
 pub(super) const PILL_HEIGHT: f32 = 24.0;
 
 pub(super) const PILL_MIN_WIDTH: f32 = 116.0;
 
-pub(super) const PILL_TEXT: f32 = 13.0;
+pub(super) const PILL_TEXT: f32 = text::SMALL;
 
-pub(super) const SEPARATOR_MARGIN: f32 = 16.0;
+pub(super) const SEPARATOR_MARGIN: f32 = space::XL;
 
 pub(super) const SEPARATOR: f32 = SEPARATOR_MARGIN + PILL_HEIGHT + SEPARATOR_MARGIN;
 
@@ -96,7 +100,7 @@ pub(super) const REACT_INSET: f32 = 4.0;
 pub(super) const CHIP_HEIGHT: f32 = 22.0;
 
 /// The delivery-status pill under the newest own message.
-pub(super) const STATUS_GAP: f32 = 4.0;
+pub(super) const STATUS_GAP: f32 = space::XS;
 
 pub(super) const STATUS_HEIGHT: f32 = 22.0;
 
@@ -104,9 +108,9 @@ pub(super) const STATUS_HEIGHT: f32 = 22.0;
 /// from its bottom edge.
 pub(super) const MENU_BUTTON: f32 = 24.0;
 
-pub(super) const MENU_SPACING: f32 = 4.0;
+pub(super) const MENU_SPACING: f32 = space::XS;
 
-pub(super) const MENU_OFFSET: f32 = 8.0;
+pub(super) const MENU_OFFSET: f32 = space::M;
 
 /// The row under a picture that holds its send time.
 pub(super) const MEDIA_TIME: f32 = 26.0;

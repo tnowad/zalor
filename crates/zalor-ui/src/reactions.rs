@@ -17,6 +17,7 @@ use egui::{
 };
 use zalor_model::{ConvId, Reactions, State, UserId};
 
+use crate::tokens::{radius, text};
 use crate::{avatar, icons, modal, theme};
 
 /// The palette, in Zalo's order: haha, angry, cry, like, wow, heart.
@@ -451,12 +452,12 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
     let name_width = (child.available_width() - 110.0).max(40.0);
     child.scope(|ui| {
         ui.set_max_width(name_width);
-        crate::emoji_art::label_wrapped(ui, &label, theme::regular(15.0), p.text, 1);
+        crate::emoji_art::label_wrapped(ui, &label, theme::regular(text::SUBTITLE), p.text, 1);
     });
     child.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.label(
             RichText::new(count_text(row.count))
-                .font(theme::regular(13.0))
+                .font(theme::regular(text::SMALL))
                 .color(p.text_secondary),
         );
         // The person's icons as pictures, 16 px (`.detail-react-icon .emoji-sizer`).
@@ -477,7 +478,7 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
     let p = theme::palette(ui);
     let text = ui.painter().layout_no_wrap(
         count.to_owned(),
-        FontId::proportional(14.0),
+        FontId::proportional(text::BODY),
         if selected { p.primary } else { p.text },
     );
     let size = vec2(20.0 + 6.0 + text.size().x + 12.0, 28.0);
@@ -488,7 +489,7 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
         } else {
             p.row_hover
         };
-        ui.painter().rect_filled(rect, 6.0, fill);
+        ui.painter().rect_filled(rect, radius::CONTROL, fill);
     }
     let icon = Rect::from_center_size(
         Pos2::new(rect.min.x + 6.0 + 10.0, rect.center().y),
@@ -572,7 +573,7 @@ fn chip_content(ui: &Ui, r: &Reactions) -> Option<(Vec<String>, std::sync::Arc<e
     let p = theme::palette(ui);
     let count = ui
         .painter()
-        .layout_no_wrap(count, theme::regular(13.0), p.text_secondary);
+        .layout_no_wrap(count, theme::regular(text::SMALL), p.text_secondary);
     let icons = summary
         .iter()
         .take(CHIP_ICONS)
