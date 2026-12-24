@@ -1803,3 +1803,8 @@ msg.theme_changed = The chat theme was changed
 msg.video_memo = Video message: open it on your phone
 msg.live_video = Live video: open it on your phone
 msg.live_location = Live location: open it on your phone
+
+# Jump buttons
+chat.jump_unread = Jump to the first unread message
+chat.jump_mention = Jump to the message that mentions you
+chat.jump_reaction = Jump to a new reaction

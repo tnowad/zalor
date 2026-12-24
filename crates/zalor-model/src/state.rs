@@ -9,6 +9,7 @@ mod expired;
 mod gif;
 mod group_admin;
 mod group_invite;
+mod jumps;
 mod link;
 mod list_actions;
 mod msg_actions;
@@ -55,6 +56,7 @@ use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
 pub use attach::{PickedPhoto, PickedVideo};
+pub use jumps::JumpTargets;
 pub use list_actions::SendState;
 #[path = "presence.rs"]
 pub(crate) mod presence;

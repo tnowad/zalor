@@ -1780,6 +1780,25 @@ impl UiApp {
                             }
                             None
                         }
+                        ConversationAction::Log(LogAction::Seen {
+                            mentions,
+                            reactions,
+                        }) => {
+                            let state = core.state_mut();
+                            for uid in mentions {
+                                let msg = state
+                                    .messages(conv)
+                                    .and_then(|w| w.by_uid(uid))
+                                    .and_then(|m| m.server_id.clone());
+                                if let Some(msg) = msg {
+                                    state.dismiss_mention(conv, &msg);
+                                }
+                            }
+                            for msg in reactions {
+                                state.dismiss_reaction(conv, &msg);
+                            }
+                            None
+                        }
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older_at(conv, time_fmt::now())
                         }

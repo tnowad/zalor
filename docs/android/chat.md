@@ -27,7 +27,7 @@ Android equivalents before the items below can be built there.
 
 ## 2. Message actions and conversation view
 - [x] Extended reaction picker (any icon) and custom default reaction — ✅ — the hover palette's "+" opens every Zalo icon with art; right-click one to make it the react button's default (stored on this computer). No search box: the icons have no names
-- [ ] Jump buttons for unread mentions, reactions to my messages, first unread — 🟡 — zalor has scroll-to-bottom, the new-messages divider and "last position" only — M — yes — layout:chat_btn_jump_mention*, chat_btn_jump_reacted_msg, chat_btn_jump_first_unread
+- [x] Jump buttons for unread mentions, reactions to my messages, first unread — ✅ — round buttons above scroll-to-bottom with counts; covers loaded messages only (older unloaded ones are not offered)
 - [ ] Setting: open a chat at last-seen or newest message — ❌ — — S — yes — key:setting_display_msg, setting_display_msg_first_unread, setting_display_msg_newest
 - [ ] Per-conversation chat theme / background, shared with the other side — ❌ — zalor has one local avatar background; incoming theme changes are Unsupported — M — yes — msgType `chat.sync.theme` (type 29, `ih4`: id, backgroundUrl, actionBarColor); key:chat_theme_changed_by_friend, optionM_bg; layout:sticky_chat_themes_content. Note: left, needs user decision (desktop never sends this type); an incoming change now reads "The chat theme was changed"
 - [ ] Quick personal "remind me about this message" (1 h, later today, tomorrow) — 🟡 — zalor makes a shared reminder through the full dialog only — S — yes — key:remind_chat_msg_item_*; layout:remind_chat_message_view

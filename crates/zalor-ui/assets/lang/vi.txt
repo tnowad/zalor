@@ -1803,3 +1803,8 @@ msg.theme_changed = Hình nền trò chuyện đã được đổi
 msg.video_memo = Tin nhắn video: mở trên điện thoại
 msg.live_video = Video trực tiếp: mở trên điện thoại
 msg.live_location = Vị trí trực tiếp: mở trên điện thoại
+
+# Nút nhảy tới tin nhắn
+chat.jump_unread = Tới tin chưa đọc đầu tiên
+chat.jump_mention = Tới tin nhắc đến bạn
+chat.jump_reaction = Tới cảm xúc mới

@@ -68,6 +68,11 @@ pub enum LogAction {
     },
     /// Show who reacted to the message with this row id.
     ShowReactions(u64),
+    /// Mentions of the account (row ids) and reactions on its messages came into view.
+    Seen {
+        mentions: Vec<u64>,
+        reactions: Vec<zalor_model::MsgId>,
+    },
     /// Translate the message with this row id ([`crate::translate_ui`]).
     Translate(u64),
     /// Pin (`true`) or unpin the message with this row id.
@@ -729,6 +734,8 @@ pub struct MessageLog {
     to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
+    /// The buttons to the first unread message, mentions and reactions.
+    jumps: crate::jump_buttons::JumpButtons,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
     /// Folded poll notices shown in full: the row ids of the last notice of each run, and a
@@ -1044,6 +1051,38 @@ impl MessageLog {
         }
         #[cfg(test)]
         let mut button = None;
+        // The first frame's place is not yet the real one: nothing counts as seen on it.
+        if settled {
+            let shown: Vec<u64> = geometry
+                .visible(offset, offset + viewport_height)
+                .filter_map(|row| rows.uids.get(row).copied())
+                .collect();
+            let divider = divider.and_then(|uid| {
+                let row = rows.uids.iter().position(|u| *u == uid)?;
+                Some((uid, geometry.top(row) < offset))
+            });
+            let outcome = self.jumps.show(
+                ui,
+                output.inner_rect,
+                &crate::jump_buttons::View {
+                    conv,
+                    targets: state.jump_targets(conv),
+                    divider,
+                    visible: &shown,
+                    above_scroll_button: extras::scroll_button_visible(offset, max_offset),
+                },
+            );
+            if let Some(uid) = outcome.jump {
+                self.jump = Some(uid);
+                ui.ctx().request_repaint();
+            }
+            if !outcome.seen_mentions.is_empty() || !outcome.seen_reactions.is_empty() {
+                actions.push(LogAction::Seen {
+                    mentions: outcome.seen_mentions,
+                    reactions: outcome.seen_reactions,
+                });
+            }
+        }
         if extras::scroll_button_visible(offset, max_offset) {
             let unread = extras::unread_below(&messages, view.seen_newest);
             #[cfg(test)]
