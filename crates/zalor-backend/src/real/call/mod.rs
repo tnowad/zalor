@@ -125,6 +125,7 @@ struct Audio {
     /// Echo cancellation, noise suppression and gain control of the microphone; the speaker's
     /// frames are its echo reference.
     apm: AudioProcessor,
+    devices: audio::Devices,
 }
 
 /// The relay session (its socket is [`CallDriver::socket`]).
@@ -440,6 +441,9 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
+                    if self.repairs_audio(&e, now) {
+                        continue;
+                    }
                     match audio_problem(&e) {
                         Some(problem) => self.problem(problem, false),
                         None => self.emit(ClientEvent::Error {

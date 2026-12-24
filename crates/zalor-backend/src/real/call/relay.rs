@@ -290,10 +290,28 @@ impl<A: AudioIo> CallDriver<A> {
         }
     }
 
+    /// Whether a device error of a running call is one to repair by opening the devices again.
+    pub(super) fn repairs_audio(&mut self, error: &str, now: Instant) -> bool {
+        if error == crate::platform_media::MICROPHONE_DENIED {
+            return false;
+        }
+        let audio = match &mut self.media {
+            Some(m) => m.audio.as_mut(),
+            None => self
+                .group_state
+                .as_mut()
+                .and_then(|g| g.audio.as_mut())
+                .map(|g| &mut g.audio),
+        };
+        let opening = error.starts_with(super::audio::AUDIO_OPEN_FAILED);
+        audio.is_some_and(|a| a.devices.failed(opening, now))
+    }
+
     pub(super) fn audio_tick(&mut self, now: Instant) {
         self.link_tick(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
+        a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
         // At most a few frames per tick, so a stalled loop does not burst.
         for _ in 0..3 {
             let Some(mut frame) = a.mic.pop_frame() else {

@@ -601,6 +601,10 @@ impl<A: AudioIo> CallDriver<A> {
         let Some(g) = &mut self.group_state else {
             return;
         };
+        if let Some(a) = g.audio.as_mut() {
+            a.audio
+                .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        }
         let (Some(a), Some(s)) = (g.audio.as_mut(), g.session.as_mut()) else {
             return;
         };
