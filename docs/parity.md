@@ -152,14 +152,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Send text with Enter, Shift+Enter for a newline, IME-safe — 🟡 — Enter is ignored while a preedit is active; the Vietnamese IME matrix (Wayland, X11, Windows, macOS) has not been run — S — STR_COMPOSE_*; docs/stage2-ui.md §3.1
 - [x] Rich-text formatting bar (bold, italic, underline, strike, size, colour, bullets, numbers, indent, undo/redo, clear) — ✅ — — — STR_FORMAT_*, STR_RTF_*
 - [x] Mentions with suggestions (@ and @All) — ✅ — — — STR_SETTING_SUGGEST_MENTION @8673013
-- [ ] Quick messages (type `/keyword`) — 🟡 — you can use them but not create or edit them (the hint says to create them on the phone) — M — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
+- [x] Quick messages (type `/keyword`) — ✅ — create, edit, delete — unverified on the wire — — Modal QM_MANAGER @1284006, QM_MODIFIER, QM_DELETION; `/api/quickmessage/create`
 - [ ] "@" command shortcuts (`@file`, `@poll`, `@guggy`) — ❌ — — S — STR_CMD_LIST_ZALO_*, STR_SETTING_COMMAND_SUGGESTION @8672495
 - [x] Send photos (multi-pick, albums, caption, retake, HD) — ✅ — unverified on the wire — — Modal PHOTO_CONFIGURATION
 - [x] Send files (multi, size limit, progress, cancel) — ✅ — unverified on the wire — — Modal EXCEED_SIZE_LIMIT_MODAL_V2
-- [ ] Send a video as a video message (thumbnail, duration, inline player) — ❌ — a video is sent as a file — M — `/api/message/video/file/upload`; `chat.video.msg`
+- [x] Send a video as a video message (thumbnail, duration, inline player) — ✅ — a file when it cannot be read; unverified on the wire — — `/api/message/video/file/upload`; `chat.video.msg`
 - [ ] Send a folder — ❌ — — M — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
 - [x] Paste images and file URIs; drag and drop with a drop zone — ✅ — — — STR_DRAG_FILE_TEXT, STR_DROP_FILE_HERE
-- [ ] Drop text or links to send — 🟡 — files only — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
+- [ ] Drop text or links to send — 🟡 — files only: winit (the zalor fork too) delivers dropped local files only, no dragged text or web URL, so this needs a change in the windowing library first — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
 - [ ] Paste a copied Excel range as a table image or text (Copy Excel setting) — ❌ — — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
 - [x] Screenshot (with and without the zalor window), Ctrl+Alt+S — ✅ — Wayland portal supported — — STR_SCREENSHOT_WITH_ZALO @6632202, Modal SCREENCAP @5357389
 - [ ] Screenshot options (delay, region, annotation, OCR) — 🟡 — full capture and crop only — M — STR_SS_OPTS, STR_SHORTCUT_SCREENSHOT
@@ -168,11 +168,11 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Bank account management (edit, delete, default account) — 🟡 — add and send only — S — STR_BANK_ACCOUNT_DELETE_CONFIRM
 - [ ] Stickers and sticker suggestions while typing — 🔄 — picker is being reworked — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
 - [ ] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — 🔄 — being reworked — — STR_EMOTICON_TT; Modal EMOJI_SETTING
-- [ ] GIF picker (Giphy, Guggy, Tenor mapping) — ❌ — tab is disabled with "not available yet" — M — `/api/message/giphy/*`, `/api/message/guggy/*`; STR_GIF_RECENT
+- [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
 - [ ] AI stickers and personalized sticker pack — 🔄 — part of the sticker rework — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
-- [ ] Send a location — ❌ — receiving only — M — STR_LOCATION_OF; msgType `chat.location.new`
-- [ ] Send a voice message (record) — ❌ — playback only — M — STR_VOICE_MESSAGE; `/api/message/voice/upload`
-- [ ] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ❌ — links go as text, so recipients see no card — M — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
+- [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
+- [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
+- [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted 1-1 chats get the text alone (docs/re/link-preview.md) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
 - [ ] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ❌ — — M — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE
 - [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
