@@ -45,6 +45,7 @@ pub(crate) struct SettingsState {
     restore_path: Option<PathBuf>,
     /// "Add to this account" was pressed and is being asked about.
     claiming: bool,
+    claiming_prefs: bool,
     /// The password for the next export, typed twice; empty for none.
     export_password: String,
     export_again: String,
@@ -610,6 +611,20 @@ pub(crate) fn notifications(
     card(ui, t("callmute.title"), |ui| {
         crate::muted_callers_ui::show(ui, prefs, state);
     });
+    if prefs.claimable()
+        && claim::card(
+            ui,
+            &mut page.claiming_prefs,
+            true,
+            claim::Words {
+                title: t("settings.unowned_title"),
+                hint: t("settings.unowned_hint"),
+                confirm: t("settings.unowned_confirm"),
+            },
+        )
+    {
+        prefs.claim_unowned();
+    }
 }
 
 /// "until 08:00 07/12" or "until turned on".
@@ -987,6 +1002,10 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
             if left_out.history_aside {
                 said.push(' ');
                 said.push_str(t("backup.left_out_history"));
+            }
+            if left_out.account_settings {
+                said.push(' ');
+                said.push_str(t("backup.left_out_settings"));
             }
             (said, p.text)
         }
@@ -1570,6 +1589,7 @@ mod tests {
         h.status.outcome = Some(BackupOutcome::Restored(crate::backup_ui::LeftOut {
             other_accounts: 2,
             history_aside: true,
+            account_settings: true,
         }));
         for (lang, words) in [
             (Lang::En, "2 other account(s)"),

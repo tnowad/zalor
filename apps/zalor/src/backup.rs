@@ -13,7 +13,8 @@
 //!    claims it in Settings. It is never deleted unless its messages are first saved elsewhere.
 //! 2. **Export and restore zalor's own data**, of the signed-in account only
 //!    ([`crate::backup_scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
-//!    composer drafts (`drafts/<uid>.json`) and `settings.json` without other accounts' parts,
+//!    composer drafts (`drafts/<uid>.json`), its mutes and the like (`accounts/<uid>.json`) and
+//!    `settings.json` without other accounts' parts,
 //!    in one gzip-compressed JSON file ([`write_archive`], [`read_archive`]). An archive of an
 //!    earlier version, which holds every account, restores the signed-in one's part only. The login session and everything else in the data directory are never put
 //!    in it. The other per-account caches (`list-cache`, `settings-cache`, `sticker-store`,
@@ -305,6 +306,8 @@ const ARCHIVE_FILES: &[(&str, Place)] = &[
     (HISTORY_FILE, Place::Data),
     ("settings.json", Place::Config),
 ];
+/// The accounts' own preferences in the config directory.
+const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 
 /// Where an archive entry goes, or `None` for a name that is not allowed. Nothing else is ever
 /// written or read, so the session and other secrets in the data directory stay out, and a
@@ -313,14 +316,16 @@ pub fn place_of(name: &str) -> Option<Place> {
     if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
         return Some(*place);
     }
+    let prefs = name.starts_with(PREFS_DIR);
     let uid = name
         .strip_prefix(CACHE_DIR)
+        .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
         .or_else(|| name.strip_prefix(HISTORY_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;
     crate::cache::path_for(Path::new(""), uid)?;
-    Some(Place::Data)
+    Some(if prefs { Place::Config } else { Place::Data })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -431,6 +436,12 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
         && let Some(own) = crate::backup_scope::own_settings(&bytes, uid)
     {
         files.push(("settings.json".to_owned(), own));
+    }
+    if let Some(config) = &dirs.config {
+        let name = crate::backup_scope::prefs_file(uid);
+        if let Ok(bytes) = fs::read(config.join(&name)) {
+            files.push((name, bytes));
+        }
     }
     files
 }
@@ -744,17 +755,23 @@ impl BackupRunner {
                 }
             }
         }
-        if let Some(restored) = scoped.settings {
-            self.settings.update(|s| {
+        self.settings.update(|s| {
+            if let Some(restored) = scoped.settings {
                 *s = crate::backup_scope::restored_settings(s, restored, &uid);
-            });
-        }
+            }
+            if let Some(prefs) = scoped.prefs {
+                let mut all = s.app_prefs();
+                all.put_account(&uid, prefs);
+                s.set_app_prefs(&all);
+            }
+        });
         // Restored imported history: read again, for the account it belongs to only.
         *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.follow_account();
         Ok(BackupOutcome::Restored(LeftOut {
             other_accounts: scoped.others.len(),
             history_aside: scoped.unowned_history.is_some(),
+            account_settings: scoped.unowned_prefs,
         }))
     }
 }
@@ -1586,6 +1603,7 @@ mod tests {
             Some(BackupOutcome::Restored(LeftOut {
                 other_accounts: 2,
                 history_aside: true,
+                account_settings: false,
             }))
         );
         assert_eq!(fs::read(data.join("drafts/other.json")).unwrap(), b"keep");

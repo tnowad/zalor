@@ -513,7 +513,14 @@ impl UiApp {
             let mut core = model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
             let now = time_fmt::now().millis();
-            self.sync_mutes(&mut core, now);
+            let account = core
+                .state()
+                .account()
+                .map(|a| a.user_id.as_str().to_owned());
+            self.follow_account_prefs(account.as_deref());
+            if account.is_some() {
+                self.sync_mutes(&mut core, now);
+            }
             crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
             let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
@@ -851,16 +858,16 @@ impl UiApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let lock_wait = started.elapsed();
+        self.follow_account(&core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
-        let model = self.model.clone();
-        let mut core = model.lock();
-        let lock_wait = started.elapsed();
-        self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
@@ -1007,7 +1014,16 @@ impl UiApp {
             self.held_open = None;
         }
         self.attach.set_account(account.as_deref());
+        self.follow_account_prefs(account.as_deref());
         self.account = account;
+    }
+
+    /// Shows the account's own mutes, quick contacts and the like. What another account muted
+    /// is not a decision to send to this one's server ([`Self::sync_mutes`]).
+    fn follow_account_prefs(&mut self, account: Option<&str>) {
+        if self.app_prefs.switch_account(account) {
+            self.mutes_known = (*self.app_prefs.mutes).clone();
+        }
     }
 
     /// While nobody is signed in: what was shared or handed over to send is kept for
@@ -4352,6 +4368,7 @@ mod tests {
         }
         let model = rig.app.model().clone();
         rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            account: Some("me".into()),
             mutes: Arc::new(mutes),
             mutes_synced: synced,
             ..AppPrefs::default()
@@ -4453,6 +4470,59 @@ mod tests {
         Arc::make_mut(&mut rig.app.app_prefs.mutes).unmute("u:a");
         rig.app.sync();
         assert_eq!(set_commands(&rig), [("u:a".to_owned(), None)]);
+    }
+
+    fn sign_in_as(rig: &mut Rig, uid: &str) {
+        rig.events.send(ClientEvent::LoggedOut { reason: None });
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new(uid),
+            display_name: uid.into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+    }
+
+    /// One account's mutes, quick contacts and consent are never another's, and none of its
+    /// mutes is written to the other's server settings.
+    #[test]
+    fn another_account_gets_none_of_the_mutes_and_none_are_sent_for_it() {
+        use crate::mute::FOREVER;
+        // Not yet synced: its first server list is what would push local mutes up.
+        let mut rig = mute_rig(&[("u:mine", FOREVER)], false);
+        Arc::make_mut(&mut rig.app.app_prefs.translate_allowed).insert("u:mine".into());
+        Arc::make_mut(&mut rig.app.app_prefs.favorites).insert("u:mine".into());
+        rig.app.sync();
+        // The news of a mute the first account's server sent last, not yet applied.
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::MuteChanged {
+                conv: ConvId::new("u:late"),
+                until_ms: Some(FOREVER),
+            }));
+        rig.pump();
+        sign_in_as(&mut rig, "other");
+        rig.commands.try_iter().for_each(drop);
+        rig.app.sync();
+        let prefs = &rig.app.app_prefs;
+        assert!(prefs.mutes.is_empty() && !prefs.mutes_synced);
+        assert!(prefs.translate_allowed.is_empty() && prefs.favorites.is_empty());
+        server_mutes(&rig, &[("g:theirs", FOREVER)]);
+        rig.app.sync();
+        assert!(
+            set_commands(&rig).is_empty(),
+            "nothing of the first account"
+        );
+        let prefs = &rig.app.app_prefs;
+        assert_eq!(prefs.mutes.len(), 1);
+        assert_eq!(prefs.accounts["me"].mutes.len(), 1);
+        // Back to the first: everything is as it was, and still nothing to send.
+        sign_in_as(&mut rig, "me");
+        rig.commands.try_iter().for_each(drop);
+        rig.app.sync();
+        let prefs = &rig.app.app_prefs;
+        assert!(prefs.mutes.is_muted("u:mine", 0) && !prefs.mutes.is_muted("g:theirs", 0));
+        assert!(prefs.translate_allowed.contains("u:mine"));
+        assert!(set_commands(&rig).is_empty());
     }
 
     /// A friend request raises a desktop notice of its own kind.

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-const FILE_NAME: &str = "settings.json";
+pub(crate) const FILE_NAME: &str = "settings.json";
 
 /// The user's desktop-integration preferences. Unknown fields are ignored and missing ones take
 /// their default, so the file survives version changes in both directions.
@@ -44,10 +44,23 @@ pub struct Settings {
     pub notify_calls: bool,
     /// A message that mentions the account (or @All) in a muted group still notifies.
     pub notify_muted_mentions: bool,
-    /// What still notifies from muted conversations, where the user chose.
+    /// What still notifies from muted conversations, where the user chose. This and the five
+    /// other account preferences below are those of `account`, kept in its own file
+    /// ([`zalor_ui::account_prefs`]), not in `settings.json`.
+    #[serde(skip)]
     pub mute_exceptions: zalor_ui::ExceptionList,
     /// People whose calls make no ringtone and no notification (conversation ids).
+    #[serde(skip)]
     pub muted_callers: std::collections::BTreeSet<String>,
+    /// The signed-in account; `None` while nobody is.
+    #[serde(skip)]
+    pub account: Option<String>,
+    /// The other accounts' preferences.
+    #[serde(skip)]
+    pub accounts: std::collections::BTreeMap<String, zalor_ui::AccountPrefs>,
+    /// What an earlier version kept without saying whose it is.
+    #[serde(skip)]
+    pub unowned: Option<zalor_ui::AccountPrefs>,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
@@ -93,12 +106,16 @@ pub struct Settings {
     /// The screenshot shortcuts.
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Conversations allowed to be translated by Zalo AI.
+    #[serde(skip)]
     pub translate_allowed: std::collections::BTreeSet<String>,
     /// Conversations in the quick contacts strip.
+    #[serde(skip)]
     pub favorites: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
+    #[serde(skip)]
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
+    #[serde(skip)]
     pub mutes_synced: bool,
     /// The "sync recent messages" suggestion is on.
     pub sync_suggest: bool,
@@ -121,6 +138,9 @@ pub struct Settings {
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
     pub react_button: bool,
+    /// What else the file holds is written back: what has not moved yet is not lost.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Settings {
@@ -184,6 +204,9 @@ impl Settings {
             files: self.files.clone(),
             quick_reaction: self.quick_reaction.clone(),
             react_button: self.react_button,
+            account: self.account.clone(),
+            accounts: std::sync::Arc::new(self.accounts.clone()),
+            unowned: self.unowned.clone().map(std::sync::Arc::new),
         }
     }
 
@@ -235,6 +258,9 @@ impl Settings {
         self.sync_suggest = prefs.sync_suggest;
         self.sync_handled.clone_from(&prefs.sync_handled);
         self.store_in_keyring = prefs.keyring;
+        self.account.clone_from(&prefs.account);
+        self.accounts = (*prefs.accounts).clone();
+        self.unowned = prefs.unowned.as_deref().cloned();
     }
 
     /// Takes the window's layout preferences.
@@ -330,6 +356,10 @@ impl Default for Settings {
             files: zalor_model::storage::FilePrefs::default(),
             quick_reaction: String::new(),
             react_button: true,
+            account: None,
+            accounts: std::collections::BTreeMap::new(),
+            unowned: None,
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -375,8 +405,15 @@ impl AppDirs {
     }
 }
 
-/// Reads `dir/settings.json`. Never fails; see the module docs.
+/// Reads `dir/settings.json` and the accounts' preferences beside it. Never fails; see the
+/// module docs.
 pub fn load(dir: &Path) -> Settings {
+    let mut settings = load_app(dir);
+    (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
+    settings
+}
+
+fn load_app(dir: &Path) -> Settings {
     let path = dir.join(FILE_NAME);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -407,8 +444,14 @@ pub fn load(dir: &Path) -> Settings {
     }
 }
 
-/// Writes `dir/settings.json` atomically (temporary file, then rename).
+/// Writes the accounts' preferences that changed and `dir/settings.json`, each atomically
+/// (temporary file, then rename).
 pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
+    zalor_ui::account_prefs::save(
+        dir,
+        &settings.app_prefs().all_accounts(),
+        settings.unowned.as_ref(),
+    )?;
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE_NAME);
     let tmp = path.with_extension("json.tmp");
@@ -478,6 +521,15 @@ mod tests {
             std::env::temp_dir().join(format!("zalor-settings-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// What a later start shows once `uid` is signed in.
+    fn signed_in(dir: &Path, uid: &str) -> Settings {
+        let mut settings = load(dir);
+        let mut prefs = settings.app_prefs();
+        prefs.switch_account(Some(uid));
+        settings.set_app_prefs(&prefs);
+        settings
     }
 
     #[test]
@@ -571,6 +623,17 @@ mod tests {
             },
             quick_reaction: "\u{2764}".into(),
             react_button: false,
+            account: Some("7".into()),
+            accounts: [(
+                "8".to_owned(),
+                zalor_ui::AccountPrefs {
+                    favorites: ["u:8".to_owned()].into(),
+                    ..zalor_ui::AccountPrefs::default()
+                },
+            )]
+            .into(),
+            unowned: None,
+            extra: serde_json::Map::new(),
             files: zalor_model::storage::FilePrefs {
                 auto_download: false,
                 auto_download_videos: true,
@@ -603,7 +666,15 @@ mod tests {
         let mut copy = Settings::default();
         copy.set_app_prefs(&settings.app_prefs());
         assert_eq!(copy.files, settings.files);
-        assert_eq!(load(&dir), settings);
+        // The account's preferences are in its file, not in the app's.
+        let app = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(!app.contains("u:7") && !app.contains("u:8"), "{app}");
+        assert_eq!(load(&dir).account, None);
+        assert_eq!(signed_in(&dir, "7").app_prefs(), {
+            let mut prefs = settings.app_prefs();
+            prefs.switch_account(Some("7"));
+            prefs
+        });
         assert!(!dir.join("settings.json.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -637,12 +708,15 @@ mod tests {
         prefs.notify.sound = false;
         prefs.notify.dnd.enabled = true;
         prefs.autostart = true;
+        prefs.account = Some("1".into());
         std::sync::Arc::make_mut(&mut prefs.mutes).mute("c", 5);
         settings.set_app_prefs(&prefs);
         assert_eq!(settings.app_prefs(), prefs);
         save(&dir, &settings).unwrap();
-        let again = load(&dir);
-        assert_eq!(again.app_prefs(), prefs);
+        let again = signed_in(&dir, "1");
+        let mut shown = again.app_prefs();
+        shown.accounts = prefs.accounts.clone();
+        assert_eq!(shown, prefs);
         assert_eq!(again.language, "vi");
         // An unknown language code falls back to the system's.
         let mut odd = again;
@@ -664,6 +738,9 @@ mod tests {
             load(&dir),
             Settings {
                 show_preview: false,
+                extra: [("from_the_future".to_owned(), serde_json::json!(3))]
+                    .into_iter()
+                    .collect(),
                 ..Settings::default()
             }
         );
@@ -746,6 +823,123 @@ mod tests {
         assert!(!now.notifications);
         assert_eq!(load(&dir), now);
         assert_eq!(shared.get(), now);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn accounts(uids: &[&str]) -> std::collections::BTreeSet<String> {
+        uids.iter().map(|u| (*u).to_owned()).collect()
+    }
+
+    /// The settings of an earlier version, one list for whoever signed in.
+    const OLD: &str = r#"{"language":"vi","mutes":{"u:a":9223372036854775807},
+        "muted_callers":["u:b"],"favorites":["u:c"],"translate_allowed":["u:d"],
+        "mutes_synced":true,"mute_exceptions":{"g:e":{"me":true}}}"#;
+
+    fn old_settings(name: &str) -> PathBuf {
+        let dir = temp_dir(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE_NAME), OLD).unwrap();
+        dir
+    }
+
+    fn migrate(dir: &Path, known: &[&str]) {
+        zalor_ui::account_prefs::migrate(dir, &dir.join(FILE_NAME), &accounts(known)).unwrap();
+    }
+
+    #[test]
+    fn the_only_account_gets_the_old_mutes_and_consent() {
+        let dir = old_settings("sole");
+        migrate(&dir, &["1"]);
+        let mine = signed_in(&dir, "1");
+        assert!(mine.mutes.is_muted("u:a", 0) && mine.mutes_synced);
+        assert!(mine.translate_allowed.contains("u:d") && mine.muted_callers.contains("u:b"));
+        assert_eq!(mine.unowned, None);
+        let other = signed_in(&dir, "2");
+        assert!(other.mutes.is_empty() && other.favorites.is_empty());
+        assert!(other.translate_allowed.is_empty() && !other.mutes_synced);
+        assert_eq!(load(&dir).language, "vi");
+        assert!(
+            !fs::read_to_string(dir.join(FILE_NAME))
+                .unwrap()
+                .contains("u:a")
+        );
+        // An earlier version run again, then a second account before this one starts again:
+        // what it wrote is nobody's, and the account's file stays.
+        fs::write(dir.join(FILE_NAME), r#"{"favorites":["u:new"]}"#).unwrap();
+        migrate(&dir, &["1", "2"]);
+        assert_eq!(signed_in(&dir, "1").favorites, accounts(&["u:c"]));
+        assert!(signed_in(&dir, "2").favorites.is_empty());
+        assert_eq!(load(&dir).unowned.unwrap().favorites, accounts(&["u:new"]));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With two accounts nothing is shown or sent for either; a claim takes what is neither a
+    /// mute nor a consent, and deletes nothing.
+    #[test]
+    fn with_two_accounts_the_old_lists_wait_and_consent_is_asked_again() {
+        let dir = old_settings("two");
+        migrate(&dir, &["1", "2"]);
+        for uid in ["1", "2"] {
+            let shown = signed_in(&dir, uid);
+            assert!(shown.mutes.is_empty() && shown.translate_allowed.is_empty());
+            assert!(shown.favorites.is_empty() && shown.muted_callers.is_empty());
+            assert!(shown.app_prefs().claimable());
+        }
+        let shared = SharedSettings::new(signed_in(&dir, "2"), Some(dir.clone()));
+        shared.update(|s| {
+            let mut prefs = s.app_prefs();
+            prefs.claim_unowned();
+            s.set_app_prefs(&prefs);
+        });
+        let claimed = signed_in(&dir, "2");
+        assert!(claimed.favorites.contains("u:c") && claimed.muted_callers.contains("u:b"));
+        assert!(claimed.mute_exceptions.contains_key("g:e"));
+        assert!(claimed.mutes.is_empty() && claimed.translate_allowed.is_empty());
+        assert!(!claimed.app_prefs().claimable());
+        assert!(signed_in(&dir, "1").favorites.is_empty());
+        let kept = load(&dir).unowned.unwrap();
+        assert!(kept.mutes.is_muted("u:a", 0) && kept.translate_allowed.contains("u:d"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_move_cut_short_is_finished_and_an_unknown_owner_gets_nothing() {
+        let dir = old_settings("cut");
+        // Written to the account's file, not yet taken out of the old one.
+        migrate(&dir, &["1"]);
+        fs::write(dir.join(FILE_NAME), OLD).unwrap();
+        migrate(&dir, &["1"]);
+        assert_eq!(signed_in(&dir, "1").favorites, accounts(&["u:c"]));
+        fs::remove_dir_all(&dir).unwrap();
+
+        let dir = old_settings("nobody");
+        // Before the move, a save of the new version keeps what is still in the old place.
+        let shared = SharedSettings::new(load(&dir), Some(dir.clone()));
+        shared.update(|s| s.notify_sound = false);
+        assert!(
+            fs::read_to_string(dir.join(FILE_NAME))
+                .unwrap()
+                .contains("u:a")
+        );
+        migrate(&dir, &[]);
+        assert!(signed_in(&dir, "1").favorites.is_empty());
+        assert!(load(&dir).unowned.is_some());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_accounts_an_old_settings_file_names_are_counted() {
+        let dir = temp_dir("named");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"app_lock":{"1":{}},"sync_handled":["2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            zalor_ui::account_prefs::accounts_named(&dir, &dir.join(FILE_NAME)),
+            accounts(&["1", "2"])
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -73,6 +73,8 @@ pub struct LeftOut {
     pub other_accounts: usize,
     /// Imported messages in it name no account: they were set aside.
     pub history_aside: bool,
+    /// Its mutes, quick contacts and the like name no account: they were left.
+    pub account_settings: bool,
 }
 
 zalo_redact::redacted_debug!(

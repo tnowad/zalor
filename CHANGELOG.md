@@ -8,6 +8,10 @@
   dialog until one takes them.
 - Export holds the signed-in account's data only. Restore takes only that account's part of a
   backup, also of one made by an earlier version, and says what it left out.
+- Mutes, muted callers, mute exceptions, quick contacts and the chats allowed to be translated
+  are kept per account. One account's mutes are no longer shown to, or written to the server for,
+  another account. With one account on the computer they move to it; otherwise quick contacts and
+  call exceptions wait under Settings > Notifications to be claimed, and translation asks again.
 
 ## 0.1.1-nightly.20261224
 

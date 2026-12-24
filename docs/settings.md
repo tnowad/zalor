@@ -4,11 +4,13 @@ What the Settings dialog (rail gear, `Ctrl+,`) holds, where each preference is s
 and is not supported. The pages follow the official Zalo PC Settings: General settings,
 Notification settings, Hotkeys, and Export & sync.
 
-All preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
+App preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
 `ZALOR_CONFIG_DIR` overrides it). Unknown fields are ignored and missing ones take their default,
 so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings.rs` (storage),
 `crates/zalor-ui/src/settings_ui.rs` (pages), `crates/zalor-ui/src/app_prefs.rs` (the types the
-dialog edits).
+dialog edits). The preferences that are one account's (mutes, mute exceptions, muted callers,
+quick contacts, translation consent) live in `accounts/<uid>.json` beside it; see
+[Accounts sharing a computer](#accounts-sharing-a-computer).
 
 ## General
 
@@ -122,6 +124,11 @@ account together is moved by the same rules at the next start of a newer one.
 | Data | Now | Taken at |
 |---|---|---|
 | Saved bank accounts | `attachments/<uid>.json` (0600); set aside in `attachments/unowned-data.json`. "HD photos" and "capture without zalor" stay in `attachments.json`, for the device | The bank account dialog of a chat |
+| Mutes, mute exceptions, muted callers, quick contacts, translation consent | `accounts/<uid>.json` (0600) in the config directory (Android: the app's files); set aside in `accounts/unowned-data.json` | Settings > Notifications: quick contacts, muted callers and mute exceptions only |
+
+Set-aside mutes are never taken: a mute is written to the account's server settings, which keep
+each account's own list. Set-aside translation consent is never taken either, so zalor asks again
+for each chat. Nothing of these is shown or sent while nobody is signed in.
 
 ## Notifications
 
@@ -135,7 +142,7 @@ account together is moved by the same rules at the next start of a newer one.
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
 | Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
 | Timed do not disturb | `dnd_until_ms` (0 is off) | Set from the tray's "Do not disturb" submenu (1 hour, until 08:00 tomorrow morning, off) and "Mute all notifications" (until switched off). Messages only; calls ring. |
-| Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
+| Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced`, in `accounts/<uid>.json` | See Muting. |
 | Sync suggestion | `sync_suggest`, `sync_handled` | On (default): "Sync recent messages" shows until this computer has synced from the phone for the account or the suggestion was closed (`sync_handled`, account ids). |
 
 The decision for one message is `notify::should_notify` (switch on and the user is not looking at
@@ -185,7 +192,7 @@ bundle, `compact-app-pc.*.js`; details in docs/re/chat-list-actions.md §10):
 - A `mute` control from another device changes the list at once.
 
 The first server list read after this was added is merged with the local mutes, and the local ones
-the server lacks are pushed once (`mutes_synced` in the file records it); from then on the server's
+the server lacks are pushed once (`mutes_synced` in the account's file records it); from then on the server's
 list replaces the local one at each sign-in.
 
 ## Language
@@ -342,7 +349,8 @@ direct chats keyed by the id in the backup; a conversation the account already h
 ### Export and restore zalor's own data
 
 Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
-(`chat-cache.json`), the imported history and `settings.json`. The login session and anything else
+(`chat-cache/<uid>.json`), drafts, the imported history, the account's `accounts/<uid>.json` and
+`settings.json`. The login session and anything else
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply
 at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
