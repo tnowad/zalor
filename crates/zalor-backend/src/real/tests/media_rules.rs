@@ -366,6 +366,41 @@ fn push_file(conn: &ServerConn, msg_id: &str, name: &str, href: &str, size: u64)
     );
 }
 
+/// Opening or playing a file whose auto-download is still running waits for it. Part of the
+/// test below: it needs the switch on.
+fn open_while_downloading_ahead(h: &mut Harness, conn: &ServerConn) {
+    let url = "https://f.test/media-rules/slow.pdf";
+    h.http.serve_bytes(url, 200, b"%PDF-1.4 slow".to_vec());
+    let release = h.http.hold_bytes(url);
+    push_file(conn, "83", "slow.pdf", url, 13);
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while downloads_of(h, url) == 0 {
+        assert!(Instant::now() < deadline, "the download did not start");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.seen.clear();
+    h.send(Command::OpenFile {
+        url: url.into(),
+        name: "slow.pdf".into(),
+    });
+    h.send(Command::FetchVideo { url: url.into() });
+    // Time for either to start a second download, which would not be held.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        downloads_of(h, url),
+        1,
+        "they wait for the running download"
+    );
+    release.send(()).unwrap();
+    h.run_until("the file and the video", |_, seen| {
+        done(seen, 1, |e| matches!(e, ClientEvent::FileDownloaded { .. }))
+            && done(seen, 1, |e| matches!(e, ClientEvent::VideoReady { .. }))
+    });
+    assert_eq!(downloads_of(h, url), 1);
+    let dir = h.dir.path().join("media").join(UID).join("ZaloDownloads");
+    assert!(!dir.join("slow (1).pdf").exists());
+}
+
 /// One test: the switch is process-wide, so two tests flipping it would race.
 #[test]
 fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
@@ -430,6 +465,8 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
         done(seen, 1, |e| matches!(e, ClientEvent::FileDownloaded { .. }))
     });
     assert_eq!(downloads_of(&h, auto), 1, "the prefetched copy was reused");
+
+    open_while_downloading_ahead(&mut h, &conn);
 
     // "Save file in folder": the chosen folder is where saves go; none chosen is the system's.
     file_prefs::set(&FilePrefs {
