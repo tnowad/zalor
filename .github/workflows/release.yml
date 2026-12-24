@@ -368,6 +368,11 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: |
+          # GitHub serves "~" in an asset name (the deb and rpm of a pre-release) as ".":
+          # rename first, so that SHA256SUMS lists the names people download. The version
+          # inside the package keeps its "~".
+          shopt -s nullglob
+          for f in *~*; do mv -- "$f" "${f//\~/.}"; done
           ls -l
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS

@@ -306,7 +306,9 @@ System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Ap
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
 artifacts without creating a release.
 
-Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`.
+Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`. A pre-release's `.deb` and
+`.rpm` carry `~` in their package version but `.` in their file name, which is what GitHub would
+serve anyway.
 
 ## Signing and store submission (not set up)
 
