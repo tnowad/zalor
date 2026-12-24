@@ -32,6 +32,7 @@ pub struct TextField<'a> {
     password: bool,
     enabled: bool,
     char_limit: usize,
+    width: f32,
     /// What the Android soft keyboard is told the field takes.
     kind: Kind,
 }
@@ -49,6 +50,7 @@ impl<'a> TextField<'a> {
             password: false,
             enabled: true,
             char_limit: usize::MAX,
+            width: f32::INFINITY,
             kind: Kind::Text,
         }
     }
@@ -103,11 +105,21 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// This wide instead of all the width left (never wider than that).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one field, painted back to front")]
     /// Takes the width that is left. Returns the text edit's response.
     pub fn show(self, ui: &mut Ui) -> Response {
         let p = theme::palette(ui);
         let height = input_mode::target(ui.ctx(), size::CONTROL);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(self.width.min(ui.available_width()), height),
+            Sense::hover(),
+        );
         let filled = self.style == FieldStyle::Filled;
         // The magnifier's left edge and size, and where the text starts after it.
         let (icon_x, icon_size, edit_left, font_size) = if filled {
@@ -140,7 +152,9 @@ impl<'a> TextField<'a> {
             Pos2::new(left, rect.min.y),
             Pos2::new(rect.max.x - right_room, rect.max.y),
         );
-        let field = ui.put(
+        // `place`, not `put`: the field's own space is already taken, and what follows it in a
+        // row starts after its box, not after its text.
+        let field = ui.place(
             edit_rect,
             egui::TextEdit::singleline(self.value)
                 .id_salt(self.id)

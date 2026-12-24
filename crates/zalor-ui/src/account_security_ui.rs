@@ -1,10 +1,13 @@
 //! The "Account security" card of Settings, Privacy: change or create the login password, and
 //! turn two-step verification on or off. Every change is confirmed first.
 
-use egui::{TextEdit, Ui};
+use egui::Ui;
 use zalor_model::{Secret, SecurityCommand, SecurityOutcome, State};
 
-use crate::dialogs::{DialogAction, card};
+use crate::components::button::Button;
+use crate::components::section::card;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::dialogs::DialogAction;
 use crate::i18n::t;
 use crate::theme;
 
@@ -26,14 +29,17 @@ pub(crate) struct SecurityView {
 
 fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) -> egui::Response {
     ui.label(label);
-    ui.add(
-        TextEdit::singleline(text)
-            .password(password)
-            .char_limit(100)
-            .desired_width(240.0),
-    )
+    let mut field = TextField::new(label, text)
+        .style(FieldStyle::Filled)
+        .width(240.0)
+        .char_limit(100);
+    if password {
+        field = field.password();
+    }
+    field.show(ui)
 }
 
+#[allow(clippy::too_many_lines, reason = "one card, state by state")]
 pub(crate) fn show(
     ui: &mut Ui,
     state: &State,
@@ -55,10 +61,11 @@ pub(crate) fn show(
         if let Some(on) = security.code_for {
             let code = field(ui, t("security.code"), &mut view.code, false);
             crate::keyboard::set(&code, crate::keyboard::Kind::Number);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let ready = free && !view.code.trim().is_empty();
-                if ui
-                    .add_enabled(ready, egui::Button::new(t("security.submit_code")))
+                if Button::primary(t("security.submit_code"))
+                    .enabled(ready)
+                    .show(ui)
                     .clicked()
                 {
                     let otp = Some(Secret(std::mem::take(&mut view.code).trim().to_owned()));
@@ -67,7 +74,7 @@ pub(crate) fn show(
                         otp,
                     }));
                 }
-                if ui.button(t("common.cancel")).clicked() {
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
                     view.code.clear();
                     actions.push(DialogAction::SecurityDismiss);
                 }
@@ -80,9 +87,10 @@ pub(crate) fn show(
                 Confirm::TwoFactor(true) => "security.confirm_2fa_on",
                 Confirm::TwoFactor(false) => "security.confirm_2fa_off",
             }));
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(free, egui::Button::new(t("security.confirm")))
+            ui.horizontal_wrapped(|ui| {
+                if Button::primary(t("security.confirm"))
+                    .enabled(free)
+                    .show(ui)
                     .clicked()
                 {
                     view.confirm = None;
@@ -95,7 +103,7 @@ pub(crate) fn show(
                     }));
                     view.again.clear();
                 }
-                if ui.button(t("common.cancel")).clicked() {
+                if Button::secondary(t("common.cancel")).show(ui).clicked() {
                     view.confirm = None;
                 }
             });
@@ -120,7 +128,7 @@ pub(crate) fn show(
         } else {
             t("security.create_password")
         };
-        if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+        if Button::secondary(label).enabled(ready).show(ui).clicked() {
             view.confirm = Some(Confirm::Password);
         }
         ui.separator();
@@ -135,7 +143,7 @@ pub(crate) fn show(
             } else {
                 t("security.turn_on_2fa")
             };
-            if ui.add_enabled(free, egui::Button::new(label)).clicked() {
+            if Button::secondary(label).enabled(free).show(ui).clicked() {
                 view.confirm = Some(Confirm::TwoFactor(!on));
             }
         }
@@ -200,6 +208,22 @@ mod tests {
         ] {
             frame(ctx, state, view, actions, events);
         }
+    }
+
+    #[test]
+    fn a_password_field_does_not_keep_the_keypad_of_the_code_field() {
+        use crate::keyboard::{self, Kind};
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut text = String::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let code = field(ui, "Code", &mut text, false);
+            keyboard::set(&code, Kind::Number);
+            assert_eq!(keyboard::of(ui.ctx(), code.id), Kind::Number);
+            let password = field(ui, "Password", &mut text, true);
+            assert_eq!(keyboard::of(ui.ctx(), password.id), Kind::Text);
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

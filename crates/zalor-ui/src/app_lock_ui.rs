@@ -20,8 +20,13 @@ use zalor_model::app_lock::{
     is_well_formed, remaining_secs,
 };
 
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, ConfirmDialog, Footer};
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::toast::Toast;
 use crate::i18n::{t, tf};
-use crate::{avatar, brand, modal, theme};
+use crate::tokens::{space, text};
+use crate::{avatar, brand, input_mode, modal, theme};
 
 /// Whether the window is locked now. Read by the notifier, the tray and the desktop search to
 /// hide their content; written only by [`AppLock`].
@@ -88,8 +93,6 @@ pub(crate) fn cmd_name() -> &'static str {
 /// How long a start with a stored passcode waits for the account to be known before it gives up
 /// covering the window (the login screen has nothing to hide).
 const AWAIT_SECS: f64 = 5.0;
-/// How long the success line stays up, in seconds.
-const TOAST_SECS: f64 = 3.0;
 
 /// Who the window shows, for [`AppLock::sync`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,7 +188,7 @@ pub struct AppLock {
     check: Option<Receiver<Verdict>>,
     dialog: Option<Dialog>,
     logout_confirm: bool,
-    toast: Option<(String, f64)>,
+    toast: Toast,
 }
 
 impl AppLock {
@@ -205,7 +208,7 @@ impl AppLock {
             check: None,
             dialog: None,
             logout_confirm: false,
-            toast: None,
+            toast: Toast::default(),
         };
         publish(lock.locked);
         lock
@@ -369,78 +372,57 @@ impl AppLock {
                 let (Some(entry), Some(account)) = (entry, state.account()) else {
                     return;
                 };
-                let top = (ui.available_height() * 0.5 - 150.0).max(40.0);
-                ui.add_space(top);
-                ui.vertical_centered(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
-                    avatar::Avatar::user(state, &account.user_id).paint(
-                        ui,
-                        state,
-                        rect.center(),
-                        96.0,
-                    );
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(&account.display_name)
-                            .font(theme::semibold(18.0))
-                            .color(p.text),
-                    );
-                    ui.add_space(16.0);
-                    self.input_row(ui, entry, secs.is_some());
-                    ui.add_space(8.0);
-                    self.alert_line(ui, secs, p);
-                });
-                // "Log out", bottom centre: the way out of a forgotten passcode.
-                let bottom = ui.max_rect().center_bottom() - vec2(0.0, 28.0);
-                let link = egui::Rect::from_center_size(bottom, vec2(120.0, 24.0));
-                let response =
-                    ui.interact(link, Id::NULL.with("zalor-lock-logout"), Sense::click());
-                ui.painter().text(
-                    link.center(),
-                    egui::Align2::CENTER_CENTER,
-                    t("applock.logout"),
-                    theme::semibold(13.0),
-                    if response.hovered() {
-                        p.primary
-                    } else {
-                        p.text_secondary
-                    },
-                );
-                if response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    self.logout_confirm = true;
-                }
+                // It scrolls in a short window, and with the soft keyboard up.
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        let top = (ui.available_height() * 0.5 - 150.0).max(40.0);
+                        ui.add_space(top);
+                        ui.vertical_centered(|ui| {
+                            let (rect, _) =
+                                ui.allocate_exact_size(vec2(96.0, 96.0), Sense::hover());
+                            avatar::Avatar::user(state, &account.user_id).paint(
+                                ui,
+                                state,
+                                rect.center(),
+                                96.0,
+                            );
+                            ui.add_space(space::M);
+                            ui.label(
+                                RichText::new(&account.display_name)
+                                    .font(theme::semibold(text::HEADLINE))
+                                    .color(p.text),
+                            );
+                            ui.add_space(space::XL);
+                            self.input_row(ui, entry, secs.is_some());
+                            ui.add_space(space::M);
+                            self.alert_line(ui, secs, p);
+                            // At the foot of the window where there is room.
+                            let link = input_mode::target(ui.ctx(), 24.0);
+                            let gap = ui.available_height() - link - space::XL;
+                            ui.add_space(gap.max(space::XL));
+                            if Button::text(t("applock.logout")).show(ui).clicked() {
+                                self.logout_confirm = true;
+                            }
+                        });
+                    });
             });
         if self.logout_confirm {
-            let (yes, closed) = modal::show(
-                ui.ctx(),
-                "zalor-lock-logout-confirm",
-                t("applock.logout"),
-                360.0,
-                true,
-                |ui| {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::same(16))
-                        .show(ui, |ui| {
-                            ui.label(t("applock.logout_confirm"));
-                            ui.add_space(12.0);
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let yes = ui.button(t("applock.logout_yes")).clicked();
-                                let no = ui.button(t("applock.logout_no")).clicked();
-                                (yes, no)
-                            })
-                            .inner
-                        })
-                        .inner
-                },
-            );
-            if yes.0 {
-                self.logout_confirm = false;
-                action = Some(LockAction::Logout);
-            } else if yes.1 || closed {
-                self.logout_confirm = false;
+            let id = "zalor-lock-logout-confirm";
+            let (choice, ()) = ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
+                .cancel_label(t("applock.logout_no"))
+                .width(360.0)
+                .danger()
+                .show(ui.ctx(), |ui| {
+                    ui.label(t("applock.logout_confirm"));
+                });
+            match choice {
+                Some(Choice::Confirm) => {
+                    self.logout_confirm = false;
+                    action = Some(LockAction::Logout);
+                }
+                Some(Choice::Cancel) => self.logout_confirm = false,
+                None => {}
             }
         }
         if self.check.is_some() || self.locked_out.is_some() {
@@ -454,21 +436,21 @@ impl AppLock {
         let busy = self.check.is_some();
         let enabled = !locked_out && !busy;
         let mut submit = false;
+        let width = ui.available_width().min(320.0 + 2.0 * space::L) - 2.0 * space::L;
+        let height = input_mode::target(ui.ctx(), 32.0);
         ui.allocate_ui_with_layout(
-            vec2(320.0, 36.0),
+            vec2(width, height),
             Layout::left_to_right(Align::Center),
             |ui| {
-                let field = ui.add_enabled(
-                    enabled,
-                    egui::TextEdit::singleline(&mut self.input)
-                        .password(true)
-                        .char_limit(PASSCODE_LEN)
-                        .hint_text(t("applock.ph_unlock"))
-                        .desired_width(200.0)
-                        .margin(egui::Margin::symmetric(10, 8)),
-                );
+                let field = TextField::new("zalor-lock-passcode", &mut self.input)
+                    .password()
+                    .char_limit(PASSCODE_LEN)
+                    .hint(t("applock.ph_unlock"))
+                    .style(FieldStyle::Filled)
+                    .enabled(enabled)
+                    .width(width - UNLOCK_WIDTH - ui.spacing().item_spacing.x)
+                    .show(ui);
                 if field.changed() {
-                    // Typing clears the red border, not the message (`_resetAlertMessage`).
                     self.alert = false;
                 }
                 if field.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -478,12 +460,9 @@ impl AppLock {
                     field.request_focus();
                 }
                 let ready = enabled && is_well_formed(&self.input);
-                if ui
-                    .add_enabled(
-                        ready,
-                        crate::login::primary_button(t("applock.unlock"))
-                            .min_size(vec2(96.0, 36.0)),
-                    )
+                if Button::primary(t("applock.unlock"))
+                    .enabled(ready)
+                    .show(ui)
                     .clicked()
                 {
                     submit = true;
@@ -529,7 +508,7 @@ impl AppLock {
             self.open_dialog(user, store);
         }
         self.show_dialog(ctx, user, store, time);
-        self.show_toast(ctx, time);
+        self.toast.show(ctx, "app-lock");
     }
 
     fn show_dialog(&mut self, ctx: &Context, user: &str, store: &mut Arc<LockStore>, time: f64) {
@@ -560,16 +539,14 @@ impl AppLock {
                 Job::Derived(entry) => {
                     Arc::make_mut(store).set(user, entry);
                     self.dialog = None;
-                    self.toast = Some((
-                        tf("applock.installed", &[("key", cmd_name())]),
-                        time + TOAST_SECS,
-                    ));
+                    let done = tf("applock.installed", &[("key", cmd_name())]);
+                    self.toast.say(done, time);
                     return;
                 }
                 Job::Checked(Verdict::Ok) => {
                     Arc::make_mut(store).remove(user);
                     self.dialog = None;
-                    self.toast = Some((t("applock.removed").to_owned(), time + TOAST_SECS));
+                    self.toast.say(t("applock.removed"), time);
                     return;
                 }
                 Job::Checked(Verdict::Wrong) => {
@@ -650,27 +627,10 @@ impl AppLock {
             }));
         }
     }
-
-    fn show_toast(&mut self, ctx: &Context, time: f64) {
-        let Some((text, until)) = &self.toast else {
-            return;
-        };
-        if time >= *until {
-            self.toast = None;
-            return;
-        }
-        let text = text.clone();
-        egui::Area::new(Id::NULL.with("zalor-app-lock-toast"))
-            .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -48.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(text);
-                });
-            });
-        ctx.request_repaint_after(Duration::from_millis(200));
-    }
 }
+
+/// About what the Unlock button takes.
+const UNLOCK_WIDTH: f32 = 100.0;
 
 /// What the dialog's body asks for.
 #[derive(Default)]
@@ -734,27 +694,20 @@ impl Dialog {
                     && locked_secs.is_none()
                     && is_well_formed(&self.first)
                     && (self.remove || is_well_formed(&self.again));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let label = if self.remove {
-                        t("applock.btn_remove")
-                    } else {
-                        t("applock.btn_set")
-                    };
-                    let button = if self.remove {
-                        egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(p.error)
-                    } else {
-                        crate::login::primary_button(label)
-                    };
-                    if ui
-                        .add_enabled(ready, button.min_size(vec2(120.0, 32.0)))
-                        .clicked()
-                    {
-                        out.submit = true;
-                    }
-                    if ui.button(t("common.cancel")).clicked() {
-                        out.cancel = true;
-                    }
-                });
+                let label = if self.remove {
+                    t("applock.btn_remove")
+                } else {
+                    t("applock.btn_set")
+                };
+                let mut footer = Footer::new(label).enabled(ready);
+                if self.remove {
+                    footer = footer.danger();
+                }
+                match footer.show(ui) {
+                    Some(Choice::Confirm) => out.submit = true,
+                    Some(Choice::Cancel) => out.cancel = true,
+                    None => {}
+                }
                 // Enter confirms, as `_onKeyPress` does when the button is enabled.
                 if ready && ui.input(|i| i.key_pressed(Key::Enter)) {
                     out.submit = true;
@@ -766,19 +719,23 @@ impl Dialog {
     /// One masked field of four characters.
     fn field(&mut self, ui: &mut Ui, index: usize, label: &str, hint: &str, width: f32) {
         let p = theme::palette(ui);
-        ui.label(RichText::new(label).size(12.0).color(p.text_secondary));
-        let text = if index == 0 {
+        ui.label(
+            RichText::new(label)
+                .size(text::CAPTION)
+                .color(p.text_secondary),
+        );
+        let value = if index == 0 {
             &mut self.first
         } else {
             &mut self.again
         };
-        let response = ui.add(
-            egui::TextEdit::singleline(text)
-                .password(true)
-                .char_limit(PASSCODE_LEN)
-                .hint_text(hint)
-                .desired_width(width),
-        );
+        let response = TextField::new(label, value)
+            .password()
+            .char_limit(PASSCODE_LEN)
+            .hint(hint)
+            .style(FieldStyle::Filled)
+            .width(width)
+            .show(ui);
         if index == 0 && self.focus {
             response.request_focus();
             self.focus = false;

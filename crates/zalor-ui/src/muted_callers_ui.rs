@@ -8,6 +8,9 @@ use zalor_model::text::matches_search;
 use zalor_model::{State, UserId, direct_conv_id};
 
 use crate::app_prefs::AppPrefs;
+use crate::components::button::Button;
+use crate::components::list_row::ListRow;
+use crate::components::text_field::{FieldStyle, TextField};
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
 
@@ -57,13 +60,11 @@ pub(crate) fn show(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
         ui.weak(t("callmute.none"));
     }
     for conv in prefs.muted_callers.clone().iter() {
-        ui.horizontal(|ui| {
-            ui.label(name(state, conv));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(t("callmute.remove")).clicked() {
-                    Arc::make_mut(&mut prefs.muted_callers).remove(conv);
-                }
-            });
+        let row = Id::NULL.with(("muted-caller", conv));
+        ListRow::new(row, &name(state, conv)).show_with(ui, |ui| {
+            if Button::secondary(t("callmute.remove")).show(ui).clicked() {
+                Arc::make_mut(&mut prefs.muted_callers).remove(conv);
+            }
         });
     }
     let label = if adding.open {
@@ -71,14 +72,17 @@ pub(crate) fn show(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
     } else {
         t("callmute.add")
     };
-    if ui.button(label).clicked() {
+    if Button::secondary(label).show(ui).clicked() {
         adding = Adding {
             open: !adding.open,
             search: String::new(),
         };
     }
     if adding.open {
-        picker::search_field(ui, &mut adding.search, t("chats.search"));
+        TextField::search("muted-callers-search", &mut adding.search)
+            .hint(t("chats.search"))
+            .style(FieldStyle::Filled)
+            .show(ui);
         let mut picked: Vec<String> = prefs.muted_callers.iter().cloned().collect();
         let rows = rows(state, &adding.search);
         if picker::list(ui, state, &rows, &mut picked, "muted-callers", 240.0)
