@@ -25,6 +25,7 @@ use crate::real::attach;
 use crate::real::composer::{self, gif, link};
 use crate::real::e2ee;
 use crate::real::stores::outbox_store::{self as store, Payload, QueuedFile};
+use crate::real::vanish::Time;
 
 /// Messages looked through when a lost answer is checked against a group's history.
 const CHECK_PAGE: u32 = 50;
@@ -240,6 +241,7 @@ fn queue<T: Transport + 'static>(
         encrypted,
         backlog,
         state: Saved::Waiting,
+        chosen: None,
         payload: payload.clone(),
     });
     let copy = has_files && outbox.root.is_some();
@@ -396,7 +398,7 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
                 blocked.push(conv);
                 continue;
             }
-            Saved::Unconfirmed | Saved::Failed(_) => continue,
+            Saved::Unconfirmed | Saved::Failed(_) | Saved::AskTime(_) => continue,
             Saved::Waiting => {}
         }
         if blocked.contains(&conv) {
@@ -498,6 +500,7 @@ pub(in crate::real) async fn send_caption<T: Transport + 'static>(
             encrypted: true,
             backlog: false,
             state: Saved::Sending,
+            chosen: None,
             payload: Payload::Text(text.to_owned()),
         });
         let written = outbox.save(&inner);
@@ -703,21 +706,23 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     let Some(&key) = item.ids.first() else {
         return;
     };
-    let local_id = LocalId(key);
-    let fail = |reason: &str| {
-        for id in &item.ids {
-            live.emit(ClientEvent::SendFailed {
-                conv: conv.clone(),
+    let (events, ids, of) = (live.clone(), item.ids.clone(), conv.clone());
+    let fail = move |reason: &str| {
+        for id in &ids {
+            events.emit(ClientEvent::SendFailed {
+                conv: of.clone(),
                 local_id: LocalId(*id),
                 reason: reason.to_owned(),
             });
         }
     };
-    // A message never goes without the timer its chat may have: while that is not known (not
-    // read yet, lost with the connection, or being changed) it waits.
-    if !crate::real::vanish::ensure(&live, &conv).await {
-        live.outbox.put_off(key, &live.events, &live.fence);
-        return;
+    // The disappearing time the message goes with: the chat's, unless the user chose one.
+    if item.chosen.is_none() {
+        match crate::real::vanish::ensure(&live, &conv).await {
+            Time::Send => {}
+            Time::Ask(ttl_ms) => return live.outbox.ask_time(key, ttl_ms, &live),
+            Time::Wait => return live.outbox.put_off(key, &live.events, &live.fence),
+        }
     }
     // The chat may have changed while the message waited.
     if let Some(why) = e2ee::trust::held(&live, &conv) {
@@ -729,7 +734,25 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");
     };
-    let conv2 = conv.clone();
+    let chosen = item.chosen;
+    let send = send_payload(live.clone(), item, id, kind, fail);
+    match chosen {
+        Some(ttl_ms) => crate::real::vanish::with_time(ttl_ms, send).await,
+        None => send.await,
+    }
+}
+
+async fn send_payload<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    item: Item,
+    id: String,
+    kind: ThreadKind,
+    fail: impl Fn(&str),
+) {
+    let conv2 = ConvId::new(item.conv.as_str());
+    let Some(local_id) = item.ids.first().copied().map(LocalId) else {
+        return;
+    };
     let dir = || {
         let root = live.outbox.root.as_deref()?;
         store::files_dir(root, &live.outbox.uid)

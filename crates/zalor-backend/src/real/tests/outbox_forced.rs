@@ -2,10 +2,8 @@
 //! pushes, a dropped connection, a disk that cannot be written and a second process.
 
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use zalo_client::api::unverified::SendText;
-use zalo_client::api::vanish::GetAutoDeleteConvers;
 use zalo_client::http::TransportError;
 use zalor_model::outbox::{OutboxCommand, OutboxState};
 use zalor_model::{ContactsCommand, LocalId, MediaSource, OutgoingItem, Quote, UserId};
@@ -358,37 +356,6 @@ fn a_crash_between_writes_sends_once_and_leaves_no_copy_behind() {
     let _conn = online(&mut h);
     h.run_until("sent", |s, _| s.outbox().is_empty());
     assert_eq!(sent(&h), ["một lần"]);
-}
-
-#[test]
-fn a_waiting_message_does_not_go_before_its_chat_timer_is_known() {
-    let failing = Arc::new(AtomicBool::new(true));
-    let asked = Arc::new(AtomicUsize::new(0));
-    let (fail, count) = (failing.clone(), asked.clone());
-    let mut h = offline(
-        |_| (),
-        move |http| {
-            acks(http);
-            http.route(&url::<GetAutoDeleteConvers>(), move |_| {
-                count.fetch_add(1, Ordering::SeqCst);
-                if fail.load(Ordering::SeqCst) {
-                    return Err(TransportError::Timeout);
-                }
-                Ok(reply(encrypted(&json!({"convers": []}))))
-            });
-        },
-    );
-    say(&mut h, &u3(), "hẹn giờ");
-    let _conn = online(&mut h);
-    // Several tries of the times, and not one of the message.
-    let before = asked.load(Ordering::SeqCst);
-    h.run_until("tried again", |_, _| {
-        asked.load(Ordering::SeqCst) > before + 3
-    });
-    assert!(sent(&h).is_empty());
-    failing.store(false, Ordering::SeqCst);
-    h.run_until("sent", |s, _| s.outbox().is_empty());
-    assert_eq!(sent(&h), ["hẹn giờ"]);
 }
 
 /// The user presses "Edit" as the message leaves: it is not handed back, so it is not sent

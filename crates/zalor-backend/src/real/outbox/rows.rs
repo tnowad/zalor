@@ -127,6 +127,7 @@ pub(super) fn entry(item: &Item) -> OutboxEntry {
             Saved::Sending => OutboxState::Sending,
             Saved::Unconfirmed => OutboxState::Unconfirmed,
             Saved::Held => OutboxState::Held,
+            Saved::AskTime(ttl_ms) => OutboxState::AskTime(*ttl_ms),
             Saved::Failed(reason) => OutboxState::Failed(reason.clone()),
         },
         rows: bodies(item),

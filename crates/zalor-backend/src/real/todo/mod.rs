@@ -488,7 +488,7 @@ async fn send_text<T: Transport + 'static>(
     text: &str,
 ) -> Result<MsgId, String> {
     let conv = map::conv_id(kind, id);
-    if !super::vanish::ensure(live, &conv).await {
+    if super::vanish::ensure(live, &conv).await != super::vanish::Time::Send {
         return Err(zalor_ui::i18n::t("err.ttl_unknown").to_owned());
     }
     if let Some(why) = super::e2ee::trust::held(live, &conv) {

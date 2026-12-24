@@ -114,7 +114,7 @@ is encrypted when it is sent, with the keys of that moment.
   stays, unsent. A recalled message is taken out of waiting replies to it, which then wait for
   the user. A message written in an encrypted chat goes without encryption only after the user
   was told so and said "send again". The disappearing time is the chat's when the message goes;
-  while it is not known (`docs/re/vanish.md` §6), the message waits.
+  `docs/re/vanish.md` §6 says how long it is waited for and what goes without it.
 - **On disk** it is as protected as the chat cache: files 0600, not encrypted by zalor. Files up
   to 100 MB are copied (500 MB per account), larger ones and folders are referenced and refused
   when changed or gone. A copy of a picture or video that was not attached as a file is written

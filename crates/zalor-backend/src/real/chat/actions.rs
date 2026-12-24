@@ -276,7 +276,7 @@ async fn timed_targets<T: Transport + 'static>(
     let mut timed = Vec::new();
     for target in targets {
         let written = noted || super::e2ee::is_e2ee_chat(live, &target);
-        if written && !super::vanish::ensure(live, &target).await {
+        if written && super::vanish::ensure(live, &target).await != super::vanish::Time::Send {
             let why = zalor_ui::i18n::t("err.ttl_unknown");
             failed.push((target, why.to_owned()));
         } else {

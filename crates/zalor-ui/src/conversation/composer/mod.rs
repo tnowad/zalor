@@ -410,6 +410,7 @@ fn outbox_command(core: &mut ModelCore, action: OutboxAction) -> Option<Command>
             let conv = core.state().outbox_entry(id)?.conv.clone();
             core.state_mut().retry_send(&conv, id)
         }
+        OutboxAction::SendWithTime(id, ttl_ms) => core.state().send_with_time(id, ttl_ms),
         OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
         OutboxAction::Edit(id) => core.state().edit_queued(id),
         OutboxAction::SendHeld => core.state().send_held(),
