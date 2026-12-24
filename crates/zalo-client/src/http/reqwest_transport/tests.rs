@@ -72,7 +72,7 @@ async fn the_download_client_checks_the_address_it_connects_to() {
     url.set_host(Some("localhost")).unwrap();
     let t = ReqwestTransport::new("test", &[], CookieJar::new()).unwrap();
     // Past `guard::check`, straight to the client. Behind a proxy the proxy would connect.
-    if !t.proxied {
+    if !t.behind_proxy {
         assert!(t.downloads.get(url).send().await.is_err());
         assert!(requests.try_recv().is_err(), "a request was sent");
     }

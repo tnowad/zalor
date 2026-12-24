@@ -67,9 +67,8 @@ impl Resolve for Resolver {
         let proxy = self.proxies.iter().any(|p| p.eq_ignore_ascii_case(bare));
         let loopback = self.loopback;
         Box::pin(async move {
-            let found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .collect();
+            let found: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
             let kept = if proxy {
                 found
             } else {
@@ -98,9 +97,10 @@ pub(super) fn proxy_hosts(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
     .filter_map(var)
     .filter_map(|value| {
         let value = value.trim();
-        let url = match value.contains("://") {
-            true => Url::parse(value),
-            false => Url::parse(&format!("http://{value}")),
+        let url = if value.contains("://") {
+            Url::parse(value)
+        } else {
+            Url::parse(&format!("http://{value}"))
         };
         let host = url.ok()?.host_str()?.trim_end_matches('.').to_owned();
         Some(host)
@@ -135,15 +135,12 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
 }
 
 fn is_public_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    let v4 = |hi: u16, lo: u16| {
-        let ([a, b], [c, d]) = (hi.to_be_bytes(), lo.to_be_bytes());
-        Ipv4Addr::new(a, b, c, d)
-    };
+    let segments = ip.segments();
+    let v4 = |hi: u16, lo: u16| Ipv4Addr::from(u32::from(hi) << 16 | u32::from(lo));
     // Addresses that carry an IPv4 address are as public as that address. An IPv6-only
     // network reaches IPv4 hosts through such NAT64 answers (64:ff9b::/96, RFC 6052, and
     // the /96 form of the local-use prefix of RFC 8215).
-    match s {
+    match segments {
         [0x64, 0xff9b, 0 | 1, 0, 0, 0, hi, lo] | [0, 0, 0, 0, 0xffff, 0, hi, lo] => {
             return is_public_v4(v4(hi, lo));
         }
@@ -157,7 +154,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
         || ip.is_unique_local()
         || ip.is_unicast_link_local()
         // Site-local, deprecated but still local.
-        || s[0] & 0xffc0 == 0xfec0)
+        || segments[0] & 0xffc0 == 0xfec0)
 }
 
 #[cfg(test)]

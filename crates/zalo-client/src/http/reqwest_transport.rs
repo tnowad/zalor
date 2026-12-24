@@ -28,7 +28,7 @@ pub struct ReqwestTransport {
     downloads: reqwest::Client,
     jar: CookieJar,
     /// A proxy is configured, so it, not the download client, resolves host names.
-    proxied: bool,
+    behind_proxy: bool,
     /// Downloads from this machine are refused unless a test sets this.
     loopback: bool,
 }
@@ -70,11 +70,12 @@ impl ReqwestTransport {
         let build =
             |b: reqwest::ClientBuilder| b.build().map_err(|e| TransportError::Other(e.to_string()));
         let client = build(builder().cookie_provider(Arc::new(jar.clone())))?;
-        let proxies = match loopback {
-            true => Vec::new(),
-            false => guard::proxy_hosts(|name| std::env::var(name).ok()),
+        let proxies = if loopback {
+            Vec::new()
+        } else {
+            guard::proxy_hosts(|name| std::env::var(name).ok())
         };
-        let proxied = !proxies.is_empty();
+        let behind_proxy = !proxies.is_empty();
         let mut downloads = builder()
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(guard::Resolver { proxies, loopback }));
@@ -86,7 +87,7 @@ impl ReqwestTransport {
             client,
             downloads,
             jar,
-            proxied,
+            behind_proxy,
             loopback,
         })
     }
@@ -99,7 +100,7 @@ impl ReqwestTransport {
         timeout: Duration,
     ) -> Result<reqwest::Response, TransportError> {
         for _ in 0..=MAX_REDIRECTS {
-            guard::check(&url, self.loopback, self.proxied)
+            guard::check(&url, self.loopback, self.behind_proxy)
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
             let mut rb = self.downloads.get(url.clone()).timeout(timeout);
@@ -200,9 +201,10 @@ impl Transport for ReqwestTransport {
             usize::try_from(total.unwrap_or(0).min(max_bytes).min(1 << 24)).unwrap_or(0),
         );
         // An error page is kept too (the caller reports its status), within the same bounds.
-        let limit = match resp.status().is_success() {
-            true => max_bytes,
-            false => max_bytes.min(MAX_RESPONSE_BYTES),
+        let limit = if resp.status().is_success() {
+            max_bytes
+        } else {
+            max_bytes.min(MAX_RESPONSE_BYTES)
         };
         while let Some(chunk) = resp.chunk().await.map_err(|e| download_error(&e))? {
             body.extend_from_slice(&chunk);
