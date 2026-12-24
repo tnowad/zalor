@@ -10,12 +10,9 @@ use zalo_client::api::{GetFriends, GetLastMsgs, IntOrStr, JsonString, VerifyFrie
 use zalo_client::versions::VersionCache;
 
 use super::*;
+use crate::real::map::now_ms;
 
 const HOUR: u64 = 3_600_000;
-
-fn now_ms() -> u64 {
-    u64::try_from(crate::real::map::now().millis()).unwrap()
-}
 
 fn list_cache_file(dir: &Path) -> std::path::PathBuf {
     dir.join("list-cache").join(format!("{UID}.json"))
