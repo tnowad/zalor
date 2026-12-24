@@ -93,6 +93,8 @@ pub enum CallInput {
     /// Hold or resume the 1-1 call.
     Hold(bool),
     /// Our camera on or off (video calls; before answering, it answers without the camera).
+    /// The settings' camera check.
+    TestCamera(bool),
     Camera(bool),
     /// Group calls: dial or join.
     Group(GroupInput),
@@ -193,6 +195,8 @@ pub struct CallDriver<A> {
     camera_io: Box<dyn CameraIo>,
     /// Our camera, as the user wants it (video calls).
     camera_on: bool,
+    /// The camera runs for the settings' check, not for a call.
+    testing_camera: bool,
     /// The video plan of the negotiated call (video calls).
     video_plan: Option<VideoPlan>,
     video: Option<Video>,
@@ -318,6 +322,7 @@ impl<A: AudioIo> CallDriver<A> {
                 tint: 0,
             }),
             camera_on: false,
+            testing_camera: false,
             video_plan: None,
             video: None,
             video_errors_tx,

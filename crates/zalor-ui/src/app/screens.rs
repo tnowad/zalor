@@ -108,6 +108,7 @@ impl UiApp {
             backup: &self.backup_status,
             storage: &self.storage_status,
             page: &mut self.settings_page,
+            video: core.video(),
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
             if let DialogAction::Backup(request) = action {
@@ -137,6 +138,10 @@ impl UiApp {
             } else {
                 Self::dialog_action(core, &action);
             }
+        }
+        let in_call = core.state().call().is_some();
+        if let Some(on) = self.settings_page.calls.test.end_frame(in_call) {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TestCamera { on }));
         }
         match self.settings_page.ownerless.request.take() {
             Some(ownerless::Request::Claim) => self.claim_ownerless(),

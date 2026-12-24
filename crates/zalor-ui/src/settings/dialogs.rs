@@ -88,6 +88,8 @@ pub struct DialogContext<'a> {
     pub backup: &'a BackupStatus,
     pub storage: &'a crate::StorageStatus,
     pub(crate) page: &'a mut SettingsState,
+    /// The camera check's picture.
+    pub video: &'a zalor_model::VideoFeed,
 }
 
 /// Shows `dialog`, if any. Closing it sets `dialog` to `None`.
@@ -491,7 +493,9 @@ fn settings(
             Page::Shortcuts => {
                 crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
             }
-            Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
+            Page::Calls => {
+                crate::call_devices_ui::calls_page(body, &mut extra.page.calls, extra.video);
+            }
             Page::Storage => {
                 crate::storage_ui::storage_page(
                     body,

@@ -157,6 +157,8 @@ pub enum CallCommand {
     SilenceMember { uid: u32, on: bool },
     /// Hold or resume the running 1-1 call.
     Hold { on: bool },
+    /// Show our camera's picture for the check in Settings > Calls, or stop. No call.
+    TestCamera { on: bool },
 }
 
 /// The most people in a group call, us included.

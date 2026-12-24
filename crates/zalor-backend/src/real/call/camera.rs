@@ -54,6 +54,23 @@ impl<A: AudioIo> CallDriver<A> {
         self.ensure_video(SenderConfig::default());
     }
 
+    /// The camera's picture for the check in the settings, outside any call. A call that began
+    /// meanwhile keeps the camera only if it is a video call.
+    pub(super) fn test_camera(&mut self, on: bool) {
+        if on {
+            if self.current.is_none() && !self.group.is_active() && self.video.is_none() {
+                self.testing_camera = true;
+                self.camera_on = true;
+                self.start_preview();
+            }
+        } else if std::mem::take(&mut self.testing_camera)
+            && !self.group.is_active()
+            && !self.current.as_ref().is_some_and(|c| c.video)
+        {
+            self.stop_video();
+        }
+    }
+
     /// The video state with our camera (when on) encoding at `sender`, without a decoder.
     pub(super) fn ensure_video(&mut self, sender: SenderConfig) {
         let on_camera = self.screen_on_camera();
