@@ -52,8 +52,7 @@ pub fn safe_name(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            '\u{2028}' | '\u{2029}' => '_',
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\u{2028}' | '\u{2029}' => '_',
             c if c.is_control() || crate::entry::is_bidi(c) => '_',
             c => c,
         })
