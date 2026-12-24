@@ -56,11 +56,11 @@ mod todo;
 use account::{account_security, auto_reply, catalog, privacy};
 use attach::photo;
 use call::group_cards;
-use chat::local_history;
 use chat::history::{
     load_conversations, load_group_history, load_synced_history, look_up_users, mark_group_read,
     receipts_loop, resolve_users, send_group_text, send_user_text, text_now_for,
 };
+use chat::local_history;
 use chat::{
     actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
 };

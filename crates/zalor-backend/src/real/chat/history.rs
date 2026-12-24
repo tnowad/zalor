@@ -257,7 +257,10 @@ async fn show_local_group_history<T: Transport + 'static>(
     }
     match local_history::page(live, conv, before, limit).await {
         Some(page) if !page.messages.is_empty() => {
-            log::debug!("history for {conv}: {} stored message(s)", page.messages.len());
+            log::debug!(
+                "history for {conv}: {} stored message(s)",
+                page.messages.len()
+            );
             live.emit(local_history::event(conv.clone(), page));
             true
         }

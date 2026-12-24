@@ -44,8 +44,8 @@ use crate::ids::{ConvId, LocalId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
 pub use chat::list_actions::SendState;
-pub use media::attach::{PickedPhoto, PickedVideo};
 pub use history_log::HistoryOp;
+pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
 use presence::Presence;

@@ -23,7 +23,9 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
     f: impl FnOnce(&History) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
-    let done = tokio::task::spawn_blocking(move || f(&history)).await.ok()?;
+    let done = tokio::task::spawn_blocking(move || f(&history))
+        .await
+        .ok()?;
     done.inspect_err(|e| log::warn!("cannot read the message history: {}", e.kind()))
         .ok()
 }
@@ -61,7 +63,8 @@ pub(in crate::real) async fn take_synced<T: Transport + 'static>(
     let (conv, live) = (conv.clone(), live.clone());
     let uid = live.uid.clone();
     let done = tokio::task::spawn_blocking(move || {
-        live.fence.write(|| write(&root, &uid, &conv, &ops, synced_at))
+        live.fence
+            .write(|| write(&root, &uid, &conv, &ops, synced_at))
     })
     .await;
     if let Ok(Some(Err(e))) = done {

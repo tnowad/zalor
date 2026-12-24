@@ -132,6 +132,8 @@ pub struct UiApp {
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The jump whose message was asked from the history on this device.
+    jump_asked: Option<(ConvId, MsgId)>,
     /// The Starred tab ([`Section::Starred`]).
     starred: StarredList,
     /// The Cloud storage page (My Documents).
@@ -293,6 +295,7 @@ impl UiApp {
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
             pending_jump: None,
+            jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),

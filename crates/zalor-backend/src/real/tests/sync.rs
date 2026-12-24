@@ -1,6 +1,7 @@
 //! Sync from the phone and reconnects.
 
 use super::*;
+use zalor_model::{HistoryOp, IncomingMessage, MessageBody, Reactions, State, Timestamp};
 
 // ---- sync from phone ---------------------------------------------------------------------------
 
@@ -372,4 +373,77 @@ fn reconnect_after_takeover() {
         s.connection() == ConnectionState::Online
     });
     assert_eq!(h.state.terminated(), None);
+}
+
+/// What this device kept of a 1-1 chat is paged, jumped into and searched; a removed message of
+/// the synced copy stays removed.
+#[test]
+fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
+    let device = device();
+    let session = stored_session(&device);
+    let u9 = ConvId::new("u:u9");
+    let at = u9.clone();
+    let mut h = Harness::start_with(
+        Some(session),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+            gid_routes(http);
+        },
+        move |root| {
+            let history = crate::cache::history::History::open(root, UID).unwrap();
+            let ops: Vec<HistoryOp> = (1000..1300)
+                .map(|n| HistoryOp::Put {
+                    conv: at.clone(),
+                    message: IncomingMessage {
+                        server_id: MsgId::new(n.to_string()),
+                        local_id: None,
+                        sender: UserId::new("u9"),
+                        ts: Timestamp(1_600_000_000_000 + n),
+                        body: MessageBody::Text(format!("kept {n}")),
+                        reactions: Reactions::default(),
+                    },
+                    ttl: 0,
+                })
+                .collect();
+            history.apply(&ops).unwrap();
+            history
+                .apply(&[HistoryOp::Delete {
+                    conv: at.clone(),
+                    msg: MsgId::new("1298"),
+                }])
+                .unwrap();
+        },
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    let load = |before: Option<&str>| Command::LoadHistory {
+        conv: u9.clone(),
+        before: before.map(MsgId::new),
+        limit: 50,
+    };
+    let count = |s: &State| s.messages(&u9).map_or(0, |w| w.len());
+    h.send(load(None));
+    h.run_until("the newest page", |s, _| count(s) == 50);
+    assert!(h.state.messages(&u9).unwrap().has_older());
+    h.send(load(Some("1249")));
+    h.run_until("the older page", |s, _| count(s) == 100);
+
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        msg: MsgId::new("1100"),
+        before: Some(MsgId::new("1199")),
+    });
+    h.run_until("the jump", |s, _| {
+        s.messages(&u9)
+            .is_some_and(|w| w.by_server_id(&MsgId::new("1100")).is_some())
+    });
+    assert_eq!(count(&h.state), 100 + 99 + 25);
+
+    let command = h.state.search_stored("kept 1005").unwrap();
+    h.send(command);
+    h.run_until("the hits", |s, _| s.stored_hits().is_some());
+    let (_, hits) = h.state.stored_hits().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].message.server_id, MsgId::new("1005"));
 }

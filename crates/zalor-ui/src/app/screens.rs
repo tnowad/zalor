@@ -7,7 +7,7 @@ use crate::tokens::pad;
 impl UiApp {
     #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
     pub(super) fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        self.resolve_jump(ui.ctx(), core.state());
+        self.resolve_jump(ui.ctx(), core);
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;

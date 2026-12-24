@@ -249,6 +249,8 @@ mod tests {
                 auto_download: false,
                 auto_download_videos: true,
                 auto_download_max_mb: 100,
+                history_max_mb: 256,
+                history_max_days: 365,
                 save_dir: Some("/srv/zalo files".into()),
                 trusted_extensions: vec!["appimage".into()],
             },

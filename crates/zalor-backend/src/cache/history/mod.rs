@@ -119,7 +119,10 @@ impl Conv {
         };
         numbers.sort_unstable();
         let mut changed = meta.is_none();
-        let mut known = meta.as_ref().map(|m| m.segments.clone()).unwrap_or_default();
+        let mut known = meta
+            .as_ref()
+            .map(|m| m.segments.clone())
+            .unwrap_or_default();
         let mut owner = meta.as_ref().map(|m| m.conv.clone()).or(conv.cloned());
         let mut segments = Vec::with_capacity(numbers.len());
         for number in numbers {
@@ -216,7 +219,9 @@ impl Conv {
                 };
                 let (mut m, ttl) = (m.clone(), *ttl);
                 if m.body == MessageBody::Recalled
-                    || action.as_ref().is_some_and(|a| !m.reactions.note_applied(a))
+                    || action
+                        .as_ref()
+                        .is_some_and(|a| !m.reactions.note_applied(a))
                 {
                     return Ok(());
                 }
@@ -468,7 +473,9 @@ impl History {
                 open.apply(op)?;
                 removes |= matches!(
                     op,
-                    HistoryOp::Recall { .. } | HistoryOp::Delete { .. } | HistoryOp::DropChat { .. }
+                    HistoryOp::Recall { .. }
+                        | HistoryOp::Delete { .. }
+                        | HistoryOp::DropChat { .. }
                 );
             }
             added += open.segments.iter().map(Seg::unwritten).sum::<u64>();

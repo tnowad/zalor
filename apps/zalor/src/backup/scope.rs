@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use zalor_model::Snapshot;
-use zalor_model::storage::AUTO_DOWNLOAD_SIZES_MB;
+use zalor_model::storage::{AUTO_DOWNLOAD_SIZES_MB, HISTORY_DAYS, HISTORY_SIZES_MB};
 use zalor_ui::AccountPrefs;
 use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
 
@@ -323,6 +323,12 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
     }
     // Not where files are saved, nor which types open without asking.
     new.files.auto_download = files.auto_download;
+    if HISTORY_SIZES_MB.contains(&files.history_max_mb) {
+        new.files.history_max_mb = files.history_max_mb;
+    }
+    if HISTORY_DAYS.contains(&files.history_max_days) {
+        new.files.history_max_days = files.history_max_days;
+    }
     new.files.auto_download_videos = files.auto_download_videos;
     if AUTO_DOWNLOAD_SIZES_MB.contains(&files.auto_download_max_mb) {
         new.files.auto_download_max_mb = files.auto_download_max_mb;

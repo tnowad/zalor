@@ -14,8 +14,8 @@ use egui::{Id, RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::State;
 use zalor_model::storage::{
-    AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, ITEM_SIZES_MB, MediaType,
-    OpenCheck, StorageReport, format_bytes,
+    AUTO_DOWNLOAD_SIZES_MB, CleanupView, ConvFilter, FilePrefs, HISTORY_DAYS, HISTORY_SIZES_MB,
+    ITEM_SIZES_MB, MediaType, OpenCheck, StorageReport, format_bytes,
 };
 
 use crate::app_prefs::AppPrefs;
@@ -133,6 +133,7 @@ pub(crate) fn storage_page(
     } else {
         files(ui, &mut prefs.files, page);
         overview(ui, status, page, actions);
+        history_limits(ui, &mut prefs.files);
     }
     confirm_dialog(ui.ctx(), status, page, actions);
 }
@@ -202,6 +203,44 @@ fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
         if let Some(ext) = remove {
             files.untrust(&ext);
         }
+    });
+}
+
+/// How much of the message history on this computer is kept.
+fn history_limits(ui: &mut Ui, files: &mut FilePrefs) {
+    let all = || t("storage.history_all").to_owned();
+    card(ui, t("storage.history_title"), |ui| {
+        let label = t("storage.history_max");
+        section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+            let options = HISTORY_SIZES_MB.map(|mb| match mb {
+                0 => (mb, all()),
+                mb if mb < 1024 => (mb, format!("{mb} MB")),
+                mb => (mb, format!("{} GB", mb / 1024)),
+            });
+            Dropdown::new("zalor-storage-history-size", label).show(
+                ui,
+                &options,
+                &mut files.history_max_mb,
+            );
+        });
+        let label = t("storage.history_age");
+        section::setting(ui, label, None, size::BUTTON_MIN_WIDTH, |ui| {
+            let options = HISTORY_DAYS.map(|days| match days {
+                0 => (days, all()),
+                365 => (days, t("storage.history_year").to_owned()),
+                d if d % 365 == 0 => (
+                    days,
+                    tf("storage.history_years", &[("n", &(d / 365).to_string())]),
+                ),
+                d => (days, tf("storage.history_days", &[("n", &d.to_string())])),
+            });
+            Dropdown::new("zalor-storage-history-age", label).show(
+                ui,
+                &options,
+                &mut files.history_max_days,
+            );
+        });
+        muted(ui, t("storage.history_hint"));
     });
 }
 
@@ -302,6 +341,14 @@ fn overview(
             report.cache,
             Some((t("storage.clear_cache"), !status.busy && report.cache > 0)),
             || page.confirm = Some(Confirm::Cache),
+        );
+        row(
+            ui,
+            t("storage.history"),
+            t("storage.history_desc"),
+            report.history,
+            None,
+            || {},
         );
         row(
             ui,

@@ -143,7 +143,10 @@ impl State {
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
-        let left = self.active.replace(conv.clone()).filter(|left| left != conv);
+        let left = self
+            .active
+            .replace(conv.clone())
+            .filter(|left| left != conv);
         let mut read = self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;

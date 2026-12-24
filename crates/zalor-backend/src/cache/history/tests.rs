@@ -86,7 +86,12 @@ fn pages_back_through_many_segments_and_applying_twice_changes_nothing() {
     let ops: Vec<_> = (1000..2600).map(|n| put(n, &format!("t{n}"))).collect();
     history.apply(&ops).unwrap();
     assert!(segments(d.path()).len() > 2);
-    let sizes = |d: &Path| files(d).iter().map(|f| f.metadata().unwrap().len()).sum::<u64>();
+    let sizes = |d: &Path| {
+        files(d)
+            .iter()
+            .map(|f| f.metadata().unwrap().len())
+            .sum::<u64>()
+    };
     let before = sizes(d.path());
     history.apply(&ops).unwrap();
     assert_eq!(sizes(d.path()), before);
@@ -121,16 +126,26 @@ fn older_messages_appended_later_still_page_in_time_order() {
 
     let until = history.until(&conv(), &id(598), Some(&id(602)), 2, 0);
     let until = until.unwrap().unwrap();
-    assert_eq!(texts(&until), ["t596", "t597", "t598", "t599", "t600", "t601", "t602"]);
+    assert_eq!(
+        texts(&until),
+        ["t596", "t597", "t598", "t599", "t600", "t601", "t602"]
+    );
     assert!(until.has_older);
-    assert!(history.until(&conv(), &id(9), None, 2, 0).unwrap().is_none());
+    assert!(
+        history
+            .until(&conv(), &id(9), None, 2, 0)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn edits_reach_old_segments_and_the_text_leaves_the_disk() {
     let d = tempfile::tempdir().unwrap();
     let history = open(d.path());
-    let ops: Vec<_> = (1000..2000).map(|n| put(n, &format!("text-{n}."))).collect();
+    let ops: Vec<_> = (1000..2000)
+        .map(|n| put(n, &format!("text-{n}.")))
+        .collect();
     history.apply(&ops).unwrap();
     let react = HistoryOp::React {
         conv: conv(),
@@ -165,7 +180,11 @@ fn edits_reach_old_segments_and_the_text_leaves_the_disk() {
 
     // A copy from elsewhere neither brings back what was removed nor takes the reaction.
     history
-        .apply(&[put(1000, "text-1000."), put(1001, "text-1001."), put(1002, "text-1002.")])
+        .apply(&[
+            put(1000, "text-1000."),
+            put(1001, "text-1001."),
+            put(1002, "text-1002."),
+        ])
         .unwrap();
     assert!(!on_disk(d.path(), "text-1000."));
     assert!(!on_disk(d.path(), "text-1001."));
@@ -199,7 +218,10 @@ fn a_recall_or_delete_of_a_message_not_stored_yet_holds() {
     let mut recalled = msg(6, 60, "");
     recalled.body = MessageBody::Recalled;
     history.apply(&[put_in(&conv(), recalled)]).unwrap();
-    assert_eq!(history.page(&conv(), None, 10, 0).unwrap().messages.len(), 1);
+    assert_eq!(
+        history.page(&conv(), None, 10, 0).unwrap().messages.len(),
+        1
+    );
 }
 
 #[test]
@@ -231,7 +253,9 @@ fn an_interrupted_append_is_cut_off_and_a_damaged_line_keeps_the_rest() {
     history.apply(&[put(3, "three")]).unwrap();
     assert_eq!(all(&history), ["one", "two", "three"]);
 
-    let text = fs::read_to_string(&seg).unwrap().replace("\"two\"", "\"two");
+    let text = fs::read_to_string(&seg)
+        .unwrap()
+        .replace("\"two\"", "\"two");
     fs::write(&seg, text).unwrap();
     assert_eq!(all(&history), ["one", "three"]);
     let aside = |d: &Path| {
@@ -284,8 +308,22 @@ fn disappearing_messages_are_not_read_and_are_removed() {
             },
         ])
         .unwrap();
-    assert_eq!(history.page(&conv(), None, 10, 1_499).unwrap().messages.len(), 2);
-    assert_eq!(history.page(&conv(), None, 10, 1_500).unwrap().messages.len(), 1);
+    assert_eq!(
+        history
+            .page(&conv(), None, 10, 1_499)
+            .unwrap()
+            .messages
+            .len(),
+        2
+    );
+    assert_eq!(
+        history
+            .page(&conv(), None, 10, 1_500)
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
     history.enforce(Limits::default(), 1_500).unwrap();
     assert!(!on_disk(d.path(), "vanishes"));
     assert!(on_disk(d.path(), "stays"));
@@ -315,7 +353,10 @@ fn limits_remove_the_oldest_first() {
         )
         .unwrap();
     assert!(history.size() <= whole / 2 + 4096, "{}", history.size());
-    assert_eq!(history.page(&other, None, 1000, 0).unwrap().messages.len(), 400);
+    assert_eq!(
+        history.page(&other, None, 1000, 0).unwrap().messages.len(),
+        400
+    );
     let left = all(&history);
     assert_eq!(left.last().map(String::as_str), Some("t1999"));
     // What the limit removed is not stored again.
@@ -332,7 +373,10 @@ fn limits_remove_the_oldest_first() {
         )
         .unwrap();
     assert!(all(&history).is_empty());
-    assert_eq!(history.page(&other, None, 1000, 0).unwrap().messages.len(), 400);
+    assert_eq!(
+        history.page(&other, None, 1000, 0).unwrap().messages.len(),
+        400
+    );
 }
 
 #[cfg(unix)]
@@ -344,7 +388,13 @@ fn files_are_private() {
     for file in files(d.path()) {
         let mode = file.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "{}", file.display());
-        let mode = file.parent().unwrap().metadata().unwrap().permissions().mode();
+        let mode = file
+            .parent()
+            .unwrap()
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o700);
     }
 }

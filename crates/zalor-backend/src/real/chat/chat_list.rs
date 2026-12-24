@@ -30,8 +30,7 @@ use zalo_client::api::{GetLastMsgs, ListArchived, ListHidden};
 use zalo_client::compose::{fetch_group_history, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
-    MsgId,
-    ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, StoredHit, Timestamp,
+    ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, MsgId, StoredHit, Timestamp,
     search::{Query, searchable_text},
 };
 use zalor_ui::i18n::t;
@@ -42,8 +41,8 @@ use zalo_client::sync2::StoredConversation;
 
 use super::local_history;
 use super::search_index::{self, Doc, SearchIndex};
-use crate::cache::history::History;
 use super::{Live, map, row_sync};
+use crate::cache::history::History;
 
 /// The control `act_type`s of changes made on another device.
 const CONTROLS: [&str; 5] = [
