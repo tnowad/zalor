@@ -14,7 +14,7 @@ use zalor_ui::Waker;
 use zalor_ui::desktop_prefs::UpdateStatus;
 
 /// Where the releases are listed.
-const API: &str = "https://api.github.com/repos/tnowad/zalor/releases?per_page=30";
+const API: &str = "https://api.github.com/repos/tnowad/zalor/releases";
 /// The only pages offered to the user.
 const RELEASES_PAGE: &str = "https://github.com/tnowad/zalor/releases";
 /// How long after starting, and then how often, the automatic check runs.
@@ -23,12 +23,13 @@ const EVERY: Duration = Duration::from_hours(24);
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// Far more than 30 releases take.
 const MAX_ANSWER: usize = 4 * 1024 * 1024;
+/// Longer than any tag of this project. A tag is shown to the user, and a version may be any
+/// length.
+const MAX_TAG: usize = 64;
 
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
-    #[serde(default)]
-    html_url: String,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -40,38 +41,39 @@ struct Release {
 fn newer(releases: &[Release], current: &Version) -> Option<(Version, String)> {
     let (version, release) = releases
         .iter()
-        .filter(|r| !r.draft)
+        .filter(|r| !r.draft && r.tag_name.len() <= MAX_TAG)
         .filter_map(|r| {
             let v = Version::parse(r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name)).ok()?;
             let pre = r.prerelease || !v.pre.is_empty();
             (!pre || !current.pre.is_empty()).then_some((v, r))
         })
-        .max_by(|a, b| a.0.cmp(&b.0))?;
-    if version <= *current {
+        .max_by(|a, b| a.0.cmp_precedence(&b.0))?;
+    if version.cmp_precedence(current).is_le() {
         return None;
     }
-    // Only this project's release pages are opened, whatever the answer says.
-    let url = if release
-        .html_url
-        .strip_prefix(RELEASES_PAGE)
-        .is_some_and(|rest| rest.starts_with('/') && !rest.contains(".."))
-    {
-        release.html_url.clone()
-    } else {
-        RELEASES_PAGE.to_owned()
-    };
+    // The page is built here, never taken from the answer (a browser reads "%2e%2e" as "..",
+    // which a prefix check misses). A tag that parsed as a version holds only letters, digits,
+    // ".", "-" and "+".
+    let url = format!("{RELEASES_PAGE}/tag/{}", release.tag_name);
     Some((version, url))
 }
 
-async fn fetch(client: &reqwest::Client, api: &str) -> Result<Vec<Release>, String> {
+/// The body of `api`, or `None` for "404 Not Found".
+async fn fetch(client: &reqwest::Client, api: &str) -> Result<Option<Vec<u8>>, String> {
     let mut answer = client
         .get(api)
         .header(reqwest::header::USER_AGENT, "zalor")
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
-        .and_then(reqwest::Response::error_for_status)
         .map_err(|e| e.to_string())?;
+    if answer.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    // Redirects are not followed, so they are failures like the errors.
+    if !answer.status().is_success() {
+        return Err(format!("the server answered {}", answer.status()));
+    }
     let mut body = Vec::new();
     while let Some(chunk) = answer.chunk().await.map_err(|e| e.to_string())? {
         if body.len() + chunk.len() > MAX_ANSWER {
@@ -79,7 +81,29 @@ async fn fetch(client: &reqwest::Client, api: &str) -> Result<Vec<Release>, Stri
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|e| e.to_string())
+    Ok(Some(body))
+}
+
+/// The releases to compare `current` with. Someone on a final release asks for the latest
+/// final one: the list holds only the newest 30, which the nightlies alone can fill.
+async fn releases(
+    client: &reqwest::Client,
+    api: &str,
+    current: &Version,
+) -> Result<Vec<Release>, String> {
+    let parse = |e: serde_json::Error| e.to_string();
+    if current.pre.is_empty() {
+        let latest = format!("{api}/latest");
+        // No final release at all answers "not found".
+        return match fetch(client, &latest).await? {
+            Some(body) => Ok(vec![serde_json::from_slice(&body).map_err(parse)?]),
+            None => Ok(Vec::new()),
+        };
+    }
+    let body = fetch(client, &format!("{api}?per_page=30"))
+        .await?
+        .ok_or("no list of releases")?;
+    serde_json::from_slice(&body).map_err(parse)
 }
 
 /// One check: asks `api` and compares with `current`.
@@ -100,7 +124,7 @@ fn check(api: &str, current: &str) -> UpdateStatus {
             client
         };
         let client = client.build().map_err(|e| e.to_string())?;
-        let releases = runtime.block_on(fetch(&client, api))?;
+        let releases = runtime.block_on(releases(&client, api, &current))?;
         Ok(match newer(&releases, &current) {
             Some((version, url)) => UpdateStatus::Newer {
                 version: version.to_string(),

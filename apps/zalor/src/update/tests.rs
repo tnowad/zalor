@@ -86,28 +86,78 @@ fn versions_are_compared_as_versions() {
 
 #[test]
 fn only_the_projects_release_pages_are_offered() {
+    // Whatever address the answer holds, the page is built from the tag.
     for url in [
         "https://evil.example/zalor.exe",
-        "https://github.com/tnowad/zalor/releases.evil.example/x",
-        "https://github.com/tnowad/zalor/releases/../../../other",
+        "https://github.com/tnowad/zalor/releases/%2e%2e/%2e%2e/%2e%2e/other/repo",
         "javascript:alert(1)",
     ] {
-        let list = [Release {
-            tag_name: "v9.0.0".into(),
-            html_url: url.into(),
-            draft: false,
-            prerelease: false,
-        }];
+        let body = serde_json::json!([{ "tag_name": "v9.0.0", "html_url": url }]).to_string();
+        let list: Vec<Release> = serde_json::from_str(&body).unwrap();
         let (_, offered) = newer(&list, &Version::new(1, 0, 0)).unwrap();
-        assert_eq!(offered, RELEASES_PAGE, "{url}");
+        assert_eq!(offered, format!("{RELEASES_PAGE}/tag/v9.0.0"), "{url}");
     }
+}
+
+#[test]
+fn a_tag_that_is_not_a_short_version_is_passed_over() {
+    let long = format!("v9.0.0-{}", "a".repeat(MAX_TAG));
+    for tag in [
+        long.as_str(),
+        "v9.0.0/../../x",
+        "v9.0.0-%2e",
+        "v9.0.0 \u{202e}x",
+    ] {
+        assert_eq!(
+            newer_than("1.0.0-rc.1", &[(tag, false, false)]),
+            None,
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn nightlies_stand_before_their_release() {
+    let now = "0.1.1-nightly.20261224.2";
+    let one = |tag: &str| newer_than(now, &[(tag, true, false)]);
+    assert_eq!(one("v0.1.1-nightly.20261224.1"), None);
+    assert_eq!(one("v0.1.1-nightly.20261224"), None);
+    assert!(one("v0.1.1-nightly.20261224.10").is_some());
+    assert_eq!(
+        newer_than(now, &[("v0.1.1", false, false)]).as_deref(),
+        Some("0.1.1")
+    );
+    assert_eq!(newer_than("0.1.1", &[("v0.1.1+again", false, false)]), None);
+}
+
+#[test]
+fn a_final_release_asks_for_the_latest_final_one() {
+    // The list would hold only nightlies once there are thirty of them.
+    let one = serde_json::json!({ "tag_name": "v1.1.0" }).to_string();
+    let (url, requests) = server("200 OK", one);
+    assert!(
+        matches!(check(&url, "1.0.0"), UpdateStatus::Newer { version, .. } if version == "1.1.0")
+    );
+    assert!(
+        requests
+            .recv()
+            .unwrap()
+            .starts_with("GET /releases/latest HTTP/1.1")
+    );
+    let (url, _requests) = server("404 Not Found", "{}".to_owned());
+    assert_eq!(
+        check(&url, "1.0.0"),
+        UpdateStatus::UpToDate,
+        "no final release yet"
+    );
+    assert_eq!(check(&url, "1.0.0-rc.1"), UpdateStatus::Failed);
 }
 
 #[test]
 fn the_request_carries_nothing_about_the_user() {
     let (url, requests) = server("200 OK", releases(&[("v9.0.0", false, false)]));
     assert_eq!(
-        check(&url, "1.0.0"),
+        check(&url, "1.0.0-rc.1"),
         UpdateStatus::Newer {
             version: "9.0.0".into(),
             url: format!("{RELEASES_PAGE}/tag/v9.0.0"),
@@ -115,7 +165,7 @@ fn the_request_carries_nothing_about_the_user() {
     );
     let request = requests.recv().unwrap().to_ascii_lowercase();
     assert!(
-        request.starts_with("get /releases http/1.1\r\n"),
+        request.starts_with("get /releases?per_page=30 http/1.1\r\n"),
         "{request}"
     );
     let mut headers: Vec<&str> = request
@@ -137,10 +187,10 @@ fn a_bad_answer_is_a_failure_not_an_update() {
         ("302 Found", String::new()),
     ] {
         let (url, _requests) = server(status, body);
-        assert_eq!(check(&url, "1.0.0"), UpdateStatus::Failed, "{status}");
+        assert_eq!(check(&url, "1.0.0-rc.1"), UpdateStatus::Failed, "{status}");
     }
     let (url, _requests) = server("200 OK", "[]".to_owned());
-    assert_eq!(check(&url, "1.0.0"), UpdateStatus::UpToDate);
+    assert_eq!(check(&url, "1.0.0-rc.1"), UpdateStatus::UpToDate);
 }
 
 #[test]
@@ -150,7 +200,7 @@ fn nothing_is_asked_until_wanted_and_news_is_told_once() {
     let ms = Duration::from_millis;
     let updates = Updates::spawn_with(
         &url,
-        "1.0.0",
+        "1.0.0-rc.1",
         Waker::new(),
         move |v| {
             let _ = found_tx.send(v);
