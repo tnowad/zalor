@@ -8,6 +8,7 @@ use crate::event::Command;
 use crate::group_create::NewGroup;
 use crate::ids::{ConvId, UserId};
 use crate::window::MessageWindow;
+use std::collections::HashSet;
 
 impl State {
     /// The chat list of `tab`, in order: pinned first (highest pin first), then by last
@@ -233,16 +234,27 @@ impl State {
         }
     }
 
+    /// Orders the chat list. It runs on every message that moves a chat, so it sorts the order it
+    /// already has in place: nearly sorted input takes one pass, and no id is cloned.
     pub(crate) fn resort(&mut self) {
         let convs = &self.conversations;
         let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
         let lines = &self.list.reaction_lines;
-        self.order = convs
-            .iter()
-            .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
-            .map(|(id, _)| id.clone())
-            .collect();
+        let listed =
+            |id: &ConvId, c: &Conversation| !(c.last_message.is_none() && drafts.contains(id));
+        self.order
+            .retain(|id| convs.get(id).is_some_and(|c| listed(id, c)));
+        // The ids are unique, so a matching count means nothing is missing.
+        if self.order.len() != convs.iter().filter(|(id, c)| listed(id, c)).count() {
+            let have: HashSet<&ConvId> = self.order.iter().collect();
+            let missing: Vec<ConvId> = convs
+                .iter()
+                .filter(|(id, c)| listed(id, c) && !have.contains(id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            self.order.extend(missing);
+        }
         self.order.sort_by(|a, b| {
             let (a, b) = (&convs[a], &convs[b]);
             // A draft counts like a message from when it was started (the original sorts by
@@ -253,7 +265,7 @@ impl State {
             };
             b.pin_ts
                 .cmp(&a.pin_ts)
-                .then(key(b).cmp(&key(a)))
+                .then_with(|| key(b).cmp(&key(a)))
                 .then_with(|| a.id.cmp(&b.id))
         });
     }
@@ -338,6 +350,9 @@ impl State {
         if message.ts < c.last_activity {
             return;
         }
+        // The order stays as it is when neither the time nor whether the chat is listed changes
+        // (a restored chat's newest message, a send's echo).
+        let moved = message.ts != c.last_activity || c.last_message.is_none();
         c.last_activity = message.ts;
         c.last_message = Some(Preview {
             sender: message.sender.clone(),
@@ -345,6 +360,67 @@ impl State {
             ts: message.ts,
         });
         c.rev += 1;
-        self.resort();
+        if moved {
+            self.resort();
+        }
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::State;
+    use crate::domain::{Account, Conversation, ConversationKind, IncomingMessage, MessageBody};
+    use crate::event::ClientEvent;
+    use crate::ids::{ConvId, MsgId, Timestamp, UserId};
+
+    fn order(s: &State) -> Vec<&str> {
+        s.conversations().map(|c| c.id.as_str()).collect()
+    }
+
+    fn receive(s: &mut State, conv: &str, ts: i64) {
+        s.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new(conv),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("{conv}-{ts}")),
+                local_id: None,
+                sender: UserId::new("an"),
+                ts: Timestamp(ts),
+                body: MessageBody::Text("hi".into()),
+                reactions: crate::reactions::Reactions::default(),
+            },
+        });
+    }
+
+    /// The order is kept in place: a chat that moves, one that gets its first message at the
+    /// time it already had, and one that becomes listed by it.
+    #[test]
+    fn the_order_follows_the_messages() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(
+            [("a", 30), ("b", 20), ("c", 10)]
+                .map(|(id, ts)| {
+                    let kind = ConversationKind::Direct {
+                        peer: UserId::new(id),
+                    };
+                    let mut c = Conversation::new(ConvId::new(id), kind, id);
+                    c.last_activity = Timestamp(ts);
+                    c
+                })
+                .to_vec(),
+        ));
+        assert_eq!(order(&s), ["a", "b", "c"]);
+        receive(&mut s, "c", 40);
+        assert_eq!(order(&s), ["c", "a", "b"]);
+        // A contact opened to write to is not listed until a message is there.
+        let (id, _) = s.open_direct(&UserId::new("d"), None, None).unwrap();
+        assert_eq!(order(&s), ["c", "a", "b"]);
+        receive(&mut s, id.as_str(), 0);
+        assert_eq!(order(&s), ["c", "a", "b", id.as_str()]);
     }
 }
