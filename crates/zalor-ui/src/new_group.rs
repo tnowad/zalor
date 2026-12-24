@@ -13,14 +13,21 @@ use crate::i18n::{t, tf};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use egui::{Align, Context, Layout, RichText, ScrollArea, Ui, vec2};
+use egui::{Context, RichText, Ui};
 use zalor_model::group_create::MAX_NAME_CHARS;
 use zalor_model::text::matches_search;
 use zalor_model::{ConvId, ConversationKind, NewGroup, State, UserId};
 
 use crate::attach::pick::{self, PickKind};
+use crate::components::dialog::Footer;
+use crate::components::icon_button::IconButton;
+use crate::components::text_field::TextField;
+use crate::components::touch_rows;
+use crate::group_admin::pad;
 use crate::group_invite::PhoneFind;
-use crate::{avatar, icons, modal, theme, widgets};
+use crate::picker::{self, PickAvatar, PickRow};
+use crate::tokens::{size, space, text};
+use crate::{icons, modal, theme};
 
 /// The dialog's state while it is open.
 #[derive(Default)]
@@ -169,46 +176,35 @@ impl NewGroupDialog {
         (Some(group), true)
     }
 
-    #[expect(clippy::too_many_lines, reason = "the dialog top to bottom")]
     fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
         let p = theme::palette(ui);
-        let mut create = false;
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            let label = if self.photo.is_some() {
-                icons::CHECK
-            } else {
-                icons::IMAGE
-            };
-            let hint = if self.photo.is_some() {
-                t("newgroup.photo_chosen")
-            } else {
-                t("newgroup.choose_photo")
-            };
-            if widgets::icon_button(ui, label, 40.0, hint, self.pick.is_none(), false).clicked() {
-                self.pick = Some(pick::spawn_dialog(PickKind::Photos));
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.name)
-                    .hint_text(t("newgroup.name_hint"))
+        ui.add_space(space::L);
+        pad(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (icon, hint) = if self.photo.is_some() {
+                    (icons::CHECK, t("newgroup.photo_chosen"))
+                } else {
+                    (icons::IMAGE, t("newgroup.choose_photo"))
+                };
+                if IconButton::new(icon, hint)
+                    .size(size::AVATAR_SMALL)
+                    .enabled(self.pick.is_none())
+                    .show(ui)
+                    .clicked()
+                {
+                    self.pick = Some(pick::spawn_dialog(PickKind::Photos));
+                }
+                TextField::new("zalor-new-group-name", &mut self.name)
+                    .hint(t("newgroup.name_hint"))
                     .char_limit(MAX_NAME_CHARS)
-                    .desired_width(ui.available_width() - 16.0),
-            );
+                    .show(ui);
+            });
         });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.search)
-                    .hint_text(format!(
-                        "{} {}",
-                        icons::MAGNIFYING_GLASS,
-                        t("newgroup.search")
-                    ))
-                    .desired_width(ui.available_width() - 16.0),
-            );
-            crate::keyboard::set(&field, crate::keyboard::Kind::Search);
+        ui.add_space(space::M);
+        pad(ui, |ui| {
+            TextField::search("zalor-new-group-search", &mut self.search)
+                .hint(t("newgroup.search"))
+                .show(ui);
         });
         if let Some(found) = self.phones.answer(state) {
             for (id, name) in found {
@@ -219,12 +215,49 @@ impl NewGroupDialog {
             self.search.clear();
         }
         self.phones.ui(ui, &self.search);
-        // Picked people, as chips.
-        if !self.picked.is_empty() {
-            ui.add_space(6.0);
-            let mut remove = None;
+        self.chips(ui);
+        ui.add_space(space::S);
+        ui.separator();
+        self.people(ui, state);
+        ui.separator();
+        let problem = self.request().problem();
+        if let Some(e) = self
+            .error
+            .as_deref()
+            .or(problem.filter(|_| !self.picked.is_empty()))
+        {
+            pad(ui, |ui| {
+                let error = RichText::new(e)
+                    .font(theme::regular(text::CAPTION))
+                    .color(p.text_secondary);
+                ui.label(error);
+            });
+        }
+        let note = tf(
+            "newgroup.selected",
+            &[("n", &self.picked.len().to_string())],
+        );
+        let create = Footer::new(t("chats.create_group"))
+            .without_cancel()
+            .note(&note)
+            .enabled(problem.is_none())
+            .show(ui)
+            .is_some();
+        ui.add_space(space::M);
+        create
+    }
+
+    /// The picked people, each removable.
+    fn chips(&mut self, ui: &mut Ui) {
+        if self.picked.is_empty() {
+            return;
+        }
+        let p = theme::palette(ui);
+        ui.add_space(space::S);
+        let mut remove = None;
+        pad(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.add_space(16.0);
+                touch_rows(ui);
                 for (id, name) in &self.picked {
                     let chip = ui.add(
                         egui::Button::new(format!("{name}  {}", icons::X))
@@ -236,99 +269,46 @@ impl NewGroupDialog {
                     }
                 }
             });
-            if let Some(id) = remove {
-                self.picked.retain(|(p, _)| *p != id);
+        });
+        if let Some(id) = remove {
+            self.picked.retain(|(p, _)| *p != id);
+        }
+    }
+
+    /// The checklist of the people to pick from.
+    fn people(&mut self, ui: &mut Ui, state: &State) {
+        let rows: Vec<PickRow> = candidates(state, &self.search)
+            .into_iter()
+            .map(|(id, name)| PickRow {
+                key: id.as_str().to_owned(),
+                name,
+                avatar: PickAvatar::User(id),
+                detail: String::new(),
+            })
+            .collect();
+        let mut picked: Vec<String> = self
+            .picked
+            .iter()
+            .map(|(id, _)| id.as_str().to_owned())
+            .collect();
+        let height = picker::list_height(ui, 72.0, 300.0);
+        if !picker::list(
+            ui,
+            state,
+            &rows,
+            &mut picked,
+            "zalor-new-group-people",
+            height,
+        ) {
+            return;
+        }
+        for row in &rows {
+            let was = self.picked.iter().any(|(id, _)| id.as_str() == row.key);
+            if was != picked.contains(&row.key) {
+                self.toggle(&UserId::new(&row.key), &row.name);
+                self.error = None;
             }
         }
-        ui.add_space(6.0);
-        ui.separator();
-        let people = candidates(state, &self.search);
-        let mut toggle = None;
-        ScrollArea::vertical()
-            .id_salt("zalor-new-group-people")
-            .max_height(300.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                if people.is_empty() {
-                    ui.add_space(12.0);
-                    ui.vertical_centered(|ui| ui.weak(t("newgroup.nobody_found")));
-                }
-                for (id, name) in &people {
-                    let picked = self.picked.iter().any(|(p, _)| p == id);
-                    let (rect, response) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 48.0),
-                        egui::Sense::click(),
-                    );
-                    if response.hovered() {
-                        ui.painter().rect_filled(rect, 6.0, p.row_hover);
-                    }
-                    let circle = egui::pos2(rect.min.x + 28.0, rect.center().y);
-                    ui.painter().circle_stroke(
-                        circle,
-                        8.0,
-                        egui::Stroke::new(1.5, if picked { p.primary } else { p.divider }),
-                    );
-                    if picked {
-                        ui.painter().circle_filled(circle, 5.0, p.primary);
-                    }
-                    let url = state.profile(id).and_then(|pr| pr.avatar_url.as_deref());
-                    avatar::show(
-                        ui,
-                        state,
-                        egui::pos2(rect.min.x + 64.0, rect.center().y),
-                        36.0,
-                        (name, id.as_str()),
-                        url,
-                    );
-                    ui.painter().text(
-                        egui::pos2(rect.min.x + 92.0, rect.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        name,
-                        theme::regular(14.0),
-                        p.text,
-                    );
-                    if response.clicked() {
-                        toggle = Some((id.clone(), name.clone()));
-                    }
-                }
-            });
-        if let Some((id, name)) = toggle {
-            self.toggle(&id, &name);
-            self.error = None;
-        }
-        ui.separator();
-        let problem = self.request().problem();
-        if let Some(e) = self
-            .error
-            .as_deref()
-            .or(problem.filter(|_| !self.picked.is_empty()))
-        {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.label(RichText::new(e).color(p.text_secondary).small());
-            });
-        }
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 44.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.add_space(16.0);
-                let button =
-                    egui::Button::new(RichText::new(t("chats.create_group")).color(p.on_primary))
-                        .fill(p.primary);
-                if ui.add_enabled(problem.is_none(), button).clicked() {
-                    create = true;
-                }
-                ui.label(
-                    RichText::new(tf(
-                        "newgroup.selected",
-                        &[("n", &self.picked.len().to_string())],
-                    ))
-                    .color(p.text_secondary),
-                );
-            },
-        );
-        create
     }
 }
 
