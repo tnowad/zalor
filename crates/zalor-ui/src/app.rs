@@ -3716,8 +3716,9 @@ mod tests {
             rig.pump();
             rig.app.shell_logic(&h.ctx);
         };
-        let loaded =
-            |ids: &[&str]| ClientEvent::ConversationsLoaded(ids.iter().map(|i| conv(i, 1)).collect());
+        let loaded = |ids: &[&str]| {
+            ClientEvent::ConversationsLoaded(ids.iter().map(|i| conv(i, 1)).collect())
+        };
         let hidden = |id: &str| ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(id)]));
         let active = |rig: &Rig| rig.app.model().lock().state().active().cloned();
 

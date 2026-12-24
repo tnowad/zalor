@@ -28,9 +28,9 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use zalor_model::CallPhase;
 use zalor_model::{
     Account, Attachment, AttachmentKind, CallOutcome, ClientEvent, Command, ConnectionState,
-    ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent, LocalId, MessageBody, MsgId,
-    PinnedMessage, Preview, Profile, QrImage, Reactions, Sticker, SyncPhase, SyncStatus, Timestamp,
-    UserId,
+    ConvId, Conversation, ConversationKind, IncomingMessage, ListEvent, LocalId, MessageBody,
+    MsgId, PinnedMessage, Preview, Profile, QrImage, Reactions, Sticker, SyncPhase, SyncStatus,
+    Timestamp, UserId,
 };
 use zalor_ui::EventSink;
 

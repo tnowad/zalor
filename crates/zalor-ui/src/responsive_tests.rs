@@ -728,7 +728,8 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         let mut store = zalor_model::app_lock::LockStore::default();
         store.set("me", entry.clone());
         // The bar and the passcode under it, as the lock screen stacks them.
-        let mut lock = crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        let mut lock =
+            crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
         assert!(lock.lock_now("me", &store));
         fits_a_finger("lock screen in a video call", |ui| {
             crate::call_bar::locked(ui, &video, Timestamp(65_000));

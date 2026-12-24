@@ -84,11 +84,7 @@ fn take_requests(ctx: &Context) -> Vec<Request> {
 
 /// "Ctrl", or "Cmd" on macOS (`getCmdOrCtrlTxt`).
 pub(crate) fn cmd_name(ctx: &Context) -> &'static str {
-    if ctx.os().is_mac() {
-        "Cmd"
-    } else {
-        "Ctrl"
-    }
+    if ctx.os().is_mac() { "Cmd" } else { "Ctrl" }
 }
 
 /// How long a start with a stored passcode waits for the account to be known before it gives up
