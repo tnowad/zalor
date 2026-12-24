@@ -5,8 +5,8 @@ use crate::domain::{ConversationKind, MessageBody};
 use crate::event::Command;
 use crate::ids::{ConvId, Timestamp, UserId};
 use crate::todo::{
-    MAX_DESCRIPTION, MAX_TITLE, NewTask, NewTaskProblem, TaskCard, TaskDraft, TodoCommand,
-    TodoEvent, TodoNotice, TodoState, TodoStatus, check_new,
+    Assignee, MAX_DESCRIPTION, MAX_TITLE, NewTask, NewTaskProblem, TaskCard, TaskDraft,
+    TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, check_new, check_reminder,
 };
 
 impl State {
@@ -101,6 +101,7 @@ impl State {
         now: Timestamp,
     ) -> Result<Command, NewTaskProblem> {
         check_new(&draft.text, draft.assignees.len(), draft.due, now.millis())?;
+        check_reminder(draft.schedule.as_ref(), draft.due, now.millis())?;
         let Some(me) = self.my_id().cloned() else {
             return Err(NewTaskProblem::NoContent);
         };
@@ -124,7 +125,68 @@ impl State {
             assignees: draft.assignees,
             watchers: draft.watchers,
             due: draft.due,
+            schedule: draft.schedule,
         })))
+    }
+
+    /// The creator's edit of task `id` to what `draft` says, shown at once and taken back if the
+    /// service refuses. Times that were not changed may be in the past (the editor only checks
+    /// the ones the user picked).
+    pub fn edit_task(
+        &mut self,
+        id: &str,
+        draft: TaskDraft,
+        now: Timestamp,
+    ) -> Result<Command, NewTaskProblem> {
+        let me = self.my_id().cloned();
+        let Some(old) = self
+            .todo
+            .task(id)
+            .filter(|t| Some(&t.creator) == me.as_ref())
+            .cloned()
+        else {
+            return Err(NewTaskProblem::Same);
+        };
+        let now = now.millis();
+        let due = draft.due.filter(|d| Some(*d) != old.due);
+        check_new(&draft.text, draft.assignees.len(), due, now)?;
+        if draft.schedule != old.schedule {
+            check_reminder(draft.schedule.as_ref(), draft.due, now)?;
+        }
+        let mut new = old.clone();
+        new.content = crate::todo::clamp_title(&draft.text, MAX_TITLE);
+        new.description = draft
+            .description
+            .trim()
+            .chars()
+            .take(MAX_DESCRIPTION)
+            .collect();
+        new.assignees = draft
+            .assignees
+            .iter()
+            .map(|u| Assignee {
+                user: u.clone(),
+                status: old
+                    .assignees
+                    .iter()
+                    .find(|a| &a.user == u)
+                    .map_or(TodoStatus::Waiting, |a| a.status),
+            })
+            .collect();
+        new.watchers = draft.watchers;
+        new.due = draft.due;
+        new.schedule = draft.schedule;
+        if new == old {
+            return Err(NewTaskProblem::Same);
+        }
+        if new.due != old.due {
+            // `TODO_DATE_TYPE`: none, or a date picked by hand.
+            new.date_type = if new.due.is_some() { 5 } else { 0 };
+        }
+        new.updated = now;
+        self.todo.replace_local(new.clone());
+        self.todo.say(TodoNotice::Updated);
+        Ok(Command::Todo(TodoCommand::Update(Box::new(new))))
     }
 
     /// The account's own status on a task: shown at once, taken back if the service refuses.
@@ -165,5 +227,18 @@ impl State {
         let t = self.todo.task(id)?;
         (t.creator == *me && t.is_open())
             .then(|| Command::Todo(TodoCommand::Remind { id: id.to_owned() }))
+    }
+}
+
+impl State {
+    pub fn auto_replies(&self) -> &crate::auto_reply::AutoReplies {
+        &self.auto_replies
+    }
+
+    /// Reads, saves or deletes auto-replies; `None` while another call is on its way or nobody
+    /// is signed in.
+    pub fn auto_reply(&mut self, command: crate::auto_reply::AutoReplyCommand) -> Option<Command> {
+        self.account()?;
+        self.auto_replies.begin(command).map(Command::AutoReply)
     }
 }

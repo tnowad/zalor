@@ -11,6 +11,8 @@
 
 pub mod app_lock;
 pub mod attach;
+pub mod auto_reply;
+pub mod busy;
 pub mod call;
 pub mod compose;
 pub mod contacts;
@@ -56,6 +58,9 @@ pub mod viewer;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
+pub use auto_reply::{
+    AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
+};
 pub use call::{
     CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
     MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
@@ -113,8 +118,8 @@ pub use state::{
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{
-    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
-    TodoNotice, TodoState, TodoStatus,
+    Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
+    TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,
 };
 pub use transfer::{Transfer, human_size};
 pub use urgency::{Urgency, UrgencyConfig, UrgencyRefused};

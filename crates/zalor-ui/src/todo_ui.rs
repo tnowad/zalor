@@ -15,11 +15,12 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use egui::{Context, RichText, ScrollArea, Sense, Ui};
 use zalor_model::todo::{Section, Tab};
 use zalor_model::{
-    ConvId, MsgId, NewTaskProblem, State, Task, TaskDraft, TodoNotice, TodoStatus, UserId,
+    ConvId, MsgId, NewTaskProblem, Schedule, State, Task, TaskDraft, TaskRepeat, TodoNotice,
+    TodoStatus, UserId,
 };
 
 use crate::i18n::{t, tf};
@@ -71,6 +72,11 @@ struct Editor {
     asked: Option<ConvId>,
     /// The conversation the assignee default was set for.
     seeded: Option<ConvId>,
+    /// The task being edited, as it was (`None` for a new one).
+    editing: Option<Task>,
+    /// The reminder's time as typed; empty for none.
+    remind: String,
+    repeat: TaskRepeat,
 }
 
 /// The board's own state.
@@ -82,6 +88,8 @@ pub struct TodoUi {
     editor: Option<Editor>,
     confirm_delete: Option<String>,
     flash: Option<(String, f64)>,
+    /// "Search To-Do" (`STR_SEARCH_TODO`).
+    search: String,
 }
 
 impl Default for TodoUi {
@@ -93,6 +101,7 @@ impl Default for TodoUi {
             editor: None,
             confirm_delete: None,
             flash: None,
+            search: String::new(),
         }
     }
 }
@@ -111,6 +120,7 @@ fn notice_text(notice: TodoNotice) -> &'static str {
         TodoNotice::Accepted => t("todo.toast.accepted"),
         TodoNotice::Reopened => t("todo.toast.reopened"),
         TodoNotice::Reminded => t("todo.toast.reminded"),
+        TodoNotice::Updated => t("todo.toast.updated"),
     }
 }
 
@@ -120,6 +130,9 @@ fn problem_text(problem: Problem) -> &'static str {
         Problem::Task(NewTaskProblem::NoContent) => t("todo.err.content"),
         Problem::Task(NewTaskProblem::NoAssignee) => t("todo.err.assignee"),
         Problem::Task(NewTaskProblem::DueInPast) => t("todo.err.past"),
+        Problem::Task(NewTaskProblem::ReminderInPast) => t("todo.err.remind_past"),
+        Problem::Task(NewTaskProblem::ReminderAfterDue) => t("todo.err.remind_after_due"),
+        Problem::Task(NewTaskProblem::Same) => t("todo.err.same"),
         Problem::NoConversation => t("todo.err.conv"),
         Problem::BadDate => t("todo.due.format"),
     }
@@ -145,12 +158,64 @@ fn due_ms(choice: DueChoice, custom: &str, today: NaiveDate) -> Result<Option<i6
         DueChoice::Today => Ok(end_of_day(today)),
         DueChoice::Tomorrow => Ok(end_of_day(today + Duration::days(1))),
         DueChoice::NextWeek => Ok(end_of_day(today + Duration::days(7))),
-        DueChoice::Custom => NaiveDateTime::parse_from_str(custom.trim(), "%Y-%m-%d %H:%M")
-            .ok()
-            .and_then(local_ms)
-            .map(Some)
-            .ok_or(()),
+        DueChoice::Custom => parse_time(custom).map(Some).ok_or(()),
     }
+}
+
+/// The typed time format of the editor.
+const TYPED: &str = "%Y-%m-%d %H:%M";
+
+fn parse_time(text: &str) -> Option<i64> {
+    NaiveDateTime::parse_from_str(text.trim(), TYPED)
+        .ok()
+        .and_then(local_ms)
+}
+
+fn typed(ms: i64) -> String {
+    time_fmt::local_naive(zalor_model::Timestamp(ms))
+        .map_or_else(String::new, |d| d.format(TYPED).to_string())
+}
+
+/// `text` as a time, keeping `old` (with its seconds) while the text still says it.
+fn keep_or_parse(text: &str, old: Option<i64>) -> Option<i64> {
+    match old {
+        Some(ms) if typed(ms) == text.trim() => Some(ms),
+        _ => parse_time(text),
+    }
+}
+
+/// The reminder the editor's two fields say; `old` is the edited task's, kept as it is (cron
+/// text and all) while neither field changes it. `Err` for text that is no date.
+fn schedule_of(
+    remind: &str,
+    repeat: TaskRepeat,
+    old: Option<&Schedule>,
+) -> Result<Option<Schedule>, ()> {
+    if remind.trim().is_empty() {
+        return Ok(None);
+    }
+    let start = keep_or_parse(remind, old.map(|s| s.start)).ok_or(())?;
+    if let Some(old) = old.filter(|o| o.start == start && o.repeat() == repeat) {
+        return Ok(Some(old.clone()));
+    }
+    let at = time_fmt::local_naive(zalor_model::Timestamp(start)).ok_or(())?;
+    Ok(Some(Schedule::new(start, at.hour(), at.minute(), repeat)))
+}
+
+/// Whether a task matches the search box: its text, description or a person on it.
+fn matches(state: &State, task: &Task, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let has = |s: &str| s.to_lowercase().contains(&query);
+    has(&task.content)
+        || has(&task.description)
+        || has(state.display_name(&task.creator))
+        || task
+            .assignees
+            .iter()
+            .any(|a| has(state.display_name(&a.user)))
 }
 
 fn clock(ms: i64) -> String {
@@ -217,6 +282,37 @@ impl TodoUi {
         });
     }
 
+    /// Opens the editor on a task of the account's own.
+    fn open_edit(&mut self, task: Task) {
+        self.editor = Some(Editor {
+            conv: task.conv.clone(),
+            text: task.content.clone(),
+            description: task.description.clone(),
+            assignees: task.assignees.iter().map(|a| a.user.clone()).collect(),
+            followers: task.watchers.clone(),
+            due: if task.due.is_some() {
+                DueChoice::Custom
+            } else {
+                DueChoice::None
+            },
+            custom: task.due.map(typed).unwrap_or_default(),
+            remind: task
+                .schedule
+                .as_ref()
+                .map(|s| typed(s.start))
+                .unwrap_or_default(),
+            repeat: task
+                .schedule
+                .as_ref()
+                .map(Schedule::repeat)
+                .unwrap_or_default(),
+            // The conversation's defaults must not replace the task's people.
+            seeded: task.conv.clone(),
+            editing: Some(task),
+            ..Editor::default()
+        });
+    }
+
     /// The board, in the chat list's place. Returns the chat to open, if a row asked for it.
     pub fn pane(&mut self, ui: &mut Ui, core: &mut ModelCore) -> Option<OpenChat> {
         if let Some(command) = core.state_mut().request_todos(false) {
@@ -253,6 +349,11 @@ impl TodoUi {
         }
         ui.add_space(6.0);
         self.tabs(ui, core.state(), now);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .hint_text(t("todo.search"))
+                .desired_width(f32::INFINITY),
+        );
         ui.add_space(6.0);
         open = self.list(ui, core, now).or(open);
         open
@@ -338,6 +439,7 @@ impl TodoUi {
         let tasks: Vec<Task> = todo
             .view(self.tab, self.section, &me, now)
             .into_iter()
+            .filter(|task| matches(core.state(), task, &self.search))
             .cloned()
             .collect();
         if tasks.is_empty() {
@@ -365,6 +467,11 @@ impl TodoUi {
                     core.dispatch_all(c);
                 }
                 Act::Delete(id) => self.confirm_delete = Some(id),
+                Act::Edit(id) => {
+                    if let Some(task) = core.state().todo().task(&id) {
+                        self.open_edit(task.clone());
+                    }
+                }
             }
         }
         open
@@ -465,6 +572,9 @@ impl TodoUi {
                     msg: task.msg_id.clone().map(MsgId::new),
                 });
             }
+            if class.creator && ui.button(t("todo.btn.edit")).clicked() {
+                commands.push(Act::Edit(task.id.clone()));
+            }
             if class.creator && ui.button(t("todo.btn.delete")).clicked() {
                 commands.push(Act::Delete(task.id.clone()));
             }
@@ -520,7 +630,7 @@ impl TodoUi {
         let Some(mut ed) = self.editor.take() else {
             return;
         };
-        if ed.conv.is_none() {
+        if ed.conv.is_none() && ed.editing.is_none() {
             ed.conv = core.state().conversations().next().map(|c| c.id.clone());
         }
         if ed.asked != ed.conv {
@@ -540,11 +650,16 @@ impl TodoUi {
                 .unwrap_or_default();
             ed.followers.clear();
         }
-        let people = ed
+        let mut people = ed
             .conv
             .as_ref()
             .map(|c| core.state().task_people(c))
             .unwrap_or_default();
+        for user in ed.assignees.iter().chain(&ed.followers) {
+            if !people.contains(user) {
+                people.push(user.clone());
+            }
+        }
         let convs: Vec<(ConvId, String)> = core
             .state()
             .conversations()
@@ -563,7 +678,11 @@ impl TodoUi {
         let ((), closed) = modal::show(
             ctx,
             "zalor-todo-editor",
-            t("todo.editor.title"),
+            if ed.editing.is_some() {
+                t("todo.editor.edit_title")
+            } else {
+                t("todo.editor.title")
+            },
             460.0,
             true,
             |ui| {
@@ -571,19 +690,22 @@ impl TodoUi {
                     .inner_margin(egui::Margin::same(16))
                     .show(ui, |ui| {
                         let p = theme::palette(ui);
-                        ui.label(RichText::new(t("todo.editor.chat")).small());
-                        let shown = ed.conv.as_ref().map(&name_of).unwrap_or_default();
-                        egui::ComboBox::from_id_salt("todo-conv")
-                            .selected_text(shown)
-                            .width(ui.available_width())
-                            .show_ui(ui, |ui| {
-                                for (id, name) in &convs {
-                                    let on = ed.conv.as_ref() == Some(id);
-                                    if ui.selectable_label(on, name).clicked() {
-                                        ed.conv = Some(id.clone());
+                        // An existing task stays in its chat.
+                        ui.add_enabled_ui(ed.editing.is_none(), |ui| {
+                            ui.label(RichText::new(t("todo.editor.chat")).small());
+                            let shown = ed.conv.as_ref().map(&name_of).unwrap_or_default();
+                            egui::ComboBox::from_id_salt("todo-conv")
+                                .selected_text(shown)
+                                .width(ui.available_width())
+                                .show_ui(ui, |ui| {
+                                    for (id, name) in &convs {
+                                        let on = ed.conv.as_ref() == Some(id);
+                                        if ui.selectable_label(on, name).clicked() {
+                                            ed.conv = Some(id.clone());
+                                        }
                                     }
-                                }
-                            });
+                                });
+                        });
                         ui.add_space(8.0);
                         ui.add(
                             egui::TextEdit::multiline(&mut ed.text)
@@ -631,16 +753,39 @@ impl TodoUi {
                                     .hint_text(t("todo.due.format")),
                             );
                         }
+                        if state.todo().can_repeat() || !ed.remind.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(t("todo.field.remind")).small());
+                            ui.add(
+                                egui::TextEdit::singleline(&mut ed.remind)
+                                    .hint_text(t("todo.remind.hint")),
+                            );
+                            ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for (repeat, label) in [
+                                        (TaskRepeat::None, t("todo.repeat.none")),
+                                        (TaskRepeat::Daily, t("todo.repeat.daily")),
+                                        (TaskRepeat::Weekly, t("todo.repeat.weekly")),
+                                        (TaskRepeat::Monthly, t("todo.repeat.monthly")),
+                                    ] {
+                                        ui.selectable_value(&mut ed.repeat, repeat, label);
+                                    }
+                                });
+                            });
+                        }
                         if let Some(problem) = ed.problem {
                             ui.add_space(4.0);
                             ui.label(RichText::new(problem_text(problem)).small().color(p.error));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
-                            let go = egui::Button::new(
-                                RichText::new(t("todo.assign")).color(p.on_primary),
-                            )
-                            .fill(p.primary);
+                            let label = if ed.editing.is_some() {
+                                t("common.save")
+                            } else {
+                                t("todo.assign")
+                            };
+                            let go = egui::Button::new(RichText::new(label).color(p.on_primary))
+                                .fill(p.primary);
                             if ui.add_enabled(!state.todo().is_creating(), go).clicked() {
                                 submit = true;
                             }
@@ -665,22 +810,32 @@ impl TodoUi {
 
     /// Sends the editor's task. `Err` says what is wrong; `Ok` closes the dialog.
     fn submit(core: &mut ModelCore, ed: &Editor) -> Result<(), Problem> {
-        let Some(conv) = ed.conv.clone() else {
-            return Err(Problem::NoConversation);
-        };
         let today = time_fmt::local_date(time_fmt::now()).unwrap_or_default();
-        let due = due_ms(ed.due, &ed.custom, today).map_err(|()| Problem::BadDate)?;
+        let old = ed.editing.as_ref();
+        let due = match (ed.due, old.and_then(|t| t.due)) {
+            (DueChoice::Custom, was) => {
+                Some(keep_or_parse(&ed.custom, was).ok_or(Problem::BadDate)?)
+            }
+            (choice, _) => due_ms(choice, &ed.custom, today).map_err(|()| Problem::BadDate)?,
+        };
+        let schedule = schedule_of(&ed.remind, ed.repeat, old.and_then(|t| t.schedule.as_ref()))
+            .map_err(|()| Problem::BadDate)?;
         let draft = TaskDraft {
             text: ed.text.clone(),
             description: ed.description.clone(),
             assignees: ed.assignees.clone(),
             watchers: ed.followers.clone(),
             due,
+            schedule,
         };
-        let command = core
-            .state_mut()
-            .create_task(&conv, draft, time_fmt::now())
-            .map_err(Problem::Task)?;
+        let now = time_fmt::now();
+        let command = if let Some(task) = old {
+            core.state_mut().edit_task(&task.id, draft, now)
+        } else {
+            let conv = ed.conv.clone().ok_or(Problem::NoConversation)?;
+            core.state_mut().create_task(&conv, draft, now)
+        }
+        .map_err(Problem::Task)?;
         core.dispatch(command);
         Ok(())
     }
@@ -691,6 +846,7 @@ enum Act {
     Status(String, TodoStatus),
     Remind(String),
     Delete(String),
+    Edit(String),
 }
 
 /// A labelled list of `people` with a checkbox each; `chosen` is the ticked ones.
@@ -752,6 +908,22 @@ mod tests {
             "2027-01-02 08:30"
         );
         assert_eq!(due_ms(DueChoice::Custom, "soon", day()), Err(()));
+    }
+
+    #[test]
+    fn an_untouched_reminder_keeps_the_services_cron_text() {
+        let old = Schedule {
+            start: parse_time("2027-01-02 08:30").unwrap() + 12_000,
+            cron: "0 30 8 ? * MON,FRI * | w 2".into(),
+        };
+        let same = schedule_of("2027-01-02 08:30", TaskRepeat::Weekly, Some(&old));
+        assert_eq!(same, Ok(Some(old.clone())));
+        let daily = schedule_of("2027-01-02 08:30", TaskRepeat::Daily, Some(&old))
+            .unwrap()
+            .unwrap();
+        assert_eq!(daily.cron, "0 30 8 * * ? * | d 1");
+        assert_eq!(schedule_of(" ", TaskRepeat::Daily, Some(&old)), Ok(None));
+        assert_eq!(schedule_of("soon", TaskRepeat::None, None), Err(()));
     }
 
     #[test]

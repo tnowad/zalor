@@ -114,6 +114,8 @@ pub struct UiApp {
     noti_open: bool,
     /// The To-do board ([`Section::Todo`]).
     todo: crate::todo_ui::TodoUi,
+    /// The "Auto reply" dialog.
+    auto_reply: crate::autoreply_ui::AutoReplyUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -229,6 +231,7 @@ impl UiApp {
             noti: NotiCenter::default(),
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
+            auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1385,6 +1388,12 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
+        self.auto_reply.show(&ctx, core);
+        if let Some(conv) = crate::busy_ui::show(&ctx, core) {
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+            self.section = Section::Messages;
+        }
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

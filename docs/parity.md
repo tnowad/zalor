@@ -101,7 +101,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
 - [ ] Suggested / recent conversations (suggestconvers, recent search list) — ❌ — — S — `/api/suggestconvers/list`, `/api/recentsearch/list`; STR_RECENT_SEARCH @13650869
 - [ ] Broadcast a message to many people or a label — ❌ — limits and per-recipient failure handling — M — STR_BROADCAST_*, Modal BROADCAST_COMPSE @4561614, BROADCAST_RESEND
-- [ ] Notification center tab (mentions, reactions, important messages) — ❌ — see section 12 — M — STR_EMOTE_NOTIFICATION_TAB @13452179
+- [x] Notification center tab (mentions, reactions, important messages) — 🟡 — "Message filtering" page from the search box: Mention and Emotion tabs; messages flagged important / urgent are not listed (the wire field, `specialMsgType` in the PC's server messages, is not read yet and not captured) — S — `noti_center.rs`; STR_EMOTE_NOTIFICATION_TAB
 - [ ] Hide the "muted conversations" banner and other banner toggles — ❌ — — S — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
@@ -317,14 +317,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Group reminders and 1-1 reminders, due notification — ✅ — — — Modal REMINDER_COMPOSE
 - [x] Notes (board notes) — ✅ — — — Modal NOTICE_COMPOSE
-- [ ] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, accept / complete / reopen / remind / delete / jump, unverified calls; no edit, search or statistics — L — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
-- [ ] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date; no repeat or reminder, not from a message's menu — L — STR_TODO_*, PC@12400001
-- [ ] Task banners in a conversation ("N tasks assigned to you") — ❌ — — M — STR_TODO_BANNER_*
-- [ ] Todo notifications (due soon, overdue, accepted, reopened) — ❌ — — M — STR_TODO_DUE_TASK, STR_TODO_OVERDUE
+- [x] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, search, accept / complete / reopen / remind / delete / jump, the creator's edit, unverified calls; no advanced search, comment / progress report or detail view (statistics popups are ⛔ below) — M — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
+- [x] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date, reminder with no / daily / weekly / monthly repeat (offered when `task_setting.enable_repeat` is 1), unverified calls; no weekday picker (a rule set elsewhere is kept on edit), not from a message's menu — S — STR_TODO_*, PC@12400001
+- [ ] Task banners in a conversation ("N tasks assigned to you") — ⛔ — PC 26.12.10 has only the STR_TODO_BANNER_* texts, no code draws them — — STR_TODO_BANNER_*
+- [x] Todo notifications (due soon, overdue, accepted, reopened) — ✅ — a `chat.todo` line notifies with who did what (assigned, asked for an update, due, repeat reminder, accepted, completed, reopened, deleted, updated). As on the PC the due reminders are the server's lines (STR_TODO_DUE_TASK and STR_TODO_OVERDUE are unused there); no accept / complete buttons on the notification — — `todo/line.rs`
 - [ ] Todo onboarding and statistics popups — ⛔ — marketing UI — — STR_TODO_ONBOARDING_*
-- [ ] Auto-reply messages (busy-time auto replies with schedule) — ❌ — client has the calls — M — Modal AR_MANAGE @4849542, AR_EDITOR; `/api/autoreply/*`; STR_AR_*
-- [ ] Busy / away / online status and the busy-mode summary — ❌ — — M — STR_BUSY_MODE @13202177, Modal BUSY_PREVIEW @5709480; `/api/social/profile/mode`
-- [ ] Reminder from the Tools menu / global reminder list — ❌ — — S — STR_RMD_* (80 keys)
+- [x] Auto-reply messages (busy-time auto replies with schedule) — ✅ — Settings > Notifications > "Auto reply: manage": list, switch, create, edit, delete; message, daily time window, everyone / strangers / friends except / only these (picked from the 1-1 chats); unverified calls, no preset windows or custom-date schedule (the server enforces the rule limits) — — `/api/autoreply/*`; STR_AR_*
+- [x] Busy / away / online status and the busy-mode summary — ✅ — online / busy picker in the account dialog (the PC offers only these two); leaving busy shows what arrived per chat (messages, photos, files, mentions) with "Mark as read"; counted since the app started, no "don't show again" — — STR_BUSY_MODE, Modal BUSY_PREVIEW; `/api/social/profile/mode`
+- [ ] Reminder from the Tools menu / global reminder list — ⛔ — no list across chats in 26.12.10: the Reminder board is per chat (`board/listReminder` takes a group, `board/oneone/list` a user), which zalor has — — STR_RMD_*, STR_REMINDER_BOARD
 
 ## 12. Notifications and desktop integration
 
@@ -335,7 +335,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy status on taskbar no — S — STR_SETTING_STATUS_TASKBAR_TITLE
 - [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — launch.rs
-- [ ] Notification center (all, mentions @You / @All, reactions, important) — ❌ — — M — STR_ALL_NOTFICATION_TAB, STR_FILTER_NOTIFICATION_TAB, STR_EMOTE_NOTIFICATION_TAB @13452179, STR_MENTION_ME_FILTER
+- [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `noti_center.rs`; STR_MENTION_ME_FILTER
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them — S — Modal NOTI_GUIDE
 - [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — older menu there — S — STR_NOTI_*
 

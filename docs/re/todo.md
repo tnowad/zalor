@@ -102,6 +102,12 @@ you" above the chat (`STR_TODO_BANNER_*`).
 - `crates/zalor-ui/src/todo_ui.rs`: the rail section "To-do", the board, the editor; the card of a
   `chat.todo` line is in `message_parts.rs` (`MessageBody::Task`).
 
-Not done (see the parity list): editing a task, reminder and repeat, creating from a message's
-menu, the chat banner, the widget under the original message, "Update" / "Comment", the Follow
-tab's unfollow, notifications (due soon, overdue), the unread dots, the per-task detail view.
+The creator edits a task with `todo/update`. The editor's reminder is `schedule {startTime,
+repeat, endTime}`, `repeat` being the cron text `0 M H * * ? *` with ` | d 1`, ` | w 1` or
+` | M 1` (`todo/schedule.rs`), offered when `task_setting.enable_repeat` is 1. A live `chat.todo`
+line's notification says who did what (`todo/line.rs`). `STR_TODO_BANNER_*`, `STR_TODO_DUE_TASK*`
+and `STR_TODO_OVERDUE` are only language-file entries in 26.12.10: no code uses them.
+
+Not done (see the parity list): creating from a message's menu, the weekday picker of a weekly
+reminder, the widget under the original message, "Update" / "Comment", the Follow tab's unfollow,
+advanced search, the per-task detail view.

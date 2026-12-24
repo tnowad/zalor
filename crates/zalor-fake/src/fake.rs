@@ -416,6 +416,7 @@ impl Backend for FakeBackend {
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
+                Command::AutoReply(c) => crate::auto_reply::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};

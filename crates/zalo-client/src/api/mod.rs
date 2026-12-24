@@ -14,6 +14,7 @@
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
 #[cfg(feature = "unverified-api")]
+pub mod autoreply;
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]
 pub mod composer;

@@ -366,6 +366,9 @@ pub(crate) fn notifications(
             // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
             ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
         }
+        if ui.button(t("autoreply.manage")).clicked() {
+            crate::autoreply_ui::request(ui.ctx());
+        }
         let NotifyPrefs {
             enabled,
             sound,
