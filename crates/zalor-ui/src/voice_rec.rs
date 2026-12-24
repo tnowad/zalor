@@ -91,6 +91,25 @@ impl VoiceRecorder {
         self.active.is_some() || self.preview.is_some()
     }
 
+    /// Whether the microphone is on.
+    pub fn is_live(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Whether "discard the recording?" is open.
+    pub fn is_asking(&self) -> bool {
+        self.confirming
+    }
+
+    /// Releases the microphone where the user cannot be asked: what was recorded is kept to
+    /// listen to, send or discard. Too short a recording is dropped.
+    pub fn hold(&mut self) {
+        self.confirming = false;
+        if self.active.is_some() {
+            let _ = self.stop(default_output());
+        }
+    }
+
     /// Opens the microphone picked in Settings > Calls (the default one when none, or when it
     /// is unplugged) and records for `conv`.
     pub fn start(&mut self, conv: &ConvId) -> Result<(), RecordError> {
@@ -99,8 +118,11 @@ impl VoiceRecorder {
         Ok(())
     }
 
-    /// Records `recorder`'s capture for `conv` (tests feed it synthetic samples).
+    /// Records `recorder`'s capture for `conv` (tests feed it synthetic samples). A recording
+    /// kept from before is dropped: there is one at a time.
     pub fn start_with(&mut self, conv: &ConvId, recorder: Recorder) {
+        self.preview = None;
+        self.confirming = false;
         self.active = Some(Active {
             conv: conv.clone(),
             recorder,

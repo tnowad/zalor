@@ -312,6 +312,17 @@ pub(crate) fn request_voice(ctx: &egui::Context, conv: ConvId) {
     ctx.data_mut(|d| d.insert_temp(voice_request_id(), conv));
 }
 
+/// What the microphone button's click led to.
+fn voice_started(
+    shown: &mut bool,
+    notice: &mut Option<String>,
+    started: Result<(), zalor_audio::RecordError>,
+) {
+    // The bar comes with the next frame: this one must not count as not showing it.
+    *shown |= started.is_ok();
+    *notice = started.err().map(|e| crate::voice_rec::error_text(&e));
+}
+
 /// A list the composer has open over the message box, as Back closes it.
 enum OpenPicker {
     /// `@` or `/` suggestions, for the trigger starting here.
@@ -327,6 +338,8 @@ pub struct Composer {
     /// The list drawn last frame, and its conversation.
     picker: Option<(ConvId, OpenPicker)>,
     drafts: HashMap<ConvId, Draft>,
+    /// The recording bar was drawn ([`Composer::take_recording_shown`]).
+    recording_shown: bool,
     emoji: crate::emoji_picker::Picker,
     stickers: stickers::StickerPanel,
     sticker_suggest: sticker_suggest::StickerSuggest,
@@ -429,6 +442,43 @@ impl Composer {
         self.voice.ask_discard();
     }
 
+    /// The microphone button's click opened the microphone, without one.
+    #[cfg(test)]
+    pub(crate) fn click_record_for_test(&mut self, conv: &ConvId) {
+        self.record_for_test(conv);
+        voice_started(&mut self.recording_shown, &mut self.notice, Ok(()));
+    }
+
+    /// Whether the microphone is on.
+    pub fn mic_live(&self) -> bool {
+        self.voice.is_live()
+    }
+
+    /// Whether there is a recording (live or kept) in any conversation.
+    pub fn has_recording(&self) -> bool {
+        self.voice.is_recording()
+    }
+
+    /// Whether "discard the recording?" is open.
+    pub fn asking_discard(&self) -> bool {
+        self.voice.is_asking()
+    }
+
+    /// Releases the microphone, keeping the recording.
+    pub fn hold_recording(&mut self) {
+        self.voice.hold();
+    }
+
+    /// Drops the recording, whoever it belongs to (sign-out).
+    pub fn drop_recording(&mut self) {
+        self.voice.cancel();
+    }
+
+    /// Whether the recording bar was drawn since the last call.
+    pub fn take_recording_shown(&mut self) -> bool {
+        std::mem::take(&mut self.recording_shown)
+    }
+
     /// Draws the composer for `conv`.
     #[allow(clippy::too_many_lines)] // one pass: keys, chips, toolbar, input, popup, send
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<ComposerOutput> {
@@ -446,11 +496,13 @@ impl Composer {
                 return out;
             }
         }
-        // A recording belongs to the conversation it started in.
-        if self.voice.is_recording() && !self.voice.is_active(conv) {
-            self.voice.cancel();
+        // A recording belongs to the conversation it started in: elsewhere the microphone is
+        // released, and the recording waits there.
+        if self.voice.is_live() && !self.voice.is_active(conv) {
+            self.voice.hold();
         }
         if self.voice.is_active(conv) {
+            self.recording_shown = true;
             match self.voice.show(ui) {
                 crate::voice_rec::Outcome::Recording => {}
                 crate::voice_rec::Outcome::Send(r) => out.push(ComposerOutput::Voice(r)),
@@ -703,10 +755,8 @@ impl Composer {
         if record {
             // The toolbar's microphone button: open the microphone (the official client has no
             // recorder; docs/re/message-actions.md §8).
-            self.notice = match self.voice.start(conv) {
-                Ok(()) => None,
-                Err(e) => Some(crate::voice_rec::error_text(&e)),
-            };
+            let started = self.voice.start(conv);
+            voice_started(&mut self.recording_shown, &mut self.notice, started);
         }
         if let Some(text) = quick_pick {
             new_caret = Some(draft.replace(target.clone(), &text));

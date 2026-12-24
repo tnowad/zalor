@@ -100,6 +100,8 @@ impl WindowSpec {
 }
 
 mod back;
+mod leave;
+use leave::Leave;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
@@ -227,6 +229,10 @@ pub struct UiApp {
     held_open: Option<HeldOpen>,
     /// The "Send to..." picker for files from "Open with".
     send_to: Option<SendToDialog>,
+    /// Where the user was going when "discard the recording?" came up.
+    leaving: Option<Leave>,
+    /// The last frame showed the recording bar.
+    recording_visible: bool,
 }
 
 impl UiApp {
@@ -311,6 +317,8 @@ impl UiApp {
             send_files_since: None,
             held_open: None,
             send_to: None,
+            leaving: None,
+            recording_visible: false,
             lifecycle: Lifecycle::new(surface),
             activator: Box::<crate::activation::NativeActivator>::default(),
             window,
@@ -629,6 +637,8 @@ impl UiApp {
                 desktop.hooks.started();
             }
         }
+        // Before the requests too: one of them may show the window again.
+        self.release_unseen_mic();
         let mut effects = std::mem::take(&mut self.pending);
         let was_open = self.lifecycle.is_open();
 
@@ -703,6 +713,7 @@ impl UiApp {
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
             self.apply_effects(ctx, effects);
         }
+        self.release_unseen_mic();
         self.sync();
         self.sync_app_prefs(ctx);
     }
@@ -730,8 +741,8 @@ impl UiApp {
         // A notification click only shows the window for a hidden chat: opening it would get
         // past its PIN.
         if !core.state().is_hidden(&held.conv) {
-            let follow_ups = core.state_mut().open_conversation(&held.conv);
-            core.dispatch_all(follow_ups);
+            let to = Leave::chat(held.conv, None, Some(Section::Messages));
+            self.leave(core, to);
         }
     }
 
@@ -984,6 +995,9 @@ impl UiApp {
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
+            // The next account must not find it.
+            self.conversation.composer_mut().drop_recording();
+            self.leaving = None;
         }
         self.account = account;
     }
@@ -1085,6 +1099,7 @@ impl UiApp {
         }
         self.prefs.zoom = ui.ctx().zoom_factor();
         self.prefs.info_open = self.info_open;
+        self.after_recording_bar(ui.ctx());
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
@@ -1527,6 +1542,14 @@ impl UiApp {
         {
             return;
         }
+        let leaves = match action {
+            Action::FocusSearch => self.mode.single_pane(),
+            Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => true,
+            _ => false,
+        };
+        if leaves && self.asks_before_leaving(Leave::Shortcut(action)) {
+            return;
+        }
         match action {
             Action::ShowShortcuts => {
                 self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
@@ -1618,13 +1641,7 @@ impl UiApp {
             None
         };
         match rail_action {
-            Some(RailAction::Section(section)) => {
-                if section == Section::Cloud && self.section != Section::Cloud {
-                    self.enter_cloud(core);
-                }
-                self.section = section;
-                self.noti_open = false;
-            }
+            Some(RailAction::Section(section)) => self.leave(core, Leave::Section(section)),
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
             Some(RailAction::Cloud) => {
@@ -1634,9 +1651,7 @@ impl UiApp {
                     .find(|c| c.special == zalor_model::SpecialChat::MyCloud)
                     .map(|c| c.id.clone());
                 if let Some(conv) = cloud {
-                    self.section = Section::Messages;
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
+                    self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
                 }
             }
             Some(RailAction::ToggleSidebar) => {
@@ -1810,12 +1825,18 @@ impl UiApp {
             Self::banner_action(core, &mut self.app_prefs, action);
         }
         self.chat_list.favorites = self.app_prefs.favorites.clone();
-        if let Some(conv) = self.chat_list.show(ui, core.state()) {
-            let commands = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(commands);
-        }
-        if let Some(jump) = self.chat_list.drive(ui.ctx(), core) {
-            self.pending_jump = Some((jump, time_fmt::now()));
+        let picked = self.chat_list.show(ui, core.state());
+        let jump = self.chat_list.drive(ui.ctx(), core);
+        match picked {
+            Some(conv) => {
+                let msg = jump.filter(|(c, _)| *c == conv).map(|(_, m)| m);
+                self.leave(core, Leave::chat(conv, msg, None));
+            }
+            None => {
+                if let Some(jump) = jump {
+                    self.pending_jump = Some((jump, time_fmt::now()));
+                }
+            }
         }
         let mutes = self.chat_list.take_mutes();
         self.apply_mutes(mutes);
@@ -1833,9 +1854,7 @@ impl UiApp {
             match action {
                 NotiAction::Back => self.noti_open = false,
                 NotiAction::Jump(conv, msg) => {
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
-                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                    self.leave(core, Leave::chat(conv, Some(msg), None));
                 }
                 NotiAction::MarkMentionRead(conv, msg) => {
                     core.state_mut().dismiss_mention(&conv, &msg);
@@ -1866,12 +1885,8 @@ impl UiApp {
     /// scrolls to the message it was made from.
     fn todo_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         if let Some(open) = self.todo.pane(ui, core) {
-            let commands = core.state_mut().open_conversation(&open.conv);
-            core.dispatch_all(commands);
-            self.section = Section::Messages;
-            if let Some(msg) = open.msg {
-                self.pending_jump = Some(((open.conv, msg), time_fmt::now()));
-            }
+            let to = Leave::chat(open.conv, open.msg, Some(Section::Messages));
+            self.leave(core, to);
         }
     }
 
@@ -1881,9 +1896,7 @@ impl UiApp {
         for action in self.starred.show(ui, core.state()) {
             match action {
                 StarAction::Jump(conv, msg) => {
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
-                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                    self.leave(core, Leave::chat(conv, Some(msg), None));
                 }
                 StarAction::Unstar(conv, msg) => {
                     core.state_mut().unstar(&conv, &msg);
@@ -2316,8 +2329,7 @@ impl UiApp {
                             None
                         }
                         ConversationAction::Back => {
-                            core.state_mut().close_conversation();
-                            self.info_drawer = false;
+                            self.leave(core, Leave::CloseChat);
                             None
                         }
                     };
