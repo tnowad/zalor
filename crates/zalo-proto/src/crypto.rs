@@ -118,7 +118,7 @@ impl CbcKey {
 }
 
 /// Lower-case hex MD5 of `data` (`CryptoJS` `MD5(s).toString()`).
-pub(crate) fn md5_hex(data: &[u8]) -> String {
+pub fn md5_hex(data: &[u8]) -> String {
     hex_lower(&Md5::digest(data))
 }
 
