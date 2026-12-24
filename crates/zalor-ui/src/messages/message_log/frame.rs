@@ -87,7 +87,7 @@ impl MessageLog {
             .wrapping_add(self.expanded_rev << 52)
             .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
-        let holes: Vec<u64> = state.history_gaps(conv).into_iter().map(|g| g.0).collect();
+        let ranges = state.verified_ranges(conv);
         // A switch of the input mode waits for a fling to end, as measuring does.
         let touch = match &self.rows {
             Some(rows)
@@ -100,8 +100,9 @@ impl MessageLog {
         if !self
             .rows
             .as_ref()
-            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, &holes, touch))
+            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, ranges, touch))
         {
+            let holes: Vec<u64> = state.history_gaps(conv).into_iter().map(|g| g.0).collect();
             self.rows = Some(Rows::build(
                 conv,
                 window,
@@ -110,7 +111,8 @@ impl MessageLog {
                 width,
                 board,
                 divider,
-                holes,
+                &holes,
+                ranges.to_vec(),
                 touch,
                 &|m| state.not_encrypted(m.server_id.as_ref(), &m.body),
                 &self.expanded,

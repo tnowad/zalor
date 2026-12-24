@@ -147,6 +147,14 @@ impl State {
         self.history_queries.rev += 1;
     }
 
+    /// The verified stretches of `conv`: [`Self::history_gaps`] changes only with these and the
+    /// window.
+    pub fn verified_ranges(&self, conv: &ConvId) -> &[(u64, u64)] {
+        self.segments
+            .get(conv)
+            .map_or(&[], |segment| segment.ranges.as_slice())
+    }
+
     /// The messages of a group (by row id) before which some may be missing: the server's
     /// verified stretches ([`crate::segments::SegmentLog`]) start there, after the message in
     /// front of them.

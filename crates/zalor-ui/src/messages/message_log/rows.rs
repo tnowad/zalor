@@ -179,8 +179,8 @@ pub(super) struct Rows {
     pub(super) touch: bool,
     /// The row id the "new messages" divider sits above.
     pub(super) divider: Option<u64>,
-    /// The row ids before which messages may be missing.
-    pub(super) holes: Vec<u64>,
+    /// [`zalor_model::State::verified_ranges`] the pills for missing messages were placed from.
+    pub(super) ranges: Vec<(u64, u64)>,
     /// Height of the block above the first row ([`HEADER`] or [`INTRO_HEIGHT`]).
     pub(super) header: f32,
     /// The rows that start a day, for the sticky day pill.
@@ -207,7 +207,8 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
-        holes: Vec<u64>,
+        holes: &[u64],
+        ranges: Vec<(u64, u64)>,
         touch: bool,
         plain: &dyn Fn(&Message) -> bool,
         expanded: &HashSet<u64>,
@@ -269,7 +270,7 @@ impl Rows {
             board,
             touch,
             divider,
-            holes,
+            ranges,
             header,
             day_starts,
             unscanned: specs.len(),
@@ -291,12 +292,12 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
-        holes: &[u64],
+        ranges: &[(u64, u64)],
         touch: bool,
     ) -> bool {
         self.touch == touch
             && self.divider == divider
-            && self.holes == holes
+            && self.ranges == ranges
             && self.conv == *conv
             && self.rev == window.rev()
             && self.group == group
