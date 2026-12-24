@@ -110,7 +110,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
-      # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/perf_tests.rs).
+      # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/ui_tests/perf_tests.rs).
       # --workspace --all-targets as above, so that nothing is built a second time (`-p zalor-ui`
       # selects other features and rebuilds).
       - run: cargo test --workspace --all-targets --locked perf_ -- --ignored

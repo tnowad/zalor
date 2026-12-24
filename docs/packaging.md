@@ -122,8 +122,9 @@ packaging/appimage/build-appimage.sh                  # -> target/packages/zalor
 packaging/appimage/build-appimage.sh BIN_DIR OUT_DIR  # explicit paths
 ```
 
-The script uses `appimagetool` from `PATH` or `$APPIMAGETOOL`, otherwise it downloads the
-continuous build into `~/.cache/zalor-packaging/`. It bundles only `zalor-desktop` (the host
+The script uses `appimagetool` from `PATH` or `$APPIMAGETOOL`, otherwise it downloads a
+pinned `appimagetool` and AppImage runtime into `~/.cache/zalor-packaging/` and checks their
+SHA-256 (the versions and checksums are in the script). It bundles only `zalor-desktop` (the host
 provides glibc, libdbus, libasound and the graphics stack), so build on an old distribution for
 wide compatibility; CI uses Ubuntu 24.04 (glibc 2.39). `libasound.so.2` is deliberately not
 bundled: it is on the AppImage
@@ -174,8 +175,8 @@ to be justified by a feature, which voice calls are. Lint with
 
 ### Arch Linux
 
-`packaging/arch/PKGBUILD` builds the `v$pkgver` tag tarball from GitHub and installs both
-binaries. To build the current commit (`git archive HEAD`, offline; `REF=v0.1.0` for a tag) instead:
+`packaging/arch/PKGBUILD` builds the `v$_version` tag tarball from GitHub and installs both
+binaries. `_version` is the version in `Cargo.toml`; `pkgver` is the same without the `-`. To build the current commit (`git archive HEAD`, offline; `REF=v0.1.0` for a tag) instead:
 
 ```sh
 packaging/arch/build-local.sh            # -> target/packages/arch/zalor-<ver>-1-<arch>.pkg.tar.zst
@@ -185,7 +186,7 @@ namcap target/packages/arch/zalor-*.pkg.tar.zst
 ```
 
 It packs `git archive` output as the tarball the PKGBUILD expects, so makepkg skips the download.
-For a release: bump `pkgver`, tag, then `updpkgsums` to replace `SKIP` with the tarball hash.
+For a release: bump `_version`, tag, then `updpkgsums` to replace `SKIP` with the tarball hash.
 The same file works for the AUR once the repository URL is real.
 
 ### Debian (.deb) and Fedora/RHEL (.rpm)
@@ -297,21 +298,22 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
 
 ## Releasing
 
-1. Bump `version` in `[workspace.package]` (root `Cargo.toml`), `pkgver` in the PKGBUILD and add
+1. Bump `version` in `[workspace.package]` (root `Cargo.toml`), `_version` in the PKGBUILD and add
    a `<release>` to the metainfo.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` checks the tag against the workspace version, builds:
    - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`
      and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
-   - Arch package (x86_64, in an `archlinux:base-devel` container, with `pkgver` set to the
-     tag's version without the `-`; allowed to fail like Flatpak);
+   - Arch package (x86_64, in an `archlinux:base-devel` container, with `_version` set to the
+     workspace version; allowed to fail like Flatpak);
    - macOS universal (`macos-15`): dmg and CLI tarball;
    - Windows x86_64: NSIS installer and zip;
    and creates a **draft** release with all files and `SHA256SUMS`. The notes are the version's
    section of `CHANGELOG.md` (`## <version>`), or GitHub's generated notes without one.
    Versions with a `-` suffix (`0.2.0-rc.1`) are marked as pre-releases. Re-running the
-   workflow for an existing release re-uploads the files.
+   workflow while the release is still a draft re-uploads the files; once published, the run fails
+   and leaves them alone.
 4. Review the draft and publish it.
 
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run

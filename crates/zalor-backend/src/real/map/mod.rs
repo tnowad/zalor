@@ -423,6 +423,9 @@ mod tests {
             line(false, "Lan"),
             ("Lan voted in the poll: Địa điểm".into(), Some(5))
         );
+        // The account's own name follows the window's language.
+        let you = zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::Vi, || line(true, "Lan"));
+        assert_eq!(you.0, "Bạn voted in the poll: Địa điểm");
     }
 
     /// Every content type maps to its model body; quotes and spans make rich text, and a call

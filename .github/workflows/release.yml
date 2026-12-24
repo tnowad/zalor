@@ -173,7 +173,7 @@ jobs:
     # release job only requires the other packages).
     continue-on-error: true
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:da1a416ff36581a49002a90a5c02450b0b402f3c7334a3810e359d845ae293dd
       options: --privileged
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -202,7 +202,8 @@ jobs:
     # As with Flatpak, a failure here does not hold back the release.
     continue-on-error: true
     container:
-      image: archlinux:base-devel
+      # base-devel of 2026-12-24; pacman -Syu brings it up to date.
+      image: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     defaults:
@@ -222,8 +223,7 @@ jobs:
           persist-credentials: false
       - name: Build the package (packaging/arch/PKGBUILD)
         run: |
-          # Arch allows no "-" in pkgver.
-          sed -i "s/^pkgver=.*/pkgver=${VERSION//-/}/" packaging/arch/PKGBUILD
+          sed -i "s/^_version=.*/_version=$VERSION/" packaging/arch/PKGBUILD
           # makepkg refuses to run as root, and its builder gets no sudo: dependencies first.
           (source packaging/arch/PKGBUILD && pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}")
           useradd --create-home builder
@@ -472,7 +472,11 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG is already published: its files are not replaced"
+              exit 1
+            fi
             gh release upload "$TAG" dist/* --clobber
           else
             flags=(--draft --verify-tag --title "zalor $VERSION")

@@ -116,7 +116,7 @@ The client makes these lines itself from the controls. They are not chat message
   - **join with the account:** list the group from the event, then refresh it.
 - **Lines:** `content::group_event_text` follows §5.
 - **UI:**
-  - the chat-list header button and `crates/zalor-ui/src/new_group.rs`;
+  - the chat-list header button and `crates/zalor-ui/src/groups/new_group.rs`;
   - the candidates are recent 1-1 chats (newest first), then known profiles.
 
 ## 7. Live test (by hand, with a throwaway account)

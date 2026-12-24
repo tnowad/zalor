@@ -3,156 +3,6 @@
 
 use super::*;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::real::files::media::{keep_missing, keep_picture};
-    use crate::real::files::{media_cache::MediaCache, resp_cache::RespCache};
-
-    /// What a download brings after the sign-in ended is not written: the picture cache, the
-    /// "not found" list and a decrypted video.
-    #[test]
-    fn nothing_is_written_once_the_fence_is_closed() {
-        let dir = zalo_client::testing::TempDir::new("zalor-fence");
-        let cache = MediaCache::new(dir.path().join("media"));
-        let missing = RespCache::open(Some(dir.path().join("404.json")));
-        let video = dir.path().join("video.mp4");
-        std::fs::write(&video, b"encrypted").unwrap();
-        let open = Fence::default();
-        let closed = Fence::default();
-        closed.close();
-
-        keep_picture(&closed, &cache, "late", b"picture");
-        keep_missing(&closed, &missing, "https://f.test/late", 100);
-        assert_eq!(
-            write_decrypted(&closed, &video, b"plain"),
-            Err("signed out".to_owned())
-        );
-        assert_eq!(cache.get("late"), None);
-        assert!(!missing.has("https://f.test/late", 100));
-        assert!(!dir.path().join("404.json").exists());
-        assert_eq!(std::fs::read(&video).unwrap(), b"encrypted");
-
-        keep_picture(&open, &cache, "late", b"picture");
-        keep_missing(&open, &missing, "https://f.test/late", 100);
-        write_decrypted(&open, &video, b"plain").unwrap();
-        assert_eq!(cache.get("late"), Some(b"picture".to_vec()));
-        assert!(missing.has("https://f.test/late", 100));
-        assert_eq!(std::fs::read(&video).unwrap(), b"plain");
-    }
-
-    /// Closing does not wait for a write under way (it runs on the backend's loop); waiting
-    /// does, so that sign-out removes files only after it has finished.
-    #[test]
-    fn waiting_lasts_until_the_write_under_way_has_finished() {
-        let fence = Fence::default();
-        let (started_tx, started) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel::<()>();
-        let writing = {
-            let fence = fence.clone();
-            std::thread::spawn(move || {
-                fence.write(|| {
-                    started_tx.send(()).unwrap();
-                    released.recv().unwrap();
-                })
-            })
-        };
-        started.recv().unwrap();
-        let (closed_tx, closed) = std::sync::mpsc::channel();
-        let (done_tx, done) = std::sync::mpsc::channel();
-        let signing_out = {
-            let fence = fence.clone();
-            std::thread::spawn(move || {
-                fence.close();
-                closed_tx.send(()).unwrap();
-                fence.wait();
-                done_tx.send(()).unwrap();
-            })
-        };
-        closed
-            .recv_timeout(Duration::from_secs(10))
-            .expect("closing does not wait for the write");
-        assert!(done.recv_timeout(Duration::from_millis(50)).is_err());
-        release.send(()).unwrap();
-        done.recv_timeout(Duration::from_secs(10)).unwrap();
-        writing.join().unwrap();
-        signing_out.join().unwrap();
-    }
-
-    /// A cancelled download stops at its next await and its partial file goes with it.
-    #[tokio::test]
-    async fn cancel_aborts_a_tracked_download_and_removes_its_partial_file() {
-        let dir = zalo_client::testing::TempDir::new("zalor-cancel");
-        let path = dir.path().join("half.part");
-        std::fs::write(&path, b"half").unwrap();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let guard = Partial(Some(path.clone()));
-        let url = "https://f.test/cancel-me".to_owned();
-        spawn_tracked(&url, async move {
-            let _guard = guard;
-            let _ = started_tx.send(());
-            std::future::pending::<()>().await;
-        });
-        started_rx.await.unwrap();
-        assert!(path.exists());
-        assert!(stop(&url));
-        for _ in 0..100 {
-            if !path.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert!(!path.exists(), "the partial file is removed");
-        assert!(!stop(&url), "nothing left to stop");
-    }
-
-    /// A finished download leaves the registry, and a kept file survives its guard.
-    #[tokio::test]
-    async fn a_finished_download_untracks_itself() {
-        let dir = zalo_client::testing::TempDir::new("zalor-keep");
-        let path = dir.path().join("whole.bin");
-        std::fs::write(&path, b"x").unwrap();
-        let guard = Partial(Some(path.clone()));
-        let url = "https://f.test/finish".to_owned();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        spawn_tracked(&url, async move {
-            guard.keep();
-            let _ = tx.send(());
-        });
-        rx.await.unwrap();
-        for _ in 0..100 {
-            if !stop(&url) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert!(!stop(&url));
-        assert!(path.exists());
-    }
-
-    /// An aborted download frees its URL: the waiter takes it over.
-    #[tokio::test]
-    async fn an_aborted_claim_passes_to_the_waiter() {
-        let all = InFlight::default();
-        let held = all.claim("u").await;
-        let owner = tokio::spawn(async move {
-            let _held = held;
-            std::future::pending::<()>().await;
-        });
-        let other = all.claim("another").await;
-        let waiter = tokio::spawn({
-            let all = all.clone();
-            async move { drop(all.claim("u").await) }
-        });
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished());
-        owner.abort();
-        waiter.await.unwrap();
-        drop(other);
-        assert!(all.map().is_empty());
-    }
-}
-
 /// The downloads that can be cancelled: file saves and opens, and video fetches, by URL.
 pub(super) static RUNNING: Mutex<Option<HashMap<String, AbortHandle>>> = Mutex::new(None);
 
@@ -354,5 +204,155 @@ impl Drop for Partial {
         if let Some(path) = self.0.take() {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::real::files::media::{keep_missing, keep_picture};
+    use crate::real::files::{media_cache::MediaCache, resp_cache::RespCache};
+
+    /// What a download brings after the sign-in ended is not written: the picture cache, the
+    /// "not found" list and a decrypted video.
+    #[test]
+    fn nothing_is_written_once_the_fence_is_closed() {
+        let dir = zalo_client::testing::TempDir::new("zalor-fence");
+        let cache = MediaCache::new(dir.path().join("media"));
+        let missing = RespCache::open(Some(dir.path().join("404.json")));
+        let video = dir.path().join("video.mp4");
+        std::fs::write(&video, b"encrypted").unwrap();
+        let open = Fence::default();
+        let closed = Fence::default();
+        closed.close();
+
+        keep_picture(&closed, &cache, "late", b"picture");
+        keep_missing(&closed, &missing, "https://f.test/late", 100);
+        assert_eq!(
+            write_decrypted(&closed, &video, b"plain"),
+            Err("signed out".to_owned())
+        );
+        assert_eq!(cache.get("late"), None);
+        assert!(!missing.has("https://f.test/late", 100));
+        assert!(!dir.path().join("404.json").exists());
+        assert_eq!(std::fs::read(&video).unwrap(), b"encrypted");
+
+        keep_picture(&open, &cache, "late", b"picture");
+        keep_missing(&open, &missing, "https://f.test/late", 100);
+        write_decrypted(&open, &video, b"plain").unwrap();
+        assert_eq!(cache.get("late"), Some(b"picture".to_vec()));
+        assert!(missing.has("https://f.test/late", 100));
+        assert_eq!(std::fs::read(&video).unwrap(), b"plain");
+    }
+
+    /// Closing does not wait for a write under way (it runs on the backend's loop); waiting
+    /// does, so that sign-out removes files only after it has finished.
+    #[test]
+    fn waiting_lasts_until_the_write_under_way_has_finished() {
+        let fence = Fence::default();
+        let (started_tx, started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let writing = {
+            let fence = fence.clone();
+            std::thread::spawn(move || {
+                fence.write(|| {
+                    started_tx.send(()).unwrap();
+                    released.recv().unwrap();
+                })
+            })
+        };
+        started.recv().unwrap();
+        let (closed_tx, closed) = std::sync::mpsc::channel();
+        let (done_tx, done) = std::sync::mpsc::channel();
+        let signing_out = {
+            let fence = fence.clone();
+            std::thread::spawn(move || {
+                fence.close();
+                closed_tx.send(()).unwrap();
+                fence.wait();
+                done_tx.send(()).unwrap();
+            })
+        };
+        closed
+            .recv_timeout(Duration::from_secs(10))
+            .expect("closing does not wait for the write");
+        assert!(done.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        done.recv_timeout(Duration::from_secs(10)).unwrap();
+        writing.join().unwrap();
+        signing_out.join().unwrap();
+    }
+
+    /// A cancelled download stops at its next await and its partial file goes with it.
+    #[tokio::test]
+    async fn cancel_aborts_a_tracked_download_and_removes_its_partial_file() {
+        let dir = zalo_client::testing::TempDir::new("zalor-cancel");
+        let path = dir.path().join("half.part");
+        std::fs::write(&path, b"half").unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let guard = Partial(Some(path.clone()));
+        let url = "https://f.test/cancel-me".to_owned();
+        spawn_tracked(&url, async move {
+            let _guard = guard;
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.unwrap();
+        assert!(path.exists());
+        assert!(stop(&url));
+        for _ in 0..100 {
+            if !path.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!path.exists(), "the partial file is removed");
+        assert!(!stop(&url), "nothing left to stop");
+    }
+
+    /// A finished download leaves the registry, and a kept file survives its guard.
+    #[tokio::test]
+    async fn a_finished_download_untracks_itself() {
+        let dir = zalo_client::testing::TempDir::new("zalor-keep");
+        let path = dir.path().join("whole.bin");
+        std::fs::write(&path, b"x").unwrap();
+        let guard = Partial(Some(path.clone()));
+        let url = "https://f.test/finish".to_owned();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        spawn_tracked(&url, async move {
+            guard.keep();
+            let _ = tx.send(());
+        });
+        rx.await.unwrap();
+        for _ in 0..100 {
+            if !stop(&url) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!stop(&url));
+        assert!(path.exists());
+    }
+
+    /// An aborted download frees its URL: the waiter takes it over.
+    #[tokio::test]
+    async fn an_aborted_claim_passes_to_the_waiter() {
+        let all = InFlight::default();
+        let held = all.claim("u").await;
+        let owner = tokio::spawn(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        let other = all.claim("another").await;
+        let waiter = tokio::spawn({
+            let all = all.clone();
+            async move { drop(all.claim("u").await) }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+        owner.abort();
+        waiter.await.unwrap();
+        drop(other);
+        assert!(all.map().is_empty());
     }
 }

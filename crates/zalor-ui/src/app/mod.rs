@@ -1,0 +1,1005 @@
+//! [`UiApp`]: the eframe app. Draws the shared model, runs intents and drives the window
+//! lifecycle (open, close to tray, show, quit).
+//!
+//! Client events are applied by the model thread ([`crate::ModelThread`]), not here, so nothing
+//! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
+//! status to the desktop hooks on every pass, with or without a window.
+
+mod desktop;
+#[cfg(test)]
+use desktop::{counted_unread, counted_unread_with, left_out};
+use desktop::{discard_copies, send_snapshot};
+mod actions;
+pub(crate) mod frame_stats;
+pub(crate) mod lifecycle;
+pub(crate) mod model;
+mod screens;
+pub mod shortcuts;
+pub(crate) mod window_state;
+pub(crate) mod wiring;
+
+use crate::ownerless::{self, Ownerless};
+use crate::time_fmt::Instant;
+use std::sync::Arc;
+
+use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use zalor_model::{Command, ConvId, MsgId, Session, State, Timestamp};
+
+use crate::app_prefs::{AppPrefs, ThemeChoice};
+use crate::attach::AttachUi;
+use crate::backup_ui::BackupStatus;
+use crate::banners::{self, BannerAction};
+use crate::call_bar::{self, CallAction};
+use crate::chat_list::ChatList;
+use crate::contacts::{ContactsAction, ContactsView};
+use crate::conversation::{Chrome, ConversationAction, ConversationView};
+use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
+use crate::frame_stats::FrameStats;
+use crate::group_admin::GroupAdminUi;
+use crate::group_call_add::AddPicker;
+use crate::group_invite::GroupInviteUi;
+use crate::group_tools::GroupToolsUi;
+use crate::i18n::Lang;
+use crate::info_panel::{self, InfoPanel};
+use crate::layout::{self, LayoutMode, UiPrefs};
+use crate::lifecycle::{Effect, Lifecycle, Surface};
+use crate::login::{LoginAction, LoginScreen};
+use crate::message_log::LogAction;
+use crate::model::{ModelCore, SharedModel};
+use crate::my_docs_ui::{DocsAction, MyDocs};
+use crate::noti_center::{NotiAction, NotiCenter};
+use crate::rail::{self, RailAction, Section};
+use crate::send_to::{SendToDialog, SendToOutcome};
+use crate::settings_ui::SettingsState;
+use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
+use crate::shortcuts::Action;
+use crate::starred_list::{StarAction, StarredList};
+use crate::video_view::VideoView;
+use crate::window_state::WindowState;
+use crate::{image_viewer, media, theme, time_fmt};
+
+/// The document viewport that holds the UI under a windowless root.
+pub(crate) fn document_id() -> ViewportId {
+    ViewportId::from_hash_of("zalor-main-window")
+}
+
+/// The login page background (light theme): a pale tint of the brand indigo.
+const LOGIN_BG: Color32 = Color32::from_rgb(0xe8, 0xf3, 0xff);
+
+/// The gap between the list header and the Contacts navigation under it.
+const NAV_GAP: f32 = 7.0;
+
+/// How many painted frames with the window open count as "the window is up" for the start guard.
+const READY_FRAMES: u8 = 3;
+
+/// Title, app id and size of the window.
+#[derive(Clone)]
+pub(crate) struct WindowSpec {
+    pub title: String,
+    pub app_id: String,
+}
+
+zalo_redact::redacted_debug!(
+    struct WindowSpec {}
+);
+
+impl WindowSpec {
+    const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
+
+    /// The builder for a new window. `state` is the saved placement (default size and the
+    /// compositor's position if `None`); `zoom` is the ui zoom the app runs with.
+    pub fn builder(&self, state: Option<&WindowState>, zoom: f32) -> ViewportBuilder {
+        let mut builder = ViewportBuilder::default()
+            .with_title(&self.title)
+            .with_app_id(&self.app_id)
+            .with_min_inner_size(layout::MIN_WINDOW);
+        match state {
+            Some(state) => {
+                let (position, size) = state.builder_units(zoom);
+                builder = builder.with_inner_size(size);
+                if let Some(position) = position {
+                    builder = builder.with_position(position);
+                }
+                if state.maximized {
+                    builder = builder.with_maximized(true);
+                }
+            }
+            None => {
+                builder = builder.with_inner_size(Self::DEFAULT_SIZE);
+            }
+        }
+        builder
+    }
+}
+
+mod back;
+mod leave;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use back::Layer;
+pub(crate) use back::plain_escape;
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
+pub(crate) use back::{Back, escape_key};
+use leave::Leave;
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the window's state"
+)]
+pub struct UiApp {
+    model: SharedModel,
+    login: LoginScreen,
+    chat_list: ChatList,
+    /// A search result's message to scroll to once its conversation has loaded, and when it
+    /// was asked for.
+    pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The Starred tab ([`Section::Starred`]).
+    starred: StarredList,
+    /// The Cloud storage page (My Documents).
+    my_docs: MyDocs,
+    /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
+    noti: NotiCenter,
+    noti_open: bool,
+    /// The To-do board ([`Section::Todo`]).
+    todo: crate::todo_ui::TodoUi,
+    /// The "Auto reply" dialog.
+    auto_reply: crate::autoreply_ui::AutoReplyUi,
+    /// The Tools menu's dialogs ([`crate::tools_menu`]).
+    tools_ui: crate::rail::ToolsUi,
+    /// The translation dialog ([`crate::translate_ui`]).
+    translate_ui: crate::translate_ui::TranslateUi,
+    /// The maintenance popup ([`crate::maintenance_ui`]).
+    maintenance_ui: crate::maintenance_ui::MaintenanceUi,
+    conversation: ConversationView,
+    contacts: ContactsView,
+    info: InfoPanel,
+    /// Photos, files, cards and screenshots for the open conversation.
+    attach: AttachUi,
+    /// Context-menu file actions waiting on a dialog or a download.
+    #[cfg(not(target_arch = "wasm32"))]
+    file_jobs: crate::files::FileJobs,
+    /// Poll, reminder and note dialogs.
+    tools: GroupToolsUi,
+    admin: GroupAdminUi,
+    invite: GroupInviteUi,
+    card_actions: crate::card_actions::CardActions,
+    qr_scan: crate::qr_scan::QrScan,
+    catalog_ui: crate::catalog_ui::CatalogUi,
+    /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
+    vanish: crate::vanish_ui::VanishUi,
+    my_profile: crate::my_profile_ui::MyProfileUi,
+    /// The app lock (Zalo Lock): the lock screen and the passcode dialogs.
+    lock: crate::app_lock_ui::AppLock,
+    /// A call accepted from a notification while the app was locked: answered after an unlock,
+    /// if it still rings.
+    pending_accept: Option<u32>,
+    /// The PIN question of a hidden chat something tried to open.
+    hidden_gate: crate::hidden_chats::PinGate,
+    /// The docked info panel's toggle (wide layout).
+    info_open: bool,
+    /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
+    info_drawer: bool,
+    /// The layout of the last drawn frame.
+    mode: LayoutMode,
+    /// Zoom and chat-list width: applied at start, kept current, and reported to the desktop
+    /// hooks when they change (`reported_prefs`).
+    prefs: UiPrefs,
+    reported_prefs: UiPrefs,
+    /// Theme, language, notifications, start-up and mutes: edited in Settings, stored by the app
+    /// (`reported_app_prefs` is what the app last had).
+    app_prefs: AppPrefs,
+    /// Media keys and the desktop's now-playing view.
+    media: crate::media_session::MediaSession,
+    reported_app_prefs: AppPrefs,
+    /// The mutes as the server last had them (or as this window last sent them), to find what
+    /// the user changed since ([`UiApp::sync_mutes`]).
+    mutes_known: crate::mute::MuteList,
+    /// What of the preferences the egui context shows now, so a change is applied once.
+    applied_theme: Option<(ThemeChoice, Option<bool>)>,
+    /// The accent colour the visuals carry now (`None` accent: the default one).
+    applied_accent: Option<SystemAppearance>,
+    /// The app supplied preferences (or the user changed them): apply them to the process.
+    prefs_live: bool,
+    applied_language: Option<Lang>,
+    /// The Settings pages' own state, and the backup job's status as the app last reported it.
+    settings_page: SettingsState,
+    backup_status: BackupStatus,
+    /// The Data & storage page's job and last scan, as the app last reported them.
+    storage_status: crate::StorageStatus,
+    /// The "open this file?" question for unusual extensions.
+    open_gate: crate::storage_ui::OpenGate,
+    stats: FrameStats,
+    section: Section,
+    dialog: Option<Dialog>,
+    /// The expired-session prompt is asking whether to log out.
+    expired_logout: bool,
+    lifecycle: Lifecycle,
+    /// Hands focus to the window with an activation token (Wayland).
+    activator: Box<dyn crate::activation::Activator>,
+    window: WindowSpec,
+    /// The builder of the open document window, kept unchanged while it is open so egui does not
+    /// resize it every pass. `None` while closed.
+    document: Option<ViewportBuilder>,
+    /// The window's live normal placement, and what the app last stored (to report a change once).
+    window_state: WindowState,
+    reported_window_state: WindowState,
+    /// Frames painted with the window open since startup, and whether the app was told the
+    /// window is ready (after the first few frames; see [`UiApp::note_window_frame`]).
+    drawn_since_open: u8,
+    window_ready_sent: bool,
+    /// The account settings were asked for since this sign-in.
+    settings_asked: bool,
+    /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
+    desktop: Option<Desktop>,
+    started: bool,
+    last_status: Option<ShellStatus>,
+    /// Effects decided outside a pass (a failed window open), applied by the next `logic`.
+    pending: Vec<Effect>,
+    /// The pictures of a video call.
+    video: VideoView,
+    /// The "add members" picker of a running group call.
+    add_members: AddPicker,
+    /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
+    launches: Vec<LaunchIntent>,
+    /// The signed-in account of the last frame: what was shared to it does not outlive it.
+    account: Option<String>,
+    /// The latest account to be signed in, kept while nobody is: another one gets none of what
+    /// this window holds for it ([`UiApp::forget_previous_account`]).
+    last_account: Option<String>,
+    /// The question about data without an owner was closed unanswered: not asked again in this
+    /// run.
+    ownerless_later: bool,
+    /// Since when files to send have waited with nobody signed in.
+    send_files_since: Option<i64>,
+    /// A conversation a notification asked for, held while it cannot be opened: the app lock is
+    /// on (opening it would mark it read behind the lock screen), or the chat list is not in yet.
+    held_open: Option<HeldOpen>,
+    /// The "Send to..." picker for files from "Open with".
+    send_to: Option<SendToDialog>,
+    /// Where the user was going when "discard the recording?" came up.
+    leaving: Option<Leave>,
+    /// Where the user was going when a hidden chat asked for its PIN.
+    gated: Option<Leave>,
+    /// The last frame showed the recording bar.
+    recording_visible: bool,
+}
+
+impl UiApp {
+    /// Puts the cursor in the global search box on the next frame, showing the chat list (the
+    /// Messages section, the sidebar unfolded). The shortcut registry's Ctrl+F
+    /// ([`crate::shortcuts::Action::FocusSearch`]) lands here.
+    pub fn focus_search(&mut self) {
+        self.section = Section::Messages;
+        self.prefs.sidebar_collapsed = false;
+        self.chat_list.focus_search();
+    }
+
+    /// A UI over `model`, drawing into a document viewport under a windowless root.
+    pub fn new(model: SharedModel) -> Self {
+        Self::with_surface(
+            model,
+            Surface::Document,
+            WindowSpec {
+                title: "zalor".to_owned(),
+                app_id: "zalor".to_owned(),
+            },
+        )
+    }
+
+    pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
+        Self {
+            model,
+            login: LoginScreen::default(),
+            chat_list: ChatList::default(),
+            pending_jump: None,
+            starred: StarredList::default(),
+            my_docs: MyDocs::default(),
+            noti: NotiCenter::default(),
+            noti_open: false,
+            todo: crate::todo_ui::TodoUi::default(),
+            auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
+            tools_ui: crate::rail::ToolsUi::default(),
+            translate_ui: crate::translate_ui::TranslateUi::default(),
+            maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
+            conversation: ConversationView::default(),
+            contacts: ContactsView::default(),
+            info: InfoPanel::default(),
+            // The composer toolbar drives the attachments and draws the upload chips.
+            attach: {
+                let mut attach = AttachUi::default();
+                attach.show_toolbar = false;
+                attach
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            file_jobs: crate::files::FileJobs::default(),
+            tools: GroupToolsUi::default(),
+            admin: GroupAdminUi::default(),
+            invite: GroupInviteUi::default(),
+            card_actions: crate::card_actions::CardActions::default(),
+            qr_scan: crate::qr_scan::QrScan::default(),
+            catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            vanish: crate::vanish_ui::VanishUi::default(),
+            my_profile: crate::my_profile_ui::MyProfileUi::default(),
+            lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
+            pending_accept: None,
+            hidden_gate: crate::hidden_chats::PinGate::default(),
+            info_open: true,
+            info_drawer: false,
+            mode: LayoutMode::Wide,
+            prefs: UiPrefs::default(),
+            reported_prefs: UiPrefs::default(),
+            app_prefs: AppPrefs::default(),
+            media: crate::media_session::MediaSession::default(),
+            reported_app_prefs: AppPrefs::default(),
+            mutes_known: crate::mute::MuteList::default(),
+            applied_theme: None,
+            applied_accent: None,
+            prefs_live: false,
+            applied_language: None,
+            settings_page: SettingsState::default(),
+            backup_status: BackupStatus::default(),
+            storage_status: crate::StorageStatus::default(),
+            expired_logout: false,
+            open_gate: crate::storage_ui::OpenGate::default(),
+            stats: FrameStats::from_env(),
+            section: Section::default(),
+            dialog: None,
+            launches: Vec::new(),
+            account: None,
+            last_account: None,
+            ownerless_later: false,
+            send_files_since: None,
+            held_open: None,
+            send_to: None,
+            leaving: None,
+            gated: None,
+            recording_visible: false,
+            lifecycle: Lifecycle::new(surface),
+            activator: Box::<crate::activation::NativeActivator>::default(),
+            window,
+            document: None,
+            window_state: WindowState::default(),
+            reported_window_state: WindowState::default(),
+            drawn_since_open: 0,
+            window_ready_sent: false,
+            settings_asked: false,
+            desktop: None,
+            started: false,
+            last_status: None,
+            pending: Vec::new(),
+            video: VideoView::default(),
+            add_members: AddPicker::default(),
+        }
+    }
+
+    /// Adds desktop integration: the app's [`crate::DesktopHooks`] and its request channel.
+    #[must_use]
+    pub fn with_desktop(mut self, desktop: Desktop) -> Self {
+        self.desktop = Some(desktop);
+        self
+    }
+
+    /// Starts with the saved placement of the main window (see [`crate::LaunchOptions::window`]).
+    /// The window's builder restores it, and changes are reported to the hooks as they happen.
+    #[must_use]
+    pub fn with_window_state(mut self, state: WindowState) -> Self {
+        self.window_state = state.sanitized();
+        self.reported_window_state = self.window_state;
+        self
+    }
+
+    /// Starts with the layout preferences the app saved. The caller applies the zoom to the
+    /// egui context ([`crate::launch`] does).
+    #[must_use]
+    pub fn with_prefs(mut self, prefs: UiPrefs) -> Self {
+        self.prefs = prefs.sanitized();
+        self.reported_prefs = self.prefs;
+        self.info_open = self.prefs.info_open;
+        self
+    }
+
+    /// Starts with the app preferences the app stored (the theme and language are already in
+    /// effect, see [`crate::launch`]).
+    #[must_use]
+    pub fn with_app_prefs(mut self, prefs: AppPrefs) -> Self {
+        self.prefs_live = true;
+        self.applied_theme = None;
+        self.applied_language = Some(prefs.effective_language());
+        self.reported_app_prefs = prefs.clone();
+        self.mutes_known = (*prefs.mutes).clone();
+        // A stored passcode locks the window from the first frame.
+        self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
+        self.app_prefs = prefs;
+        self
+    }
+
+    /// The current layout preferences.
+    pub fn prefs(&self) -> UiPrefs {
+        self.prefs
+    }
+
+    pub fn model(&self) -> &SharedModel {
+        &self.model
+    }
+
+    #[cfg(test)]
+    pub(crate) fn video_view(&self) -> &VideoView {
+        &self.video
+    }
+
+    #[cfg(test)]
+    pub(crate) fn video_view_mut(&mut self) -> &mut VideoView {
+        &mut self.video
+    }
+
+    /// Whether the window is open (declared document, or mapped root window).
+    pub fn window_open(&self) -> bool {
+        self.lifecycle.is_open()
+    }
+
+    /// Whether quitting was requested.
+    pub fn quitting(&self) -> bool {
+        self.lifecycle.is_quitting()
+    }
+
+    fn close_to_tray(desktop: &mut Option<Desktop>) -> bool {
+        desktop.as_mut().is_some_and(|d| d.hooks.close_to_tray())
+    }
+
+    /// Counts painted frames with the window open and tells the hooks once the window is up
+    /// (the start guard then knows the start got somewhere and clears its marker).
+    fn note_window_frame(&mut self) {
+        if self.window_ready_sent {
+            return;
+        }
+        let painted = self.lifecycle.is_open()
+            && match self.lifecycle.surface() {
+                Surface::Document => self.document.is_some(),
+                Surface::Root { .. } => true,
+            };
+        if !painted {
+            return;
+        }
+        self.drawn_since_open = self.drawn_since_open.saturating_add(1);
+        if self.drawn_since_open < READY_FRAMES {
+            return;
+        }
+        self.window_ready_sent = true;
+        if let Some(desktop) = &mut self.desktop {
+            desktop.hooks.window_ready();
+        }
+    }
+
+    /// Carries out lifecycle effects and asks for another root pass, which (un)declares the
+    /// document to match.
+    fn apply_effects(&mut self, ctx: &egui::Context, effects: Vec<Effect>) {
+        let target = match self.lifecycle.surface() {
+            Surface::Document => document_id(),
+            Surface::Root { .. } => ViewportId::ROOT,
+        };
+        for effect in effects {
+            match effect {
+                Effect::Window(command) => ctx.send_viewport_cmd_to(target, command),
+                Effect::Activate(token) => {
+                    // Needs the window to exist; a window still being created gets the
+                    // compositor's own focus for a new window.
+                    if !self.activator.activate(target, &token) {
+                        log::debug!("no way to present the activation token for {target:?}");
+                    }
+                }
+                Effect::Exit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+            }
+        }
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// The chat list needs one of the account's settings (the Focused / Other split), so they
+    /// are asked for once per sign-in; the Settings pages ask again after a failure.
+    fn load_account_settings(&mut self, core: &mut ModelCore) {
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            self.settings_asked = false;
+        } else if !self.settings_asked {
+            self.settings_asked = true;
+            let load = core.state_mut().request_privacy();
+            core.dispatch_all(load);
+        }
+    }
+
+    /// Puts the app preferences into effect: the theme and the language of the whole process.
+    fn apply_app_prefs(&mut self, ctx: &egui::Context) {
+        let system = self
+            .desktop
+            .as_mut()
+            .and_then(|d| d.hooks.system_appearance())
+            .unwrap_or_default();
+        let theme = (self.app_prefs.theme, system.dark);
+        if self.applied_theme != Some(theme) {
+            self.applied_theme = Some(theme);
+            ctx.set_theme(theme.0.preference_with(theme.1));
+        }
+        if self.applied_accent.map(|a| a.accent) != Some(system.accent) {
+            self.applied_accent = Some(system);
+            crate::theme::apply_accent(ctx, system.accent);
+        }
+        let lang = self.app_prefs.effective_language();
+        if self.applied_language != Some(lang) {
+            self.applied_language = Some(lang);
+            crate::i18n::set_language(lang);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Hands changed preferences to the app, and takes changes the app made (the tray menu).
+    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults.
+    fn sync_app_prefs(&mut self, ctx: &egui::Context) {
+        let Some(desktop) = &mut self.desktop else {
+            return;
+        };
+        if self.app_prefs != self.reported_app_prefs {
+            desktop.hooks.app_prefs_changed(&self.app_prefs);
+            self.reported_app_prefs = self.app_prefs.clone();
+            self.prefs_live = true;
+        } else if let Some(stored) = desktop.hooks.app_prefs() {
+            self.prefs_live = true;
+            if stored != self.reported_app_prefs {
+                // The app changed them (the tray menu): not a mute decision of the user.
+                self.mutes_known = (*stored.mutes).clone();
+                self.app_prefs = stored.clone();
+                self.reported_app_prefs = stored;
+            }
+        }
+        if self.prefs_live {
+            self.apply_app_prefs(ctx);
+        }
+    }
+
+    /// Declares the document window while the lifecycle says it is open.
+    fn show_document(&mut self, ctx: &egui::Context) {
+        if !self.lifecycle.is_open() {
+            if self.document.take().is_some() {
+                log::debug!("main window closed; the app stays in the tray");
+            }
+            return;
+        }
+        let builder = self
+            .document
+            .get_or_insert_with(|| {
+                // The saved placement (if any) and the zoom it was saved under.
+                self.window
+                    .builder(Some(&self.window_state), self.prefs.zoom)
+            })
+            .clone();
+        // `None` while eframe has blocked a failed open; `on_viewport_open_failed` handles it.
+        let _ = ctx.try_show_viewport_immediate(document_id(), builder, |ui, _class| {
+            self.document_ui(ui);
+        });
+    }
+
+    fn document_ui(&mut self, ui: &mut Ui) {
+        let (focused, minimized, close_requested) = ui.input(|i| {
+            let viewport = i.viewport();
+            self.window_state.observe(
+                viewport.outer_rect.map(|r| r.min),
+                viewport.inner_rect.map(|r| r.size()),
+                i.viewport_rect().size(),
+                viewport.minimized,
+                viewport.maximized,
+                viewport.fullscreen,
+                viewport.native_pixels_per_point,
+                i.pixels_per_point,
+            );
+            (
+                viewport.focused.unwrap_or(i.focused),
+                viewport.minimized,
+                viewport.close_requested(),
+            )
+        });
+        self.lifecycle.observe(Some(focused), minimized);
+        if close_requested {
+            let desktop = &mut self.desktop;
+            let effects = self
+                .lifecycle
+                .close_requested(|| Self::close_to_tray(desktop));
+            self.apply_effects(ui.ctx(), effects);
+            self.sync();
+            if !self.lifecycle.is_open() {
+                return;
+            }
+        }
+        self.sync();
+        self.draw(ui);
+    }
+
+    /// The composer's and the message log's preferences, and what they changed last frame.
+    fn push_chat_prefs(&mut self, ctx: &egui::Context) {
+        if crate::chat_prefs::take_suggestions_off(ctx) {
+            self.app_prefs.sticker_suggest = false;
+        }
+        crate::composer::set_sticker_suggest(ctx, self.app_prefs.sticker_suggest);
+        crate::chat_prefs::set_react_button(ctx, self.app_prefs.react_button);
+        if let Some(emoji) = crate::reactions::take_quick_choice(ctx) {
+            self.app_prefs.quick_reaction = emoji;
+        }
+        crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+    }
+
+    /// Draws the whole window.
+    pub fn draw(&mut self, ui: &mut Ui) {
+        let started = Instant::now();
+        layout::zoom_keys(ui.ctx());
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let lock_wait = started.elapsed();
+        self.follow_account(&core);
+        crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            ui.ctx(),
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
+        if self.lock_gate(ui, &mut core) {
+            // A question left open behind the lock is not asked again after it.
+            self.expired_logout = false;
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
+        if matches!(core.state().session(), Session::SignedIn(_)) {
+            self.open_held(&mut core);
+            self.main_screen(ui, &mut core);
+        } else {
+            self.signed_out_screen(ui, &mut core);
+        }
+        self.expired_prompt(ui.ctx(), &mut core);
+        if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
+            self.viewer_action(action, &mut core);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let commands = self.file_jobs.poll(ui.ctx(), core.state_mut());
+            core.dispatch_all(commands);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
+            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
+            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
+            }
+            None => {}
+        }
+        if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
+            self.section = Section::Messages;
+        }
+        if matches!(core.state().session(), Session::SignedIn(_)) {
+            self.run_launches(ui.ctx(), &mut core);
+        }
+        discard_copies(&self.attach.sent.take_done(core.state()));
+        self.load_account_settings(&mut core);
+        let fetches = media::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+        let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+        self.push_chat_prefs(ui.ctx());
+        core.state_mut()
+            .set_typing_shown(self.app_prefs.show_typing);
+        crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
+        crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
+        crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
+        crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
+        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+            self.app_prefs.sheet_paste = mode;
+        }
+        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
+        let keys = self.media.frame(
+            ui.ctx(),
+            core.state_mut(),
+            self.app_prefs.pause_media_in_calls,
+        );
+        core.dispatch_all(keys);
+        let widgets = crate::widget_card::revision();
+        let fetches = crate::widget_card::after_frame(core.state_mut());
+        if widgets != crate::widget_card::revision() {
+            // A card's layout arrived: the rows with its fallback are measured again.
+            ui.ctx().request_repaint();
+        }
+        core.dispatch_all(fetches);
+        if let Some(sheet) = core.state_mut().take_emoji_sheet() {
+            crate::emoji_art::install(ui.ctx(), sheet);
+        }
+        drop(core);
+        self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What waits for an owner; `history` is whether imported messages do.
+    fn ownerless(&self, history: bool) -> Ownerless {
+        Ownerless::of(
+            self.app_prefs.unowned.as_deref(),
+            self.attach.unowned_banks(),
+            history,
+        )
+    }
+
+    /// Asks the signed-in account, once, whether what an earlier version saved is its own.
+    fn ask_ownerless(&mut self, ctx: &egui::Context, state: &State) {
+        if self.dialog.is_some()
+            || self.ownerless_later
+            || state.session_expired()
+            // It would lie over the buttons of a call.
+            || state.call().is_some()
+            || self.account.is_none()
+            || self.app_prefs.account != self.account
+        {
+            return;
+        }
+        let found = self.ownerless(false);
+        if !found.askable() || self.app_prefs.unowned_declined == found.mark() {
+            return;
+        }
+        match ownerless::ask(ctx, &found) {
+            Some(ownerless::Answer::Mine) => self.claim_ownerless(),
+            Some(ownerless::Answer::NotMine) => self.app_prefs.unowned_declined = found.mark(),
+            Some(ownerless::Answer::Later) => self.ownerless_later = true,
+            None => return,
+        }
+        ctx.request_repaint();
+    }
+
+    fn claim_ownerless(&mut self) {
+        self.attach.claim_banks();
+        self.app_prefs.claim_unowned();
+    }
+
+    fn delete_ownerless(&mut self) {
+        self.attach.delete_unowned_banks();
+        // Written over with nothing: the settings never remove a file.
+        if self.app_prefs.unowned.is_some() {
+            self.app_prefs.unowned = Some(Arc::default());
+        }
+        if self.backup_status.unowned_history
+            && let Some(desktop) = &mut self.desktop
+        {
+            desktop
+                .hooks
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+        }
+    }
+
+    /// Over everything once the server has ended the session: log in again, or log out, which
+    /// removes the account's files.
+    fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !core.state().session_expired() {
+            self.expired_logout = false;
+            return;
+        }
+        match dialogs::session_expired(ctx) {
+            Some(dialogs::Expired::LogIn) => {
+                if let Some(command) = core.state_mut().log_in_again() {
+                    core.dispatch(command);
+                }
+            }
+            Some(dialogs::Expired::LogOut) => self.expired_logout = true,
+            None => {}
+        }
+        if self.expired_logout {
+            match crate::app_lock_ui::confirm_logout(ctx, "zalor-expired-logout-confirm") {
+                Some(crate::components::dialog::Choice::Confirm) => {
+                    self.expired_logout = false;
+                    core.dispatch(Command::Logout);
+                }
+                Some(crate::components::dialog::Choice::Cancel) => self.expired_logout = false,
+                None => {}
+            }
+        }
+    }
+
+    /// What is drawn without an account.
+    fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        self.dialog = None;
+        // Its chats are the account that left.
+        self.drop_send_to();
+        // Not while the session is still being restored: that is when a tap on a notification
+        // that started the app waits.
+        if matches!(core.state().session(), Session::QrLogin(_)) {
+            self.held_open = None;
+        }
+        self.expire_waiting(ui.ctx(), time_fmt::now().millis());
+        Self::signed_out_banners(ui, core);
+        let fill = if ui.visuals().dark_mode {
+            theme::DARK.chat_bg
+        } else {
+            LOGIN_BG
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(fill))
+            .show(ui, |ui| {
+                self.login_screen(ui, core);
+            });
+    }
+
+    /// When the account signs out, drops what was waiting to be sent from it: a share must not
+    /// turn up for whoever signs in next.
+    fn follow_account(&mut self, core: &ModelCore) {
+        let account = match core.state().session() {
+            Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
+            _ => None,
+        };
+        if self.account.is_some() && self.account != account {
+            discard_copies(&crate::platform::drop_shares());
+            self.drop_send_to();
+            self.drop_send_files();
+            self.held_open = None;
+            // The next account must not find it.
+            self.conversation.composer_mut().drop_recording();
+            self.leaving = None;
+            self.gated = None;
+        }
+        if let Some(account) = &account
+            && self.last_account.as_ref() != Some(account)
+        {
+            if self.last_account.is_some() {
+                self.forget_previous_account();
+            }
+            self.last_account = Some(account.clone());
+        }
+        self.attach.set_account(account.as_deref());
+        self.follow_account_prefs(account.as_deref());
+        self.account = account;
+    }
+
+    /// What the views hold in memory is the previous account's: unsent text and recent emoji
+    /// in the composer, searches, open forms and lists. Conversation ids repeat across
+    /// accounts (a friend or a group of both), so none of it may stay.
+    fn forget_previous_account(&mut self) {
+        self.conversation = ConversationView::default();
+        self.chat_list = ChatList::default();
+        self.contacts = ContactsView::default();
+        self.info = InfoPanel::default();
+        self.starred = StarredList::default();
+        self.my_docs = MyDocs::default();
+        self.noti = NotiCenter::default();
+        self.todo = crate::todo_ui::TodoUi::default();
+        self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
+        self.tools_ui = crate::rail::ToolsUi::default();
+        self.translate_ui = crate::translate_ui::TranslateUi::default();
+        self.tools = GroupToolsUi::default();
+        self.admin = GroupAdminUi::default();
+        self.invite = GroupInviteUi::default();
+        self.card_actions = crate::card_actions::CardActions::default();
+        self.qr_scan = crate::qr_scan::QrScan::default();
+        self.catalog_ui = crate::catalog_ui::CatalogUi::default();
+        self.vanish = crate::vanish_ui::VanishUi::default();
+        self.my_profile = crate::my_profile_ui::MyProfileUi::default();
+        self.add_members = AddPicker::default();
+        self.settings_page = SettingsState::default();
+        self.ownerless_later = false;
+        self.pending_jump = None;
+        self.noti_open = false;
+        self.dialog = None;
+    }
+
+    /// Shows the account's own mutes, quick contacts and the like. What another account muted
+    /// is not a decision to send to this one's server ([`Self::sync_mutes`]).
+    fn follow_account_prefs(&mut self, account: Option<&str>) {
+        if self.app_prefs.switch_account(account) {
+            self.mutes_known = (*self.app_prefs.mutes).clone();
+        }
+    }
+
+    /// While nobody is signed in: what was shared or handed over to send is kept for
+    /// [`crate::platform::SIGNED_OUT_SHARE_MS`] only.
+    fn expire_waiting(&mut self, ctx: &egui::Context, now: i64) {
+        let (files, mut next) = crate::platform::shares_wait_signed_out(now);
+        discard_copies(&files);
+        let waiting = self
+            .launches
+            .iter()
+            .any(|l| matches!(l, LaunchIntent::SendFiles(_)));
+        if waiting {
+            let since = *self.send_files_since.get_or_insert(now);
+            if crate::platform::share_too_old(since, now) {
+                self.drop_send_files();
+            } else {
+                let left = since + crate::platform::SIGNED_OUT_SHARE_MS - now;
+                next = Some(next.map_or(left, |n| n.min(left)));
+            }
+        }
+        if let Some(ms) = next {
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms.unsigned_abs()));
+        }
+    }
+
+    /// Forgets the files waiting for the "Send to..." picker.
+    fn drop_send_files(&mut self) {
+        self.send_files_since = None;
+        self.launches.retain(|intent| {
+            let LaunchIntent::SendFiles(files) = intent else {
+                return true;
+            };
+            discard_copies(files);
+            false
+        });
+    }
+}
+
+impl eframe::App for UiApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.shell_logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        match self.lifecycle.surface() {
+            Surface::Document => {
+                let ctx = ui.ctx().clone();
+                self.show_document(&ctx);
+            }
+            Surface::Root { .. } => {
+                // The pass that closed the window to the tray still draws; skip it.
+                if self.lifecycle.is_open() {
+                    self.draw(ui);
+                }
+            }
+        }
+        self.note_window_frame();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_viewport_open_failed(&mut self, failure: &eframe::ViewportOpenFailure) {
+        if failure.viewport_id != document_id() {
+            return;
+        }
+        log::error!(
+            "cannot open the window ({:?}): {}",
+            failure.stage,
+            failure.error
+        );
+        self.document = None;
+        let has_tray = Self::close_to_tray(&mut self.desktop);
+        let effects = self.lifecycle.open_failed(has_tray);
+        if has_tray {
+            log::warn!("zalor stays in the tray; use Show to try again");
+        }
+        self.pending.extend(effects);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on_exit(&mut self) {
+        self.exit();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.exit();
+    }
+}
+
+impl UiApp {
+    /// The shutdown shared by the native and web `on_exit` (whose signatures differ: glow's takes
+    /// a context, wgpu's does not).
+    fn exit(&mut self) {
+        // A last report so a resize made just before the quit is stored.
+        self.sync();
+        if let Some(desktop) = &mut self.desktop {
+            desktop.hooks.exiting();
+        }
+        self.model.lock().dispatch(Command::Shutdown);
+    }
+}
+
+/// A conversation asked for that could not be opened yet.
+struct HeldOpen {
+    conv: ConvId,
+    /// Since when the chat list has been waited on, and the chat that was open then.
+    waiting: Option<(i64, Option<ConvId>)>,
+}
+
+/// How long a notification's conversation is waited for.
+const OPEN_WAIT_MS: i64 = 30_000;
+
+#[cfg(test)]
+mod tests;

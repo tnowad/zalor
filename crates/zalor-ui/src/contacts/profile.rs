@@ -1,12 +1,14 @@
 //! The profile dialog: picture, name, what the person shares (phone, birthday, status), the
 //! groups in common and the actions (message, friend request, block, diary).
 
+use crate::tokens::{pad, space, text};
 use egui::{RichText, Sense, Ui, vec2};
 use zalor_model::{ConvId, Gender, OfficialInfo, Relation, SpecialChat, State, UserId};
 
 use super::ContactsAction;
 use super::pages::{default_greeting, request_error_text};
 use crate::components::button::Button;
+use crate::components::dialog::{Choice, Footer};
 use crate::components::loading;
 use crate::components::text_area::TextArea;
 use crate::i18n::{t, tf};
@@ -30,17 +32,99 @@ impl ProfileDialog {
     pub fn show(&mut self, ctx: &egui::Context, state: &State) -> (Vec<ContactsAction>, bool) {
         let mut actions = Vec::new();
         let mut done = false;
-        let ((), closed) = modal::show(
+        let (pressed, closed) = modal::show_form(
             ctx,
             "zalor-profile",
             t("profile.title"),
             400.0,
             true,
-            |ui| {
-                done = self.body(ui, state, &mut actions);
-            },
+            &mut (&mut *self, &mut actions),
+            |ui, (this, actions)| done = this.body(ui, state, actions),
+            |ui, (this, actions)| this.footer(ui, state, actions),
         );
-        (actions, closed || done)
+        (actions, closed || done || pressed)
+    }
+
+    fn relation(&self, state: &State) -> Relation {
+        let contacts = state.contacts();
+        if contacts.is_sent(&self.user) {
+            Relation::RequestSent
+        } else if contacts.is_received(&self.user) {
+            Relation::RequestReceived
+        } else {
+            contacts
+                .details(&self.user)
+                .map_or(Relation::Stranger, |d| d.relation)
+        }
+    }
+
+    /// The card's main action, which stays in view: sending the request being written,
+    /// answering the one received, or else a message. Returns whether the dialog is done.
+    fn footer(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) -> bool {
+        let user = self.user.clone();
+        if state.account().is_some_and(|a| a.user_id == user) {
+            return false;
+        }
+        let contacts = state.contacts();
+        let busy = contacts.is_busy(&user);
+        let relation = self.relation(state);
+        if !self.official(state) {
+            if relation == Relation::Stranger
+                && let Some(text) = &self.greeting
+            {
+                let choice = Footer::new(t("contacts.send_request"))
+                    .enabled(!busy)
+                    .show(ui);
+                match choice {
+                    Some(Choice::Confirm) => actions.push(ContactsAction::Send {
+                        user,
+                        message: text.clone(),
+                    }),
+                    Some(Choice::Cancel) => self.greeting = None,
+                    None => {}
+                }
+                return false;
+            }
+            if relation == Relation::RequestReceived {
+                let choice = Footer::new(t("contacts.accept"))
+                    .cancel_label(t("contacts.decline"))
+                    .enabled(!busy)
+                    .show(ui);
+                match choice {
+                    Some(Choice::Confirm) => actions.push(ContactsAction::Accept(user)),
+                    Some(Choice::Cancel) => actions.push(ContactsAction::Decline(user)),
+                    None => {}
+                }
+                return false;
+            }
+        }
+        let message = Footer::new(t("contacts.message"))
+            .without_cancel()
+            .show(ui)
+            .is_some();
+        if message {
+            actions.push(self.message(state));
+        }
+        message
+    }
+
+    /// Whether this is an Official Account, which has no friendship.
+    fn official(&self, state: &State) -> bool {
+        let details = state.contacts().details(&self.user);
+        let special = state
+            .direct_conversation(&self.user)
+            .and_then(|c| state.conversation(c))
+            .map(|c| c.special);
+        details.and_then(|d| d.official.as_ref()).is_some()
+            || matches!(special, Some(SpecialChat::Official { .. }))
+    }
+
+    fn message(&self, state: &State) -> ContactsAction {
+        ContactsAction::Message {
+            user: self.user.clone(),
+            name: name_of(state, &self.user),
+            avatar: avatar_of(state, &self.user),
+        }
     }
 
     #[allow(clippy::too_many_lines)] // one dialog, top to bottom
@@ -50,29 +134,8 @@ impl ProfileDialog {
         let contacts = state.contacts();
         let details = contacts.details(&user);
         let card = details.and_then(|d| d.card.as_ref());
-        let profile = state.profile(&user);
-        let name = card
-            .map(|c| c.name.as_str())
-            .filter(|n| !n.is_empty())
-            .or_else(|| profile.map(|p| p.display_name.as_str()))
-            .or_else(|| {
-                state
-                    .direct_conversation(&user)
-                    .and_then(|c| state.conversation(c))
-                    .map(|c| c.name.as_str())
-            })
-            .or_else(|| {
-                contacts
-                    .suggestions()
-                    .iter()
-                    .find(|s| s.user == user)
-                    .map(|s| s.name.as_str())
-            })
-            .unwrap_or_else(|| user.as_str())
-            .to_owned();
-        let avatar_url = card
-            .and_then(|c| c.avatar_url.clone())
-            .or_else(|| profile.and_then(|p| p.avatar_url.clone()));
+        let name = name_of(state, &user);
+        let avatar_url = avatar_of(state, &user);
         let is_me = state.account().is_some_and(|a| a.user_id == user);
 
         if let Some(url) = details.and_then(|d| d.cover_url.as_deref())
@@ -85,7 +148,7 @@ impl ProfileDialog {
             .and_then(|d| d.full_avatar.clone())
             .or_else(|| avatar_url.clone());
         let mut view_picture = false;
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         ui.vertical_centered(|ui| {
             let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::click());
             if full.is_some() {
@@ -102,10 +165,10 @@ impl ProfileDialog {
                 (&name, user.as_str()),
                 avatar_url.as_deref(),
             );
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             ui.label(
                 RichText::new(&name)
-                    .font(theme::semibold(18.0))
+                    .font(theme::semibold(text::HEADLINE))
                     .color(p.text),
             );
             if let Some(status) = card.map(|c| c.status.as_str()).filter(|s| !s.is_empty()) {
@@ -116,10 +179,10 @@ impl ProfileDialog {
             crate::profile_media_ui::view(ui.ctx(), url, "zalo-avatar.jpg");
             return true;
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
 
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
+            .inner_margin(egui::Margin::symmetric(pad::XL, 0))
             .show(ui, |ui| {
                 // The cover above spans the card; what follows keeps a gutter.
                 ui.set_width(ui.available_width());
@@ -170,13 +233,13 @@ impl ProfileDialog {
                     })
                     .unwrap_or_default();
                 if !mutual.is_empty() {
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     ui.label(
                         RichText::new(tf(
                             "profile.mutual_groups_n",
                             &[("count", &mutual.len().to_string())],
                         ))
-                        .font(theme::semibold(14.0))
+                        .font(theme::semibold(text::BODY))
                         .color(p.text),
                     );
                     for (conv, group) in mutual.iter().take(8) {
@@ -195,31 +258,23 @@ impl ProfileDialog {
                     .and_then(|c| state.conversation(c))
                     .map(|c| c.special);
                 let official = details.and_then(|d| d.official.as_ref());
-                if official.is_some() || matches!(special, Some(SpecialChat::Official { .. })) {
+                if self.official(state) {
                     let verified =
                         matches!(special, Some(SpecialChat::Official { verified: true }));
-                    return official_body(
-                        ui, state, &user, &name, avatar_url, official, verified, actions,
-                    );
+                    official_body(ui, state, &user, official, verified, actions);
+                    return false;
                 }
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 let busy = contacts.is_busy(&user);
-                let relation = if contacts.is_sent(&user) {
-                    Relation::RequestSent
-                } else if contacts.is_received(&user) {
-                    Relation::RequestReceived
-                } else {
-                    details.map_or(Relation::Stranger, |d| d.relation)
-                };
+                let relation = self.relation(state);
                 let mut close = false;
                 let blocked_now = contacts.is_blocked(&user);
                 ui.horizontal_wrapped(|ui| {
-                    if Button::primary(t("contacts.message")).show(ui).clicked() {
-                        actions.push(ContactsAction::Message {
-                            user: user.clone(),
-                            name: name.clone(),
-                            avatar: avatar_url.clone(),
-                        });
+                    // The footer has the main action; a message is here when that is another.
+                    let elsewhere = relation == Relation::RequestReceived
+                        || relation == Relation::Stranger && self.greeting.is_some();
+                    if elsewhere && Button::secondary(t("contacts.message")).show(ui).clicked() {
+                        actions.push(self.message(state));
                         close = true;
                     }
                     if Button::secondary(t("ginvite.add_to_group"))
@@ -266,58 +321,27 @@ impl ProfileDialog {
                         }
                         Relation::RequestReceived => {
                             crate::profile_media_ui::activities_box(ui, state, &user, actions);
-                            if Button::secondary(t("contacts.decline"))
-                                .enabled(!busy)
-                                .show(ui)
-                                .clicked()
-                            {
-                                actions.push(ContactsAction::Decline(user.clone()));
-                            }
-                            if Button::primary(t("contacts.accept"))
-                                .enabled(!busy)
-                                .show(ui)
-                                .clicked()
-                            {
-                                actions.push(ContactsAction::Accept(user.clone()));
-                            }
                         }
                     }
                 });
                 if let Some(code) = contacts.request_error(&user) {
-                    ui.label(RichText::new(request_error_text(code)).color(p.badge));
+                    ui.label(RichText::new(request_error_text(code)).color(p.error));
                 }
                 if relation == Relation::Stranger
                     && let Some(text) = &mut self.greeting
                 {
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     let name = t("contacts.greeting");
                     TextArea::new("zalor-profile-greeting", name, text).show(ui);
                     crate::profile_media_ui::activities_box(ui, state, &user, actions);
-                    let mut cancel = false;
-                    ui.horizontal_wrapped(|ui| {
-                        if Button::primary(t("contacts.send_request"))
-                            .enabled(!busy)
-                            .show(ui)
-                            .clicked()
-                        {
-                            actions.push(ContactsAction::Send {
-                                user: user.clone(),
-                                message: text.clone(),
-                            });
-                        }
-                        cancel = Button::secondary(t("common.cancel")).show(ui).clicked();
-                    });
-                    if cancel {
-                        self.greeting = None;
-                    }
                 } else if relation != Relation::Stranger {
                     self.greeting = None;
                 }
 
                 // Privacy: block messages and calls; hide the diary.
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 ui.separator();
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 let blocked = contacts.is_blocked(&user);
                 let feed = contacts.is_feed_blocked(&user);
                 ui.horizontal_wrapped(|ui| {
@@ -355,28 +379,56 @@ impl ProfileDialog {
                     close = true;
                 }
                 if blocked {
-                    ui.add_space(4.0);
+                    ui.add_space(space::XS);
                     ui.weak(t("profile.blocked_note"));
                 }
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 close
             })
             .inner
     }
 }
 
-/// The Official Account half of the dialog: what it says about itself, Message and Block.
-#[allow(clippy::too_many_arguments)] // one caller
+/// The card's name, else what else is known of the person.
+fn name_of(state: &State, user: &UserId) -> String {
+    let contacts = state.contacts();
+    let card = contacts.details(user).and_then(|d| d.card.as_ref());
+    let profile = state.profile(user);
+    card.map(|c| c.name.as_str())
+        .filter(|n| !n.is_empty())
+        .or_else(|| profile.map(|p| p.display_name.as_str()))
+        .or_else(|| {
+            state
+                .direct_conversation(user)
+                .and_then(|c| state.conversation(c))
+                .map(|c| c.name.as_str())
+        })
+        .or_else(|| {
+            contacts
+                .suggestions()
+                .iter()
+                .find(|s| s.user == *user)
+                .map(|s| s.name.as_str())
+        })
+        .unwrap_or_else(|| user.as_str())
+        .to_owned()
+}
+
+fn avatar_of(state: &State, user: &UserId) -> Option<String> {
+    let card = state.contacts().details(user).and_then(|d| d.card.as_ref());
+    card.and_then(|c| c.avatar_url.clone())
+        .or_else(|| state.profile(user).and_then(|p| p.avatar_url.clone()))
+}
+
+/// The Official Account half of the dialog: what it says about itself, and Block.
 fn official_body(
     ui: &mut Ui,
     state: &State,
     user: &UserId,
-    name: &str,
-    avatar: Option<String>,
     info: Option<&OfficialInfo>,
     verified: bool,
     actions: &mut Vec<ContactsAction>,
-) -> bool {
+) {
     let p = theme::palette(ui);
     if verified {
         ui.label(RichText::new(t("profile.oa_verified")).color(p.text_secondary));
@@ -395,22 +447,13 @@ fn official_body(
             }
             ui.label(RichText::new(t(label)).color(p.text_secondary));
             ui.label(RichText::new(value).color(p.text));
-            ui.add_space(4.0);
+            ui.add_space(space::XS);
         }
     }
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     let contacts = state.contacts();
     let blocked = contacts.is_oa_blocked(user);
-    let mut close = false;
     ui.horizontal_wrapped(|ui| {
-        if Button::primary(t("contacts.message")).show(ui).clicked() {
-            actions.push(ContactsAction::Message {
-                user: user.clone(),
-                name: name.to_owned(),
-                avatar,
-            });
-            close = true;
-        }
         let label = if blocked {
             t("contacts.unblock")
         } else {
@@ -428,9 +471,22 @@ fn official_body(
         }
     });
     if blocked {
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         ui.weak(t("profile.oa_blocked_note"));
     }
-    ui.add_space(12.0);
-    close
+    ui.add_space(space::L);
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn the_profile_keeps_its_buttons_in_view() {
+        let state = crate::responsive_tests::signed_in_state();
+        let mut dialog = ProfileDialog::new(UserId::new("u1"));
+        crate::responsive_tests::fits_a_finger("a stranger's profile", |ui| {
+            dialog.show(ui.ctx(), &state);
+        });
+    }
 }

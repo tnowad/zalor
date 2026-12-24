@@ -1,0 +1,15 @@
+//! Settings: the dialogs and their pages, and the preferences the app stores.
+
+pub mod app_prefs;
+pub(crate) mod autoreply_ui;
+pub(crate) mod backup_ui;
+pub(crate) mod chat_prefs;
+pub(crate) mod dialogs;
+pub(crate) mod maintenance_ui;
+pub(crate) mod muted_callers_ui;
+pub(crate) mod privacy_ui;
+pub mod screenshot_keys;
+pub(crate) mod settings_search;
+pub(crate) mod settings_ui;
+pub(crate) mod storage_job;
+pub(crate) mod storage_ui;

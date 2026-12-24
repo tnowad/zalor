@@ -1,0 +1,604 @@
+//! Pictures from the network (avatars, photos, video posters, stickers) as egui textures.
+//!
+//! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
+//! [`texture`] (or [`full_texture`] for the image viewer) for a URL; if the model has no bytes
+//! for it yet, the URL is noted, and after the frame [`after_frame`] turns the noted URLs into
+//! [`zalor_model::Command::FetchMedia`]. When the bytes arrive
+//! ([`zalor_model::ClientEvent::MediaLoaded`]), the next [`texture`] hands them to a decoder
+//! thread and notes the URL so [`after_frame`] drops the bytes from the model. Decoding
+//! (JPEG, PNG, WebP, GIF first frame) and scaling never run on the UI thread; the decoder asks
+//! for a repaint when a picture is ready, and the UI uploads it. Textures are kept in a bounded
+//! least-recently-used cache in the egui context.
+
+pub(crate) mod avatar;
+pub(crate) mod image_viewer;
+pub(crate) mod qr;
+pub(crate) mod qr_scan;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod video_viewer;
+pub(crate) mod voice;
+pub(crate) mod voice_rec;
+pub(crate) mod voice_text_ui;
+
+use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
+use zalor_model::{Command, Media, State};
+
+/// Textures kept at most; the least recently used go first. This is a hard ceiling on the
+/// number of entries, but [`MAX_CACHE_BYTES`] is what normally binds (see [`evict`]).
+const MAX_TEXTURES: usize = 300;
+/// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
+/// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
+/// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
+/// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
+/// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
+/// the image viewer uses [`MAX_FULL_SIDE`] instead.
+const MAX_SIDE: u32 = 512;
+/// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
+/// 16 MB rather than the 64 MB a 4096 px picture would cost.
+const MAX_FULL_SIDE: u32 = 2048;
+/// Decoder threads (native only; the web decodes inline, see [`lookup`]).
+#[cfg(not(target_arch = "wasm32"))]
+const DECODERS: usize = 2;
+
+/// How large a texture of a URL is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Size {
+    Inline,
+    Full,
+}
+
+impl Size {
+    fn max_side(self) -> u32 {
+        match self {
+            Self::Inline => MAX_SIDE,
+            Self::Full => MAX_FULL_SIDE,
+        }
+    }
+}
+
+type Key = (String, Size);
+
+enum Entry {
+    /// Handed to a decoder.
+    Decoding,
+    Ready {
+        texture: TextureHandle,
+        used: u64,
+    },
+    /// The bytes were not a picture `image` can decode.
+    Broken,
+}
+
+impl Entry {
+    /// Approximate bytes this entry retains; only `Ready` entries own a texture.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Ready { texture, .. } => texture_bytes(texture),
+            Self::Decoding | Self::Broken => 0,
+        }
+    }
+}
+
+/// Approximate bytes an uploaded texture retains on the CPU and on the GPU. Every upload here is
+/// RGBA8, so this is `width * height * 4`.
+fn texture_bytes(texture: &TextureHandle) -> usize {
+    let [w, h] = texture.size();
+    w.saturating_mul(h).saturating_mul(4)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct Job {
+    key: Key,
+    bytes: Arc<[u8]>,
+    /// Also look for QR codes (the viewer's pictures, when the preference is on).
+    qr: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+type Done = Arc<Mutex<Vec<(Key, Result<ColorImage, String>)>>>;
+
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<Key, Entry>,
+    /// Sum of [`Entry::bytes`] over `entries`; kept in sync by [`Cache::insert`] and [`evict`].
+    bytes: usize,
+    frame: u64,
+    /// URLs to fetch.
+    wanted: Vec<String>,
+    /// URLs whose bytes went to a decoder and can leave the model.
+    taken: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    jobs: Option<Sender<Job>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    done: Done,
+}
+
+impl Cache {
+    /// Inserts `entry`, keeping the byte total accurate when it replaces an older entry.
+    fn insert(&mut self, key: Key, entry: Entry) {
+        let bytes = entry.bytes();
+        if let Some(old) = self.entries.insert(key, entry) {
+            self.bytes -= old.bytes();
+        }
+        self.bytes += bytes;
+    }
+}
+
+type Shared = Arc<Mutex<Cache>>;
+
+fn shared(ctx: &Context) -> Shared {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Shared>(Id::unique("zalor-media"))
+            .clone()
+    })
+}
+
+/// Decodes `bytes` into an image no larger than `max_side` on its longer side.
+pub fn decode_max(bytes: &[u8], max_side: u32) -> Result<ColorImage, String> {
+    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let image = if image.width() > max_side || image.height() > max_side {
+        image.thumbnail(max_side, max_side)
+    } else {
+        image
+    };
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+}
+
+/// Decodes `bytes` into an inline-sized image.
+pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    decode_max(bytes, MAX_SIDE)
+}
+
+/// Starts the decoder threads. They end when the cache (and so the sender) is dropped.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
+    let (tx, rx) = channel::<Job>();
+    let rx = Arc::new(Mutex::new(rx));
+    for i in 0..DECODERS {
+        let (rx, done, ctx) = (rx.clone(), done.clone(), ctx.clone());
+        let spawned = std::thread::Builder::new()
+            .name(format!("zalor-decode-{i}"))
+            .spawn(move || decoder(&rx, &done, &ctx));
+        if let Err(e) = spawned {
+            log::warn!("cannot start a picture decoder: {e}");
+        }
+    }
+    tx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
+    loop {
+        let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok(Job { key, bytes, qr }) = job else {
+            return;
+        };
+        let result = decode_max(&bytes, key.1.max_side());
+        if key.1 == Size::Inline && crate::gif_anim::is_gif(&bytes) {
+            // An animated GIF also keeps all its frames for the chat log.
+            crate::gif_anim::decode_into(ctx, &key.0, &bytes);
+        }
+        let url = qr.then(|| key.0.clone());
+        done.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((key, result));
+        ctx.request_repaint();
+        // After the picture is handed over, so the search does not delay it.
+        if let Some(url) = url {
+            crate::qr_scan::detect(ctx, &url, &bytes);
+        }
+    }
+}
+
+/// Uploads the pictures the decoders finished.
+#[cfg(not(target_arch = "wasm32"))]
+fn collect(ctx: &Context, cache: &mut Cache) {
+    let finished = std::mem::take(&mut *cache.done.lock().unwrap_or_else(PoisonError::into_inner));
+    let frame = cache.frame;
+    for (key, result) in finished {
+        let texture = result.and_then(|image| {
+            crate::texture::load(
+                ctx,
+                format!("media:{:?}:{}", key.1, key.0),
+                image,
+                TextureOptions::LINEAR,
+            )
+            .ok_or_else(|| "the picture has no pixels".to_owned())
+        });
+        let entry = match texture {
+            Ok(texture) => Entry::Ready {
+                texture,
+                used: frame,
+            },
+            Err(e) => {
+                log::debug!("cannot decode a picture: {e}");
+                Entry::Broken
+            }
+        };
+        cache.insert(key, entry);
+    }
+}
+
+/// The inline texture for `url`, if it is loaded. Otherwise notes that it is wanted.
+pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ui.ctx(), state, url, Size::Inline)
+}
+
+/// The full-size texture for `url` (the image viewer).
+pub fn full_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ctx, state, url, Size::Full)
+}
+
+/// Whether the picture at `url` failed to load or decode.
+pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
+    if matches!(state.media(url), Some(Media::Failed)) {
+        return true;
+    }
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    [Size::Inline, Size::Full].iter().any(|s| {
+        matches!(
+            cache.entries.get(&(url.to_owned(), *s)),
+            Some(Entry::Broken)
+        )
+    })
+}
+
+fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<TextureHandle> {
+    if url.is_empty() {
+        return None;
+    }
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(not(target_arch = "wasm32"))]
+    collect(ctx, &mut cache);
+    let frame = cache.frame;
+    let key = (url.to_owned(), size);
+    match cache.entries.get_mut(&key) {
+        Some(Entry::Ready { texture, used }) => {
+            *used = frame;
+            return Some(texture.clone());
+        }
+        Some(Entry::Broken | Entry::Decoding) => return None,
+        None => {}
+    }
+    match state.media(url) {
+        None => {
+            if !cache.wanted.iter().any(|u| u == url) {
+                cache.wanted.push(url.to_owned());
+            }
+            None
+        }
+        Some(Media::Pending | Media::Failed) => None,
+        Some(Media::Loaded(bytes)) => {
+            let bytes = bytes.clone();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let done = cache.done.clone();
+                let jobs = cache
+                    .jobs
+                    .get_or_insert_with(|| spawn_decoders(ctx, &done))
+                    .clone();
+                cache.insert(key.clone(), Entry::Decoding);
+                cache.taken.push(url.to_owned());
+                if jobs
+                    .send(Job {
+                        key: key.clone(),
+                        bytes,
+                        qr: size == Size::Full && crate::chat_prefs::get(ctx).detect_qr,
+                    })
+                    .is_err()
+                {
+                    cache.insert(key, Entry::Broken);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                // There are no worker threads on the web, so the picture is decoded inline. Chat
+                // pictures are small and capped at MAX_SIDE/MAX_FULL_SIDE, so this stays a short,
+                // one-frame hitch rather than a frozen tab.
+                cache.insert(key.clone(), Entry::Decoding);
+                cache.taken.push(url.to_owned());
+                let texture = decode_max(&bytes, key.1.max_side()).and_then(|image| {
+                    crate::texture::load(
+                        ctx,
+                        format!("media:{:?}:{}", key.1, key.0),
+                        image,
+                        TextureOptions::LINEAR,
+                    )
+                    .ok_or_else(|| "the picture has no pixels".to_owned())
+                });
+                let entry = match texture {
+                    Ok(texture) => Entry::Ready {
+                        texture,
+                        used: frame,
+                    },
+                    Err(e) => {
+                        log::debug!("cannot decode a picture: {e}");
+                        Entry::Broken
+                    }
+                };
+                cache.insert(key, entry);
+            }
+            None
+        }
+    }
+}
+
+/// Call after drawing a frame: returns the fetch commands for the pictures the frame wanted,
+/// drops handed-off bytes from the model and evicts old textures.
+pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let commands = cache
+        .wanted
+        .drain(..)
+        .filter_map(|url| state.request_media(&url))
+        .collect();
+    for url in cache.taken.drain(..) {
+        state.take_media(&url);
+    }
+    cache.frame += 1;
+    evict(&mut cache);
+    crate::gif_anim::after_frame(ctx);
+    commands
+}
+
+/// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]
+/// and [`MAX_TEXTURES`]. `Broken` entries cost no texture and `Decoding` ones are transient.
+fn evict(cache: &mut Cache) {
+    evict_to(cache, MAX_CACHE_BYTES, MAX_TEXTURES);
+}
+
+/// [`evict`] with explicit limits, so tests need not allocate megabytes.
+fn evict_to(cache: &mut Cache, max_bytes: usize, max_textures: usize) {
+    if cache.bytes <= max_bytes && cache.entries.len() <= max_textures {
+        return;
+    }
+    let mut ready: Vec<(u64, Key)> = cache
+        .entries
+        .iter()
+        .filter_map(|(key, e)| match e {
+            Entry::Ready { used, .. } => Some((*used, key.clone())),
+            Entry::Broken | Entry::Decoding => None,
+        })
+        .collect();
+    ready.sort_unstable_by_key(|(used, _)| *used);
+    for (_, key) in ready {
+        if cache.bytes <= max_bytes && cache.entries.len() <= max_textures {
+            break;
+        }
+        // Dropping the `Ready` entry drops the last `TextureHandle`, which frees egui's texture;
+        // `lookup` only hands out clones for the duration of a frame.
+        if let Some(entry) = cache.entries.remove(&key) {
+            cache.bytes -= entry.bytes();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use zalor_model::{Account, ClientEvent, UserId};
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn large_pictures_are_scaled_down() {
+        let image = decode(&png(2048, 512)).unwrap();
+        assert_eq!(image.size, [512, 128]);
+        assert_eq!(
+            decode_max(&png(4096, 512), MAX_FULL_SIDE).unwrap().size,
+            [2048, 256]
+        );
+        assert!(decode(b"not a picture").is_err());
+    }
+
+    /// A `Ready` entry with a fresh `w`x`h` texture, as if `collect` had just uploaded it.
+    fn ready(ctx: &Context, name: &str, w: usize, h: usize, used: u64) -> (Entry, usize) {
+        let image = ColorImage::filled([w, h], egui::Color32::RED);
+        let texture = crate::texture::load(ctx, name, image, TextureOptions::LINEAR).unwrap();
+        let bytes = texture_bytes(&texture);
+        (Entry::Ready { texture, used }, bytes)
+    }
+
+    /// The cache stays under the byte cap by evicting the least recently used textures, and
+    /// dropping them actually frees egui's textures (no other handle survives).
+    #[test]
+    fn byte_cap_evicts_least_recently_used_and_frees_textures() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        let before = ctx.tex_manager().read().num_allocated();
+        let (entry, per_texture) = ready(&ctx, "t0", 4, 4, 0);
+        cache.insert(("u0".to_owned(), Size::Inline), entry);
+        for i in 1..4u64 {
+            let (entry, bytes) = ready(&ctx, &format!("t{i}"), 4, 4, i);
+            assert_eq!(bytes, per_texture);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        assert_eq!(per_texture, 4 * 4 * 4);
+        assert_eq!(cache.bytes, 4 * per_texture);
+        assert_eq!(ctx.tex_manager().read().num_allocated(), before + 4);
+
+        // Cap at two textures' worth: the two least recently used go.
+        evict_to(&mut cache, 2 * per_texture, 100);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 2 * per_texture);
+        assert_eq!(ctx.tex_manager().read().num_allocated(), before + 2);
+        for i in [0, 1] {
+            assert!(!cache.entries.contains_key(&(format!("u{i}"), Size::Inline)));
+        }
+        for i in [2, 3] {
+            assert!(matches!(
+                cache.entries.get(&(format!("u{i}"), Size::Inline)),
+                Some(Entry::Ready { .. })
+            ));
+        }
+    }
+
+    /// The count ceiling still applies on its own, and replacing an entry keeps the byte total
+    /// exact.
+    #[test]
+    fn count_cap_and_replacement_keep_accounting_exact() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        for i in 0..3u64 {
+            let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, i);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        evict_to(&mut cache, usize::MAX, 2);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 2 * 4 * 4 * 4);
+
+        // Replacing a key at a different size subtracts the old bytes first.
+        let (entry, _) = ready(&ctx, "big", 8, 8, 9);
+        cache.insert(("u2".to_owned(), Size::Inline), entry);
+        assert_eq!(cache.bytes, 4 * 4 * 4 + 8 * 8 * 4);
+    }
+
+    /// The same URL at `Inline` and `Full` is two textures, each counted.
+    #[test]
+    fn inline_and_full_entries_are_counted_separately() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        let url = "https://p.test/x.png".to_owned();
+        let (inline, inline_bytes) = ready(&ctx, "inline", 4, 4, 0);
+        let (full, full_bytes) = ready(&ctx, "full", 8, 8, 1);
+        cache.insert((url.clone(), Size::Inline), inline);
+        cache.insert((url.clone(), Size::Full), full);
+        assert_eq!(cache.bytes, inline_bytes + full_bytes);
+        assert_eq!(cache.entries.len(), 2);
+        // Evicting the older inline picture leaves the full-size one.
+        evict_to(&mut cache, full_bytes, 100);
+        assert!(cache.entries.contains_key(&(url.clone(), Size::Full)));
+        assert!(!cache.entries.contains_key(&(url, Size::Inline)));
+        assert_eq!(cache.bytes, full_bytes);
+    }
+
+    fn signed_in() -> State {
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state
+    }
+
+    /// Runs frames until `f` returns `Some` (the decoder threads finish), at most 5 s.
+    fn frames_until<T>(
+        ctx: &Context,
+        state: &mut State,
+        mut f: impl FnMut(&Ui, &State) -> Option<T>,
+    ) -> (Option<T>, Vec<Command>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut commands = Vec::new();
+        loop {
+            let mut got = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| got = f(ui, state));
+            out.textures_delta.clear();
+            commands.extend(after_frame(ctx, state));
+            if got.is_some() || Instant::now() > deadline {
+                return (got, commands);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A URL goes from wanted, to a fetch command, to a decoder thread, to a texture, and its
+    /// bytes leave the model.
+    #[test]
+    fn a_code_in_a_viewed_photo_is_noticed() {
+        let code = qrcode::QrCode::new("https://zalo.me/x").unwrap();
+        let width = code.width();
+        let colors = code.to_colors();
+        let side = u32::try_from((width + 8) * 6).unwrap();
+        let picture = image::GrayImage::from_fn(side, side, |x, y| {
+            let cell = |v: u32| (v as usize / 6).checked_sub(4).filter(|c| *c < width);
+            let dark = cell(x)
+                .zip(cell(y))
+                .is_some_and(|(x, y)| colors[y * width + x] == qrcode::Color::Dark);
+            image::Luma([if dark { 0 } else { 255 }])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        picture
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let ctx = Context::default();
+        crate::qr_scan::detect(&ctx, "u", bytes.get_ref());
+        crate::qr_scan::detect(&ctx, "v", &png(16, 16));
+        assert_eq!(crate::qr_scan::found(&ctx, "u"), ["https://zalo.me/x"]);
+        assert!(crate::qr_scan::found(&ctx, "v").is_empty());
+    }
+
+    #[test]
+    fn fetch_decode_and_release() {
+        let mut state = signed_in();
+        let ctx = Context::default();
+        let url = "https://ava.test/me.png";
+        let frame = |state: &mut State| {
+            let mut got = None;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                got = texture(ui, state, url).map(|t| t.size());
+            });
+            out.textures_delta.clear();
+            (got, after_frame(&ctx, state))
+        };
+        let (got, commands) = frame(&mut state);
+        assert_eq!(got, None);
+        assert_eq!(commands, vec![Command::FetchMedia { url: url.into() }]);
+        // Pending: nothing new is asked for.
+        assert_eq!(frame(&mut state), (None, vec![]));
+        state.apply(ClientEvent::MediaLoaded {
+            url: url.into(),
+            bytes: png(8, 4),
+        });
+        let (got, commands) = frames_until(&ctx, &mut state, |ui, s| {
+            texture(ui, s, url).map(|t| t.size())
+        });
+        assert_eq!(got, Some([8, 4]));
+        assert_eq!(commands, Vec::<Command>::new());
+        assert_eq!(state.media(url), None, "the bytes left the model");
+        assert_eq!(frame(&mut state).0, Some([8, 4]), "served from the cache");
+    }
+
+    /// Bytes that are not a picture end as broken, without another fetch.
+    #[test]
+    fn broken_pictures_are_not_fetched_again() {
+        let mut state = signed_in();
+        let ctx = Context::default();
+        let url = "https://p.test/x.jxl";
+        let (_, commands) = frames_until(&ctx, &mut state, |ui, s| {
+            texture(ui, s, url);
+            Some(())
+        });
+        assert_eq!(commands, vec![Command::FetchMedia { url: url.into() }]);
+        state.apply(ClientEvent::MediaLoaded {
+            url: url.into(),
+            bytes: vec![0xff, 0x0a, 1, 2],
+        });
+        let (broken, commands) = frames_until(&ctx, &mut state, |ui, s| {
+            texture(ui, s, url);
+            failed(ui.ctx(), s, url).then_some(())
+        });
+        assert_eq!(broken, Some(()));
+        assert_eq!(commands, Vec::<Command>::new());
+    }
+}

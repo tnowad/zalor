@@ -5,8 +5,8 @@
 #   BIN_DIR  directory with zalor-desktop (default: target/release)
 #   OUT_DIR  where the AppImage goes (default: target/packages)
 # env:
-#   APPIMAGETOOL  path to appimagetool; downloaded into ~/.cache/zalor-packaging when unset
-#                 and not on PATH
+#   APPIMAGETOOL  path to appimagetool; when unset and not on PATH, a pinned one and its runtime
+#                 are downloaded into ~/.cache/zalor-packaging and checked
 #   ARCH          x86_64 or aarch64 (default: uname -m)
 #   VERSION       defaults to the workspace version in Cargo.toml
 #   UPDATE_INFO   optional AppImage update information, e.g.
@@ -32,18 +32,52 @@ app_id=io.github.tnowad.Zalor
 
 [[ -x $bin_dir/zalor-desktop ]] || { echo "no zalor-desktop in $bin_dir; build it first" >&2; exit 1; }
 
-tool=${APPIMAGETOOL:-$(command -v appimagetool || true)}
-if [[ -z $tool ]]; then
-    cache=${XDG_CACHE_HOME:-$HOME/.cache}/zalor-packaging
-    tool=$cache/appimagetool-$arch.AppImage
-    if [[ ! -x $tool ]]; then
-        mkdir -p "$cache"
-        echo "downloading appimagetool ($arch)"
-        curl -fsSL -o "$tool.part" \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-$arch.AppImage"
-        chmod +x "$tool.part"
-        mv "$tool.part" "$tool"
+# Pinned downloads: appimagetool, and the runtime it puts in front of the AppImage (without
+# --runtime-file it fetches the newest one itself). Update versions and checksums together.
+appimagetool_version=1.9.1
+runtime_version=20251108
+
+# fetch URL SHA256 FILE: download unless FILE is there, and verify it either way.
+fetch() {
+    if [[ ! -f $3 ]]; then
+        echo "downloading ${1##*/}"
+        curl -fsSL --retry 3 -o "$3.part" "$1"
+        mv "$3.part" "$3"
     fi
+    if ! echo "$2  $3" | sha256sum --check --status; then
+        rm -f "$3"
+        echo "wrong checksum, removed: $3" >&2
+        exit 1
+    fi
+    chmod +x "$3"
+}
+
+tool=${APPIMAGETOOL:-$(command -v appimagetool || true)}
+args=()
+if [[ -z $tool ]]; then
+    case $arch in
+        x86_64)
+            tool_sha=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            runtime_sha=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+            ;;
+        aarch64)
+            tool_sha=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            runtime_sha=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+            ;;
+        *)
+            echo "no pinned appimagetool for $arch; set APPIMAGETOOL" >&2
+            exit 1
+            ;;
+    esac
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}/zalor-packaging
+    mkdir -p "$cache"
+    tool=$cache/appimagetool-$appimagetool_version-$arch.AppImage
+    runtime=$cache/runtime-$runtime_version-$arch
+    fetch "https://github.com/AppImage/appimagetool/releases/download/$appimagetool_version/appimagetool-$arch.AppImage" \
+        "$tool_sha" "$tool"
+    fetch "https://github.com/AppImage/type2-runtime/releases/download/$runtime_version/runtime-$arch" \
+        "$runtime_sha" "$runtime"
+    args+=(--runtime-file "$runtime")
 fi
 
 # Libraries the binary may link from the host (see above): the glibc family, libgcc_s and
@@ -82,7 +116,6 @@ chmod 755 "$appdir/AppRun"
 
 mkdir -p "$out_dir"
 out=$(realpath "$out_dir")/zalor-$version-$arch.AppImage
-args=()
 if [[ -n ${UPDATE_INFO:-} ]]; then
     args+=(--updateinformation "$UPDATE_INFO")
 fi

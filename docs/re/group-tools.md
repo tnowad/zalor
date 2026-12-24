@@ -110,7 +110,7 @@ It shows the options in this order:
      - "Hide voters" / "Ẩn người bình chọn" (`is_anonymous`)
 4. Footer: Cancel / "Create poll".
 
-zalor's dialog (`crates/zalor-ui/src/group_tools/poll_form.rs`) has the same sections. It is
+zalor's dialog (`crates/zalor-ui/src/groups/group_tools/poll_form.rs`) has the same sections. It is
 drawn from three screenshots of the official English client (1916x931, light theme):
 
 - **Narrow, 482 px.** Title bar with ×; "Poll question" and a 106 px multi-line box with a `0/200`
@@ -313,7 +313,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
   - Due cards.
   - The board of the open conversation loads when the conversation opens.
   - The composer's "more" menu calls `GroupToolsUi::open(core, ToolKind::…, conv)`
-    (`composer/action.rs`); a poll or note outside a group shows a notice instead.
+    (`conversation/composer/action.rs`); a poll or note outside a group shows a notice instead.
 
 ## 7. Live check (read-only)
 
