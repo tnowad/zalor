@@ -81,10 +81,46 @@ to 8192 events per save.
 ## zalor's outbox
 
 Every send is written to `outbox/<uid>.json` before it leaves, one at a time per conversation
-(`crates/zalor-backend/src/real/outbox`). Nothing here adds an endpoint. A send that certainly
-did not leave (no connection) is tried again by itself. One whose answer was lost is removed when
-its echo or the group's recent history shows its `cliMsgId`, and is otherwise left for the user.
+(`crates/zalor-backend/src/real/outbox`). Nothing here adds an endpoint. Forwards and tasks do
+not go through it.
 
-**Unverified against live Zalo:** whether the server drops a repeated `clientId`, and whether the
-echo of one's own 1-1 message reaches this device after a reconnect. zalor relies on neither to
-avoid a repeat: it asks.
+- **Never twice.** A send is repeated by itself only when it certainly did not leave: no
+  connection could be made, or the server said the session is gone. This is told by the kind of
+  `zalo_client::Error`, not its words. Everything unclear is *unconfirmed*: removed when its echo
+  or a group's recent history shows its `cliMsgId`, else only the user sends it again. A queue
+  that cannot be written sends nothing.
+- **One process.** `outbox/<uid>.lock` is held while the queue is used; another process of the
+  same data folder neither sends nor writes it.
+- **Backlog.** One at a time with a pause, the first one pause after the connection is back.
+  Which server codes mean "too fast" is not known, so any refusal (and HTTP 429) holds the rest
+  until the user says "send". The user can pause it too. What waited over an hour, or whose
+  time is ahead of the clock, is held.
+- **The chat moved on.** Left, removed, disbanded, deleted here or blocked here: the message
+  stays, unsent. A recalled message is taken out of waiting replies to it, which then wait for
+  the user. A message written in an encrypted chat goes without encryption only after the user
+  was told so and said "send again". The disappearing time is the chat's when the message goes.
+- **On disk** it is as protected as the chat cache: files 0600, not encrypted by zalor. Files up
+  to 100 MB are copied (500 MB per account), larger ones and folders are referenced and refused
+  when changed or gone.
+
+**Unverified against live Zalo:** whether the server drops a repeated `clientId`, whether the
+echo of one's own 1-1 message reaches this device after a reconnect (zalor relies on neither:
+it asks), and whether a recall or group change queued while offline arrives within the pause
+before the first waiting message goes.
+
+## Outbox and several accounts (for the merge with feat/accounts)
+
+The rule: **waiting messages stay with their account; only a send in progress holds up a
+switch.** The merge needs:
+
+1. `State::sending()` must not count what only waits: skip an upload or a `Pending` row whose id
+   is `outbox_waiting`. (Without this, one message written offline blocks switching.)
+2. A switch ends the old sign-in through `Runner::end_session` (it stops the queue's task), and
+   the model's queue is cleared by the same `end_sign_in` as at sign-out. It must **not** close
+   the queue's writer while files are still being copied: a closed writer means signed out, and
+   the copies are removed. Waiting out the copies, then closing it, keeps a late write of the
+   old sign-in from replacing the queue after a switch back.
+3. "Remove from this device" removes the same paths as a sign-out (`outbox/<uid>.json`, `.tmp`,
+   `.bad`, `.lock`, `outbox/<uid>/`, `drafts/<uid>/`), and its question should name how many
+   unsent messages go.
+4. A send that is cut off by a switch is *unconfirmed* when the account comes back.

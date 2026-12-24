@@ -7,14 +7,15 @@
   drops, are kept on disk per account and sent in order when it returns, also after a restart.
   Each can be sent again, edited or deleted. A message whose answer was lost is never repeated on
   its own: zalor asks. After an hour of waiting it asks before sending, and a backlog goes out
-  one message at a time.
+  one message at a time, which stops at any refusal of the server or when you pause it. What
+  waits for a chat you left, deleted or blocked, or replies to a recalled message, waits for you.
 - A line over the input says offline, connecting, waiting for the phone or "Sending 3 of 12".
 - Signing out asks first when messages wait to be sent. Another account never sends them.
 - Drafts now keep pasted pictures and formatting across restarts.
 - Emoji search in Vietnamese and English, with or without accents, `:name` completion,
   favourite emoji, and recent emoji kept between runs.
-- Quick messages take `{name}` and `{me}`. Files pasted with the keyboard are listed before they
-  are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
+- Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
+  are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
   Ctrl+Shift+X strikes through.
 
 ### Reliability
