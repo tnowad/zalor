@@ -55,6 +55,78 @@ impl SecurityNotice {
 
 zalo_redact::redacted_debug!(struct SecurityNotice { off });
 
+/// Where this device stands with the account's encrypted chats, and what setting it up is
+/// doing ([`crate::ClientEvent::E2eeSetup`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct E2eeSetup {
+    pub keys: SetupKeys,
+    pub step: SetupStep,
+}
+
+impl E2eeSetup {
+    /// Whether a request is under way: nothing more can be asked until it ends.
+    pub fn busy(&self) -> bool {
+        matches!(self.step, SetupStep::Sending | SetupStep::AskingPhone)
+    }
+}
+
+/// The keys of this device.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SetupKeys {
+    /// Not known yet (no connection since sign-in).
+    #[default]
+    Unknown,
+    None,
+    /// Another device registered keys in this one's place.
+    Replaced,
+    Registered {
+        since: Option<crate::Timestamp>,
+        /// The account's other devices as Zalo listed them last (0 phone, 1 Web, 2 PC).
+        devices: Vec<u32>,
+    },
+    /// The key store cannot be opened.
+    Locked,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SetupStep {
+    #[default]
+    Idle,
+    /// New keys are on their way to Zalo.
+    Sending,
+    /// Asking the phone to include this device (again).
+    AskingPhone,
+    /// Zalo has the keys; the phone has not answered yet.
+    WaitingForPhone,
+    Done,
+    Failed(SetupProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupProblem {
+    /// Not connected: nothing was sent.
+    Offline,
+    /// Zalo refused the keys, with this error code.
+    Refused(i64),
+    /// No answer to the keys: the next connection checks whether Zalo took them.
+    NoAnswer,
+    /// The keys cannot be kept safely on this device: nothing was sent.
+    Storage,
+    /// Zalo has the keys, but the request to the phone did not get through.
+    Phone,
+    /// Registered too often lately: not before this time.
+    TooSoon(crate::Timestamp),
+}
+
+/// What the user asks for, after confirming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupCommand {
+    /// Make keys for this device and register them with Zalo.
+    Register,
+    /// Ask the phone again, with the keys already registered.
+    AskPhone,
+}
+
 /// Unencrypted messages remembered at most; the lowest ids (the oldest) go first.
 pub const MAX_UNENCRYPTED: usize = 5000;
 
@@ -80,6 +152,23 @@ fn from_a_person(body: &crate::MessageBody) -> bool {
 pub const GROUP_MAX_MEMBERS: u32 = 10;
 
 impl crate::State {
+    /// Where setting this device up for encrypted chats stands.
+    pub fn e2ee_setup(&self) -> &E2eeSetup {
+        &self.e2ee_setup
+    }
+
+    /// The command for what the user confirmed, unless a request is already under way.
+    pub fn start_e2ee_setup(&mut self, command: SetupCommand) -> Option<crate::Command> {
+        if self.e2ee_setup.busy() || self.account().is_none() {
+            return None;
+        }
+        self.e2ee_setup.step = match command {
+            SetupCommand::Register => SetupStep::Sending,
+            SetupCommand::AskPhone => SetupStep::AskingPhone,
+        };
+        Some(crate::Command::E2eeSetup(command))
+    }
+
     /// The chat whose "turn encryption off?" question is open.
     pub fn e2ee_offer(&self) -> Option<&crate::ConvId> {
         self.e2ee_offer.as_ref()
@@ -246,6 +335,30 @@ mod tests {
             conv: conv.clone(),
             status: None,
         });
+        assert!(s.e2ee(&conv).is_none());
+    }
+
+    #[test]
+    fn encryption_state_does_not_pass_to_another_account() {
+        let account = |id: &str| {
+            ClientEvent::LoggedIn(crate::Account {
+                user_id: crate::UserId::new(id),
+                display_name: String::new(),
+                phone: None,
+                avatar_url: None,
+            })
+        };
+        let mut s = State::new();
+        s.apply(account("1"));
+        assert!(s.start_e2ee_setup(SetupCommand::Register).is_some());
+        assert_eq!(s.start_e2ee_setup(SetupCommand::Register), None);
+        let conv = ConvId::new("u:2");
+        s.apply(ClientEvent::E2eeStatus {
+            conv: conv.clone(),
+            status: Some(E2eeStatus::Ready),
+        });
+        s.apply(account("3"));
+        assert_eq!(*s.e2ee_setup(), E2eeSetup::default());
         assert!(s.e2ee(&conv).is_none());
     }
 }

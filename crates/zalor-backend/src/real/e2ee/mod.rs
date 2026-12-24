@@ -4,8 +4,8 @@
 //!   Web does on every start); those chats get a lock. If this computer has registered keys,
 //!   ws 564 checks that the server still has them.
 //! - Registering this computer as an E2EE device (ws 540 bundle, then 541/543 session setup with
-//!   the account's other devices) changes the account's state, so it happens only when zalor
-//!   is started with `ZALOR_E2EE=register`. Without it, E2EE chats say how to read them.
+//!   the account's other devices) changes the account's state, so it happens only when the user
+//!   confirms it in the app ([`setup`]). Without it, E2EE chats say how to read them.
 //! - Incoming messages of E2EE cmds/queues (551, 513/515/713/715, 535) are decrypted before they
 //!   reach the model; an unreadable one shows [`UNREADABLE_TEXT`].
 //! - Session setup items (`eesession`, cmds 543/544 pushed or pulled) are processed and
@@ -33,6 +33,7 @@ mod pending;
 mod send;
 mod sent;
 mod sessions;
+pub(super) mod setup;
 pub(super) mod trust;
 mod vault;
 
@@ -61,7 +62,7 @@ use zalo_e2ee::outgoing::{self, Entry};
 use zalo_e2ee::protocol::{self, BundleError, DeleteKind, SessionControl, SessionItem, cmd};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, PreKeyBundle, device};
 use zalo_realtime::{ChatMessage, E2eeSessionEvent, RealtimeHandle, ThreadKind};
-use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
+use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, SetupCommand, SetupStep, UNREADABLE_TEXT};
 use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, map};
@@ -71,7 +72,8 @@ const LIVE_PUSHES: [i64; 2] = [501, 521];
 
 /// Directory of the stores, below the data directory.
 const STORE_DIR: &str = "e2ee";
-/// `ZALOR_E2EE=register` allows registering this computer's keys.
+/// `ZALOR_E2EE=register` registers this computer's keys on connection, without asking: for
+/// development. Users do it in the app.
 const REGISTER_ENV: &str = "ZALOR_E2EE";
 
 // The notices are i18n keys (`crates/zalor-ui/assets/lang/*.txt`): the UI shows their text
@@ -101,6 +103,10 @@ pub(super) struct E2ee {
     store: Mutex<E2eeStore>,
     realtime: Mutex<Option<RealtimeHandle>>,
     register: bool,
+    /// Where setting this computer up stands ([`setup`]).
+    step: Mutex<SetupStep>,
+    /// A setup request is under way.
+    setting_up: AtomicBool,
     /// Why this computer cannot take part (one of the texts above), when it cannot.
     blocked: Mutex<Option<&'static str>>,
     /// Envelopes decrypted since the last checkpoint ([`Self::once`]).
@@ -210,6 +216,13 @@ impl E2ee {
         }
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
+        let registered = store.local.as_ref().is_some_and(|l| l.registered);
+        let step = if registered && store.setup.awaiting_phone {
+            SetupStep::WaitingForPhone
+        } else {
+            SetupStep::Idle
+        };
+        let replaced = store.setup.replaced.then_some(REPLACED);
         Self {
             pending: pending::Pending::default(),
             path,
@@ -217,7 +230,9 @@ impl E2ee {
             store: Mutex::new(store),
             realtime: Mutex::new(None),
             register: register && !locked,
-            blocked: Mutex::new(locked.then_some(STORE_LOCKED)),
+            step: Mutex::new(step),
+            setting_up: AtomicBool::new(false),
+            blocked: Mutex::new(locked.then_some(STORE_LOCKED).or(replaced)),
             decrypted: Mutex::default(),
             jobs: Mutex::default(),
             unwritten: AtomicBool::new(false),
@@ -475,6 +490,7 @@ fn emit_statuses<T: Transport + 'static>(live: &Live<T>) {
         });
     }
     trust::announce_all(live);
+    setup::announce(live);
 }
 
 /// Marks `peer` as an E2EE peer (when it was not) and tells the model.
@@ -524,14 +540,18 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };
+    // Keys that a setup made after this were just given to the server: nothing to ask about
+    // them, and nothing to put between its requests.
+    let had_keys = registered(&live);
     match fetch_list(&rt).await {
         Ok(list) => apply_list(&live, list),
         Err(e) => log::info!("e2ee: the list of encrypted chats is unavailable: {e}"),
     }
-    check_registration(&live, &rt).await;
+    if !setup::resume(&live, &rt).await && had_keys {
+        check_registration(&live, &rt).await;
+    }
     if live.e2ee.register && !registered(&live) {
-        let _work = live.e2ee.work.lock().await;
-        register(&live, &rt).await;
+        setup::run(&live, SetupCommand::Register).await;
     }
     // The E2EE groups matter to a registered computer (group E2EE is off by default), and to
     // one that cannot open its store and so knows none.
@@ -643,6 +663,11 @@ async fn check_registration<T: Transport + 'static>(live: &Live<T>, rt: &Realtim
         Ok(a) => a,
         Err(e) => return log::info!("e2ee: cannot check this computer's keys: {e}"),
     };
+    // Set up again while the question was on its way.
+    let now = live.e2ee.store().local.as_ref().map(|l| l.registration_id);
+    if now != Some(ours) {
+        return;
+    }
     match protocol::parse_key_id(&answer) {
         Ok(Some((server, _))) if server == ours => live.e2ee.set_blocked(None),
         Ok(other) => {
@@ -651,45 +676,14 @@ async fn check_registration<T: Transport + 'static>(live: &Live<T>, rt: &Realtim
             if let Some(l) = store.local.as_mut() {
                 l.registered = false;
             }
+            store.setup.replaced = true;
+            store.setup.awaiting_phone = false;
             live.e2ee.save(&store);
+            drop(store);
+            live.e2ee.set_step(SetupStep::Idle);
             live.e2ee.set_blocked(Some(REPLACED));
         }
         Err(e) => log::info!("e2ee: key check answered {e}"),
-    }
-}
-
-/// ws 540 with a new identity (`delSS` 1: peers drop their old sessions with this slot), then
-/// session setup with the account's other devices. Only with `ZALOR_E2EE=register`.
-async fn register<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
-    log::info!("e2ee: registering this computer's encryption keys (ZALOR_E2EE=register)");
-    let mut local = LocalIdentity::generate(&mut OsRng, device::PC, map::now().millis());
-    let answer = rt
-        .request(
-            cmd::SUBMIT_BUNDLE,
-            0,
-            protocol::submit_bundle_body(&local, true),
-        )
-        .await;
-    match answer.as_ref().map(protocol::parse_submit_bundle) {
-        Ok(Ok(_)) => {}
-        Ok(Err(code)) => return log::warn!("e2ee: the server refused the keys (error {code})"),
-        Err(e) => return log::warn!("e2ee: registering keys failed: {e}"),
-    }
-    local.registered = true;
-    {
-        let mut store = live.e2ee.store();
-        // New keys: every old session is void. Which chats are encrypted, and what is
-        // remembered of other people's keys, stay.
-        store.reset_identity(local);
-        live.e2ee.save(&store);
-    }
-    live.e2ee.set_blocked(None);
-    if let Err(why) = ensure_sessions(live, rt, &live.uid.clone()).await {
-        log::warn!("e2ee: session setup with this account's other devices: {why}");
-    }
-    // The peers come back with the next list.
-    if let Ok(list) = fetch_list(rt).await {
-        apply_list(live, list);
     }
 }
 
@@ -719,6 +713,26 @@ async fn ensure_sessions_for<T: Transport + 'static>(
     uid: &str,
     record: bool,
 ) -> Result<Vec<u32>, &'static str> {
+    Ok(reach(live, rt, uid, record, false).await?.devices)
+}
+
+/// What [`reach`] got to.
+struct Reached {
+    /// The devices of the user with a session.
+    devices: Vec<u32>,
+    /// Every init message there was to send was accepted.
+    told: bool,
+}
+
+/// [`ensure_sessions_for`]; with `again`, a new session and init message for every device,
+/// also where there is one.
+async fn reach<T: Transport + 'static>(
+    live: &Live<T>,
+    rt: &RealtimeHandle,
+    uid: &str,
+    record: bool,
+    again: bool,
+) -> Result<Reached, &'static str> {
     let answer = rt
         .request(
             cmd::GET_BUNDLE,
@@ -759,7 +773,7 @@ async fn ensure_sessions_for<T: Transport + 'static>(
             let addr = Address::new(uid, b.device_id);
             // No session, or one with keys the device has since replaced (a re-login).
             let current = store.remote_registration_id(&addr) == Some(b.registration_id);
-            if !current {
+            if again || !current {
                 if let Err(e) = store.build_session(&mut OsRng, &addr, b, map::now().millis()) {
                     log::warn!("e2ee: cannot start a session with a device: {e}");
                     continue;
@@ -780,15 +794,22 @@ async fn ensure_sessions_for<T: Transport + 'static>(
         live.e2ee.save(&store);
     }
     let devices = devices.into_iter().map(|(d, _)| d).collect();
+    let mut told = true;
     if !inits.is_empty() {
         let body = protocol::init_session_body(uid, false, &inits);
         match rt.request(cmd::INIT_SESSION, 0, body).await {
             Ok(a) if a.get("err").and_then(Value::as_i64).unwrap_or(0) == 0 => {}
-            Ok(a) => log::warn!("e2ee: init session answered {}", a["err"]),
-            Err(e) => log::warn!("e2ee: init session failed: {e}"),
+            Ok(a) => {
+                told = false;
+                log::warn!("e2ee: init session answered {}", a["err"]);
+            }
+            Err(e) => {
+                told = false;
+                log::warn!("e2ee: init session failed: {e}");
+            }
         }
     }
-    Ok(devices)
+    Ok(Reached { devices, told })
 }
 
 // ---- incoming --------------------------------------------------------------------------------

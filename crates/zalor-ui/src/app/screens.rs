@@ -226,6 +226,11 @@ impl UiApp {
         }
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());
+        // Last: it also opens from Settings and from a chat's notice, and lies over them.
+        if let Some(command) = crate::e2ee_setup_ui::dialog(&ctx, core.state()) {
+            let command = core.state_mut().start_e2ee_setup(command);
+            core.dispatch_all(command);
+        }
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

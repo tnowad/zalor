@@ -29,6 +29,7 @@ use data::{catalog, fake_list_command, fake_pin_command, history_page, profiles}
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+use zalor_model::e2ee::{E2eeSetup, SetupKeys, SetupStep};
 
 use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(not(feature = "calls"))]
@@ -465,6 +466,14 @@ impl Backend for FakeBackend {
                 Command::DisableE2ee(conv) => {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
+                // The made-up phone answers at once.
+                Command::E2eeSetup(_) => shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
+                    keys: SetupKeys::Registered {
+                        since: Some(Timestamp(1_800_000_000_000)),
+                        devices: vec![0, 1],
+                    },
+                    step: SetupStep::Done,
+                })),
                 // The fake keeps no notices.
                 Command::AcknowledgeSecurity { .. } => {}
                 Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
@@ -646,6 +655,10 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
+    shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
+        keys: SetupKeys::None,
+        step: SetupStep::Idle,
+    }));
     rt::sleep(Duration::from_millis(300)).await;
     shared.emit(ClientEvent::Connection(ConnectionState::Online));
 }

@@ -494,7 +494,7 @@ fn todo_section_and_task_card_are_painted() {
         "To-Do",
         "Assigned",
         "Received",
-        "Follow",
+        "Following",
         "Doing: 1",
         "Gửi báo cáo tuần",
     ] {
