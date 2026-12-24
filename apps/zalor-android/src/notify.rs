@@ -16,8 +16,8 @@ use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::{
-    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, MessageNotice, NoticeSink,
-    SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
+    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
+    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -249,7 +249,9 @@ impl DesktopHooks for Hooks {
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         answer_if_ready();
         sync_call();
-        Some(hub(|h| h.prefs.clone()))
+        let mut prefs = hub(|h| h.prefs.clone());
+        show_login_storage(&mut prefs);
+        Some(prefs)
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
@@ -268,6 +270,19 @@ impl DesktopHooks for Hooks {
     fn status_changed(&mut self, status: &ShellStatus) {
         apply_status(status);
     }
+}
+
+/// Where the login is, for Settings, Security. A phone always seals it, so the desktop's
+/// keyring switch stays on; "keyring" there is the Android Keystore here.
+fn show_login_storage(prefs: &mut AppPrefs) {
+    use zalo_client::session::{SecretLocation, keyring_failed, login_location};
+    prefs.keyring = true;
+    prefs.login_storage = match login_location() {
+        None => LoginStorage::None,
+        Some(SecretLocation::Keyring) => LoginStorage::Keyring,
+        Some(SecretLocation::File) if keyring_failed() => LoginStorage::FileKeyringUnavailable,
+        Some(SecretLocation::File) => LoginStorage::File,
+    };
 }
 
 struct Sink;

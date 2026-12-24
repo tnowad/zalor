@@ -11,6 +11,7 @@ mod live;
 mod media;
 mod notify;
 mod platform;
+mod vault;
 
 use std::time::Duration;
 
@@ -104,6 +105,12 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     platform::install(&app);
     notify::install_call_hook();
     if !live::DEMO {
+        // Before anything reads a secret. Without it the files stay plain in the app's own
+        // directory, and sealed ones ask for a new sign-in.
+        match vault::install(&app) {
+            Ok(()) => zalo_client::seal::seal_key_files(),
+            Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
+        }
         // Before the client starts, which removes what earlier sign-outs left.
         migrate_account_data(app.internal_data_path().as_deref());
     }

@@ -83,6 +83,8 @@ mod vault_tests {
     struct FakeKeyring {
         entries: Mutex<HashMap<String, String>>,
         broken: bool,
+        /// Like a phone's key store: a missing key never comes back.
+        final_loss: bool,
     }
 
     impl SecretBackend for FakeKeyring {
@@ -105,6 +107,9 @@ mod vault_tests {
         fn delete(&self, account: &str) -> zalo_client::Result<()> {
             self.entries.lock().unwrap().remove(account);
             Ok(())
+        }
+        fn loss_is_final(&self) -> bool {
+            self.final_loss
         }
     }
 
@@ -167,6 +172,41 @@ mod vault_tests {
         e.save(&store);
         drop(store);
         assert!(E2eeStore::is_sealed(&path));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_plain_store_is_sealed_as_soon_as_there_is_a_key() {
+        let root = dir("migrate");
+        let e = E2ee::open(Some(&root), "42", None);
+        let reg = put_identity(&e);
+        let path = store_path(&root, "42");
+        std::fs::write(path.with_extension("tmp"), "left over").unwrap();
+        assert!(!E2eeStore::is_sealed(&path));
+        let e = E2ee::open(Some(&root), "42", Some(&FakeKeyring::default()));
+        assert!(E2eeStore::is_sealed(&path));
+        assert!(!path.with_extension("tmp").exists());
+        assert!(!path.with_extension("sealing").exists());
+        assert_eq!(e.store().local.as_ref().unwrap().registration_id, reg);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_key_lost_for_good_keeps_the_old_store_aside_and_starts_anew() {
+        let root = dir("final");
+        let e = E2ee::open(Some(&root), "42", Some(&FakeKeyring::default()));
+        put_identity(&e);
+        let path = store_path(&root, "42");
+        let before = std::fs::read(&path).unwrap();
+        let emptied = FakeKeyring {
+            final_loss: true,
+            ..FakeKeyring::default()
+        };
+        let e = E2ee::open(Some(&root), "42", Some(&emptied));
+        assert!(e.blocked().is_none());
+        assert!(e.store().local.is_none());
+        let kept = root.join("e2ee").join("42.json.unreadable");
+        assert_eq!(std::fs::read(kept).unwrap(), before);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

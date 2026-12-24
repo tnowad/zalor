@@ -277,9 +277,18 @@ done by `FileActions.java`). No storage permission is used.
 What the app does for the phone:
 
 - **Files.** `android_main` points `HOME`, the XDG directories and `TMPDIR` into the app's
-  private directory. The session is a 0600 `session.json` there (the `keyring` crate is left out
-  on Android, where its only store forgets everything). It is not encrypted with the Android
-  Keystore. Backups and device transfer are off.
+  private directory. Backups and device transfer are off.
+- **Secrets.** The `keyring` crate is left out on Android, where its only store forgets
+  everything. Instead `zalo_client::seal` seals them with an AES-256-GCM key that stays in the
+  Android Keystore (`Vault.java`; no user authentication, so a locked phone can still read them):
+  the session secrets and the E2EE store's key in `sealed/` (the places the desktop keyring
+  holds), and `trust.json` and `sync2.json` in place. Chats and drafts are not sealed. Plain files
+  from earlier builds are sealed when first read, each replaced only by a copy that was opened
+  again and compared.
+  - A lost or unusable key: the file is renamed to `*.unreadable`, never deleted, and the app
+    asks for a new sign-in. A lost E2EE key starts an empty key store beside the old one.
+  - A Keystore that fails for the moment: nothing on disk changes, and the sign-in screen says
+    to restart. A save meanwhile falls back to a plain private file, sealed again later.
 - **Login.** "Save QR to gallery" under the login code writes it to `Pictures/zalor`
   (Android 10 or later), to be picked from the photos in the official app's scanner. Whether
   that app accepts a login code from a picture is not known. The code expires; the pictures stay

@@ -13,6 +13,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::seal::peek_private;
 use crate::session::{
     FileSessionStore, SESSION_FILE, SIGNED_OUT_DIR, is_account_id, write_private_with,
 };
@@ -41,7 +42,7 @@ const PER_ACCOUNT: &[&str] = &[
 ];
 
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    serde_json::from_slice(&peek_private(path)?).ok()
 }
 
 /// Stands for the accounts of a list that cannot be read: with it, no account is the only one.
