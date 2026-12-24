@@ -230,7 +230,8 @@ done by `FileActions.java`). No storage permission is used.
 
 - Attach: the system photo picker (Android 13; the document picker before), and the document
   picker for files. Picks and shares are copied into `cacheDir/shared/in` (1 GiB a file, 50 a
-  time), which is emptied when the app starts.
+  time), which is emptied when the app starts. A copy also goes when its upload ends or the
+  share picker is cancelled.
 - "Save to Downloads" and "Save to gallery" add to MediaStore (`Download/zalor`,
   `Pictures/zalor`, `Movies/zalor`; Android 10, a save dialog before); "Save as" asks where.
 - Open and share go through an `androidx.core` `FileProvider` that exposes only
