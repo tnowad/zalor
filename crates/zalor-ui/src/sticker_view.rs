@@ -216,12 +216,14 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
 
 /// The cell of sticker `i` in a section whose rows start `top` below `origin`.
 pub(crate) fn cell_rect(origin: egui::Pos2, width: f32, i: usize, top: f32) -> Rect {
-    let grid = ROW * COLUMNS as f32;
+    // Narrower cells where four of them would not fit (a 320 point window).
+    let cell = (width / COLUMNS as f32).min(ROW);
+    let grid = cell * COLUMNS as f32;
     let left = origin.x + ((width - grid) / 2.0).max(0.0);
     let (row, col) = (i / COLUMNS, i % COLUMNS);
     Rect::from_min_size(
-        pos2(left + col as f32 * ROW, origin.y + top + row as f32 * ROW),
-        vec2(ROW, ROW),
+        pos2(left + col as f32 * cell, origin.y + top + row as f32 * ROW),
+        vec2(cell, ROW),
     )
 }
 

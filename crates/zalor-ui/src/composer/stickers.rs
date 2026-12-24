@@ -23,7 +23,13 @@
     reason = "pixel and frame counts are small"
 )]
 
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::loading;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
+use crate::tokens::{size, space};
+use crate::{emoji_picker, input_mode};
 use egui::{Align2, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::sticker::StickerSource;
 use zalor_model::{State, StickerInfo};
@@ -33,10 +39,12 @@ use crate::sticker_view::{COLUMNS, PANEL_SIDE, ROW, cell_rect, draw_cell};
 
 /// A section title.
 const LABEL: f32 = 24.0;
-/// The search box row.
-const SEARCH_ROW: f32 = 45.0;
+/// Above and below the search box.
+const SEARCH_PAD: f32 = 13.0;
 /// The list's height.
 const LIST_HEIGHT: f32 = 280.0;
+/// An arrow at either end of the bar, with a mouse.
+const ARROW: f32 = 24.0;
 /// The bar of pack icons.
 const BAR_HEIGHT: f32 = 40.0;
 /// One pack icon cell (`44 * index` in `_scrollTabToInside`).
@@ -52,6 +60,17 @@ pub enum Tab {
     Recent,
     Favorite,
     Pack(u64),
+}
+
+fn search_row_height(ctx: &egui::Context) -> f32 {
+    input_mode::target(ctx, size::CONTROL) + SEARCH_PAD
+}
+
+fn list_height(ctx: &egui::Context) -> f32 {
+    let chrome = emoji_picker::tabs_height(ctx)
+        + search_row_height(ctx)
+        + input_mode::target(ctx, BAR_HEIGHT);
+    emoji_picker::body_height(ctx, LIST_HEIGHT, chrome)
 }
 
 /// Rows `count` stickers take.
@@ -151,7 +170,7 @@ impl StickerPanel {
     /// Draws the panel. Returns the sticker the user clicked and what to load.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> (Option<StickerInfo>, Vec<Request>) {
         let mut requests = vec![Request::StickerPacks];
-        ui.set_width(crate::emoji_picker::PANEL_WIDTH);
+        ui.set_width(emoji_picker::panel_width(ui.ctx()));
         let results = self.search_row(ui, state, &mut requests);
         let picked = match results {
             Some(results) => self.results(ui, state, results),
@@ -173,65 +192,33 @@ impl StickerPanel {
         let now = ui.input(|i| i.time);
         // Arrows move into and through the results before the box takes them.
         self.result_keys(ui, state);
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_ROW), Sense::hover());
-        let inner = rect.shrink2(vec2(8.0, 8.0));
-        let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-        let clear_width = if self.search.is_empty() { 0.0 } else { 26.0 };
-        let store = Rect::from_center_size(
-            pos2(inner.right() - 14.0, inner.center().y),
-            vec2(28.0, 28.0),
+        let side = input_mode::target(ui.ctx(), size::CONTROL);
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), search_row_height(ui.ctx())),
+            Sense::hover(),
         );
-        if ui
-            .interact(store, ui.scope_id().with("sticker-store"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(t("sticker.store"))
+        let inner = rect.shrink2(vec2(space::M, (rect.height() - side) / 2.0));
+        let store = Rect::from_min_size(pos2(inner.right() - side, inner.top()), vec2(side, side));
+        let mut store_ui = ui.new_child(egui::UiBuilder::new().max_rect(store));
+        if IconButton::new(crate::icons::PLUS, t("sticker.store"))
+            .thin(18.0)
+            .show(&mut store_ui)
             .clicked()
         {
             crate::sticker_store_dialog::request_open(ui.ctx());
             ui.close();
         }
-        ui.painter().text(
-            store.center(),
-            Align2::CENTER_CENTER,
-            crate::icons::PLUS,
-            egui::FontId::proportional(18.0),
-            crate::theme::palette(ui).text_secondary,
-        );
-        let inner = inner.with_max_x(store.left() - 4.0);
-        let edit = edit_ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text(format!(
-                    "{} {}",
-                    crate::icons::MAGNIFYING_GLASS,
-                    t("composer.search_stickers")
-                ))
-                .desired_width(inner.width() - clear_width - 8.0)
-                .margin(egui::Margin::symmetric(10, 4)),
-        );
-        if !self.search.is_empty() {
-            let x = Rect::from_center_size(
-                pos2(inner.right() - 12.0, inner.center().y),
-                vec2(22.0, 22.0),
-            );
-            let clear = ui.interact(x, ui.scope_id().with("sticker-clear"), Sense::click());
-            let color = crate::theme::palette(ui).text_secondary;
-            ui.painter().text(
-                x.center(),
-                Align2::CENTER_CENTER,
-                crate::icons::X,
-                egui::FontId::proportional(14.0),
-                color,
-            );
-            if clear
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.search.clear();
-                self.searched = false;
-                self.focus = None;
-                requests.push(Request::SearchStickers(String::new()));
-            }
+        let mut edit_ui = ui
+            .new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(store.left() - space::XS)));
+        let had_text = !self.search.is_empty();
+        let edit = TextField::search("zalor-sticker-search", &mut self.search)
+            .hint(t("composer.search_stickers"))
+            .show(&mut edit_ui);
+        // The field's own clear button.
+        if had_text && self.search.is_empty() && !edit.changed() {
+            self.searched = false;
+            self.focus = None;
+            requests.push(Request::SearchStickers(String::new()));
         }
         if edit.changed() {
             self.edited_at = now;
@@ -287,29 +274,20 @@ impl StickerPanel {
 
     fn results(&mut self, ui: &mut Ui, state: &State, results: Results) -> Option<StickerInfo> {
         let mut picked = None;
-        let height = LIST_HEIGHT;
+        let height = list_height(ui.ctx());
         let Some(list) = results.found else {
             ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-                ui.centered_and_justified(egui::Ui::spinner);
+                loading::show(ui, None);
+                ui.set_min_height(ui.available_height());
             });
             return None;
         };
         if list.is_empty() {
-            let p = crate::theme::palette(ui);
             ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(40.0);
-                    ui.label(
-                        egui::RichText::new(crate::icons::STICKER)
-                            .size(72.0)
-                            .color(p.text_secondary),
-                    );
-                    ui.label(
-                        egui::RichText::new(t("composer.stickers_not_found"))
-                            .size(14.0)
-                            .color(p.text_secondary),
-                    );
-                });
+                EmptyState::new(t("composer.stickers_not_found"))
+                    .icon(crate::icons::STICKER)
+                    .show(ui);
+                ui.set_min_height(ui.available_height());
             });
             return None;
         }
@@ -398,18 +376,15 @@ impl StickerPanel {
         requests: &mut Vec<Request>,
     ) -> Option<StickerInfo> {
         let sections = Self::sections(state);
+        let height = list_height(ui.ctx());
         if sections.is_empty() {
-            ui.allocate_ui(vec2(ui.available_width(), LIST_HEIGHT), |ui| {
-                ui.centered_and_justified(|ui| {
-                    if state.composer().sticker_packs().is_some() {
-                        ui.weak(t("composer.stickers_none"));
-                    } else {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.weak(t("composer.stickers_loading"));
-                        });
-                    }
-                });
+            ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
+                if state.composer().sticker_packs().is_some() {
+                    EmptyState::new(t("composer.stickers_none")).show(ui);
+                } else {
+                    loading::show(ui, Some(t("composer.stickers_loading")));
+                }
+                ui.set_min_height(ui.available_height());
             });
             return None;
         }
@@ -421,7 +396,7 @@ impl StickerPanel {
         let total: f32 = counts.iter().map(|&c| section_height(c)).sum();
         let mut area = egui::ScrollArea::vertical()
             .id_salt("zalor-sticker-list")
-            .max_height(LIST_HEIGHT)
+            .max_height(height)
             .auto_shrink([false, false]);
         if let Some(y) = self.jump.take() {
             area = area.vertical_scroll_offset(y);
@@ -508,16 +483,14 @@ impl StickerPanel {
         }
         let counts: Vec<usize> = sections.iter().map(|s| s.count).collect();
         let tops = section_tops(&counts);
-        let (bar, _) = ui.allocate_exact_size(
-            vec2(crate::emoji_picker::PANEL_WIDTH, BAR_HEIGHT),
-            Sense::hover(),
-        );
+        let (bar, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), BAR_HEIGHT), Sense::hover());
         ui.painter().hline(
             bar.x_range(),
             bar.top() + 0.5,
             egui::Stroke::new(1.0, p.divider),
         );
-        let arrow = 24.0;
+        let arrow = input_mode::target(ui.ctx(), ARROW);
         let strip = Rect::from_min_max(
             pos2(bar.min.x + arrow, bar.min.y),
             pos2(bar.max.x - arrow, bar.max.y),

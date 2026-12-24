@@ -20,9 +20,16 @@ use egui::{Align2, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::{GifItem, State};
 
 use super::Request;
+use crate::components::empty_state::EmptyState;
+use crate::components::loading;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
+use crate::tokens::{size, space};
+use crate::{emoji_picker, input_mode};
 
-const SEARCH_ROW: f32 = 45.0;
+/// Above and below the search box.
+const SEARCH_PAD: f32 = 13.0;
+const SPINNER: f32 = 14.0;
 const LIST_HEIGHT: f32 = 322.0;
 /// `.gif__thumb`: 147x65 with a 2 px margin.
 pub(super) const TILE: egui::Vec2 = vec2(147.0, 65.0);
@@ -35,8 +42,6 @@ const LABEL: f32 = 33.0;
 const SEARCH_DELAY: f64 = 0.2;
 /// Scrolled this close to the end asks for the next page.
 const NEAR_END: f32 = 60.0;
-/// Tiles to a row at the panel's width.
-const COLUMNS: usize = 2;
 
 /// The GIF tab's own state; kept in egui's memory so the panel's callers need not carry it.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +52,10 @@ pub struct GifPanel {
     sent_text: String,
     /// The tab has been showing since the last frame it was not (for [`State::gif_tab_opened`]).
     showing: bool,
+}
+
+fn search_row_height(ctx: &egui::Context) -> f32 {
+    input_mode::target(ctx, size::CONTROL) + SEARCH_PAD
 }
 
 fn panel(ui: &Ui) -> GifPanel {
@@ -76,7 +85,7 @@ pub fn show(ui: &mut Ui, state: &State) -> (Option<GifItem>, Vec<Request>) {
         requests.push(Request::GifTabOpened);
     }
     requests.push(Request::GifTrending);
-    ui.set_width(crate::emoji_picker::PANEL_WIDTH);
+    ui.set_width(emoji_picker::panel_width(ui.ctx()));
     let picked = body(ui, state, &mut me, &mut requests);
     store(ui, me);
     (picked, requests)
@@ -96,9 +105,11 @@ fn body(
     };
     let searching = title.is_none();
     let mut picked = None;
+    let chrome = emoji_picker::tabs_height(ui.ctx()) + search_row_height(ui.ctx());
+    let height = emoji_picker::body_height(ui.ctx(), LIST_HEIGHT, chrome);
     let out = egui::ScrollArea::vertical()
         .id_salt(("zalor-gif-list", searching))
-        .max_height(LIST_HEIGHT)
+        .max_height(height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let p = crate::theme::palette(ui);
@@ -115,24 +126,38 @@ fn body(
             }
             let items = feed.items();
             if items.is_empty() {
-                let height = LIST_HEIGHT - if searching { 0.0 } else { LABEL };
+                let height = height - if searching { 0.0 } else { LABEL };
                 ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
                     if feed.empty() || feed.failed() {
-                        empty(ui, feed.failed());
+                        EmptyState::new(t(if feed.failed() {
+                            "gif.failed"
+                        } else {
+                            "gif.not_found"
+                        }))
+                        .icon(crate::icons::IMAGE)
+                        .show(ui);
                     } else {
-                        ui.centered_and_justified(egui::Ui::spinner);
+                        loading::show(ui, None);
                     }
+                    ui.set_min_height(ui.available_height());
                 });
                 return;
             }
             let width = ui.available_width();
             let origin = ui.cursor().min;
-            let rows = items.len().div_ceil(COLUMNS);
+            // Two at the panel's width, more in the wide panel of a phone on its side.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a handful of columns"
+            )]
+            let columns = (((width - LEFT) / (TILE.x + 2.0 * MARGIN)) as usize).max(1);
+            let rows = items.len().div_ceil(columns);
             let row_h = TILE.y + 2.0 * MARGIN;
             let footer = if feed.loading() { 36.0 } else { 0.0 };
             ui.allocate_space(vec2(width, rows as f32 * row_h + footer));
             for (i, gif) in items.iter().enumerate() {
-                let (row, col) = (i / COLUMNS, i % COLUMNS);
+                let (row, col) = (i / columns, i % columns);
                 let min = pos2(
                     origin.x + LEFT + col as f32 * (TILE.x + 2.0 * MARGIN) + MARGIN,
                     origin.y + row as f32 * row_h + MARGIN,
@@ -167,49 +192,27 @@ fn body(
 /// The search box.
 fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<Request>) {
     let now = ui.input(|i| i.time);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_ROW), Sense::hover());
-    let inner = rect.shrink2(vec2(8.0, 8.0));
-    let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    let clear_width = if me.search.is_empty() { 0.0 } else { 26.0 };
-    let busy = state.gifs().search().is_some_and(|(_, f)| f.loading());
-    let edit = edit_ui.add(
-        egui::TextEdit::singleline(&mut me.search)
-            .hint_text(format!(
-                "{} {}",
-                crate::icons::MAGNIFYING_GLASS,
-                t("gif.search")
-            ))
-            .desired_width(inner.width() - clear_width - 8.0)
-            .margin(egui::Margin::symmetric(10, 4)),
+    let side = input_mode::target(ui.ctx(), size::CONTROL);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), search_row_height(ui.ctx())),
+        Sense::hover(),
     );
+    let inner = rect.shrink2(vec2(space::M, (rect.height() - side) / 2.0));
+    let busy = state.gifs().search().is_some_and(|(_, f)| f.loading());
+    let spinner = if busy { SPINNER + space::M } else { 0.0 };
+    let mut edit_ui =
+        ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(inner.right() - spinner)));
+    let edit = TextField::search("zalor-gif-search", &mut me.search)
+        .hint(t("gif.search"))
+        .show(&mut edit_ui);
     if busy {
         egui::Spinner::new().paint_at(
             ui,
             Rect::from_center_size(
-                pos2(inner.right() - 14.0, inner.center().y),
-                vec2(14.0, 14.0),
+                pos2(inner.right() - SPINNER / 2.0, inner.center().y),
+                vec2(SPINNER, SPINNER),
             ),
         );
-    } else if !me.search.is_empty() {
-        let x = Rect::from_center_size(
-            pos2(inner.right() - 12.0, inner.center().y),
-            vec2(22.0, 22.0),
-        );
-        let clear = ui.interact(x, ui.scope_id().with("gif-clear"), Sense::click());
-        let color = crate::theme::palette(ui).text_secondary;
-        ui.painter().text(
-            x.center(),
-            Align2::CENTER_CENTER,
-            crate::icons::X,
-            egui::FontId::proportional(14.0),
-            color,
-        );
-        if clear
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            me.search.clear();
-        }
     }
     if edit.changed() || (me.search.is_empty() && !me.sent_text.is_empty()) {
         me.edited_at = now;
@@ -226,27 +229,6 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
         ui.ctx()
             .request_repaint_after(Duration::from_secs_f64(wait));
     }
-}
-
-fn empty(ui: &mut Ui, failed: bool) {
-    let p = crate::theme::palette(ui);
-    ui.vertical_centered(|ui| {
-        ui.add_space(40.0);
-        ui.label(
-            egui::RichText::new(crate::icons::IMAGE)
-                .size(72.0)
-                .color(p.text_secondary),
-        );
-        ui.label(
-            egui::RichText::new(t(if failed {
-                "gif.failed"
-            } else {
-                "gif.not_found"
-            }))
-            .size(14.0)
-            .color(p.text_secondary),
-        );
-    });
 }
 
 /// One tile: the still picture, covering the tile; the animated one while the pointer is on it.
