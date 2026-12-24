@@ -62,10 +62,9 @@ impl ComposerAction {
     /// The feature's name, for a "not available yet" notice.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::PickPhotos => t("composer.sending_photos"),
+            Self::PickPhotos | Self::Drawing => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::MyDocuments => t("composer.sending_my_docs"),
-            Self::Drawing => t("composer.sending_photos"),
             Self::ShareContact => t("composer.sharing_card"),
             Self::Screenshot { .. } | Self::ScreenshotDelayed { .. } => t("composer.screenshots"),
             Self::BankAccount => t("composer.sending_bank"),

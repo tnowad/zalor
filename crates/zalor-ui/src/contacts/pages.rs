@@ -3,9 +3,9 @@
 use chrono::Datelike;
 use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
-use zalor_model::{UserId, 
+use zalor_model::{
     Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
-    RequestSource, State,
+    RequestSource, State, UserId,
 };
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};

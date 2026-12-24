@@ -62,7 +62,10 @@ pub fn reminder_ics(reminder: &Reminder) -> String {
     line(&mut out, "BEGIN:VALARM");
     line(&mut out, "ACTION:DISPLAY");
     line(&mut out, "TRIGGER:PT0S");
-    line(&mut out, &format!("DESCRIPTION:{}", escape(&reminder.title)));
+    line(
+        &mut out,
+        &format!("DESCRIPTION:{}", escape(&reminder.title)),
+    );
     line(&mut out, "END:VALARM");
     line(&mut out, "END:VEVENT");
     line(&mut out, "END:VCALENDAR");

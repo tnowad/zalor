@@ -55,7 +55,6 @@ mod group_call_add;
 mod group_invite;
 mod group_tools;
 mod hidden_chats;
-mod speech_ui;
 pub mod i18n;
 pub mod icons;
 mod image_viewer;
@@ -77,6 +76,7 @@ mod model;
 mod msg_dialogs;
 mod msg_menu;
 mod msg_select;
+mod speech_ui;
 pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
 mod multi_actions;
@@ -166,8 +166,8 @@ pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use speech_ui::Speech;
+pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use template_card::GREET_URL;
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};

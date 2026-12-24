@@ -18,13 +18,11 @@ impl Speaker {
         if !*self.available.get_or_insert_with(available) {
             return Speech::Unavailable;
         }
-        match self.child.as_mut().map(Child::try_wait) {
-            Some(Ok(None)) => Speech::Speaking,
-            _ => {
-                self.child = None;
-                Speech::Idle
-            }
+        if let Some(Ok(None)) = self.child.as_mut().map(Child::try_wait) {
+            return Speech::Speaking;
         }
+        self.child = None;
+        Speech::Idle
     }
 
     /// Reads `text` aloud, stopping whatever is being read; `None` only stops.

@@ -332,12 +332,9 @@ pub fn clear_conversations(
         .entries()
         .filter(|(url, e)| {
             !e.saved
-                && chats
-                    .urls
-                    .get(*url)
-                    .is_some_and(|(conv, kind)| {
-                        wanted.contains(conv) && types.contains(&MediaType::from(*kind))
-                    })
+                && chats.urls.get(*url).is_some_and(|(conv, kind)| {
+                    wanted.contains(conv) && types.contains(&MediaType::from(*kind))
+                })
         })
         .map(|(url, _)| url.to_owned())
         .collect();
@@ -686,8 +683,15 @@ mod tests {
         let conv = [ConvId::new("u:2")];
         let freed = clear_conversations(&d, "me", &conv, &[MediaType::Voice]).unwrap();
         assert_eq!(freed, 300);
-        let urls = ["https://x/big.pdf".to_owned(), "https://x/mine.zip".to_owned()];
-        assert_eq!(delete_items(&d, "me", &urls).unwrap(), 5000, "not the saved file");
+        let urls = [
+            "https://x/big.pdf".to_owned(),
+            "https://x/mine.zip".to_owned(),
+        ];
+        assert_eq!(
+            delete_items(&d, "me", &urls).unwrap(),
+            5000,
+            "not the saved file"
+        );
         assert_eq!(scan(&d, "me", 0).chat_data, 1000);
     }
 

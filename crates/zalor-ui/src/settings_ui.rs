@@ -860,8 +860,7 @@ pub(crate) fn backup(
             password_field(ui, &mut page.export_again, t("backup.password_again"));
             note(ui, t("backup.password_warning"));
         }
-        let matching =
-            page.export_password.is_empty() || page.export_password == page.export_again;
+        let matching = page.export_password.is_empty() || page.export_password == page.export_again;
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(idle && matching, egui::Button::new(t("backup.export")))

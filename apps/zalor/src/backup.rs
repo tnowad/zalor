@@ -478,10 +478,12 @@ impl BackupRunner {
     fn run(&self, request: BackupRequest) -> BackupOutcome {
         match request {
             BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
-            BackupRequest::Export { path, password } => self.run_export(&path, &password.0).map_or_else(
-                |e| BackupOutcome::Failed(e.to_string()),
-                |()| BackupOutcome::Exported,
-            ),
+            BackupRequest::Export { path, password } => {
+                self.run_export(&path, &password.0).map_or_else(
+                    |e| BackupOutcome::Failed(e.to_string()),
+                    |()| BackupOutcome::Exported,
+                )
+            }
             BackupRequest::Restore { path, password } => self
                 .run_restore(&path, &password.0)
                 .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),

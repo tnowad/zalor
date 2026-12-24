@@ -484,9 +484,9 @@ impl CropDialog {
                             }
                             if self.blank {
                                 for color in annotate::PALETTE {
-                                    let [r, g, b, _] = color.0;
+                                    let [red, green, blue, _] = color.0;
                                     let swatch = egui::Button::new("")
-                                        .fill(Color32::from_rgb(r, g, b))
+                                        .fill(Color32::from_rgb(red, green, blue))
                                         .min_size(vec2(18.0, 18.0))
                                         .selected(self.pen == color);
                                     if ui.add(swatch).clicked() {

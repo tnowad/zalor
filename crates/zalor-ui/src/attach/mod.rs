@@ -122,7 +122,10 @@ impl AttachUi {
             AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
             AttachRequest::SendFolder => self.open_dialog(conv, PickKind::Folder),
             AttachRequest::Drawing => {
-                self.shot = (Some(conv.clone()), Shot::Cropping(Box::new(CropDialog::drawing())));
+                self.shot = (
+                    Some(conv.clone()),
+                    Shot::Cropping(Box::new(CropDialog::drawing())),
+                );
             }
             AttachRequest::MyDocuments => {
                 self.docs = Some((conv.clone(), MyDocsPicker::default()));

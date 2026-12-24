@@ -535,7 +535,11 @@ pub fn reminder_card(
         }
         #[cfg(not(target_arch = "wasm32"))]
         if ui
-            .small_button(format!("{} {}", icons::CALENDAR_BLANK, t("tools.export_ics")))
+            .small_button(format!(
+                "{} {}",
+                icons::CALENDAR_BLANK,
+                t("tools.export_ics")
+            ))
             .on_hover_text(t("tools.export_ics_hint"))
             .clicked()
         {

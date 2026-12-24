@@ -43,7 +43,6 @@ pub(crate) fn menu_item(ui: &mut egui::Ui, text: &str) {
         .data(|d| d.get_temp(status_id()))
         .unwrap_or_default();
     let request = match status {
-        Speech::Unavailable => return,
         Speech::Idle if ui.button(t("speech.read")).clicked() => {
             Some(text.chars().take(MAX_CHARS).collect::<String>())
         }
