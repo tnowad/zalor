@@ -71,6 +71,7 @@ impl ScanResult {
 }
 
 /// Shows `result` in the dialog.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn report(ctx: &Context, result: ScanResult) {
     ctx.data_mut(|d| d.insert_temp(Id::NULL.with(BUS), Some(result)));
     ctx.request_repaint();

@@ -412,6 +412,7 @@ impl Backend for FakeBackend {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, "[GIF]".into()));
                 }
                 Command::Attach(c) => crate::attach::command(&shared, c),
+                Command::Catalog(c) => shared.emit(crate::catalog::reply(c)),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),

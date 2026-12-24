@@ -137,6 +137,7 @@ pub struct UiApp {
     invite: GroupInviteUi,
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
+    catalog_ui: crate::catalog_ui::CatalogUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -263,6 +264,7 @@ impl UiApp {
             invite: GroupInviteUi::default(),
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
+            catalog_ui: crate::catalog_ui::CatalogUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -1484,6 +1486,7 @@ impl UiApp {
             Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
             None => {}
         }
+        self.catalog_ui.show(&ctx, core);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core

@@ -73,6 +73,9 @@ mod types;
 // Zalo AI translation of one message; unverified.
 #[cfg(feature = "unverified-api")]
 pub mod translate;
+// The account's own product catalogs, read only; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod catalog;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
 pub mod upload;

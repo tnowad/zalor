@@ -318,6 +318,11 @@ fn profile_fields(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
         crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::EditProfile);
         actions.push(DialogAction::EditProfile);
     }
+    if ui.link(t("catalog.title")).clicked() {
+        crate::catalog_ui::request(ui.ctx());
+        // Closes this dialog, as the editor's link does.
+        actions.push(DialogAction::EditProfile);
+    }
 }
 
 fn field(ui: &mut Ui, label: &str, value: &str) {

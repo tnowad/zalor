@@ -9,6 +9,7 @@
 mod attach;
 mod auto_reply;
 pub mod backend;
+mod catalog;
 mod contacts;
 mod fake;
 mod group_admin;

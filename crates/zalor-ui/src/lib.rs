@@ -26,6 +26,7 @@ pub mod call_devices_ui;
 mod call_problem;
 mod call_text;
 mod card_actions;
+mod catalog_ui;
 mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
