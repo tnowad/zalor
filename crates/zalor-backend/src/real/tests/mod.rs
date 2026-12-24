@@ -46,7 +46,9 @@ const AUTH: &str = "https://wpa.zaloapp.com";
 const SCAN: &str = "https://qr.test/scan?code=C1";
 const CFIRM: &str = "https://qr.test/confirm?code=C1";
 const WS: &str = "wss://ws1-msg.chat.zalo.me";
-const WAIT: Duration = Duration::from_secs(10);
+/// Only there to end a hung test: what a test waits for is an event or a state, and a loaded
+/// machine may take a long while to get to it.
+const WAIT: Duration = Duration::from_secs(60);
 
 fn host(d: DomainType) -> String {
     format!("https://{}.test", d.service_key().replace('_', "-"))
@@ -630,8 +632,8 @@ fn a_download_running_at_sign_out_writes_nothing() {
     let (mut h, _conn) = restored();
     let file = "https://file.test/held";
     let video = "https://video.test/held";
-    let release_file = h.http.hold_bytes(file);
-    let release_video = h.http.hold_bytes(video);
+    let mut release_file = h.http.hold_bytes(file);
+    let mut release_video = h.http.hold_bytes(video);
     h.http.serve_bytes(file, 200, b"old account".to_vec());
     h.http.serve_bytes(video, 200, b"old account".to_vec());
     let open = h.state.open_file(file, "a.pdf").expect("an open command");
@@ -647,10 +649,16 @@ fn a_download_running_at_sign_out_writes_nothing() {
     h.run_until("signed out", |s, _| {
         matches!(s.session(), ModelSession::SignedOut)
     });
-    let _ = release_file.send(());
-    let _ = release_video.send(());
-    // Long enough for a download that was not stopped to write what it has.
-    std::thread::sleep(Duration::from_millis(300));
+    // Stopped: each download is dropped while it still waits for its bytes, so it can write
+    // nothing. One left running would hold on and time this out.
+    h.rt.block_on(async {
+        tokio::time::timeout(WAIT, async {
+            release_file.closed().await;
+            release_video.closed().await;
+        })
+        .await
+        .expect("a download was not stopped");
+    });
     let root = h.dir.path();
     assert!(!root.join("media").join(UID).join("ZaloDownloads").exists());
     assert!(
