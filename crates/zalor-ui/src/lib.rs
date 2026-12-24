@@ -59,6 +59,7 @@ mod lifecycle;
 mod log_extras;
 mod log_geometry;
 mod login;
+mod maintenance_ui;
 mod media;
 mod media_session;
 mod member_dialog;
@@ -118,9 +119,11 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 mod todo_ui;
+mod tools_menu;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;
+mod translate_ui;
 mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]
@@ -140,7 +143,7 @@ mod window_state;
 mod wiring;
 
 pub use app::UiApp;
-pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, ThemeChoice};
+pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 pub use i18n::Lang;
 pub use layout::UiPrefs;

@@ -901,6 +901,58 @@ mod shell {
         shell
     }
 
+    #[test]
+    fn the_tools_tile_opens_its_menu_and_the_quick_message_manager() {
+        let mut shell = cloud();
+        // The tile above Settings: 15 px of margin, one 48 px tile and the 8 px gap below it.
+        let tile = Pos2::new(
+            crate::rail::WIDTH / 2.0,
+            SIZE[1] as f32 - 15.0 - 48.0 - 8.0 - 24.0,
+        );
+        shell.press_at(tile);
+        assert!(shell.text_at("Quick messages").is_some());
+        assert!(shell.text_at("Manage labels…").is_some());
+        shell.click_text("Quick messages");
+        assert!(shell.text_at("Quick messages (0/50)").is_some());
+    }
+
+    #[test]
+    fn translating_a_message_asks_once_and_shows_the_answer() {
+        let mut shell = group();
+        let conv = zalor_model::ConvId::new("g:0");
+        let (uid, text) = {
+            let model = shell.model.lock();
+            let window = model.state().messages(&conv).unwrap();
+            window
+                .iter()
+                .find_map(|m| {
+                    let text = m.body.text()?;
+                    zalor_model::translate::detect(text)?;
+                    Some((m.uid, text.to_owned()))
+                })
+                .unwrap()
+        };
+        {
+            let mut core = shell.model.lock();
+            let prefs = shell.app.settings_prefs().clone();
+            shell.app.translate_ui().open(&mut core, &conv, uid, &prefs);
+        }
+        shell.frames(3);
+        assert!(shell.text_at("Allow").is_some());
+        shell.click_text("Allow");
+        let req = shell.model.lock().state().translation().unwrap().req;
+        shell.model.lock().apply(ClientEvent::Translate(
+            zalor_model::translate::TranslateEvent {
+                req,
+                result: Ok(format!("translated: {text}")),
+            },
+        ));
+        shell.frames(12);
+        assert!(shell.text_at("Copy translation").is_some());
+        assert!(shell.text_at("Translated by Zalo AI").is_some());
+        assert!(shell.app.settings_prefs().translate_allowed.contains("g:0"));
+    }
+
     pub(super) fn settings() -> Shell {
         let mut shell = cloud();
         shell.click_text(icons::GEAR_SIX);

@@ -371,6 +371,10 @@ pub enum ClientEvent {
     UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// A message was translated ([`crate::translate`]).
+    Translate(crate::translate::TranslateEvent),
+    /// What the server says about maintenance ([`crate::maintenance`]).
+    Maintenance(crate::maintenance::Maintenance),
     /// The To-do board ([`crate::todo`]).
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
@@ -654,6 +658,8 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
+    Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
     /// (`request_todos`, `create_task`, `set_task_status`, ...).
     Todo(crate::todo::TodoCommand),

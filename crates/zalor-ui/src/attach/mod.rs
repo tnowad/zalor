@@ -10,6 +10,7 @@
 //! [`AttachUi::request`] and draws the upload [`chips`]; with [`AttachUi::show_toolbar`] set
 //! (tests, or without the composer) a small toolbar and the chip strip are drawn here instead.
 
+pub mod annotate;
 pub mod capture;
 mod dialogs;
 pub mod pick;
@@ -43,6 +44,8 @@ pub enum AttachRequest {
     Screenshot,
     /// Capture the screen with the zalor window minimised this time (Zalo PC's second hotkey).
     ScreenshotHidden,
+    /// Capture after this many seconds, to open a menu or a window first.
+    ScreenshotDelayed(u8),
     BankAccount,
     /// Pick a folder and send it zipped.
     SendFolder,
@@ -65,6 +68,8 @@ pub struct AttachUi {
     store: PrefsStore,
     prefs: Prefs,
     capture: Arc<dyn ScreenCapture>,
+    /// The wait before the next capture.
+    delay: Duration,
     dialogs: Vec<(ConvId, PickKind, Receiver<Vec<PathBuf>>)>,
     shot: (Option<ConvId>, Shot),
     contacts: Option<(ConvId, ContactPicker)>,
@@ -87,6 +92,7 @@ impl AttachUi {
             store,
             prefs,
             capture: Arc::from(capture),
+            delay: Duration::ZERO,
             dialogs: Vec::new(),
             shot: (None, Shot::Idle),
             contacts: None,
@@ -116,6 +122,11 @@ impl AttachUi {
                 self.start_capture(ctx, conv, hide);
             }
             AttachRequest::ScreenshotHidden => self.start_capture(ctx, conv, true),
+            AttachRequest::ScreenshotDelayed(secs) => {
+                let hide = self.prefs.hide_window_on_capture;
+                self.delay = Duration::from_secs(u64::from(secs));
+                self.start_capture(ctx, conv, hide);
+            }
             AttachRequest::BankAccount => {
                 self.bank = Some((conv.clone(), BankDialog::default()));
                 return state.load_banks();
@@ -138,6 +149,7 @@ impl AttachUi {
         }
         let (tx, rx) = mpsc::channel();
         let capture = self.capture.clone();
+        let delay = std::mem::take(&mut self.delay);
         let ctx = ctx.clone();
         let viewport = ctx.viewport_id();
         let spawned = std::thread::Builder::new()
@@ -152,6 +164,8 @@ impl AttachUi {
                     wake(&ctx);
                     std::thread::sleep(HIDE_DELAY);
                 }
+                // After hiding, so the whole wait is free for arranging the screen.
+                std::thread::sleep(delay);
                 let result = capture.capture();
                 if hide {
                     ctx.send_viewport_cmd_to(viewport, ViewportCommand::Minimized(false));

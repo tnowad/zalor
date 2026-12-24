@@ -29,6 +29,7 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 mod transfer;
+mod translate;
 mod urgency;
 mod vanish;
 #[cfg(test)]
@@ -198,6 +199,8 @@ pub struct State {
     invites: crate::group_invite::Invites,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    translator: crate::translate::Translator,
+    maintenance: crate::maintenance::Maintenance,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
@@ -1456,6 +1459,8 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::Translate(event) => self.translator.apply(event),
+            ClientEvent::Maintenance(m) => self.maintenance = m,
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
@@ -1893,6 +1898,8 @@ impl State {
         self.invites = crate::group_invite::Invites::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.translator.clear();
+        self.maintenance = crate::maintenance::Maintenance::default();
         self.todo.clear();
         self.vanish.clear();
         self.urgency = crate::urgency::Urgencies::default();
@@ -1928,6 +1935,8 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Translate(_)
+                | ClientEvent::Maintenance(_)
                 | ClientEvent::Todo(_)
                 | ClientEvent::AutoReply(_)
                 | ClientEvent::MyProfile(_)

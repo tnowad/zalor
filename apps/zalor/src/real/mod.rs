@@ -61,6 +61,7 @@ mod group_tools;
 mod known;
 mod link;
 mod list_store;
+mod maintenance;
 mod map;
 mod media_cache;
 mod my_profile;
@@ -82,6 +83,7 @@ mod sticker_store;
 mod tests;
 mod todo;
 mod todo_store;
+mod translate;
 mod vanish;
 mod versions_live;
 mod versions_store;
@@ -1774,6 +1776,9 @@ impl<P: Platform> Runner<P> {
                 )));
             }
         }
+        if let Some(live) = &self.live {
+            maintenance::start(live, device.server_hints);
+        }
         self.connect_realtime(&session, &device);
     }
 
@@ -2158,6 +2163,12 @@ impl<P: Platform> Runner<P> {
             }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Translate(c) => match live {
+                Some(live) => translate::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),

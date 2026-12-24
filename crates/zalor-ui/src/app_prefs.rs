@@ -135,6 +135,16 @@ impl Default for NotifyPrefs {
     }
 }
 
+/// What to paste when copied spreadsheet cells come with a picture of themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetPaste {
+    #[default]
+    Ask,
+    Photo,
+    Text,
+}
+
 /// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
@@ -156,6 +166,10 @@ pub struct AppPrefs {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (only with a passcode set).
     pub lock_with_screen: bool,
+    /// "Display Excel file contents": what pasting copied spreadsheet cells does.
+    pub sheet_paste: SheetPaste,
+    /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
+    pub status_on_taskbar: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
     /// Show that friends are typing (PC's "Typing indicator from your friends").
@@ -168,6 +182,8 @@ pub struct AppPrefs {
     pub avatar_background: bool,
     /// The screenshot shortcuts.
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
+    /// Conversations whose messages the user let Zalo AI translate.
+    pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -217,6 +233,9 @@ impl Default for AppPrefs {
             suggest_mentions: true,
             avatar_background: false,
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
+            status_on_taskbar: false,
+            sheet_paste: SheetPaste::Ask,
+            translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,

@@ -414,6 +414,11 @@ impl ChatList {
         self.delete = Some(conv);
     }
 
+    /// Opens the label manager (also reached from the Tools menu).
+    pub(crate) fn open_labels(&mut self) {
+        self.labels.open();
+    }
+
     pub fn open_new_group(&mut self) {
         if self.new_group.is_none() {
             self.new_group = Some(crate::new_group::NewGroupDialog::default());

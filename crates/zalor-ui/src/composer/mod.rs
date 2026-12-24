@@ -24,7 +24,8 @@ pub mod icons;
 mod link_preview;
 mod panel;
 mod persist;
-mod quick_manager;
+pub(crate) mod quick_manager;
+mod sheet_paste;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
@@ -48,6 +49,7 @@ use zalor_model::{
 pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
+pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
 use crate::model::ModelCore;
@@ -284,6 +286,8 @@ pub struct Composer {
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
     next_image: u64,
+    /// The choice between the text and the picture of pasted cells ([`sheet_paste`]).
+    sheet: sheet_paste::State,
     /// Keeps the drafts and the model's saved ones in step ([`persist`]).
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
@@ -413,9 +417,17 @@ impl Composer {
         let mut send = false;
         let mut command_enter = false;
         let mut accept = None;
-        let mut new_caret = None;
+        let sheet_mode = sheet_paste::mode(&ctx);
+        let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
         if focused && !composing {
             ui.input_mut(|i| {
+                if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
+                    self.next_image += 1;
+                    draft.attachments.push(PastedImage {
+                        id: self.next_image,
+                        image,
+                    });
+                }
                 if trig.is_some() && !candidates.is_empty() {
                     if take_key(i, Modifiers::NONE, Key::ArrowDown) {
                         self.suggestion = (self.suggestion + 1) % candidates.len();
@@ -1083,6 +1095,13 @@ fn toolbar(
                 if ui.button(t("composer.screenshot_hidden")).clicked() {
                     actions.push(ComposerAction::Screenshot { hide_window: true });
                     ui.close();
+                }
+                for secs in [3u8, 5] {
+                    let label = tf("composer.screenshot_delay", &[("s", &secs.to_string())]);
+                    if ui.button(label).clicked() {
+                        actions.push(ComposerAction::ScreenshotDelayed { secs });
+                        ui.close();
+                    }
                 }
             });
             if thin(ui, crate::icons::MICROPHONE, t("voice_rec.tip"), false).clicked() {

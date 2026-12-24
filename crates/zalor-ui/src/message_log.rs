@@ -68,6 +68,8 @@ pub enum LogAction {
     },
     /// Show who reacted to the message with this row id.
     ShowReactions(u64),
+    /// Translate the message with this row id ([`crate::translate_ui`]).
+    Translate(u64),
     /// Pin (`true`) or unpin the message with this row id.
     SetPinned {
         uid: u64,
@@ -3693,6 +3695,16 @@ fn menu_items(
         && ui.button(t("parts.copy_text")).clicked()
     {
         ui.ctx().copy_text(text.to_owned());
+        ui.close();
+    }
+    if reactable
+        && state.e2ee(conv).is_none()
+        && m.body
+            .text()
+            .is_some_and(|text| zalor_model::translate::detect(text).is_some())
+        && ui.button(t("translate.menu")).clicked()
+    {
+        actions.push(LogAction::Translate(m.uid));
         ui.close();
     }
     sticker_items(ui, m, actions);

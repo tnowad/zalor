@@ -55,6 +55,10 @@ pub struct Settings {
     pub autostart: bool,
     /// ... with the window closed to the tray.
     pub start_minimized: bool,
+    /// What pasting copied spreadsheet cells does.
+    pub sheet_paste: zalor_ui::SheetPaste,
+    /// The tray icon shows the account's online or busy status.
+    pub status_on_taskbar: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
     /// Pause other media players while a call is connected, and resume them after it.
@@ -73,6 +77,8 @@ pub struct Settings {
     pub avatar_background: bool,
     /// The screenshot shortcuts.
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
+    /// Conversations allowed to be translated by Zalo AI.
+    pub translate_allowed: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -126,6 +132,8 @@ impl Settings {
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
             start_minimized: self.start_minimized,
+            status_on_taskbar: self.status_on_taskbar,
+            sheet_paste: self.sheet_paste,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
@@ -135,6 +143,7 @@ impl Settings {
             suggest_mentions: self.suggest_mentions,
             avatar_background: self.avatar_background,
             screenshot_keys: self.screenshot_keys,
+            translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             sync_suggest: self.sync_suggest,
@@ -163,6 +172,8 @@ impl Settings {
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
+        self.status_on_taskbar = prefs.status_on_taskbar;
+        self.sheet_paste = prefs.sheet_paste;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
@@ -174,6 +185,7 @@ impl Settings {
         self.suggest_mentions = prefs.suggest_mentions;
         self.avatar_background = prefs.avatar_background;
         self.screenshot_keys = prefs.screenshot_keys;
+        self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.sync_suggest = prefs.sync_suggest;
@@ -241,6 +253,8 @@ impl Default for Settings {
             dnd_until_ms: 0,
             autostart: false,
             start_minimized: false,
+            status_on_taskbar: false,
+            sheet_paste: zalor_ui::SheetPaste::Ask,
             desktop_search: true,
             pause_media_in_calls: true,
             lock_with_screen: true,
@@ -250,6 +264,7 @@ impl Default for Settings {
             suggest_mentions: true,
             avatar_background: false,
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
+            translate_allowed: std::collections::BTreeSet::new(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             sync_suggest: true,
@@ -437,6 +452,7 @@ mod tests {
                 keys.capture.key = 'Q';
                 keys
             },
+            translate_allowed: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,
@@ -446,6 +462,8 @@ mod tests {
             dnd_until_ms: 1_900_000_000_000,
             autostart: true,
             start_minimized: true,
+            status_on_taskbar: true,
+            sheet_paste: zalor_ui::SheetPaste::Text,
             desktop_search: false,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();

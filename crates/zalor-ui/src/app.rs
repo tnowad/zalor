@@ -117,6 +117,12 @@ pub struct UiApp {
     todo: crate::todo_ui::TodoUi,
     /// The "Auto reply" dialog.
     auto_reply: crate::autoreply_ui::AutoReplyUi,
+    /// The Tools menu's dialogs ([`crate::tools_menu`]).
+    tools_ui: crate::tools_menu::ToolsUi,
+    /// The translation dialog ([`crate::translate_ui`]).
+    translate_ui: crate::translate_ui::TranslateUi,
+    /// The maintenance popup ([`crate::maintenance_ui`]).
+    maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -236,6 +242,9 @@ impl UiApp {
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
+            tools_ui: crate::tools_menu::ToolsUi::default(),
+            translate_ui: crate::translate_ui::TranslateUi::default(),
+            maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -841,6 +850,10 @@ impl UiApp {
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
+        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+            self.app_prefs.sheet_paste = mode;
+        }
+        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),
@@ -983,6 +996,16 @@ impl UiApp {
     #[cfg(test)]
     pub(crate) fn section(&self) -> Section {
         self.section
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settings_prefs(&self) -> &AppPrefs {
+        &self.app_prefs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn translate_ui(&mut self) -> &mut crate::translate_ui::TranslateUi {
+        &mut self.translate_ui
     }
 
     #[cfg(test)]
@@ -1362,6 +1385,7 @@ impl UiApp {
             Some(RailAction::ToggleSidebar) => {
                 self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
             }
+            Some(RailAction::Tool(tool)) => self.open_tool(ui.ctx(), core, tool),
             None => {}
         }
         self.call_bar(ui, core);
@@ -1452,6 +1476,10 @@ impl UiApp {
             core.dispatch_all(commands);
             self.section = Section::Messages;
         }
+        self.tools_ui.show(&ctx, core);
+        self.translate_ui.show(&ctx, core, &mut self.app_prefs);
+        self.maintenance_ui
+            .show(&ctx, core.state(), time_fmt::now());
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -1459,6 +1487,24 @@ impl UiApp {
         egui::Frame::new()
             .fill(theme::palette(ui).list_bg)
             .inner_margin(egui::Margin::symmetric(8, 12))
+    }
+
+    fn open_tool(
+        &mut self,
+        ctx: &egui::Context,
+        core: &mut ModelCore,
+        tool: crate::tools_menu::Tool,
+    ) {
+        match tool {
+            crate::tools_menu::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
+            crate::tools_menu::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::tools_menu::Tool::Labels => {
+                // The label dialog is drawn with the chat list.
+                self.section = Section::Messages;
+                self.noti_open = false;
+                self.chat_list.open_labels();
+            }
+        }
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).
@@ -1750,6 +1796,10 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {
                             core.state_mut().request_voice_text(&url)
+                        }
+                        ConversationAction::Log(LogAction::Translate(uid)) => {
+                            self.translate_ui.open(core, conv, uid, &self.app_prefs);
+                            None
                         }
                         // The conversation view handles these itself (the "who reacted"
                         // dialog, the composer's reply chip).

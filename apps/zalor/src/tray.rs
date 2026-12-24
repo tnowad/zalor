@@ -7,7 +7,7 @@
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
-//! The menu and icon contents ([`TrayModel`], [`icon_rgba`]) are plain functions shared by both.
+//! The menu and icon contents ([`TrayModel`], [`icon_rgba_status`]) are plain functions shared by both.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,12 +20,20 @@ use crate::settings::SharedSettings;
 
 /// What the tray shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about the window and account"
+)]
 pub struct TrayModel {
     pub signed_in: bool,
     pub unread: u32,
     pub visible: bool,
     /// The most recent unread conversations (at most five), listed in the menu.
     pub top_unread: Vec<UnreadConv>,
+    /// The account is in busy mode.
+    pub busy: bool,
+    /// The "online/busy status on the taskbar" setting.
+    pub show_status: bool,
 }
 
 impl TrayModel {
@@ -40,6 +48,8 @@ impl TrayModel {
             } else {
                 status.top_unread.to_vec()
             },
+            busy: status.busy,
+            show_status: false,
         }
     }
 
@@ -71,6 +81,13 @@ impl TrayModel {
         } else {
             "zalor".to_owned()
         }
+    }
+}
+
+impl TrayModel {
+    /// The icon's online (`Some(false)`) or busy (`Some(true)`) dot, when the setting asks.
+    pub fn busy_dot(&self) -> Option<bool> {
+        (self.show_status && self.signed_in).then_some(self.busy)
     }
 }
 
@@ -122,6 +139,29 @@ pub enum TrayAction {
     TogglePreview,
     ToggleSound,
     Quit,
+}
+
+/// The menu ids of the Windows and macOS entries made on the fly.
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+pub mod ids {
+    use super::{DndChoice, TrayAction};
+    use zalor_model::ConvId;
+
+    pub const DND_1H: &str = "dnd_1h";
+    pub const DND_TOMORROW: &str = "dnd_tomorrow";
+    pub const DND_OFF: &str = "dnd_off";
+    pub const MUTE_ALL: &str = "mute_all";
+    pub const UNREAD: &str = "unread:";
+
+    pub fn action(id: &str) -> Option<TrayAction> {
+        Some(match id {
+            DND_1H => TrayAction::Dnd(DndChoice::OneHour),
+            DND_TOMORROW => TrayAction::Dnd(DndChoice::Tomorrow),
+            DND_OFF => TrayAction::Dnd(DndChoice::Off),
+            MUTE_ALL => TrayAction::Dnd(DndChoice::MuteAll),
+            _ => TrayAction::OpenConversation(ConvId::new(id.strip_prefix(UNREAD)?)),
+        })
+    }
 }
 
 /// Carries out tray actions. Shared with the tray's own thread or event handler.
@@ -195,10 +235,17 @@ pub fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tr
 const BLUE: [u8; 4] = [0x00, 0x68, 0xff, 0xff];
 const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
 const RED: [u8; 4] = [0xe5, 0x39, 0x35, 0xff];
+const GREEN: [u8; 4] = [0x2e, 0xb8, 0x4b, 0xff];
+
+#[cfg(test)]
+pub fn icon_rgba(size: u32, badge: bool) -> Vec<u8> {
+    icon_rgba_status(size, badge, None)
+}
 
 /// A `size`×`size` RGBA icon: a blue rounded square with a white "Z", and a red dot in the top
 /// right corner when `badge` is set.
-pub fn icon_rgba(size: u32, badge: bool) -> Vec<u8> {
+/// It can also carry the online (green) or busy (red) dot in the bottom right corner.
+pub fn icon_rgba_status(size: u32, badge: bool, busy_dot: Option<bool>) -> Vec<u8> {
     let s = f64::from(size);
     let radius = s * 0.22;
     let stroke = (s * 0.12).max(1.0);
@@ -228,7 +275,13 @@ pub fn icon_rgba(size: u32, badge: bool) -> Vec<u8> {
                 let (dx, dy) = (px - badge_c.0, py - badge_c.1);
                 dx * dx + dy * dy <= badge_r * badge_r
             };
-            let pixel = if in_badge {
+            let dot = busy_dot.filter(|_| {
+                let (dx, dy) = (px - badge_c.0, py - (s - badge_c.1));
+                dx * dx + dy * dy <= badge_r * badge_r
+            });
+            let pixel = if let Some(busy) = dot {
+                if busy { RED } else { GREEN }
+            } else if in_badge {
                 RED
             } else if inside && z {
                 WHITE
@@ -255,7 +308,9 @@ mod platform {
     use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
     use ksni::{MenuItem, OfflineReason, ToolTip};
 
-    use super::{DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
+    use super::{
+        DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba_status, t,
+    };
 
     struct Sni {
         model: TrayModel,
@@ -263,8 +318,8 @@ mod platform {
         presence: TrayPresence,
     }
 
-    fn argb(size: u32, badge: bool) -> ksni::Icon {
-        let mut data = icon_rgba(size, badge);
+    fn argb(size: u32, badge: bool, busy_dot: Option<bool>) -> ksni::Icon {
+        let mut data = icon_rgba_status(size, badge, busy_dot);
         for pixel in data.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1); // RGBA -> ARGB, network byte order
         }
@@ -336,7 +391,7 @@ mod platform {
             let badge = self.model.signed_in && self.model.unread > 0;
             [22, 32, 48, 64]
                 .into_iter()
-                .map(|s| argb(s, badge))
+                .map(|s| argb(s, badge, self.model.busy_dot()))
                 .collect()
         }
 
@@ -479,18 +534,29 @@ mod platform {
 
     use std::sync::Arc;
 
-    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+    use tray_icon::menu::{
+        CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+    };
     use tray_icon::{
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
 
-    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
+    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba_status, ids, t};
     use crate::settings::SharedSettings;
 
     const ICON_SIZE: u32 = 32;
 
+    const DND_KEYS: [&str; 3] = ["tray.dnd_1h", "tray.dnd_tomorrow", "tray.dnd_off"];
+
     struct NativeTray {
         icon: TrayIcon,
+        menu: Menu,
+        /// The unread conversations listed under the count, and their menu entries.
+        listed: Vec<zalor_ui::UnreadConv>,
+        entries: Vec<MenuItem>,
+        dnd: Submenu,
+        dnd_choices: [MenuItem; 3],
+        mute_all: CheckMenuItem,
         toggle: MenuItem,
         unread: MenuItem,
         close: CheckMenuItem,
@@ -500,10 +566,41 @@ mod platform {
         quit: MenuItem,
         settings: SharedSettings,
         badge: bool,
+        busy_dot: Option<bool>,
     }
 
-    fn icon(badge: bool) -> Option<Icon> {
-        Icon::from_rgba(icon_rgba(ICON_SIZE, badge), ICON_SIZE, ICON_SIZE)
+    /// Where the unread conversations go: after "show/hide" and the unread count.
+    const UNREAD_AT: usize = 2;
+
+    impl NativeTray {
+        fn list_unread(&mut self, unread: &[zalor_ui::UnreadConv]) {
+            if unread == self.listed {
+                return;
+            }
+            for entry in self.entries.drain(..) {
+                if let Err(e) = self.menu.remove(&entry) {
+                    log::debug!("cannot remove a tray entry: {e}");
+                }
+            }
+            for (i, item) in unread.iter().enumerate() {
+                let entry = MenuItem::with_id(
+                    format!("{}{}", ids::UNREAD, item.conv.as_str()),
+                    TrayModel::unread_item_label(item),
+                    true,
+                    None,
+                );
+                match self.menu.insert(&entry, UNREAD_AT + i) {
+                    Ok(()) => self.entries.push(entry),
+                    Err(e) => log::debug!("cannot add a tray entry: {e}"),
+                }
+            }
+            self.listed = unread.to_vec();
+        }
+    }
+
+    fn icon(badge: bool, busy_dot: Option<bool>) -> Option<Icon> {
+        let pixels = icon_rgba_status(ICON_SIZE, badge, busy_dot);
+        Icon::from_rgba(pixels, ICON_SIZE, ICON_SIZE)
             .map_err(|e| log::warn!("bad tray icon: {e}"))
             .ok()
     }
@@ -523,13 +620,31 @@ mod platform {
             self.sound.set_text(t("tray.sound"));
             self.sound.set_checked(settings.notify_sound);
             self.quit.set_text(t("tray.quit"));
+            let muted_all = settings.dnd_until_ms == zalor_ui::mute::FOREVER;
+            let timed = !muted_all && settings.dnd_until_ms > crate::notify::Clock::now().now_ms;
+            if timed {
+                self.dnd.set_text(format!("{} \u{2022}", t("tray.dnd")));
+            } else {
+                self.dnd.set_text(t("tray.dnd"));
+            }
+            for (item, key) in self.dnd_choices.iter().zip(DND_KEYS) {
+                item.set_text(t(key));
+            }
+            self.mute_all.set_text(t("tray.mute_all"));
+            self.mute_all.set_checked(muted_all);
+            if model.signed_in {
+                self.list_unread(&model.top_unread);
+            } else {
+                self.list_unread(&[]);
+            }
             if let Err(e) = self.icon.set_tooltip(Some(model.tooltip())) {
                 log::debug!("cannot set the tray tooltip: {e}");
             }
             let badge = model.signed_in && model.unread > 0;
-            if badge != self.badge {
+            if (badge, model.busy_dot()) != (self.badge, self.busy_dot) {
                 self.badge = badge;
-                if let Err(e) = self.icon.set_icon(icon(badge)) {
+                self.busy_dot = model.busy_dot();
+                if let Err(e) = self.icon.set_icon(icon(badge, self.busy_dot)) {
                     log::debug!("cannot set the tray icon: {e}");
                 }
             }
@@ -560,10 +675,25 @@ mod platform {
         let preview = CheckMenuItem::new(t("tray.preview"), true, settings.show_preview, None);
         let sound = CheckMenuItem::new(t("tray.sound"), true, settings.notify_sound, None);
         let quit = MenuItem::new(t("tray.quit"), true, None);
+        let dnd = Submenu::new(t("tray.dnd"), true);
+        let dnd_choices = [ids::DND_1H, ids::DND_TOMORROW, ids::DND_OFF]
+            .into_iter()
+            .zip(DND_KEYS)
+            .map(|(id, key)| MenuItem::with_id(id, t(key), true, None))
+            .collect::<Vec<_>>();
+        for item in &dnd_choices {
+            dnd.append(item)?;
+        }
+        let dnd_choices: [MenuItem; 3] = dnd_choices
+            .try_into()
+            .map_err(|_| "three do-not-disturb choices")?;
+        let mute_all = CheckMenuItem::with_id(ids::MUTE_ALL, t("tray.mute_all"), true, false, None);
         let menu = Menu::new();
         menu.append(&toggle)?;
         menu.append(&unread)?;
         menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&dnd)?;
+        menu.append(&mute_all)?;
         menu.append(&close)?;
         menu.append(&notify)?;
         menu.append(&preview)?;
@@ -582,8 +712,12 @@ mod platform {
         let menu_actions = actions.clone();
         let shared_settings = actions.settings.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            if let Some((_, action)) = ids.iter().find(|(id, _)| *id == event.id) {
-                menu_actions.run(action.clone());
+            let fixed = ids.iter().find(|(id, _)| *id == event.id);
+            if let Some(action) = fixed
+                .map(|(_, action)| action.clone())
+                .or_else(|| ids::action(event.id.as_ref()))
+            {
+                menu_actions.run(action);
             }
         })));
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
@@ -598,14 +732,21 @@ mod platform {
         }));
 
         let mut builder = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_tooltip("zalor")
             .with_menu_on_left_click(false);
-        if let Some(icon) = icon(false) {
+        if let Some(icon) = icon(false, None) {
             builder = builder.with_icon(icon);
         }
         Ok(NativeTray {
             icon: builder.build()?,
+            menu,
+            listed: Vec::new(),
+            entries: Vec::new(),
+            dnd,
+            dnd_choices,
+            mute_all,
+            busy_dot: None,
             toggle,
             unread,
             close,
@@ -641,6 +782,8 @@ mod tests {
             unread: 3,
             visible: true,
             top_unread: Vec::new(),
+            busy: false,
+            show_status: false,
         };
         zalor_ui::i18n::with_lang(Lang::Vi, || {
             assert_eq!(model.toggle_label(), "Ẩn zalor");
@@ -754,6 +897,37 @@ mod tests {
         assert!(!settings.get().notify_sound);
         actions.run(TrayAction::ToggleSound);
         assert!(settings.get().notify_sound);
+    }
+
+    #[test]
+    fn the_status_dot_follows_the_setting_and_the_mode() {
+        let mut model = TrayModel {
+            signed_in: true,
+            busy: true,
+            ..TrayModel::default()
+        };
+        assert_eq!(model.busy_dot(), None);
+        model.show_status = true;
+        assert_eq!(model.busy_dot(), Some(true));
+        let corner = |dot| pixel(&icon_rgba_status(32, false, dot), 32, 25, 25);
+        assert_eq!(corner(Some(true)), RED);
+        assert_eq!(corner(Some(false)), GREEN);
+        assert_eq!(corner(None), pixel(&icon_rgba(32, false), 32, 25, 25));
+        model.signed_in = false;
+        assert_eq!(model.busy_dot(), None);
+    }
+
+    #[test]
+    fn made_up_menu_ids_reach_their_actions() {
+        assert_eq!(
+            ids::action(ids::MUTE_ALL),
+            Some(TrayAction::Dnd(DndChoice::MuteAll))
+        );
+        assert_eq!(
+            ids::action("unread:123"),
+            Some(TrayAction::OpenConversation(ConvId::new("123")))
+        );
+        assert_eq!(ids::action("quit"), None);
     }
 
     #[test]
