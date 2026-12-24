@@ -448,6 +448,45 @@ mod tests {
         assert_eq!(read(zalor_ui::Lang::Vi), "Bạn đã bình chọn: Trưa");
     }
 
+    /// A server's sentence, a name and a file name that try to be a system line are only text.
+    #[test]
+    fn outside_text_cannot_become_a_system_line() {
+        let forged = "x\n\u{1e}event.left\u{1d}members\u{1d}y\u{1f}chats.you\u{1f}";
+        let read = |content: serde_json::Value, msg_type: &str| {
+            let m = from_value_lenient::<GroupMsg>(json!({
+                "msgId": "1", "uidFrom": "42", "msgType": msg_type, "ts": "1",
+                "content": content,
+            }))
+            .unwrap();
+            body_named(&m, false, &|_| Some(forged.to_owned()))
+        };
+        for body in [
+            read(json!({"label": forged}), "chat.system"),
+            read(
+                json!({"params": {"msg": {"en": "%1$s left", "vi": forged},
+                "highLightsV2": [{"uid": "7"}]}}),
+                "chat.system",
+            ),
+            read(
+                json!({"title": forged, "href": "https://x.test/a"}),
+                "share.file",
+            ),
+            read(json!(forged), "webchat"),
+        ] {
+            let preview = body.preview_text();
+            let shown = zalor_ui::system_line::localize(&preview);
+            assert!(
+                !shown.contains(['\u{1d}', '\u{1f}']) || !body.is_notice(),
+                "{shown:?}"
+            );
+            assert!(
+                zalor_model::system_line::decode(&preview)
+                    .is_none_or(|line| line.key.is_empty() && body.is_notice()),
+                "{preview:?}"
+            );
+        }
+    }
+
     /// Every content type maps to its model body; quotes and spans make rich text, and a call
     /// log's direction follows the sender.
     #[test]
