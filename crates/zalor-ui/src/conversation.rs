@@ -482,6 +482,7 @@ impl ConversationView {
         egui::CentralPanel::default()
             .frame(log_frame)
             .show(ui, |ui| {
+                crate::chat_bg::paint(ui, state, conv);
                 for action in self.log.show(ui, state, conv) {
                     match action {
                         LogAction::ShowReactions(uid) => {

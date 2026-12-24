@@ -184,6 +184,8 @@ pub struct UiApp {
     /// window is ready (after the first few frames; see [`UiApp::note_window_frame`]).
     drawn_since_open: u8,
     window_ready_sent: bool,
+    /// The account settings were asked for since this sign-in.
+    settings_asked: bool,
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
@@ -281,6 +283,7 @@ impl UiApp {
             reported_window_state: WindowState::default(),
             drawn_since_open: 0,
             window_ready_sent: false,
+            settings_asked: false,
             desktop: None,
             started: false,
             last_status: None,
@@ -409,6 +412,18 @@ impl UiApp {
             }
         }
         ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// The chat list needs one of the account's settings (the Focused / Other split), so they
+    /// are asked for once per sign-in; the Settings pages ask again after a failure.
+    fn load_account_settings(&mut self, core: &mut ModelCore) {
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            self.settings_asked = false;
+        } else if !self.settings_asked {
+            self.settings_asked = true;
+            let load = core.state_mut().request_privacy();
+            core.dispatch_all(load);
+        }
     }
 
     /// Puts the app preferences into effect: the theme and the language of the whole process.
@@ -812,6 +827,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
@@ -819,6 +835,12 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        core.state_mut()
+            .set_typing_shown(self.app_prefs.show_typing);
+        crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
+        crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
+        crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),
@@ -1073,6 +1095,8 @@ impl UiApp {
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
+            DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
+            DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
@@ -2237,8 +2261,12 @@ mod tests {
         rig.signed_in();
         h.frame(&mut rig, Vec::new());
         assert!(rig.app.model().lock().state().account().is_some());
+        // The account settings are asked for after the chat list.
         assert_eq!(
-            rig.commands.try_iter().last(),
+            rig.commands
+                .try_iter()
+                .filter(|c| !matches!(c, Command::Privacy(_)))
+                .last(),
             Some(Command::LoadConversations)
         );
     }
@@ -3008,7 +3036,14 @@ mod tests {
             // The open chat's board loads too (group tools).
             rig.commands
                 .try_iter()
-                .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        Command::GroupTools(_)
+                            | Command::LoadLastOnline { .. }
+                            | Command::Privacy(_)
+                    )
+                })
                 .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),

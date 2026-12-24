@@ -63,6 +63,16 @@ pub struct Settings {
     pub lock_with_screen: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
+    /// Friends' typing indicators are shown.
+    pub show_typing: bool,
+    /// Double-clicking a message replies to it.
+    pub double_click_reply: bool,
+    /// `@` offers group members.
+    pub suggest_mentions: bool,
+    /// The conversation's picture behind its messages.
+    pub avatar_background: bool,
+    /// The screenshot shortcuts.
+    pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -120,6 +130,11 @@ impl Settings {
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
+            show_typing: self.show_typing,
+            double_click_reply: self.double_click_reply,
+            suggest_mentions: self.suggest_mentions,
+            avatar_background: self.avatar_background,
+            screenshot_keys: self.screenshot_keys,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             sync_suggest: self.sync_suggest,
@@ -154,6 +169,11 @@ impl Settings {
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.sticker_suggest = prefs.sticker_suggest;
+        self.show_typing = prefs.show_typing;
+        self.double_click_reply = prefs.double_click_reply;
+        self.suggest_mentions = prefs.suggest_mentions;
+        self.avatar_background = prefs.avatar_background;
+        self.screenshot_keys = prefs.screenshot_keys;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.sync_suggest = prefs.sync_suggest;
@@ -225,6 +245,11 @@ impl Default for Settings {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            show_typing: true,
+            double_click_reply: true,
+            suggest_mentions: true,
+            avatar_background: false,
+            screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             sync_suggest: true,
@@ -403,6 +428,15 @@ mod tests {
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,
+            show_typing: false,
+            double_click_reply: false,
+            suggest_mentions: false,
+            avatar_background: true,
+            screenshot_keys: {
+                let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
+                keys.capture.key = 'Q';
+                keys
+            },
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

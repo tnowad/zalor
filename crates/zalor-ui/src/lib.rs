@@ -25,6 +25,7 @@ mod call_bar;
 pub mod call_devices_ui;
 mod call_problem;
 mod call_text;
+mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
 mod clock;
@@ -90,6 +91,7 @@ mod recent_panel;
 #[cfg(test)]
 mod responsive_tests;
 mod row_dialogs;
+pub mod screenshot_keys;
 mod search_bar;
 mod search_filter_ui;
 mod search_panel;

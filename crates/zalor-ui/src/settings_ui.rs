@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use chrono::{Local, TimeZone};
 use egui::{RichText, Ui};
-use zalor_model::{ConvId, State};
+use zalor_model::{ConvId, PrivacyKey, State};
 
 use crate::app_prefs::{
     AppPrefs, LoginStorage, NotifyPrefs, ThemeChoice, format_minute, parse_minute,
@@ -20,6 +20,7 @@ use crate::app_prefs::{
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 use crate::dialogs::{DialogAction, card, zoom_row};
 use crate::i18n::{Lang, t, tf};
+use crate::screenshot_keys::{self, ShotKeys};
 use crate::shortcuts::{self, Action, BINDINGS, Scope};
 use crate::theme;
 
@@ -37,6 +38,8 @@ pub(crate) struct SettingsState {
     /// The do-not-disturb fields as typed.
     dnd_start: Option<String>,
     dnd_end: Option<String>,
+    /// The last screenshot chord picked was in use.
+    shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
     /// The Calls page: the device lists.
@@ -209,7 +212,16 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
-pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
+pub(crate) fn general(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    // Asked for at sign-in; again while the page is open if that failed.
+    if !state.privacy().loaded() {
+        actions.push(DialogAction::PrivacyLoad);
+    }
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(DROPDOWN_HEIGHT);
@@ -294,6 +306,7 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
         zalo_lock_row(ui, prefs, state);
         lock_with_screen_row(ui, prefs);
     });
+    messages_card(ui, prefs, state, actions);
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {
@@ -306,6 +319,57 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             );
         });
     }
+}
+
+fn messages_card(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    card(ui, t("settings.messages"), |ui| {
+        switch(
+            ui,
+            &mut prefs.show_typing,
+            t("settings.show_typing"),
+            Some(t("settings.show_typing_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.double_click_reply,
+            t("settings.double_click_reply"),
+            None,
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.suggest_mentions,
+            t("settings.suggest_mentions"),
+            Some(t("settings.suggest_mentions_hint")),
+            true,
+        );
+        // Like the PC, not offered in the dark theme, which has no picture behind messages.
+        let light = !ui.visuals().dark_mode;
+        switch(
+            ui,
+            &mut prefs.avatar_background,
+            t("settings.avatar_background"),
+            Some(t("settings.avatar_background_hint")),
+            light,
+        );
+        // Stored on the account, not on this computer (`archived_chat_status`).
+        ui.add_enabled_ui(state.privacy().loaded(), |ui| {
+            let mut on = state.privacy().separate_tabs();
+            if ui.checkbox(&mut on, t("settings.separate_tabs")).changed() {
+                actions.push(DialogAction::PrivacySet(
+                    PrivacyKey::ArchivedChatStatus,
+                    on.into(),
+                ));
+            }
+            note(ui, t("settings.separate_tabs_hint"));
+        });
+    });
 }
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
@@ -555,10 +619,63 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
     }
 }
 
-pub(crate) fn shortcuts_page(ui: &mut Ui) {
+pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
+    screenshot_card(ui, prefs, &mut page.shortcut_taken);
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
         note(ui, t("settings.shortcuts_note"));
+    });
+}
+
+/// The two screenshot chords (`STR_SHORTCUT_SCREENSHOT`).
+fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
+    card(ui, t("settings.screenshot_keys"), |ui| {
+        let now = prefs.screenshot_keys;
+        let mut next = now;
+        for (id, label, chord) in [
+            ("shot", t("shortcuts.screenshot"), &mut next.capture),
+            (
+                "shot-hidden",
+                t("shortcuts.screenshot_hidden"),
+                &mut next.hidden,
+            ),
+        ] {
+            ui.label(label);
+            ui.horizontal(|ui| {
+                let command = if cfg!(target_os = "macos") {
+                    "⌘"
+                } else {
+                    "Ctrl"
+                };
+                ui.checkbox(&mut chord.ctrl, command);
+                ui.checkbox(&mut chord.alt, "Alt");
+                ui.checkbox(&mut chord.shift, "Shift");
+                egui::ComboBox::from_id_salt(id)
+                    .width(48.0)
+                    .selected_text(chord.key.to_string())
+                    .show_ui(ui, |ui| {
+                        for key in ('A'..='Z').chain('0'..='9') {
+                            ui.selectable_value(&mut chord.key, key, key.to_string());
+                        }
+                    });
+            });
+        }
+        if next != now {
+            *taken = !(screenshot_keys::usable(next.capture, next.hidden)
+                && screenshot_keys::usable(next.hidden, next.capture));
+            if !*taken {
+                prefs.screenshot_keys = next;
+            }
+        }
+        if *taken {
+            ui.colored_label(theme::palette(ui).error, t("settings.shortcut_taken"));
+        }
+        if prefs.screenshot_keys != ShotKeys::default()
+            && ui.button(t("settings.shortcut_reset")).clicked()
+        {
+            prefs.screenshot_keys = ShotKeys::default();
+            *taken = false;
+        }
     });
 }
 
