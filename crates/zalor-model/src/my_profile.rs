@@ -73,13 +73,17 @@ impl UserMode {
 }
 
 /// What the profile modal edits: name, gender and birthday.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProfileEdit {
     pub name: String,
     pub gender: Option<Gender>,
     /// A full date; the server stores `YYYY-MM-DD`.
     pub birthday: Option<Date>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ProfileEdit {}
+);
 
 /// Why a [`ProfileEdit`] cannot be sent (checked before the request, as the modal does).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +232,7 @@ pub fn check_avatar(file_bytes: u64, width: u32, height: u32) -> Option<AvatarPr
 }
 
 /// What the client is asked to do with the account's own profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MyProfileCommand {
     /// Save name, gender and birthday (`profile/update`), then reload the profile.
     Update(ProfileEdit),
@@ -241,6 +245,16 @@ pub enum MyProfileCommand {
     /// Make an earlier picture the current one.
     ReuseAvatar { id: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum MyProfileCommand {
+        SetAvatar,
+        SetMode,
+        LoadAvatarHistory,
+        ReuseAvatar,
+    },
+    nested { Update }
+);
 
 /// Why an edit failed, for the dialog to word (`handleUpdateProfileError`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,7 +302,7 @@ pub enum MyProfileEvent {
 }
 
 /// The account's profile fields the dialogs edit and show.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct MyProfile {
     pub gender: Option<Gender>,
     pub birthday: Option<Birthday>,
@@ -301,21 +315,31 @@ pub struct MyProfile {
     pub cover_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct MyProfile {}
+);
+
 /// One of the account's earlier profile pictures.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OldAvatar {
     pub id: String,
     pub thumb_url: String,
     pub url: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct OldAvatar {}
+);
+
 /// Where the next page of earlier pictures starts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AvatarCursor {
     pub page: u32,
     pub album_id: String,
     pub photo_id: String,
 }
+
+zalo_redact::redacted_debug!(struct AvatarCursor { page });
 
 /// The earlier pictures as loaded so far.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

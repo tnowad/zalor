@@ -65,7 +65,7 @@ pub struct ConvState {
 
 /// Everything the chat list is made of: the raw answers (for `--json`) and
 /// their parsed forms.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ChatList {
     pub group_list: Value,
     pub group_info: Value,
@@ -86,11 +86,15 @@ pub struct ChatList {
     pub state: ConvState,
 }
 
+zalo_redact::redacted_debug!(
+    struct ChatList {}
+);
+
 /// Name of the "My Documents" (send to me) row.
 pub const MY_DOCUMENTS: &str = "My Documents";
 
 /// What [`ChatList::finish`] needs besides the server answers.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct ListContext<'a> {
     pub self_uid: &'a str,
     /// The session's `send2me_id`: its row is always shown.
@@ -98,6 +102,10 @@ pub struct ListContext<'a> {
     /// Names (and official-account flags) of users and groups known so far.
     pub names: &'a Names,
 }
+
+zalo_redact::redacted_debug!(
+    struct ListContext<'a> {}
+);
 
 impl ChatList {
     /// The rows with activity in `get-last-msgs`, newest first ([`merge_chats`]). Add the
@@ -277,7 +285,10 @@ impl ConvState {
         if !pinned.is_null() {
             match parse::<PinnedConvs>(pinned.clone()) {
                 Ok(p) => s.pinned = p.ids(),
-                Err(e) => log::warn!("chat list: unexpected pinconvers/list shape: {e}"),
+                Err(e) => log::warn!(
+                    "chat list: unexpected pinconvers/list shape: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
         }
         if !hidden.is_null() {
@@ -290,7 +301,10 @@ impl ConvState {
                         .map(|t| (t.is_group != 0, t.thread_id.to_string()))
                         .collect();
                 }
-                Err(e) => log::warn!("chat list: unexpected hiddenconvers/get-all shape: {e}"),
+                Err(e) => log::warn!(
+                    "chat list: unexpected hiddenconvers/get-all shape: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
         }
         if !archived.is_null() {
@@ -306,13 +320,19 @@ impl ConvState {
                         s.other_tab.insert(item.key());
                     }
                 }
-                Err(e) => log::warn!("chat list: unexpected archivedchat/list shape: {e}"),
+                Err(e) => log::warn!(
+                    "chat list: unexpected archivedchat/list shape: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
         }
         if !marks.is_null() {
             match parse::<UnreadMarksResp>(marks.clone()) {
                 Ok(m) => s.marked_unread = m.data.keys().collect(),
-                Err(e) => log::warn!("chat list: unexpected conv/getUnreadMark shape: {e}"),
+                Err(e) => log::warn!(
+                    "chat list: unexpected conv/getUnreadMark shape: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
         }
         s
@@ -432,7 +452,10 @@ async fn fetch_group_infos<T: Transport>(
         Ok(answer) => {
             match parse::<GroupInfoResp>(answer.clone()) {
                 Ok(info) => cache.store_groups(info.grid_info_map, now_ms),
-                Err(e) => log::warn!("chat list: unexpected getmg-v2 shape: {e}"),
+                Err(e) => log::warn!(
+                    "chat list: unexpected getmg-v2 shape: {}",
+                    zalo_redact::scrub(&e.to_string())
+                ),
             }
             *raw = answer;
         }
@@ -506,7 +529,7 @@ async fn verify_friends<T: Transport>(
 
 /// One conversation of the chat list.
 #[allow(clippy::struct_excessive_bools)] // independent flags of one row
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChatRow {
     pub group: bool,
     pub id: String,
@@ -542,6 +565,8 @@ pub struct ChatRow {
     /// A 1-1 chat with an Official Account: `Some(verified)`.
     pub official: Option<bool>,
 }
+
+zalo_redact::redacted_debug!(struct ChatRow { group, members, ts, msg_id, unread, pin_ts, other_tab, marked_unread, responded_by_me, stranger, send_to_me, official });
 
 impl ChatRow {
     /// Whether the row has a last message to show.
@@ -724,7 +749,7 @@ pub async fn fetch_group_history<T: Transport>(
 
 /// User and group names seen so far, with the ids already looked up (found
 /// or not) so each is asked for at most once.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct Names {
     users: HashMap<String, String>,
     groups: HashMap<String, String>,
@@ -738,8 +763,12 @@ pub struct Names {
     verified: HashSet<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Names {}
+);
+
 /// Names fetched by [`fetch_names`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FetchedNames {
     pub users: HashMap<String, String>,
     pub groups: HashMap<String, String>,
@@ -749,6 +778,10 @@ pub struct FetchedNames {
     /// The verified official accounts among them ([`oa_verified`]).
     pub verified: HashSet<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct FetchedNames {}
+);
 
 /// Whether an official account of profile `type` `kind` is verified: the third binary digit
 /// from the left is 1 (the PC client's `isOAVerifiedByInfo`, docs/re/oa-templates.md §4).

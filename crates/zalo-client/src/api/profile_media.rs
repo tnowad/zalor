@@ -13,10 +13,14 @@ use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
 /// `GET {profile}/api/social/profile/avatar` (11860): `{fid, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetFullAvatar {
     pub uid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetFullAvatar {}
+);
 
 impl ApiCall for GetFullAvatar {
     const COMMAND_ID: u32 = 11860;
@@ -35,22 +39,28 @@ impl ApiCall for GetFullAvatar {
 }
 
 /// `profile/avatar` data.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct FullAvatar {
     pub full_avatar: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct FullAvatar {}
+);
+
 /// `GET {profile}/api/social/avatar-list` (12451): one page of the account's earlier pictures.
 /// The first page is `{page: 0, albumId: "0"}`; the next ones add one to `page` and send the
 /// answer's `albumId` and `nextPhotoId`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListAvatarHistory {
     pub page: u32,
     pub album_id: String,
     pub photo_id: String,
     pub count: u32,
 }
+
+zalo_redact::redacted_debug!(struct ListAvatarHistory { page, count });
 
 impl Default for ListAvatarHistory {
     fn default() -> Self {
@@ -84,7 +94,7 @@ impl ApiCall for ListAvatarHistory {
 }
 
 /// `avatar-list` data.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AvatarHistoryResp {
     pub album_id: NumStr,
@@ -93,6 +103,10 @@ pub struct AvatarHistoryResp {
     pub next_photo_id: NumStr,
     pub photos: Vec<HistoryPhoto>,
 }
+
+zalo_redact::redacted_debug!(
+    struct AvatarHistoryResp {}
+);
 
 impl AvatarHistoryResp {
     pub fn has_more(&self) -> bool {
@@ -104,7 +118,7 @@ impl AvatarHistoryResp {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct HistoryPhoto {
     pub photo_id: NumStr,
@@ -112,12 +126,20 @@ pub struct HistoryPhoto {
     pub url: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct HistoryPhoto {}
+);
+
 /// `GET {profile}/api/social/reuse-avatar` (12453): makes an earlier picture the current one.
 /// `isPostSocial` 0: without telling the diary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReuseAvatar {
     pub photo_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ReuseAvatar {}
+);
 
 impl ApiCall for ReuseAvatar {
     const COMMAND_ID: u32 = 12453;

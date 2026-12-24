@@ -7660,6 +7660,7 @@ dependencies = [
  "cbc 0.2.1",
  "lzma-rs",
  "thiserror 2.0.21",
+ "zalo-redact",
 ]
 
 [[package]]
@@ -7674,6 +7675,7 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "thiserror 2.0.21",
+ "zalo-redact",
 ]
 
 [[package]]
@@ -7712,6 +7714,7 @@ dependencies = [
  "url",
  "zalo-proto",
  "zalo-realtime",
+ "zalo-redact",
  "zalo-sync",
 ]
 
@@ -7734,6 +7737,7 @@ dependencies = [
  "sha2",
  "subtle",
  "thiserror 2.0.21",
+ "zalo-redact",
  "zalo-sync",
  "zeroize",
 ]
@@ -7752,6 +7756,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
+ "zalo-redact",
 ]
 
 [[package]]
@@ -7770,7 +7775,12 @@ dependencies = [
  "tokio-tungstenite",
  "webpki-roots 1.0.12",
  "zalo-proto",
+ "zalo-redact",
 ]
+
+[[package]]
+name = "zalo-redact"
+version = "0.1.1-nightly.20261207"
 
 [[package]]
 name = "zalo-sync"
@@ -7790,6 +7800,7 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "x25519-dalek",
+ "zalo-redact",
  "zeroize",
 ]
 
@@ -7827,6 +7838,7 @@ dependencies = [
  "zalo-client",
  "zalo-e2ee",
  "zalo-realtime",
+ "zalo-redact",
  "zalo-sync",
  "zalor-audio",
  "zalor-fake",
@@ -7874,6 +7886,7 @@ dependencies = [
  "zalo-backup",
  "zalo-client",
  "zalo-realtime",
+ "zalo-redact",
  "zalor-model",
 ]
 
@@ -7902,6 +7915,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "zalo-redact",
 ]
 
 [[package]]
@@ -7934,6 +7948,7 @@ dependencies = [
  "web-time",
  "winit",
  "xcap",
+ "zalo-redact",
  "zalor-audio",
  "zalor-model",
  "zalor-video",

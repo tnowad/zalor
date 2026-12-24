@@ -12,7 +12,7 @@ pub const MIN_MEMBERS: usize = 2;
 pub const INVALID_NAME_CHARS: &[char] = &['`', '~', '!', '@', '#', '%', '*', '^', '$'];
 
 /// A group to create.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct NewGroup {
     /// May be empty: the group is then named after its members.
     pub name: String,
@@ -23,6 +23,10 @@ pub struct NewGroup {
     /// A photo for the group (encoded: JPEG, PNG, ...).
     pub avatar: Option<Vec<u8>>,
 }
+
+zalo_redact::redacted_debug!(
+    struct NewGroup {}
+);
 
 impl NewGroup {
     /// Why the group cannot be created yet, as the dialog says it; `None` when it can.

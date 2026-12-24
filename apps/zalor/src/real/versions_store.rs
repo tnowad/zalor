@@ -27,7 +27,11 @@ pub(super) fn load(root: &Path, uid: &str) -> VersionCache {
         Ok(bytes) => match serde_json::from_slice::<VersionCache>(&bytes) {
             Ok(cache) => cache.compatible(),
             Err(e) => {
-                log::warn!("the settings cache {} is not valid: {e}", path.display());
+                log::warn!(
+                    "the settings cache {} is not valid: {}",
+                    path.display(),
+                    zalo_redact::scrub(&e.to_string())
+                );
                 VersionCache::new()
             }
         },

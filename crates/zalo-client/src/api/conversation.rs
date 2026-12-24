@@ -33,11 +33,15 @@ use crate::http::{ClientInfo, Method};
 /// the answer with a non-empty map exists, nothing sends it and the default stays `{}`. To
 /// verify: sign in a throwaway session, send the map for two known threads, and compare the
 /// answer with the `{}` answer (see `docs/re/cache-system.md`, work item 1).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GetLastMsgs {
     /// `(thread id, newest local message id)`, sent in this order.
     pub thread_id_local_msg_id: Vec<(String, String)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetLastMsgs {}
+);
 
 /// The key of a thread in `threadIdLocalMsgId`: `<id>_0` for a user, `<id>_1` for a group
 /// (`getLocalMsgIdForPreload`).
@@ -83,7 +87,7 @@ impl ApiCall for GetLastMsgs {
 
 /// `get-last-msgs` data. `msgs`/`groupMsgs` were empty in the capture; their
 /// items are assumed to have the cmd 521 shape.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LastMsgs {
     pub last_action_id: NumStr,
@@ -97,6 +101,8 @@ pub struct LastMsgs {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct LastMsgs { more });
 
 /// `GET {conversation}/api/pinconvers/list` (12120).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,7 +126,7 @@ impl ApiCall for ListPinned {
 /// `updatePinnedConversations` adds the `u`). `"m1"` is skipped by the PC client
 /// (`PinDataManager._parseData`, main-startup `@594900`); [`PinnedConvs::ids`]
 /// does the same. Numbers are accepted too.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PinnedConvs {
     #[serde(deserialize_with = "lenient_ids")]
@@ -131,6 +137,8 @@ pub struct PinnedConvs {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct PinnedConvs { version });
 
 impl PinnedConvs {
     /// Every pinned conversation as `(is_group, id)`, highest first: `conversations`, then
@@ -178,7 +186,7 @@ impl ApiCall for ListHidden {
 }
 
 /// `hiddenconvers/get-all` data: the hidden threads and the PIN that unlocks them (not used).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HiddenConvs {
     pub pin: Option<Value>,
@@ -187,9 +195,13 @@ pub struct HiddenConvs {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct HiddenConvs {}
+);
+
 /// One `threads` entry: `{thread_id, is_group}` (the PC client's `HiddenChatManager`
 /// `replaceFromServer` builds `g<thread_id>` when `is_group` is set).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HiddenThread {
     pub thread_id: NumStr,
@@ -197,6 +209,8 @@ pub struct HiddenThread {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct HiddenThread { is_group });
 
 /// `GET {label}/api/archivedchat/list` (12076): the conversations of the "Other" tab.
 ///
@@ -224,7 +238,7 @@ impl ApiCall for ListArchived {
 }
 
 /// `archivedchat/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArchivedChats {
     pub items: Vec<ArchivedItem>,
@@ -233,9 +247,11 @@ pub struct ArchivedChats {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct ArchivedChats { version });
+
 /// One `items` entry. `type` 1 is a group, whose `id` has no `g` prefix; anything else is a
 /// user (the PC client's `ArchivedChatManager`: `1==n.type ? GROUPID_PREFIX+n.id : n.id`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ArchivedItem {
     pub id: NumStr,
@@ -244,6 +260,8 @@ pub struct ArchivedItem {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct ArchivedItem { kind });
 
 impl ArchivedItem {
     /// `(is_group, id)`. A group id that still carries a `g` prefix is accepted too.
@@ -275,7 +293,7 @@ impl ApiCall for GetUnreadMarks {
 }
 
 /// `getUnreadMark` data: `{data: json<{convsGroup, convsUser}>, status}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UnreadMarksResp {
     pub data: JsonString<UnreadMarks>,
@@ -283,6 +301,8 @@ pub struct UnreadMarksResp {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct UnreadMarksResp { status });
 
 /// The marked conversations.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +322,7 @@ impl UnreadMarks {
 
 /// One mark: the conversation and the message it was set on (the PC client's
 /// `_transformAddParams`: `{id, cliMsgId, fromUid, ts}`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UnreadMark {
     pub id: NumStr,
@@ -312,6 +332,10 @@ pub struct UnreadMark {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UnreadMark {}
+);
 
 /// `POST {chat}/api/subtab/seen` (16214), query `nretry`.
 ///
@@ -346,13 +370,15 @@ pub struct SubtabSeenInfo {
 }
 
 /// One `seens` entry.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubtabSeenItem {
     pub sct: i64,
     pub id: i64,
     #[serde(rename = "msgId")]
     pub msg_id: String,
 }
+
+zalo_redact::redacted_debug!(struct SubtabSeenItem { sct, id });
 
 impl ApiCall for SubtabSeen {
     const COMMAND_ID: u32 = 16214;
@@ -372,10 +398,12 @@ impl ApiCall for SubtabSeen {
 }
 
 /// `{status}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SeenResult {
     pub status: i64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct SeenResult { status });

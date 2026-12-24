@@ -384,9 +384,10 @@ pub fn load(dir: &Path) -> Settings {
         Err(e) => {
             let aside = path.with_extension("json.bad");
             log::warn!(
-                "{} is not valid ({e}); moving it to {} and using default settings",
+                "{} is not valid ({}); moving it to {} and using default settings",
                 path.display(),
-                aside.display()
+                aside.display(),
+                zalo_redact::scrub(&e.to_string())
             );
             if let Err(e) = fs::rename(&path, &aside) {
                 log::warn!("cannot move {} aside: {e}", path.display());

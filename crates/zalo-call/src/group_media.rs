@@ -85,14 +85,18 @@ impl Default for GroupMediaConfig {
 }
 
 /// One datagram to send.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Transmit {
     pub to: SocketAddr,
     pub data: Vec<u8>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Transmit {}
+);
+
 /// What the session reports.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum GroupMediaEvent {
     /// `InitZRTP` done: the SFU in use, or `None` when none accepted.
     Prepared(Option<RelayServer>),
@@ -117,6 +121,20 @@ pub enum GroupMediaEvent {
     /// Someone asked for a key frame of our camera (PLI / FIR naming our SSRC).
     KeyFrameRequest,
 }
+
+zalo_redact::redacted_debug!(
+    enum GroupMediaEvent {
+        Prepared,
+        Audio,
+        MemberAudio,
+        Speaking,
+        Roster,
+        MemberLeft,
+        Removed,
+        KeyFrameRequest,
+    },
+    nested { Video }
+);
 
 /// Counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -411,7 +429,6 @@ struct Init {
 }
 
 /// The group media session.
-#[derive(Debug)]
 pub struct GroupSession {
     cfg: GroupMediaConfig,
     params: GroupMediaParams,
@@ -449,6 +466,8 @@ pub struct GroupSession {
     /// Wall clock: `(at, unix ms)`, for the capture-time and abs-send-time extensions.
     wall: (Instant, f64),
 }
+
+zalo_redact::redacted_debug!(struct GroupSession { started, stopped, camera_on, seq, ts, v_seq, v_roc, roc, tw_seq, layer_seq, ctl_seq, sfu_byte0, twcc_ssrc });
 
 /// The SRTP keys of `zrtcConfig.srtpKey` (`None`: plain RTP).
 pub(crate) fn derive_keys(setting: &crate::group::GroupCallSetting) -> Option<SessionKeys> {

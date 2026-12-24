@@ -17,10 +17,14 @@ use crate::http::{ClientInfo, Method};
 /// `POST {friend}/api/friend/recommendsv2/read-requests` (12232): the requests received that the
 /// account has now looked at (`{uids_seen}`, PC `sendClearUnreadFriendRequest`). The PC sends it
 /// when the "Friend requests" tab opens, for the entries whose `isSeenFriendReq` is 0.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReadRequests {
     pub uids_seen: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ReadRequests {}
+);
 
 impl ApiCall for ReadRequests {
     const COMMAND_ID: u32 = 12232;
@@ -71,7 +75,7 @@ impl ApiCall for LastReadContactTab {
 }
 
 /// `last-read-contact-tab` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastRead {
     pub ts: IntOrStr,
@@ -79,10 +83,14 @@ pub struct LastRead {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct LastRead {}
+);
+
 /// `GET {group}/api/group/inv-box/list` (12170): the group invitations received, a page at a
 /// time (PC `getGroupInvitationList`). Params `{mpage, page, invPerPage, mcount, lastGroupId,
 /// avatar_size, member_avatar_size}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListGroupInvites {
     pub page: u32,
     pub per_page: u32,
@@ -91,6 +99,8 @@ pub struct ListGroupInvites {
     /// The last group of the previous page (`g<id>`, as the PC keeps it), or `None`.
     pub last_group_id: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct ListGroupInvites { page, per_page, member_count });
 
 impl Default for ListGroupInvites {
     fn default() -> Self {
@@ -129,7 +139,7 @@ impl ApiCall for ListGroupInvites {
 }
 
 /// `inv-box/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupInvites {
     pub invitations: Vec<GroupInvite>,
@@ -139,8 +149,10 @@ pub struct GroupInvites {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct GroupInvites { has_more, total });
+
 /// One invitation: the group, who invited the account, and when it expires.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupInvite {
     pub group_info: InvitedGroup,
@@ -152,8 +164,12 @@ pub struct GroupInvite {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct GroupInvite {}
+);
+
 /// `groupInfo` of an invitation.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InvitedGroup {
     pub group_id: NumStr,
@@ -165,8 +181,10 @@ pub struct InvitedGroup {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct InvitedGroup { total_member });
+
 /// A person in an invitation (`id`, `dName`, `zaloName`, `avatar`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InviteUser {
     pub id: NumStr,
@@ -176,6 +194,10 @@ pub struct InviteUser {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct InviteUser {}
+);
 
 impl InviteUser {
     /// The name to show: the display name, else the Zalo name.
@@ -190,10 +212,14 @@ impl InviteUser {
 
 /// `GET {group}/api/group/inv-box/join` (12172): accept an invitation (PC
 /// `joinGroupByInvitationBox`). Params `{grid, lang}`; `lang` is the session's language.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct JoinFromInvites {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct JoinFromInvites {}
+);
 
 impl ApiCall for JoinFromInvites {
     const COMMAND_ID: u32 = 12172;
@@ -214,11 +240,13 @@ impl ApiCall for JoinFromInvites {
 /// `GET {group}/api/group/inv-box/mdel-inv` (12171): decline invitations (PC
 /// `deleteGroupInvitation`). Params `{invitations: "<json [{grid}]>", block}`; `block` 1 also
 /// blocks invitations from those groups.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteGroupInvites {
     pub grids: Vec<String>,
     pub block: bool,
 }
+
+zalo_redact::redacted_debug!(struct DeleteGroupInvites { block });
 
 impl ApiCall for DeleteGroupInvites {
     const COMMAND_ID: u32 = 12171;

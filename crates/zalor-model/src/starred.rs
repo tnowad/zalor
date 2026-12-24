@@ -17,7 +17,7 @@ use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 pub const STAR_PAGE: usize = 30;
 
 /// One starred message.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StarredMessage {
     pub conv: ConvId,
     pub server_id: MsgId,
@@ -30,6 +30,8 @@ pub struct StarredMessage {
     /// When it was starred (`staredDttm`): the list's order, newest first.
     pub starred_at: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct StarredMessage { conv, server_id, sender, outgoing, ts, starred_at });
 
 /// Whether the context menu offers Star for `m`: `couldStarMessage` (PC@168352) needs a message
 /// the server knows (`isSentMsgStatus`: sent, delivered or seen) that is not recalled

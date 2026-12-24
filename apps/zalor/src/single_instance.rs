@@ -91,7 +91,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 }
 
 /// A second launch asked the primary to come forward.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Activation {
     /// The launcher's activation token, for focus hand-off on Wayland (xdg-activation) and X11
     /// (startup notification). The windowing layer has no way to apply it to a window that
@@ -100,6 +100,10 @@ pub struct Activation {
     /// The second launch's command line without the program name.
     pub args: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Activation {}
+);
 
 /// The result of [`acquire`].
 pub enum Instance {
@@ -259,7 +263,7 @@ fn answer(conn: Stream) -> io::Result<Activation> {
     let mut reader = BufReader::new(conn);
     let line = read_line(&mut reader)?;
     let mut activation = parse_request(&line)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{line:?}")))?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a launch request"))?;
     // The arguments, up to `end`. A second launch of the version before arguments sends none
     // and waits for `ok` at once, so a closed or silent connection simply ends the list.
     // (so a short wait for them, not the full timeout).

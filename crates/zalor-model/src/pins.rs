@@ -9,7 +9,7 @@ use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
 
 /// A pinned message, as the pin list describes it. The message itself may not be loaded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PinnedMessage {
     /// The message's server id.
     pub msg: MsgId,
@@ -25,6 +25,8 @@ pub struct PinnedMessage {
     /// Who pinned it, when known.
     pub pinned_by: Option<UserId>,
 }
+
+zalo_redact::redacted_debug!(struct PinnedMessage { msg, sender, ts, pinned_at, pinned_by });
 
 /// The pinned messages of one conversation, newest pin first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

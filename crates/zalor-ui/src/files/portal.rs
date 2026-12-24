@@ -16,7 +16,7 @@ pub fn show_in_folder(path: &Path) {
             log::debug!("FileManager1.ShowItems failed ({e}); opening the folder instead");
             let dir = path.parent().unwrap_or(&path);
             if let Err(e) = open_default(dir) {
-                log::warn!("cannot show {} in a folder: {e}", path.display());
+                log::warn!("cannot show a file in its folder: {e}");
             }
         }
     });
@@ -29,7 +29,7 @@ pub fn open_with(path: &Path) {
         if let Err(e) = app_chooser(&path) {
             log::debug!("OpenURI portal failed ({e}); using the default application");
             if let Err(e) = open_default(&path) {
-                log::warn!("cannot open {}: {e}", path.display());
+                log::warn!("cannot open a file: {e}");
             }
         }
     });

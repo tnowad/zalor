@@ -17,7 +17,7 @@ pub enum TemplateKind {
 }
 
 /// A header or row: title, text, picture, link.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TemplateItem {
     pub title: String,
     pub description: String,
@@ -28,7 +28,11 @@ pub struct TemplateItem {
     pub action: Option<CardAction>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct TemplateItem {}
+);
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct TemplateButton {
     pub label: String,
     /// Empty for phone-only actions.
@@ -37,7 +41,11 @@ pub struct TemplateButton {
     pub action: Option<CardAction>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct TemplateButton {}
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Template {
     pub kind: TemplateKind,
     pub header: Option<TemplateItem>,
@@ -51,6 +59,10 @@ pub struct Template {
     /// card does not name them.
     pub birthday: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Template {}
+);
 
 impl Template {
     fn new(kind: TemplateKind) -> Self {

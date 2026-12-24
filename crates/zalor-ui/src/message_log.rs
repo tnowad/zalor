@@ -56,7 +56,7 @@ use crate::theme::{self, Palette};
 use crate::{avatar, icons, media, time_fmt};
 
 /// What the user asked for while the log was shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LogAction {
     LoadOlder,
     Retry(LocalId),
@@ -162,6 +162,43 @@ pub enum LogAction {
     /// Convert the voice message at this URL to text.
     VoiceToText(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum LogAction {
+        LoadOlder,
+        Retry,
+        React,
+        ShowReactions,
+        Seen,
+        Translate,
+        SetPinned,
+        SetStarred,
+        PlayVideo,
+        OpenFile,
+        SaveFile,
+        CancelDownload,
+        FileAction,
+        Reply,
+        ReplyToSelection,
+        Poll,
+        Forward,
+        DeleteForMe,
+        DeleteForAll,
+        LoadMembers,
+        Details,
+        Report,
+        SaveToMyDocs,
+        Remind,
+        AssignTask,
+        Recall,
+        RecallSelected,
+        DeleteSelected,
+        ForwardSelected,
+        ShowSeen,
+        ShowStickerPack,
+        VoiceToText,
+    }
+);
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
 

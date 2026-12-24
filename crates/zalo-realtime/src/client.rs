@@ -86,11 +86,14 @@ enum Command {
 /// `reqId` source shared by the handles and the connection task. Ids are
 /// unique for the client's lifetime, so a late answer from an old
 /// connection cannot match a new request.
-#[derive(Debug)]
 struct ReqIds {
     prefix: String,
     next: AtomicU64,
 }
+
+zalo_redact::redacted_debug!(
+    struct ReqIds {}
+);
 
 impl ReqIds {
     fn new(seed: u64) -> Self {
@@ -1077,7 +1080,10 @@ fn handshake(frame: &Frame) -> Result<(CipherKey, Option<Value>), String> {
         Ok(Inbound::Bare(_)) => None,
         Err(e @ WsError::Server { .. }) => return Err(e.to_string()),
         Err(e) => {
-            log::warn!("realtime: handshake data did not decode: {e}");
+            log::warn!(
+                "realtime: handshake data did not decode: {}",
+                zalo_redact::scrub(&e.to_string())
+            );
             None
         }
     };

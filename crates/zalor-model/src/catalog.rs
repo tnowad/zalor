@@ -2,14 +2,18 @@
 
 use std::collections::HashMap;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Catalog {
     pub id: String,
     /// Empty for the default catalog.
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct Catalog {}
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Product {
     pub id: String,
     pub name: String,
@@ -19,6 +23,10 @@ pub struct Product {
     pub photos: Vec<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Product {}
+);
+
 /// A list being fetched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched<T> {
@@ -27,14 +35,21 @@ pub enum Fetched<T> {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CatalogCommand {
     List,
     Products { catalog: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum CatalogCommand {
+        List,
+        Products,
+    }
+);
+
 /// Answers; `None` when the call failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CatalogEvent {
     Listed(Option<Vec<Catalog>>),
     Products {
@@ -43,11 +58,22 @@ pub enum CatalogEvent {
     },
 }
 
-#[derive(Clone, Debug, Default)]
+zalo_redact::redacted_debug!(
+    enum CatalogEvent {
+        Listed,
+        Products,
+    }
+);
+
+#[derive(Clone, Default)]
 pub struct Catalogs {
     list: Option<Fetched<Catalog>>,
     products: HashMap<String, Fetched<Product>>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Catalogs {}
+);
 
 fn fetched<T>(items: Option<Vec<T>>) -> Fetched<T> {
     items.map_or(Fetched::Failed, Fetched::Ready)

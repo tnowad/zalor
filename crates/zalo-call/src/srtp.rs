@@ -180,13 +180,15 @@ pub fn parse_rtp(buf: &[u8]) -> Option<RtpView<'_>> {
 }
 
 /// A decrypted packet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Unprotected {
     pub seq: u16,
     pub ssrc: u32,
     /// The plaintext payload (Opus for audio).
     pub payload: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct Unprotected { seq, ssrc });
 
 fn tag(keys: &SessionKeys, header: &[u8], body: &[u8], roc: u32) -> Hmac<Sha1> {
     let mut mac =

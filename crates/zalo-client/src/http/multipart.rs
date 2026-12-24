@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 /// One field of a multipart body.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Part {
     pub name: String,
     /// `filename=` of the `Content-Disposition`; `None` for a plain field.
@@ -18,6 +18,10 @@ pub struct Part {
     pub content_type: Option<String>,
     pub data: Arc<[u8]>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Part {}
+);
 
 impl Part {
     /// A plain text field.
@@ -47,11 +51,15 @@ impl Part {
 }
 
 /// A `multipart/form-data` body: its parts, in order, and the boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Multipart {
     pub boundary: String,
     pub parts: Vec<Part>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Multipart {}
+);
 
 impl Multipart {
     /// An empty body with a fresh random boundary in the style browsers use

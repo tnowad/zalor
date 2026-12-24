@@ -21,13 +21,17 @@ pub enum TriggerKind {
     Quick,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Trigger {
     pub kind: TriggerKind,
     /// Characters from the `@` or `/` to the caret.
     pub range: Range<usize>,
     pub query: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Trigger {}
+);
 
 /// Longest query (characters) a trigger is looked for over.
 const MAX_QUERY: usize = 40;
@@ -80,7 +84,7 @@ pub fn trigger(text: &str, caret: usize, mentions: &[MentionSpan], group: bool) 
 }
 
 /// One row of the popup.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Candidate {
     /// The member uid ([`Mention::ALL_UID`] for `@All`), or the quick message id.
     pub id: String,
@@ -91,6 +95,10 @@ pub struct Candidate {
     pub kind: MentionKind,
     pub avatar: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Candidate {}
+);
 
 /// Most members in a group for everyone to `@All` (PC `maxMemberMentionAll` default).
 pub const MAX_MEMBERS_MENTION_ALL: usize = 99;

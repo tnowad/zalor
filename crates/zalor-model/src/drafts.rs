@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Command, ConvId, Quote, RichText, State, Timestamp};
 
 /// One conversation's saved draft.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredDraft {
     /// The text with its styles and mentions (UTF-16 offsets, as on the wire).
     pub text: RichText,
@@ -28,6 +28,8 @@ pub struct StoredDraft {
     /// When the draft started; the chat list sorts by it like a message time.
     pub time: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct StoredDraft { time });
 
 impl StoredDraft {
     /// Whether there is text to show in the chat list (a bare quote is kept but not listed, as

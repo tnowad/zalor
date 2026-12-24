@@ -123,7 +123,7 @@ pub enum DocView {
 }
 
 /// One row of the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DocItem {
     /// The message's row id.
     pub uid: u64,
@@ -138,6 +138,8 @@ pub struct DocItem {
     pub thumb_url: Option<String>,
     pub duration_ms: u32,
 }
+
+zalo_redact::redacted_debug!(struct DocItem { uid, server_id, ts, size, duration_ms });
 
 /// Bytes per kind, `r` @16438594.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -187,7 +187,7 @@ impl RequestSource {
 }
 
 /// A friend request, received or sent.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FriendRequest {
     pub user: UserId,
     pub name: String,
@@ -200,8 +200,10 @@ pub struct FriendRequest {
     pub source: Option<RequestSource>,
 }
 
+zalo_redact::redacted_debug!(struct FriendRequest { user, at });
+
 /// A "people you may know" suggestion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion {
     pub user: UserId,
     pub name: String,
@@ -211,16 +213,20 @@ pub struct Suggestion {
     pub kind: i64,
 }
 
+zalo_redact::redacted_debug!(struct Suggestion { user, src, kind });
+
 /// A person on the block list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockedUser {
     pub user: UserId,
     pub name: String,
     pub avatar_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct BlockedUser { user });
+
 /// A group invitation received (the invitation box).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupInvitation {
     /// The bare group id.
     pub group: String,
@@ -232,6 +238,8 @@ pub struct GroupInvitation {
     /// When the invitation lapses, if the server said.
     pub expires: Option<Timestamp>,
 }
+
+zalo_redact::redacted_debug!(struct GroupInvitation { members, expires });
 
 /// How the account relates to a person it looked up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -246,7 +254,7 @@ pub enum Relation {
 }
 
 /// The card of a phone-number lookup, or the head of a profile dialog.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PersonCard {
     pub user: UserId,
     pub name: String,
@@ -257,6 +265,8 @@ pub struct PersonCard {
     pub status: String,
 }
 
+zalo_redact::redacted_debug!(struct PersonCard { user });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gender {
     Male,
@@ -264,7 +274,7 @@ pub enum Gender {
 }
 
 /// Where a phone lookup stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum Lookup {
     #[default]
     Idle,
@@ -281,8 +291,18 @@ pub enum Lookup {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum Lookup {
+        Idle,
+        Searching,
+        NotFound,
+        Failed,
+    },
+    nested { Found }
+);
+
 /// What an Official Account says about itself (the profile's `oaInfo`); empty when unsaid.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct OfficialInfo {
     pub description: String,
     pub category: String,
@@ -292,8 +312,12 @@ pub struct OfficialInfo {
     pub open_time: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct OfficialInfo {}
+);
+
 /// What is known about a person beyond the profile: for the profile dialog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Details {
     pub card: Option<PersonCard>,
     /// Groups the account and the person share.
@@ -310,6 +334,8 @@ pub struct Details {
     /// Empty when the person has none.
     pub username: String,
 }
+
+zalo_redact::redacted_debug!(struct Details { loaded });
 
 /// What came of a request action ([`ContactsEvent::RequestResolved`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,7 +453,7 @@ pub enum ContactsEvent {
 }
 
 /// Something about contacts the UI asks the client to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ContactsCommand {
     /// Load both request lists, the block list and the friends' birthdays.
     Load,
@@ -507,6 +533,31 @@ pub enum ContactsCommand {
         block: bool,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum ContactsCommand {
+        Load,
+        LoadBlocked,
+        FindByPhone,
+        LoadMyQr,
+        SetOaBlocked,
+        FindByUsername,
+        DismissSuggestion,
+        SendRequest,
+        Accept,
+        Decline,
+        Undo,
+        Block,
+        Unblock,
+        SetFeedBlocked,
+        LoadDetails,
+        Unfriend,
+        MarkRequestsSeen,
+        LoadInvites,
+        AcceptInvite,
+        DeclineInvite,
+    }
+);
 
 /// The contacts part of the state.
 #[derive(Clone, Debug, Default)]
@@ -1006,9 +1057,17 @@ pub const NOW_FRIENDS: i64 = 222;
 pub const ALREADY_FRIENDS: i64 = 225;
 
 /// What `Contacts::apply` wants the user told.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Notice {
     None,
     Info(String),
     Error(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum Notice {
+        None,
+        Info,
+        Error,
+    }
+);

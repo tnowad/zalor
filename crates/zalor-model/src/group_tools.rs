@@ -26,7 +26,7 @@ pub const TOPIC_MAX_TEXT: usize = 3000;
 
 // ---- polls -------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PollOption {
     pub id: i64,
     pub content: String,
@@ -37,8 +37,10 @@ pub struct PollOption {
     pub voters: Vec<UserId>,
 }
 
+zalo_redact::redacted_debug!(struct PollOption { id, votes, voted });
+
 #[allow(clippy::struct_excessive_bools)] // the poll's independent settings
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Poll {
     pub id: PollId,
     pub conv: ConvId,
@@ -60,8 +62,10 @@ pub struct Poll {
     pub voter_count: u32,
 }
 
+zalo_redact::redacted_debug!(struct Poll { conv, creator, multi, allow_add, anonymous, hide_results, closed, deadline, created, joined, voter_count });
+
 /// One row of [`PollResults`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct OptionResult {
     pub id: i64,
     pub content: String,
@@ -73,6 +77,8 @@ pub struct OptionResult {
     /// Among the options with the most votes (and at least one).
     pub leading: bool,
 }
+
+zalo_redact::redacted_debug!(struct OptionResult { id, votes, voted, leading });
 
 /// What a poll widget shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -190,7 +196,7 @@ impl Poll {
 
 /// A poll to create.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PollDraft {
     pub question: String,
     pub options: Vec<String>,
@@ -201,6 +207,8 @@ pub struct PollDraft {
     pub deadline: Option<Timestamp>,
     pub pin: bool,
 }
+
+zalo_redact::redacted_debug!(struct PollDraft { multi, allow_add, hide_results, anonymous, deadline });
 
 impl Default for PollDraft {
     /// PC's starting settings: multiple choice and adding options on, the rest off.
@@ -219,7 +227,7 @@ impl Default for PollDraft {
 }
 
 /// Why a [`PollDraft`] cannot be sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DraftError {
     EmptyQuestion,
     QuestionTooLong,
@@ -231,6 +239,20 @@ pub enum DraftError {
     EmptyText,
     TextTooLong,
 }
+
+zalo_redact::redacted_debug!(
+    enum DraftError {
+        EmptyQuestion,
+        QuestionTooLong,
+        TooFewOptions,
+        TooManyOptions,
+        OptionTooLong,
+        DuplicateOption,
+        PastTime,
+        EmptyText,
+        TextTooLong,
+    }
+);
 
 impl DraftError {
     pub fn text(&self) -> String {
@@ -445,7 +467,7 @@ impl ReminderResponse {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Reminder {
     /// Topic id (groups) or reminder id (1-1).
     pub id: String,
@@ -463,6 +485,8 @@ pub struct Reminder {
     pub declined: u32,
     pub my_response: ReminderResponse,
 }
+
+zalo_redact::redacted_debug!(struct Reminder { conv, creator, color, start, accepted, declined });
 
 impl Reminder {
     pub fn next(&self, after: Timestamp, utc_offset_s: i32) -> Option<Timestamp> {
@@ -486,13 +510,15 @@ impl Reminder {
 }
 
 /// A reminder to create or save.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReminderDraft {
     pub title: String,
     pub emoji: String,
     pub at: Timestamp,
     pub repeat: Repeat,
 }
+
+zalo_redact::redacted_debug!(struct ReminderDraft { at });
 
 impl ReminderDraft {
     pub fn cleaned(&self, now: Timestamp) -> Result<Self, DraftError> {
@@ -515,7 +541,7 @@ impl ReminderDraft {
 
 // ---- notes -------------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Note {
     pub id: String,
     pub conv: ConvId,
@@ -527,6 +553,8 @@ pub struct Note {
     /// Pinned to the top of the chat, as far as zalor knows.
     pub pinned: bool,
 }
+
+zalo_redact::redacted_debug!(struct Note { conv, creator, editor, created, edited, pinned });
 
 /// Checks a note's text.
 pub fn clean_note(text: &str) -> Result<String, DraftError> {
@@ -543,7 +571,7 @@ pub fn clean_note(text: &str) -> Result<String, DraftError> {
 // ---- commands and events -----------------------------------------------------------------------
 
 /// What the UI asks for. Sent as [`Command::GroupTools`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ToolCommand {
     /// Load the polls, reminders and notes of `conv` (reminders only for 1-1).
     Load {
@@ -615,8 +643,26 @@ pub enum ToolCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum ToolCommand {
+        Load,
+        CreatePoll,
+        Vote,
+        AddPollOption,
+        RefreshPoll,
+        LockPoll,
+        CreateReminder,
+        EditReminder,
+        RemoveReminder,
+        RespondReminder,
+        LoadReminderResponses,
+        CreateNote,
+        EditNote,
+    }
+);
+
 /// What the client reports. Applied as [`crate::ClientEvent::GroupTools`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ToolEvent {
     /// Everything of `conv`, replacing what was there. `None` keeps a kind that was not loaded
     /// (for example polls in a 1-1 chat).
@@ -668,8 +714,26 @@ pub enum ToolEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum ToolEvent {
+        Loaded,
+        LoadFailed,
+        PollOptions,
+        PollClosed,
+        ReminderRemoved,
+        ReminderResponses,
+        NoteRemoved,
+        ReminderDue,
+    },
+    nested {
+        PollUpdated,
+        ReminderUpdated,
+        NoteUpdated
+    }
+);
+
 /// The tools of one conversation.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Board {
     pub loaded: bool,
     pub loading: bool,
@@ -680,6 +744,8 @@ pub struct Board {
     /// Member answers of reminders, by id (accepted, declined).
     pub responses: HashMap<String, (Vec<UserId>, Vec<UserId>)>,
 }
+
+zalo_redact::redacted_debug!(struct Board { loaded, loading });
 
 impl Board {
     pub fn poll(&self, id: PollId) -> Option<&Poll> {
@@ -703,7 +769,7 @@ impl Board {
 }
 
 /// A due reminder waiting for the user to dismiss its in-app card.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DueReminder {
     pub conv: ConvId,
     pub id: String,
@@ -711,6 +777,8 @@ pub struct DueReminder {
     pub emoji: String,
     pub at: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct DueReminder { conv, at });
 
 /// Polls, reminders and notes by conversation. Part of [`crate::State`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

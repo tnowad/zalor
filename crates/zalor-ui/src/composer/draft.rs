@@ -137,13 +137,17 @@ impl Toggle {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Snapshot {
     text: String,
     styles: Vec<CharStyle>,
     lines: Vec<LineStyle>,
     mentions: Vec<MentionSpan>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Snapshot {}
+);
 
 /// What [`Draft::sync`] changed beyond the styles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +163,7 @@ pub enum SyncOutcome {
 const UNDO_LIMIT: usize = 100;
 
 /// One conversation's draft.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Draft {
     pub text: String,
     styles: Vec<CharStyle>,
@@ -173,6 +177,10 @@ pub struct Draft {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Draft {}
+);
 
 fn char_len(s: &str) -> usize {
     s.chars().count()

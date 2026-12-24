@@ -107,7 +107,7 @@ pub enum EndReason {
 }
 
 /// Something for the UI.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum CallEvent {
     /// An incoming call to ring for; [`CallEngine::answer`] or
@@ -133,8 +133,17 @@ pub enum CallEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum CallEvent {
+        Phase,
+        PeerMedia,
+        Ended,
+    },
+    nested { Incoming }
+);
+
 /// What the media session needs (the engine's `onNegotiated` params).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct MediaParams {
     pub role: Role,
     pub call_id: u32,
@@ -157,8 +166,10 @@ pub struct MediaParams {
     pub muted: bool,
 }
 
+zalo_redact::redacted_debug!(struct MediaParams { call_id, local_uid, peer_uid, muted });
+
 /// A command for the media session.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MediaCommand {
     /// Set up for this call (keys, servers). Comes before [`Self::Prepare`].
@@ -177,16 +188,31 @@ pub enum MediaCommand {
     Stop,
 }
 
+zalo_redact::redacted_debug!(
+    enum MediaCommand {
+        Prepare,
+        Start,
+        Mute,
+        Hold,
+        Stop,
+    },
+    nested { Negotiate }
+);
+
 /// The relay chosen by `InitZRTP`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreparedRelay {
     pub server: RelayServer,
     /// Our address as the relay saw it, `"ip|port"`.
     pub public_addr: Option<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct PreparedRelay {}
+);
+
 /// Something the media session reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MediaEvent {
     /// Before the answer: the first peer audio packet.
@@ -200,6 +226,16 @@ pub enum MediaEvent {
     ServerEnded,
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum MediaEvent {
+        FirstPeerAudio,
+        PeerAudioStream,
+        Timeout,
+        ServerEnded,
+        Failed,
+    }
+);
 
 /// One queued output.
 #[derive(Debug, Clone, PartialEq)]
@@ -220,12 +256,16 @@ pub trait CallIo {
 }
 
 /// The other party, as the app knows them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Peer {
     /// Zalo user id.
     pub id: String,
     pub name: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Peer {}
+);
 
 /// Errors of user actions.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -236,7 +276,6 @@ pub enum CallError {
     NoCall,
 }
 
-#[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 struct Call {
     role: Role,
@@ -267,6 +306,8 @@ struct Call {
     /// Caller of a video call: say the camera state again (12006) at this time.
     cam_repeat_at: Option<Instant>,
 }
+
+zalo_redact::redacted_debug!(struct Call { id, offered, negotiated, local_uid, peer_uid, muted, camera_on, held, peer_held });
 
 /// The caller says its camera state again this long after connecting: the phone missed the
 /// first 12006 and showed the camera as off (zcall, 2026-10).

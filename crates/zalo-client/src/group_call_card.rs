@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 /// What a group call's chat line says about the call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupCallCard {
     pub call_id: u32,
     /// `hostId`.
@@ -15,6 +15,8 @@ pub struct GroupCallCard {
     /// `params.data` (Android's `extraData`) as JSON text, echoed back when joining.
     pub data: String,
 }
+
+zalo_redact::redacted_debug!(struct GroupCallCard { call_id, host_call, video, ongoing });
 
 fn object(v: Option<&Value>) -> Value {
     match v {

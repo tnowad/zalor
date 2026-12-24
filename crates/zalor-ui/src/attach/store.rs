@@ -126,7 +126,11 @@ impl PrefsStore {
         };
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                log::warn!("ignoring unreadable {}: {e}", path.display());
+                log::warn!(
+                    "ignoring unreadable {}: {}",
+                    path.display(),
+                    zalo_redact::scrub(&e.to_string())
+                );
                 Prefs::default()
             }),
             Err(_) => Prefs::default(),

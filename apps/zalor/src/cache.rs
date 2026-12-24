@@ -97,7 +97,11 @@ pub fn load(path: &Path) -> Option<Snapshot> {
         Ok(s) if s.version == zalor_model::SNAPSHOT_VERSION => Some(s),
         Ok(_) => None,
         Err(e) => {
-            log::warn!("the chat cache {} is not valid: {e}", path.display());
+            log::warn!(
+                "the chat cache {} is not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             None
         }
     }

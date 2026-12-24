@@ -44,7 +44,7 @@ pub enum DocsAction {
 }
 
 /// The page's own state.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MyDocs {
     kind: Option<DocKind>,
     filter: TypeFilter,
@@ -58,6 +58,8 @@ pub struct MyDocs {
     /// How many messages were loaded when older history was last asked for.
     asked_at: Option<usize>,
 }
+
+zalo_redact::redacted_debug!(struct MyDocs { page, confirming, asked_at });
 
 /// How many pages `len` items make (at least one), `Math.max(1, Math.ceil(count / 60))`.
 pub fn page_count(len: usize) -> usize {

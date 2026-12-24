@@ -26,6 +26,7 @@ call-camera = ["zalo-call-media/camera"]
 screen-share = ["dep:xcap"]
 
 [dependencies]
+zalo-redact.workspace = true
 zalor-model.workspace = true
 zalor-ui.workspace = true
 # Video messages: the clip header and the poster picture of a video that is sent (`real/attach/video.rs`).

@@ -15,7 +15,7 @@ pub use action::{CardAction, QuickReply};
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 
 /// What a message shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Content {
     /// Text, with styled and mentioned ranges.
     Text {
@@ -57,14 +57,43 @@ pub enum Content {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum Content {
+        Text,
+        Call,
+        Poll,
+        Todo,
+        Task,
+        Notice,
+        Recalled,
+        Unsupported,
+    },
+    nested {
+        Photo,
+        Video,
+        Gif,
+        Voice,
+        File,
+        Sticker,
+        Link,
+        Contact,
+        Location,
+        Template
+    }
+);
+
 /// A message's content and its reply quote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Parsed {
     pub content: Content,
     pub quote: Option<Quote>,
     /// Chips an Official Account offers with the message.
     pub quick_replies: Vec<QuickReply>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Parsed {}
+);
 
 /// A styled or mentioned range of a text, in `char`s (converted from Zalo's UTF-16 units).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +103,7 @@ pub struct Span {
     pub style: SpanStyle,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SpanStyle {
     Bold,
     Italic,
@@ -87,8 +116,20 @@ pub enum SpanStyle {
     Mention(Option<String>),
 }
 
+zalo_redact::redacted_debug!(
+    enum SpanStyle {
+        Bold,
+        Italic,
+        Underline,
+        Strike,
+        Color,
+        Size,
+        Mention,
+    }
+);
+
 /// A photo, video, GIF or voice message.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Media {
     /// The content (for photos the picture shown inline, as JPEG).
     pub url: String,
@@ -106,15 +147,19 @@ pub struct Media {
     pub album: Option<AlbumPos>,
 }
 
+zalo_redact::redacted_debug!(struct Media { width, height, duration_ms, size });
+
 /// A photo's place in an album.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AlbumPos {
     pub id: String,
     pub index: u32,
     pub total: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct AlbumPos { index, total });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FileInfo {
     pub name: String,
     pub size: u64,
@@ -125,15 +170,19 @@ pub struct FileInfo {
     pub folder: bool,
 }
 
+zalo_redact::redacted_debug!(struct FileInfo { size, folder });
+
 /// A sticker. `url` is the picture to show.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct StickerRef {
     pub id: u64,
     pub cat_id: u64,
     pub url: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct StickerRef { id, cat_id });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Link {
     pub url: String,
     pub title: String,
@@ -145,7 +194,9 @@ pub struct Link {
     pub sticker_pack: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct Link { sticker_pack });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Contact {
     pub uid: String,
     pub name: String,
@@ -153,12 +204,20 @@ pub struct Contact {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct Contact {}
+);
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Location {
     pub lat: String,
     pub lng: String,
     pub label: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Location {}
+);
 
 /// A call log line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -170,13 +229,17 @@ pub struct CallLog {
 }
 
 /// The message a reply quotes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Quote {
     pub owner: String,
     pub msg_id: String,
     pub text: String,
     pub thumb: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Quote {}
+);
 
 // ---- JSON helpers ------------------------------------------------------------------------------
 

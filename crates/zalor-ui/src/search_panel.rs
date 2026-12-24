@@ -22,7 +22,7 @@ const HEADER_HEIGHT: f32 = 30.0;
 const COLLAPSED: usize = 5;
 
 /// What a click on a result opens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SearchPick {
     /// A conversation, and the message to scroll to for a message hit.
     Conv { conv: ConvId, msg: Option<MsgId> },
@@ -33,6 +33,13 @@ pub enum SearchPick {
         avatar: Option<String>,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum SearchPick {
+        Conv,
+        Person,
+    }
+);
 
 /// Which sections the user expanded.
 #[derive(Default)]

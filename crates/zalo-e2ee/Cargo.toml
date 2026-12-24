@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+zalo-redact.workspace = true
 # Curve25519 keys (0x05 || u), X25519 and XEdDSA, already checked against Zalo's wasm.
 zalo-sync.workspace = true
 aes.workspace = true

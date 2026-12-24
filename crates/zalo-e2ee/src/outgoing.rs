@@ -101,7 +101,7 @@ pub fn sticker(
 }
 
 /// The quoted message of a 1-1 reply.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct QuoteFields {
     /// The quoted text (or a non-text message's summary).
     pub msg: String,
@@ -116,6 +116,8 @@ pub struct QuoteFields {
     pub msg_type: i64,
     pub ts: i64,
 }
+
+zalo_redact::redacted_debug!(struct QuoteFields { msg_type, ts });
 
 /// A 1-1 reply (`/api/e2ee/pc/message/quote`), for one device. Fields encrypted in PC's order
 /// `[text, qmsg, qmsgAttach, styles, ownerDName, owner global id]`; keys
@@ -167,7 +169,7 @@ pub fn quote(
 }
 
 /// An uploaded E2EE photo: the URLs carry `?e2esession=<key>`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PhotoFields {
     pub photo_id: String,
     pub client_id: i64,
@@ -179,6 +181,8 @@ pub struct PhotoFields {
     pub normal_url: String,
     pub hd_url: String,
 }
+
+zalo_redact::redacted_debug!(struct PhotoFields { client_id, width, height });
 
 impl PhotoFields {
     /// `prmE2EE` (`sendMsgPhotoAsync`): the photo's params, with the keyed URLs.
@@ -225,7 +229,7 @@ pub fn photo(
 }
 
 /// An uploaded E2EE file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FileFields {
     pub file_id: String,
     pub client_id: i64,
@@ -236,6 +240,8 @@ pub struct FileFields {
     /// MD5 of the plaintext, hex.
     pub checksum: String,
 }
+
+zalo_redact::redacted_debug!(struct FileFields { client_id, size });
 
 impl FileFields {
     /// `prmE2EE` (`_sendMsgFileAsync`).
@@ -301,7 +307,7 @@ pub fn group_text(
 
 /// A mention in a group entry: `uid` is replaced by the member's *global* id, encrypted
 /// (`sendMentionMessage`, `getGlobalId`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupMention {
     pub pos: u32,
     pub len: u32,
@@ -309,6 +315,8 @@ pub struct GroupMention {
     pub kind: i64,
     pub global_id: String,
 }
+
+zalo_redact::redacted_debug!(struct GroupMention { pos, len, kind });
 
 /// `mentionInfo`: `[{pos, len, type, gUid}]`, each `gUid` encrypted.
 fn mention_info(

@@ -131,7 +131,17 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> anyhow::Result<()> {
     // Quiet by default; `RUST_LOG=zalo_client=debug` shows the sync steps.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    zalo_redact::install_panic_hook();
+    let mut logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
+    // Libraries that log payloads stay at warn unless `RUST_LOG` names them.
+    let named = std::env::var("RUST_LOG").unwrap_or_default();
+    for target in zalo_redact::QUIET_TARGETS {
+        if !named.contains(target) {
+            logger.filter_module(target, log::LevelFilter::Warn);
+        }
+    }
+    logger.init();
     zalo_client::install_crypto_provider();
     match Cli::parse().command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,

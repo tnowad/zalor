@@ -122,11 +122,17 @@ pub(crate) enum Nav {
 }
 
 /// Something the user must confirm first.
-#[derive(Debug)]
 enum Confirm {
     Send { conv: ConvId, texts: Vec<String> },
     Phone { number: String, url: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum Confirm {
+        Send,
+        Phone,
+    }
+);
 
 #[derive(Default)]
 pub(crate) struct CardActions {

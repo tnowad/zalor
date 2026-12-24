@@ -384,12 +384,16 @@ pub fn sender_key_name(group: &str, uid: &str, device: u32) -> String {
 }
 
 /// What we know of one E2EE group.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInfo {
     /// Member devices (`"<uid>_<device>"`) that have our current sender key.
     #[serde(default)]
     pub distributed: BTreeSet<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GroupInfo {}
+);
 
 /// `"<uid>_<device>"`.
 pub fn member_device(uid: &str, device: u32) -> String {

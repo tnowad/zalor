@@ -37,12 +37,14 @@ impl ApiCall for ListCatalogs {
 }
 
 /// One page of a catalog's products; `last_product_id` is empty for the first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListProducts {
     pub catalog_id: String,
     pub page: u32,
     pub last_product_id: String,
 }
+
+zalo_redact::redacted_debug!(struct ListProducts { page });
 
 impl ApiCall for ListProducts {
     const COMMAND_ID: u32 = 12039;
@@ -65,13 +67,17 @@ impl ApiCall for ListProducts {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Catalog {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct Catalog {}
+);
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Product {
     pub id: String,
     pub name: String,
@@ -80,6 +86,10 @@ pub struct Product {
     pub description: String,
     pub photos: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Product {}
+);
 
 fn text(v: &Value, keys: &[&str]) -> String {
     keys.iter()

@@ -29,7 +29,7 @@ pub const LOOPS: u32 = 5;
 
 /// Where a sent sticker was picked, which PC reports as the send's `zsource` (the sticker-source
 /// enum `Anfm`, 100 + n; the sticker/emoji/GIF popup is its "EMOJI" panel).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum StickerSource {
     /// From a pack in the panel (`STICKER_EMOJI_PANEL`).
     #[default]
@@ -41,6 +41,15 @@ pub enum StickerSource {
     /// From the suggestions while typing `keyword` (`SUGGESTION_DEFAULT`).
     Suggestion { keyword: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum StickerSource {
+        Panel,
+        Recent,
+        Search,
+        Suggestion,
+    }
+);
 
 impl StickerSource {
     pub fn zsource(&self) -> i64 {
@@ -62,11 +71,13 @@ impl StickerSource {
 }
 
 /// The keywords sticker suggestions are offered for.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SuggestKeywords {
     words: HashSet<String>,
     max_words: usize,
 }
+
+zalo_redact::redacted_debug!(struct SuggestKeywords { max_words });
 
 impl SuggestKeywords {
     pub fn new(keywords: impl IntoIterator<Item = String>, max_words: u32) -> Self {

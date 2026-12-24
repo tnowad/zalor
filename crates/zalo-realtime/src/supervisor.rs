@@ -173,7 +173,7 @@ pub trait SessionCheck: Send + Sync {
 
 /// The connection as a UI shows it, derived from [`RealtimeEvent`]s with
 /// [`RealtimeEvent::connection_status`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ConnectionStatus {
     /// Opening a socket or waiting for the cmd 1 handshake.
     Connecting { attempt: u32 },
@@ -191,6 +191,16 @@ pub enum ConnectionStatus {
     /// Not retried; reconnecting would take it back from that session.
     TakenOver,
 }
+
+zalo_redact::redacted_debug!(
+    enum ConnectionStatus {
+        Connecting,
+        Connected,
+        Reconnecting,
+        Disconnected,
+        TakenOver,
+    }
+);
 
 impl RealtimeEvent {
     /// The connection status this event moves to, for the lifecycle events

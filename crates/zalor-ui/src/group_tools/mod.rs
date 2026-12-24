@@ -141,7 +141,7 @@ pub fn may_create(state: &zalor_model::State, kind: ToolKind, conv: &ConvId) -> 
 }
 
 /// Something the user asked for in a tool widget.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Intent {
     Open(ToolDialog),
     Vote {
@@ -182,6 +182,21 @@ pub enum Intent {
     /// Close the in-app card of a due reminder.
     DismissDue(usize),
 }
+
+zalo_redact::redacted_debug!(
+    enum Intent {
+        Open,
+        Vote,
+        Unvote,
+        AddOption,
+        Refresh,
+        Lock,
+        Respond,
+        RemoveReminder,
+        Reload,
+        DismissDue,
+    }
+);
 
 /// The tool dialogs and the board loading of the open conversation.
 #[derive(Default)]

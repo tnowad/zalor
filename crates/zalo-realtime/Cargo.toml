@@ -15,6 +15,7 @@ authors = ["RFS-ADRENO", "truong9c2208", "JustKemForFun", "ctdoteam1110 / thanhd
 testing = []
 
 [dependencies]
+zalo-redact.workspace = true
 zalo-proto.workspace = true
 futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"] }
 log.workspace = true

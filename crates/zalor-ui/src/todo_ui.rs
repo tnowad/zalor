@@ -58,7 +58,7 @@ enum Problem {
 }
 
 /// The "Assign task" dialog's input.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Editor {
     conv: Option<ConvId>,
     text: String,
@@ -78,6 +78,8 @@ struct Editor {
     remind: String,
     repeat: TaskRepeat,
 }
+
+zalo_redact::redacted_debug!(struct Editor { conv, asked, seeded });
 
 /// The board's own state.
 #[derive(Debug)]

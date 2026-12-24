@@ -18,7 +18,7 @@ use crate::i18n::{t, tf};
 use crate::{icons, theme, time_fmt};
 
 /// The selection inside one text body.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 struct Sel {
     uid: u64,
     anchor: usize,
@@ -28,6 +28,8 @@ struct Sel {
     /// Where `text` starts in the message's text, in UTF-16 units.
     start: u32,
 }
+
+zalo_redact::redacted_debug!(struct Sel { uid, anchor, cursor, start });
 
 /// What a right-click on a bubble found under the pointer, for its menu.
 #[derive(Clone, Debug, Default)]

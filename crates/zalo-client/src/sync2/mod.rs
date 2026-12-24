@@ -149,7 +149,7 @@ impl<T: Transport> SyncIo for LiveSyncIo<'_, T> {
 
 /// Knobs of a run. The defaults follow zca-js (120 s to confirm, 30 s between batches), which
 /// are safer than the official 10 s defaults until the server's remote config is captured.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SyncOptions {
     /// Only data newer than this (milliseconds since the epoch).
     pub from_ms: u64,
@@ -182,6 +182,8 @@ pub struct SyncOptions {
     /// `req.priority` of message requests (zca-js `Low`).
     pub message_priority: i64,
 }
+
+zalo_redact::redacted_debug!(struct SyncOptions { from_ms, messages, download_attempts, batch_size, max_partitions, conversation_priority, message_priority });
 
 impl Default for SyncOptions {
     fn default() -> Self {
@@ -245,7 +247,7 @@ pub enum TimeoutKind {
 }
 
 /// Progress of a run, for the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SyncEvent {
     /// Sessions left over from an earlier run were closed (cmd 591 reason 3).
     CleanedUp { sessions: usize },
@@ -292,6 +294,22 @@ pub enum SyncEvent {
         failures: usize,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum SyncEvent {
+        CleanedUp,
+        Requested,
+        Phone,
+        ApprovalNeeded,
+        WakeUpSent,
+        Batch,
+        Downloading,
+        ConversationsListed,
+        MessagesProgress,
+        ResolvingIds,
+        Finished,
+    }
+);
 
 impl SyncEvent {
     /// A one-line description for progress output.

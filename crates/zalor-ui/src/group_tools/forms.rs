@@ -65,7 +65,7 @@ impl PollForm {
 }
 
 /// The reminder form (create or edit).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReminderForm {
     /// `(id, creator)` when editing.
     pub editing: Option<(String, UserId)>,
@@ -76,6 +76,10 @@ pub struct ReminderForm {
     pub repeat: Repeat,
     pub error: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ReminderForm {}
+);
 
 impl Default for ReminderForm {
     fn default() -> Self {
@@ -115,7 +119,7 @@ impl ReminderForm {
 }
 
 /// The note form (create, or view and edit).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct NoteForm {
     pub editing: Option<String>,
     pub text: String,
@@ -124,6 +128,8 @@ pub struct NoteForm {
     pub was_pinned: bool,
     pub error: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct NoteForm { was_pinned });
 
 impl NoteForm {
     pub fn submit(&self, conv: &ConvId) -> Result<Command, String> {

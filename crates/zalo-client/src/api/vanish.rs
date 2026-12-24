@@ -73,13 +73,15 @@ fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 
 /// `POST {conversation}/api/conv/autodelete/updateConvers` (12023): sets the ttl of one
 /// conversation. `thread_id` is the bare user or group id (the bundle strips the group prefix).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateAutoDeleteConvers {
     pub thread_id: String,
     pub group: bool,
     /// Milliseconds; 0 turns it off.
     pub ttl_ms: i64,
 }
+
+zalo_redact::redacted_debug!(struct UpdateAutoDeleteConvers { group, ttl_ms });
 
 impl ApiCall for UpdateAutoDeleteConvers {
     const COMMAND_ID: u32 = 12023;
@@ -140,7 +142,7 @@ impl<C: ApiCall> ApiCall for WithTtl<C> {
 }
 
 /// The data of a `conv_settings` control with `act` `update_ttl` (the bundle's `wt`, `Mt`, `Lt`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TtlControl {
     /// The bare user or group id.
     pub thread_id: String,
@@ -156,6 +158,8 @@ pub struct TtlControl {
     /// `isMsgInfo` (default 1): whether the conversation gets a line for it.
     pub show_line: bool,
 }
+
+zalo_redact::redacted_debug!(struct TtlControl { group, ttl_ms, ts, sub_act, show_line });
 
 /// Reads the `data` of an `update_ttl` control.
 pub fn parse_ttl_control(data: &Value) -> Option<TtlControl> {

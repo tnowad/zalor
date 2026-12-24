@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+zalo-redact.workspace = true
 # The hidden-chat PIN is kept and compared as its MD5, as the official client does.
 md-5.workspace = true
 # The app-lock passcode is kept as a salted PBKDF2-HMAC-SHA256 hash, as the official pin vault does.

@@ -21,7 +21,7 @@ use crate::hosts::DomainType;
 use crate::http::{ApiRequest, ClientInfo, Method};
 
 /// `POST {chat_e2e}/api/e2ee/pc/message/sms` (16000): an encrypted 1-1 text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendE2eeText {
     /// `JSON.stringify([{message, textProperties?, e2eeExt, ttl, toId, platform}, …])`.
     pub list_params: String,
@@ -29,6 +29,8 @@ pub struct SendE2eeText {
     pub thread_id: String,
     pub client_id: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendE2eeText { client_id });
 
 impl ApiCall for SendE2eeText {
     const COMMAND_ID: u32 = 16000;
@@ -80,13 +82,15 @@ impl E2eeKind {
 }
 
 /// `POST {chat_e2e}/api/e2ee/pc/message/<kind>`: an encrypted 1-1 message of any kind.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendE2ee {
     pub kind: E2eeKind,
     pub list_params: String,
     pub thread_id: String,
     pub client_id: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendE2ee { client_id });
 
 impl SendE2ee {
     pub fn request(&self) -> ApiRequest {
@@ -107,12 +111,16 @@ impl SendE2ee {
 
 /// `POST {group_e2e}/api/e2ee/pc/group/<kind>` (16100 for `sms`): the params are the one
 /// group entry, `clientId` included (`{...entry, clientId}`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendE2eeGroup {
     pub kind: E2eeKind,
     /// The entry as ordered JSON (`zalo_e2ee::outgoing::Entry::to_json`).
     pub entry_json: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct SendE2eeGroup {}
+);
 
 impl SendE2eeGroup {
     pub fn request(&self) -> crate::Result<ApiRequest> {
@@ -184,10 +192,14 @@ pub fn sent_msg_id(data: &Value) -> Option<String> {
 /// 1-1 messages. `msgInfos` = `JSON.stringify({seen: 0, data: [{cmi, gmi, si, di, mt, st, at,
 /// cmd, ts, fDI, rGmi}]})` (`_doSendDelivered`: the plain item plus the sender's device and
 /// the real message id). Read receipts of E2EE messages go to the plain `seenv2`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct E2eeDelivered {
     pub msg_infos: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct E2eeDelivered {}
+);
 
 impl ApiCall for E2eeDelivered {
     const COMMAND_ID: u32 = 16200;
@@ -255,10 +267,14 @@ pub fn e2ee_group_ids(data: &Value) -> Vec<String> {
 /// `GET {profile}/api/gid/encrypt` (12053): user ids to global ids (a quoted message's owner
 /// for `qmsgOwner`). Params `{noiseUids: [...]}`; answer `{<userId>: <globalId>}`. The method
 /// is inferred (the decrypt call is a GET).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EncryptUserIds {
     pub user_ids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct EncryptUserIds {}
+);
 
 impl ApiCall for EncryptUserIds {
     const COMMAND_ID: u32 = 12053;
@@ -311,14 +327,14 @@ mod tests {
             client_id: 7,
         }
         .request();
-        assert!(format!("{photo:?}").contains("/api/e2ee/pc/message/photo"));
+        assert!(format!("{:?}", photo.target).contains("/api/e2ee/pc/message/photo"));
         let group = SendE2eeGroup {
             kind: E2eeKind::Sms,
             entry_json: r#"{"message":"x","visibility":0,"grid":"5","clientId":1}"#.into(),
         }
         .request()
         .unwrap();
-        assert!(format!("{group:?}").contains("/api/e2ee/pc/group/sms"));
+        assert!(format!("{:?}", group.target).contains("/api/e2ee/pc/group/sms"));
     }
 
     #[test]

@@ -112,14 +112,18 @@ impl Default for RelayConfig {
 }
 
 /// A datagram to send.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Transmit {
     pub to: SocketAddr,
     pub data: Vec<u8>,
 }
 
+zalo_redact::redacted_debug!(
+    struct Transmit {}
+);
+
 /// A received audio frame.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AudioPacket {
     /// Extended sequence number, `roc << 16 | seq`: the jitter buffer index.
     pub index: u32,
@@ -127,6 +131,8 @@ pub struct AudioPacket {
     /// Opus.
     pub payload: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct AudioPacket { index, ssrc });
 
 /// Why the peer needs a key frame of our video.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,7 +288,6 @@ fn roc_candidates(guess: u32) -> Vec<u32> {
     v
 }
 
-#[derive(Debug)]
 struct Server {
     addr: SocketAddr,
     info: RelayServer,
@@ -293,7 +298,9 @@ struct Server {
     ended: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct Server { refused, ended });
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Idle,
     Probing,
@@ -302,6 +309,16 @@ enum State {
     Started,
     Stopped,
 }
+
+zalo_redact::redacted_debug!(
+    enum State {
+        Idle,
+        Probing,
+        Ready,
+        Started,
+        Stopped,
+    }
+);
 
 /// RFC 3711 §3.3.1 rollover-counter guess, with the engine's recovery when
 /// the peer restarts its sequence.

@@ -97,7 +97,7 @@ pub fn wrap_media_packet(msg_type: u8, token: u32, payload: &[u8]) -> Vec<u8> {
 }
 
 /// The 21-byte control header (`buildControlHeader`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ControlHeader {
     pub msg_type: u8,
     pub magic: u8,
@@ -108,6 +108,8 @@ pub struct ControlHeader {
     pub cmd: u16,
     pub sub_cmd: u8,
 }
+
+zalo_redact::redacted_debug!(struct ControlHeader { msg_type, magic, field02, seq, uid, cmd, sub_cmd });
 
 impl ControlHeader {
     /// The JS defaults: `MsgType` 1, magic 0x7e, everything else 0.
@@ -579,7 +581,7 @@ pub struct InitAccept<'a> {
 }
 
 /// A control or reply packet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ControlPacket<'a> {
     pub header: ControlHeader,
     /// Everything after the 21-byte header.
@@ -587,8 +589,12 @@ pub struct ControlPacket<'a> {
     pub body: ControlBody<'a>,
 }
 
+zalo_redact::redacted_debug!(
+    struct ControlPacket<'a> {}
+);
+
 /// `unwrapPacket` result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Packet<'a> {
     /// Media. `token` is `None` for the server-to-client types 4 and 14,
     /// whose RTP follows the type byte directly.
@@ -620,6 +626,16 @@ pub enum Packet<'a> {
     /// Anything else (also short control / P2P packets).
     Other { msg_type: u8, raw: &'a [u8] },
 }
+
+zalo_redact::redacted_debug!(
+    enum Packet<'a> {
+        Media,
+        MediaTruncated,
+        Control,
+        P2p,
+        Other,
+    }
+);
 
 /// `unwrapPacket`. `None` only for an empty buffer.
 pub fn unwrap_packet(buf: &[u8]) -> Option<Packet<'_>> {

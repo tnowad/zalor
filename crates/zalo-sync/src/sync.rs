@@ -138,7 +138,7 @@ pub fn session_id(
 }
 
 /// Output of [`create_metadata_cipher`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MetadataEncrypted {
     /// Serialised [`MetadataCipherProto`].
     pub ciphertext: Vec<u8>,
@@ -146,8 +146,12 @@ pub struct MetadataEncrypted {
     pub session: SessionRecord,
 }
 
+zalo_redact::redacted_debug!(
+    struct MetadataEncrypted {}
+);
+
 /// Output of [`decrypt_metadata`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MetadataDecrypted {
     /// Decrypted metadata plaintext.
     pub plaintext: Vec<u8>,
@@ -156,6 +160,10 @@ pub struct MetadataDecrypted {
     /// Session to decrypt the message batches with.
     pub session: SessionRecord,
 }
+
+zalo_redact::redacted_debug!(
+    struct MetadataDecrypted {}
+);
 
 /// Inputs of the key-transport HKDF, from either side's point of view.
 struct Transport<'a> {

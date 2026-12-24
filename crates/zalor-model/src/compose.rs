@@ -129,7 +129,7 @@ pub enum MentionKind {
 }
 
 /// One `mentionInfo[]` entry: `len` UTF-16 units from `pos` mention `uid`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Mention {
     /// The member's uid, or [`Mention::ALL_UID`] for `@All`.
     pub uid: String,
@@ -137,6 +137,8 @@ pub struct Mention {
     pub len: u32,
     pub kind: MentionKind,
 }
+
+zalo_redact::redacted_debug!(struct Mention { pos, len });
 
 impl Mention {
     /// The uid Zalo uses for `@All`.
@@ -152,7 +154,7 @@ impl Mention {
 }
 
 /// Text with styles and mentions, and for a received (or pending) reply the quoted message.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RichText {
     pub text: String,
     pub styles: Vec<TextStyle>,
@@ -167,6 +169,10 @@ pub struct RichText {
     #[serde(default)]
     pub quick_replies: Vec<crate::QuickReply>,
 }
+
+zalo_redact::redacted_debug!(
+    struct RichText {}
+);
 
 impl RichText {
     pub fn plain(text: impl Into<String>) -> Self {
@@ -195,7 +201,7 @@ impl RichText {
 }
 
 /// The message a reply quotes (the send API's `qmsg*` fields).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quote {
     /// `qmsgId`: the quoted message's server id.
     pub msg: MsgId,
@@ -217,10 +223,12 @@ pub struct Quote {
     pub partial: Option<crate::partial_quote::PartialQuote>,
 }
 
+zalo_redact::redacted_debug!(struct Quote { msg, cli_msg_id, owner, ts, msg_type });
+
 // ---- stickers and quick messages ---------------------------------------------------------------
 
 /// A sticker pack (category) of the user's sticker panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StickerPack {
     pub id: u64,
     pub name: String,
@@ -231,8 +239,10 @@ pub struct StickerPack {
     pub total: usize,
 }
 
+zalo_redact::redacted_debug!(struct StickerPack { id, total });
+
 /// A catalogue sticker: what sending it needs and where its picture is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct StickerInfo {
     pub id: u64,
     pub cate_id: u64,
@@ -252,8 +262,10 @@ pub struct StickerInfo {
     pub fkey: u32,
 }
 
+zalo_redact::redacted_debug!(struct StickerInfo { id, cate_id, kind, total_frames, interval_ms });
+
 /// A saved quick message ("tin nhắn nhanh"), inserted by typing `/keyword`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QuickMessage {
     pub id: u64,
     pub keyword: String,
@@ -261,6 +273,8 @@ pub struct QuickMessage {
     /// A picture is attached (kept as is when the text is edited; this client cannot add one).
     pub media: bool,
 }
+
+zalo_redact::redacted_debug!(struct QuickMessage { id, media });
 
 /// Members of a group, for `@` suggestions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -271,7 +285,7 @@ pub struct GroupMembers {
 }
 
 /// The composer's data in [`crate::State`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "one 'asked already' flag per list"
@@ -303,6 +317,8 @@ pub struct ComposerData {
     quick: Option<Vec<QuickMessage>>,
     quick_requested: bool,
 }
+
+zalo_redact::redacted_debug!(struct ComposerData { packs_requested, store_requested, quick_requested });
 
 impl ComposerData {
     /// Members of group `conv`, once loaded.
@@ -596,7 +612,7 @@ impl ComposerData {
 }
 
 /// What a [`crate::ClientEvent::ComposerLoadFailed`] was loading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ComposerLoad {
     Members(ConvId),
     StickerPacks,
@@ -613,6 +629,22 @@ pub enum ComposerLoad {
     /// A change to the pack list did not go through.
     PackEdit,
 }
+
+zalo_redact::redacted_debug!(
+    enum ComposerLoad {
+        Members,
+        StickerPacks,
+        Stickers,
+        Search,
+        QuickMessages,
+        Sticker,
+        PackInfo,
+        SuggestKeywords,
+        Suggest,
+        StickerStore,
+        PackEdit,
+    }
+);
 
 #[cfg(test)]
 mod tests {

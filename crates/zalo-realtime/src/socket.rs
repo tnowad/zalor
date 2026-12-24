@@ -5,28 +5,44 @@ use std::future::Future;
 
 /// A websocket message as the event loop sees it. Transport-level ping/pong
 /// is handled inside the [`Socket`] implementation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum WsMessage {
     Binary(Vec<u8>),
     Text(String),
     Close(Option<CloseFrame>),
 }
 
+zalo_redact::redacted_debug!(
+    enum WsMessage {
+        Binary,
+        Text,
+        Close,
+    }
+);
+
 /// Websocket close code and reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CloseFrame {
     pub code: u16,
     pub reason: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct CloseFrame {}
+);
+
 /// What the client asks a [`Connector`] to open.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ConnectRequest {
     /// Full URL including `zpw_ver`, `zpw_type` and `t`.
     pub url: String,
     /// Extra handshake headers (`Cookie`, `User-Agent`, `Origin`).
     pub headers: Vec<(String, String)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ConnectRequest {}
+);
 
 /// Transport failure.
 #[derive(Debug, thiserror::Error)]

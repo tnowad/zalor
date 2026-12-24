@@ -110,10 +110,11 @@ pub fn spawn_worker(
         .spawn(move || {
             for launch in launches {
                 let plan = plan(&launch.args);
+                // The arguments can be chat links and file names; the token grants focus.
                 log::info!(
-                    "another launch: {:?} (token: {:?})",
-                    launch.args,
-                    launch.token
+                    "another launch: {} argument(s), token: {}",
+                    launch.args.len(),
+                    launch.token.is_some()
                 );
                 let mut requests = plan.requests();
                 // The launcher's token goes right before the `Raise`, so the window takes focus.
@@ -152,7 +153,7 @@ pub fn plan(args: &[String]) -> Plan {
                 } else if let Some(path) = file_arg(other) {
                     files.push(path);
                 } else {
-                    log::debug!("ignoring the launch argument {other:?}");
+                    log::debug!("ignoring a launch argument");
                 }
             }
         }

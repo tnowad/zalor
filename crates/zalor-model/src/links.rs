@@ -17,7 +17,7 @@ const PAGES: [&str; 8] = [
 ];
 
 /// A link to a Zalo person or group.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Link {
     /// `.../g/<id>`: the canonical `https://zalo.me/g/<id>`.
     Group(String),
@@ -28,6 +28,15 @@ pub enum Link {
     /// `zalo://creategroup`.
     CreateGroup,
 }
+
+zalo_redact::redacted_debug!(
+    enum Link {
+        Group,
+        Phone,
+        Username,
+        CreateGroup,
+    }
+);
 
 /// Reads a `zalo:` or `https://zalo.me/...` link. Anything else is `None`.
 pub fn parse_link(text: &str) -> Option<Link> {

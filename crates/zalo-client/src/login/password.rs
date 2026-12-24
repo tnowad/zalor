@@ -18,7 +18,7 @@ use super::qr::{LoginResult, QrLogin, QrOptions};
 const SECURITY_QUESTION: i64 = 18036;
 
 /// A captcha to show the user.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Captcha {
     /// Base64 PNG (`captcha_img`).
     pub image_base64: String,
@@ -26,16 +26,24 @@ pub struct Captcha {
     pub token: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct Captcha {}
+);
+
 /// One choice of a security question.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Choice {
     pub title: String,
     pub value: String,
     pub thumb: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct Choice {}
+);
+
 /// "Which of these are your friends?" and the like: pick `answers` choices.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SecurityQuestion {
     pub content: String,
     pub choices: Vec<Choice>,
@@ -45,6 +53,8 @@ pub struct SecurityQuestion {
     /// `cptch_cert`: stands in for the captcha when answering.
     pub captcha_cert: String,
 }
+
+zalo_redact::redacted_debug!(struct SecurityQuestion { question_type, answer_type });
 
 impl SecurityQuestion {
     pub(super) fn parse(data: &Value) -> Option<Self> {
@@ -73,7 +83,7 @@ impl SecurityQuestion {
 }
 
 /// The answer to a [`SecurityQuestion`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Answer {
     /// The picked choices' values.
     pub values: Vec<String>,
@@ -82,6 +92,8 @@ pub struct Answer {
     /// The question's [`SecurityQuestion::captcha_cert`].
     pub captcha_cert: String,
 }
+
+zalo_redact::redacted_debug!(struct Answer { question_type, answer_type });
 
 /// What the user typed. `Debug` leaves the password out.
 #[derive(Clone)]
@@ -305,7 +317,9 @@ pub(super) mod tests {
     /// The plaintext params of the request to `api`, from its form body or query.
     pub(crate) fn sent(c: &ApiClient<ScriptedTransport>, api: &str) -> String {
         let requests = c.transport().requests_to(&format!("{AUTH}/{api}"));
-        format!("{:?}", requests.last().expect("a request"))
+        // The wire, field by field: `HttpRequest`'s own `Debug` hides it.
+        let r = requests.last().expect("a request");
+        format!("{} {:?} {:?}", r.url, r.headers, r.form)
     }
 
     #[tokio::test]

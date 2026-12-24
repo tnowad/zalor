@@ -41,7 +41,7 @@ impl ReplyScope {
 }
 
 /// One rule. An empty `id` is a rule not created yet.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ReplyRule {
     pub id: String,
     pub content: String,
@@ -54,6 +54,8 @@ pub struct ReplyRule {
     /// Friend ids for [`ReplyScope::Only`] and [`ReplyScope::Except`].
     pub uids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(struct ReplyRule { enable, start, end });
 
 /// Why a rule cannot be saved (`STR_AR_EMPTY_CONTENT` and friends).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +79,7 @@ impl ReplyRule {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AutoReplyCommand {
     Load,
     /// Create (empty id) or update.
@@ -87,7 +89,15 @@ pub enum AutoReplyCommand {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    enum AutoReplyCommand {
+        Load,
+        Delete,
+    },
+    nested { Save }
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum AutoReplyEvent {
     /// The whole list, after a load or a change.
     Loaded(Vec<ReplyRule>),
@@ -96,7 +106,15 @@ pub enum AutoReplyEvent {
     Failed(String),
 }
 
-#[derive(Clone, Debug, Default)]
+zalo_redact::redacted_debug!(
+    enum AutoReplyEvent {
+        Loaded,
+        LoadFailed,
+        Failed,
+    }
+);
+
+#[derive(Clone, Default)]
 pub struct AutoReplies {
     rules: Vec<ReplyRule>,
     loaded: bool,
@@ -104,6 +122,8 @@ pub struct AutoReplies {
     failed: bool,
     error: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct AutoReplies { loaded, busy, failed });
 
 impl AutoReplies {
     pub fn rules(&self) -> &[ReplyRule] {

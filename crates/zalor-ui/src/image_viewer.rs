@@ -34,7 +34,7 @@ pub struct Origin {
 }
 
 /// A picture the viewer can show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ViewerItem {
     /// The full-size picture.
     pub url: String,
@@ -45,7 +45,11 @@ pub struct ViewerItem {
     pub origin: Option<Origin>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct ViewerItem {}
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum ViewerAction {
     /// Save the picture into the downloads folder.
     Save { url: String, name: String },
@@ -60,6 +64,17 @@ pub enum ViewerAction {
     /// Read the QR codes in the picture (desktop).
     ScanQr { url: String, name: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum ViewerAction {
+        Save,
+        Forward,
+        Jump,
+        Copy,
+        ShowInFolder,
+        ScanQr,
+    }
+);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Viewer {
