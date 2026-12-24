@@ -116,6 +116,7 @@ impl WindowSpec {
 
 mod back;
 mod leave;
+mod link_ask;
 mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
@@ -263,6 +264,8 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
+    /// Lookups that links asked for and the user has not yet allowed.
+    link_ask: link_ask::LinkAsk,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
     /// The latest account to be signed in, kept while nobody is: another one gets none of what
@@ -370,6 +373,7 @@ impl UiApp {
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            link_ask: link_ask::LinkAsk::default(),
             account: None,
             last_account: None,
             ownerless_later: false,
@@ -985,6 +989,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
     }
 

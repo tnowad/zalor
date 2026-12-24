@@ -586,12 +586,6 @@ impl ContactsView {
         self.handle(core, [ContactsAction::Find(phone.trim().to_owned())]);
     }
 
-    /// Opens "Find friends" with `phone` filled in and nothing looked up.
-    pub fn prefill_phone(&mut self, phone: &str) {
-        self.tab = ContactsTab::Find;
-        phone.trim().clone_into(&mut self.phone);
-    }
-
     /// Opens the profile dialog of `user`.
     pub fn open_profile(&mut self, user: UserId) {
         self.profile = Some(profile::ProfileDialog::new(user));

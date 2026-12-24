@@ -1,6 +1,7 @@
 //! Tests of the window with desktop hooks: notifications, the lock, the tray and launches.
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use super::mutes::press_text;
 use super::*;
 
 pub(super) fn with_desktop(rig: Rig) -> (Rig, ShellSender, Rc<RefCell<Recorded>>) {
@@ -111,21 +112,35 @@ fn launch_intents_wait_for_sign_in_and_then_run() {
     rig.signed_in();
     h.frame(&mut rig, vec![]);
     assert!(rig.app.launches.is_empty());
-    assert_eq!(rig.app.section(), Section::Contacts);
+    // Nothing is asked of Zalo until the user says so.
+    let found = |sent: &[Command]| {
+        sent.iter().any(|c| {
+            matches!(
+                c,
+                Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone })
+                    if phone == "0912345678"
+            )
+        })
+    };
     assert!(rig.app.send_to.is_some(), "the picker is open for the file");
+    let before: Vec<_> = rig.commands.try_iter().collect();
+    assert!(!found(&before), "{before:?}");
+    // The question waits for the picker to close.
+    rig.app.drop_send_to();
+    h.frame(&mut rig, vec![]);
+    press_text(&mut rig, &mut h, crate::i18n::t("linkask.confirm"));
+    assert_eq!(rig.app.section(), Section::Contacts);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(found(&sent), "{sent:?}");
+    rig.app.launches.push(LaunchIntent::SendFiles(vec![
+        std::env::current_exe().unwrap(),
+    ]));
+    h.frame(&mut rig, vec![]);
+    assert!(rig.app.send_to.is_some());
     rig.events.send(ClientEvent::LoggedOut { reason: None });
     h.frame(&mut rig, vec![]);
     assert!(rig.app.send_to.is_none(), "it does not outlive the account");
     rig.signed_in();
-    let sent: Vec<_> = rig.commands.try_iter().collect();
-    // A link fills the search box in; nothing is looked up until the user presses the button.
-    assert!(
-        !sent.iter().any(|c| matches!(
-            c,
-            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { .. })
-        )),
-        "{sent:?}"
-    );
     rig.app.section = Section::Contacts;
     rig.app.launches.push(LaunchIntent::NewMessage);
     h.frame(&mut rig, vec![]);
@@ -799,4 +814,70 @@ fn the_title_counts_unread_and_the_mute_key_needs_a_call() {
     rig.app.shell_logic(&h.ctx);
     assert_eq!(rig.app.title(), format!("(3) {plain}"));
     assert!(rig.app.model.lock().state().call().is_none());
+}
+
+/// A link from outside sends nothing by itself: two in a row are asked about one by one, a
+/// refused one is forgotten, a group link only fills its dialog, and behind the lock or after a
+/// sign-out nothing is asked.
+#[test]
+fn links_from_outside_ask_before_anything_is_sent() {
+    let mut h = Headless::new();
+    let mut rig = Rig::new();
+    rig.signed_in();
+    h.frame(&mut rig, vec![]);
+    let _ = rig.commands.try_iter().count();
+    let looked_up = |rig: &Rig| -> Vec<String> {
+        rig.commands
+            .try_iter()
+            .filter_map(|c| match c {
+                Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone }) => {
+                    Some(phone)
+                }
+                Command::GroupAdmin(c) => Some(format!("{c:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+    rig.app.launches = vec![
+        LaunchIntent::FindPhone("0911111111".into()),
+        LaunchIntent::FindPhone("0922222222".into()),
+    ];
+    h.frame(&mut rig, vec![]);
+    h.frame(&mut rig, vec![]);
+    press_text(&mut rig, &mut h, crate::i18n::t("common.cancel"));
+    h.frame(&mut rig, vec![]);
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+    press_text(&mut rig, &mut h, crate::i18n::t("linkask.confirm"));
+    assert_eq!(looked_up(&rig), ["0922222222"]);
+
+    rig.app.launches = vec![LaunchIntent::JoinGroup("https://zalo.me/g/abc".into())];
+    h.frame(&mut rig, vec![]);
+    h.frame(&mut rig, vec![]);
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+
+    let asked = |h: &mut Headless, rig: &mut Rig| {
+        h.frame(rig, vec![]);
+        h.frame(rig, vec![]);
+        h.painted(rig)
+            .contains_key(crate::i18n::t("linkask.confirm"))
+    };
+    let mut store = zalor_model::app_lock::LockStore::default();
+    store.set(
+        "me",
+        zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20),
+    );
+    rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(rig.app.lock.lock_now("me", &store));
+    rig.app.launches = vec![LaunchIntent::FindPhone("0933333333".into())];
+    assert!(!asked(&mut h, &mut rig), "not on the lock screen");
+    assert_eq!(rig.app.launches.len(), 1);
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+
+    let mut h = Headless::new();
+    let mut rig = Rig::new();
+    rig.app.launches = vec![LaunchIntent::FindPhone("0944444444".into())];
+    assert!(!asked(&mut h, &mut rig), "not while signed out");
+    rig.signed_in();
+    assert!(asked(&mut h, &mut rig));
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
 }
