@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zalor_ui::account_prefs::FIELDS;
 
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
+use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
 
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
@@ -55,7 +55,8 @@ pub fn place_of(name: &str) -> Option<Place> {
         .strip_prefix(CACHE_DIR)
         .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
-        .or_else(|| name.strip_prefix(HISTORY_DIR))?
+        .or_else(|| name.strip_prefix(HISTORY_DIR))
+        .or_else(|| name.strip_prefix(MESSAGES_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;
     crate::cache::path_for(Path::new(""), uid)?;
@@ -248,7 +249,8 @@ fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// Writes unpacked archive files into `dirs`.
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
-        let Some(place) = place_of(name) else {
+        // Not a file there: see [`MESSAGES_DIR`].
+        let Some(place) = place_of(name).filter(|_| !name.starts_with(MESSAGES_DIR)) else {
             continue;
         };
         let Some(dir) = dirs.of(place) else {

@@ -272,6 +272,10 @@ impl State {
 
     pub(in crate::state) fn message_deleted(&mut self, conv: &ConvId, msg: &MsgId) {
         self.withdraw(conv, msg);
+        self.log_history(crate::state::HistoryOp::Delete {
+            conv: conv.clone(),
+            msg: msg.clone(),
+        });
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };

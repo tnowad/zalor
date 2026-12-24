@@ -7954,6 +7954,7 @@ dependencies = [
  "directories",
  "env_logger",
  "flate2",
+ "image",
  "interprocess",
  "ksni",
  "log",

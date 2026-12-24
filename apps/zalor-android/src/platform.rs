@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -35,6 +35,42 @@ pub(crate) fn install(app: &AndroidApp) {
             platform.open_file(path);
         }
     });
+}
+
+/// Whether Android asks to save data or power, asked every half minute, so that videos do not
+/// play by themselves then.
+static SAVING: AtomicBool = AtomicBool::new(false);
+const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Starts asking, and tells the UI where to read the answer.
+pub(crate) fn watch_saving() {
+    zalor_ui::set_autoplay_restriction(|| SAVING.load(Ordering::Relaxed));
+    let Some(platform) = PLATFORM.get().cloned() else {
+        return;
+    };
+    let poll = move || {
+        loop {
+            platform.with_files(|env, files| {
+                let saving = env
+                    .call_method(
+                        files,
+                        jni_str!("savesResources"),
+                        jni_sig!(() -> jboolean),
+                        &[],
+                    )?
+                    .z()?;
+                SAVING.store(saving, Ordering::Relaxed);
+                Ok(())
+            });
+            std::thread::sleep(EVERY);
+        }
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("zalor-saver".into())
+        .spawn(poll)
+    {
+        log::warn!("cannot watch for power and data saving: {e}");
+    }
 }
 
 struct Android(AndroidApp);

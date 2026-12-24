@@ -182,7 +182,10 @@ impl State {
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
-        self.active = Some(conv.clone());
+        let left = self
+            .active
+            .replace(conv.clone())
+            .filter(|left| left != conv);
         let mut read = self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;
@@ -199,6 +202,9 @@ impl State {
             self.note_unread_on_open(conv, unread_now);
         } else if self.unread_marks.keys().any(|k| k != conv) {
             self.unread_marks.clear();
+        }
+        if let Some(left) = left {
+            self.shrink_window(&left);
         }
         let window = self.windows.entry(conv.clone()).or_default();
         if !window.requested {

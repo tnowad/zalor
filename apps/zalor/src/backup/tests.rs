@@ -159,6 +159,7 @@ fn starred_messages_travel_in_the_backup() {
     runner.start(BackupRequest::Export {
         path: archive.clone(),
         password: zalor_ui::Password::default(),
+        history: false,
     });
     assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
 
@@ -273,6 +274,7 @@ fn import_export_and_restore_round_trip() {
     runner.start(BackupRequest::Export {
         path: archive.clone(),
         password: zalor_ui::Password::default(),
+        history: false,
     });
     assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
     let bytes = fs::read(&archive).unwrap();
@@ -665,6 +667,7 @@ fn restoring_keeps_messages_imported_after_the_backup() {
     runner.start(BackupRequest::Export {
         path: file.clone(),
         password: zalor_ui::Password::default(),
+        history: false,
     });
     assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
 
@@ -697,6 +700,7 @@ fn an_export_that_cannot_read_a_file_fails() {
     runner.start(BackupRequest::Export {
         path: file.clone(),
         password: zalor_ui::Password::default(),
+        history: false,
     });
     assert!(matches!(
         wait(&runner).outcome,
@@ -704,4 +708,72 @@ fn an_export_that_cannot_read_a_file_fails() {
     ));
     assert!(!file.exists());
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_message_history_is_in_the_archive_only_when_asked() {
+    use zalor_model::{IncomingMessage, MsgId, Timestamp};
+    let root = temp("messages");
+    let dirs = Dirs {
+        data: Some(root.join("data")),
+        config: Some(root.join("config")),
+    };
+    let data = dirs.data.as_ref().unwrap();
+    fs::create_dir_all(data).unwrap();
+    let settings = SharedSettings::new(Settings::default(), None);
+    let conv = ConvId::new("u:7");
+    let history = crate::cache::history::History::open(data, "me").unwrap();
+    history
+        .apply(&[zalor_model::HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(IncomingMessage {
+                server_id: MsgId::new("1"),
+                local_id: None,
+                sender: UserId::new("7"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("from long ago".into()),
+                reactions: zalor_model::Reactions::default(),
+            }),
+            ttl: 0,
+            plain: false,
+        }])
+        .unwrap();
+    let (runner, _) = new_runner(&dirs, &settings);
+    let export = |name: &str, history: bool| {
+        let path = root.join(name);
+        runner.start(BackupRequest::Export {
+            path: path.clone(),
+            password: zalor_ui::Password::default(),
+            history,
+        });
+        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
+        path
+    };
+    let without = export("without.zalorbak", false);
+    let with = export("with.zalorbak", true);
+    let names = |path: &std::path::Path| -> Vec<String> {
+        zalor_backend::backup::archive::read_archive(&fs::read(path).unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect()
+    };
+    let entry = "message-history/me.json".to_owned();
+    assert!(!names(&without).contains(&entry));
+    assert!(names(&with).contains(&entry));
+
+    fs::remove_dir_all(data).unwrap();
+    fs::create_dir_all(data).unwrap();
+    runner.start(BackupRequest::Restore {
+        path: with,
+        password: zalor_ui::Password::default(),
+    });
+    assert_eq!(
+        wait(&runner).outcome,
+        Some(BackupOutcome::Restored(LeftOut::default()))
+    );
+    let back = crate::cache::history::History::open(data, "me").unwrap();
+    assert_eq!(back.page(&conv, None, 10, 0).unwrap().messages.len(), 1);
+    assert!(!data.join("message-history").exists());
+    fs::remove_dir_all(&root).unwrap();
 }

@@ -618,3 +618,222 @@ fn preview_text_per_body() {
         ("a", Some("a\nb"))
     );
 }
+
+/// The open conversation keeps what was paged back to, past the cap, until it is left.
+#[test]
+fn paging_back_past_the_cap_keeps_the_older_page() {
+    let mut s = signed_in();
+    let _ = s.open_conversation(&conv("b"));
+    let page = |prefix: &str, from: i64, n: i64| ClientEvent::LocalHistoryLoaded {
+        conv: conv("b"),
+        messages: (0..n)
+            .map(|i| incoming(&format!("{prefix}{i}"), "bob", from + i, "x"))
+            .collect(),
+        has_older: true,
+    };
+    let cap = i64::try_from(MAX_WINDOW_MESSAGES).unwrap();
+    s.apply(page("m", 40_000, cap));
+    for step in 1..=3 {
+        s.apply(page(&format!("h{step}-"), 40_000 - step * 100, 50));
+    }
+    assert_eq!(
+        s.messages(&conv("b")).unwrap().len(),
+        MAX_WINDOW_MESSAGES + 150
+    );
+    let _ = s.open_conversation(&conv("a"));
+    assert_eq!(
+        s.messages(&conv("b")).unwrap().len(),
+        MAX_WINDOW_MESSAGES,
+        "back to the usual size"
+    );
+    assert!(s.messages(&conv("b")).unwrap().has_older());
+}
+
+#[test]
+fn the_history_log_has_what_arrives_and_every_later_change() {
+    let mut s = signed_in();
+    let quiet = incoming("q1", "bob", 1_000, "not logged");
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: quiet,
+    });
+    assert!(s.take_history_ops().is_empty(), "nobody writes a history");
+    s.keep_history();
+    assert_eq!(s.history_seed().len(), 1);
+    let m = incoming("n1", "bob", 2_000, "hi");
+    let arrived = ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: m.clone(),
+    };
+    s.apply(arrived.clone());
+    s.apply(arrived);
+    s.apply(ClientEvent::LocalHistoryLoaded {
+        conv: conv("b"),
+        messages: vec![incoming("old", "bob", 500, "from disk")],
+        has_older: false,
+    });
+    s.apply(ClientEvent::MessageRecalled {
+        conv: conv("b"),
+        msg: MsgId::new("not-loaded"),
+    });
+    s.apply(ClientEvent::MessageDeleted {
+        conv: conv("b"),
+        msg: MsgId::new("n1"),
+    });
+    let ops = s.take_history_ops();
+    assert!(
+        matches!(
+            ops.as_slice(),
+            [
+                HistoryOp::Put { message, .. },
+                HistoryOp::Recall { .. },
+                HistoryOp::Delete { .. },
+            ] if message.server_id == m.server_id
+        ),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn a_search_answer_counts_only_for_the_search_asked() {
+    let mut s = signed_in();
+    let filter = crate::search_filter::Filter::default();
+    let c = conv("a");
+    s.request_history_search(&c, "new", &filter);
+    let before = s.history_answers();
+    let answer = |query: &str| ClientEvent::HistorySearched {
+        conv: conv("a"),
+        query: query.into(),
+        filter: crate::search_filter::Filter::default(),
+        hits: vec![(MsgId::new("1"), Timestamp(10))],
+    };
+    s.apply(answer("old"));
+    assert!(s.history_hits(&c, "new", &filter).is_empty());
+    assert_eq!(s.history_answers(), before);
+    s.apply(answer("new"));
+    assert_eq!(s.history_hits(&c, "new", &filter).len(), 1);
+    assert!(s.history_answers() > before);
+}
+
+#[test]
+fn a_jump_into_the_history_waits_and_then_says_what_was_found() {
+    let mut s = signed_in();
+    let c = conv("a");
+    let target = HistoryTarget::Message(MsgId::new("1"));
+    assert!(
+        s.request_history_at(&c, target.clone()).is_none(),
+        "no window"
+    );
+    s.apply(ClientEvent::MessageReceived {
+        conv: c.clone(),
+        message: incoming("5", "alice", 500, "hi"),
+    });
+    assert!(s.request_history_at(&c, target.clone()).is_some());
+    assert!(
+        s.request_history_at(&c, target.clone()).is_none(),
+        "in flight"
+    );
+    assert_eq!(s.history_located(&c, &target), None);
+    s.apply(ClientEvent::HistoryLocated {
+        conv: c.clone(),
+        target: target.clone(),
+        found: None,
+    });
+    assert_eq!(s.history_located(&c, &target), Some(None));
+    assert!(
+        s.request_history_at(&c, target).is_some(),
+        "not left waiting"
+    );
+    let loaded = HistoryTarget::Message(MsgId::new("5"));
+    assert!(s.request_history_at(&c, loaded).is_none());
+}
+
+#[test]
+fn a_group_has_a_gap_where_a_verified_stretch_starts_after_an_older_message() {
+    let mut s = signed_in();
+    let c = ConvId::new("g:1");
+    let at = |n: &str, ts| incoming(n, "alice", ts, "x");
+    for (n, ts) in [("10", 10), ("11", 11), ("90", 90), ("91", 91)] {
+        s.apply(ClientEvent::MessageReceived {
+            conv: c.clone(),
+            message: at(n, ts),
+        });
+    }
+    assert!(s.history_gaps(&c).is_empty(), "nothing is known");
+    // The newest page from the server began at 90.
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: c.clone(),
+        before: None,
+        ids: vec![MsgId::new("90"), MsgId::new("91")],
+        has_more: true,
+        at: Timestamp(1_000),
+    });
+    let gaps = s.history_gaps(&c);
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].1, MsgId::new("90"));
+    assert!(matches!(
+        s.request_gap(&c, &gaps[0].1),
+        Some(Command::LoadHistory { before: Some(id), .. }) if id.as_str() == "90"
+    ));
+    assert!(s.request_gap(&c, &gaps[0].1).is_none(), "in flight");
+    // The page before 90 reaches back to 11: whether 10 is next to it is still unknown.
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: c.clone(),
+        before: Some(MsgId::new("90")),
+        ids: vec![MsgId::new("11"), MsgId::new("40")],
+        has_more: true,
+        at: Timestamp(2_000),
+    });
+    let ids = |s: &State| -> Vec<MsgId> { s.history_gaps(&c).into_iter().map(|g| g.1).collect() };
+    assert_eq!(ids(&s), [MsgId::new("11")]);
+    // The page before 11 holds 10: one stretch.
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: c.clone(),
+        before: Some(MsgId::new("11")),
+        ids: vec![MsgId::new("5"), MsgId::new("10")],
+        has_more: true,
+        at: Timestamp(3_000),
+    });
+    assert!(s.history_gaps(&c).is_empty());
+}
+
+#[test]
+fn a_hole_the_server_has_nothing_for_is_asked_once_and_keeps_older_paging() {
+    let mut s = signed_in();
+    let group = conv("b");
+    s.open_conversation(&group);
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: vec![incoming("200", "bob", 20, "b")],
+        has_older: true,
+    });
+    let msg = MsgId::new("200");
+    assert!(s.request_gap(&group, &msg).is_some());
+    s.apply(ClientEvent::HistoryEmptyBefore {
+        conv: group.clone(),
+        before: msg.clone(),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: Vec::new(),
+        has_older: false,
+    });
+    assert!(s.gap_closed(&group, &msg));
+    assert_eq!(s.request_gap(&group, &msg), None, "not asked again");
+    assert!(
+        s.messages(&group).unwrap().has_older(),
+        "a hole says nothing about the top"
+    );
+    // An empty page at the top is not a hole.
+    assert!(s.request_older(&group).is_some());
+    s.apply(ClientEvent::HistoryEmptyBefore {
+        conv: group.clone(),
+        before: msg.clone(),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: group.clone(),
+        messages: Vec::new(),
+        has_older: false,
+    });
+    assert!(!s.messages(&group).unwrap().has_older());
+}

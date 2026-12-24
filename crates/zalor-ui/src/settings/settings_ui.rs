@@ -49,6 +49,8 @@ pub(crate) struct SettingsState {
     /// The password for the next export, typed twice; empty for none.
     export_password: String,
     export_again: String,
+    /// Put the message history into the export.
+    export_history: bool,
     /// The password typed for the archive being restored.
     restore_password: String,
     /// A file dialog that is open.
@@ -157,6 +159,7 @@ impl SettingsState {
                 Some(BackupRequest::Export {
                     path,
                     password: Password(std::mem::take(&mut self.export_password)),
+                    history: self.export_history,
                 })
             }
         }
@@ -631,6 +634,15 @@ pub(crate) fn backup(
             password_field(ui, "export-again", &mut page.export_again, again);
             note(ui, t("backup.password_warning"));
         }
+        let label = t("backup.with_history");
+        let id = ui.scope_id().with("export-history");
+        let hint = Some(t("backup.with_history_hint"));
+        if Checkbox::new(id, page.export_history, label)
+            .show_row(ui, hint)
+            .clicked()
+        {
+            page.export_history = !page.export_history;
+        }
         let matching = page.export_password.is_empty() || page.export_password == page.export_again;
         ui.horizontal_wrapped(|ui| {
             if Button::secondary(t("backup.export"))
@@ -733,6 +745,7 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
             p.text,
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
+        BackupOutcome::ExportedRecent => (t("backup.done_exported_recent").to_owned(), p.text),
         BackupOutcome::Deleted => (t("backup.done_deleted").to_owned(), p.text),
         BackupOutcome::Restored(left_out) => {
             let mut said = t("backup.done_restored").to_owned();

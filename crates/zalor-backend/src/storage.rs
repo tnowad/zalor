@@ -22,10 +22,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalo_client::sync2::HistoryStore;
-use zalor_model::storage::{ConvKind, ConvUsage, DiskSpace, MediaItem, MediaType, StorageReport};
+use zalor_model::storage::{
+    ConvKind, ConvUsage, DiskSpace, HistoryAsk, HistoryKeep, MediaItem, MediaType, StorageReport,
+};
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
+use crate::cache::history::History;
 use crate::real::download_index;
 
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
@@ -112,7 +115,13 @@ fn remove_counted(path: &Path) -> io::Result<u64> {
 
 /// The per-account folders of `<data>` besides the ones above, whose files are also named for
 /// their account.
-const OTHER_PER_ACCOUNT: [&str; 4] = ["imported-history", "attachments", "queues", "history"];
+const OTHER_PER_ACCOUNT: [&str; 5] = [
+    "imported-history",
+    "attachments",
+    "queues",
+    "history",
+    crate::cache::history::DIR_NAME,
+];
 
 /// The ids the files and folders of `dir` are named for.
 fn named_in(dir: &Path) -> Vec<String> {
@@ -266,7 +275,11 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
+    let history = crate::cache::history::path_for(data, account);
+    report.history = history.map_or(0, |dir| size_of(&dir));
+    report.history_ask = history_ask(data, account);
     report.system = size_of(data)
+        .saturating_sub(report.history)
         .saturating_sub(report.chat_data)
         .saturating_sub(others_in_data)
         .saturating_sub(cache_in_data);
@@ -438,6 +451,33 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
     failure.map_or(Ok(freed), Err)
 }
 
+fn record_limits(data: &Path, keep: HistoryKeep) {
+    let Ok(entries) = fs::read_dir(data.join(crate::cache::history::DIR_NAME)) else {
+        return;
+    };
+    let _files = crate::cache::files(data);
+    for entry in entries.flatten() {
+        let uid = entry.file_name().into_string().unwrap_or_default();
+        if let Some(history) = History::open(data, &uid)
+            && history.exists()
+            && let Err(e) = history.set_limits(keep)
+        {
+            log::warn!("cannot record the history limits: {}", e.kind());
+        }
+    }
+}
+
+/// Whether the account's history and Settings disagree on the limits.
+fn history_ask(data: &Path, account: &str) -> Option<HistoryAsk> {
+    let history = History::open(data, account).filter(History::exists)?;
+    let set = crate::real::file_prefs::current().history_keep();
+    match history.limits() {
+        Ok(Some(kept)) => (kept != set).then_some(HistoryAsk::Differs(kept)),
+        Ok(None) if set.keeps_everything() => None,
+        _ => Some(HistoryAsk::Unknown),
+    }
+}
+
 // ---- the runner ------------------------------------------------------------------------------
 
 /// Runs storage jobs for the Settings page and reports their status.
@@ -477,6 +517,9 @@ impl StorageRunner {
 
     /// Starts `request` on its own thread. Ignored while another job runs.
     pub fn start(&self, request: StorageRequest) {
+        if let StorageJob::HistoryLimits(keep) = request.job {
+            return self.record_limits(keep);
+        }
         {
             let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
             if status.busy {
@@ -501,10 +544,28 @@ impl StorageRunner {
         }
     }
 
+    /// Records the chosen limits with every account's history, also while a job runs.
+    fn record_limits(&self, keep: HistoryKeep) {
+        let (data, runner) = (self.dirs.data.clone(), self.clone());
+        let spawned = std::thread::Builder::new()
+            .name("zalor-storage".into())
+            .spawn(move || {
+                record_limits(&data, keep);
+                runner.update(|s| {
+                    if let Some(report) = &mut s.report {
+                        report.history_ask = None;
+                    }
+                });
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot record the history limits: {e}");
+        }
+    }
+
     fn run(&self, request: &StorageRequest) {
         let (dirs, account) = (&self.dirs, request.account.as_str());
         let cleared = match &request.job {
-            StorageJob::Scan => None,
+            StorageJob::Scan | StorageJob::HistoryLimits(_) => None,
             StorageJob::ClearCache => Some((StorageJobKind::Cache, clear_cache(dirs, account))),
             StorageJob::ClearConversations { convs, types } => Some((
                 StorageJobKind::Conversations,

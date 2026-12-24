@@ -71,6 +71,8 @@ pub(super) struct HeightKey {
     pub(super) album_caption: u16,
     /// A "View more" pill sits above the row ([`RowSpec::more`]).
     pub(super) more: bool,
+    /// The pill that loads missing messages sits above the row ([`RowSpec::hole`]).
+    pub(super) hole: Option<bool>,
     /// The poll card under a notice ([`RowSpec::card`]).
     pub(super) card: bool,
     /// [`RowSpec::touch`].
@@ -121,6 +123,9 @@ pub(super) struct RowSpec {
     /// The last of several vote notices on one poll folded together: a "View more" pill above
     /// it shows the others ([`fold_poll_events`]).
     pub(super) more: bool,
+    /// The server may have messages between the row above and this one that are not loaded: a
+    /// pill above the row loads them. `true` once it turned out to have none.
+    pub(super) hole: Option<bool>,
     /// The newest message of this poll: the poll's card is drawn under its notice
     /// ([`latest_poll_messages`]).
     pub(super) card: Option<PollId>,
@@ -165,6 +170,7 @@ impl RowSpec {
             divider: self.divider,
             album_caption: self.album_caption,
             more: self.more,
+            hole: self.hole,
             card: self.card.is_some(),
             touch: self.touch,
             density: self.density,
@@ -186,6 +192,8 @@ pub(super) struct Rows {
     pub(super) density: Density,
     /// The row id the "new messages" divider sits above.
     pub(super) divider: Option<u64>,
+    /// [`zalor_model::State::verified_ranges`] the pills for missing messages were placed from.
+    pub(super) ranges: Vec<(u64, u64)>,
     /// Height of the block above the first row ([`HEADER`] or [`INTRO_HEIGHT`]).
     pub(super) header: f32,
     /// The rows that start a day, for the sticky day pill.
@@ -212,6 +220,8 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
+        holes: &[(u64, bool)],
+        ranges: Vec<(u64, u64)>,
         touch: bool,
         density: Density,
         plain: &dyn Fn(&Message) -> bool,
@@ -224,6 +234,15 @@ impl Rows {
         for (i, spec) in specs.iter_mut().enumerate() {
             let shown = &messages[i..(i + usize::from(spec.album).max(1)).min(messages.len())];
             spec.time |= shown.iter().any(|m| plain(m));
+        }
+        // A row drawn inside an album or a fold has no place of its own: the next one takes it.
+        for (i, closed) in messages.iter().enumerate().filter_map(|(i, m)| {
+            let hole = holes.iter().find(|h| h.0 == m.uid)?;
+            Some((i, hole.1))
+        }) {
+            if let Some(spec) = specs[i..].iter_mut().find(|s| !s.hidden) {
+                spec.hole = Some(closed);
+            }
         }
         // Only rows that are taller under a finger take it, so the others keep their heights.
         for (spec, m) in specs.iter_mut().zip(messages) {
@@ -266,6 +285,7 @@ impl Rows {
             touch,
             density,
             divider,
+            ranges,
             header,
             day_starts,
             unscanned: specs.len(),
@@ -287,12 +307,14 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
+        ranges: &[(u64, u64)],
         touch: bool,
         density: Density,
     ) -> bool {
         self.density == density
             && self.touch == touch
             && self.divider == divider
+            && self.ranges == ranges
             && self.conv == *conv
             && self.rev == window.rev()
             && self.group == group
@@ -478,7 +500,7 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     if spec.divider {
         h += extras::DIVIDER_HEIGHT;
     }
-    if spec.more {
+    if spec.more || spec.hole.is_some() {
         h += MORE_BLOCK;
     }
     if spec.card.is_some() && visual == Visual::Notice {

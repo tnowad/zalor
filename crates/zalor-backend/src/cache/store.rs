@@ -702,7 +702,7 @@ pub(super) fn on_sync(below: &Path, run: OnSync) {
 }
 
 #[cfg(test)]
-fn synced(path: &Path) {
+pub(super) fn synced(path: &Path) {
     let run: Vec<OnSync> = ON_SYNC
         .lock()
         .unwrap()

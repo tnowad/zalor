@@ -9,11 +9,11 @@ use std::time::Duration;
 use zalor_model::{ClientEvent, UserId};
 use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, SharedModel, Waker};
 
-use super::HISTORY_DIR;
 use super::history::{
     History, account_history_path, adopt_unowned, delete_unowned_history, history_of, history_path,
     import_zalo, load_history, save_history,
 };
+use super::{HISTORY_BUDGET, HISTORY_DIR, MESSAGES_DIR};
 use crate::settings::SharedSettings;
 use zalor_backend::backup::archive::{
     ArchiveError, Dirs, collect_files, read_archive, write_archive, write_files,
@@ -177,12 +177,13 @@ impl BackupRunner {
             BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
             BackupRequest::ClaimHistory => self.run_claim(),
             BackupRequest::DeleteUnownedHistory => self.run_delete_unowned(),
-            BackupRequest::Export { path, password } => {
-                self.run_export(&path, &password.0).map_or_else(
-                    |e| BackupOutcome::Failed(e.to_string()),
-                    |()| BackupOutcome::Exported,
-                )
-            }
+            BackupRequest::Export {
+                path,
+                password,
+                history,
+            } => self
+                .run_export(&path, &password.0, history.then_some(HISTORY_BUDGET))
+                .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
             BackupRequest::Restore { path, password } => self
                 .run_restore(&path, &password.0)
                 .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
@@ -256,16 +257,28 @@ impl BackupRunner {
         BackupOutcome::Deleted
     }
 
-    fn run_export(&self, path: &Path, password: &str) -> io::Result<()> {
+    fn run_export(
+        &self,
+        path: &Path,
+        password: &str,
+        history: Option<usize>,
+    ) -> io::Result<BackupOutcome> {
         self.step("backup.step_export", 0.3);
         let uid = self
             .account()
             .ok_or_else(|| io::Error::other("not signed in"))?;
         // Not while a history file is being moved or written.
-        let files = {
+        let mut files = {
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
             collect_files(&self.dirs, &uid)?
         };
+        let mut cut = false;
+        if let (Some(budget), Some(data_dir)) = (history, &self.dirs.data)
+            && let Some(kept) = crate::cache::history::export(data_dir, &uid, budget)?
+        {
+            cut = kept.cut;
+            files.push((format!("{MESSAGES_DIR}/{uid}.json"), kept.data));
+        }
         let created = chrono::Utc::now().timestamp_millis();
         let mut archive = write_archive(&files, created)?;
         if !password.is_empty() {
@@ -273,7 +286,12 @@ impl BackupRunner {
                 .ok_or_else(|| io::Error::other("the archive could not be encrypted"))?;
         }
         self.step("backup.step_export", 0.8);
-        zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)
+        zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)?;
+        Ok(if cut {
+            BackupOutcome::ExportedRecent
+        } else {
+            BackupOutcome::Exported
+        })
     }
 
     fn run_restore(&self, path: &Path, password: &str) -> io::Result<BackupOutcome> {
@@ -323,6 +341,11 @@ impl BackupRunner {
                 .cloned()
                 .collect();
             write_files(&self.dirs, &files)?;
+            if let (Some(messages), Some(data_dir)) = (&scoped.messages, &self.dirs.data) {
+                crate::cache::history::import(data_dir, &uid, messages)?;
+                // The synced copy that came back may hold what was removed since.
+                zalor_backend::real::scrub_restored(data_dir, &uid);
+            }
             if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
                 // Added to what already waits there, never written over it.
                 let path = history_path(data_dir);

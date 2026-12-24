@@ -323,6 +323,15 @@ fn show_home(home: &Home, headline: &str, newly_hidden: &[&str]) {
     });
 }
 
+/// Hands the backend the stored "Files" preferences. Call before the cache writer starts, which
+/// applies the history limits among them.
+pub(crate) fn apply_file_prefs(app: &AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        let stored: StoredPrefs = stored::load(&dir.join(FILE_NAME));
+        zalor_backend::real::file_prefs::set(&stored.files);
+    }
+}
+
 /// Loads the stored settings and wires the model. Call before the model thread starts.
 pub(crate) fn start(
     app: &AndroidApp,
@@ -429,6 +438,7 @@ impl DesktopHooks for Hooks {
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
+        zalor_backend::real::file_prefs::set(&prefs.files);
         let language_changed = hub(|h| {
             let changed = h.prefs.language != prefs.language;
             h.prefs = prefs.clone();

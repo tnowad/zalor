@@ -7,16 +7,19 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ProviderInfo;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.BitmapFactory;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Parcelable;
 import android.os.PersistableBundle;
+import android.os.PowerManager;
 import android.os.Process;
 import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
@@ -598,6 +601,15 @@ public final class FileActions {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             start(Intent.createChooser(intent, null));
         });
+    }
+
+    /** Whether data or power is to be spared: videos then do not play by themselves. */
+    public boolean savesResources() {
+        PowerManager power = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+        ConnectivityManager network =
+                (ConnectivityManager) activity.getSystemService(Context.CONNECTIVITY_SERVICE);
+        return (power != null && power.isPowerSaveMode())
+                || (network != null && network.isActiveNetworkMetered());
     }
 
     /** Rust has checked the scheme (web, mail, phone). */

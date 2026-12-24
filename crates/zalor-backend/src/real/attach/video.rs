@@ -8,6 +8,10 @@
 //! A video that cannot go out as one falls back to a file message (the previous behaviour): a
 //! file that is not an H.264 MP4 or MOV the player could open, one whose first
 //! picture cannot be decoded, or a memory source.
+//!
+//! Either way the video goes without its location and device details
+//! ([`zalor_video::scrub`]); one they cannot be removed from is not sent. Pictures that are not
+//! re-encoded (HEIF, JPEG XL) and 3GP videos come the same way, to go as cleaned files.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -23,8 +27,8 @@ use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
 use super::{
-    Live, Outcome, client_id, dest, error_text, file_len, msg_id_of, progress, read_source, report,
-    send_one_file,
+    Live, Outcome, cleaned_source, client_id, dest, error_text, file_len, msg_id_of, progress,
+    report, send_one_file,
 };
 
 /// The poster's longest side in pixels.
@@ -40,10 +44,11 @@ pub(super) struct Prepared {
     pub poster_jpeg: Vec<u8>,
 }
 
-/// Opens `path`, reads its size and length and encodes its first picture as the poster.
-pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
+/// Opens `path`, reads its size and length and encodes the picture at `cover_ms` as the poster.
+pub(super) fn prepare(path: &Path, cover_ms: u32) -> Result<Prepared, String> {
     let mut clip = Clip::open(path).map_err(|e| e.to_string())?;
-    let (w, h, rgba) = zalor_video::poster::first_frame(&mut clip).map_err(|e| e.to_string())?;
+    let (w, h, rgba) =
+        zalor_video::poster::frame_at(&mut clip, u64::from(cover_ms)).map_err(|e| e.to_string())?;
     let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the poster has a bad size")?;
     let mut img = DynamicImage::ImageRgba8(img);
     if w.max(h) > POSTER_MAX_SIDE {
@@ -62,10 +67,11 @@ pub(super) async fn send_videos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
+    cover_ms: u32,
 ) {
     for item in items {
         let token = live.attachments.start(item.local_id);
-        let result = send_one(&live, &conv, &item, &token).await;
+        let result = send_one(&live, &conv, &item, cover_ms, &token).await;
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
@@ -75,33 +81,52 @@ pub(super) async fn send_one<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,
+    cover_ms: u32,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
+    // A folder is zipped, its pictures and videos cleaned one by one.
+    let folder = matches!(&item.source, MediaSource::Path(p) if p.is_dir());
     let MediaSource::Path(path) = &item.source else {
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     };
     let size = file_len(path);
-    if size > VIDEO_MAX_BYTES {
+    if folder || size > VIDEO_MAX_BYTES {
         // `send_one_file` words the refusal.
-        return send_one_file(live, conv, item, cancel).await;
+        return send_one_file(live, conv, item, cancel, true).await;
     }
-    let p = path.clone();
-    let prepared = tokio::task::spawn_blocking(move || prepare(&p))
-        .await
-        .unwrap_or_else(|e| Err(e.to_string()));
+    // A HEIC picture or a 3GP also comes this way, to be cleaned: neither is a video message.
+    let video_name = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp4", "mov", "m4v"]
+            .iter()
+            .any(|v| e.eq_ignore_ascii_case(v))
+    });
+    let prepared = if video_name {
+        let p = path.clone();
+        tokio::task::spawn_blocking(move || prepare(&p, cover_ms))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+    } else {
+        Err("not a video message's container".to_owned())
+    };
     let prepared = match prepared {
         Ok(p) => p,
         Err(why) => {
             log::info!("a video is sent as a file: {why}");
-            return send_one_file(live, conv, item, cancel).await;
+            return send_one_file(live, conv, item, cancel, true).await;
         }
     };
+    // Cleaned before either way out: encrypted or not, it goes without those details.
+    let plain = cleaned_source(&item.source).await?;
     let name = item.source.name();
     if super::super::e2ee::attach::encrypted(live, &dest) {
-        return send_encrypted(live, conv, item, &dest, path, prepared, cancel).await;
+        return send_encrypted(live, conv, item, &dest, plain, prepared, cancel).await;
     }
-    let data = read_source(&item.source).await?.into();
+    let data = match plain {
+        super::Plain::Bytes(data) => data.into(),
+        super::Plain::Clean(stream) => stream.upload_data().map_err(|e| e.to_string())?,
+        super::Plain::Path(_) => return Err("the video was not read".into()),
+    };
     let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
     let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;
     // The optimistic row plays and shows its poster from now on.
@@ -144,13 +169,13 @@ async fn send_encrypted<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     dest: &Dest,
-    path: &Path,
+    plain: super::Plain,
     prepared: Prepared,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     use super::super::e2ee::attach;
 
-    let video = attach::encrypt_to_disk(live, attach::Plain::Path(path.into()), cancel).await?;
+    let video = attach::encrypt_to_disk(live, plain, cancel).await?;
     let name = attach::upload_name("video", &item.source.name());
     let url = upload_video(live, conv, item, dest, &name, video.data, cancel).await?;
     let video_url = attach::keyed_url(&url, &video.key);
@@ -268,7 +293,7 @@ mod tests {
     #[test]
     fn a_clip_is_prepared_with_its_size_length_and_a_jpeg_poster() {
         let file = TempClip::new(&sample_clip(10, 10, 5, false));
-        let p = prepare(file.path()).unwrap();
+        let p = prepare(file.path(), 0).unwrap();
         assert_eq!((p.width, p.height), (WIDTH, HEIGHT));
         assert!(
             p.duration_ms >= 900 && p.duration_ms <= 1100,
@@ -281,6 +306,6 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_video_is_not_prepared() {
         let file = TempClip::new(b"plain text");
-        assert!(prepare(file.path()).is_err());
+        assert!(prepare(file.path(), 0).is_err());
     }
 }

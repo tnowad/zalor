@@ -85,6 +85,14 @@ zalo_redact::redacted_debug!(
     struct WindowSpec {}
 );
 
+/// Behind the lock nothing plays, and no chat video keeps a decoder.
+#[cfg(not(target_arch = "wasm32"))]
+fn hold_videos(ctx: &egui::Context, core: &mut ModelCore) {
+    crate::video_viewer::pause();
+    let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), None);
+    core.dispatch_all(commands);
+}
+
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
 
@@ -136,6 +144,8 @@ pub struct UiApp {
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The jump whose message was asked from the history on this device.
+    jump_asked: Option<(ConvId, MsgId)>,
     /// The Starred tab ([`Section::Starred`]).
     starred: StarredList,
     /// The Cloud storage page (My Documents).
@@ -312,6 +322,7 @@ impl UiApp {
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
             pending_jump: None,
+            jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),
@@ -694,6 +705,40 @@ impl UiApp {
         crate::diagnostics::report::observe(core.state());
     }
 
+    /// The videos playing by themselves in the chat, then the player over (or beside) the app.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn draw_videos(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let downloads = Some(&self.app_prefs.files);
+        let commands = crate::media::autoplay::sweep(ctx, core.state_mut(), downloads);
+        core.dispatch_all(commands);
+        match crate::video_viewer::show(ctx, core.state_mut()) {
+            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
+            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// What was picked for sending: what is still being looked into or asked about, then the
+    /// copies nothing needs any more.
+    fn tidy_sent(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.poll_videos(ctx, core);
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+        // A copy whose video is still being looked into is not uploading yet, and is needed.
+        if !self.attach.holding_files() {
+            discard_copies(&self.attach.sent.take_done(core.state()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.attach.discard_trimmed(core.state());
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -715,6 +760,11 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                hold_videos(ui.ctx(), &mut core);
+                self.attach.hold_camera();
+            }
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
             #[cfg(not(target_arch = "wasm32"))]
@@ -737,6 +787,10 @@ impl UiApp {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
             core.set_watched(None);
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
+                core.dispatch(command);
+            }
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
@@ -749,24 +803,14 @@ impl UiApp {
             core.dispatch_all(commands);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
-            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
-            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
-                // A video is named by its sender: the same question as any other file.
-                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
-                    let command = core.state_mut().open_file(&url, &name);
-                    core.dispatch_all(command);
-                }
-            }
-            None => {}
-        }
+        self.draw_videos(ui.ctx(), &mut core);
         if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
             self.section = Section::Messages;
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
-        discard_copies(&self.attach.sent.take_done(core.state()));
+        self.tidy_sent(ui.ctx(), &mut core);
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);

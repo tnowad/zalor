@@ -49,7 +49,9 @@ impl State {
                     self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
-            ClientEvent::Restored(snapshot) => self.restore(*snapshot),
+            ClientEvent::Restored(snapshot) => {
+                self.without_history(|state| state.restore(*snapshot));
+            }
             ClientEvent::LoggedIn(account) => {
                 self.password_form = None;
                 if self
@@ -127,6 +129,25 @@ impl State {
                 messages,
                 has_older,
             } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::LocalHistoryLoaded {
+                conv,
+                messages,
+                has_older,
+            } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
+            ClientEvent::HistoryEmptyBefore { conv, before } => {
+                self.history_empty_before(&conv, &before);
+            }
+            ClientEvent::HistorySearched {
+                conv,
+                query,
+                filter,
+                hits,
+            } => self.history_searched(&conv, &query, &filter, hits),
+            ClientEvent::HistoryLocated {
+                conv,
+                target,
+                found,
+            } => self.history_was_located(conv, target, found),
             ClientEvent::CloudPageLoaded {
                 conv,
                 before,
@@ -319,6 +340,8 @@ impl State {
         self.withdrawn.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
+        self.clear_history_log();
+        self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
