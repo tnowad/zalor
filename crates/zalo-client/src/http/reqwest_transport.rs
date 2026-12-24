@@ -329,8 +329,30 @@ fn message_without_query(e: &reqwest::Error) -> String {
     }
 }
 
+/// The domains Zalo serves its API, login and chat from.
+fn is_zalo_host(url: &Url) -> bool {
+    const DOMAINS: [&str; 6] = [
+        "zalo.me",
+        "zaloapp.com",
+        "zalo.vn",
+        "zdn.vn",
+        "zadn.vn",
+        "zapps.vn",
+    ];
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    DOMAINS.iter().any(|d| {
+        host.strip_suffix(d)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+    })
+}
+
 impl reqwest::cookie::CookieStore for CookieJar {
     fn set_cookies(&self, cookie_headers: &mut dyn Iterator<Item = &HeaderValue>, url: &url::Url) {
+        // Only Zalo's own hosts may add to the session's jar: a `com.vn`-like suffix passes
+        // the jar's domain rule, and nothing else has a reason to set a cookie here.
+        if !is_zalo_host(url) {
+            return;
+        }
         for h in cookie_headers {
             if let Ok(s) = h.to_str() {
                 self.store_set_cookie(url, s);

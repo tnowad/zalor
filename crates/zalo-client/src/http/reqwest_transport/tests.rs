@@ -214,3 +214,32 @@ fn a_redirect_from_https_to_plain_http_is_refused() {
     assert!(check_redirect(&url("http://a.test/"), &url("http://b.test/")).is_ok());
     assert!(check_redirect(&url("http://a.test/"), &secure).is_ok());
 }
+
+#[test]
+fn only_zalo_hosts_may_add_cookies() {
+    use reqwest::cookie::CookieStore;
+    let jar = CookieJar::new();
+    let header = HeaderValue::from_static("a=1; Path=/");
+    let set = |url: &str| {
+        jar.set_cookies(&mut std::iter::once(&header), &Url::parse(url).unwrap());
+        let stored = jar.snapshot().len();
+        jar.clear();
+        stored
+    };
+    for url in [
+        "https://id.zalo.me/",
+        "https://wpa.zaloapp.com/",
+        "https://zaloapp.com/",
+        "https://zalo-api.zadn.vn/",
+    ] {
+        assert_eq!(set(url), 1, "{url}");
+    }
+    for url in [
+        "https://shop.com.vn/",
+        "https://evilzalo.me/",
+        "https://zalo.me.example/",
+        "https://127.0.0.1/",
+    ] {
+        assert_eq!(set(url), 0, "{url}");
+    }
+}
