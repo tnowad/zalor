@@ -13,7 +13,7 @@ pub enum HistoryOp {
     /// A message the server has, new or changed. `ttl` is its disappearing time (0 = none).
     Put {
         conv: ConvId,
-        message: IncomingMessage,
+        message: Box<IncomingMessage>,
         ttl: i64,
     },
     /// A reaction was added (`icon`) or the user's reactions taken back (`None`).
@@ -69,14 +69,14 @@ fn put(state: &State, conv: &ConvId, m: &Message) -> Option<HistoryOp> {
     Some(HistoryOp::Put {
         conv: conv.clone(),
         ttl: state.message_ttl(m),
-        message: IncomingMessage {
+        message: Box::new(IncomingMessage {
             server_id: m.server_id.clone()?,
             local_id: m.local_id,
             sender: m.sender.clone(),
             ts: m.ts,
             body: m.body.clone(),
             reactions: m.reactions.clone(),
-        },
+        }),
     })
 }
 

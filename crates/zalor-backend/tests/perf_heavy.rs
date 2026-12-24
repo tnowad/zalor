@@ -518,6 +518,7 @@ const STORED: usize = 100_000;
 
 /// The message history on the device with 100 000 messages in one chat, and scrolling up
 /// through it (docs/history.md).
+#[allow(clippy::too_many_lines)] // One measurement after the other.
 fn message_history(dir: &std::path::Path) {
     let history = History::open(dir, "history").unwrap();
     let conv = chat_id(1);
@@ -526,7 +527,7 @@ fn message_history(dir: &std::path::Path) {
         message: {
             let mut m = message(n, 1_000_000 + i64::try_from(n).unwrap());
             m.server_id = MsgId::new(format!("{}", 1_000_000 + n));
-            m
+            Box::new(m)
         },
         ttl: 0,
     };

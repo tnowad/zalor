@@ -342,22 +342,12 @@ fn overview(
             Some((t("storage.clear_cache"), !status.busy && report.cache > 0)),
             || page.confirm = Some(Confirm::Cache),
         );
-        row(
-            ui,
-            t("storage.history"),
-            t("storage.history_desc"),
-            report.history,
-            None,
-            || {},
-        );
-        row(
-            ui,
-            t("storage.system"),
-            t("storage.system_desc"),
-            report.system,
-            None,
-            || {},
-        );
+        for (title, desc, bytes) in [
+            ("storage.history", "storage.history_desc", report.history),
+            ("storage.system", "storage.system_desc", report.system),
+        ] {
+            row(ui, t(title), t(desc), bytes, None, || {});
+        }
         if report.other_account_count > 0 || report.other_accounts > 0 {
             row(
                 ui,

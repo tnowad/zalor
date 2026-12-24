@@ -14,6 +14,8 @@ const MAX_LINES: usize = 500;
 const MAX_BYTES: u64 = 128 * 1024;
 const EXT: &str = ".seg";
 
+// Nearly every line is a message: boxing it would only add an allocation per line.
+#[allow(clippy::large_enum_variant)]
 #[derive(Serialize, Deserialize)]
 pub(super) enum Line {
     /// The conversation: enough to rebuild a lost `meta`.

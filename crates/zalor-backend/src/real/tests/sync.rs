@@ -396,14 +396,14 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
             let ops: Vec<HistoryOp> = (1000..1300)
                 .map(|n| HistoryOp::Put {
                     conv: at.clone(),
-                    message: IncomingMessage {
+                    message: Box::new(IncomingMessage {
                         server_id: MsgId::new(n.to_string()),
                         local_id: None,
                         sender: UserId::new("u9"),
                         ts: Timestamp(1_600_000_000_000 + n),
                         body: MessageBody::Text(format!("kept {n}")),
                         reactions: Reactions::default(),
-                    },
+                    }),
                     ttl: 0,
                 })
                 .collect();
@@ -422,7 +422,7 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
         before: before.map(MsgId::new),
         limit: 50,
     };
-    let count = |s: &State| s.messages(&u9).map_or(0, |w| w.len());
+    let count = |s: &State| s.messages(&u9).map_or(0, zalor_model::MessageWindow::len);
     h.send(load(None));
     h.run_until("the newest page", |s, _| count(s) == 50);
     assert!(h.state.messages(&u9).unwrap().has_older());

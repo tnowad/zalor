@@ -91,7 +91,7 @@ fn puts<T: Transport + 'static>(
             let g = zalo_client::sync2::to_group_msg(&synced, m, &live.uid);
             HistoryOp::Put {
                 conv: conv.clone(),
-                message: map::incoming(&g, &live.uid),
+                message: Box::new(map::incoming(&g, &live.uid)),
                 ttl: m.ttl_ms(),
             }
         })

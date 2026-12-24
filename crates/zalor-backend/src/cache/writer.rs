@@ -602,6 +602,20 @@ impl Unstored {
     }
 }
 
+/// Writes one look's files. The set-aside messages go first and the history last: nothing is
+/// acknowledged while one of the three fails, and the cursors pass what the history holds too.
+fn put_away(
+    disk: &mut Disk,
+    rejected: &mut Vec<Rejected>,
+    look: Look,
+    history: Option<&History>,
+    unstored: &mut Unstored,
+) -> io::Result<()> {
+    disk.set_aside_rejected(rejected)?;
+    disk.write(look)?;
+    history.map_or(Ok(()), |history| unstored.write(history))
+}
+
 /// The state of the background writer.
 pub(super) struct Writer {
     /// Whose cache is in the model, and since which [`State::data_epoch`].
@@ -661,6 +675,26 @@ impl Writer {
         true
     }
 
+    /// What [`Self::tick`] returns when the model has not changed since the files were written.
+    fn unchanged(&mut self, model: &SharedModel) -> Option<bool> {
+        let mut core = model.lock();
+        let state = core.state_mut();
+        if self.written != Some(state.changes()) {
+            return None;
+        }
+        // Marks of events that changed nothing: covered by what is on the disk, or by nothing
+        // that will ever be written.
+        let marks = state.take_save_marks();
+        let durable = self.durable == self.written;
+        drop(core);
+        if !durable {
+            self.marks.clear();
+            return Some(true);
+        }
+        self.marks.take(self.account.as_ref(), marks);
+        Some(self.marks.on_disk())
+    }
+
     /// Brings the files up to date and calls the marks of what they hold. `false` when that
     /// is not done and has to be tried again.
     pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
@@ -670,22 +704,8 @@ impl Writer {
             self.written = None;
             self.durable = None;
         }
-        {
-            let mut core = model.lock();
-            let state = core.state_mut();
-            if self.written == Some(state.changes()) {
-                // Marks of events that changed nothing: covered by what is on the disk, or
-                // by nothing that will ever be written.
-                let marks = state.take_save_marks();
-                let durable = self.durable == self.written;
-                drop(core);
-                if durable {
-                    self.marks.take(self.account.as_ref(), marks);
-                    return self.marks.on_disk();
-                }
-                self.marks.clear();
-                return true;
-            }
+        if let Some(done) = self.unchanged(model) {
+            return done;
         }
         if !self.read_back(model, data_dir) {
             self.marks.report(model, true);
@@ -760,16 +780,13 @@ impl Writer {
             }
             (state.changes(), disk.look(state, head))
         };
-        // Before the look's files: nothing is acknowledged while one of these fails. The history
-        // too: the cursors pass what it holds.
-        let written = disk
-            .set_aside_rejected(&mut self.rejected)
-            .and_then(|()| disk.write(look))
-            .and_then(|()| {
-                history
-                    .as_ref()
-                    .map_or(Ok(()), |history| self.history.write(history))
-            });
+        let written = put_away(
+            disk,
+            &mut self.rejected,
+            look,
+            history.as_ref(),
+            &mut self.history,
+        );
         drop(files);
         match written {
             Ok(()) => {

@@ -233,34 +233,32 @@ impl Conv {
                 }
                 self.set(at, line, Line::M { m, ttl })
             }
-            HistoryOp::Recall { msg, .. } => match self.find(msg)? {
-                Some((at, line)) => {
-                    let Line::M { m, ttl } = &self.lines(at)?[line] else {
-                        return Ok(());
-                    };
-                    if m.body == MessageBody::Recalled {
-                        return Ok(());
-                    }
-                    let (mut m, ttl) = (m.clone(), *ttl);
-                    m.body = MessageBody::Recalled;
-                    m.reactions = Reactions::default();
-                    self.set(at, line, Line::M { m, ttl })
-                }
-                None => {
+            HistoryOp::Recall { msg, .. } => {
+                let Some((at, line)) = self.find(msg)? else {
                     self.append(Line::G(msg.clone()));
-                    Ok(())
+                    return Ok(());
+                };
+                let Line::M { m, ttl } = &self.lines(at)?[line] else {
+                    return Ok(());
+                };
+                if m.body == MessageBody::Recalled {
+                    return Ok(());
                 }
-            },
-            HistoryOp::Delete { msg, .. } => match self.find(msg)? {
-                Some((at, line)) => match self.lines(at)?[line] {
+                let (mut m, ttl) = (m.clone(), *ttl);
+                m.body = MessageBody::Recalled;
+                m.reactions = Reactions::default();
+                self.set(at, line, Line::M { m, ttl })
+            }
+            HistoryOp::Delete { msg, .. } => {
+                let Some((at, line)) = self.find(msg)? else {
+                    self.append(Line::G(msg.clone()));
+                    return Ok(());
+                };
+                match self.lines(at)?[line] {
                     Line::M { .. } => self.set(at, line, Line::G(msg.clone())),
                     _ => Ok(()),
-                },
-                None => {
-                    self.append(Line::G(msg.clone()));
-                    Ok(())
                 }
-            },
+            }
             HistoryOp::DropChat { up_to, .. } => {
                 let up_to = up_to.millis();
                 self.meta.cleared_before = self.meta.cleared_before.max(up_to);
@@ -455,7 +453,8 @@ impl History {
         let salt = self.salt()?;
         // By conversation, each in its own order.
         let mut order: Vec<&ConvId> = Vec::new();
-        let mut by_conv: std::collections::HashMap<&ConvId, Vec<&HistoryOp>> = Default::default();
+        let mut by_conv: std::collections::HashMap<&ConvId, Vec<&HistoryOp>> =
+            std::collections::HashMap::default();
         for op in ops {
             let conv = conv_of(op);
             by_conv

@@ -23,7 +23,7 @@ fn msg(id: u32, ts: i64, text: &str) -> IncomingMessage {
 fn put_in(conv: &ConvId, m: IncomingMessage) -> HistoryOp {
     HistoryOp::Put {
         conv: conv.clone(),
-        message: m,
+        message: Box::new(m),
         ttl: 0,
     }
 }
@@ -303,7 +303,7 @@ fn disappearing_messages_are_not_read_and_are_removed() {
             put(1, "stays"),
             HistoryOp::Put {
                 conv: conv(),
-                message: msg(2, 1_000, "vanishes"),
+                message: Box::new(msg(2, 1_000, "vanishes")),
                 ttl: 500,
             },
         ])
