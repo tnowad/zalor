@@ -16,11 +16,11 @@ The same applies to a future zalor Android build. The video channel (REST) and c
 - [x] "Allow them to view my activities" choice when sending/accepting a request — ✅ — zalor sends and accepts without it — S — yes — friend_request_allow_view_activity; SettingAllowViewSocialView — **Done: box on send and accept; unticked sends `friend/feed/block` afterwards, as the PC does (unverified).**
 - [ ] Reject all requests / delete several or all suggestions — ❌ — zalor dismisses one at a time — S — yes — suggestfriend_ask_to_delete_all; `/api/friend/rejectall`, `/api/friend/removeallsuggest` — **Left: `rejectall`/`removeallsuggest` are signed with mobile-login keys; looping single rejects would be automation.**
 - [ ] Least-interacted friends review (no contact 90 days; bulk unfriend or block from activities) — ❌ — ACCOUNT RISK if bulk unfriend is unthrottled — M — yes — relation_review_*; RelationReviewView — **Left: needs full message history to be truthful, and bulk unfriend needs a user decision.**
-- [ ] Phonebook sync: upload contacts, find friends from them, "From phone contacts" list, filter strangers — ❌ — zalor has no address book. READ_CONTACTS; sends third parties' numbers to the server — L — android-only (desktop could import vCard: adapted) — PhoneBookView; `/api/contact/{submitContact,getCurrentPhonebook,discoverContact}` on tapi.api.zaloapp.com
-- [ ] Zalo entries in the phone's contacts app, write alias back to phonebook, auto-add phonebook friends, "you deleted N numbers, unfriend?" — ❌ — WRITE_CONTACTS, GET_ACCOUNTS, sync adapter — M — android-only — `service.SyncService`, alias_sgg_save_to_phonebook, suggest_delete_friend_*, setting_privacy_auto_add_friend_from_native_phone_book
-- [ ] Invite non-users by SMS / from phonebook — ❌ — uses the server's SMS quota; spam ban risk — S — android-only — invite_sms_title; `/api/sms/{getListInvitationMsg,getQuota,sendInvite}`
-- [ ] People nearby (list, gender/age filter, visibility), nearby groups and OAs — ❌ — location permission; publishes own position — L — android-only (desktop coarse location: adapted) — nearby_*; UserNearbyListView, OANearbyZView; socket cmd 504 (S)
-- [ ] Friend radar (scan people around) — ❌ — parity notes `/api/lan/*` shapes unknown; sends hardware addresses — M — android-only — friend_radar, friend_radar_desc
+- [ ] Phonebook sync: upload contacts, find friends from them, "From phone contacts" list, filter strangers — ❌ — zalor has no address book. READ_CONTACTS; sends third parties' numbers to the server — L — android-only (desktop could import vCard: adapted) — PhoneBookView; `/api/contact/{submitContact,getCurrentPhonebook,discoverContact}` on tapi.api.zaloapp.com — **Left:** android-only; sends other people's numbers.
+- [ ] Zalo entries in the phone's contacts app, write alias back to phonebook, auto-add phonebook friends, "you deleted N numbers, unfriend?" — ❌ — WRITE_CONTACTS, GET_ACCOUNTS, sync adapter — M — android-only — `service.SyncService`, alias_sgg_save_to_phonebook, suggest_delete_friend_*, setting_privacy_auto_add_friend_from_native_phone_book — **Left:** android-only; sends other people's numbers.
+- [ ] Invite non-users by SMS / from phonebook — ❌ — uses the server's SMS quota; spam ban risk — S — android-only — invite_sms_title; `/api/sms/{getListInvitationMsg,getQuota,sendInvite}` — **Left:** needs user decision (bulk SMS).
+- [ ] People nearby (list, gender/age filter, visibility), nearby groups and OAs — ❌ — location permission; publishes own position — L — android-only (desktop coarse location: adapted) — nearby_*; UserNearbyListView, OANearbyZView; socket cmd 504 (S) — **Left:** android-only; publishes own position.
+- [ ] Friend radar (scan people around) — ❌ — parity notes `/api/lan/*` shapes unknown; sends hardware addresses — M — android-only — friend_radar, friend_radar_desc — **Left:** android-only; needs user decision (sends hardware addresses).
 - [ ] Official Accounts: follow from profile, followed list, bot info — 🟡 — zalor has block/unblock and profile; follow is over socket (S) — M — yes — suggest_func_follow_page; `km` FollowOAProfile cmd 623 — **Left: follow goes over the mobile socket.**
 - [ ] Close friends badge/list — ❌ — Android shows the badge in birthday hub; the management screen was not found [I] — S — yes — birthday_hub_friend_birthday_close_friend_badge; key "isclosefriend" — **Left: answer shape of the PC call (`getclosedfriends`) not read.**
 
@@ -34,9 +34,9 @@ The same applies to a future zalor Android build. The video channel (REST) and c
 - [ ] Username: see and create — ❌ — zalor searches by username but never shows or sets one; creation screen not traced [I] — S — yes — des_username_title, btn_create_username — **Seeing done (profile dialog and account window). Creating left: screen and call not traced.**
 - [ ] Birthday hub: month calendar, recent/upcoming, message or sticker shortcuts — 🟡 — zalor has a birthdays page and e-card; no calendar, no "past" list — S — yes — BirthdayHubView, BirthdayCalendarView — **Added "Recent birthdays" (7 days). Month calendar left.**
 - [ ] Birthday wishes memory (wishes received, by year, delete) — ❌ — zalor has none — M — yes — birthday_memory_*; BirthdayMemoryView — **Left: where Android gets the wishes was not traced.**
-- [ ] AI birthday card / send a gift — ⛔ — AI service; gift MOVES MONEY — M — no — birthday_hub_friend_birthday_send_card_button, ..._send_gift_button
-- [ ] Profile music — ⛔ — Zing MP3 (third party) and zStyle (paid) — M — adapted — profile_music_*
-- [ ] zStyle profile themes, call background, decorated avatar/frames — ⛔ — paid, zinstant/mini-app runtime — L — no — feed_style_*, decorate_your_avatar; `ZBProfileCoverView`, `/zapps/...`
+- [ ] AI birthday card / send a gift — ⛔ — AI service; gift MOVES MONEY — M — no — birthday_hub_friend_birthday_send_card_button, ..._send_gift_button — **Left:** AI service; the gift moves money.
+- [ ] Profile music — ⛔ — Zing MP3 (third party) and zStyle (paid) — M — adapted — profile_music_* — **Left:** third-party and paid.
+- [ ] zStyle profile themes, call background, decorated avatar/frames — ⛔ — paid, zinstant/mini-app runtime — L — no — feed_style_*, decorate_your_avatar; `ZBProfileCoverView`, `/zapps/...` — **Left:** paid.
 
 ## Timeline (diary)
 - [ ] Timeline feed: friends' posts, paging, refresh, new-post marker (S) — ❌ — zalor has no feed — L — yes — TimelineView; cmd 1230
@@ -80,18 +80,18 @@ it needs a user decision.
 Own REST platform, independent of the chat socket, so it is the cheapest "feed" to build. Native UI. Base `https://api.zalo.video/`, uploads `https://uploadapi.zalo.video`.
 Sign-in: `{zsp.zaloapp.com}/token` (needs the Zalo session) then `v1/auth/my/login/by_token` with `accessToken`, `refreshToken`, `authenSource`
 (`k8m.java`). Whether a PC-type session is accepted by `/token` is untested.
-- [ ] Watch feeds: For you, Following, Friends, Trending; next/similar; auto-advance — ❌ — zalor has none — L — yes — `v1/home/{following,friend,trending}/get/...`, `v1/home/for_you/get/list_video_following`, `v1/video/core/get/{detail,list_similar}`
-- [ ] Open a shared video link in-app (chat cards, profiles) — ❌ — zalor has none — S once signed in — yes — `v1/video/core/get/detail`
-- [ ] Like, unlike, save, recommend/repost, not interested — ❌ — zalor has none — M — yes — `v1/video/user/{do/like,do/unlike,add/to_bookmark,do/repost,do/uninterested}`
-- [ ] Comments: list, reply, quick comment, like, pin, delete, comment identities including anonymous — ❌ — zalor has none — M — yes — `v1/comment/{core/get/list_latest,user/add/comment,user/add/reply,user/do/like}`; zch_bts_comment_*, zch_*_identity_*
-- [ ] Channel pages, follow/unfollow, playlists, collections, block — ❌ — zalor has none — M — yes — `v1/channel/core/get/{channel,list_playlists,collection}`, `v1/channel/user/do/{follow,unfollow}`
-- [ ] Search videos, channels, hashtags, trending; by place — ❌ — zalor has none — M — yes — `v1/search/...`, `v1/video/core/get/{list_by_hashtag,list_by_location}`
-- [ ] Own channel: create, edit name/alias/bio/avatar/privacy, followers, liked/saved/private lists — ❌ — zalor has none — M — yes — `v1/channel/my/{create/channel,update/*,put/privacy,get/list_follower}`, `v1/video/my/get/list_private`
-- [ ] Upload a video (cover frame, sound, privacy), lock comments, pin, delete — ❌ — file upload on desktop — L — adapted — `v1/upload/{user/put/photo,channel/put/video}`, `v1/video/my/*`, `v1/channel/s3/get/temp_credential`
-- [ ] Watch livestreams with chat — ❌ — stream format not traced — L — yes — `v1/live/core/get/{info,list_streaming,status}`, `v1/live/{view,event}`
-- [ ] Channel notifications, share by QR — ❌ — zalor has none — S — yes — NotificationPageView, ShareQRView
-- [ ] Picture-in-picture / floating player — ❌ — zalor has none — S — adapted — zch_bts_video_action_pip_mode
-- [ ] Voice dictation in comments — ⛔ — AI service — M — adapted — zch_dictation_*
+- [ ] Watch feeds: For you, Following, Friends, Trending; next/similar; auto-advance — ❌ — zalor has none — L — yes — `v1/home/{following,friend,trending}/get/...`, `v1/home/for_you/get/list_video_following`, `v1/video/core/get/{detail,list_similar}` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Open a shared video link in-app (chat cards, profiles) — ❌ — zalor has none — S once signed in — yes — `v1/video/core/get/detail` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Like, unlike, save, recommend/repost, not interested — ❌ — zalor has none — M — yes — `v1/video/user/{do/like,do/unlike,add/to_bookmark,do/repost,do/uninterested}` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Comments: list, reply, quick comment, like, pin, delete, comment identities including anonymous — ❌ — zalor has none — M — yes — `v1/comment/{core/get/list_latest,user/add/comment,user/add/reply,user/do/like}`; zch_bts_comment_*, zch_*_identity_* — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Channel pages, follow/unfollow, playlists, collections, block — ❌ — zalor has none — M — yes — `v1/channel/core/get/{channel,list_playlists,collection}`, `v1/channel/user/do/{follow,unfollow}` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Search videos, channels, hashtags, trending; by place — ❌ — zalor has none — M — yes — `v1/search/...`, `v1/video/core/get/{list_by_hashtag,list_by_location}` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Own channel: create, edit name/alias/bio/avatar/privacy, followers, liked/saved/private lists — ❌ — zalor has none — M — yes — `v1/channel/my/{create/channel,update/*,put/privacy,get/list_follower}`, `v1/video/my/get/list_private` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Upload a video (cover frame, sound, privacy), lock comments, pin, delete — ❌ — file upload on desktop — L — adapted — `v1/upload/{user/put/photo,channel/put/video}`, `v1/video/my/*`, `v1/channel/s3/get/temp_credential` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Watch livestreams with chat — ❌ — stream format not traced — L — yes — `v1/live/core/get/{info,list_streaming,status}`, `v1/live/{view,event}` — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Channel notifications, share by QR — ❌ — zalor has none — S — yes — NotificationPageView, ShareQRView — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Picture-in-picture / floating player — ❌ — zalor has none — S — adapted — zch_bts_video_action_pip_mode — **Left:** see the section note (mobile-signed sign-in).
+- [ ] Voice dictation in comments — ⛔ — AI service — M — adapted — zch_dictation_* — **Left:** see the section note (mobile-signed sign-in).
 
 ## Flags
 - Money: birthday "Send gift"; bank/QR wallet strings near QR scanning (scan results can lead to payment).
