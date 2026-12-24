@@ -1,7 +1,7 @@
 //! A message that is stored fine but makes its row panic would take the app down each time its
 //! chat is opened. The panic is caught and the row says that it cannot be shown.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 
 use egui::{Rect, Ui};
 use zalor_model::{ConvId, Message, State};
@@ -59,7 +59,7 @@ pub(super) fn try_layout(
         return None;
     }
     // Only this row's shapes are being built, and they are given up with it.
-    let layout = catch_unwind(AssertUnwindSafe(|| {
+    let layout = zalo_redact::catching(AssertUnwindSafe(|| {
         #[cfg(test)]
         panic_seam(m, PANIC_IN_LAYOUT);
         layout_group(ui, state, group, spec, width)
@@ -96,7 +96,7 @@ pub(super) fn paint_guarded(
     let m = group[0];
     if let Some(layout) = layout.filter(|_| !is_broken(ui, m)) {
         let had = buttons.len();
-        let painted = catch_unwind(AssertUnwindSafe(|| {
+        let painted = zalo_redact::catching(AssertUnwindSafe(|| {
             #[cfg(test)]
             panic_seam(m, PANIC_IN_PAINT);
             paint_row(ui, state, conv, group, spec, layout, rect, buttons)

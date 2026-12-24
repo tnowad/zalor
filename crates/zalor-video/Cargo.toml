@@ -13,6 +13,7 @@ default = []
 testing = ["dep:bytes"]
 
 [dependencies]
+zalo-redact.workspace = true
 zalor-audio.workspace = true
 # H.264 through OpenH264 (BSD-2-Clause) and the I420 -> RGBA conversion; no audio processing.
 zalo-call-media = { path = "../zalo-call-media", default-features = false }

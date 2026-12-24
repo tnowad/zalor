@@ -266,7 +266,7 @@ struct Run {
 
 impl Engine {
     fn run(mut self) {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.main()));
+        let result = zalo_redact::catching(std::panic::AssertUnwindSafe(|| self.main()));
         if result.is_err() {
             self.fail("the video player crashed".into());
         }
