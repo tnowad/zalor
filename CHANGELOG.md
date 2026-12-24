@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Help
+- A user guide in English and Vietnamese ([docs/guide](docs/guide/README.md)), a README for users
+  with screenshots drawn by the app from invented chats (`scripts/screenshots.sh`), and a test
+  that keeps the words the guide quotes in step with the language files.
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.

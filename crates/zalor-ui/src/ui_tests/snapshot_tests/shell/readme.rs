@@ -26,10 +26,34 @@ const VI: Words = Words {
     group: "Nhóm leo núi cuối tuần",
     chats: [
         ("Chị Mận", false, 2, "Mai mình gặp nhau lúc 7 giờ nhé", 12),
-        ("Lớp tiếng Anh tối thứ Năm", true, 5, "Tuần này học phòng 204", 48),
-        ("Anh Tùng sửa xe", false, 0, "Xe xong rồi, chiều qua lấy nhé", 3 * 60),
-        ("Tổ dân phố số 3", true, 0, "Lịch họp đã dán ở bảng tin", 5 * 60),
-        ("Góc đổi sách", true, 1, "Ai còn cuốn truyện thiếu nhi không?", 9 * 60),
+        (
+            "Lớp tiếng Anh tối thứ Năm",
+            true,
+            5,
+            "Tuần này học phòng 204",
+            48,
+        ),
+        (
+            "Anh Tùng sửa xe",
+            false,
+            0,
+            "Xe xong rồi, chiều qua lấy nhé",
+            3 * 60,
+        ),
+        (
+            "Tổ dân phố số 3",
+            true,
+            0,
+            "Lịch họp đã dán ở bảng tin",
+            5 * 60,
+        ),
+        (
+            "Góc đổi sách",
+            true,
+            1,
+            "Ai còn cuốn truyện thiếu nhi không?",
+            9 * 60,
+        ),
         ("Cô Sen", false, 0, "Cảm ơn em nhiều!", 27 * 60),
         ("Bếp nhà mình", true, 0, "Tối nay ăn canh chua", 50 * 60),
     ],
@@ -49,10 +73,28 @@ const EN: Words = Words {
     group: "Weekend hiking club",
     chats: [
         ("Maple", false, 2, "See you tomorrow at seven", 12),
-        ("Thursday evening Spanish", true, 5, "We're in room 204 this week", 48),
+        (
+            "Thursday evening Spanish",
+            true,
+            5,
+            "We're in room 204 this week",
+            48,
+        ),
         ("Rowan bike repair", false, 0, "Your bike is ready", 3 * 60),
-        ("Elm Street neighbours", true, 0, "Meeting notes are on the board", 5 * 60),
-        ("Book swap corner", true, 1, "Anyone have a children's book?", 9 * 60),
+        (
+            "Elm Street neighbours",
+            true,
+            0,
+            "Meeting notes are on the board",
+            5 * 60,
+        ),
+        (
+            "Book swap corner",
+            true,
+            1,
+            "Anyone have a children's book?",
+            9 * 60,
+        ),
         ("Ms Aster", false, 0, "Thank you so much!", 27 * 60),
         ("Home kitchen", true, 0, "Soup tonight", 50 * 60),
     ],
@@ -93,6 +135,10 @@ fn hills() -> Vec<u8> {
     out.into_inner()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one literal per sample chat and message"
+)]
 fn setup(core: &mut ModelCore, words: &Words, opened: bool) {
     core.apply(ClientEvent::LoggedIn(Account {
         user_id: me(),
@@ -154,11 +200,15 @@ fn setup(core: &mut ModelCore, words: &Words, opened: bool) {
         words.talk[4],
         2,
     )];
-    list.extend(words.chats.iter().enumerate().map(
-        |(i, &(name, group, unread, text, ago))| {
-            chat(format!("c:{i}"), name, group, unread, "f0", text, ago)
-        },
-    ));
+    list.extend(
+        words
+            .chats
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, group, unread, text, ago))| {
+                chat(format!("c:{i}"), name, group, unread, "f0", text, ago)
+            }),
+    );
     core.apply(ClientEvent::ConversationsLoaded(list));
     if !opened {
         return;

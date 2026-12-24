@@ -4,216 +4,98 @@
 
 <h1 align="center">zalor</h1>
 
-<p align="center"><strong>A native Zalo client for Linux, written in Rust.</strong></p>
+<p align="center"><strong>An unofficial Zalo client, written in Rust.</strong><br>Ứng dụng Zalo không chính thức.</p>
 
 <p align="center">
   <a href="https://github.com/tnowad/zalor/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tnowad/zalor/ci.yml?branch=main&style=flat-square&label=CI"></a>
-  <a href="https://github.com/tnowad/zalor/releases"><img alt="Release" src="https://img.shields.io/badge/release-0.1.0-blue?style=flat-square"></a>
+  <a href="https://github.com/tnowad/zalor/releases"><img alt="Releases" src="https://img.shields.io/github/v/release/tnowad/zalor?include_prereleases&style=flat-square"></a>
   <a href="LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-green?style=flat-square"></a>
-  <img alt="Rust 1.95+" src="https://img.shields.io/badge/rust-1.95%2B-orange?style=flat-square&logo=rust">
 </p>
 
 <p align="center">
-  <a href="https://github.com/tnowad/zalor/releases">Download</a> ·
   <a href="#install">Install</a> ·
-  <a href="#build-from-source">Build from source</a> ·
+  <a href="docs/guide/README.md">User guide / Hướng dẫn</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-<!-- TODO: add a desktop app screenshot or demo GIF here (none exists in the repo yet). -->
+<p align="center">
+  <img src="docs/screenshots/desktop-light-vi.png" alt="A group chat on a computer, light theme, in Vietnamese" width="100%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/desktop-dark-en.png" alt="The same kind of chat, dark theme, in English" width="100%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/phone-chats-light-vi.png" alt="Chat list on a phone" width="24%">
+  <img src="docs/screenshots/phone-chat-dark-vi.png" alt="A chat on a phone, dark theme" width="24%">
+  <img src="docs/screenshots/phone-chat-light-en.png" alt="A chat on a phone, light theme" width="24%">
+  <img src="docs/screenshots/phone-chats-dark-en.png" alt="Chat list on a phone, dark theme" width="24%">
+</p>
 
-zalor is an unofficial, native Zalo client: an egui desktop app plus a `zalor` command-line tool,
-both built on a from-scratch Rust implementation of the Zalo Web/PC protocol. No Electron, no
-embedded browser.
+The pictures are drawn by the app itself from invented chats (`scripts/screenshots.sh`).
+
+## What it is, and what it is not
+
+zalor is a native app for Linux, Windows, macOS and Android that signs in to your Zalo account by
+QR code (or phone number and password): chats, groups, photos, files, voice messages, calls,
+encrypted chats, hidden chats and an app lock, in Vietnamese and English. It also has a command
+line tool ([docs/cli.md](docs/cli.md)).
+
+It is **not** made, approved or supported by Zalo or VNG, and it is not a finished replacement for
+their apps.
 
 > [!WARNING]
-> **Unofficial, not affiliated with Zalo or VNG. Use a throwaway Zalo account.** zalor speaks the
-> Zalo Web/PC protocol. Zalo allows one web/PC realtime session per account, so `zalor tail` and
-> the desktop app kick the official Zalo Web/PC session (and vice versa), and accounts can be
-> locked or banned, mostly for high request volume. Never point zalor at your main account.
-> The desktop app has not been tested live at length.
+> **Use a Zalo account you can afford to lose, not your main one.**
+> - Zalo can lock or ban accounts that use unofficial clients.
+> - Zalo allows one web/PC session per account: zalor signs out Zalo PC or Zalo Web, and they
+>   sign it out.
+> - Setting up encrypted chats changes your account (it takes the Zalo PC's place).
 
-## Features
-
-- **Messaging.** Chat list with unread markers, mute, labels, filters and global search. Renders
-  text, photos, videos, files, stickers, cards, links, polls, notices and quotes. Send text,
-  replies, mentions and styled text; reactions, recall, forward, delete for me. Typing and
-  presence, delivered and read receipts, realtime sync with reconnect. Group paths are captured;
-  1-1 send, read/delivered receipts, reactions and recall are **unverified** on the wire.
-- **Media.** Send photos, files, contact and bank cards; download files; play video messages in
-  the app; Zalo emoji sprites; light and dark themes. Photo, file and card sends are
-  **unverified** on the wire.
-- **Calls.** 1-1 and group voice and video calls (Opus audio, OpenH264 video), camera preview,
-  screen sharing, adaptive video quality. Implemented, but no call has been captured yet and
-  group calls have not been placed live.
-- **End-to-end encryption.** Signal-protocol E2EE chats (1-1 and group) with text, photos,
-  files, stickers and replies; keys are kept in the system keyring. The shapes come from the
-  official PC bundle (**unverified**), and registering this computer's keys requires
-  `ZALOR_E2EE=register`.
-- **Groups and contacts.** Create groups, roles, settings, invite links, join requests, polls,
-  reminders, notes and pinned messages; find people by phone, friend requests, blocking,
-  birthdays, nicknames. Group creation, administration, tools and contact changes are
-  **unverified** on the wire.
-- **Settings.** English and Vietnamese, themes, notifications, start at login, keyboard
-  shortcuts, backup and restore of settings, hidden-chat PIN
-  ([docs/settings.md](docs/settings.md)).
-- **CLI.** QR login, chats, friends, groups, history, sync from the phone, realtime `tail`,
-  `send`, `typing`, `read`, `react`, `recall`, and Zalo PC backup decryption.
-
-Not implemented yet: trusted-device login (the second-layer QR) and P2P call media (calls use
-Zalo's relay). See [CHANGELOG.md](CHANGELOG.md) for the release notes and
-[docs/re/api-verification.md](docs/re/api-verification.md) for the evidence behind each
-**unverified** mark.
+**What has not been tried with live Zalo.** Signing in and listing chats have worked against a
+real account. Most of the rest has only run against made-up data: sending in one-to-one chats,
+reactions, recall, sending photos and files, calls (none yet), encrypted chats, group and contact
+changes. Formats were taken from the official clients, so things can fail or behave differently.
+The Android app has not been run on a real phone. Details:
+[api-verification.md](docs/re/api-verification.md) and [live-checks.md](docs/live-checks.md).
 
 ## Install
 
-Release builds are published on the [GitHub releases](https://github.com/tnowad/zalor/releases)
-page when a `v*` tag is pushed (draft release, with checksums):
+Download from the [releases page](https://github.com/tnowad/zalor/releases). All releases so far
+are pre-releases, so take the newest in the list. A release can be older than this page, and not
+every release has every file. `SHA256SUMS` lets you check a download.
 
-| Platform | Artifact |
+| System | What to do |
 |---|---|
-| Linux (x86_64, aarch64) | AppImage, `.deb`, `.rpm`, tarball with both binaries |
-| Linux (x86_64) | Flatpak |
-| Windows (x86_64) | NSIS installer, portable zip |
-| macOS (universal) | `.dmg`, CLI tarball |
+| Linux, any | Download the `.AppImage` (x86_64 or aarch64), then `chmod +x zalor-*.AppImage` and run it. |
+| Debian, Ubuntu | `sudo apt install ./zalor_*.deb` |
+| Fedora | `sudo dnf install ./zalor-*.rpm` |
+| Arch | No download: in a copy of the source, run `packaging/arch/build-local.sh -si`. |
+| Windows (64-bit) | Run `...-windows-x86_64-setup.exe`, or unpack the `.zip`. It is not signed, so Windows warns: choose "More info", then "Run anyway". |
+| macOS | Open the `.dmg` and drag zalor to Applications. It is not signed: after the first try, allow it in System Settings > Privacy & Security. |
+| Android 8 or newer (arm64) | Install the `.apk` and allow installing from your browser when asked. A file ending `-debug.apk` is a test build: a later version may not install over it, and removing it erases zalor's data on the phone. |
 
-Arch Linux: build and install the package from a checkout.
+The Linux builds need glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40). A web page with
+made-up data, to look around without an account: <https://tnowad.github.io/zalor/>.
 
-```sh
-packaging/arch/build-local.sh -si
-```
+## First start
 
-Per-user install from a release build (binaries, desktop file, icons under `~/.local`):
+1. Open zalor. A QR code appears.
+2. In Zalo on your phone, tap the QR icon, scan it and confirm.
+3. To get your older messages, open Settings > Sync & backup and press
+   "Sync messages from phone".
 
-```sh
-cargo build --release --locked -p zalor -p zalor-cli
-packaging/linux/install-files.sh target/release ~/.local
-```
+More, step by step: [the user guide](docs/guide/README.md) (English and Tiếng Việt).
 
-Recipes, dependencies and release details: [docs/packaging.md](docs/packaging.md).
+## Help
 
-## Quick start
+- [Problems](docs/guide/en/problems.md) / [Khi gặp trục trặc](docs/guide/vi/problems.md)
+- [Open an issue](https://github.com/tnowad/zalor/issues). Never post login files, backup files or
+  other people's messages.
 
-```sh
-cargo run -p zalor                  # desktop app: QR login, chats, realtime
-cargo run -p zalor -- --fake        # scripted fake backend, no account (or ZALOR_FAKE=1)
-cargo run -p zalor-cli -- login     # CLI: QR login, saves the session
-cargo run -p zalor-cli -- chats
-```
+## For developers
 
-- **Web.** Try the UI in the browser — a WebAssembly build of the egui app on its scripted fake
-  backend (chat-only, no account): <https://tnowad.github.io/zalor/> ([docs/web.md](docs/web.md)).
-
-## Zalo's icons (optional)
-
-zalor ships [Phosphor](https://phosphoricons.com) icons. If you have Zalo PC, you can have zalor
-draw its icons instead. They are VNG's artwork: they are copied from your own install to your own
-data directory and are never part of zalor.
-
-```sh
-zalor icons extract /path/to/zalo   # the directory holding pc-dist (unpack app.asar first)
-# from a source tree: cargo run --release -p zalor-cli -- icons extract /path/to/zalo
-```
-
-Restart zalor afterwards. Delete `zalo-icons` in zalor's data directory
-(`~/.local/share/zalor/zalo-icons` on Linux) to go back.
-
-## Build from source
-
-Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Linux, `zalo-client`'s keyring
-backend needs the D-Bus headers (`libdbus-1-dev` / `dbus-devel`) and `pkg-config` at build
-time; calls need the ALSA headers (`libasound2-dev` / `alsa-lib`). See
-[docs/packaging.md](docs/packaging.md) for the full dependency list.
-
-egui, eframe and winit come from the storytold fork (Vietnamese IME patches), fetched by git.
-`.cargo/config.toml` sets `net.git-fetch-with-cli`, so a git config that rewrites GitHub URLs
-to ssh works too.
-
-```sh
-cargo build --release
-```
-
-### CLI
-
-```sh
-cargo run -p zalor-cli -- login            # QR login, saves the session
-cargo run -p zalor-cli -- whoami           # stored session, no network
-cargo run -p zalor-cli -- chats            # also: me, friends, groups, history
-cargo run -p zalor-cli -- sync             # copy history (1-1 too) from the phone; confirm there
-cargo run -p zalor-cli -- history --user ID   # 1-1 history from the synced copy (--group ID: server)
-cargo run -p zalor-cli -- tail             # follow realtime events (takes over Web/PC)
-cargo run -p zalor-cli -- logout           # delete the local session
-ZALOR_BACKUP_KEY=... ./target/release/zalor backup decrypt backup.zbak out/
-```
-
-`zalor --help` and `zalor <command> --help` list every option (`login --dry-run` prints the
-first request without touching the network).
-
-Commands that change state (each takes `--user ID` for a 1-1 chat or `--group ID`). The 1-1,
-receipt, reaction and recall calls follow the official PC client but have not been confirmed on
-the wire yet ([docs/re/api-verification.md](docs/re/api-verification.md)); on failure they print
-the server's `error_code` and message.
-
-```sh
-zalor send --user ID hello there           # prints the msgId and cliMsgId of the sent message
-zalor typing --user ID                     # "typing..."
-zalor read --user ID                       # read receipts for the newest synced messages
-zalor react --user ID --msg MSG_ID --icon heart   # type from the stored message, or --type
-zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refused/too old
-```
-
-## Architecture
-
-| Path | What it is |
-|---|---|
-| `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
-| `crates/zalo-redact` | Scrubs secrets, ids and message content from text before it is logged |
-| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls, Sync V2 (`src/sync2`) |
-| `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
-| `crates/zalo-sync` | Sync V2 session crypto, chunk and history codecs, trusted-device linking (pure; `zalo-client` drives it) |
-| `crates/zalo-backup` | Zalo PC `ZDB4.0` backup decryption |
-| `crates/zalo-call` | 1-1 and group call wire formats and state machines: RTP/RTCP, SRTP, relay/SFU media, ZRTP framing (pure) |
-| `crates/zalo-call-media` | Call audio and video media (Opus, OpenH264) |
-| `crates/zalo-e2ee` | End-to-end encrypted chats |
-| `crates/zalor-audio`, `crates/zalor-video` | Voice message and video message decoding and playback |
-| `crates/zalor-model` | Desktop app state and reducer (no egui, no async runtime) |
-| `crates/zalor-backend` | The live backend between the UI's commands and the protocol crates, shared by the desktop and Android apps |
-| `crates/zalor-fake` | Scripted fake backend (no network), for `--fake`, the web build and the Android demo |
-| `crates/zalor-ui` | egui screens and widgets, the only library crate that uses egui/eframe |
-| `apps/zalor-cli` | `zalor` command-line binary |
-| `apps/zalor` | `zalor-desktop` egui desktop app |
-| `apps/zalor-web` | WebAssembly build of the UI on the fake backend ([docs/web.md](docs/web.md)) |
-| `apps/zalor-android` | Android app ([docs/android-build.md](docs/android-build.md)) |
-| `tools/capture` | Capture tools for the official client and Zalo Web, and the fixture converter |
-
-## Roadmap
-
-zalor is built in stages: protocol core and CLI (stage 1), the egui desktop app (stage 2) and
-calls (stage 3). Status and plans are in [docs/ROADMAP.md](docs/ROADMAP.md); the UI design is in
-[docs/stage2-ui.md](docs/stage2-ui.md).
-
-## Contributing
-
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers build and test,
-fast builds, attribution for ported code, and the rule never to vendor Zalo's own files. Before
-sending a change:
-
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo deny check
-```
-
-## Capture tools
-
-`tools/capture` records what the official Zalo PC client (through zalo-for-linux) or Zalo Web
-sends and receives, redacts it, and converts it into test fixtures under
-`crates/*/tests/fixtures/captured/`. Those fixtures stay out of git until reviewed, and the
-tests skip without them. See [tools/capture/README.md](tools/capture/README.md) and
-[tools/capture/web/README.md](tools/capture/web/README.md). The capture tools also need a
-throwaway account.
+Build, test, layout of the code and capture tools: [CONTRIBUTING.md](CONTRIBUTING.md).
+Plans: [docs/ROADMAP.md](docs/ROADMAP.md). Packages: [docs/packaging.md](docs/packaging.md).
 
 ## License
 
