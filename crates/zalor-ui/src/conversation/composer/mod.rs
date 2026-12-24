@@ -226,9 +226,14 @@ pub fn apply(
         ComposerOutput::Outbox(action) => match action {
             OutboxAction::Retry(id) => core.state_mut().retry_send(conv, id),
             OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
+            OutboxAction::Edit(id) => core.state().edit_queued(id),
             OutboxAction::SendHeld => core.state().send_held(),
             OutboxAction::Hold => core.state().hold_queued(),
             OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
+            OutboxAction::Took => {
+                core.state_mut().taken_back_done(conv);
+                None
+            }
         },
         ComposerOutput::Voice(r) => {
             let ms = u32::try_from(r.duration_ms).unwrap_or(u32::MAX);

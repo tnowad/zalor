@@ -25,9 +25,13 @@ const WAITING_FOR_PHONE: &str = "e2ee.waiting_for_phone";
 pub enum OutboxAction {
     Retry(LocalId),
     Delete(LocalId),
+    /// Take it back into the input.
+    Edit(LocalId),
     SendHeld,
     /// Stop sending what waits.
     Hold,
+    /// The input has the text that was taken back.
+    Took,
     /// The answer to "send it again?".
     Answer(bool),
 }
@@ -228,17 +232,8 @@ impl Panel {
                 });
             },
         );
-        if let Some(entry) = edit {
-            if let Some((text, quote)) = state
-                .outbox_entry(entry)
-                .and_then(|e| e.editable.as_deref())
-            {
-                let attachments = std::mem::take(&mut draft.attachments);
-                *draft = Draft::from_rich(text, quote.clone());
-                draft.attachments = attachments;
-                actions.push(OutboxAction::Delete(entry));
-                ui.memory_mut(|m| m.request_focus(super::input_id()));
-            }
+        if let Some(id) = edit {
+            actions.push(OutboxAction::Edit(id));
             self.open = false;
         }
         if closed {

@@ -47,6 +47,20 @@ impl Composer {
         if state.drafts_loaded() {
             apply_prefill(&ctx, conv, draft);
         }
+        // A queued text taken back for editing.
+        if let Some((text, quote)) = state.taken_back(conv) {
+            if draft.text.trim().is_empty() {
+                let attachments = std::mem::take(&mut draft.attachments);
+                *draft = Draft::from_rich(text, quote.cloned());
+                draft.attachments = attachments;
+            } else {
+                // Typed meanwhile: both are kept.
+                let end = draft.text.chars().count();
+                draft.replace(end..end, &format!("\n{}", text.text));
+            }
+            out.push(ComposerOutput::Outbox(OutboxAction::Took));
+            ui.memory_mut(|m| m.request_focus(id));
+        }
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
         let composing = te.as_ref().is_some_and(|s| s.preedit().is_some());

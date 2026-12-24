@@ -553,6 +553,19 @@ impl Outbox {
                 }
                 _ => return announce(&inner, &live.events, &live.fence),
             },
+            OutboxCommand::Edit { local_id } => {
+                let found = inner
+                    .find(local_id.0)
+                    .filter(|at| inner.items[*at].state != Saved::Sending);
+                if let Some(at) = found {
+                    removed = inner.items.remove(at).ids;
+                }
+                let taken = found.is_some();
+                // Ahead of the queue without it, which the model reads the text from.
+                live.fence.send(|| {
+                    super::emit_to(&live.events, ClientEvent::OutboxTaken { local_id, taken });
+                });
+            }
             OutboxCommand::Hold => hold_waiting(&mut inner),
             OutboxCommand::SendHeld => {
                 for at in 0..inner.items.len() {

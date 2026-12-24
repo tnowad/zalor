@@ -91,6 +91,7 @@ impl State {
                 self.connection_reported = true;
             }
             ClientEvent::Outbox(entries) => self.outbox_changed(entries),
+            ClientEvent::OutboxTaken { local_id, taken } => self.outbox_taken(local_id, taken),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -406,6 +407,7 @@ impl State {
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::Outbox(_)
+                | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)

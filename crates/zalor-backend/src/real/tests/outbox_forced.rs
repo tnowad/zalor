@@ -390,3 +390,38 @@ fn a_waiting_message_does_not_go_before_its_chat_timer_is_known() {
     h.run_until("sent", |s, _| s.outbox().is_empty());
     assert_eq!(sent(&h), ["hẹn giờ"]);
 }
+
+/// The user presses "Edit" as the message leaves: it is not handed back, so it is not sent
+/// twice.
+#[test]
+fn a_message_on_its_way_is_not_taken_back_for_editing() {
+    let mut h = offline(|_| (), acks);
+    let answer = h.http.hold(&url::<SendText>());
+    let id = say(&mut h, &u3(), "đang đi");
+    let _conn = online(&mut h);
+    h.run_until("sending", |s, _| states(s) == [OutboxState::Sending]);
+    h.send(Command::Outbox(OutboxCommand::Edit { local_id: id }));
+    h.run_until("answered", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::OutboxTaken { taken: false, .. }))
+    });
+    assert!(h.state.taken_back(&u3()).is_none());
+    assert_eq!(states(&h.state), [OutboxState::Sending]);
+    drop(answer);
+}
+
+#[test]
+fn a_waiting_message_taken_back_leaves_the_queue_and_is_not_sent() {
+    let mut h = offline(|_| (), acks);
+    let id = say(&mut h, &u3(), "sửa lại");
+    h.run_until("waiting", |s, _| s.outbox().len() == 1);
+    let edit = h.state.edit_queued(id).expect("editable");
+    h.send(edit);
+    h.run_until("taken", |s, _| s.outbox().is_empty());
+    assert_eq!(
+        h.state.taken_back(&u3()).map(|t| t.0.text.as_str()),
+        Some("sửa lại")
+    );
+    let _conn = online(&mut h);
+    assert!(sent(&h).is_empty());
+}

@@ -86,6 +86,12 @@ pub enum ClientEvent {
     /// The whole queue of messages not yet at the server, in sending order
     /// ([`crate::outbox`]).
     Outbox(Vec<crate::outbox::OutboxEntry>),
+    /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
+    /// message left the queue. Told before the queue without it.
+    OutboxTaken {
+        local_id: LocalId,
+        taken: bool,
+    },
     ProfilesLoaded(Vec<Profile>),
     /// The conversation list (or a page of it). Existing conversations are updated in place.
     ConversationsLoaded(Vec<Conversation>),
@@ -557,6 +563,7 @@ zalo_redact::redacted_debug!(
         SessionUnavailable,
         Connection,
         Outbox,
+        OutboxTaken,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,

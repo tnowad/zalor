@@ -4,6 +4,7 @@ use super::State;
 use crate::domain::{Message, Preview};
 use crate::outbox::{OutboxCommand, OutboxEntry, OutboxState, Progress};
 use crate::reactions::Reactions;
+use crate::system_line::encode;
 use crate::{Command, ConvId, LocalId, Quote, RichText};
 
 impl State {
@@ -101,32 +102,61 @@ impl State {
 
     /// Takes a queued message out of the queue and its conversation. Not while it is being sent.
     pub fn delete_queued(&mut self, local_id: LocalId) -> Option<Command> {
-        let at = self
-            .outbox
-            .entries
-            .iter()
-            .position(|e| e.has(local_id) && e.state != OutboxState::Sending)?;
-        let entry = self.outbox.entries.remove(at);
-        let id = entry.id()?;
-        for row in &entry.rows {
-            self.uploads.remove(&row.local_id);
-            self.remove_unsent(&entry.conv, row.local_id);
+        let entry = self.outbox_entry(local_id)?;
+        if entry.state == OutboxState::Sending {
+            return None;
         }
-        self.mark_changed();
+        let id = self.drop_queued(local_id)?;
         Some(Command::Outbox(OutboxCommand::Delete { local_id: id }))
     }
 
-    /// Takes a queued text back for editing: its conversation, text and reply, and the command
-    /// that drops it from the queue.
-    pub fn edit_queued(
-        &mut self,
-        local_id: LocalId,
-    ) -> Option<(ConvId, RichText, Option<Quote>, Command)> {
+    /// Asks for a queued text back, to edit it. It stays where it is until the client answers
+    /// that it left the queue: a message already on its way is not handed out, or it would be
+    /// sent twice.
+    pub fn edit_queued(&self, local_id: LocalId) -> Option<Command> {
         let entry = self.outbox_entry(local_id)?;
+        if entry.editable.is_none() || entry.state == OutboxState::Sending {
+            return None;
+        }
+        let local_id = entry.id()?;
+        Some(Command::Outbox(OutboxCommand::Edit { local_id }))
+    }
+
+    /// The answer to [`Self::edit_queued`].
+    pub(crate) fn outbox_taken(&mut self, local_id: LocalId, taken: bool) {
+        if !taken {
+            self.set_info(encode(
+                "It is already being sent, so it cannot be edited. Recall it once it has arrived.",
+                "outbox.edit_too_late",
+                &[],
+            ));
+            return;
+        }
+        let Some(entry) = self.outbox_entry(local_id) else {
+            return;
+        };
         let conv = entry.conv.clone();
-        let (text, quote) = *entry.editable.clone()?;
-        let command = self.delete_queued(local_id)?;
-        Some((conv, text, quote, command))
+        if let Some((text, quote)) = entry.editable.as_deref() {
+            let taken = (conv, text.clone(), quote.clone());
+            self.outbox.taken.push(taken);
+        }
+        self.drop_queued(local_id);
+    }
+
+    /// The text taken out of `conv`'s queue that waits for its input.
+    pub fn taken_back(&self, conv: &ConvId) -> Option<(&RichText, Option<&Quote>)> {
+        self.outbox
+            .taken
+            .iter()
+            .find(|(c, ..)| c == conv)
+            .map(|(_, text, quote)| (text, quote.as_ref()))
+    }
+
+    /// The input of `conv` has [`Self::taken_back`]'s text now.
+    pub fn taken_back_done(&mut self, conv: &ConvId) {
+        if let Some(at) = self.outbox.taken.iter().position(|(c, ..)| c == conv) {
+            self.outbox.taken.remove(at);
+        }
     }
 
     /// Sends everything held for having waited too long.
@@ -145,6 +175,19 @@ impl State {
             .iter()
             .any(|e| e.state == OutboxState::Waiting)
             .then_some(Command::Outbox(OutboxCommand::Hold))
+    }
+
+    /// Removes the entry of `local_id` and its unsent rows. Its id in the queue.
+    fn drop_queued(&mut self, local_id: LocalId) -> Option<LocalId> {
+        let at = self.outbox.entries.iter().position(|e| e.has(local_id))?;
+        let entry = self.outbox.entries.remove(at);
+        let id = entry.id()?;
+        for row in &entry.rows {
+            self.uploads.remove(&row.local_id);
+            self.remove_unsent(&entry.conv, row.local_id);
+        }
+        self.mark_changed();
+        Some(id)
     }
 
     fn remove_unsent(&mut self, conv: &ConvId, local_id: LocalId) {

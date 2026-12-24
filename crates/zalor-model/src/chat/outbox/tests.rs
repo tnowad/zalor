@@ -149,17 +149,29 @@ fn delete_and_edit_take_the_row_out_but_never_one_on_its_way() {
         entry("u:2", 7, "c", OutboxState::Failed("x".into())),
     ]));
     assert_eq!(s.delete_queued(LocalId(5)), None);
-    let (c, text, quote, command) = s.edit_queued(LocalId(6)).unwrap();
-    assert_eq!(
-        (c, text.text.as_str(), quote.is_none()),
-        (conv("u:1"), "b", true)
-    );
-    assert_eq!(
-        command,
-        Command::Outbox(OutboxCommand::Delete {
-            local_id: LocalId(6)
-        })
-    );
+    assert_eq!(s.edit_queued(LocalId(5)), None);
+    let edit = Command::Outbox(OutboxCommand::Edit {
+        local_id: LocalId(6),
+    });
+    assert_eq!(s.edit_queued(LocalId(6)), Some(edit));
+    assert_eq!(rows(&s, "u:1").len(), 2, "until the client answers");
+    assert!(s.taken_back(&conv("u:1")).is_none());
+    s.apply(ClientEvent::OutboxTaken {
+        local_id: LocalId(6),
+        taken: true,
+    });
+    let (text, quote) = s.taken_back(&conv("u:1")).unwrap();
+    assert_eq!((text.text.as_str(), quote.is_none()), ("b", true));
+    s.taken_back_done(&conv("u:1"));
+    assert!(s.taken_back(&conv("u:1")).is_none());
+    // Too late: nothing is handed out, and the user is told.
+    s.apply(ClientEvent::OutboxTaken {
+        local_id: LocalId(5),
+        taken: false,
+    });
+    assert!(s.taken_back(&conv("u:1")).is_none());
+    assert!(s.info().is_some_and(|i| i.contains("outbox.edit_too_late")));
+    assert_eq!(rows(&s, "u:1").len(), 1);
     assert!(s.delete_queued(LocalId(7)).is_some());
     assert_eq!(rows(&s, "u:1").len(), 1);
     assert!(rows(&s, "u:2").is_empty());

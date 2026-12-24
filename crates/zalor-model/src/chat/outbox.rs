@@ -101,6 +101,8 @@ pub enum OutboxCommand {
     Retry { local_id: LocalId },
     /// Drop it.
     Delete { local_id: LocalId },
+    /// Take it out to be written again, unless it is already on its way.
+    Edit { local_id: LocalId },
     /// Send everything that is held.
     SendHeld,
     /// Stop: what waits is held until the user says "send". What is on its way still ends.
@@ -115,6 +117,8 @@ pub struct Outbox {
     pub(crate) done: usize,
     /// A retry that needs the user's yes first.
     pub(crate) ask: Option<LocalId>,
+    /// Messages taken out for editing that no input holds yet.
+    pub(crate) taken: Vec<(ConvId, RichText, Option<Quote>)>,
 }
 
 /// How far the sending of what waited has got: "sending `at` of `of`".
