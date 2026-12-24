@@ -7925,6 +7925,7 @@ dependencies = [
  "log",
  "zalo-client",
  "zalo-redact",
+ "zalor-audio",
  "zalor-backend",
  "zalor-fake",
  "zalor-model",
