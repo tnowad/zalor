@@ -1,7 +1,7 @@
 //! Measuring within a budget, handing a finger's drag to the scroll area, the sticky day pill.
 
+use super::guard::row_height;
 use super::header::paint_pill;
-use super::layout::layout_group;
 use super::metrics::MEASURE_BUDGET;
 use super::metrics::PILL_HEIGHT;
 use super::metrics::PILL_MIN_WIDTH;
@@ -43,7 +43,7 @@ pub(super) fn measure_bottom(
         }
         if !rows.measured[row] {
             let group = row_group(messages, row, rows.specs[row]);
-            let h = layout_group(ui, state, group, rows.specs[row], width).height();
+            let h = row_height(ui, state, group, rows.specs[row], width);
             changed |= rows.set_measured(row, h, cache);
         }
         covered += rows.heights[row];
@@ -105,7 +105,7 @@ pub(super) fn measure_some(
                 break;
             }
             let group = row_group(messages, row, rows.specs[row]);
-            let height = layout_group(ui, state, group, rows.specs[row], width).height();
+            let height = row_height(ui, state, group, rows.specs[row], width);
             changed |= rows.set_measured(row, height, cache);
         }
         rows.unscanned = row;

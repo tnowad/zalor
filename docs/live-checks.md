@@ -122,3 +122,22 @@ On a real phone, with a build that already holds a signed-in account from before
 - [ ] Change the phone's font size, dark mode and language while zalor is open: it follows
       (dark mode and language only while zalor's setting is "System"), and a running call is
       not cut.
+
+## Nothing is lost when zalor dies
+
+Zalo keeps what zalor has not acknowledged, behind the position (`lastId`) zalor last saved.
+These two checks show that it really does.
+
+- [ ] Send several messages to the account, one after another, from the phone or another
+      account, to a one-to-one chat and a group. Within two seconds of the last one, kill zalor
+      hard (desktop: `pkill -9 zalor`; Android: force stop). Start it again: every message is
+      there, once each.
+- [ ] Leave zalor closed for a few hours while messages keep coming, then start it: they all
+      arrive, in order, once each, without a flood of old notifications.
+
+## A message that could not be shown
+
+Not something to provoke. If a chat says "This message can't be shown", or the log says
+`a message could not be applied and was set aside`, tell us. The message is kept in
+`chat-cache/<account>/set-aside/` in zalor's data folder. That file holds its text: send it only
+if you are happy to.

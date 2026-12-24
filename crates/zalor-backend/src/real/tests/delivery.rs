@@ -52,7 +52,13 @@ fn run(disk: &Disk) -> (Harness, ServerConn) {
     if let Some(cache) = disk.cache.clone() {
         h.state.apply(ClientEvent::Restored(Box::new(cache)));
     }
-    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    // The server's list, not only the cached one: it sets the unread counts when it arrives.
+    h.run_until("the chat list", |s, seen| {
+        s.conversations().len() == 2
+            && seen
+                .iter()
+                .any(|e| matches!(e, ClientEvent::ConversationsLoaded(_)))
+    });
     let conn = h.accept();
     h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
     (h, conn)

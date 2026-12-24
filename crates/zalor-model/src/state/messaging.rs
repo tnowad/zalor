@@ -1,6 +1,7 @@
 //! Messages of a conversation: history, sending, receiving and reconciling.
 
-use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
+use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, Rejected, State};
+use crate::window::MessageWindow;
 
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
@@ -366,7 +367,16 @@ impl State {
             window.rev += 1;
         }
         for message in messages {
-            self.ingest(conv, message, false);
+            let before = self.before(conv);
+            let id = message.server_id.clone();
+            let added = self.caught(conv, &before, |s| {
+                s.ingest(conv, message, false);
+                panic_seam(s.windows.get(conv), &id);
+            });
+            if added.is_none() {
+                self.drop_half_added(conv, &id);
+                log::warn!("a message of a history page could not be applied");
+            }
         }
         self.prune_window(conv);
         self.resolve_unread_mark(conv);
@@ -377,6 +387,20 @@ impl State {
         conv: ConvId,
         message: IncomingMessage,
     ) -> Vec<Command> {
+        let before = self.before(&conv);
+        let kept = message.clone();
+        let applied = self.caught(&conv, &before, |s| s.apply_received(conv.clone(), message));
+        applied.unwrap_or_else(|| {
+            self.drop_half_added(&conv, &kept.server_id);
+            self.reject(Rejected::Live {
+                conv,
+                message: Box::new(kept),
+            });
+            Vec::new()
+        })
+    }
+
+    fn apply_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         if let MessageBody::Task(card) = &message.body {
             self.todo_line(&conv, card);
@@ -390,6 +414,7 @@ impl State {
         let (sender, ts) = (message.sender.clone(), message.ts);
         let busy = self.user_mode().is_busy().then(|| message.body.clone());
         let ingested = self.ingest(&conv, message, true);
+        panic_seam(self.windows.get(&conv), &server_id);
         if ingested == Ingest::NewIncoming
             && let Some(body) = busy
             && let Some(me) = self.my_id().cloned()
@@ -581,4 +606,16 @@ impl State {
             self.touch_preview(conv, &m);
         }
     }
+}
+
+/// Panics, in a test, once the message `id` is in `window` with [`PANIC_SEAM`] as its text.
+pub(super) fn panic_seam(window: Option<&MessageWindow>, id: &MsgId) {
+    #[cfg(any(test, feature = "panic-seam"))]
+    if let Some(m) = window.and_then(|w| w.by_server_id(id))
+        && matches!(&m.body, MessageBody::Text(t) if t == crate::PANIC_SEAM)
+    {
+        panic!("the panic a test asked for");
+    }
+    #[cfg(not(any(test, feature = "panic-seam")))]
+    let _ = (window, id);
 }
