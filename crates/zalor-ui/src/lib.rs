@@ -40,6 +40,7 @@ pub use account::app_lock_ui;
 pub use app::shortcuts;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
+pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;

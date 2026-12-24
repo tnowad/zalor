@@ -10,6 +10,7 @@
 //! for a repaint when a picture is ready, and the UI uploads it. Textures are kept in a bounded
 //! least-recently-used cache in the egui context.
 
+pub(crate) mod autoplay;
 pub(crate) mod avatar;
 pub(crate) mod image_viewer;
 pub(crate) mod qr;

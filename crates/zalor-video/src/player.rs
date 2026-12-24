@@ -21,6 +21,17 @@ const AUDIO_AHEAD_MS: u64 = 400;
 /// answered quickly even though they also wake it).
 const MAX_WAIT: Duration = Duration::from_millis(20);
 
+/// The output of a silent player: never opened, as it has no sound to pull.
+struct Silent;
+
+impl Output for Silent {
+    fn open(&mut self, _: Arc<Feed>) -> Result<(), zalor_audio::OutputError> {
+        Err(zalor_audio::OutputError::NoDevice)
+    }
+
+    fn close(&mut self) {}
+}
+
 /// One picture, RGBA.
 #[derive(Debug)]
 pub struct VideoFrame {
@@ -85,9 +96,23 @@ impl VideoPlayer {
         output: Box<dyn Output>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, ClipError> {
+        Self::open_with(path, output, wake, true)
+    }
+
+    /// [`Self::open`] for a picture without sound: no audio is decoded and no device opened.
+    pub fn open_silent(path: &Path, wake: Arc<dyn Fn() + Send + Sync>) -> Result<Self, ClipError> {
+        Self::open_with(path, Box::new(Silent), wake, false)
+    }
+
+    fn open_with(
+        path: &Path,
+        output: Box<dyn Output>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        sound: bool,
+    ) -> Result<Self, ClipError> {
         let clip = Clip::open(path)?;
         let video = VideoStream::new()?;
-        let audio_stream = AudioStream::new(&clip);
+        let audio_stream = sound.then(|| AudioStream::new(&clip)).flatten();
         let mut audio = Player::new(output);
         let feed = audio_stream
             .as_ref()

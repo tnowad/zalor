@@ -2401,3 +2401,5 @@ scan.bottom_right = Bottom right corner
 scan.bottom_left = Bottom left corner
 scan.err_camera = The camera cannot be used: {e}
 scan.err_corners = These corners do not make a page.
+settings.autoplay_videos = Play videos automatically
+settings.autoplay_videos_hint = Videos on screen play without sound. Only videos already downloaded or under 5 MB; paused on battery saver and metered connections where zalor can tell.

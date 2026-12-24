@@ -2401,3 +2401,5 @@ scan.bottom_right = Góc dưới phải
 scan.bottom_left = Góc dưới trái
 scan.err_camera = Không dùng được camera: {e}
 scan.err_corners = Bốn góc này không tạo thành trang giấy.
+settings.autoplay_videos = Tự động phát video
+settings.autoplay_videos_hint = Video trên màn hình phát không có tiếng. Chỉ video đã tải hoặc dưới 5 MB; tạm dừng khi tiết kiệm pin hoặc dùng mạng tính dung lượng, nếu zalor nhận biết được.

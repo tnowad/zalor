@@ -662,6 +662,11 @@ impl UiApp {
             core.dispatch_all(commands);
         }
         #[cfg(not(target_arch = "wasm32"))]
+        {
+            let commands = crate::media::autoplay::sweep(ui.ctx(), core.state_mut());
+            core.dispatch_all(commands);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
             Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
