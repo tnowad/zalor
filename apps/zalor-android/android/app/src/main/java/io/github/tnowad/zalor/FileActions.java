@@ -1,5 +1,6 @@
 package io.github.tnowad.zalor;
 
+import android.annotation.TargetApi;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -452,6 +453,7 @@ public final class FileActions {
     }
 
     /** Adds a copy to the gallery or Downloads through MediaStore, which needs no permission. */
+    @TargetApi(29) // export() only comes here from Android 10
     private boolean insert(File source, boolean gallery) {
         String type = mime(source);
         String name = source.getName();
