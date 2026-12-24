@@ -46,6 +46,11 @@ pub fn now() -> Timestamp {
     Timestamp(ms)
 }
 
+/// [`now`] as unsigned milliseconds, the form the on-disk caches take.
+pub(super) fn now_ms() -> u64 {
+    u64::try_from(now().millis()).unwrap_or(0)
+}
+
 pub fn conv_id(kind: ThreadKind, id: &str) -> ConvId {
     match kind {
         ThreadKind::Group => ConvId::new(format!("g:{id}")),
