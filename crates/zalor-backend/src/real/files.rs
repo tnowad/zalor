@@ -91,6 +91,8 @@ struct FenceState {
     closed: watch::Sender<bool>,
     /// Read while writing; taken for writing to wait for the writes under way.
     writing: RwLock<()>,
+    /// Set at sign-out: read while sending an event.
+    signed_out: RwLock<bool>,
 }
 
 impl Fence {
@@ -103,6 +105,28 @@ impl Fence {
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         (!*self.0.closed.borrow()).then(write)
+    }
+
+    /// Runs `send` (an event of this sign-in, which must not block), unless signed out: the
+    /// model has forgotten the account, and would keep what comes late for the next one.
+    pub(super) fn send(&self, send: impl FnOnce()) {
+        let signed_out = self
+            .0
+            .signed_out
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !*signed_out {
+            send();
+        }
+    }
+
+    /// Nothing is sent after this returns. Not for an expired session, whose chats stay.
+    pub(super) fn mute(&self) {
+        *self
+            .0
+            .signed_out
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = true;
     }
 
     /// Runs `task` until it is done or the fence closes, which drops it. Returns whether it

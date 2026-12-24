@@ -1264,6 +1264,16 @@ fn a_late_answer_after_sign_out_writes_nothing() {
     });
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(account_files(h.dir.path()), Vec::<String>::new());
+    // Nor does the model, forgetting the account, hear of them.
+    while let Ok(event) = h.events.try_recv() {
+        assert!(
+            !matches!(
+                event,
+                ClientEvent::StickersLoaded { .. } | ClientEvent::Todo(_)
+            ),
+            "a late event"
+        );
+    }
 }
 
 /// The session is saved again when a setting it lacks arrives: not after sign-out.

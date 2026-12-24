@@ -256,7 +256,7 @@ struct Live<T> {
 
 impl<T: Transport + 'static> Live<T> {
     fn emit(&self, event: ClientEvent) {
-        emit_to(&self.events, event);
+        self.fence.send(|| emit_to(&self.events, event));
     }
 
     fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
@@ -1998,6 +1998,9 @@ impl<P: Platform> Runner<P> {
             ]
         });
         let fence = self.live.as_ref().map(|l| l.fence.clone());
+        if let Some(fence) = &fence {
+            fence.mute();
+        }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
