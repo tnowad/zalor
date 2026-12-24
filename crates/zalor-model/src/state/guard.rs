@@ -7,7 +7,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::State;
-use crate::domain::{Conversation, IncomingMessage};
+use crate::domain::{Conversation, IncomingMessage, Message, MessageBody};
 use crate::ids::{ConvId, MsgId};
 use crate::segments::CloudSegment;
 
@@ -38,6 +38,9 @@ pub(super) struct Before {
     row: Option<Conversation>,
     segment: Option<CloudSegment>,
     mentioned: bool,
+    /// The row of the log the message would change: what a redelivery, the echo of an own
+    /// message or the server's line of a call finds there.
+    held: Option<Message>,
 }
 
 impl State {
@@ -54,8 +57,20 @@ impl State {
         self.rejected.push(rejected);
     }
 
-    pub(super) fn before(&self, conv: &ConvId) -> Before {
+    pub(super) fn before(&self, conv: &ConvId, message: &IncomingMessage) -> Before {
+        let held = self.windows.get(conv).and_then(|w| {
+            let uid = w
+                .uid_for_server(&message.server_id)
+                .or_else(|| message.local_id.and_then(|id| w.uid_for_local(id)))
+                .or_else(|| {
+                    let outgoing = self.my_id() == Some(&message.sender);
+                    matches!(message.body, MessageBody::Call(_))
+                        .then(|| w.call_line_near(outgoing, message.ts, false))?
+                })?;
+            w.by_uid(uid).cloned()
+        });
         Before {
+            held,
             row: self.conversations.get(conv).cloned(),
             segment: self.segments.get(conv).cloned(),
             mentioned: self.list.mentions.contains(conv),
@@ -93,12 +108,18 @@ impl State {
         result
     }
 
-    /// Takes the message `id` out of the window of `conv`, if it got there.
-    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId) {
-        if let Some(window) = self.windows.get_mut(conv)
-            && let Some(uid) = window.uid_for_server(id)
-        {
+    /// Takes what a message that panicked left in the window of `conv` out again; the copy
+    /// that was there before stays as it was.
+    pub(super) fn drop_half_added(&mut self, conv: &ConvId, id: &MsgId, before: Before) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        if let Some(uid) = window.uid_for_server(id) {
             window.remove(uid);
+        }
+        if let Some(held) = before.held {
+            window.remove(held.uid);
+            window.insert(held);
         }
     }
 
@@ -182,6 +203,22 @@ mod tests {
         });
         let held: Vec<MessageBody> = state_of_a(&s).1.into_iter().map(|m| m.body).collect();
         assert_eq!(held.len(), 3, "{}", held.len());
+    }
+
+    #[test]
+    fn a_panic_on_a_redelivery_or_an_echo_keeps_the_copy_that_was_there() {
+        let mut s = signed_in();
+        receive(&mut s, incoming("1", "alice", 100, "hi"));
+        let before = state_of_a(&s);
+        // The same id again, and this time applying it panics.
+        receive(&mut s, incoming("1", "alice", 100, PANIC_SEAM));
+        assert_eq!(state_of_a(&s), before);
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: conv("a"),
+            messages: vec![incoming("1", "alice", 100, PANIC_SEAM)],
+            has_older: false,
+        });
+        assert_eq!(state_of_a(&s).1, before.1);
     }
 
     #[test]
