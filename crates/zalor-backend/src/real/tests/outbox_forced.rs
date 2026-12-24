@@ -331,3 +331,29 @@ fn a_reply_to_a_message_recalled_meanwhile_loses_the_quote_and_waits() {
     assert!(entry.editable.as_deref().is_some_and(|(_, q)| q.is_none()));
     assert!(sent(&h).is_empty());
 }
+
+/// What a crash can leave between two writes: a half-written new file beside the old queue, and
+/// copies whose message was never written or is already gone. (A crash after "sending" was
+/// written is `after_a_restart_each_message_is_where_it_was`.)
+#[test]
+fn a_crash_between_writes_sends_once_and_leaves_no_copy_behind() {
+    let items = [item("u:u3", 1, "một lần", Saved::Waiting)];
+    let mut left = Vec::new();
+    let mut h = offline(
+        |root| {
+            store::save_ok(root, UID, &items);
+            let queue = store::path(root, UID).unwrap();
+            std::fs::write(queue.with_extension("json.tmp"), b"[{\"half").unwrap();
+            let copy = queue.with_extension("").join("99").join("ảnh.jpg");
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::write(&copy, b"x").unwrap();
+            left.push(copy);
+        },
+        acks,
+    );
+    h.run_until("the queue", |s, _| s.outbox().len() == 1);
+    assert!(!left[0].exists(), "a copy without its message");
+    let _conn = online(&mut h);
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&h), ["một lần"]);
+}
