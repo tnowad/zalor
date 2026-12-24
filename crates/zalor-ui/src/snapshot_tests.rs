@@ -501,7 +501,7 @@ mod shell {
         }
 
         /// The centre of the first painted text equal to `want`.
-        fn text_at(&self, want: &str) -> Option<Pos2> {
+        pub(super) fn text_at(&self, want: &str) -> Option<Pos2> {
             fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
                 match shape {
                     egui::Shape::Text(t) if t.galley.text() == want => {
@@ -513,6 +513,24 @@ mod shell {
             }
             let (shapes, _) = self.last.as_ref()?;
             shapes.iter().find_map(|s| walk(&s.shape, want))
+        }
+
+        /// The rightmost place `want` is painted: in a dialog rather than the chat list.
+        pub(super) fn rightmost_text(&self, want: &str) -> Option<Pos2> {
+            fn walk(shape: &egui::Shape, want: &str, out: &mut Vec<Pos2>) {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == want => {
+                        out.push(t.pos + t.galley.rect.center().to_vec2());
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for s in &self.last.as_ref()?.0 {
+                walk(&s.shape, want, &mut out);
+            }
+            out.into_iter().max_by(|a, b| a.x.total_cmp(&b.x))
         }
 
         pub(super) fn click_at(&mut self, pos: Pos2) {
@@ -2436,6 +2454,50 @@ fn snapshot_new_screens() {
             continue;
         }
         shell().canvas().save(&dir.join(format!("{name}.png")));
+    }
+}
+
+/// Where a click or a dialog copies text of an encrypted chat into something Zalo keeps
+/// unencrypted, one line says so.
+#[test]
+fn copying_out_of_an_encrypted_chat_is_said() {
+    let pin = format!(
+        "{} {}",
+        crate::icons::PUSH_PIN,
+        crate::i18n::t("msg.pin")
+    );
+    let forward = format!(
+        "{} {}",
+        crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
+        crate::i18n::t("chat.forward")
+    );
+    for (name, item, line) in [
+        ("task", crate::i18n::t("todo.assign"), "e2ee.copy_task"),
+        (
+            "reminder",
+            crate::i18n::t("tools.create_reminder"),
+            "e2ee.copy_reminder",
+        ),
+        ("pin", pin.as_str(), "e2ee.copy_pin"),
+        ("forward", forward.as_str(), "e2ee.copy_forward"),
+    ] {
+        let mut shell = shell::trust_key([1200, 900]);
+        shell.frames(4);
+        let message = shell.text_at("The tickets are booked").expect(name);
+        shell.right_click_at(message);
+        shell.click_text(item);
+        shell.frames(20);
+        if name == "forward" {
+            // Said once a chat without encryption is picked.
+            let row = shell.rightmost_text("Dang Quan").expect("a row");
+            shell.click_at(row);
+            shell.frames(10);
+        }
+        if let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") {
+            let file = std::path::Path::new(&dir).join(format!("e2ee-copy-{name}.png"));
+            shell.canvas().save(&file);
+        }
+        assert!(shell.text_at(crate::i18n::t(line)).is_some(), "{name}");
     }
 }
 

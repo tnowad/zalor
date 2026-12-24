@@ -135,6 +135,8 @@ pub struct UiApp {
     tools_ui: crate::tools_menu::ToolsUi,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
+    /// Said once when a click copies text out of an encrypted chat.
+    copy_toast: crate::components::toast::Toast,
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
@@ -287,6 +289,7 @@ impl UiApp {
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::tools_menu::ToolsUi::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
+            copy_toast: crate::components::toast::Toast::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
@@ -1155,6 +1158,7 @@ impl UiApp {
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
         self.tools_ui = crate::tools_menu::ToolsUi::default();
         self.translate_ui = crate::translate_ui::TranslateUi::default();
+        self.copy_toast = crate::components::toast::Toast::default();
         self.tools = GroupToolsUi::default();
         self.admin = GroupAdminUi::default();
         self.invite = GroupInviteUi::default();
@@ -1978,6 +1982,7 @@ impl UiApp {
         }
         self.tools_ui.show(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
+        self.copy_toast.show(&ctx, "e2ee-copy");
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());
     }
@@ -2325,6 +2330,10 @@ impl UiApp {
                             core.state_mut().react(conv, uid, emoji.as_deref())
                         }
                         ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
+                            if pin && crate::e2ee::copies_text(core.state(), conv, uid) {
+                                let now = ui.input(|i| i.time);
+                                self.copy_toast.say(crate::i18n::t("e2ee.copy_pin"), now);
+                            }
                             core.state_mut().set_pinned(conv, uid, pin)
                         }
                         // Local only: the star is kept in the chat cache, nothing is sent.
@@ -2337,6 +2346,10 @@ impl UiApp {
                             core.state_mut().request_voice_text(&url)
                         }
                         ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
+                            if crate::e2ee::copies_text(core.state(), conv, uid) {
+                                let now = ui.input(|i| i.time);
+                                self.copy_toast.say(crate::i18n::t("e2ee.copy_cloud"), now);
+                            }
                             zalor_model::my_docs::cloud_conv(core.state())
                                 .and_then(|cloud| core.state_mut().forward(conv, uid, &[cloud], ""))
                         }

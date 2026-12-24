@@ -724,6 +724,9 @@ impl TodoUi {
                     TextArea::new("todo-text", hint, &mut ed.text)
                         .hint(hint)
                         .show(ui);
+                    if let Some(conv) = &ed.conv {
+                        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_task");
+                    }
                     ui.add_space(space::XS);
                     TextField::new("todo-description", &mut ed.description)
                         .hint(t("todo.editor.desc_hint"))

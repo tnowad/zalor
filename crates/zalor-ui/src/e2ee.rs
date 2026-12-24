@@ -146,6 +146,26 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
     (choice == Some(Choice::Confirm), choice.is_some())
 }
 
+/// One line where text of an encrypted chat `conv` is about to go somewhere Zalo keeps it
+/// unencrypted (`docs/re/e2ee.md` §13.4). Nothing for other chats.
+pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
+    if state.e2ee(conv).is_some() {
+        ui.add(egui::Label::new(egui::RichText::new(t(key)).weak().small()).wrap());
+    }
+}
+
+/// Whether message `uid` of `conv` has text written in an encrypted chat.
+pub(crate) fn copies_text(state: &State, conv: &ConvId, uid: u64) -> bool {
+    state.e2ee(conv).is_some()
+        && state
+            .messages(conv)
+            .and_then(|w| w.by_uid(uid))
+            .is_some_and(|m| match &m.body {
+                zalor_model::MessageBody::Attachment(a) => a.caption().is_some(),
+                body => body.text().is_some(),
+            })
+}
+
 /// The notice strips under the header: a chat this computer cannot take part in yet, and
 /// what changed about its encryption.
 pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {

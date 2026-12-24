@@ -101,6 +101,7 @@ impl MsgDialog {
                                 crate::modal::max_width(ui, 380.0);
                                 ui.weak(t("report.attached"));
                                 ui.label(excerpt(message));
+                                crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_report");
                             });
                         });
                         crate::row_dialogs::report_body(ui, state, reason, text)

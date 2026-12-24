@@ -278,6 +278,7 @@ fn repeat_row(ui: &mut Ui, form: &mut ReminderForm, start: Option<Timestamp>) {
 
 fn reminder_form(
     ui: &mut Ui,
+    state: &State,
     form: &mut ReminderForm,
     conv: &ConvId,
     group: bool,
@@ -289,6 +290,7 @@ fn reminder_form(
             .hint(t("tools.enter_content_link"))
             .char_limit(TOPIC_MAX_TEXT)
             .show(ui);
+        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_reminder");
         heading(ui, t("tools.select_time"));
         form.time.show(ui, "reminder-time");
         let at = form.time.resolve(now);
@@ -579,7 +581,7 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
                 .conversation(conv)
                 .is_some_and(zalor_model::Conversation::is_group);
             modal::show(ctx, "zalor-reminder", title, 440.0, true, |ui| {
-                reminder_form(ui, form, conv, group, now)
+                reminder_form(ui, state, form, conv, group, now)
             })
         }
         ToolDialog::ReminderInfo { conv, id } => modal::show(
