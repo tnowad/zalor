@@ -23,7 +23,7 @@ impl UiApp {
         }
         self.dialog = None;
         self.palette.close();
-        self.popouts.close_all();
+        self.popouts.close_all(&mut self.conversation);
         self.announcer.clear();
         core.set_watched(None);
         self.lock_screen(ui, core);

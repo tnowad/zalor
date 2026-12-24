@@ -29,17 +29,20 @@ fn viewport_id(conv: &ConvId) -> ViewportId {
 }
 
 impl Popouts {
-    /// Gives `conv` a window, or brings the one it has forward.
-    pub fn open(&mut self, conv: &ConvId) {
+    /// Gives `conv` a window, or brings the one it has forward. What is typed for it and not
+    /// sent moves there from `main`.
+    pub fn open(&mut self, conv: &ConvId, main: &mut ConversationView) {
         if let Some(window) = self.windows.iter_mut().find(|w| w.conv == *conv) {
             window.raise = true;
             return;
         }
         let mut attach = AttachUi::default();
         attach.show_toolbar = false;
+        let mut view = ConversationView::default();
+        main.composer_mut().move_draft(view.composer_mut(), conv);
         self.windows.push(Popout {
             conv: conv.clone(),
-            view: ConversationView::default(),
+            view,
             attach,
             raise: false,
         });
@@ -49,8 +52,14 @@ impl Popouts {
         self.windows.iter().any(|w| w.conv == *conv)
     }
 
-    pub fn close_all(&mut self) {
-        self.windows.clear();
+    /// Closes every window; what was typed in them goes back to `main`.
+    pub fn close_all(&mut self, main: &mut ConversationView) {
+        for mut window in self.windows.drain(..) {
+            window
+                .view
+                .composer_mut()
+                .move_draft(main.composer_mut(), &window.conv);
+        }
     }
 
     #[cfg(test)]
@@ -71,13 +80,18 @@ impl UiApp {
         if !Self::may_pop_out(core.state(), conv) {
             return;
         }
+        // A recording stays where it is being made: ask about it first.
+        if core.state().active() == Some(conv) && self.conversation.composer().has_recording() {
+            self.conversation.composer_mut().ask_discard_recording();
+            return;
+        }
         // Its history, as opening it here would ask for it; then the main window lets go.
         let commands = core.state_mut().open_conversation(conv);
         core.dispatch_all(commands);
         if core.state().active() == Some(conv) {
             core.state_mut().close_conversation();
         }
-        self.popouts.open(conv);
+        self.popouts.open(conv, &mut self.conversation);
     }
 
     /// A conversation with a window of its own that was opened in the main one (the list, a
@@ -87,12 +101,13 @@ impl UiApp {
             && self.popouts.has(&conv)
         {
             core.state_mut().close_conversation();
-            self.popouts.open(&conv);
+            self.popouts.open(&conv, &mut self.conversation);
         }
     }
 
     /// Draws the windows. The one with the keyboard is the conversation being read.
     pub(super) fn show_popouts(&mut self, ctx: &Context, core: &mut ModelCore) {
+        // A chat that was hidden or removed loses its window.
         self.popouts
             .windows
             .retain(|w| Self::may_pop_out(core.state(), &w.conv));
@@ -137,7 +152,14 @@ impl UiApp {
             });
             std::mem::swap(&mut self.conversation, &mut window.view);
             std::mem::swap(&mut self.attach, &mut window.attach);
-            keep && core.state().active() != Some(&conv)
+            let keep = keep && core.state().active() != Some(&conv);
+            if !keep {
+                window
+                    .view
+                    .composer_mut()
+                    .move_draft(self.conversation.composer_mut(), &conv);
+            }
+            keep
         });
         self.popouts.windows = windows;
         core.set_watched(watched);

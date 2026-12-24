@@ -2383,3 +2383,5 @@ settings.reduce_motion = Reduce motion
 settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on when the desktop asks for it.
 
 a11y.new_message = New message from {name}, {count} unread
+
+settings.accessibility = Accessibility

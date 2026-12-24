@@ -675,7 +675,7 @@ impl UiApp {
             self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
             self.show_popouts(ui.ctx(), &mut core);
         } else {
-            self.popouts.close_all();
+            self.popouts = popout::Popouts::default();
             self.announcer.clear();
             core.set_watched(None);
             self.signed_out_screen(ui, &mut core);
@@ -891,7 +891,7 @@ impl UiApp {
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
         self.palette = crate::palette::Palette::default();
-        self.popouts.close_all();
+        self.popouts = popout::Popouts::default();
         self.contacts = ContactsView::default();
         self.info = InfoPanel::default();
         self.starred = StarredList::default();

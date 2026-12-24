@@ -87,7 +87,6 @@ pub(crate) fn general(
         let options = ThemeChoice::ALL.map(|c| (c, t(c.label_key())));
         radio::show(ui, "theme", &options, &mut prefs.theme);
         note(ui, t("settings.theme_note"));
-        access_switches(ui, prefs);
     });
     card(ui, t("settings.calls_media"), |ui| {
         switch::setting(
@@ -160,6 +159,9 @@ pub(crate) fn general(
         });
     }
     sheet_paste_card(ui, prefs);
+    card(ui, t("settings.accessibility"), |ui| {
+        access_switches(ui, prefs);
+    });
 }
 
 #[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]

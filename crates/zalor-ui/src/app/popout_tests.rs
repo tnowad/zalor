@@ -101,3 +101,18 @@ fn the_app_lock_closes_the_windows() {
     bench.frame(Vec::new());
     assert!(bench.app.popouts.open_convs().is_empty());
 }
+
+#[test]
+fn what_was_typed_moves_with_the_conversation_and_comes_back() {
+    let mut bench = bench();
+    let id = crate::composer::input_id();
+    bench.ctx.memory_mut(|m| m.request_focus(id));
+    bench.frame(Vec::new());
+    bench.frame(vec![egui::Event::Text("chưa gửi".into())]);
+    let typed = |view: &ConversationView| view.composer().typed(&big_conv()).to_owned();
+    assert_eq!(typed(&bench.app.conversation), "chưa gửi");
+    pop_out(&mut bench, &big_conv());
+    assert_eq!(typed(&bench.app.conversation), "");
+    bench.app.popouts.close_all(&mut bench.app.conversation);
+    assert_eq!(typed(&bench.app.conversation), "chưa gửi");
+}

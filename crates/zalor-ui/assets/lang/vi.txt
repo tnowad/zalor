@@ -2383,3 +2383,5 @@ settings.reduce_motion = Giảm chuyển động
 settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũng bật khi hệ điều hành yêu cầu.
 
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
+
+settings.accessibility = Trợ năng

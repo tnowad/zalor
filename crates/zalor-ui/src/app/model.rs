@@ -754,6 +754,31 @@ mod tests {
         }
     }
 
+    /// The unread figures are counted once per change, not once per look.
+    #[test]
+    fn status_counts_again_only_after_a_change() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 2), ("binh", 1)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let first = core.status();
+        assert_eq!(first.unread, 3);
+        assert!(Arc::ptr_eq(
+            &first.unread_convs,
+            &core.status().unread_convs
+        ));
+        // An intent without an event.
+        let commands = core.state_mut().mark_conversation_read(&ConvId::new("an"));
+        core.dispatch_all(commands);
+        assert_eq!(core.status().unread, 1);
+        core.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("binh"),
+            message: message("1", "binh"),
+        });
+        assert_eq!(core.status().unread, 2);
+    }
+
     /// A repeat (the queue is pulled again) is not announced: not a message already there, a
     /// recalled one, or a friend request already listed.
     #[test]
