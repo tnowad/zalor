@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+- The chat cache is a folder per account with one file per conversation, and only what changed is
+  written: one new message writes about 17 KiB on a heavy account, not 18 MiB every two seconds
+  while messages arrive. The single file of earlier versions is moved on the first start
+  ([docs/chat-cache.md](docs/chat-cache.md)).
+- Android: the chat cache is saved as soon as the app is paused.
+
 ### Fixed
 - A sign-in that could not be used no longer deletes the account's chats on this computer or
   phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
