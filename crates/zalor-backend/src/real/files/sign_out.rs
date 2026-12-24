@@ -27,6 +27,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use zalo_client::session::{SIGNED_OUT_DIR, is_account_id as plain, note_signed_out};
 use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
@@ -34,14 +35,6 @@ use crate::real::composer::sticker_store;
 use crate::real::platform::Platform;
 use crate::real::stores::{draft_store, list_store, recent_store, search_index, versions_store};
 use crate::real::todo::todo_store;
-
-/// `<root>/signed-out/<uid>`: a removal that has to be tried again.
-const OWED: &str = "signed-out";
-
-/// A plain account id, never a path.
-fn plain(uid: &str) -> bool {
-    !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
 
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
@@ -260,10 +253,7 @@ pub(in crate::real) fn owe<P: Platform>(platform: &P, uid: &str) {
     let Ok(root) = platform.sync_root() else {
         return;
     };
-    if plain(uid)
-        && let Err(e) =
-            zalo_client::session::write_private_with(&root.join(OWED).join(uid), b"", false)
-    {
+    if let Err(e) = note_signed_out(&root, uid) {
         log::warn!("cannot note what is to be removed: {e}");
     }
 }
@@ -282,7 +272,7 @@ pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
     };
     all &= remove_account(platform, &root, uid, true);
     if all && plain(uid) {
-        remove_below(&root, &root.join(OWED).join(uid));
+        remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
     }
 }
 
@@ -292,7 +282,7 @@ pub(in crate::real) fn retry<P: Platform>(platform: &P, signed_in: Option<&str>)
     let Ok(root) = platform.sync_root() else {
         return;
     };
-    let owed = root.join(OWED);
+    let owed = root.join(SIGNED_OUT_DIR);
     if !is_real_dir(&owed) {
         return;
     }
@@ -320,7 +310,7 @@ pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
     if let Ok(root) = platform.sync_root()
         && plain(uid)
     {
-        remove_below(&root, &root.join(OWED).join(uid));
+        remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
     }
 }
 

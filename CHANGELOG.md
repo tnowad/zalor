@@ -17,6 +17,10 @@ Most of this has not been tried against live Zalo yet.
 - Encrypted groups no longer send content in the clear.
 - Signing out, also after the session has expired, removes the account's files, the picture cache
   and temporary copies of videos and files. The encryption key store is kept.
+- An expired session can be logged out from its prompt.
+- Imported history is shown only to the account that imported it.
+- Temporary copies of videos and files are private to the running app, not in the shared temporary
+  directory.
 
 ### Logs keep your messages out
 - Debug logs, error texts and panic messages no longer carry message text (end-to-end chats

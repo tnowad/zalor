@@ -258,15 +258,10 @@ impl Platform for SystemPlatform {
     }
 
     fn clear_queue_store(&self, uid: Option<&str>) {
-        // The legacy file has no owner in its name; the per-account one is this account's.
-        let paths = [
-            FileQueueStore::default_path().ok(),
-            uid.and_then(|uid| FileQueueStore::path_for(uid).ok()),
-        ];
-        for path in paths.into_iter().flatten() {
-            if let Err(e) = FileQueueStore::remove(&path) {
-                log::warn!("cannot remove the queue cursors: {e}");
-            }
+        let removed = zalo_client::session::data_dir()
+            .and_then(|root| FileQueueStore::remove_account(&root, uid));
+        if let Err(e) = removed {
+            log::warn!("cannot remove the queue cursors: {e}");
         }
     }
 
