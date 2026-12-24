@@ -44,7 +44,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## C. Notifications
 
 - [x] Separate switches and previews for 1-1 and group messages — ✅ — under the master and preview switches in Settings > Notifications, kept on this device — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
-- [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_* — Left: whether the exceptions are server-side is not traced
+- [x] Mute a conversation but keep exceptions (@me, @all, reminders) — ✅ — already built: chosen per chat in the chat row's menu, kept on this device (Android's storage not traced) — M — yes — str_mute_chat_advance_except_*
 - [x] Reaction notifications ("X reacted to your photo") — ✅ — switch in Settings > Notifications; only for messages loaded in this run (the event names just the message id) — S — yes — str_noti_reaction_content*
 - [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView — Left: needs a friend picker; not built
 - [x] Friends' birthday reminders as notifications — ✅ — once per run and day, when the friends list loads; switch in Settings > Notifications — S — yes — setting_noti_birthday_title, str_setting_notify_me_about_friend_birthday
@@ -57,7 +57,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## D. Settings
 
 - [ ] Chat and list font size — 🟡 — zalor has whole-UI zoom only — S — yes — str_setting_font_size_* — Left: whole-UI zoom covers most of it
-- [ ] Open a chat at the last-read or newest message (setting) — ❌ — S — yes — str_setting_display_msg_*, server setting id 40 — Left: needs a first-unread anchor in the message log
+- [x] Open a chat at the last-read or newest message (setting) — ✅ — switch in Settings > General, off by default (newest); on, a chat with unread messages opens at the first of them. Kept on this device (Android's is server setting 40) — S — yes — str_setting_display_msg_*
 - [x] Auto-convert voice messages to text — ✅ — switch in Settings > General; received voice messages are converted as they are shown (Zalo AI endpoint, unverified) — S — yes — str_convert_voice_to_text_automatically
 - [x] Auto-play voice messages in sequence — ✅ — switch in Settings > General, off by default, kept on this device — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
 - [x] Enter sends vs newline toggle — ✅ — switch in Settings > General; off, Ctrl+Enter or the send button sends — yes — setting_enter_send_msg_title

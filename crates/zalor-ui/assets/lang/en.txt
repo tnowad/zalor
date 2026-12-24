@@ -1892,3 +1892,5 @@ call.view_full = Full view
 call.snapshot = Send snapshot
 group_call.silence = Mute for me
 group_call.unsilence = Unmute for me
+settings.open_at_last_seen = Open chats at the last seen message
+settings.open_at_last_seen_hint = When off, a chat with unread messages opens at the newest one.

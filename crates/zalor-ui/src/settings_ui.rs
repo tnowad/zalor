@@ -406,6 +406,13 @@ fn messages_card(
             Some(t("settings.auto_voice_text_hint")),
             true,
         );
+        switch(
+            ui,
+            &mut prefs.chat.open_at_last_seen,
+            t("settings.open_at_last_seen"),
+            Some(t("settings.open_at_last_seen_hint")),
+            true,
+        );
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(

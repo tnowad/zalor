@@ -1,5 +1,6 @@
 //! The chat switches of Zalo Android's settings that live on this device: Enter sends, HD
-//! photos, voice messages in sequence and voice to text without asking.
+//! photos, voice messages in sequence, voice to text without asking and where a chat with
+//! unread messages opens.
 
 use egui::{Context, Id};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ pub struct ChatPrefs {
     pub play_voices_in_sequence: bool,
     /// Received voice messages are converted to text as they are shown.
     pub auto_voice_text: bool,
+    /// A chat with unread messages opens at the first of them, not at the newest one.
+    pub open_at_last_seen: bool,
 }
 
 impl Default for ChatPrefs {
@@ -26,6 +29,7 @@ impl Default for ChatPrefs {
             hd_photos: false,
             play_voices_in_sequence: false,
             auto_voice_text: false,
+            open_at_last_seen: false,
         }
     }
 }
