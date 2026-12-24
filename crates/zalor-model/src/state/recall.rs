@@ -67,6 +67,7 @@ impl State {
     /// then: the original compares the shareable count with the selected count).
     pub fn can_forward_all(&self, conv: &ConvId, uids: &[u64]) -> bool {
         !uids.is_empty()
+            && !self.sharing_blocked(conv)
             && self.windows.get(conv).is_some_and(|w| {
                 uids.iter().all(|u| {
                     w.by_uid(*u)

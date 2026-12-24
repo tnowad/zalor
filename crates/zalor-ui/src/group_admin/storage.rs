@@ -458,7 +458,9 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     state.display_name(&item.sender),
                     item.name
                 ));
-            if let Some(url) = &item.url {
+            if state.sharing_blocked(conv) {
+                response.context_menu(|ui| delete_entry(ui, conv, item, out));
+            } else if let Some(url) = &item.url {
                 if response
                     .clone()
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -599,7 +601,7 @@ fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }
-        if ui.button(t("gadmin.copy_link")).clicked() {
+        if !state.sharing_blocked(conv) && ui.button(t("gadmin.copy_link")).clicked() {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }

@@ -392,6 +392,8 @@ pub enum ClientEvent {
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// Where block sharing is on ([`crate::sharing`]).
+    Sharing(crate::sharing::SharingEvent),
     /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
     VoiceText {
         url: String,

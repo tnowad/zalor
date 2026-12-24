@@ -427,6 +427,11 @@ fn menu_entries(has_msg: bool) -> Vec<(&'static str, &'static str, &'static str)
     entries
 }
 
+/// The viewer's actions that take the picture out of its chat (block sharing hides them).
+fn shares(salt: &str) -> bool {
+    matches!(salt, "forward" | "download" | "copy" | "folder" | "browser")
+}
+
 /// Draws the viewer if it is open. Returns what the user asked for.
 #[expect(
     clippy::too_many_lines,
@@ -448,6 +453,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
             let item = v.items[v.index].clone();
+            let blocked = item
+                .origin
+                .as_ref()
+                .is_some_and(|o| state.sharing_blocked(&o.conv));
             let multi = v.items.len() > 1;
             let strip_h = if multi && strip_on { THUMB + 20.0 } else { 0.0 };
             let area = Rect::from_min_max(
@@ -637,11 +646,19 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             }
 
             // The footer, and the "more" menu over it.
-            let groups = footer_groups(multi, strip_on, item.origin.is_some());
+            let mut groups = footer_groups(multi, strip_on, item.origin.is_some());
+            if blocked {
+                for group in &mut groups {
+                    group.retain(|tool| !shares(tool.salt));
+                }
+                groups.retain(|group| !group.is_empty());
+            }
             let (clicked, more) = footer(ui, screen, &groups);
             want = want.or(clicked);
             if let (true, Some(more)) = (v.menu, more) {
-                let entries = menu_entries(item.origin.as_ref().is_some_and(|o| o.msg.is_some()));
+                let mut entries =
+                    menu_entries(item.origin.as_ref().is_some_and(|o| o.msg.is_some()));
+                entries.retain(|(_, _, salt)| !(blocked && shares(salt)));
                 let height = small(entries.len()) * 34.0 + 12.0;
                 let panel = Rect::from_min_size(
                     Pos2::new(more.max.x - 230.0, more.min.y - 8.0 - height),
@@ -699,6 +716,11 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 if button(ui, next, icons::CARET_RIGHT, t("viewer.newer"), "next") {
                     v.step(1);
                 }
+            }
+
+            // Block sharing also stops the keys (Ctrl+C, Ctrl+S).
+            if blocked && want.is_some_and(shares) {
+                want = None;
             }
 
             // What was asked for.

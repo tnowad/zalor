@@ -527,11 +527,14 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             if next_button(icons::X, t("viewer.close"), "video-close") {
                 closed = true;
             }
-            if next_button(
-                icons::ARROW_SQUARE_OUT,
-                t("video.open_system"),
-                "video-external",
-            ) {
+            // Block sharing: no hand-over to another program, which could save it.
+            if !state.active().is_some_and(|c| state.sharing_blocked(c))
+                && next_button(
+                    icons::ARROW_SQUARE_OUT,
+                    t("video.open_system"),
+                    "video-external",
+                )
+            {
                 action = Some(VideoAction::OpenExternally {
                     url: s.url.clone(),
                     name: s.name.clone(),

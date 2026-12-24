@@ -1952,3 +1952,6 @@ settings.react_button = Hiện nút thả cảm xúc trên tin nhắn
 info.voices = Tin nhắn thoại
 info.no_voices = Chưa có tin nhắn thoại nào trong hội thoại này
 composer.suggest_off = Tắt gợi ý sticker (bật lại trong Cài đặt)
+sharing.title = Chặn chia sẻ
+sharing.on = Trò chuyện này đã bật Chặn chia sẻ
+sharing.tip = Không ai trong trò chuyện này có thể chuyển tiếp, sao chép tin nhắn hay lưu ảnh, video. File vẫn tải về được.

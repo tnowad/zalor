@@ -409,10 +409,14 @@ pub(crate) fn action_bar(
         cancel(ctx);
         return None;
     }
-    if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
+    let conv = ConvId::new(&m.conv);
+    let blocked = state.sharing_blocked(&conv);
+    if !blocked
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input(|i| i.events.contains(&egui::Event::Copy))
+    {
         ctx.copy_text(multi_text(state, messages, &m.selected));
     }
-    let conv = ConvId::new(&m.conv);
     let now = time_fmt::now().millis();
     let any = !m.selected.is_empty();
     let can_share = state.can_forward_all(&conv, &m.selected);
@@ -469,7 +473,8 @@ pub(crate) fn action_bar(
                             out = Some(BarAction::Recall(m.selected.clone()));
                         }
                         if ui
-                            .add_enabled(any, egui::Button::new(t("msg.copy_multi")))
+                            .add_enabled(any && !blocked, egui::Button::new(t("msg.copy_multi")))
+                            .on_disabled_hover_text(if blocked { t("sharing.on") } else { "" })
                             .clicked()
                         {
                             ui.ctx().copy_text(multi_text(state, messages, &m.selected));

@@ -1952,3 +1952,6 @@ settings.react_button = Show the react button on messages
 info.voices = Voice messages
 info.no_voices = No voice message is shared in this conversation
 composer.suggest_off = Turn off sticker suggestions (Settings turns them back on)
+sharing.title = Block sharing
+sharing.on = Block sharing is on in this conversation
+sharing.tip = No one in this conversation can forward or copy messages, or save photos and videos. Files can still be downloaded.

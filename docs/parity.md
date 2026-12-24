@@ -244,7 +244,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
-- [ ] Block sharing (no screenshot, no save, no forward) — ❌ — not started. Shapes are in the bundle (`/api/conv/blocksharing/getConvers` -> `{convers:[{destId,isGroup,isActor,createdAt}]}`); honouring it means closing every forward, copy and save path; screenshots cannot be blocked — M — STR_BLOCK_SHARING_* @263988
+- [ ] Block sharing (no screenshot, no save, no forward) — 🟡 — honoured, not switched on from zalor: the list is read at sign-in and followed from `update_block_sharing`; Forward, every copy path, saving / opening elsewhere for photos and videos, and Ctrl+C / Ctrl+S in the viewer are closed (files stay downloadable, as the PC says), with a row in the info panel. Screenshots are not blocked; turning it on needs a zBusiness package. Unverified on the wire — M — STR_BLOCK_SHARING_* @263988; `zalor-model/sharing.rs`
 - [ ] E2EE for groups (upgrade, sender keys) — 🟡 — implemented, unverified; upgrade UI limited — L — Modal E2EE_GROUP_*; docs/re/e2ee.md
 - [x] Group size limit and role-gated UI — ✅ — — — `State::may`
 

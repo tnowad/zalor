@@ -18,6 +18,7 @@
 pub mod account_security;
 #[cfg(feature = "unverified-api")]
 pub mod autoreply;
+pub mod block_sharing;
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]
 pub mod composer;

@@ -23,6 +23,7 @@ mod recall;
 mod report;
 mod row_extras;
 mod segments;
+mod sharing;
 mod snapshot;
 mod starred;
 #[cfg(test)]
@@ -213,6 +214,8 @@ pub struct State {
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
     vanish: crate::vanish::Vanish,
+    /// The conversations with block sharing on ([`crate::sharing`]).
+    sharing_blocked: std::collections::HashSet<ConvId>,
     /// Important / urgent marks ([`crate::urgency`]).
     urgency: crate::urgency::Urgencies,
     /// Auto-reply rules ([`crate::auto_reply`]).
@@ -1487,6 +1490,7 @@ impl State {
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::Sharing(event) => self.apply_sharing(event),
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
@@ -1942,6 +1946,7 @@ impl State {
         self.maintenance = crate::maintenance::Maintenance::default();
         self.todo.clear();
         self.vanish.clear();
+        self.sharing_blocked.clear();
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;

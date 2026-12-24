@@ -1011,7 +1011,9 @@ impl MessageLog {
         });
 
         msg_select::apply_click(ui.ctx(), &rows.uids);
-        msg_select::copy_shortcut(ui.ctx());
+        if !state.sharing_blocked(conv) {
+            msg_select::copy_shortcut(ui.ctx());
+        }
         if let Some(bar) = msg_select::action_bar(ui.ctx(), state, &messages, output.inner_rect) {
             actions.push(match bar {
                 msg_select::BarAction::Forward(u) => LogAction::ForwardSelected(u),
@@ -3743,20 +3745,27 @@ fn menu_items(
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
+    // Block sharing: forwarding shows disabled; nothing that copies or saves is offered.
+    let blocked = state.sharing_blocked(conv);
     if reactable
         && zalor_model::forwardable(&m.body)
         && ui
-            .button(format!(
-                "{} {}",
-                extras::icons::ARROW_BEND_UP_RIGHT,
-                t("chat.forward")
-            ))
+            .add_enabled(
+                !blocked,
+                egui::Button::new(format!(
+                    "{} {}",
+                    extras::icons::ARROW_BEND_UP_RIGHT,
+                    t("chat.forward")
+                )),
+            )
+            .on_disabled_hover_text(t("sharing.on"))
             .clicked()
     {
         actions.push(LogAction::Forward(m.uid));
         ui.close();
     }
     if reactable
+        && !blocked
         && zalor_model::forwardable(&m.body)
         && zalor_model::my_docs::cloud_conv(state).is_some_and(|c| c != *conv)
         && ui.button(t("msg.save_to_my_docs")).clicked()
@@ -3769,18 +3778,20 @@ fn menu_items(
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }
-        if ui.button(t("common.copy_link")).clicked() {
+        if !blocked && ui.button(t("common.copy_link")).clicked() {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }
     }
     if let Some(text) = &found.selected
+        && !blocked
         && ui.button(t("msg.copy_selected")).clicked()
     {
         ui.ctx().copy_text(text.clone());
         ui.close();
     }
     if let MessageBody::Attachment(a) = &m.body
+        && !blocked
         && let Some(caption) = a.caption()
         && ui.button(t("msg.copy_caption")).clicked()
     {
@@ -3788,12 +3799,16 @@ fn menu_items(
         ui.close();
     }
     if let Some(text) = m.body.text()
-        && ui.button(t("parts.copy_text")).clicked()
+        && ui
+            .add_enabled(!blocked, egui::Button::new(t("parts.copy_text")))
+            .on_disabled_hover_text(t("sharing.on"))
+            .clicked()
     {
         ui.ctx().copy_text(text.to_owned());
         ui.close();
     }
     if reactable
+        && !blocked
         && state.e2ee(conv).is_none()
         && m.body
             .text()
@@ -3808,7 +3823,7 @@ fn menu_items(
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
-    attachment_items(ui, m, actions);
+    attachment_items(ui, m, blocked, actions);
     crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
@@ -3859,8 +3874,9 @@ fn sticker_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     }
 }
 
-/// An attachment's menu items: Play / Open, Save, Open in the browser and Copy link.
-fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
+/// An attachment's menu items: Play / Open, Save, Open in the browser and Copy link. With
+/// block sharing a photo or video only plays, and no link is copied.
+fn attachment_items(ui: &mut Ui, m: &Message, blocked: bool, actions: &mut Vec<LogAction>) {
     let MessageBody::Attachment(a) = &m.body else {
         return;
     };
@@ -3877,8 +3893,12 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     } else {
         a.name.clone()
     };
+    let kept = blocked && zalor_model::sharing::protected(a.kind);
     if matches!(a.kind, AttachmentKind::Video { .. }) {
-        video_menu(ui, url, &name, actions);
+        video_menu(ui, url, &name, !kept, actions);
+    }
+    if kept {
+        return;
     }
     if ui.button(t("common.save_downloads")).clicked() {
         actions.push(LogAction::SaveFile {
@@ -3893,7 +3913,7 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         ui.close();
     }
-    if ui.button(t("common.copy_link")).clicked() {
+    if !blocked && ui.button(t("common.copy_link")).clicked() {
         ui.ctx().copy_text(url.to_owned());
         ui.close();
     }
@@ -3933,7 +3953,7 @@ fn file_items(
 }
 
 /// A video's "Play" and "Open in system player" menu items.
-fn video_menu(ui: &mut Ui, url: &str, name: &str, actions: &mut Vec<LogAction>) {
+fn video_menu(ui: &mut Ui, url: &str, name: &str, external: bool, actions: &mut Vec<LogAction>) {
     if ui.button(t("video.play")).clicked() {
         actions.push(LogAction::PlayVideo {
             url: url.to_owned(),
@@ -3941,7 +3961,7 @@ fn video_menu(ui: &mut Ui, url: &str, name: &str, actions: &mut Vec<LogAction>) 
         });
         ui.close();
     }
-    if ui.button(t("video.open_system")).clicked() {
+    if external && ui.button(t("video.open_system")).clicked() {
         actions.push(LogAction::OpenFile {
             url: url.to_owned(),
             name: name.to_owned(),

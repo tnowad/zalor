@@ -177,6 +177,7 @@ impl InfoPanel {
                 ui.painter().rect_filled(band, 0.0, p.page_bg);
                 crate::vanish_ui::info_row(ui, state, conv);
             }
+            crate::sharing_ui::info_row(ui, state, conv);
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
@@ -204,7 +205,7 @@ impl InfoPanel {
             }
             intents.extend(self.board_sections(ui, state, conv, group));
             self.section(ui, t("info.photos_videos"), |ui| {
-                media_grid(ui, state, &shared.media);
+                media_grid(ui, state, &shared.media, state.sharing_blocked(conv));
                 if !shared.media.is_empty() {
                     crate::group_admin::storage_link(
                         ui,
@@ -668,7 +669,13 @@ fn quick_actions(
 }
 
 #[expect(clippy::cast_precision_loss, reason = "at most eight tiles")]
-fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool)]) {
+fn media_grid(
+    ui: &mut Ui,
+    state: &State,
+    media: &[(String, Option<String>, bool)],
+    // Block sharing: the tiles only show (opening one in the browser would let it be saved).
+    blocked: bool,
+) {
     let p = theme::palette(ui);
     if media.is_empty() {
         empty(ui, t("info.no_photos"));
@@ -738,6 +745,7 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool
             .interact(tile, ui.scope_id().with(("media", i)), Sense::click())
             .on_hover_text(name.as_str());
         if let Some(url) = url
+            && !blocked
             && response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
