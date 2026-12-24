@@ -163,7 +163,7 @@ def target_installed(triple):
 
 def clippy(name, extra):
     step(name, ["cargo", "clippy", *extra, "--all-targets", "--locked", "--message-format=short",
-                *([] if "--" in extra else ["--", "-D", "warnings"])])
+                "--", "-D", "warnings"])
 
 
 crates = None if full else affected()
