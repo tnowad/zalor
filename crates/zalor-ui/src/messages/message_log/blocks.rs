@@ -74,6 +74,7 @@ pub(super) fn row_specs_with(
             more: false,
             card: None,
             touch: false,
+            density: crate::look::Density::default(),
         });
         prev = Some((m, date));
     }
@@ -260,6 +261,7 @@ pub(super) fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     more: false,
                     card: None,
                     touch: false,
+                    density: crate::look::Density::default(),
                 };
             }
         }

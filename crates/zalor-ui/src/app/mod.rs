@@ -695,6 +695,12 @@ impl UiApp {
         crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
+        crate::look::set(
+            ui.ctx(),
+            &self.app_prefs.look,
+            &self.app_prefs.chat_backdrops,
+        );
+        crate::theme::use_accent(ui.ctx(), self.app_prefs.look.accent);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
             self.app_prefs.sheet_paste = mode;
         }

@@ -96,11 +96,12 @@ impl MessageLog {
             }
             _ => input_mode::is_touch(ui.ctx()),
         };
-        if !self
-            .rows
-            .as_ref()
-            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, touch))
-        {
+        let density = crate::look::density(ui.ctx());
+        if !self.rows.as_ref().is_some_and(|r| {
+            r.is_for(
+                conv, window, is_group, width, board, divider, touch, density,
+            )
+        }) {
             self.rows = Some(Rows::build(
                 conv,
                 window,
@@ -110,6 +111,7 @@ impl MessageLog {
                 board,
                 divider,
                 touch,
+                density,
                 &|m| state.not_encrypted(m.server_id.as_ref(), &m.body),
                 &self.expanded,
                 &self.heights,

@@ -6,8 +6,6 @@ use crate::tokens::radius;
 use crate::tokens::size;
 use crate::tokens::space;
 use crate::tokens::text;
-use egui::Vec2;
-use egui::vec2;
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
 
@@ -28,9 +26,6 @@ pub(super) const INTRO_AVATAR: f32 = 56.0;
 /// Space under the newest row, so it does not touch the composer.
 pub(super) const BOTTOM_PAD: f32 = 24.0;
 
-/// Inside a framed bubble: 12 px of padding within a 1 px border.
-pub(super) const PAD: Vec2 = vec2(13.0, 13.0);
-
 pub(super) const RADIUS: u8 = radius::CONTROL;
 
 /// Space between the log's sides and the rows.
@@ -48,7 +43,7 @@ pub(super) const WRAPPER_SLACK: f32 = 88.0;
 /// system lines. None before a separator, which brings its own.
 pub(super) const GAP_SAME_SENDER: u8 = 4;
 
-pub(super) const GAP_OTHER_SENDER: u8 = 7;
+pub(super) const GAP_OTHER_SENDER: u8 = 8;
 
 pub(super) const GAP_BLOCK: u8 = 16;
 
@@ -95,7 +90,10 @@ pub(super) const REACT_SPACE: f32 = 12.0;
 
 /// [`REACT_SPACE`] in touch mode under a row with reactions: a 44 pt target that starts where the
 /// bubble's padding ends goes this far under the bubble.
-pub(super) const TOUCH_REACT_SPACE: f32 = size::TOUCH_TARGET - PAD.y;
+pub(super) fn touch_react_space(pad: f32) -> f32 {
+    size::TOUCH_TARGET - pad
+}
+
 /// A reply quote is at least this wide.
 pub(super) const MIN_QUOTE_WIDTH: f32 = 120.0;
 
@@ -141,8 +139,8 @@ pub(crate) const FILE_CARD_WIDTH: f32 = 374.0;
 
 pub(super) const FILE_CARD_HEIGHT: f32 = 48.0;
 
-/// The narrowest text bubble: a 40 px text box in its padding.
-pub(super) const MIN_TEXT_BUBBLE: f32 = 40.0 + 2.0 * PAD.x;
+/// The narrowest text box of a text bubble.
+pub(super) const MIN_TEXT_WIDTH: f32 = 40.0;
 
 pub(super) const LOAD_OLDER_WITHIN: f32 = 300.0;
 

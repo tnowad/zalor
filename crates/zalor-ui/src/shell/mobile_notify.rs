@@ -67,6 +67,7 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    pub look: crate::look::Look,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -85,6 +86,7 @@ impl StoredPrefs {
             accounts: prefs.all_accounts(),
             unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            look: prefs.look.clone(),
             extra: serde_json::Map::new(),
         }
     }
@@ -97,6 +99,7 @@ impl StoredPrefs {
             accounts: Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
+            look: self.look.clone(),
             ..AppPrefs::default()
         }
     }

@@ -5,10 +5,9 @@ use super::menu::menu_items;
 use super::metrics::MENU_BUTTON;
 use super::metrics::MENU_OFFSET;
 use super::metrics::MENU_SPACING;
-use super::metrics::PAD;
 use super::metrics::REACT_INSET;
 use super::metrics::REACT_SIZE;
-use super::metrics::TOUCH_REACT_SPACE;
+use super::metrics::touch_react_space;
 use super::paint::tapped;
 use crate::i18n::t;
 use crate::icons;
@@ -45,10 +44,11 @@ pub(super) fn react_target(ctx: &egui::Context, bubble: Rect) -> Rect {
     if !input_mode::is_touch(ctx) {
         return button;
     }
+    let pad = crate::look::density(ctx).pad().y;
     Rect::from_center_size(
         Pos2::new(
             button.center().x,
-            bubble.max.y + TOUCH_REACT_SPACE / 2.0 - PAD.y / 2.0,
+            bubble.max.y + touch_react_space(pad) / 2.0 - pad / 2.0,
         ),
         Vec2::splat(size::TOUCH_TARGET),
     )

@@ -751,7 +751,11 @@ fn reaction_targets_are_apart_for_a_finger() {
     let react = super::hover::react_target(&rig.ctx, bubble);
     assert!(react.width() >= 44.0 && react.height() >= 44.0);
     assert!(react.min.y >= bubble.max.y - 13.0);
-    assert!(react.max.y <= bubble.max.y + super::metrics::TOUCH_REACT_SPACE);
+    assert!(
+        react.max.y
+            <= bubble.max.y
+                + super::metrics::touch_react_space(crate::look::Density::default().pad().y)
+    );
 }
 
 /// A voice message and, if `reacted`, an own newest message with a reaction.

@@ -669,7 +669,6 @@ mod tests {
             let (job, _) = crate::composer::styled::message_job(
                 &MessageBody::Text(text.to_owned()),
                 &theme::LIGHT,
-                false,
                 400.0,
             )
             .unwrap();

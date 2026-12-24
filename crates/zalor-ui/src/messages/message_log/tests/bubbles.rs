@@ -136,7 +136,12 @@ fn every_body_type_is_sized_and_drawn() {
                 matches!(visual(1), Visual::Picture { size, .. } if size == Vec2::splat(STICKER))
             );
             // A file card is framed, 374×48 inside 13 px of padding.
-            assert!((layouts[2].bubble.x - (FILE_CARD_WIDTH + 2.0 * PAD.x)).abs() < 0.01);
+            assert!(
+                (layouts[2].bubble.x
+                    - (FILE_CARD_WIDTH + 2.0 * crate::look::Density::default().pad().x))
+                    .abs()
+                    < 0.01
+            );
             assert!(layouts[2].framed);
             assert!(matches!(visual(1), Visual::Picture { sticker: true, .. }));
             assert!(matches!(visual(2), Visual::File { .. }));
@@ -295,7 +300,13 @@ fn rows_draw_headless() {
             // padding (the reference's 12 px inside a 1 px border).
             assert!(plain.framed && plain.sender.is_some() && plain.meta.is_none());
             assert!(
-                (plain.bubble.y - (2.0 * PAD.y + NAME_LINE + NAME_GAP + BODY_LINE)).abs() <= 1.0,
+                (plain.bubble.y
+                    - (2.0 * crate::look::Density::default().pad().y
+                        + NAME_LINE
+                        + NAME_GAP
+                        + BODY_LINE))
+                    .abs()
+                    <= 1.0,
                 "{:?}",
                 plain.bubble
             );

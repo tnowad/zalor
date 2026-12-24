@@ -9,6 +9,7 @@ use egui::epaint::Shadow;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Theme, Ui, Visuals};
 
 use crate::fonts;
+use crate::look::Accent;
 
 /// Named colours of one theme (docs/ui-reference.md §1, "Colour palette").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,6 +207,138 @@ pub const DARK: Palette = Palette {
     scrim: Color32::from_black_alpha(140),
 };
 
+/// The colours an accent changes in one theme.
+struct Tint {
+    primary: u32,
+    fill: u32,
+    own: u32,
+    quote: u32,
+    rail: u32,
+    rail_active: u32,
+    admin: u32,
+}
+
+const fn tinted(base: Palette, t: &Tint) -> Palette {
+    Palette {
+        primary: rgb(t.primary),
+        primary_fill: rgb(t.fill),
+        rail_bg: rgb(t.rail),
+        rail_active: rgb(t.rail_active),
+        row_selected: rgb(t.own),
+        bubble_own: rgb(t.own),
+        quote_own: rgb(t.quote),
+        admin_border: rgb(t.admin),
+        ..base
+    }
+}
+
+const fn light_tint(primary: u32, own: u32, quote: u32, rail_active: u32, admin: u32) -> Tint {
+    Tint {
+        primary,
+        fill: primary,
+        own,
+        quote,
+        rail: primary,
+        rail_active,
+        admin,
+    }
+}
+
+/// The dark rail stays grey.
+const fn dark_tint(primary: u32, fill: u32, own: u32, quote: u32, admin: u32) -> Tint {
+    Tint {
+        primary,
+        fill,
+        own,
+        quote,
+        rail: 0x12_1416,
+        rail_active: 0x1e_2022,
+        admin,
+    }
+}
+
+/// In the order of [`Accent::ALL`], after the official blue.
+static LIGHT_TINTS: [Palette; 5] = [
+    tinted(
+        LIGHT,
+        &light_tint(0x0f_6e66, 0xda_f2ee, 0xc2_e9e2, 0x0a_524c, 0x5e_b8ac),
+    ),
+    tinted(
+        LIGHT,
+        &light_tint(0x16_6a32, 0xe0_f4e4, 0xca_ebd1, 0x0f_4d24, 0x6c_bb80),
+    ),
+    tinted(
+        LIGHT,
+        &light_tint(0x66_27c9, 0xef_e8ff, 0xe4_daff, 0x4c_1d96, 0xab_90f0),
+    ),
+    tinted(
+        LIGHT,
+        &light_tint(0xab_1148, 0xff_e6ee, 0xff_d2df, 0x80_0c36, 0xf0_8cab),
+    ),
+    tinted(
+        LIGHT,
+        &light_tint(0x8f_4300, 0xff_eeda, 0xff_e0bb, 0x6b_3200, 0xe0_9a55),
+    ),
+];
+
+static DARK_TINTS: [Palette; 5] = [
+    tinted(
+        DARK,
+        &dark_tint(0x35_c8b5, 0x0f_766e, 0x17_3b38, 0x10_2a28, 0x2f_7a72),
+    ),
+    tinted(
+        DARK,
+        &dark_tint(0x4f_cd7d, 0x15_7a3b, 0x1d_3a28, 0x13_281b, 0x35_7a4c),
+    ),
+    tinted(
+        DARK,
+        &dark_tint(0xbd_a5ff, 0x6d_28d9, 0x31_2a52, 0x22_1d3b, 0x6b_55b0),
+    ),
+    tinted(
+        DARK,
+        &dark_tint(0xff_9dbb, 0xb8_1853, 0x47_2533, 0x31_1a24, 0x9c_4866),
+    ),
+    tinted(
+        DARK,
+        &dark_tint(0xf7_a857, 0x9c_4a00, 0x42_301d, 0x2e_2215, 0x8f_6230),
+    ),
+];
+
+/// The palette of a theme with an accent.
+pub fn palette_with(dark: bool, accent: Accent) -> &'static Palette {
+    let tints = if dark { &DARK_TINTS } else { &LIGHT_TINTS };
+    match accent {
+        Accent::Blue => palette_of(dark),
+        Accent::Teal => &tints[0],
+        Accent::Green => &tints[1],
+        Accent::Purple => &tints[2],
+        Accent::Rose => &tints[3],
+        Accent::Orange => &tints[4],
+    }
+}
+
+fn accent_id() -> egui::Id {
+    egui::Id::unique("zalor-accent")
+}
+
+fn desktop_accent_id() -> egui::Id {
+    egui::Id::unique("zalor-desktop-accent")
+}
+
+fn accent_of(ctx: &egui::Context) -> Accent {
+    ctx.data(|d| d.get_temp(accent_id())).unwrap_or_default()
+}
+
+/// Puts the user's accent into effect.
+pub(crate) fn use_accent(ctx: &egui::Context, accent: Accent) {
+    if accent_of(ctx) == accent {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(accent_id(), accent));
+    restyle(ctx);
+    ctx.request_repaint();
+}
+
 /// The palette of a theme.
 pub fn palette_of(dark: bool) -> &'static Palette {
     if dark { &DARK } else { &LIGHT }
@@ -213,7 +346,7 @@ pub fn palette_of(dark: bool) -> &'static Palette {
 
 /// The palette of the theme `ui` is drawn in.
 pub fn palette(ui: &Ui) -> &'static Palette {
-    palette_of(ui.visuals().dark_mode)
+    palette_with(ui.visuals().dark_mode, accent_of(ui.ctx()))
 }
 
 /// Inter Regular at `size`.
@@ -232,10 +365,17 @@ pub fn semibold(size: f32) -> FontId {
 pub const DISABLED_ALPHA: f32 = 0.75;
 
 pub fn visuals(theme: Theme) -> Visuals {
-    let (mut v, p) = match theme {
-        Theme::Light => (Visuals::light(), &LIGHT),
-        Theme::Dark => (Visuals::dark(), &DARK),
+    visuals_with(theme, Accent::Blue)
+}
+
+fn visuals_with(theme: Theme, accent: Accent) -> Visuals {
+    let dark = theme == Theme::Dark;
+    let mut v = if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
     };
+    let p = palette_with(dark, accent);
     v.disabled_alpha = DISABLED_ALPHA;
     v.panel_fill = p.surface;
     v.window_fill = p.surface;
@@ -256,7 +396,7 @@ pub fn visuals(theme: Theme) -> Visuals {
         offset: [0, 4],
         blur: 16,
         spread: 0,
-        color: Color32::from_black_alpha(if p == &DARK { 90 } else { 28 }),
+        color: Color32::from_black_alpha(if dark { 90 } else { 28 }),
     };
     v.window_shadow = shadow;
     v.popup_shadow = shadow;
@@ -301,16 +441,26 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Re-applies the themes with the desktop's accent colour (xdg-desktop-portal `accent-color`)
 /// on links and text selection, or the stock look for `None`. The rest of the palette keeps the
-/// official client's colours.
+/// official client's colours. An accent the user chose wins over the desktop's.
 pub fn apply_accent(ctx: &egui::Context, accent: Option<[u8; 3]>) {
+    ctx.data_mut(|d| d.insert_temp(desktop_accent_id(), accent));
+    restyle(ctx);
+}
+
+fn restyle(ctx: &egui::Context) {
+    let chosen = accent_of(ctx);
+    let desktop = ctx
+        .data(|d| d.get_temp::<Option<[u8; 3]>>(desktop_accent_id()))
+        .flatten()
+        .filter(|_| chosen == Accent::Blue);
     for theme in [Theme::Light, Theme::Dark] {
-        ctx.set_visuals_of(theme, accent_visuals(theme, accent));
+        ctx.set_visuals_of(theme, accent_visuals(theme, chosen, desktop));
     }
 }
 
-fn accent_visuals(theme: Theme, accent: Option<[u8; 3]>) -> Visuals {
-    let mut v = visuals(theme);
-    if let Some([r, g, b]) = accent {
+fn accent_visuals(theme: Theme, accent: Accent, desktop: Option<[u8; 3]>) -> Visuals {
+    let mut v = visuals_with(theme, accent);
+    if let Some([r, g, b]) = desktop {
         let c = Color32::from_rgb(r, g, b);
         v.hyperlink_color = c;
         v.selection.bg_fill = c.gamma_multiply(0.35);
@@ -319,33 +469,40 @@ fn accent_visuals(theme: Theme, accent: Option<[u8; 3]>) -> Visuals {
     v
 }
 
+/// WCAG's contrast ratio of `text` on the opaque `ground`; a translucent text or ground is
+/// first laid over what is below it.
+#[cfg(test)]
+pub(crate) fn contrast(text: Color32, ground: Color32) -> f32 {
+    let luminance = |c: Color32| {
+        let linear = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.040_45 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    };
+    let (a, b) = (luminance(ground.blend(text)), luminance(ground));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// WCAG's contrast ratio of `text` on the opaque `ground`; a translucent text or ground is
-    /// first laid over what is below it.
-    fn contrast(text: Color32, ground: Color32) -> f32 {
-        let luminance = |c: Color32| {
-            let linear = |v: u8| {
-                let v = f32::from(v) / 255.0;
-                if v <= 0.040_45 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
-        };
-        let (a, b) = (luminance(ground.blend(text)), luminance(ground));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
 
     #[test]
     fn text_reads_on_its_ground_in_both_themes() {
         use crate::tokens::{overlay, status};
         let mut low = Vec::new();
-        for (theme, p) in [("light", &LIGHT), ("dark", &DARK)] {
+        let themes = Accent::ALL.into_iter().flat_map(|a| {
+            [
+                (format!("light {a:?}"), palette_with(false, a)),
+                (format!("dark {a:?}"), palette_with(true, a)),
+            ]
+        });
+        for (theme, p) in themes {
             let grounds = [
                 p.surface,
                 p.list_bg,
@@ -439,6 +596,19 @@ mod tests {
             ctx.style_of(Theme::Dark).visuals.hyperlink_color,
             DARK.primary
         );
+    }
+
+    #[test]
+    fn a_chosen_accent_wins_over_the_desktops() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        apply_accent(&ctx, Some([1, 2, 3]));
+        use_accent(&ctx, Accent::Rose);
+        let v = ctx.style_of(Theme::Light).visuals.clone();
+        assert_eq!(v.hyperlink_color, palette_with(false, Accent::Rose).primary);
+        use_accent(&ctx, Accent::Blue);
+        let v = ctx.style_of(Theme::Light).visuals.clone();
+        assert_eq!(v.hyperlink_color, Color32::from_rgb(1, 2, 3));
     }
 
     #[test]

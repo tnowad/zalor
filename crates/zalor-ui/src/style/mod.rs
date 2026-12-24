@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod icons;
 pub(crate) mod input_mode;
 pub(crate) mod layout;
+pub mod look;
 pub(crate) mod modal;
 pub(crate) mod swipe;
 #[cfg(not(target_arch = "wasm32"))]

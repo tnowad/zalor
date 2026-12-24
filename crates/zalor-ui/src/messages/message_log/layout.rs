@@ -10,11 +10,10 @@ use super::metrics::FILE_CARD_HEIGHT;
 use super::metrics::FILE_CARD_WIDTH;
 use super::metrics::MAX_PICTURE;
 use super::metrics::MIN_QUOTE_WIDTH;
-use super::metrics::MIN_TEXT_BUBBLE;
+use super::metrics::MIN_TEXT_WIDTH;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
 use super::metrics::NAME_SIZE;
-use super::metrics::PAD;
 use super::metrics::PILL_TEXT;
 use super::metrics::SEPARATOR;
 use super::metrics::STICKER;
@@ -111,6 +110,7 @@ impl Visual {
             return Self::Notice;
         }
         let media_max = max_bubble.min(MAX_PICTURE);
+        let pad = spec.density.pad();
         match body {
             MessageBody::Attachment(_) if spec.album > 1 => Self::Album {
                 size: parts::album_size(usize::from(spec.album), max_bubble),
@@ -133,7 +133,7 @@ impl Visual {
                 },
                 AttachmentKind::Voice | AttachmentKind::File => Self::File {
                     size: vec2(
-                        (max_bubble - 2.0 * PAD.x).min(FILE_CARD_WIDTH),
+                        (max_bubble - 2.0 * pad.x).min(FILE_CARD_WIDTH),
                         FILE_CARD_HEIGHT,
                     ),
                 },
@@ -292,7 +292,7 @@ pub(super) fn layout_group(
     let p = theme::palette(ui);
     let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
     let max_bubble = max_bubble_width(width);
-    let inner_max = max_bubble - 2.0 * PAD.x;
+    let inner_max = max_bubble - 2.0 * spec.density.pad().x;
 
     let separator = spec.separator.map(|sep| {
         let today = time_fmt::local_date(time_fmt::now());
@@ -387,12 +387,8 @@ pub(super) fn layout_group(
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
         // composer's renderer (composer::styled) so sent and received text look the same.
         (Visual::Text, body)
-            if let Some((mut job, links)) = crate::composer::styled::message_job(
-                body,
-                p,
-                ui.visuals().dark_mode,
-                inner_max,
-            ) =>
+            if let Some((mut job, links)) =
+                crate::composer::styled::message_job(body, p, inner_max) =>
         {
             css_lines(&mut job, p);
             scale_text(&mut job, scale);
@@ -613,7 +609,7 @@ pub(super) fn layout_group(
     let framed = !media;
     let pad = match visual {
         Visual::Card { .. } if live_poll.is_some() => Vec2::splat(cards::CARD_PAD),
-        Visual::Text | Visual::File { .. } | Visual::Card { .. } => PAD,
+        Visual::Text | Visual::File { .. } | Visual::Card { .. } => spec.density.pad(),
         _ => Vec2::ZERO,
     };
     let mut inner = match visual {
@@ -656,7 +652,7 @@ pub(super) fn layout_group(
     }
     let mut bubble = inner + 2.0 * pad;
     if visual == Visual::Text {
-        bubble.x = bubble.x.max(MIN_TEXT_BUBBLE);
+        bubble.x = bubble.x.max(MIN_TEXT_WIDTH + 2.0 * pad.x);
     }
     RowLayout {
         visual,

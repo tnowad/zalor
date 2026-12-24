@@ -125,7 +125,7 @@ pub type BodyJob = (LayoutJob, Vec<(Range<usize>, String)>);
     clippy::similar_names,
     clippy::too_many_lines
 )] // indices over one text, one pass
-pub fn message_job(body: &MessageBody, p: &Palette, dark: bool, max_width: f32) -> Option<BodyJob> {
+pub fn message_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<BodyJob> {
     let rich = match body {
         MessageBody::Text(t) => RichText::plain(t.clone()),
         MessageBody::RichText(r) => r.clone().sanitized(),
@@ -148,7 +148,7 @@ pub fn message_job(body: &MessageBody, p: &Palette, dark: bool, max_width: f32) 
     let mut line = 0usize;
     let mut number = 0usize;
     let mut at_line_start = true;
-    let mention = mention_color(dark);
+    let mention = p.primary;
     let mut i = 0usize;
     let n = char_starts.len();
     while i < n {
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn message_job_renders_styles_mentions_links_and_emoticons() {
         let p = crate::theme::palette_of(false);
-        let (job, links) = message_job(&MessageBody::RichText(rich()), p, false, 300.0).unwrap();
+        let (job, links) = message_job(&MessageBody::RichText(rich()), p, 300.0).unwrap();
         // The emoticon `:)` is a zero-width marker (its own sprite cell) and its fallback emoji.
         assert_eq!(
             job.text,
@@ -451,7 +451,6 @@ mod tests {
         let (job, links) = message_job(
             &MessageBody::Text("xem https://zalo.me /-heart".into()),
             p,
-            false,
             300.0,
         )
         .unwrap();
@@ -467,7 +466,6 @@ mod tests {
                     duration_s: 0
                 }),
                 p,
-                false,
                 1.0
             )
             .is_none()
