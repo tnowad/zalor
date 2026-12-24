@@ -194,10 +194,15 @@ if full:
         clippy(name, extra)
     step("rustdoc", ["cargo", "doc", "--workspace", "--no-deps", "--locked"],
          env={"RUSTDOCFLAGS": "-D warnings"})
-    step("perf tests", ["cargo", "test", "-p", "zalor-ui", "--locked", "perf_", "--", "--ignored"])
+    # --workspace --all-targets as the tests above: `-p zalor-ui` would build everything again.
+    step("perf tests", ["cargo", "test", "--workspace", "--all-targets", "--locked", "perf_", "--",
+                        "--ignored"])
 
+    # CI runs the two cross checks with warnings denied: code built only there is seen nowhere else.
+    deny_warnings = {"RUSTFLAGS": "-D warnings"}
     if target_installed("wasm32-unknown-unknown"):
-        step("wasm check", ["cargo", "check", "-p", "zalor-web", "--target", "wasm32-unknown-unknown", "--locked"])
+        step("wasm check", ["cargo", "check", "-p", "zalor-web", "--target", "wasm32-unknown-unknown", "--locked"],
+             env=deny_warnings)
     else:
         skipped.append("wasm check (rustup target add wasm32-unknown-unknown)")
 
@@ -211,7 +216,7 @@ if full:
             "AR_aarch64_linux_android": os.path.join(tools, "llvm-ar"),
         }
         step("android check", ["cargo", "check", "-p", "zalor-android", "--target", "aarch64-linux-android",
-                               "--locked"], env=env)
+                               "--locked"], env=dict(env, **deny_warnings))
     else:
         skipped.append("android check (set ANDROID_NDK_HOME and add the aarch64-linux-android target)")
 
@@ -256,6 +261,9 @@ if full:
         else:
             skipped.append(f"packaging: {tool}")
 
+if full:
+    skipped.append("run by CI only: the D-Bus tests, the icon and PKGBUILD version checks, "
+                   "tests on macOS and Windows")
 for what in skipped:
     print(f"skip {what}")
 print(f"{'FAILED: ' + ', '.join(failed) if failed else 'all passed'} ({time.time() - started:.0f}s)")
