@@ -106,7 +106,8 @@ pub fn list_range(mode: LayoutMode, width: f32) -> Rangef {
 
 /// Layout preferences the app keeps between runs (the app crate stores them; see
 /// [`crate::DesktopHooks::prefs_changed`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct UiPrefs {
     /// UI zoom on top of the display's scale factor; 1.0 is 100 %.
     pub zoom: f32,
@@ -217,6 +218,26 @@ pub fn zoom_keys(ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone keeps these in a file of its own.
+    #[test]
+    fn the_layout_is_read_back_as_saved_and_kept_in_range() {
+        let dir = std::env::temp_dir().join(format!("zalor-layout-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("layout.json");
+        assert_eq!(crate::stored::load::<UiPrefs>(&file), UiPrefs::default());
+        let chosen = UiPrefs {
+            zoom: 1.3,
+            sidebar_collapsed: true,
+            ..UiPrefs::default()
+        };
+        crate::stored::save(&file, &chosen).unwrap();
+        assert_eq!(crate::stored::load::<UiPrefs>(&file), chosen);
+        std::fs::write(&file, br#"{"zoom": 90.0}"#).unwrap();
+        let read = crate::stored::load::<UiPrefs>(&file).sanitized();
+        assert_eq!(read.zoom, ZOOM_MAX);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn mode_by_width() {

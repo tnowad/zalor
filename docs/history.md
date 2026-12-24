@@ -132,9 +132,10 @@ on `integrate/round2` and 170 to 215 ms with the history (medians about 200 and 
 runs under load reached 410 ms). The writer's first look after a start takes about 50 ms longer,
 in the background.
 
-The first run writes what the cache holds: 7 to 9 s for 1 000 conversations of 68 messages on
-the loaded machine (3 to 4.5 s measured before on a quieter one), in the background, three
-syncs a conversation. It can be interrupted and is then made again. Quitting waits for it.
+The first run writes what the cache holds, in the background: about 1.2 s for 1 000
+conversations of 68 messages on the loaded machine, sixteen conversations written and synced at a
+time (9 s one after the other). It can be interrupted and is then made again. Quitting waits for
+it. A burst of 1 000 messages over 200 chats is written in about 0.4 s.
 
 The first write, a search of everything, an export and the limit check release the files between
 two conversations or segments, so sign-in and sign-out do not wait for them; a removal meanwhile

@@ -24,7 +24,7 @@ use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LaunchIntent, LoginStorage,
     MessageNotice, NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest,
-    StorageStatus, Waker, link_intent, shell_channel,
+    StorageStatus, UiPrefs, Waker, link_intent, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -323,6 +323,16 @@ fn show_home(home: &Home, headline: &str, newly_hidden: &[&str]) {
     });
 }
 
+/// The layout (the zoom among it), beside the settings.
+const LAYOUT_FILE: &str = "layout.json";
+
+/// The layout of the last run.
+pub(crate) fn layout_prefs(app: &AndroidApp) -> UiPrefs {
+    app.internal_data_path()
+        .map(|dir| stored::load::<UiPrefs>(&dir.join(LAYOUT_FILE)).sanitized())
+        .unwrap_or_default()
+}
+
 /// Hands the backend the stored "Files" preferences. Call before the cache writer starts, which
 /// applies the history limits among them.
 pub(crate) fn apply_file_prefs(app: &AndroidApp) {
@@ -452,6 +462,13 @@ impl DesktopHooks for Hooks {
         // A passcode set just now takes the names off the home screen. Not here: the caller
         // may hold the model's lock. The next `app_prefs` does it.
         hub(|h| h.home_looked = None);
+    }
+
+    fn prefs_changed(&mut self, prefs: &UiPrefs) {
+        let file = hub(|h| h.file.with_file_name(LAYOUT_FILE));
+        if let Err(e) = stored::save(&file, prefs) {
+            log::warn!("the layout is not saved: {e}");
+        }
     }
 
     fn status_changed(&mut self, status: &ShellStatus) {

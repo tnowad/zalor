@@ -74,6 +74,7 @@ Limits to know before you rely on it:
 - Signing out asks first when messages wait to be sent. Another account never sends them.
 - Android: a notification says how many messages were not sent (no names, no text) when that
   happens while the app is away. Waiting messages are in no backup.
+- Android: the chosen zoom is kept after a restart.
 - Drafts now keep pasted pictures and formatting across restarts.
 - Emoji search in Vietnamese and English, with or without accents, `:name` completion,
   favourite emoji, and recent emoji kept between runs.
