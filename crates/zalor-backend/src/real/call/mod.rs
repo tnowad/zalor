@@ -68,6 +68,7 @@ mod group;
 pub(super) mod group_cards;
 mod input;
 mod relay;
+mod route;
 mod signal;
 pub use group::{GroupInput, prepare_group_dial};
 use group::{GroupShare, GroupState, Sig, SigCmd};
@@ -183,6 +184,8 @@ pub struct CallDriver<A> {
     audio_io: A,
     media: Option<Media>,
     socket: Option<UdpSocket>,
+    /// Which way `socket` sends, to notice a network change.
+    route: route::Route,
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
@@ -307,6 +310,7 @@ impl<A: AudioIo> CallDriver<A> {
             audio_io,
             media: None,
             socket: None,
+            route: route::Route::default(),
             ticker: None,
             muted: false,
             held: false,

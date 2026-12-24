@@ -28,6 +28,7 @@ impl<A: AudioIo> CallDriver<A> {
             if let Some(m) = &mut self.media {
                 while let Some(t) = m.relay.poll_transmit() {
                     let Some(socket) = &self.socket else { break };
+                    self.route.sends_to(t.to);
                     if let Err(e) = socket.try_send_to(&t.data, t.to) {
                         log::debug!("call: UDP send to {} failed: {e}", t.to);
                     }
@@ -307,8 +308,23 @@ impl<A: AudioIo> CallDriver<A> {
         audio.is_some_and(|a| a.devices.failed(opening, now))
     }
 
+    /// A new socket for the running call when the network under it changed.
+    pub(super) fn follow_network(&mut self, now: Instant) {
+        if self.socket.is_none() || !self.route.changed(now) {
+            return;
+        }
+        match bind_udp() {
+            Ok(s) => {
+                log::info!("call: the network changed, sending from a new socket");
+                self.socket = Some(s);
+            }
+            Err(e) => log::warn!("call: cannot open a UDP socket: {e}"),
+        }
+    }
+
     pub(super) fn audio_tick(&mut self, now: Instant) {
         self.link_tick(now);
+        self.follow_network(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
         a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);

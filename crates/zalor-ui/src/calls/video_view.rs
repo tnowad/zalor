@@ -27,8 +27,8 @@ use egui::{
     Vec2, pos2, vec2,
 };
 use zalor_model::{
-    Call, CallMember, CallMemberState, CallPhase, GroupCall, ScreenSource, State, Timestamp,
-    VideoFeed, VideoSource,
+    Call, CallLink, CallMember, CallMemberState, CallPhase, GroupCall, ScreenSource, State,
+    Timestamp, VideoFeed, VideoSource,
 };
 
 use crate::call_bar::{self, CallAction, filled};
@@ -370,6 +370,9 @@ impl VideoView {
                     (c.flip_camera)();
                 }
             }
+        }
+        if self.remote.handle.is_some() && call.group.is_none() {
+            connection_pill(ui, controls.min.y, call);
         }
         if call.sharing {
             action = action.or(self.sharing_line(ui, stage));
@@ -916,6 +919,26 @@ impl VideoView {
                 }
             });
     }
+}
+
+/// Over the peer's picture, which otherwise says nothing of it: the connection is poor.
+fn connection_pill(ui: &Ui, bottom: f32, call: &Call) {
+    let key = match call.link {
+        CallLink::Good => return,
+        CallLink::PeerUnstable => "call.peer_unstable",
+        CallLink::OwnUnstable => "call.own_unstable",
+        CallLink::Reconnecting => "call.reconnecting",
+    };
+    let painter = ui.painter();
+    let galley =
+        painter.layout_no_wrap(t(key).to_owned(), theme::semibold(text::SMALL), overlay::FG);
+    let size = galley.size() + vec2(2.0 * space::L, space::M);
+    let rect = Rect::from_center_size(
+        pos2(ui.max_rect().center().x, bottom - size.y / 2.0 - space::M),
+        size,
+    );
+    painter.rect_filled(rect, size.y / 2.0, status::CAUTION);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, overlay::FG);
 }
 
 /// The peer's avatar, name and state where its picture would be.

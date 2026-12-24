@@ -9,6 +9,9 @@
 - A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
   system allows it), and Android goes to picture in picture when you leave the app, both with
   mute, camera and hang up.
+- Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
+  before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
+  when the network changes, and shows a poor connection over the video too.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

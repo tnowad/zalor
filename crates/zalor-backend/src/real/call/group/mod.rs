@@ -426,6 +426,7 @@ impl<A: AudioIo> CallDriver<A> {
         if let Some(s) = self.group_state.as_mut().and_then(|g| g.session.as_mut()) {
             while let Some(t) = s.poll_transmit() {
                 let Some(socket) = &self.socket else { break };
+                self.route.sends_to(t.to);
                 if let Err(e) = socket.try_send_to(&t.data, t.to) {
                     log::debug!("call: UDP send to {} failed: {e}", t.to);
                 }
@@ -598,6 +599,7 @@ impl<A: AudioIo> CallDriver<A> {
 
     /// One 20 ms step of a group call: our frame out, every member's mixed to the speaker.
     pub(super) fn group_audio_tick(&mut self, now: Instant) {
+        self.follow_network(now);
         let Some(g) = &mut self.group_state else {
             return;
         };
