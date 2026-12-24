@@ -1385,7 +1385,7 @@ mod tests {
         let file = root.join("theirs.zalorbak");
         fs::write(&file, archive).unwrap();
         let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
-        let (runner, model) = new_runner(&dirs, &mine);
+        let (runner, _model) = new_runner(&dirs, &mine);
         runner.start(BackupRequest::Restore {
             path: file,
             password: zalor_ui::Password::default(),
