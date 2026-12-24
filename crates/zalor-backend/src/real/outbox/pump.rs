@@ -713,21 +713,18 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
             });
         }
     };
+    // A message never goes without the timer its chat may have: while that is not known (not
+    // read yet, lost with the connection, or being changed) it waits.
+    if !crate::real::vanish::ensure(&live, &conv).await {
+        live.outbox.put_off(key, &live.events, &live.fence);
+        return;
+    }
     // The chat may have changed while the message waited.
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
     }
     if item.encrypted && !e2ee::is_e2ee_chat(&live, &conv) {
         return fail(WAS_ENCRYPTED);
-    }
-    // What waited may go before the disappearing-message times of this sign-in are read.
-    // Without them it waits: a message never goes without the timer its chat may have.
-    if item.backlog && !live.vanish.is_known(&conv) {
-        crate::real::vanish::load(&live).await;
-        if !live.vanish.is_known(&conv) {
-            live.outbox.put_off(key, &live.events, &live.fence);
-            return;
-        }
     }
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");

@@ -2386,6 +2386,7 @@ err.file_back = the upload answered with a file
 err.photo_back = the upload answered with a photo
 err.e2ee_forward_kind = This kind of message cannot be sent end-to-end encrypted.
 err.e2ee_forward_plain = Attachments of an end-to-end encrypted chat cannot be forwarded to chats without encryption.
+err.ttl_unknown = Not sent: the disappearing-message setting of this chat could not be checked. Try again.
 err.bank_e2ee = Bank cards cannot be sent end-to-end encrypted.
 err.video_link = the video upload answered without a link
 err.video_unclean = the location and device details could not be removed, so the file was not sent

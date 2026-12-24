@@ -687,4 +687,5 @@ mod startup;
 mod sync;
 mod todo_board;
 mod unusable_session;
+mod vanish_send;
 mod versions;

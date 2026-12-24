@@ -492,11 +492,12 @@ impl Outbox {
         }
     }
 
-    /// Whether there is a connection. Coming back, what waited is tried at once.
-    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) {
+    /// Whether there is a connection. Coming back, what waited is tried at once. Returns whether
+    /// that changed.
+    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) -> bool {
         let mut inner = self.lock();
         if inner.online == online {
-            return;
+            return false;
         }
         inner.online = online;
         if online {
@@ -514,6 +515,7 @@ impl Outbox {
         announce(&inner, events, fence);
         drop(inner);
         self.wake.notify_one();
+        true
     }
 
     /// What the user does with a queued message.

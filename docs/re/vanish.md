@@ -75,6 +75,18 @@ locked durations), community detection (the model has no community kind), the in
 "introduced" flag across restarts, `qmsgTTL` of an encrypted reply (0), the
 `ttlmsg` table (expired ids are forgotten once removed).
 
+**When a time counts as known.** No message goes while its chat's time is not: before the
+server's list is read, after the connection was lost until it is read again (the PC reads it
+again too, id 12022), and while a change of that chat is on its way. A list asked for before a
+change does not undo it, and after a change whose answer was lost the list is read again. A
+queued message waits; a task's message, a forward into an encrypted chat and a forward with a
+note fail and say so. `zalor send` reads the list first and sends nothing if it cannot. A change
+the server refuses leaves the old time, which what waited then takes.
+
+**Still sent without the chat's time:** a plain forward (`ttl` 0 is inferred,
+`message-actions.md`) and a bank card (the call has no `ttl` field that is known). Whether the
+official client does the same is not known.
+
 E2EE sends carry the same `ttl` in every entry: PC's `buildMsgParams` passes the send's options
 to `buildParams`, which writes `ttl = opts.ttl ?? 0` (`compact-app-pc.6e40982504e66f1664fe.js`,
 `iiq4.f`). **Unverified live**, including whether the server deletes such a message.
