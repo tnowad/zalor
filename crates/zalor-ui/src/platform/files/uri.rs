@@ -1,8 +1,11 @@
 //! File URIs copied from a file manager (`text/uri-list`, GNOME's `x-special/gnome-copied-files`)
 //! as they arrive in a text paste.
 
+#[cfg(any(not(target_os = "android"), test))]
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+#[cfg(any(not(target_os = "android"), test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 /// The files named by pasted `text`, or empty when the text is not a list of `file://` URIs of
 /// files that exist (ordinary text must stay ordinary text).
@@ -45,7 +48,8 @@ pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(path))
 }
 
-/// `file://` URI of an absolute `path`, percent-encoded.
+/// `file://` URI of an absolute `path`, percent-encoded. Only the desktop hands these out.
+#[cfg(any(not(target_os = "android"), test))]
 pub fn uri_from_path(path: &Path) -> String {
     #[cfg(unix)]
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();

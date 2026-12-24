@@ -16,7 +16,8 @@ fn file() -> Option<PathBuf> {
     None
 }
 
-/// The remembered folder, if it still exists.
+/// The remembered folder, if it still exists. Android's pickers have no folder to start in.
+#[cfg(not(target_os = "android"))]
 pub fn get() -> Option<PathBuf> {
     let mut last = LAST.lock().ok()?;
     if !last.0 {
@@ -50,6 +51,7 @@ pub fn dir_of(path: &Path) -> Option<PathBuf> {
     }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn read(file: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let line = text.lines().next()?.trim();
