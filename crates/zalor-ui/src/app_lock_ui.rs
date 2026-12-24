@@ -188,6 +188,8 @@ pub struct AppLock {
     check: Option<Receiver<Verdict>>,
     dialog: Option<Dialog>,
     logout_confirm: bool,
+    /// The window just locked: the passcode field takes the keyboard from whatever had it.
+    grab_focus: bool,
     toast: Toast,
 }
 
@@ -208,6 +210,7 @@ impl AppLock {
             check: None,
             dialog: None,
             logout_confirm: false,
+            grab_focus: true,
             toast: Toast::default(),
         };
         publish(lock.locked);
@@ -227,6 +230,7 @@ impl AppLock {
         self.check = None;
         self.logout_confirm = false;
         if locked {
+            self.grab_focus = true;
             self.dialog = None;
         }
     }
@@ -356,6 +360,8 @@ impl AppLock {
         let p = theme::palette(ui);
         let mut action = None;
         let secs = self.lockout_secs(now);
+        // The passcode field, while it can be typed into.
+        let mut field = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(p.page_bg))
             .show(ui, |ui| {
@@ -394,7 +400,7 @@ impl AppLock {
                                     .color(p.text),
                             );
                             ui.add_space(space::XL);
-                            self.input_row(ui, entry, secs.is_some());
+                            field = self.input_row(ui, entry, secs.is_some());
                             ui.add_space(space::M);
                             self.alert_line(ui, secs, p);
                             // At the foot of the window where there is room.
@@ -425,17 +431,29 @@ impl AppLock {
                 None => {}
             }
         }
+        // The field has the keyboard after locking and whenever no control has it; Tab moves
+        // between the lock screen's controls, which are all there is to focus.
+        if let Some(field) = field
+            && !self.logout_confirm
+            && (self.grab_focus || ui.memory(|m| m.focused()).is_none())
+        {
+            self.grab_focus = false;
+            ui.memory_mut(|m| m.request_focus(field));
+            ui.ctx().request_repaint();
+        }
         if self.check.is_some() || self.locked_out.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         action
     }
 
-    /// The passcode field with the "Unlock" button beside it.
-    fn input_row(&mut self, ui: &mut Ui, entry: &LockEntry, locked_out: bool) {
+    /// The passcode field with the "Unlock" button beside it. Returns the field's id while it
+    /// takes input.
+    fn input_row(&mut self, ui: &mut Ui, entry: &LockEntry, locked_out: bool) -> Option<Id> {
         let busy = self.check.is_some();
         let enabled = !locked_out && !busy;
         let mut submit = false;
+        let mut id = None;
         let width = ui.available_width().min(320.0 + 2.0 * space::L) - 2.0 * space::L;
         let height = input_mode::target(ui.ctx(), 32.0);
         ui.allocate_ui_with_layout(
@@ -453,12 +471,13 @@ impl AppLock {
                 if field.changed() {
                     self.alert = false;
                 }
-                if field.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                // A one-line field gives the focus up on Enter.
+                if (field.has_focus() || field.lost_focus())
+                    && ui.input(|i| i.key_pressed(Key::Enter))
+                {
                     submit = true;
                 }
-                if enabled && !field.has_focus() && self.check.is_none() && !self.logout_confirm {
-                    field.request_focus();
-                }
+                id = enabled.then_some(field.id);
                 let ready = enabled && is_well_formed(&self.input);
                 if Button::primary(t("applock.unlock"))
                     .enabled(ready)
@@ -472,6 +491,7 @@ impl AppLock {
         if submit {
             self.submit(entry);
         }
+        id
     }
 
     /// The line under the field: the lockout and its countdown, or "Wrong passcode".
@@ -937,6 +957,145 @@ mod tests {
         else {
             panic!("not locked out");
         };
+    }
+
+    /// The lock screen as drawn frame after frame.
+    struct Screen {
+        ctx: Context,
+        state: State,
+        entry: LockEntry,
+        time: f64,
+    }
+
+    impl Screen {
+        fn new() -> Self {
+            let ctx = Context::default();
+            crate::fonts::install(&ctx);
+            let mut state = State::new();
+            state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+                user_id: zalor_model::UserId::new("42"),
+                display_name: "Lan".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+            let entry = LockEntry::with_iterations("1234", [3; SALT_LEN], 20);
+            Self {
+                ctx,
+                state,
+                entry,
+                time: 0.0,
+            }
+        }
+
+        fn frame(&mut self, lock: &mut AppLock, events: Vec<egui::Event>) {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(800.0, 600.0),
+                )),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let (state, entry) = (&self.state, &self.entry);
+            let mut output = self.ctx.run_ui(input, |ui| {
+                lock.screen(ui, state, Some(entry));
+            });
+            output.textures_delta.clear();
+        }
+
+        fn press(&mut self, lock: &mut AppLock, key: Key, modifiers: egui::Modifiers) {
+            for pressed in [true, false] {
+                self.frame(
+                    lock,
+                    vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    }],
+                );
+            }
+        }
+
+        fn typed(&mut self, lock: &mut AppLock, text: &str) {
+            self.frame(lock, vec![egui::Event::Text(text.to_owned())]);
+        }
+
+        fn focused(&self) -> Option<Id> {
+            self.ctx.memory(|m| m.focused())
+        }
+    }
+
+    fn locked_screen() -> (Screen, AppLock) {
+        let mut screen = Screen::new();
+        let mut lock = AppLock::new(&LockStore::default());
+        assert!(lock.lock_now("42", &store_with("42", "1234")));
+        screen.frame(&mut lock, vec![]);
+        screen.frame(&mut lock, vec![]);
+        (screen, lock)
+    }
+
+    #[test]
+    fn typing_after_locking_goes_to_the_passcode_even_if_something_else_had_the_keyboard() {
+        let mut screen = Screen::new();
+        let mut lock = AppLock::new(&LockStore::default());
+        let behind = Id::new("behind");
+        screen.ctx.memory_mut(|m| m.request_focus(behind));
+        assert!(lock.lock_now("42", &store_with("42", "1234")));
+        screen.frame(&mut lock, vec![]);
+        assert_ne!(screen.focused(), Some(behind));
+        screen.typed(&mut lock, "12");
+        assert_eq!(lock.input, "12");
+    }
+
+    #[test]
+    fn tab_reaches_unlock_and_log_out_and_comes_back() {
+        let (mut screen, mut lock) = locked_screen();
+        let field = screen.focused().expect("the passcode field");
+        screen.typed(&mut lock, "1234");
+        let mut seen = vec![field];
+        for _ in 0..6 {
+            screen.press(&mut lock, Key::Tab, egui::Modifiers::NONE);
+            let now = screen.focused().expect("something on the lock screen");
+            if !seen.contains(&now) {
+                seen.push(now);
+            }
+        }
+        assert_eq!(seen.len(), 3, "the field, Unlock and Log out");
+        // Backwards too.
+        for _ in 0..3 {
+            screen.press(&mut lock, Key::Tab, egui::Modifiers::SHIFT);
+            assert!(seen.contains(&screen.focused().expect("focus")));
+        }
+    }
+
+    #[test]
+    fn enter_unlocks_and_log_out_asks_first() {
+        let (mut screen, mut lock) = locked_screen();
+        screen.typed(&mut lock, "1234");
+        screen.press(&mut lock, Key::Enter, egui::Modifiers::NONE);
+        for _ in 0..200 {
+            if !lock.is_locked() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            screen.frame(&mut lock, vec![]);
+        }
+        assert!(!lock.is_locked());
+
+        // Log out from the keyboard opens the question; one key press never logs out.
+        let (mut screen, mut lock) = locked_screen();
+        screen.press(&mut lock, Key::Tab, egui::Modifiers::NONE);
+        screen.press(&mut lock, Key::Enter, egui::Modifiers::NONE);
+        assert!(lock.logout_confirm, "asked");
+        screen.press(&mut lock, Key::Escape, egui::Modifiers::NONE);
+        screen.frame(&mut lock, vec![]);
+        assert!(!lock.logout_confirm);
+        screen.typed(&mut lock, "7");
+        assert_eq!(lock.input, "7", "the keyboard is back in the field");
     }
 
     #[test]
