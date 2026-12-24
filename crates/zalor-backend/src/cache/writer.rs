@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::organizer::Organizer;
+use zalor_model::organizer::arrange::Arrangement;
 use zalor_model::storage::HistoryKeep;
 use zalor_model::{
     CachedMessages, ClientEvent, ConvId, HistoryOp, MAX_CACHED_CONVERSATIONS, MessageBody, Profile,
@@ -18,7 +19,7 @@ use zalor_ui::SharedModel;
 use super::history::{Agreed, History, Limits};
 use super::marks::Unacknowledged;
 use super::store::{
-    self, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
+    self, ARRANGEMENT, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
     sync_dir, write_file, write_files,
 };
 use super::{
@@ -57,6 +58,7 @@ struct Disk {
     rows: Option<Digest>,
     people: Option<Digest>,
     organizer: Option<Digest>,
+    arrangement: Option<Digest>,
     /// The conversation files that are there, by name.
     chats: HashMap<String, Option<Digest>>,
     made: HashMap<ConvId, Made>,
@@ -150,6 +152,7 @@ impl Disk {
             rows: Digest::of_file(&dir.join(ROWS)),
             people: Digest::of_file(&dir.join(PEOPLE)),
             organizer: Digest::of_file(&dir.join(ORGANIZER)),
+            arrangement: Digest::of_file(&dir.join(ARRANGEMENT)),
             salt: salt.unwrap_or_else(store::new_salt),
             chats,
             dir,
@@ -265,6 +268,7 @@ impl Disk {
             && whole(self.dir.join(ROWS), self.rows)
             && whole(self.dir.join(PEOPLE), self.people)
             && whole(self.dir.join(ORGANIZER), self.organizer)
+            && whole(self.dir.join(ARRANGEMENT), self.arrangement)
             && self
                 .chats
                 .iter()
@@ -458,6 +462,24 @@ impl Disk {
         Ok(())
     }
 
+    fn write_arrangement(&mut self, arrangement: &Arrangement) -> io::Result<()> {
+        if !arrangement.is_empty() {
+            let bytes = encode(arrangement)?;
+            Self::part(
+                &self.dir,
+                ARRANGEMENT,
+                &mut self.arrangement,
+                &mut self.unsynced,
+                &bytes,
+            )?;
+        } else if self.arrangement.is_some() {
+            store::remove_path(&self.dir.join(ARRANGEMENT));
+            self.arrangement = None;
+            self.unsynced = true;
+        }
+        Ok(())
+    }
+
     /// [`Self::write`] under `files`, which is let go between the steps so that a sign-in or
     /// a removal does not wait for all of it. Also returns whether the write stopped because
     /// account files were removed meanwhile.
@@ -488,6 +510,7 @@ impl Disk {
         }
         pause()?;
         self.write_organizer(&head.organizer)?;
+        self.write_arrangement(&head.arrangement)?;
         let index = encode(&Index::of(head, &self.salt))?;
         Self::part(
             &self.dir,

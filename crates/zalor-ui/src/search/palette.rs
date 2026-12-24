@@ -61,6 +61,8 @@ const ACTIONS: &[Action] = &[
     Action::NewGroup,
     Action::OpenWindow,
     Action::FocusSearch,
+    Action::FilterUnread,
+    Action::OpenFilters,
     Action::ToggleSidebar,
     Action::OpenSettings,
     Action::ShowShortcuts,

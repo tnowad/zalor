@@ -1,0 +1,475 @@
+//! What the list shows: the tab or folder chosen, its rows, and the tabs (or, where the column
+//! is wide, the side list) to choose it with.
+#![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
+
+use super::rows::{elided, format};
+use super::*;
+use zalor_model::organizer::arrange::Slot;
+use zalor_model::{SpecialChat, organizer::arrange::Arrangement};
+
+/// From this width of the column the folders stand beside the list instead of above it.
+pub(super) const SIDE_MIN: f32 = 480.0;
+/// The side list's width.
+const SIDE_WIDTH: f32 = 148.0;
+
+/// The icons a folder can have; [`zalor_model::organizer::arrange::Folder::icon`] is an index.
+pub(crate) const FOLDER_ICONS: [&str; 12] = [
+    icons::FOLDER,
+    icons::BRIEFCASE,
+    icons::STAR,
+    icons::USERS,
+    icons::USER,
+    icons::USERS_THREE,
+    icons::TAG_SIMPLE,
+    icons::BELL,
+    icons::LIGHTNING,
+    icons::CHAT_CIRCLE,
+    icons::SMILEY,
+    icons::BANK,
+];
+
+pub(crate) fn folder_icon(at: u8) -> &'static str {
+    FOLDER_ICONS
+        .get(usize::from(at))
+        .copied()
+        .unwrap_or(icons::FOLDER)
+}
+
+/// One tab, as it is drawn.
+pub(super) struct Tab {
+    pub slot: Slot,
+    pub name: String,
+    pub icon: &'static str,
+    /// Conversations with something unread.
+    pub unread: usize,
+}
+
+/// The tabs' unread figures, for the model changes they were counted at.
+#[derive(Default)]
+pub(super) struct Counts {
+    at: Option<(u64, u64)>,
+    by: Vec<(Slot, usize)>,
+}
+
+impl Counts {
+    fn refresh(&mut self, state: &State, slots: &[Slot]) {
+        let at = (state.changes(), state.data_epoch());
+        if self.at == Some(at) && slots.iter().all(|s| self.by.iter().any(|(t, _)| t == s)) {
+            return;
+        }
+        self.at = Some(at);
+        self.by = slots
+            .iter()
+            .map(|slot| (*slot, unread_in(state, *slot)))
+            .collect();
+    }
+
+    fn of(&self, slot: Slot) -> usize {
+        self.by
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map_or(0, |(_, n)| *n)
+    }
+}
+
+fn unread_in(state: &State, slot: Slot) -> usize {
+    match slot {
+        Slot::Focused => state.unread_in(ChatTab::Focused),
+        Slot::Other => state.unread_in(ChatTab::Other),
+        Slot::MediaBox => official(state).filter(|c| c.has_unread()).count(),
+        Slot::Folder(id) => state.arrangement().folder(id).map_or(0, |f| {
+            state.matching(&f.rules).filter(|c| c.has_unread()).count()
+        }),
+    }
+}
+
+/// The Official Accounts, as the Media Box tab lists them.
+fn official(state: &State) -> impl Iterator<Item = &Conversation> {
+    state.conversations().filter(|c| {
+        matches!(c.special, SpecialChat::Official { .. })
+            && !state.is_hidden(&c.id)
+            && !state.is_set_aside(&c.id)
+    })
+}
+
+/// Whether the tab `slot` is there to be chosen.
+fn offered(state: &State, arrangement: &Arrangement, slot: Slot) -> bool {
+    match slot {
+        Slot::Focused => true,
+        Slot::Other => state.privacy().separate_tabs(),
+        Slot::MediaBox => arrangement.media_box_tab && !state.organizer().media_box_off,
+        Slot::Folder(id) => arrangement.folder(id).is_some(),
+    }
+}
+
+/// The name of a tab. "Focused" is "All" while there is no "Other" to set it apart from.
+pub(crate) fn slot_name(state: &State, slot: Slot) -> (String, &'static str) {
+    match slot {
+        Slot::Focused if state.privacy().separate_tabs() => {
+            (t("chats.focused").to_owned(), icons::CHAT_CIRCLE)
+        }
+        Slot::Focused => (t("chats.all").to_owned(), icons::CHAT_CIRCLE),
+        Slot::Other => (t("chats.other").to_owned(), icons::CHAT_CIRCLE_DOTS),
+        Slot::MediaBox => (t("mediabox.title").to_owned(), icons::FOLDER),
+        Slot::Folder(id) => state.arrangement().folder(id).map_or_else(
+            || (String::new(), icons::FOLDER),
+            |f| (f.name.clone(), folder_icon(f.icon)),
+        ),
+    }
+}
+
+impl ChatList {
+    /// The tabs there are now, in the user's order; a chosen one that has gone is left for the
+    /// first. None while there is nothing to choose between.
+    pub(super) fn tabs_now(&mut self, state: &State) -> Vec<Tab> {
+        let arrangement = state.arrangement();
+        let mut slots = arrangement.slots();
+        slots.retain(|s| offered(state, arrangement, *s));
+        if slots.len() < 2 {
+            self.view = Slot::Focused;
+            return Vec::new();
+        }
+        if !slots.contains(&self.view) {
+            self.view = Slot::Focused;
+        }
+        self.counts.refresh(state, &slots);
+        slots
+            .into_iter()
+            .map(|slot| {
+                let (name, icon) = slot_name(state, slot);
+                Tab {
+                    slot,
+                    name,
+                    icon,
+                    unread: self.counts.of(slot),
+                }
+            })
+            .collect()
+    }
+
+    /// The priority tab the chosen view stands for.
+    pub(super) fn priority_tab(&self) -> ChatTab {
+        if self.view == Slot::Other {
+            ChatTab::Other
+        } else {
+            ChatTab::Focused
+        }
+    }
+
+    pub(super) fn choose(&mut self, slot: Slot) {
+        if self.view != slot || self.folder.is_some() {
+            self.view = slot;
+            self.folder = None;
+        }
+    }
+
+    /// The lines of the list, top to bottom.
+    pub(super) fn lines<'a>(&self, state: &'a State) -> Vec<Line<'a>> {
+        let filters = self.filters;
+        let wanted = |c: &&Conversation| filters.passes(state, c);
+        let conv = |c| Line::Conv(c);
+        if let Some(folder) = self.folder {
+            return folder
+                .members(state, self.priority_tab())
+                .filter(wanted)
+                .map(conv)
+                .collect();
+        }
+        match self.view {
+            Slot::MediaBox => return official(state).filter(wanted).map(conv).collect(),
+            Slot::Folder(id) => {
+                let Some(folder) = state.arrangement().folder(id) else {
+                    return Vec::new();
+                };
+                return state.matching(&folder.rules).filter(wanted).map(conv).collect();
+            }
+            Slot::Focused | Slot::Other => {}
+        }
+        let plain = filters.is_empty();
+        let mut lines: Vec<Line<'a>> = state
+            .chat_list_folding(self.priority_tab(), plain)
+            .into_iter()
+            .filter_map(|e| match e {
+                ListEntry::Conversation(c) => wanted(&c).then_some(Line::Conv(c)),
+                ListEntry::Strangers { .. }
+                    if filters.label.is_some() || filters.mentions.is_some() =>
+                {
+                    None
+                }
+                ListEntry::Strangers { unread: 0, .. } if filters.unread => None,
+                // A filtered list is of chats; only "Unread" keeps the line.
+                ListEntry::Strangers { .. }
+                    if filters.unanswered
+                        || filters.waiting
+                        || filters.kind != ChatKind::Any =>
+                {
+                    None
+                }
+                ListEntry::Strangers {
+                    count,
+                    unread,
+                    newest,
+                } => Some(Line::Folder {
+                    folder: Folder::Strangers,
+                    count,
+                    unread,
+                    newest,
+                }),
+                ListEntry::MediaBox {
+                    count,
+                    unread,
+                    newest,
+                } => Some(Line::Folder {
+                    folder: Folder::MediaBox,
+                    count,
+                    unread,
+                    newest,
+                }),
+            })
+            .collect();
+        if plain && self.view == Slot::Focused {
+            for folder in [Folder::Snoozed, Folder::Archive] {
+                let mut members = folder.members(state, ChatTab::Focused);
+                let Some(newest) = members.next() else {
+                    continue;
+                };
+                let mut count = 1;
+                let mut unread = u32::from(newest.has_unread());
+                for c in members {
+                    count += 1;
+                    unread += u32::from(c.has_unread());
+                }
+                lines.push(Line::Folder {
+                    folder,
+                    count,
+                    unread,
+                    newest,
+                });
+            }
+        }
+        lines
+    }
+
+    /// The row of tabs with the filter button at its right, or (`beside`) with only the name of
+    /// what the side list has chosen.
+    pub(super) fn tab_row(&mut self, ui: &mut Ui, state: &State, tabs: &[Tab], beside: bool) {
+        let p = theme::palette(ui);
+        let height = tab_height(ui);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        // The filter button first: the tabs take what it leaves.
+        let room = if tabs.is_empty() {
+            rect
+        } else {
+            rect.with_min_x(rect.min.x + rect.width() * 0.5)
+        };
+        let open = std::mem::take(&mut self.open_filters);
+        let (pick, left) = label_filter(ui, state, self.filters, room, open);
+        if let Some(pick) = pick {
+            self.picked(state, pick);
+        }
+        let strip = Rect::from_min_max(
+            Pos2::new(rect.min.x + HEADER_INSET - 6.0, rect.min.y),
+            Pos2::new(left - space::M, rect.max.y),
+        );
+        if beside {
+            let (name, _) = slot_name(state, self.view);
+            let mut job = LayoutJob::default();
+            job.append(
+                &name,
+                0.0,
+                format(theme::semibold(crate::tokens::text::BODY), p.text),
+            );
+            let galley = elided(ui, job, strip.width().max(20.0));
+            ui.painter().galley(
+                Pos2::new(strip.min.x + 6.0, rect.center().y - galley.size().y / 2.0),
+                galley,
+                Color32::PLACEHOLDER,
+            );
+        } else if !tabs.is_empty() {
+            let moved = std::mem::replace(&mut self.shown_view, self.view) != self.view;
+            let mut chosen = None;
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+            child.spacing_mut().item_spacing.x = 0.0;
+            let scrolled = ScrollArea::horizontal()
+                .id_salt("chat-tabs")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(&mut child, |ui| {
+                    ui.horizontal(|ui| {
+                        for tab in tabs {
+                            if strip_tab(ui, tab, tab.slot == self.view, height, moved) {
+                                chosen = Some(tab.slot);
+                            }
+                        }
+                    });
+                });
+            finger_scroll(&child, &scrolled);
+            if let Some(slot) = chosen {
+                self.choose(slot);
+            }
+        }
+        ui.painter().hline(
+            rect.x_range(),
+            rect.max.y - 0.5,
+            egui::Stroke::new(1.0, p.divider),
+        );
+    }
+
+    /// The side list at the left of `area`; returns what is left for the chats.
+    pub(super) fn side_list(&mut self, ui: &mut Ui, tabs: &[Tab], area: Rect) -> Rect {
+        let p = theme::palette(ui);
+        let side = area.with_max_x(area.min.x + SIDE_WIDTH);
+        ui.painter().vline(
+            side.max.x - 0.5,
+            side.y_range(),
+            egui::Stroke::new(1.0, p.divider),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(side));
+        let height = input_mode::target(ui.ctx(), size::CONTROL);
+        let mut chosen = None;
+        let scrolled = ScrollArea::vertical()
+            .id_salt("chat-side")
+            .auto_shrink(false)
+            .show(&mut child, |ui| {
+                ui.spacing_mut().item_spacing.y = space::XXS;
+                for tab in tabs {
+                    if side_entry(ui, tab, tab.slot == self.view, height) {
+                        chosen = Some(tab.slot);
+                    }
+                }
+            });
+        finger_scroll(&child, &scrolled);
+        if let Some(slot) = chosen {
+            self.choose(slot);
+        }
+        area.with_min_x(side.max.x)
+    }
+}
+
+/// One tab of the strip: its name, and a dot (the priority tabs) or the number of unread chats.
+fn strip_tab(ui: &mut Ui, tab: &Tab, active: bool, height: f32, moved: bool) -> bool {
+    let p = theme::palette(ui);
+    let color = if active { p.primary } else { p.text_secondary };
+    let font = theme::semibold(crate::tokens::text::BODY);
+    let mut job = LayoutJob::default();
+    job.append(&tab.name, 0.0, format(font, color));
+    let galley = elided(ui, job, 160.0);
+    let count = matches!(tab.slot, Slot::Folder(_) | Slot::MediaBox) && tab.unread > 0;
+    let number = count.then(|| {
+        ui.painter().layout_no_wrap(
+            tab.unread.to_string(),
+            theme::regular(crate::tokens::text::CAPTION),
+            p.text_secondary,
+        )
+    });
+    let dot = !count && !active && tab.unread > 0;
+    let extra = number.as_ref().map_or(0.0, |n| n.size().x + space::XS)
+        + if dot { 10.0 } else { 0.0 };
+    let width = galley.size().x + extra;
+    let (hit, _) = ui.allocate_exact_size(vec2(width + 12.0, height), Sense::hover());
+    let response = ui
+        .interact(hit, ui.scope_id().with(("chat-tab", tab.slot_key())), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, &tab.name));
+    focus_ring(ui, &response, hit, radius::SMALL, p.primary);
+    if response.gained_focus() || (active && moved) {
+        response.scroll_to_me(None);
+    }
+    let x = hit.min.x + 6.0;
+    let text_width = galley.size().x;
+    ui.painter().galley(
+        Pos2::new(x, hit.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    if let Some(number) = number {
+        ui.painter().galley(
+            Pos2::new(
+                x + text_width + space::XS,
+                hit.center().y - number.size().y / 2.0,
+            ),
+            number,
+            Color32::PLACEHOLDER,
+        );
+    }
+    if dot {
+        ui.painter().circle_filled(
+            Pos2::new(x + text_width + 6.0, hit.center().y - 5.0),
+            3.5,
+            p.badge,
+        );
+    }
+    if active {
+        let y = hit.max.y - 1.0;
+        ui.painter().line_segment(
+            [Pos2::new(x, y), Pos2::new(x + text_width, y)],
+            egui::Stroke::new(2.0, p.primary),
+        );
+    }
+    response.clicked()
+}
+
+/// One entry of the side list.
+fn side_entry(ui: &mut Ui, tab: &Tab, active: bool, height: f32) -> bool {
+    let p = theme::palette(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, active, &tab.name));
+    let fill = rect.shrink2(vec2(space::S, 0.0));
+    if active {
+        ui.painter()
+            .rect_filled(fill, radius::CARD, p.row_selected);
+    } else if response.hovered() {
+        ui.painter().rect_filled(fill, radius::CARD, p.row_hover);
+    }
+    focus_ring(ui, &response, fill, radius::CARD, p.primary);
+    ui.painter().text(
+        Pos2::new(fill.min.x + 14.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        tab.icon,
+        FontId::proportional(size::ICON),
+        if active { p.primary } else { p.text_secondary },
+    );
+    let number = (tab.unread > 0).then(|| {
+        ui.painter().layout_no_wrap(
+            tab.unread.to_string(),
+            theme::regular(crate::tokens::text::CAPTION),
+            p.text_secondary,
+        )
+    });
+    let mut right = fill.max.x - space::M;
+    if let Some(number) = number {
+        right -= number.size().x;
+        ui.painter().galley(
+            Pos2::new(right, rect.center().y - number.size().y / 2.0),
+            number,
+            Color32::PLACEHOLDER,
+        );
+        right -= space::XS;
+    }
+    let left = fill.min.x + 30.0;
+    let mut job = LayoutJob::default();
+    job.append(
+        &tab.name,
+        0.0,
+        format(theme::regular(crate::tokens::text::BODY), p.text),
+    );
+    let galley = elided(ui, job, (right - left).max(20.0));
+    ui.painter().galley(
+        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    response.clicked()
+}
+
+impl Tab {
+    fn slot_key(&self) -> (u8, u32) {
+        match self.slot {
+            Slot::Focused => (0, 0),
+            Slot::Other => (1, 0),
+            Slot::MediaBox => (2, 0),
+            Slot::Folder(id) => (3, id),
+        }
+    }
+}

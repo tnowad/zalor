@@ -7,7 +7,7 @@ use egui::{Align2, Context, Pos2, RichText, Ui, vec2};
 use zalor_model::group_admin::{AdminWhat, Role};
 use zalor_model::{AdminCommand, ChatTab, ConvId, State};
 
-use crate::chat_list_menu::ListIntent;
+use crate::chat_list_menu::{Bulk, ListIntent};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
@@ -133,11 +133,7 @@ impl Selection {
                         .show(ui)
                         .clicked()
                     {
-                        out.extend(
-                            chosen
-                                .iter()
-                                .map(|c| ListIntent::MarkUnread(c.clone(), false)),
-                        );
+                        out.push(ListIntent::Bulk(Bulk::Read, chosen.clone()));
                         done = true;
                     }
                     if state.privacy().separate_tabs() {
@@ -146,11 +142,7 @@ impl Selection {
                             ChatTab::Other => ("list.move_focused", false),
                         };
                         if Button::secondary(t(label)).enabled(any).show(ui).clicked() {
-                            out.extend(
-                                chosen
-                                    .iter()
-                                    .map(|c| ListIntent::Archive(c.clone(), archive)),
-                            );
+                            out.push(ListIntent::Bulk(Bulk::MoveTab(archive), chosen.clone()));
                             done = true;
                         }
                     }
@@ -164,13 +156,48 @@ impl Selection {
                                     .chain([(None, t("select.no_label"))]);
                                 for (id, text) in labels {
                                     if ui.button(text).clicked() {
-                                        out.push(ListIntent::AssignMany(chosen.clone(), id));
+                                        out.push(ListIntent::Bulk(Bulk::Label(id), chosen.clone()));
                                         done = true;
                                         ui.close();
                                     }
                                 }
                             });
                         });
+                    });
+                    let archived = chosen.iter().all(|c| state.is_archived(c)) && any;
+                    let label = if archived {
+                        "list.unarchive"
+                    } else {
+                        "list.archive"
+                    };
+                    if Button::secondary(t(label)).enabled(any).show(ui).clicked() {
+                        out.push(ListIntent::Bulk(Bulk::Archive(!archived), chosen.clone()));
+                        done = true;
+                    }
+                    ui.add_enabled_ui(any, |ui| {
+                        ui.menu_button(t("mute.mute"), |ui| {
+                            menu_body(ui, |ui| {
+                                if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+                                    out.push(ListIntent::Bulk(Bulk::Mute(choice), chosen.clone()));
+                                    done = true;
+                                    ui.close();
+                                }
+                            });
+                        });
+                        if !state.arrangement().folders.is_empty() {
+                            ui.menu_button(t("folders.add_to"), |ui| {
+                                menu_body(ui, |ui| {
+                                    for f in &state.arrangement().folders {
+                                        if ui.button(&f.name).clicked() {
+                                            let bulk = Bulk::Folder(f.id, true);
+                                            out.push(ListIntent::Bulk(bulk, chosen.clone()));
+                                            done = true;
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                        }
                     });
                     if Button::danger(t("list.delete"))
                         .enabled(any)

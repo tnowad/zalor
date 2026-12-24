@@ -1,0 +1,185 @@
+use super::*;
+use crate::domain::{Account, ConversationKind, IncomingMessage, MessageBody, Preview};
+use crate::event::ClientEvent;
+use crate::ids::UserId;
+use crate::organizer::arrange::{Folder, Slot};
+use crate::{ChatTab, ListEntry};
+
+fn signed_in() -> State {
+    let mut s = State::new();
+    s.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    s.apply(ClientEvent::ConversationsLoaded(
+        [("u:a", 30, false), ("g:b", 20, true), ("u:c", 10, false)]
+            .map(|(id, ts, group)| {
+                let kind = if group {
+                    ConversationKind::Group { member_count: 3 }
+                } else {
+                    ConversationKind::Direct {
+                        peer: UserId::new(id),
+                    }
+                };
+                let mut c = Conversation::new(ConvId::new(id), kind, id);
+                c.last_activity = Timestamp(ts);
+                c.unread = 1;
+                c.last_message = Some(Preview {
+                    sender: UserId::new(if id == "u:c" { "me" } else { "x" }),
+                    text: "hi".into(),
+                    ts: Timestamp(ts),
+                });
+                c
+            })
+            .to_vec(),
+    ));
+    s
+}
+
+fn listed(s: &State) -> Vec<String> {
+    s.chat_list(ChatTab::Focused)
+        .into_iter()
+        .filter_map(|e| match e {
+            ListEntry::Conversation(c) => Some(c.id.as_str().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn receive(s: &mut State, conv: &str, ts: i64) {
+    s.apply(ClientEvent::MessageReceived {
+        conv: ConvId::new(conv),
+        message: IncomingMessage {
+            server_id: MsgId::new(format!("{conv}-{ts}")),
+            local_id: None,
+            sender: UserId::new("x"),
+            ts: Timestamp(ts),
+            body: MessageBody::Text("new".into()),
+            reactions: crate::reactions::Reactions::default(),
+        },
+    });
+}
+
+#[test]
+fn an_archived_chat_leaves_list_and_counts_and_a_message_brings_it_back() {
+    let mut s = signed_in();
+    let a = ConvId::new("u:a");
+    assert!(s.set_archived(&a, true));
+    assert_eq!(listed(&s), ["g:b", "u:c"]);
+    assert_eq!(s.total_unread(), 2);
+    receive(&mut s, "u:a", 40);
+    assert!(!s.is_archived(&a));
+    assert_eq!(listed(&s), ["u:a", "g:b", "u:c"]);
+}
+
+#[test]
+fn an_archive_that_stays_is_not_woken_and_the_choice_reaches_those_archived_now() {
+    let mut s = signed_in();
+    let (a, b) = (ConvId::new("u:a"), ConvId::new("g:b"));
+    s.set_archived(&a, true);
+    receive(&mut s, "u:a", 40);
+    // It came back before the choice changed: it stays back.
+    s.set_archived(&b, true);
+    s.set_archive_stays(true);
+    assert!(!s.is_archived(&a));
+    receive(&mut s, "g:b", 50);
+    assert!(s.is_archived(&b));
+}
+
+#[test]
+fn a_snoozed_chat_comes_back_to_the_top_once() {
+    let mut s = signed_in();
+    let c = ConvId::new("u:c");
+    assert!(s.snooze_chat(&c, Timestamp(100)));
+    assert_eq!(listed(&s), ["u:a", "g:b"]);
+    assert_eq!(s.next_snooze(), Some(Timestamp(100)));
+    assert!(s.take_due_snoozes(Timestamp(99)).is_empty());
+    let due = s.take_due_snoozes(Timestamp(100));
+    assert_eq!(due.len(), 1);
+    assert_eq!(listed(&s), ["u:c", "u:a", "g:b"]);
+    assert!(s.woken(&c).is_some());
+    assert!(s.take_due_snoozes(Timestamp(200)).is_empty());
+    let _ = s.open_conversation(&c);
+    assert!(s.woken(&c).is_none());
+    // Opening does not take its place away.
+    assert_eq!(listed(&s)[0], "u:c");
+}
+
+#[test]
+fn hidden_chats_are_in_no_folder_count_or_snooze() {
+    let mut s = signed_in();
+    let a = ConvId::new("u:a");
+    s.snooze_message(&a, &MsgId::new("m"), Timestamp(10));
+    let rules = FolderRules {
+        kind: ChatKind::People,
+        ..FolderRules::default()
+    };
+    assert_eq!(s.matching(&rules).count(), 2);
+    let _ = s.hide_conversation(&a, true);
+    assert_eq!(s.matching(&rules).count(), 1);
+    assert!(s.snoozes().is_empty());
+    assert!(!s.snooze_chat(&a, Timestamp(20)));
+    assert!(s.take_due_snoozes(Timestamp(50)).is_empty());
+    assert!(s.woken(&a).is_none());
+}
+
+#[test]
+fn folder_rules_combine_and_chosen_chats_are_added() {
+    let mut s = signed_in();
+    let mut rules = FolderRules {
+        kind: ChatKind::Groups,
+        ..FolderRules::default()
+    };
+    rules.chats.insert(ConvId::new("u:c"));
+    let ids: Vec<_> = s.matching(&rules).map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["g:b", "u:c"]);
+    let now = Timestamp(1);
+    let _ = s.create_label("work", "#D91B1B", now);
+    let id = s.labels()[0].id;
+    let _ = s.assign_label(&ConvId::new("u:a"), Some(id));
+    let rules = FolderRules {
+        labels: [id].into(),
+        ..FolderRules::default()
+    };
+    assert_eq!(s.matching(&rules).count(), 1);
+    assert_eq!(s.matching(&FolderRules::default()).count(), 0);
+}
+
+#[test]
+fn their_message_is_last() {
+    let s = signed_in();
+    let of = |id| s.their_message_is_last(s.conversation(&ConvId::new(id)).unwrap());
+    assert!(of("u:a"));
+    assert!(!of("u:c"));
+}
+
+#[test]
+fn the_tabs_keep_the_users_order_and_it_goes_at_sign_out() {
+    let mut s = signed_in();
+    let id = s
+        .arrange(|a| {
+            a.put_folder(Folder {
+                name: "  Work  ".into(),
+                ..Folder::default()
+            })
+        })
+        .flatten()
+        .unwrap();
+    s.arrange(|a| a.move_slot(Slot::Folder(id), false));
+    assert_eq!(
+        s.arrangement().slots(),
+        [Slot::Focused, Slot::Other, Slot::Folder(id), Slot::MediaBox]
+    );
+    assert_eq!(s.arrangement().folder(id).unwrap().name, "Work");
+    let restored = {
+        let snapshot = s.snapshot(10).unwrap();
+        let mut t = signed_in();
+        t.restore(snapshot);
+        t.arrangement().clone()
+    };
+    assert!(restored == *s.arrangement());
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(s.arrangement().is_empty());
+}

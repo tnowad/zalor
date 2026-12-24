@@ -388,6 +388,8 @@ pub enum NoticeKind {
     Reaction,
     /// A friend's birthday is today.
     Birthday,
+    /// A snooze the user set is over: a muted chat does not hold it back.
+    Snooze,
 }
 
 /// A call event for a desktop notification.

@@ -396,6 +396,9 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         }
         newer.organizer = organizer;
     }
+    if newer.arrangement.is_empty() {
+        newer.arrangement = older.arrangement.clone();
+    }
     // A star that is there already is not added twice.
     newer.starred.extend(stars);
     newer.vanish.messages.extend(kept_ttls);

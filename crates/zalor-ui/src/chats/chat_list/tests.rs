@@ -161,14 +161,14 @@ fn rows_draw_headless() {
         out.textures_delta.clear();
     }
     for (tab, strangers) in [(ChatTab::Focused, true), (ChatTab::Other, false)] {
-        list.tab = tab;
+        list.view = if tab == ChatTab::Other { zalor_model::organizer::arrange::Slot::Other } else { zalor_model::organizer::arrange::Slot::Focused };
         list.folder = strangers.then_some(folder::Folder::Strangers);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             list.show(ui, &state);
         });
         out.textures_delta.clear();
     }
-    list.tab = ChatTab::Focused;
+    list.view = zalor_model::organizer::arrange::Slot::Focused;
     list.folder = Some(folder::Folder::MediaBox);
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         list.show(ui, &state);
@@ -382,7 +382,10 @@ fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
     crate::fonts::install(&ctx);
     theme::apply(&ctx);
     let mut list = ChatList {
-        unread_only: true,
+        filters: filters::Filters {
+            unread: true,
+            ..filters::Filters::default()
+        },
         folder: Some(folder::Folder::MediaBox),
         ..ChatList::default()
     };

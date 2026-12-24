@@ -395,6 +395,7 @@ impl State {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
         self.drop_stars_of(conv);
+        self.arrangement.forget(conv);
         let window = self.windows.remove(conv);
         self.order.retain(|id| id != conv);
         self.list.mentions.remove(conv);
@@ -415,10 +416,12 @@ impl State {
         }))
     }
 
-    /// Takes back a [`Self::delete_conversation`] whose command was not sent; `ticket` is the
-    /// command's.
+    /// Takes back a [`Self::delete_conversation`] or a [`Self::mark_unread`] whose command was
+    /// not sent; `ticket` is the command's.
     pub fn undo_delete(&mut self, ticket: u64) {
-        if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
+        if let Some(undo @ (Undo::Delete { .. } | Undo::Unread { .. })) =
+            self.list.undo.remove(&ticket)
+        {
             self.roll_back(undo);
             self.mark_changed();
         }

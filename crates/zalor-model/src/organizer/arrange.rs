@@ -1,0 +1,223 @@
+//! How the account arranges its chat list on this device: own folders, the order of the list's
+//! tabs, archived chats and snoozes. **Local only**: nothing here is sent to Zalo. Stored in a
+//! cache file of its own, so it goes at sign-out and an older version does not drop it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{ConvId, MsgId, Timestamp};
+
+/// The longest folder name kept, in characters.
+pub const MAX_FOLDER_NAME: usize = 40;
+/// The most folders of one account.
+pub const MAX_FOLDERS: usize = 30;
+
+/// Which kind of chat a folder takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatKind {
+    #[default]
+    Any,
+    People,
+    Groups,
+}
+
+/// What puts a chat in a folder: it is among `chats`, or it matches every rule that is set
+/// (one of `labels`, the kind). With no rule set only the chosen chats are in.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderRules {
+    pub labels: BTreeSet<i64>,
+    pub kind: ChatKind,
+    pub chats: BTreeSet<ConvId>,
+}
+
+zalo_redact::redacted_debug!(struct FolderRules { kind });
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub id: u32,
+    pub name: String,
+    /// An index into the UI's folder icons.
+    pub icon: u8,
+    pub rules: FolderRules,
+}
+
+zalo_redact::redacted_debug!(struct Folder { id, icon });
+
+/// One tab (or side-list entry) of the chat list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Slot {
+    /// "Focused", or every chat while the two priority tabs are off.
+    #[default]
+    Focused,
+    Other,
+    MediaBox,
+    Folder(u32),
+}
+
+/// A chat taken out of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Archived {
+    /// The chat's last activity when it was archived.
+    pub at: Timestamp,
+    /// Anything newer than `at` brings it back.
+    pub returns: bool,
+}
+
+/// A message to be reminded of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageSnooze {
+    pub conv: ConvId,
+    pub msg: MsgId,
+    pub until: Timestamp,
+}
+
+zalo_redact::redacted_debug!(struct MessageSnooze { until });
+
+/// A chat that came back from a snooze: it sorts as if active at `at`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Woken {
+    pub at: Timestamp,
+    /// The message the snooze was about.
+    #[serde(default)]
+    pub msg: Option<MsgId>,
+    /// Opened since.
+    #[serde(default)]
+    pub seen: bool,
+}
+
+zalo_redact::redacted_debug!(struct Woken { at, seen });
+
+/// Everything of [`crate::State::arrangement`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Arrangement {
+    pub folders: Vec<Folder>,
+    /// The user's order of the tabs; what is missing follows in the default order.
+    pub order: Vec<Slot>,
+    /// The Media Box is a tab instead of a line of the list.
+    pub media_box_tab: bool,
+    /// Archived chats stay archived when a message arrives.
+    pub archive_stays: bool,
+    pub archived: BTreeMap<ConvId, Archived>,
+    /// Snoozed chats and when they come back.
+    pub snoozed: BTreeMap<ConvId, Timestamp>,
+    pub messages: Vec<MessageSnooze>,
+    pub woken: BTreeMap<ConvId, Woken>,
+}
+
+zalo_redact::redacted_debug!(struct Arrangement { media_box_tab, archive_stays });
+
+/// A folder name as kept; `None` when empty.
+pub fn clean_folder_name(name: &str) -> Option<String> {
+    let cut: String = super::collections::clean_name(name)?
+        .chars()
+        .take(MAX_FOLDER_NAME)
+        .collect();
+    Some(cut.trim_end().to_owned())
+}
+
+impl Arrangement {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn folder(&self, id: u32) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    /// Saves `folder`: an id of 0 makes a new one. The id, or `None` for an empty name or too
+    /// many folders.
+    pub fn put_folder(&mut self, mut folder: Folder) -> Option<u32> {
+        folder.name = clean_folder_name(&folder.name)?;
+        if let Some(old) = self.folders.iter_mut().find(|f| f.id == folder.id) {
+            let id = folder.id;
+            *old = folder;
+            return Some(id);
+        }
+        if self.folders.len() >= MAX_FOLDERS {
+            return None;
+        }
+        folder.id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        let id = folder.id;
+        self.folders.push(folder);
+        Some(id)
+    }
+
+    pub fn delete_folder(&mut self, id: u32) {
+        self.folders.retain(|f| f.id != id);
+        self.order.retain(|s| *s != Slot::Folder(id));
+    }
+
+    /// Every tab there is, in the user's order.
+    pub fn slots(&self) -> Vec<Slot> {
+        let all: Vec<Slot> = [Slot::Focused, Slot::Other, Slot::MediaBox]
+            .into_iter()
+            .chain(self.folders.iter().map(|f| Slot::Folder(f.id)))
+            .collect();
+        let mut out: Vec<Slot> = Vec::with_capacity(all.len());
+        for slot in self.order.iter().chain(&all) {
+            if all.contains(slot) && !out.contains(slot) {
+                out.push(*slot);
+            }
+        }
+        out
+    }
+
+    /// Moves `slot` one place up or down among [`Self::slots`].
+    pub fn move_slot(&mut self, slot: Slot, down: bool) {
+        let mut order = self.slots();
+        let Some(at) = order.iter().position(|s| *s == slot) else {
+            return;
+        };
+        let to = if down {
+            (at + 1).min(order.len() - 1)
+        } else {
+            at.saturating_sub(1)
+        };
+        order.swap(at, to);
+        self.order = order;
+    }
+
+    /// Forgets what was kept for a chat that is gone.
+    pub fn forget(&mut self, conv: &ConvId) {
+        self.archived.remove(conv);
+        self.snoozed.remove(conv);
+        self.woken.remove(conv);
+        self.messages.retain(|m| &m.conv != conv);
+    }
+
+    /// Takes in what a cache holds, keeping what was changed since start-up.
+    pub(crate) fn merge_cached(&mut self, cached: Self) {
+        if self.is_empty() {
+            *self = cached;
+            return;
+        }
+        if self.folders.is_empty() {
+            self.folders = cached.folders;
+            self.order = cached.order;
+        }
+        self.media_box_tab |= cached.media_box_tab;
+        self.archive_stays |= cached.archive_stays;
+        for (conv, a) in cached.archived {
+            self.archived.entry(conv).or_insert(a);
+        }
+        for (conv, until) in cached.snoozed {
+            self.snoozed.entry(conv).or_insert(until);
+        }
+        for m in cached.messages {
+            if !self
+                .messages
+                .iter()
+                .any(|n| n.conv == m.conv && n.msg == m.msg)
+            {
+                self.messages.push(m);
+            }
+        }
+        for (conv, w) in cached.woken {
+            self.woken.entry(conv).or_insert(w);
+        }
+    }
+}

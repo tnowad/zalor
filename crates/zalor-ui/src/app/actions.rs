@@ -655,6 +655,18 @@ impl UiApp {
                 }
                 self.focus_search();
             }
+            Action::FilterUnread | Action::OpenFilters => {
+                self.section = Section::Messages;
+                if self.mode.single_pane() {
+                    core.state_mut().close_conversation();
+                }
+                if action == Action::FilterUnread {
+                    self.chat_list.toggle_unread_filter();
+                } else {
+                    self.chat_list.open_filters();
+                }
+                ctx.request_repaint();
+            }
             Action::NewGroup => {
                 self.section = Section::Messages;
                 self.chat_list.open_new_group();

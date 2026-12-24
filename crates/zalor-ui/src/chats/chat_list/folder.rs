@@ -9,8 +9,7 @@ use zalor_model::{ChatTab, ConvId, Conversation, State, Timestamp};
 
 use super::rows::{elided, format, more_button, paint_time_and_pin};
 use super::{
-    ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, mentioned_in, passes, preview_parts, t,
-    tab_height, tf,
+    Bulk, ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, preview_parts, t, tab_height, tf,
 };
 use crate::components::badge::Badge;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
@@ -23,13 +22,17 @@ use crate::{icons, theme};
 pub(super) enum Folder {
     Strangers,
     MediaBox,
+    Archive,
+    Snoozed,
 }
 
 impl Folder {
-    fn title_key(self) -> &'static str {
+    pub(super) fn title_key(self) -> &'static str {
         match self {
             Self::Strangers => "chats.strangers",
             Self::MediaBox => "mediabox.title",
+            Self::Archive => "archive.title",
+            Self::Snoozed => "snooze.title",
         }
     }
 
@@ -37,6 +40,8 @@ impl Folder {
         match self {
             Self::Strangers => "chats.strangers_n",
             Self::MediaBox => "mediabox.title_n",
+            Self::Archive => "archive.title_n",
+            Self::Snoozed => "snooze.title_n",
         }
     }
 
@@ -44,6 +49,8 @@ impl Folder {
         match self {
             Self::Strangers => icons::USER_PLUS,
             Self::MediaBox => icons::FOLDER,
+            Self::Archive => icons::DOWNLOAD_SIMPLE,
+            Self::Snoozed => icons::ALARM,
         }
     }
 
@@ -55,6 +62,17 @@ impl Folder {
         match self {
             Self::Strangers => Box::new(state.strangers(tab)),
             Self::MediaBox => Box::new(state.media_box(tab)),
+            Self::Archive => Box::new(
+                state
+                    .conversations()
+                    .filter(|c| state.is_archived(&c.id) && !state.is_hidden(&c.id)),
+            ),
+            Self::Snoozed => Box::new(
+                state
+                    .snoozes()
+                    .into_iter()
+                    .filter_map(move |(id, _)| state.conversation(&id)),
+            ),
         }
     }
 }
@@ -68,10 +86,14 @@ pub(super) enum FolderAction {
     Pin(bool),
     /// Media Box only: list Official Accounts as ordinary chats.
     TurnOff,
+    /// Archive only: whether new messages bring chats back.
+    ArchiveStays(bool),
+    /// Snoozed only: every snooze is cancelled.
+    Unsnooze,
 }
 
 /// The entries of a folder's menu, from its header or (Media Box) its line.
-fn menu_items(ui: &mut Ui, folder: Folder, pinned: bool, action: &mut Option<FolderAction>) {
+fn menu_items(ui: &mut Ui, folder: Folder, pinned: bool, stays: bool, action: &mut Option<FolderAction>) {
     let p = theme::palette(ui);
     let mut item = |ui: &mut Ui, label: egui::WidgetText, chosen: FolderAction| {
         if ui.button(label).clicked() {
@@ -95,8 +117,21 @@ fn menu_items(ui: &mut Ui, folder: Folder, pinned: bool, action: &mut Option<Fol
     if folder == Folder::MediaBox {
         item(ui, t("mediabox.turn_off").into(), FolderAction::TurnOff);
     }
-    let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
-    item(ui, delete.into(), FolderAction::DeleteAll);
+    match folder {
+        Folder::Strangers | Folder::MediaBox => {
+            let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
+            item(ui, delete.into(), FolderAction::DeleteAll);
+        }
+        Folder::Archive => {
+            let key = if stays {
+                "archive.make_return"
+            } else {
+                "archive.make_stay"
+            };
+            item(ui, t(key).into(), FolderAction::ArchiveStays(!stays));
+        }
+        Folder::Snoozed => item(ui, t("snooze.cancel_all").into(), FolderAction::Unsnooze),
+    }
 }
 
 impl ChatList {
@@ -105,12 +140,13 @@ impl ChatList {
         let Some(folder) = self.folder else {
             return;
         };
-        if folder.members(state, self.tab).next().is_none() {
+        if folder.members(state, self.priority_tab()).next().is_none() {
             self.folder = None;
             return;
         }
         let pinned = state.organizer().media_box_pinned;
-        if let Some(action) = header(ui, folder, pinned) {
+        let stays = state.arrangement().archive_stays;
+        if let Some(action) = header(ui, folder, (pinned, stays)) {
             self.folder_action(state, folder, action);
         }
     }
@@ -131,7 +167,7 @@ impl ChatList {
         if folder == Folder::MediaBox {
             let mut action = None;
             response.context_menu(|ui| {
-                menu_body(ui, |ui| menu_items(ui, folder, pinned, &mut action));
+                menu_body(ui, |ui| menu_items(ui, folder, pinned, false, &mut action));
             });
             if let Some(action) = action {
                 self.folder_action(state, folder, action);
@@ -142,9 +178,8 @@ impl ChatList {
     /// The conversations of `folder` the list shows: those the filters let through.
     pub(super) fn folder_shown(&self, state: &State, folder: Folder) -> Vec<ConvId> {
         folder
-            .members(state, self.tab)
-            .filter(|c| passes(state, self.filter, self.unread_only, c))
-            .filter(|c| mentioned_in(state, self.mention_days, c))
+            .members(state, self.priority_tab())
+            .filter(|c| self.filters.passes(state, c))
             .map(|c| c.id.clone())
             .collect()
     }
@@ -152,12 +187,22 @@ impl ChatList {
     pub(super) fn folder_action(&mut self, state: &State, folder: Folder, action: FolderAction) {
         match action {
             FolderAction::Back => self.folder = None,
-            FolderAction::MarkAllRead => self.out.intents.extend(
-                folder
-                    .members(state, self.tab)
+            FolderAction::MarkAllRead => {
+                let unread: Vec<ConvId> = folder
+                    .members(state, self.priority_tab())
                     .filter(|c| c.has_unread())
-                    .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
-            ),
+                    .map(|c| c.id.clone())
+                    .collect();
+                self.out.intents.push(ListIntent::Bulk(Bulk::Read, unread));
+            }
+            FolderAction::ArchiveStays(stays) => self.out.archive_stays = Some(stays),
+            FolderAction::Unsnooze => {
+                let all = folder
+                    .members(state, self.priority_tab())
+                    .map(|c| c.id.clone())
+                    .collect();
+                self.out.intents.push(ListIntent::Bulk(Bulk::Unsnooze, all));
+            }
             // Asks first, as "Delete" of a selection does.
             // What a filter hides stays.
             FolderAction::DeleteAll => {
@@ -174,7 +219,7 @@ impl ChatList {
 }
 
 /// "< Strangers" or "< Media Box" above the folder's conversations, with its "…" menu.
-fn header(ui: &mut Ui, folder: Folder, pinned: bool) -> Option<FolderAction> {
+fn header(ui: &mut Ui, folder: Folder, (pinned, stays): (bool, bool)) -> Option<FolderAction> {
     let p = theme::palette(ui);
     let height = tab_height(ui);
     let (rect, response) =
@@ -204,7 +249,7 @@ fn header(ui: &mut Ui, folder: Folder, pinned: bool) -> Option<FolderAction> {
     egui::Popup::menu(&more).show(|ui| {
         ui.set_min_width(170.0);
         menu_body(ui, |ui| {
-            menu_items(ui, folder, pinned, &mut action);
+            menu_items(ui, folder, pinned, stays, &mut action);
         });
     });
     action
