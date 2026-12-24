@@ -22,6 +22,7 @@ use zalor_model::app_lock::{
 
 use crate::components::button::Button;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
+use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::toast::Toast;
 use crate::i18n::{t, tf};
@@ -82,8 +83,8 @@ fn take_requests(ctx: &Context) -> Vec<Request> {
 }
 
 /// "Ctrl", or "Cmd" on macOS (`getCmdOrCtrlTxt`).
-pub(crate) fn cmd_name() -> &'static str {
-    if cfg!(target_os = "macos") {
+pub(crate) fn cmd_name(ctx: &Context) -> &'static str {
+    if ctx.os().is_mac() {
         "Cmd"
     } else {
         "Ctrl"
@@ -379,7 +380,7 @@ impl AppLock {
                     return;
                 };
                 // It scrolls in a short window, and with the soft keyboard up.
-                egui::ScrollArea::vertical()
+                let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         let top = (ui.available_height() * 0.5 - 150.0).max(40.0);
@@ -412,6 +413,7 @@ impl AppLock {
                             }
                         });
                     });
+                finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
             let id = "zalor-lock-logout-confirm";
@@ -559,7 +561,7 @@ impl AppLock {
                 Job::Derived(entry) => {
                     Arc::make_mut(store).set(user, entry);
                     self.dialog = None;
-                    let done = tf("applock.installed", &[("key", cmd_name())]);
+                    let done = tf("applock.installed", &[("key", cmd_name(ctx))]);
                     self.toast.say(done, time);
                     return;
                 }
@@ -1100,6 +1102,10 @@ mod tests {
 
     #[test]
     fn the_key_is_named_for_the_platform() {
-        assert!(matches!(cmd_name(), "Ctrl" | "Cmd"));
+        let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        assert_eq!(cmd_name(&ctx), "Cmd");
+        ctx.set_os(egui::os::OperatingSystem::Nix);
+        assert_eq!(cmd_name(&ctx), "Ctrl");
     }
 }
