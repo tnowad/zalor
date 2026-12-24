@@ -201,7 +201,7 @@ fn manager_body(ui: &mut Ui, state: &State, act: &mut Option<Act>) {
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
                     ui.set_min_width(room.max(40.0));
-                    ui.add(egui::Label::new(&name).truncate());
+                    ui.add(egui::Label::new(name.as_ref()).truncate());
                 },
             );
             let mut button = |ui: &mut Ui, glyph, hint: &str, on: bool, chosen: Act| {

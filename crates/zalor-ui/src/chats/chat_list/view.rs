@@ -4,6 +4,7 @@
 
 use super::rows::{elided, format};
 use super::*;
+use std::borrow::Cow;
 use zalor_model::organizer::arrange::Slot;
 use zalor_model::{SpecialChat, organizer::arrange::Arrangement};
 
@@ -38,7 +39,7 @@ pub(crate) fn folder_icon(at: u8) -> &'static str {
 /// One tab, as it is drawn.
 pub(super) struct Tab {
     pub slot: Slot,
-    pub name: String,
+    pub name: Cow<'static, str>,
     pub icon: &'static str,
     /// Conversations with something unread.
     pub unread: usize,
@@ -103,17 +104,17 @@ fn offered(state: &State, arrangement: &Arrangement, slot: Slot) -> bool {
 }
 
 /// The name of a tab. "Focused" is "All" while there is no "Other" to set it apart from.
-pub(crate) fn slot_name(state: &State, slot: Slot) -> (String, &'static str) {
+pub(crate) fn slot_name(state: &State, slot: Slot) -> (Cow<'static, str>, &'static str) {
     match slot {
         Slot::Focused if state.privacy().separate_tabs() => {
-            (t("chats.focused").to_owned(), icons::CHAT_CIRCLE)
+            (t("chats.focused").into(), icons::CHAT_CIRCLE)
         }
-        Slot::Focused => (t("chats.all").to_owned(), icons::CHAT_CIRCLE),
-        Slot::Other => (t("chats.other").to_owned(), icons::CHAT_CIRCLE_DOTS),
-        Slot::MediaBox => (t("mediabox.title").to_owned(), icons::FOLDER),
+        Slot::Focused => (t("chats.all").into(), icons::CHAT_CIRCLE),
+        Slot::Other => (t("chats.other").into(), icons::CHAT_CIRCLE_DOTS),
+        Slot::MediaBox => (t("mediabox.title").into(), icons::FOLDER),
         Slot::Folder(id) => state.arrangement().folder(id).map_or_else(
-            || (String::new(), icons::FOLDER),
-            |f| (f.name.clone(), folder_icon(f.icon)),
+            || (Cow::Borrowed(""), icons::FOLDER),
+            |f| (f.name.clone().into(), folder_icon(f.icon)),
         ),
     }
 }
@@ -240,7 +241,13 @@ impl ChatList {
             lines.extend(state.strangers(tab).filter(wanted).map(conv));
         }
         if plain && self.view == Slot::Focused {
-            for folder in [Folder::Snoozed, Folder::Archive] {
+            let a = state.arrangement();
+            let snoozes = !a.snoozed.is_empty() || !a.messages.is_empty();
+            let kept = [
+                snoozes.then_some(Folder::Snoozed),
+                (!a.archived.is_empty()).then_some(Folder::Archive),
+            ];
+            for folder in kept.into_iter().flatten() {
                 let mut members = folder.members(state, ChatTab::Focused);
                 let Some(newest) = members.next() else {
                     continue;
@@ -302,19 +309,29 @@ impl ChatList {
             let mut chosen = None;
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(strip));
             child.spacing_mut().item_spacing.x = 0.0;
-            let scrolled = ScrollArea::horizontal()
-                .id_salt("chat-tabs")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(&mut child, |ui| {
-                    ui.horizontal(|ui| {
-                        for tab in tabs {
-                            if strip_tab(ui, tab, tab.slot == self.view, height, moved) {
-                                chosen = Some(tab.slot);
-                            }
+            let view = self.view;
+            let mut draw = |ui: &mut Ui| {
+                ui.horizontal(|ui| {
+                    for tab in tabs {
+                        if strip_tab(ui, tab, tab.slot == view, height, moved) {
+                            chosen = Some(tab.slot);
                         }
-                    });
+                    }
                 });
-            finger_scroll(&child, &scrolled);
+            };
+            // "Focused" and "Other" always fit; folders may need to be scrolled to.
+            if tabs
+                .iter()
+                .all(|t| matches!(t.slot, Slot::Focused | Slot::Other))
+            {
+                draw(&mut child);
+            } else {
+                let scrolled = ScrollArea::horizontal()
+                    .id_salt("chat-tabs")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(&mut child, draw);
+                finger_scroll(&child, &scrolled);
+            }
             if let Some(slot) = chosen {
                 self.choose(slot);
             }

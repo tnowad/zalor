@@ -153,14 +153,17 @@ impl Arrangement {
 
     /// Every tab there is, in the user's order.
     pub fn slots(&self) -> Vec<Slot> {
-        let all: Vec<Slot> = [Slot::Focused, Slot::Other, Slot::MediaBox]
-            .into_iter()
-            .chain(self.folders.iter().map(|f| Slot::Folder(f.id)))
-            .collect();
-        let mut out: Vec<Slot> = Vec::with_capacity(all.len());
-        for slot in self.order.iter().chain(&all) {
-            if all.contains(slot) && !out.contains(slot) {
-                out.push(*slot);
+        // One allocation: the list asks on every frame.
+        let fixed = [Slot::Focused, Slot::Other, Slot::MediaBox];
+        let folders = self.folders.iter().map(|f| Slot::Folder(f.id));
+        let mut out: Vec<Slot> = Vec::with_capacity(fixed.len() + self.folders.len());
+        let ordered = self.order.iter().copied().filter(|s| match s {
+            Slot::Folder(id) => self.folder(*id).is_some(),
+            _ => true,
+        });
+        for slot in ordered.chain(fixed).chain(folders) {
+            if !out.contains(&slot) {
+                out.push(slot);
             }
         }
         out
