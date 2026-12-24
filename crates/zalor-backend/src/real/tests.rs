@@ -1150,6 +1150,88 @@ fn logout_forgets_the_session_locally() {
 /// A `groupMsgs[]` item with every key of a live `getrecentv2` response (values made up):
 /// `content` a string (an object for photos), `propertyExt.ext` a JSON string, `uidFrom` "0" for
 /// own messages, nulls for the unused parts.
+/// A download still running at sign-out writes nothing afterwards.
+#[test]
+fn a_download_running_at_sign_out_writes_nothing() {
+    let (mut h, _conn) = restored();
+    let file = "https://file.test/held";
+    let video = "https://video.test/held";
+    let release_file = h.http.hold_bytes(file);
+    let release_video = h.http.hold_bytes(video);
+    h.http.serve_bytes(file, 200, b"old account".to_vec());
+    h.http.serve_bytes(video, 200, b"old account".to_vec());
+    let open = h.state.open_file(file, "a.pdf").expect("an open command");
+    h.send(open);
+    let fetch = h.state.request_video(video).expect("a fetch command");
+    h.send(fetch);
+    let deadline = Instant::now() + WAIT;
+    while h.http.downloads().len() < 2 {
+        assert!(Instant::now() < deadline, "the downloads did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.send(Command::Logout);
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    let _ = release_file.send(());
+    let _ = release_video.send(());
+    // Long enough for a download that was not stopped to write what it has.
+    std::thread::sleep(Duration::from_millis(300));
+    let root = h.dir.path();
+    assert!(!root.join("media").join(UID).join("ZaloDownloads").exists());
+    assert!(
+        !root
+            .join("download-index")
+            .join(format!("{UID}.json"))
+            .exists()
+    );
+    let videos = std::fs::read_dir(root.join("open").join("video"));
+    assert_eq!(videos.map_or(0, Iterator::count), 0);
+}
+
+/// What a killed process left of its writes is removed at start, and nothing else.
+#[test]
+fn old_partial_downloads_are_swept_at_sign_in() {
+    let device = device();
+    let old = std::time::SystemTime::now() - Duration::from_hours(48);
+    let folder = |root: &std::path::Path| root.join("media").join(UID).join("ZaloDownloads");
+    let kept = [
+        ".zalor-Ab12cd.part.pdf",
+        ".zalor-mine.part",
+        "a.part",
+        "Ab12cd.part",
+    ];
+    let h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |root| {
+            std::fs::create_dir_all(folder(root)).unwrap();
+            for name in kept
+                .iter()
+                .chain(&[".zalor-Ab12cd.part", ".zalor-Zz99yy.part"])
+            {
+                let file = std::fs::File::create(folder(root).join(name)).unwrap();
+                if *name != ".zalor-Zz99yy.part" {
+                    file.set_modified(old).unwrap();
+                }
+            }
+        },
+    );
+    let gone = folder(h.dir.path()).join(".zalor-Ab12cd.part");
+    let deadline = Instant::now() + WAIT;
+    while gone.exists() {
+        assert!(Instant::now() < deadline, "the old partial file stays");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for name in kept.iter().chain(&[".zalor-Zz99yy.part"]) {
+        assert!(folder(h.dir.path()).join(name).exists(), "{name}");
+    }
+}
+
 fn live_shaped_item(msg_id: &str, from: &str, content: &Value, msg_type: &str) -> Value {
     json!({
         "at": 0, "cliMsgId": format!("17000000{msg_id}"), "cmd": 521, "content": content,

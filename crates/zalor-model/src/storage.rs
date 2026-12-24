@@ -47,7 +47,7 @@ fn windows_device(name: &str) -> bool {
 /// stay one path component and mean the same to the file system as to [`extension_of`]:
 /// separators, reserved and bidirectional-override characters are replaced, leading and
 /// trailing dots and spaces dropped (Windows drops trailing ones, turning `a.exe.` into
-/// `a.exe`), and the length capped.
+/// `a.exe`), and the length capped ([`capped`]).
 pub fn disk_name(name: &str) -> String {
     let edge = |c: char| c == '.' || c.is_whitespace();
     let cleaned: String = name
@@ -58,9 +58,8 @@ pub fn disk_name(name: &str) -> String {
             c => c,
         })
         .collect();
-    let capped: String = cleaned.trim_matches(edge).chars().take(150).collect();
-    // The cap can leave a dot or a space at the end again.
-    let capped = capped.trim_end_matches(edge);
+    let capped = capped(cleaned.trim_matches(edge));
+    let capped = capped.as_str();
     if capped.is_empty() {
         "download".to_owned()
     } else if windows_device(capped) {
@@ -68,6 +67,39 @@ pub fn disk_name(name: &str) -> String {
     } else {
         capped.to_owned()
     }
+}
+
+/// The longest file name, in characters and in bytes. File systems count bytes (255 on Linux and
+/// Android): what is left over is for the " (n)" of a name already taken.
+const MAX_NAME_CHARS: usize = 150;
+const MAX_NAME_BYTES: usize = 200;
+
+/// `name` within both limits. The stem is cut, on a character boundary, and the extension kept.
+fn capped(name: &str) -> String {
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let cut = |text: &str, chars: usize, bytes: usize| {
+        let mut end = 0;
+        for (at, c) in text.char_indices().take(chars) {
+            if at + c.len_utf8() > bytes {
+                break;
+            }
+            end = at + c.len_utf8();
+        }
+        // The cut can leave a dot or a space at the end.
+        text[..end].trim_end_matches(edge).to_owned()
+    };
+    if name.len() <= MAX_NAME_BYTES && name.chars().count() <= MAX_NAME_CHARS {
+        return name.to_owned();
+    }
+    if let Some((stem, ext)) = name.rsplit_once('.') {
+        let chars = MAX_NAME_CHARS.saturating_sub(ext.chars().count() + 1);
+        let bytes = MAX_NAME_BYTES.saturating_sub(ext.len() + 1);
+        let stem = cut(stem, chars, bytes);
+        if !stem.is_empty() {
+            return format!("{stem}.{ext}");
+        }
+    }
+    cut(name, MAX_NAME_CHARS, MAX_NAME_BYTES)
 }
 
 /// The lower-case extension of `name` without the dot; empty when there is none.
@@ -535,7 +567,7 @@ mod tests {
     #[test]
     fn a_crafted_name_cannot_slip_past_the_open_question() {
         let prefs = FilePrefs::default();
-        let long = format!("{}.exe.pdf", "a".repeat(146));
+        let long = format!("{}.pdf.exe", "a".repeat(146));
         for name in [
             "evil.exe.",
             "evil.exe . .",
@@ -552,6 +584,21 @@ mod tests {
         assert_eq!(disk_name("fdp\u{202e}.exe"), "fdp_.exe");
         assert_eq!(disk_name(&long), format!("{}.exe", "a".repeat(146)));
         assert_eq!(disk_name(" .. "), "download");
+    }
+
+    /// File systems limit a name in bytes (255 on Linux and Android), not in characters.
+    #[test]
+    fn a_long_name_is_cut_by_bytes_and_keeps_its_extension() {
+        for stem in ["ệ".repeat(300), "🙂".repeat(100), "a".repeat(300)] {
+            let name = disk_name(&format!("{stem}.pdf"));
+            assert!(name.len() <= 200, "{} bytes", name.len());
+            assert_eq!(extension_of(&name), "pdf", "{name}");
+            assert!(stem.starts_with(name.trim_end_matches(".pdf")), "{name}");
+            assert_eq!(disk_name(&name), name);
+        }
+        assert!(disk_name(&"ệ".repeat(300)).len() <= 200);
+        // An extension too long to leave room for a name is cut with the rest.
+        assert!(disk_name(&format!("a.{}", "ệ".repeat(300))).len() <= 200);
     }
 
     #[test]

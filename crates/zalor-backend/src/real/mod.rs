@@ -238,6 +238,8 @@ struct Live<T> {
     pin_fetch: tokio::sync::Mutex<()>,
     /// Downloads in progress, so that one URL is not fetched twice ([`files`], [`autodl`]).
     in_flight: files::InFlight,
+    /// Closed when this sign-in ends, so its downloads write nothing afterwards.
+    downloads: files::Fence,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.
@@ -1761,6 +1763,7 @@ impl<P: Platform> Runner<P> {
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
+            downloads: files::Fence::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee,
@@ -1809,6 +1812,11 @@ impl<P: Platform> Runner<P> {
                     },
                 )));
             }
+        }
+        if let Some(root) = self.live.as_ref().and_then(|l| l.sync_root.clone()) {
+            drop(tokio::task::spawn_blocking(move || {
+                files::sweep_partial(&root);
+            }));
         }
         if let Some(live) = &self.live {
             maintenance::start(live, device.server_hints);
@@ -1871,7 +1879,9 @@ impl<P: Platform> Runner<P> {
         }
         self.stop_sync();
         self.temp_key = None;
-        self.live = None;
+        if let Some(live) = self.live.take() {
+            live.downloads.close();
+        }
     }
 
     /// Ends a running sync (its task is aborted; the phone side times out).
@@ -1958,12 +1968,17 @@ impl<P: Platform> Runner<P> {
                 l.drafts.writer(),
             ]
         });
+        let downloads = self.live.as_ref().map(|l| l.downloads.clone());
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
         let p = self.platform.clone();
         let cleared = blocking(move || {
+            // A download being written finishes first, then goes with the rest.
+            if let Some(downloads) = downloads {
+                downloads.wait();
+            }
             p.clear_queue_store();
             if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {
                 if let Err(e) = HistoryStore::open(HistoryStore::dir_in(&root, &uid)).clear() {
@@ -2107,8 +2122,8 @@ impl<P: Platform> Runner<P> {
             },
             Command::FetchVideo { url } => match live {
                 Some(live) => {
-                    let task = files::fetch_video(live, self.platform.clone(), url.clone());
-                    files::spawn_tracked(&url, task);
+                    let task = files::fetch_video(live.clone(), self.platform.clone(), url.clone());
+                    files::spawn_tracked(&url, files::fenced(live, url.clone(), task));
                 }
                 None => self.emit(ClientEvent::VideoFailed {
                     url,
@@ -2320,8 +2335,9 @@ impl<P: Platform> Runner<P> {
     ) {
         match live {
             Some(live) => {
-                let task = files::download(live, self.platform.clone(), url.clone(), name, open);
-                files::spawn_tracked(&url, task);
+                let task =
+                    files::download(live.clone(), self.platform.clone(), url.clone(), name, open);
+                files::spawn_tracked(&url, files::fenced(live, url.clone(), task));
             }
             None => self.emit(ClientEvent::FileFailed {
                 url,

@@ -11,7 +11,7 @@ use std::fs::File;
 use std::future::Future;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -79,6 +79,68 @@ fn stop(url: &str) -> bool {
         handle.abort();
     }
     found
+}
+
+/// Stops what one sign-in downloads: once [closed](Self::close), its downloads are dropped and
+/// none of them writes anything.
+#[derive(Clone, Default)]
+pub(super) struct Fence(Arc<FenceState>);
+
+#[derive(Default)]
+struct FenceState {
+    closed: watch::Sender<bool>,
+    /// Read while writing; taken for writing to wait for the writes under way.
+    writing: RwLock<()>,
+}
+
+impl Fence {
+    /// Runs `write` (which blocks), unless the fence is closed.
+    pub(super) fn write<R>(&self, write: impl FnOnce() -> R) -> Option<R> {
+        let _writing = self
+            .0
+            .writing
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        (!*self.0.closed.borrow()).then(write)
+    }
+
+    /// Runs `task` until it is done or the fence closes, which drops it. Returns whether it
+    /// was done.
+    pub(super) async fn run(&self, task: impl Future<Output = ()>) -> bool {
+        let mut closed = self.0.closed.subscribe();
+        tokio::select! {
+            biased;
+            _ = closed.wait_for(|closed| *closed) => false,
+            () = task => true,
+        }
+    }
+
+    /// No write starts after this. Does not block: see [`Self::wait`].
+    pub(super) fn close(&self) {
+        self.0.closed.send_replace(true);
+    }
+
+    /// Blocks until the writes under way at [`Self::close`] have finished: call before removing
+    /// what they write.
+    pub(super) fn wait(&self) {
+        drop(
+            self.0
+                .writing
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
+/// [`Fence::run`] for a download the UI asked for: one cut off is reported as cancelled.
+pub(super) async fn fenced<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    url: String,
+    task: impl Future<Output = ()>,
+) {
+    if !live.downloads.run(task).await {
+        live.emit(ClientEvent::FileCancelled { url });
+    }
 }
 
 /// The URLs being downloaded into the index, so that a second path wanting one waits for it
@@ -215,11 +277,64 @@ fn create_unique(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
 /// A hidden file in `dir` to write a download into, removed when dropped.
 fn temp_in(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".zalor-").suffix(".part");
+    builder
+        .prefix(TEMP_PREFIX)
+        .suffix(TEMP_SUFFIX)
+        .rand_bytes(TEMP_RANDOM);
     // Like any new file (less the umask), not the owner-only default of a temporary one.
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
     builder.tempfile_in(dir)
+}
+
+const TEMP_PREFIX: &str = ".zalor-";
+const TEMP_SUFFIX: &str = ".part";
+/// The random middle of a [`temp_in`] name, as `tempfile` makes it.
+const TEMP_RANDOM: usize = 6;
+/// A temporary file older than this was left by a process that died: a write takes seconds.
+const TEMP_STALE: Duration = Duration::from_hours(1);
+
+/// Removes the temporary files a killed process left in the folders of kept downloads under
+/// `root`. The user's own folders are not swept. Blocks.
+pub(super) fn sweep_partial(root: &Path) {
+    let Ok(accounts) = std::fs::read_dir(root.join("media")) else {
+        return;
+    };
+    for account in accounts.flatten() {
+        let uid = account.file_name();
+        let Some(dir) = uid
+            .to_str()
+            .and_then(|uid| download_index::downloads_dir(root, uid))
+        else {
+            continue;
+        };
+        let Ok(files) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let name = file.file_name();
+            let ours = name.to_str().is_some_and(|name| {
+                name.strip_prefix(TEMP_PREFIX)
+                    .and_then(|rest| rest.strip_suffix(TEMP_SUFFIX))
+                    .is_some_and(|random| {
+                        random.len() == TEMP_RANDOM
+                            && random.bytes().all(|b| b.is_ascii_alphanumeric())
+                    })
+            });
+            // Of the entry itself: a link is not one of ours.
+            let stale = file.metadata().is_ok_and(|meta| {
+                meta.is_file()
+                    && meta
+                        .modified()
+                        .ok()
+                        .and_then(|at| at.elapsed().ok())
+                        .is_some_and(|age| age >= TEMP_STALE)
+            });
+            if ours && stale {
+                let _ = std::fs::remove_file(file.path());
+            }
+        }
+    }
 }
 
 /// Writes `bytes` to a new file of `dir` called `name` or close to it ([`candidates`]) and
@@ -345,7 +460,8 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             (None, None) => Some(fetch(&live, &url).await?),
         };
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
-        tokio::task::spawn_blocking(move || {
+        let fence = live.downloads.clone();
+        let store = move || {
             let path = match (reuse, bytes) {
                 (Some(path), _) => path,
                 (None, Some(bytes)) => {
@@ -364,6 +480,11 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
                 platform.open_path(&path)?;
             }
             Ok::<_, String>(path)
+        };
+        tokio::task::spawn_blocking(move || {
+            fence
+                .write(store)
+                .unwrap_or_else(|| Err("signed out".to_owned()))
         })
         .await
         .map_err(|e| format!("file task failed: {e}"))?
@@ -470,7 +591,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // its file. One still being downloaded is waited for.
         live.in_flight.wait(&url).await;
         if let Some(kept) = known_file(&live, &url).await
-            && std::fs::copy(&kept, &path).is_ok()
+            && live.downloads.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
         {
             return Ok(path);
         }
@@ -622,6 +743,19 @@ mod tests {
         assert_eq!(safe_name("../../etc/passwd"), "_.._etc_passwd");
         assert_eq!(safe_name(" .. "), "download");
         assert_eq!(safe_name("a\nb:c.txt"), "a_b_c.txt");
+    }
+
+    /// The longest name kept still fits the file system, numbered too.
+    #[test]
+    fn a_long_vietnamese_or_emoji_name_can_be_saved() {
+        let dir = zalo_client::testing::TempDir::new("zalor-long-name");
+        for name in ["ệ".repeat(300), "🙂".repeat(100)] {
+            let name = safe_name(&format!("{name}.pdf"));
+            for _ in 0..2 {
+                let path = write_new(dir.path(), &name, b"x").unwrap();
+                assert_eq!(path.extension().unwrap(), "pdf");
+            }
+        }
     }
 
     /// A name is taken as soon as it is chosen, before anything is written to it.

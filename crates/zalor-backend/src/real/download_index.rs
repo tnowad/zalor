@@ -146,9 +146,34 @@ pub fn downloads_dir(root: &Path, uid: &str) -> Option<PathBuf> {
 pub fn load(root: &Path, uid: &str) -> DownloadIndex {
     index_path(root, uid)
         .and_then(|p| std::fs::read(p).ok())
-        .and_then(|b| serde_json::from_slice::<DownloadIndex>(&b).ok())
-        .filter(|i| i.version == VERSION)
+        .and_then(|b| parse(&b))
         .unwrap_or_default()
+}
+
+fn parse(bytes: &[u8]) -> Option<DownloadIndex> {
+    serde_json::from_slice::<DownloadIndex>(bytes)
+        .ok()
+        .filter(|i| i.version == VERSION)
+}
+
+/// Where the one copy of an index that could not be understood is kept.
+fn bad_copy(path: &Path) -> PathBuf {
+    path.with_extension("json.bad")
+}
+
+/// Moves an index that cannot be understood aside, so that the next save does not replace it.
+/// The last such copy is the one kept.
+fn set_aside(path: &Path) {
+    if std::fs::read(path).is_ok_and(|b| parse(&b).is_none()) {
+        let copy = bad_copy(path);
+        log::warn!(
+            "the download index is unreadable; keeping it as {}",
+            copy.display()
+        );
+        if let Err(e) = std::fs::rename(path, &copy) {
+            log::warn!("cannot keep {}: {e}", copy.display());
+        }
+    }
 }
 
 pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
@@ -177,6 +202,9 @@ fn changing() -> MutexGuard<'static, ()> {
 /// through here. Blocks on the disk and on other changes, so call it from a blocking thread.
 pub fn update<R>(root: &Path, uid: &str, change: impl FnOnce(&mut DownloadIndex) -> R) -> R {
     let _one = changing();
+    if let Some(path) = index_path(root, uid) {
+        set_aside(&path);
+    }
     let mut index = load(root, uid);
     let before = index.clone();
     let out = change(&mut index);
@@ -190,6 +218,7 @@ pub fn update<R>(root: &Path, uid: &str, change: impl FnOnce(&mut DownloadIndex)
 pub fn remove(root: &Path, uid: &str) {
     if let Some(p) = index_path(root, uid) {
         let _one = changing();
+        let _ = std::fs::remove_file(bad_copy(&p));
         let _ = std::fs::remove_file(p);
     }
     if let Some(d) = downloads_dir(root, uid) {
@@ -285,6 +314,28 @@ mod tests {
             }
         });
         assert_eq!(load(dir.path(), "1").len(), 16);
+    }
+
+    /// A bad index is not silently overwritten: one copy of it is kept.
+    #[test]
+    fn a_corrupt_index_is_kept_aside_before_it_is_replaced() {
+        let dir = zalo_client::testing::TempDir::new("zalor-download-corrupt");
+        let folder = dir.path().join("download-index");
+        std::fs::create_dir_all(&folder).unwrap();
+        for bad in ["{broken", "also broken"] {
+            std::fs::write(folder.join("1.json"), bad).unwrap();
+            update(dir.path(), "1", |i| {
+                i.record("u", Path::new("/x"), 1, true, 5);
+            });
+            assert_eq!(load(dir.path(), "1").len(), 1);
+            assert_eq!(
+                std::fs::read_to_string(folder.join("1.json.bad")).unwrap(),
+                bad
+            );
+        }
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        remove(dir.path(), "1");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     }
 
     fn wall_ms() -> u64 {

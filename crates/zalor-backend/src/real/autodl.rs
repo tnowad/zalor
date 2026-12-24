@@ -82,16 +82,19 @@ pub(super) fn consider<T: Transport + 'static>(
     let live = live.clone();
     tokio::spawn(async move {
         static SLOTS: OnceLock<Semaphore> = OnceLock::new();
-        let Ok(_slot) = SLOTS
-            .get_or_init(|| Semaphore::new(PARALLEL))
-            .acquire()
-            .await
-        else {
-            return;
+        let task = async {
+            let Ok(_slot) = SLOTS
+                .get_or_init(|| Semaphore::new(PARALLEL))
+                .acquire()
+                .await
+            else {
+                return;
+            };
+            if let Err(reason) = prefetch(&live, &url, &name).await {
+                log::debug!("an auto-download failed: {reason}");
+            }
         };
-        if let Err(reason) = prefetch(&live, &url, &name).await {
-            log::debug!("an auto-download failed: {reason}");
-        }
+        live.downloads.run(task).await;
     });
 }
 
@@ -114,9 +117,11 @@ async fn prefetch<T: Transport + 'static>(
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));
     // The claim goes with the write: it outlives this future if that is dropped.
     tokio::task::spawn_blocking(move || {
-        let written = write(&live, &dir, &url, &name, &bytes);
+        let written = live
+            .downloads
+            .write(|| write(&live, &dir, &url, &name, &bytes));
         drop(claim);
-        written
+        written.unwrap_or(Ok(()))
     })
     .await
     .map_err(|e| e.to_string())?
