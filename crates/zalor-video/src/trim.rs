@@ -1,0 +1,235 @@
+//! Cutting a part out of a clip before it is sent: the samples are copied as they are, so it is
+//! quick and loses nothing. A video can only start on a key frame, so the start moves back to the
+//! one before.
+
+use std::fs::File;
+use std::io::{BufWriter, Read as _, Seek, SeekFrom, Write as _};
+use std::path::Path;
+
+use mp4::{
+    AacConfig, AudioObjectType, AvcConfig, MediaConfig, Mp4Config, Mp4Writer, TrackConfig,
+    TrackType,
+};
+
+use crate::clip::{Clip, ClipError};
+
+fn failed(e: &impl std::fmt::Display) -> ClipError {
+    ClipError::Open(e.to_string())
+}
+
+/// Where a cut that was asked to start at `ms` really starts.
+pub fn start_of(clip: &Clip, ms: u64) -> u64 {
+    let at = clip
+        .video_times
+        .key_before(ms.saturating_add(clip.video_origin_ms));
+    clip.video_times
+        .pts_ms
+        .get(at)
+        .map_or(0, |p| p.saturating_sub(clip.video_origin_ms))
+}
+
+/// Writes the part of the video at `source` from `start_ms` (moved back to a key frame) to
+/// `end_ms` into a new file at `target`.
+pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<(), ClipError> {
+    let mut clip = Clip::open(source)?;
+    let start = start_of(&clip, start_ms);
+    let origin = clip.video_origin_ms;
+    let first = clip.video_times.key_before(start + origin);
+    // The last picture to show before the end, and everything decoded before it.
+    let last = (first..clip.video_times.len())
+        .rev()
+        .find(|&i| clip.video_times.pts_ms[i] < end_ms + origin)
+        .ok_or(ClipError::Damaged("nothing to keep"))?;
+    let audio: Vec<usize> = (0..clip.audio_times.len())
+        .filter(|&i| (start..end_ms).contains(&clip.audio_times.pts_ms[i]))
+        .collect();
+
+    let video_id = clip.video.track_id;
+    let audio_id = clip.audio.as_ref().map(|a| a.track_id);
+    let video = AvcConfig {
+        width: u16::try_from(clip.info.width).map_err(|e| failed(&e))?,
+        height: u16::try_from(clip.info.height).map_err(|e| failed(&e))?,
+        seq_param_set: clip.video.sps.clone(),
+        pic_param_set: clip.video.pps.clone(),
+    };
+    let track = |clip: &mut Clip, id: u32| {
+        clip.reader()
+            .tracks()
+            .get(&id)
+            .ok_or(ClipError::Damaged("a track is missing"))
+            .map(|t| {
+                let sound = t.sample_freq_index().and_then(|f| {
+                    Ok(AacConfig {
+                        bitrate: t.bitrate(),
+                        profile: AudioObjectType::AacLowComplexity,
+                        freq_index: f,
+                        chan_conf: t.channel_config()?,
+                    })
+                });
+                (t.timescale(), sound, t.trak.tkhd.matrix.clone())
+            })
+    };
+    let (video_scale, _, matrix) = track(&mut clip, video_id)?;
+
+    let out = BufWriter::new(File::create(target).map_err(|e| failed(&e))?);
+    let config = Mp4Config {
+        major_brand: "isom".parse().map_err(|e| failed(&e))?,
+        minor_version: 512,
+        compatible_brands: ["isom", "iso2", "avc1", "mp41"]
+            .iter()
+            .filter_map(|b| b.parse().ok())
+            .collect(),
+        timescale: 1000,
+    };
+    let mut writer = Mp4Writer::write_start(out, &config).map_err(|e| failed(&e))?;
+    let add = |writer: &mut Mp4Writer<_>, track_type, timescale, media_conf| {
+        writer
+            .add_track(&TrackConfig {
+                track_type,
+                timescale,
+                language: "und".into(),
+                media_conf,
+            })
+            .map_err(|e| failed(&e))
+    };
+    add(
+        &mut writer,
+        TrackType::Video,
+        video_scale,
+        MediaConfig::AvcConfig(video),
+    )?;
+    copy(&mut clip, &mut writer, video_id, 1, first..=last)?;
+    if let (Some(id), Some(&from), Some(&to)) = (audio_id, audio.first(), audio.last()) {
+        let (scale, sound, _) = track(&mut clip, id)?;
+        let sound = sound.map_err(|e| failed(&e))?;
+        add(
+            &mut writer,
+            TrackType::Audio,
+            scale,
+            MediaConfig::AacConfig(sound),
+        )?;
+        copy(&mut clip, &mut writer, id, 2, from..=to)?;
+    }
+    writer.write_end().map_err(|e| failed(&e))?;
+    let mut out = writer.into_writer();
+    out.flush().map_err(|e| failed(&e))?;
+    drop(out);
+    // A phone's portrait video is stored sideways with a turn in its header, which the writer
+    // does not carry over.
+    let turn = [
+        matrix.a, matrix.b, matrix.u, matrix.c, matrix.d, matrix.v, matrix.x, matrix.y, matrix.w,
+    ];
+    set_matrix(target, turn).map_err(|e| failed(&e))
+}
+
+fn copy<W: std::io::Write + Seek>(
+    clip: &mut Clip,
+    writer: &mut Mp4Writer<W>,
+    from: u32,
+    to: u32,
+    samples: std::ops::RangeInclusive<usize>,
+) -> Result<(), ClipError> {
+    let mut base = None;
+    for index in samples {
+        let id = u32::try_from(index + 1).map_err(|e| failed(&e))?;
+        let mut sample = clip
+            .reader()
+            .read_sample(from, id)
+            .map_err(|e| failed(&e))?
+            .ok_or(ClipError::Damaged("missing sample"))?;
+        let base = *base.get_or_insert(sample.start_time);
+        sample.start_time = sample.start_time.saturating_sub(base);
+        writer.write_sample(to, &sample).map_err(|e| failed(&e))?;
+    }
+    Ok(())
+}
+
+/// The position after the header of the first box called `name` among those from `from` to `end`,
+/// and where that box ends.
+fn find(file: &mut File, from: u64, end: u64, name: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
+    let mut at = from;
+    while at + 8 <= end {
+        let mut head = [0; 8];
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(&mut head)?;
+        let mut size = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let mut body = at + 8;
+        if size == 1 {
+            let mut long = [0; 8];
+            file.read_exact(&mut long)?;
+            size = u64::from_be_bytes(long);
+            body += 8;
+        }
+        if size < body - at {
+            break;
+        }
+        if &head[4..] == name {
+            return Ok(Some((body, at + size)));
+        }
+        at += size;
+    }
+    Ok(None)
+}
+
+/// Writes `matrix` into the header of the first track of the MP4 at `path`.
+fn set_matrix(path: &Path, matrix: [i32; 9]) -> std::io::Result<()> {
+    let mut file = File::options().read(true).write(true).open(path)?;
+    let end = file.metadata()?.len();
+    let Some((moov, moov_end)) = find(&mut file, 0, end, b"moov")? else {
+        return Ok(());
+    };
+    let Some((trak, trak_end)) = find(&mut file, moov, moov_end, b"trak")? else {
+        return Ok(());
+    };
+    let Some((tkhd, _)) = find(&mut file, trak, trak_end, b"tkhd")? else {
+        return Ok(());
+    };
+    file.seek(SeekFrom::Start(tkhd))?;
+    let mut version = [0];
+    file.read_exact(&mut version)?;
+    // Version and flags, times, id and length, then eight reserved bytes and four short fields.
+    let skip = if version[0] == 1 { 52 } else { 40 };
+    file.seek(SeekFrom::Start(tkhd + skip))?;
+    let bytes: Vec<u8> = matrix.iter().flat_map(|n| n.to_be_bytes()).collect();
+    file.write_all(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::poster::frame_at;
+    use crate::testing::{TempClip, picture_number_of_rgb, sample_clip};
+
+    fn number(path: &Path, ms: u64) -> u32 {
+        let mut clip = Clip::open(path).unwrap();
+        picture_number_of_rgb(frame_at(&mut clip, ms).unwrap().2[0])
+    }
+
+    #[test]
+    fn a_part_is_cut_at_key_frames_with_its_sound() {
+        // Two seconds at 10 fps, a key frame each half second.
+        let source = TempClip::new(&sample_clip(20, 10, 5, true));
+        let target = TempClip::new(b"");
+        assert_eq!(start_of(&Clip::open(source.path()).unwrap(), 700), 500);
+        trim(source.path(), target.path(), 700, 1_400).unwrap();
+        let clip = Clip::open(target.path()).unwrap();
+        assert_eq!(clip.video_times.len(), 9, "pictures 5 to 13");
+        assert!(clip.info.has_audio);
+        assert!((850..1000).contains(&clip.info.duration_ms));
+        assert_eq!(number(target.path(), 0), 5);
+        assert_eq!(number(target.path(), 800), 13);
+        assert!(trim(source.path(), target.path(), 1_900, 1_000).is_err());
+    }
+
+    #[test]
+    fn the_turn_of_a_portrait_video_is_kept() {
+        let source = TempClip::new(&sample_clip(10, 10, 5, false));
+        let quarter = [0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x4000_0000];
+        set_matrix(source.path(), quarter).unwrap();
+        let target = TempClip::new(b"");
+        trim(source.path(), target.path(), 0, 500).unwrap();
+        let mut clip = Clip::open(target.path()).unwrap();
+        let m = &clip.reader().tracks()[&1].trak.tkhd.matrix;
+        assert_eq!((m.a, m.b, m.c, m.d), (0, 0x10000, -0x10000, 0));
+    }
+}

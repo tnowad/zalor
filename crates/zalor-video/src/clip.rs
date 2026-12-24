@@ -269,6 +269,11 @@ impl Clip {
         })
     }
 
+    /// The reader, for copying samples as they are ([`crate::trim`]).
+    pub(crate) fn reader(&mut self) -> &mut Mp4Reader<BufReader<File>> {
+        &mut self.reader
+    }
+
     /// Video sample `index` (0-based, decode order) as Annex-B, with the parameter sets in front
     /// when `with_params` (the first sample a fresh decoder gets).
     pub fn video_sample(&mut self, index: usize, with_params: bool) -> Result<Vec<u8>, ClipError> {
