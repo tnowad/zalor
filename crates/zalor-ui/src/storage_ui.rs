@@ -409,11 +409,12 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
                         ui.selectable_value(&mut page.view.filter, f, filter_label(f));
                     }
                 });
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut page.view.query)
                     .hint_text(t("storage.search"))
                     .desired_width(ui.available_width()),
             );
+            crate::keyboard::set(&field, crate::keyboard::Kind::Search);
         });
         let shown = page
             .view
@@ -501,11 +502,12 @@ fn item_list(
             ui.selectable_value(&mut page.view.min_mb, mb, label);
         }
     });
-    ui.add(
+    let field = ui.add(
         egui::TextEdit::singleline(&mut page.view.query)
             .hint_text(t("storage.search"))
             .desired_width(ui.available_width()),
     );
+    crate::keyboard::set(&field, crate::keyboard::Kind::Search);
     let mut shown = page
         .view
         .items(report, |c| conv_name(state, c), |c| state.is_hidden(c));

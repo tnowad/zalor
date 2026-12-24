@@ -12,6 +12,8 @@ struct Field {
     text: String,
     multiline: bool,
     password: bool,
+    /// What the field says of itself, each pass.
+    kind: Option<Kind>,
     /// Text kept out of the field to make the app change it, and whether Enter was seen.
     sent: Vec<String>,
     keyboard: Keyboard,
@@ -25,6 +27,7 @@ struct Keyboard {
     selection: (usize, usize),
     restarts: usize,
     shown: bool,
+    kind: Kind,
 }
 
 impl Keyboard {
@@ -33,6 +36,9 @@ impl Keyboard {
     }
 
     fn obey(&mut self, command: &ToJava) {
+        if let ToJava::Start { kind, .. } = command {
+            self.kind = *kind;
+        }
         match command {
             ToJava::Start { epoch, state, .. } | ToJava::Select { epoch, state } => {
                 self.restarts += usize::from(matches!(command, ToJava::Start { .. }));
@@ -77,6 +83,7 @@ impl Field {
             text: text.to_owned(),
             multiline,
             password,
+            kind: None,
             sent: Vec::new(),
             keyboard: Keyboard::default(),
         };
@@ -101,6 +108,7 @@ impl Field {
             self.password,
             &mut self.sent,
         );
+        let (kind, bridge, keyboard) = (self.kind, &mut self.bridge, &mut self.keyboard);
         let mut output = self.ctx.clone().run_ui(input, |ui| {
             // Like the composer: Enter is taken before the text edit and sends.
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter)) {
@@ -115,13 +123,15 @@ impl Field {
             if !response.has_focus() {
                 response.request_focus();
             }
+            if let Some(kind) = kind {
+                keyboard::set(&response, kind);
+            }
+            // Like the Android shell: after the fields, in the same pass.
+            let ime = ui.output(|o| o.ime.clone());
+            if let Some(command) = bridge.after_frame(ui.ctx(), ime.as_ref()) {
+                keyboard.obey(&command);
+            }
         });
-        if let Some(command) = self
-            .bridge
-            .after_frame(&self.ctx, output.platform_output.ime.as_ref())
-        {
-            self.keyboard.obey(&command);
-        }
         output.textures_delta.clear();
     }
 
@@ -341,4 +351,73 @@ fn java_offsets_count_utf16_units() {
     let state = Snapshot::from_utf16("a😀ộ".into(), 4, 3);
     assert_eq!((state.start, state.end), ("a😀".len(), "a😀ộ".len()));
     assert_eq!(state.utf16_selection(), (3, 4));
+}
+
+#[test]
+fn a_selection_in_a_password_is_what_the_keyboard_deletes() {
+    let mut field = Field::new("", false, true);
+    field.keyboard.replace(0, "abcd");
+    field.settle();
+    // The user selects "bc"; the Editable knows nothing of it.
+    let mut state = TextEditState::load(&field.ctx, Id::unique("field")).unwrap();
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(1), CCursor::new(3))));
+    state.store(&field.ctx, Id::unique("field"));
+    field.frame();
+    field.frame();
+    // The keyboard started again empty, so backspace arrives as a key.
+    assert_eq!(field.keyboard.text(), "");
+    let epoch = field.keyboard.epoch;
+    field.bridge.receive(FromJava::Key {
+        epoch,
+        key: Key::Backspace,
+    });
+    field.frame();
+    field.frame();
+    assert_eq!(field.text, "ad");
+}
+
+#[test]
+fn a_selection_the_keyboard_made_in_a_password_does_not_restart_it() {
+    let mut field = Field::new("", false, true);
+    field.keyboard.replace(0, "abcd");
+    field.settle();
+    // Swiping on backspace: select, then delete the selection.
+    field.keyboard.selection = (2, 4);
+    field.settle();
+    assert_eq!(field.keyboard.restarts, 1);
+    field.keyboard.replace(0, "");
+    field.settle();
+    assert_eq!(field.text, "ab");
+}
+
+#[test]
+fn a_new_line_from_the_keyboard_stays_in_a_message_without_a_restart() {
+    let mut field = Field::new("", true, false);
+    field.kind = Some(Kind::Message);
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Message);
+    let restarts = field.keyboard.restarts;
+    // `ImeView` puts Return into a message's `Editable` as text.
+    field.type_step(0, "một");
+    field.type_step(0, "\n");
+    field.type_step(0, "hai");
+    assert_eq!(field.text, "một\nhai");
+    assert!(field.sent.is_empty());
+    assert_eq!(field.keyboard.restarts, restarts);
+}
+
+#[test]
+fn the_keyboard_is_told_what_a_field_takes() {
+    let mut field = Field::new("", false, false);
+    assert_eq!(field.keyboard.kind, Kind::Text);
+    field.kind = Some(Kind::Phone);
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Phone);
+    field.type_step(0, "09");
+    // Another field may get the same id and say nothing.
+    field.kind = None;
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Text);
 }

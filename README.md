@@ -169,6 +169,7 @@ zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refus
 | Path | What it is |
 |---|---|
 | `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
+| `crates/zalo-redact` | Scrubs secrets, ids and message content from text before it is logged |
 | `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls, Sync V2 (`src/sync2`) |
 | `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
 | `crates/zalo-sync` | Sync V2 session crypto, chunk and history codecs, trusted-device linking (pure; `zalo-client` drives it) |
@@ -178,9 +179,13 @@ zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refus
 | `crates/zalo-e2ee` | End-to-end encrypted chats |
 | `crates/zalor-audio`, `crates/zalor-video` | Voice message and video message decoding and playback |
 | `crates/zalor-model` | Desktop app state and reducer (no egui, no async runtime) |
-| `crates/zalor-ui` | egui screens and widgets, the only crate that uses egui/eframe |
+| `crates/zalor-backend` | The live backend between the UI's commands and the protocol crates, shared by the desktop and Android apps |
+| `crates/zalor-fake` | Scripted fake backend (no network), for `--fake`, the web build and the Android demo |
+| `crates/zalor-ui` | egui screens and widgets, the only library crate that uses egui/eframe |
 | `apps/zalor-cli` | `zalor` command-line binary |
 | `apps/zalor` | `zalor-desktop` egui desktop app |
+| `apps/zalor-web` | WebAssembly build of the UI on the fake backend ([docs/web.md](docs/web.md)) |
+| `apps/zalor-android` | Android app ([docs/android-build.md](docs/android-build.md)) |
 | `tools/capture` | Capture tools for the official client and Zalo Web, and the fixture converter |
 
 ## Roadmap

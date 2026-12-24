@@ -395,12 +395,13 @@ fn picker(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
     ui.horizontal(|ui| {
         ui.add_enabled_ui(form.has_deadline, |ui| {
-            ui.add(
+            let field = ui.add(
                 egui::TextEdit::singleline(&mut form.deadline.time)
                     .id_salt("poll-deadline-time")
                     .hint_text("HH:MM")
                     .desired_width(64.0),
             );
+            crate::keyboard::set(&field, crate::keyboard::Kind::Time);
         });
         if ui.link(t("tools.no_due")).clicked() {
             form.has_deadline = false;

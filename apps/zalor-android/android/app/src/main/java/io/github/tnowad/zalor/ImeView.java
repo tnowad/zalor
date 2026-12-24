@@ -25,6 +25,15 @@ final class ImeView extends View {
     private static final int KEY_BACKSPACE = 1;
     private static final int KEY_DELETE = 2;
 
+    // keyboard::Kind in Rust.
+    private static final int KIND_MESSAGE = 1;
+    private static final int KIND_SEARCH = 2;
+    private static final int KIND_CODE = 3;
+    private static final int KIND_NUMBER = 4;
+    private static final int KIND_PHONE = 5;
+    private static final int KIND_DATE = 6;
+    private static final int KIND_TIME = 7;
+
     private static native void nativeState(int epoch, String text, int start, int end);
 
     private static native void nativeKey(int epoch, int key);
@@ -33,6 +42,7 @@ final class ImeView extends View {
     private final InputMethodManager imm;
     private int epoch;
     private boolean password;
+    private int kind;
     private Connection connection;
 
     ImeView(Context context) {
@@ -42,9 +52,10 @@ final class ImeView extends View {
         setFocusableInTouchMode(true);
     }
 
-    void start(int newEpoch, String text, int start, int end, boolean isPassword) {
+    void start(int newEpoch, String text, int start, int end, boolean isPassword, int newKind) {
         epoch = newEpoch;
         password = isPassword;
+        kind = newKind;
         connection = null;
         BaseInputConnection.removeComposingSpans(editable);
         editable.replace(0, editable.length(), text);
@@ -79,17 +90,50 @@ final class ImeView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo info) {
-        info.inputType = InputType.TYPE_CLASS_TEXT
-                | (password
-                        ? InputType.TYPE_TEXT_VARIATION_PASSWORD
-                        : InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-                                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        info.inputType = inputType();
         info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        if (kind == KIND_MESSAGE) {
+            // A Return key, not a Send action: the composer has its own send button.
+            info.imeOptions |= EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        } else if (kind == KIND_SEARCH) {
+            info.imeOptions |= EditorInfo.IME_ACTION_SEARCH;
+        }
+        if (password) {
+            info.imeOptions |= EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING;
+        }
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
         connection = new Connection();
         return connection;
+    }
+
+    private int inputType() {
+        if (password) {
+            return kind == KIND_NUMBER
+                    ? InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                    : InputType.TYPE_CLASS_TEXT
+                            | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        }
+        switch (kind) {
+            case KIND_SEARCH:
+                return InputType.TYPE_CLASS_TEXT;
+            case KIND_CODE:
+                return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            case KIND_NUMBER:
+                return InputType.TYPE_CLASS_NUMBER;
+            case KIND_PHONE:
+                return InputType.TYPE_CLASS_PHONE;
+            case KIND_DATE:
+                return InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE;
+            case KIND_TIME:
+                return InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME;
+            default:
+                return InputType.TYPE_CLASS_TEXT
+                        | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                        | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        }
     }
 
     private void updateSelection() {
@@ -124,14 +168,36 @@ final class ImeView extends View {
 
         private boolean changed(boolean result) {
             if (batch == 0 && !stale()) {
-                updateSelection();
-                nativeState(
-                        epoch,
-                        editable.toString(),
-                        Math.max(0, Selection.getSelectionStart(editable)),
-                        Math.max(0, Selection.getSelectionEnd(editable)));
+                report();
             }
             return result;
+        }
+
+        private void report() {
+            updateSelection();
+            nativeState(
+                    epoch,
+                    editable.toString(),
+                    Math.max(0, Selection.getSelectionStart(editable)),
+                    Math.max(0, Selection.getSelectionEnd(editable)));
+        }
+
+        // The soft keyboard's Return: a new line in the message composer, the Enter key (which
+        // submits) elsewhere. A hardware keyboard's Enter does not come this way.
+        private boolean enter() {
+            finishComposingText();
+            if (kind == KIND_MESSAGE) {
+                return changed(super.commitText("\n", 1));
+            }
+            key(KEY_ENTER);
+            return true;
+        }
+
+        // A key must not overtake the edits made before it: inside a batch they have not been
+        // reported yet, and Enter would send the message without them.
+        private void key(int key) {
+            report();
+            nativeKey(epoch, key);
         }
 
         @Override
@@ -153,11 +219,9 @@ final class ImeView extends View {
             if (stale()) {
                 return false;
             }
-            // Enter arrives as a committed newline; the app decides whether it sends.
+            // Return arrives as a committed newline.
             if ("\n".contentEquals(text)) {
-                finishComposingText();
-                nativeKey(epoch, KEY_ENTER);
-                return true;
+                return enter();
             }
             return changed(super.commitText(text, newCursorPosition));
         }
@@ -201,7 +265,7 @@ final class ImeView extends View {
             // Nothing left of the cursor here, but the field may hold more (passwords).
             if (before > 0 && Selection.getSelectionStart(editable) == 0
                     && Selection.getSelectionEnd(editable) == 0) {
-                nativeKey(epoch, KEY_BACKSPACE);
+                key(KEY_BACKSPACE);
                 return true;
             }
             return changed(super.deleteSurroundingText(before, after));
@@ -209,7 +273,15 @@ final class ImeView extends View {
 
         @Override
         public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-            return !stale() && changed(super.deleteSurroundingTextInCodePoints(before, after));
+            if (stale()) {
+                return false;
+            }
+            if (before > 0 && Selection.getSelectionStart(editable) == 0
+                    && Selection.getSelectionEnd(editable) == 0) {
+                key(KEY_BACKSPACE);
+                return true;
+            }
+            return changed(super.deleteSurroundingTextInCodePoints(before, after));
         }
 
         @Override
@@ -224,9 +296,10 @@ final class ImeView extends View {
 
         @Override
         public boolean performEditorAction(int action) {
-            finishComposingText();
-            nativeKey(epoch, KEY_ENTER);
-            return true;
+            if (stale()) {
+                return false;
+            }
+            return enter();
         }
 
         // Keys would otherwise go to the activity's input queue, past the Editable.
@@ -242,13 +315,11 @@ final class ImeView extends View {
             switch (event.getKeyCode()) {
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    finishComposingText();
-                    nativeKey(epoch, KEY_ENTER);
-                    return true;
+                    return enter();
                 case KeyEvent.KEYCODE_DEL:
                     if (from == to) {
                         if (from == 0) {
-                            nativeKey(epoch, KEY_BACKSPACE);
+                            key(KEY_BACKSPACE);
                             return true;
                         }
                         from = Character.offsetByCodePoints(editable, from, -1);
@@ -258,7 +329,7 @@ final class ImeView extends View {
                 case KeyEvent.KEYCODE_FORWARD_DEL:
                     if (from == to) {
                         if (to == editable.length()) {
-                            nativeKey(epoch, KEY_DELETE);
+                            key(KEY_DELETE);
                             return true;
                         }
                         to = Character.offsetByCodePoints(editable, to, 1);

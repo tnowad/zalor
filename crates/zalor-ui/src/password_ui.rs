@@ -155,17 +155,19 @@ impl PasswordInput {
     fn phone_row(&mut self, ui: &mut Ui, width: f32) {
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-            ui.add(
+            let iso = ui.add(
                 TextEdit::singleline(&mut self.iso)
                     .desired_width(34.0)
                     .char_limit(2),
-            )
-            .on_hover_text(t("password.country"));
-            ui.add(
+            );
+            crate::keyboard::set(&iso, crate::keyboard::Kind::Code);
+            iso.on_hover_text(t("password.country"));
+            let field = ui.add(
                 TextEdit::singleline(&mut self.phone)
                     .desired_width(width - 58.0)
                     .hint_text(t("password.phone")),
             );
+            crate::keyboard::set(&field, crate::keyboard::Kind::Phone);
         });
     }
 
@@ -195,6 +197,7 @@ impl PasswordInput {
                 .desired_width(width)
                 .hint_text(t("password.captcha")),
         );
+        crate::keyboard::set(&entered, crate::keyboard::Kind::Code);
         entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
 
@@ -269,6 +272,7 @@ impl PasswordInput {
                 .desired_width(width)
                 .hint_text(t("password.code")),
         );
+        crate::keyboard::set(&entered, crate::keyboard::Kind::Number);
         let pressed = entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = self.code.trim().len() >= 4 && !form.busy;
         submit(ui, t("password.confirm"), ready, pressed).then(|| {

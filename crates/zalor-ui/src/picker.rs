@@ -35,11 +35,12 @@ const ROW_HEIGHT: f32 = 48.0;
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
     ui.horizontal(|ui| {
         ui.add_space(16.0);
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(text)
                 .hint_text(format!("{} {hint}", icons::MAGNIFYING_GLASS))
                 .desired_width(ui.available_width() - 16.0),
         );
+        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
     });
 }
 
