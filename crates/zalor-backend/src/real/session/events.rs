@@ -80,7 +80,7 @@ impl<P: Platform> Runner<P> {
     /// aside instead ([`Self::chat_message`]).
     pub(in crate::real) fn realtime_event(&mut self, event: RealtimeEvent) {
         let name = short_name(&event);
-        if catch_unwind(AssertUnwindSafe(|| self.handle_event(event))).is_err() {
+        if zalo_redact::catching(AssertUnwindSafe(|| self.handle_event(event))).is_err() {
             log::warn!("a realtime event could not be handled: {name}");
         }
     }
