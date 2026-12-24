@@ -204,7 +204,7 @@ pub struct AppPrefs {
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
     /// Conversations whose messages the user let Zalo AI translate.
     pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
-    /// Conversations in the quick contacts strip ([`crate::favorites`]).
+    /// Conversations in the quick contacts strip (`crate::favorites`).
     pub favorites: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
     /// What still notifies from muted conversations.
