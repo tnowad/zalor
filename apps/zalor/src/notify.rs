@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use zalor_model::ConvId;
 use zalor_ui::i18n::{t, tf};
-use zalor_ui::{CallNotice, MessageNotice, NoticeSink, ShellSender, ShellStatus};
+use zalor_ui::{CallNotice, MessageNotice, NoticeKind, NoticeSink, ShellSender, ShellStatus};
 
 use crate::dbus_extras::Caps;
 use crate::settings::{Settings, SharedSettings};
@@ -63,7 +63,18 @@ pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock)
     let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
     // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
     let timed_dnd = settings.dnd_until_ms > clock.now_ms;
-    (!muted || mention_breaks_mute)
+    // The 1-1 and group switches; a friend request is neither.
+    let kind_on = if notice.kind == NoticeKind::Birthday {
+        settings.notify_birthdays
+    } else if notice.request {
+        true
+    } else if notice.group {
+        settings.notify_groups && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
+    } else {
+        settings.notify_direct && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
+    };
+    kind_on
+        && (!muted || mention_breaks_mute)
         && !settings.dnd.active_at(clock.minute_of_day)
         && !settings.paused_at(clock.now_ms)
         && !timed_dnd
@@ -176,6 +187,8 @@ impl Toast {
                 } else {
                     latest.sender_name.clone()
                 };
+                // Reactions and birthdays carry no message text.
+                let show_preview = show_preview || latest.kind != NoticeKind::Message;
                 let text = if show_preview {
                     latest.preview.clone()
                 } else if latest.mention {
@@ -526,14 +539,24 @@ fn run(
         if !toasts.is_empty() && settings.notify_sound {
             toaster.sound();
         }
-        let options = ShowOptions {
-            preview: settings.show_preview,
-            sound: settings.notify_sound,
-        };
         for toast in &toasts {
+            let options = ShowOptions {
+                preview: preview_for(&settings, toast),
+                sound: settings.notify_sound,
+            };
             toaster.show(toast, options);
         }
     }
+}
+
+/// Whether `toast` may show the message text: previews are on, and on for its kind of chat.
+fn preview_for(settings: &Settings, toast: &Toast) -> bool {
+    settings.show_preview
+        && match toast {
+            Toast::Conversation { latest, .. } if latest.group => settings.preview_groups,
+            Toast::Conversation { .. } => settings.preview_direct,
+            Toast::Summary { .. } => true,
+        }
 }
 
 /// Escapes `text` for a server that renders the body as markup (`body-markup`).
@@ -947,6 +970,7 @@ mod tests {
             request: false,
             mention: false,
             avatar_url: None,
+            kind: NoticeKind::Message,
         }
     }
 
@@ -1046,6 +1070,59 @@ mod tests {
         c.clear();
         assert!(c.poll(t0 + secs(6)).is_empty());
         assert_eq!(c.next_deadline(), None);
+    }
+
+    #[test]
+    fn direct_and_group_chats_have_their_own_switches() {
+        let direct = notice("d", "hi");
+        let group = MessageNotice {
+            group: true,
+            ..notice("g", "hi")
+        };
+        let toast = |n: &MessageNotice| Toast::Conversation {
+            latest: n.clone(),
+            count: 1,
+        };
+        let mut s = Settings {
+            preview_groups: false,
+            ..Settings::default()
+        };
+        assert!(preview_for(&s, &toast(&direct)) && !preview_for(&s, &toast(&group)));
+        s.show_preview = false;
+        assert!(!preview_for(&s, &toast(&direct)));
+        s.notify_groups = false;
+        assert!(notice_allowed(&s, &direct, NOON) && !notice_allowed(&s, &group, NOON));
+        s.notify_direct = false;
+        assert!(!notice_allowed(&s, &direct, NOON));
+        let request = MessageNotice {
+            request: true,
+            ..direct
+        };
+        assert!(notice_allowed(&s, &request, NOON));
+    }
+
+    #[test]
+    fn reactions_and_birthdays_have_switches_and_need_no_preview() {
+        let reaction = MessageNotice {
+            kind: NoticeKind::Reaction,
+            ..notice("d", "reacted 👍 to your message")
+        };
+        let birthday = MessageNotice {
+            kind: NoticeKind::Birthday,
+            ..notice("d", "Lan")
+        };
+        let mut s = Settings::default();
+        assert!(notice_allowed(&s, &reaction, NOON) && notice_allowed(&s, &birthday, NOON));
+        let toast = Toast::Conversation {
+            latest: reaction.clone(),
+            count: 1,
+        };
+        assert_eq!(toast.content(false).1, "reacted 👍 to your message");
+        s.notify_reactions = false;
+        s.notify_direct = false;
+        assert!(!notice_allowed(&s, &reaction, NOON) && notice_allowed(&s, &birthday, NOON));
+        s.notify_birthdays = false;
+        assert!(!notice_allowed(&s, &birthday, NOON));
     }
 
     #[test]

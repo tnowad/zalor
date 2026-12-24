@@ -854,6 +854,8 @@ impl UiApp {
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
+        core.state_mut().set_send_hd(self.app_prefs.chat.hd_photos);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
@@ -1093,6 +1095,10 @@ impl UiApp {
                     core.dispatch(c);
                 }
             }
+            BannerAction::TurnOnNotifications => {
+                prefs.notify.enabled = true;
+                prefs.notify.calls = true;
+            }
             BannerAction::DismissSyncSuggestion => {
                 crate::sync_suggest::dismiss(core.state(), prefs);
             }
@@ -1126,6 +1132,14 @@ impl UiApp {
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
             DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
             DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
+            DialogAction::Security(zalor_model::SecurityCommand::Load) => {
+                core.state_mut().load_security()
+            }
+            DialogAction::Security(c) => core.state_mut().change_security(c.clone()),
+            DialogAction::SecurityDismiss => {
+                core.state_mut().dismiss_security();
+                None
+            }
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
@@ -1550,6 +1564,7 @@ impl UiApp {
         }
         let gone = core.client_gone();
         if let Some(action) = banners::show(ui, core.state(), gone)
+            .or_else(|| banners::notifications_off(ui, &self.app_prefs.notify))
             .or_else(|| crate::sync_suggest::show(ui, core.state(), &self.app_prefs))
         {
             Self::banner_action(core, &mut self.app_prefs, action);

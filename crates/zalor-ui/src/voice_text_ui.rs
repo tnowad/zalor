@@ -66,6 +66,13 @@ pub(crate) fn paint(
             Color32::PLACEHOLDER,
         );
     }
+    // "Convert voice messages to text automatically": received ones, once, as they are shown.
+    if crate::chat_prefs::get(ui.ctx()).auto_voice_text
+        && state.voice_text(url).is_none()
+        && state.account().is_some_and(|a| a.user_id != m.sender)
+    {
+        return vec![LogAction::VoiceToText(url.to_owned())];
+    }
     if matches!(
         state.voice_text(url),
         Some(VoiceText::Pending | VoiceText::Done { .. } | VoiceText::Failed { retry: false })

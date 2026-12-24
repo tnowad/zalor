@@ -61,6 +61,8 @@ pub struct Deck {
     active: Option<String>,
     /// Called when a decode finishes (the UI wakes up).
     wake: Box<dyn Fn()>,
+    /// The voice message seen playing last frame, to notice that it ended.
+    was_playing: Option<String>,
     /// Who sent each voice message, as the cards painted it (for the media controls).
     senders: HashMap<String, String>,
 }
@@ -76,6 +78,7 @@ impl Deck {
             player: Player::new(output),
             active: None,
             wake,
+            was_playing: None,
             senders: HashMap::new(),
         }
     }
@@ -147,6 +150,7 @@ impl Deck {
             }
             MediaControl::PlayPause => self.player.toggle(),
             MediaControl::Stop => {
+                self.was_playing = None;
                 self.player.stop();
                 Ok(())
             }
@@ -332,6 +336,18 @@ impl Deck {
         )
     }
 
+    /// The voice message that played to its end since the last call, if one did (the player
+    /// stops there and goes back to the start).
+    fn take_ended(&mut self) -> Option<String> {
+        let now = self.active.clone().filter(|url| self.is_playing(url));
+        let before = std::mem::replace(&mut self.was_playing, now);
+        before.filter(|url| {
+            self.was_playing.is_none()
+                && self.active.as_deref() == Some(url)
+                && self.player.progress() <= 0.0
+        })
+    }
+
     /// Whether the player is running (the UI keeps repainting to move the progress).
     pub fn is_busy(&self) -> bool {
         self.player.is_playing()
@@ -359,6 +375,19 @@ pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
         });
         f(deck)
     })
+}
+
+/// The URL of the voice message after the one at `url` in the open conversation.
+fn next_voice(state: &zalor_model::State, url: &str) -> Option<String> {
+    let log = state.messages(state.active()?)?;
+    let mut voices = log.iter().filter_map(|m| match &m.body {
+        zalor_model::MessageBody::Attachment(a) if a.kind == zalor_model::AttachmentKind::Voice => {
+            a.url.as_deref()
+        }
+        _ => None,
+    });
+    voices.find(|u| *u == url)?;
+    voices.next().map(str::to_owned)
 }
 
 /// After a frame: hands the model's loaded bytes to the decoder, finished decodes to the deck,
@@ -396,6 +425,13 @@ pub fn after_frame(
         }
         for url in taken {
             state.take_media(&url);
+        }
+        if let Some(ended) = deck.take_ended()
+            && crate::chat_prefs::get(ctx).play_voices_in_sequence
+            && let Some(next) = next_voice(state, &ended)
+        {
+            deck.click(&next);
+            ctx.request_repaint();
         }
         if deck.poll() || deck.is_busy() {
             ctx.request_repaint();
@@ -635,6 +671,23 @@ mod tests {
         assert!(d.is_playing("u"));
         let (_, taken) = d.drain_requests();
         assert_eq!(taken, ["u"]);
+    }
+
+    #[test]
+    fn a_message_that_ends_is_reported_once_and_a_paused_one_is_not() {
+        let (mut d, out) = deck();
+        d.click("u");
+        d.on_bytes("u", wav(2000));
+        settle(&mut d);
+        assert_eq!(d.take_ended(), None);
+        out.pull(100, 1000, 1);
+        d.click("u");
+        assert_eq!(d.take_ended(), None, "paused");
+        d.click("u");
+        assert_eq!(d.take_ended(), None);
+        out.pull(3000, 1000, 1);
+        assert_eq!(d.take_ended().as_deref(), Some("u"));
+        assert_eq!(d.take_ended(), None);
     }
 
     #[test]

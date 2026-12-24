@@ -61,6 +61,10 @@ pub enum DialogAction {
     PrivacyBlock(zalor_model::UserId),
     /// Look a phone number up, to block whoever has it.
     PrivacyFind(String),
+    /// Load the account security state, or a change the user confirmed.
+    Security(zalor_model::SecurityCommand),
+    /// Gives up on the two-step code.
+    SecurityDismiss,
     /// Online or busy (the account dialog's status row).
     SetUserMode(zalor_model::UserMode),
     /// Closes the account dialog for the profile editor, which was asked for already.
@@ -534,6 +538,7 @@ fn settings(
             }
             Page::Privacy => {
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
+                crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
             }
             Page::Shortcuts => {
                 crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);

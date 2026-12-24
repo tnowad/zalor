@@ -33,6 +33,7 @@
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
+mod account_security;
 mod actions;
 mod attach;
 mod auto_reply;
@@ -2176,6 +2177,12 @@ impl<P: Platform> Runner<P> {
             },
             Command::Translate(c) => match live {
                 Some(live) => translate::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Security(c) => match live {
+                Some(live) => account_security::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),

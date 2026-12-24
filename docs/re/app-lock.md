@@ -62,12 +62,16 @@ Offsets are characters into `app/pc-dist/compact-app-pc.6ed8ac72dac5ca3df561.js`
   no tray menu content to hide), the brief asks for them.
 * No "delete chat history after logout" checkbox on the lock screen's confirmation.
 
-## Two-factor: not built
+## Two-factor and password change
+
+Built from the PC bundle in `zalo_client::api::account_security` (unverified, behind
+`unverified-api`), shown on Settings > Privacy > Account security, each change confirmed first.
 
 Endpoint `GET <auth domain>/api/update/setting/2FA?...&params=<AES>` with `{updateType: 1|2,
 submitOTP: 0|1, otp}` (pc @15495452; `updateType` 1 = on, 2 = off). The status is read from the
 privacy setting `setting_2FA_status` (pc @20533533). Errors drive the UI: `-1` open "send OTP" confirm,
 `-2` enter code, `-3` manual code, `18015` invalid code, `18021` rate limited (`data.time_left`),
 `18033` SMS quota, `18073` rejected, `18076` OTP required (`data.count_down`, `data.introduction`).
-Strings `STR_2FA`, `STR_SETTINGS_2FA_DESCRIPTION`, `STR_TURN_*_2FA*`, `STR_OTP_*`. Not verified live and
-default-off in the original, so it is left out.
+Strings `STR_2FA`, `STR_SETTINGS_2FA_DESCRIPTION`, `STR_TURN_*_2FA*`, `STR_OTP_*`. Not verified live, and
+the original hides it unless the server config turns it on; a server that does not offer it
+answers with an error, which the card shows. The request also carries `imei`.

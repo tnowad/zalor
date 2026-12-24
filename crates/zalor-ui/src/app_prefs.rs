@@ -119,6 +119,18 @@ pub struct NotifyPrefs {
     pub dnd: DoNotDisturb,
     /// No message notifications while the desktop's own do-not-disturb is on (calls still ring).
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats (friend requests always follow [`Self::enabled`] only).
+    pub direct: bool,
+    /// Notify about messages in groups.
+    pub groups: bool,
+    /// With [`Self::preview`], put the text of 1-1 messages in the notification.
+    pub preview_direct: bool,
+    /// With [`Self::preview`], put the text of group messages in the notification.
+    pub preview_groups: bool,
+    /// "X reacted to your message".
+    pub reactions: bool,
+    /// Friends' birthdays.
+    pub birthdays: bool,
 }
 
 impl Default for NotifyPrefs {
@@ -126,6 +138,12 @@ impl Default for NotifyPrefs {
         Self {
             enabled: true,
             sound: true,
+            direct: true,
+            groups: true,
+            preview_direct: true,
+            preview_groups: true,
+            reactions: true,
+            birthdays: true,
             preview: true,
             calls: true,
             muted_mentions: true,
@@ -178,6 +196,8 @@ pub struct AppPrefs {
     pub double_click_reply: bool,
     /// Typing `@` in a group offers its members (PC's "Suggest mentions").
     pub suggest_mentions: bool,
+    /// Zalo Android's chat switches.
+    pub chat: crate::chat_prefs::ChatPrefs,
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
     /// The screenshot shortcuts.
@@ -231,6 +251,7 @@ impl Default for AppPrefs {
             show_typing: true,
             double_click_reply: true,
             suggest_mentions: true,
+            chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,

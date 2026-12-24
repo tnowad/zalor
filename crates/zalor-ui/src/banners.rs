@@ -23,6 +23,8 @@ pub enum BannerAction {
     /// The sync suggestion's "Sync now" and close ([`crate::sync_suggest`]).
     SyncNow,
     DismissSyncSuggestion,
+    /// The "notifications are off" strip's "Turn on" ([`notifications_off`]).
+    TurnOnNotifications,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,6 +208,49 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
             action = Some(a);
         }
         ui.add_space(6.0);
+    }
+    action
+}
+
+fn dismissed_id() -> egui::Id {
+    egui::Id::unique("zalor-notifications-off-dismissed")
+}
+
+/// What is off, as a translation key: message notifications, or only those of calls.
+fn off_key(prefs: &crate::app_prefs::NotifyPrefs) -> Option<&'static str> {
+    if !prefs.enabled {
+        Some("banners.notify_off")
+    } else if !prefs.calls {
+        Some("banners.call_notify_off")
+    } else {
+        None
+    }
+}
+
+/// Zalo Android's "message / call notifications are off" strip. Closing it hides it until
+/// zalor starts again.
+pub(crate) fn notifications_off(
+    ui: &mut Ui,
+    prefs: &crate::app_prefs::NotifyPrefs,
+) -> Option<BannerAction> {
+    let key = off_key(prefs)?;
+    if ui.ctx().data(|d| d.get_temp::<bool>(dismissed_id())) == Some(true) {
+        return None;
+    }
+    // The close button's action only hides the strip, which is handled here.
+    let banner = Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: t(key).into(),
+        hover: Some(t(key).into()),
+        tone: Tone::Warn,
+        button: Some((BannerAction::TurnOnNotifications, t("banners.turn_on"))),
+        close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
+    };
+    let action = draw(ui, &banner);
+    ui.add_space(6.0);
+    if action == Some(BannerAction::DismissInfo) {
+        ui.ctx().data_mut(|d| d.insert_temp(dismissed_id(), true));
+        return None;
     }
     action
 }

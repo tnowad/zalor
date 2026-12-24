@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 
 use zalor_model::{ClientEvent, Command, State, VideoFeed};
 
-use crate::shell::{CallNotice, MessageNotice, PendingNotice, ShellStatus};
+use crate::shell::{CallNotice, MessageNotice, NoticeKind, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
 
 /// The longest one batch holds the model lock applying queued events (the first event of a batch
@@ -67,6 +67,8 @@ pub trait NoticeSink: Send {
 
 /// The model plus what the model and UI threads share around it.
 pub struct ModelCore {
+    /// The day whose birthdays were announced.
+    birthdays_noticed: Option<zalor_model::contacts::Date>,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -175,6 +177,7 @@ impl ModelCore {
             self.dispatch_all(follow_ups);
             return Some((notice, self.status()));
         }
+        let extra = self.extra_notice(&event);
         let ringing = self.ringing_call_id();
         self.collect_call_notice(&event, ringing);
         let follow_ups = self.state.apply(event);
@@ -189,7 +192,33 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        pending.map(|p| (p.finish(&self.state), self.status()))
+        pending
+            .map(|p| p.finish(&self.state))
+            .or(extra)
+            .map(|notice| (notice, self.status()))
+    }
+
+    /// The notice of a reaction or of today's birthdays ([`crate::extra_notices`]). Birthdays
+    /// are announced once a day.
+    fn extra_notice(&mut self, event: &ClientEvent) -> Option<MessageNotice> {
+        match event {
+            ClientEvent::ReactionChanged {
+                conv,
+                msg,
+                user,
+                emoji: Some(emoji),
+            } => crate::extra_notices::reaction(&self.state, conv, msg, user, emoji),
+            ClientEvent::Contacts(zalor_model::ContactsEvent::BirthdaysLoaded(list)) => {
+                let today = crate::extra_notices::today();
+                if self.birthdays_noticed == Some(today) {
+                    return None;
+                }
+                let notice = crate::extra_notices::birthdays(&self.state, list, today)?;
+                self.birthdays_noticed = Some(today);
+                Some(notice)
+            }
+            _ => None,
+        }
     }
 
     /// The desktop notice of a due reminder (shown through the same path as messages).
@@ -218,6 +247,7 @@ impl ModelCore {
             request: false,
             mention: false,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
+            kind: NoticeKind::Message,
         }
     }
 
@@ -238,6 +268,7 @@ impl ModelCore {
             request: true,
             mention: false,
             avatar_url: None,
+            kind: NoticeKind::Message,
         }
     }
 
@@ -395,6 +426,7 @@ impl SharedModel {
             state: State::new(),
             commands,
             max_events_per_batch: options.max_events_per_batch,
+            birthdays_noticed: None,
             client_gone: false,
             visible: false,
             focused: false,

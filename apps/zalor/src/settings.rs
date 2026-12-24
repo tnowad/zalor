@@ -48,6 +48,15 @@ pub struct Settings {
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats, and in groups.
+    pub notify_direct: bool,
+    pub notify_groups: bool,
+    /// With `show_preview`, the message text in 1-1 and in group notifications.
+    pub preview_direct: bool,
+    pub preview_groups: bool,
+    /// Notify about reactions to my messages, and friends' birthdays.
+    pub notify_reactions: bool,
+    pub notify_birthdays: bool,
     /// Do not disturb until this time (ms since the epoch), set from the tray: one hour, until
     /// tomorrow morning, or `mute::FOREVER` ("Mute all"). 0 is off.
     pub dnd_until_ms: i64,
@@ -73,6 +82,8 @@ pub struct Settings {
     pub double_click_reply: bool,
     /// `@` offers group members.
     pub suggest_mentions: bool,
+    /// Enter sends, HD photos, voice messages in sequence, voice to text.
+    pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
     /// The screenshot shortcuts.
@@ -128,6 +139,12 @@ impl Settings {
                 muted_mentions: self.notify_muted_mentions,
                 dnd: self.dnd,
                 follow_system_dnd: self.follow_system_dnd,
+                direct: self.notify_direct,
+                groups: self.notify_groups,
+                preview_direct: self.preview_direct,
+                preview_groups: self.preview_groups,
+                reactions: self.notify_reactions,
+                birthdays: self.notify_birthdays,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
@@ -141,6 +158,7 @@ impl Settings {
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
             suggest_mentions: self.suggest_mentions,
+            chat: self.chat,
             avatar_background: self.avatar_background,
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
@@ -169,6 +187,12 @@ impl Settings {
         self.notify_muted_mentions = prefs.notify.muted_mentions;
         self.dnd = prefs.notify.dnd;
         self.follow_system_dnd = prefs.notify.follow_system_dnd;
+        self.notify_direct = prefs.notify.direct;
+        self.notify_groups = prefs.notify.groups;
+        self.preview_direct = prefs.notify.preview_direct;
+        self.preview_groups = prefs.notify.preview_groups;
+        self.notify_reactions = prefs.notify.reactions;
+        self.notify_birthdays = prefs.notify.birthdays;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
@@ -183,6 +207,7 @@ impl Settings {
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
         self.suggest_mentions = prefs.suggest_mentions;
+        self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
@@ -239,6 +264,12 @@ impl Default for Settings {
             close_to_tray: true,
             notifications: true,
             show_preview: true,
+            notify_direct: true,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: true,
+            notify_reactions: true,
+            notify_birthdays: true,
             ui_zoom_percent: 100,
             chat_list_width: 345,
             sidebar_collapsed: false,
@@ -261,6 +292,7 @@ impl Default for Settings {
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
+            chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
@@ -424,6 +456,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one literal with every preference")]
     fn round_trip() {
         let dir = temp_dir("round-trip");
         assert_eq!(load(&dir), Settings::default());
@@ -431,6 +464,12 @@ mod tests {
             close_to_tray: false,
             notifications: true,
             show_preview: false,
+            notify_direct: false,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: false,
+            notify_reactions: false,
+            notify_birthdays: true,
             ui_zoom_percent: 120,
             chat_list_width: 360,
             sidebar_collapsed: true,
@@ -445,6 +484,10 @@ mod tests {
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
+            chat: zalor_ui::ChatPrefs {
+                enter_sends: false,
+                ..zalor_ui::ChatPrefs::default()
+            },
             suggest_mentions: false,
             avatar_background: true,
             screenshot_keys: {

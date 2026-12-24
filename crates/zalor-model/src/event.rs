@@ -373,6 +373,8 @@ pub enum ClientEvent {
     UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// The login password and two-step verification.
+    Security(crate::account_security::SecurityEvent),
     /// A message was translated ([`crate::translate`]).
     Translate(crate::translate::TranslateEvent),
     /// What the server says about maintenance ([`crate::maintenance`]).
@@ -662,6 +664,7 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    Security(crate::account_security::SecurityCommand),
     /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
     Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
