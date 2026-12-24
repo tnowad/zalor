@@ -152,6 +152,7 @@ pub struct Settings {
     pub react_button: bool,
     /// Sounds per kind, global shortcuts and the check for new versions.
     pub desktop: zalor_ui::desktop_prefs::DesktopPrefs,
+    pub emoji: zalor_ui::KeptEmoji,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -221,6 +222,7 @@ impl Settings {
             files: self.files.clone(),
             quick_reaction: self.quick_reaction.clone(),
             react_button: self.react_button,
+            emoji: std::sync::Arc::new(self.emoji.clone()),
             account: self.account.clone(),
             unowned_declined: self.unowned_declined.clone(),
             accounts: std::sync::Arc::new(self.accounts.clone()),
@@ -262,6 +264,7 @@ impl Settings {
         self.quick_reaction.clone_from(&prefs.quick_reaction);
         self.react_button = prefs.react_button;
         self.desktop = prefs.desktop;
+        self.emoji.clone_from(&prefs.emoji);
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
@@ -383,6 +386,7 @@ impl Default for Settings {
             files: zalor_model::storage::FilePrefs::default(),
             quick_reaction: String::new(),
             react_button: true,
+            emoji: zalor_ui::KeptEmoji::default(),
             account: None,
             unowned_declined: String::new(),
             accounts: std::collections::BTreeMap::new(),

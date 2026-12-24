@@ -2,52 +2,26 @@
 //! signed-in account's only, and a restore writes nothing of anybody else's.
 
 use std::collections::BTreeSet;
+use zalor_ui::look::Backdrop;
 
 use serde_json::Value;
+use zalor_backend::backup::archive::{account_files, prefs_file};
 use zalor_model::Snapshot;
 use zalor_model::storage::{AUTO_DOWNLOAD_SIZES_MB, HISTORY_DAYS, HISTORY_SIZES_MB};
 use zalor_ui::AccountPrefs;
-use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
+use zalor_ui::account_prefs::FIELDS;
 
 use super::history::History;
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
+use super::{CACHE_FILE, HISTORY_FILE, MESSAGES_DIR};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
 /// The longest quick reaction a restore takes.
 const MAX_REACTION_CHARS: usize = 8;
 
-/// The per-account folders an archive holds, and where each keeps the file of `uid`.
-pub fn account_files(uid: &str) -> [String; 3] {
-    [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR].map(|dir| format!("{dir}/{uid}.json"))
-}
-
 fn cache_owner(bytes: &[u8]) -> Option<String> {
     let snapshot: Snapshot = serde_json::from_slice(bytes).ok()?;
     Some(snapshot.account.user_id.as_str().to_owned())
-}
-
-/// The account's own preferences, in the config directory.
-pub fn prefs_file(uid: &str) -> String {
-    format!("{PREFS_DIR}/{uid}.json")
-}
-
-/// `settings.json` without what is other accounts'. `None` when it cannot be read, as it cannot
-/// then be told apart.
-pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
-    let mut settings: Value = serde_json::from_slice(bytes).ok()?;
-    let fields = settings.as_object_mut()?;
-    // What an earlier version kept for every account together.
-    for field in FIELDS {
-        fields.remove(field);
-    }
-    if let Some(lock) = fields.get_mut("app_lock").and_then(Value::as_object_mut) {
-        lock.retain(|owner, _| owner == uid);
-    }
-    if let Some(handled) = fields.get_mut("sync_handled").and_then(Value::as_array_mut) {
-        handled.retain(|owner| owner.as_str() == Some(uid));
-    }
-    serde_json::to_vec_pretty(&settings).ok()
 }
 
 /// What a restore takes from an archive for one account.
@@ -256,6 +230,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         react_button,
         // Its sounds are the archive's; what runs by itself stays as it is here.
         desktop,
+        emoji,
         // The archive's, within limits.
         quick_reaction,
         files,
@@ -327,6 +302,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         screenshot_keys,
         sync_suggest,
         react_button,
+        emoji,
         show_preview: kept.show_preview && show_preview,
         preview_direct: kept.preview_direct && preview_direct,
         preview_groups: kept.preview_groups && preview_groups,
@@ -334,6 +310,10 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
         ..kept.clone()
     };
+    // A picture is a path of the device that made the archive: the one chosen here stays.
+    if matches!(new.look.backdrop, Backdrop::Picture { .. }) {
+        new.look.backdrop = kept.look.backdrop.clone();
+    }
     // A reaction is sent to other people: an emoji or a code, not a text.
     if quick_reaction.chars().count() <= MAX_REACTION_CHARS {
         new.quick_reaction = quick_reaction;
@@ -372,11 +352,22 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
 /// archive. The mutes stay those here (they are written to the account on the server, which an
 /// old archive must not change), and so does the consent to translate, which only the user gives.
 pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPrefs {
+    // As for every chat's background: no picture path is taken from the archive, and one
+    // chosen here stays unless the archive has another kind for that chat.
+    let mut backdrops = restored.backdrops;
+    backdrops.retain(|_, b| !matches!(b, Backdrop::Picture { .. }));
+    for (conv, local) in &kept.backdrops {
+        if matches!(local, Backdrop::Picture { .. }) {
+            backdrops
+                .entry(conv.clone())
+                .or_insert_with(|| local.clone());
+        }
+    }
     AccountPrefs {
         mute_exceptions: restored.mute_exceptions,
         muted_callers: restored.muted_callers,
         favorites: restored.favorites,
-        backdrops: restored.backdrops,
+        backdrops,
         ..kept
     }
 }
@@ -384,8 +375,8 @@ pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPref
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backup::archive::place_of;
     use crate::backup::testing::history;
+    use zalor_backend::backup::archive::place_of;
 
     /// A file named for the signed-in account is not taken on its name alone, and no name
     /// reaches outside the folders of the archive.
@@ -480,6 +471,49 @@ mod tests {
         assert_eq!(restored.mutes, here.mutes);
         assert!(restored.translate_allowed.is_empty());
         assert!(restored.favorites.contains("u:d"));
+    }
+
+    #[test]
+    fn a_picture_path_from_an_archive_is_never_taken() {
+        let picture = |path: &str| Backdrop::Picture {
+            path: path.into(),
+            dim: 10,
+        };
+        let mut kept = Settings::default();
+        kept.look.backdrop = picture("/here/all.png");
+        let mut from = kept.clone();
+        from.look.backdrop = picture("/there/all.png");
+        from.access.high_contrast = true;
+        let new = restored_settings(&kept, from.clone(), "1");
+        assert_eq!(new.look.backdrop, picture("/here/all.png"));
+        assert!(new.access.high_contrast);
+        from.look.backdrop = Backdrop::Colour(1);
+        let new = restored_settings(&kept, from, "1");
+        assert_eq!(new.look.backdrop, Backdrop::Colour(1));
+
+        let chats = |entries: &[(&str, Backdrop)]| AccountPrefs {
+            backdrops: entries
+                .iter()
+                .map(|(conv, b)| ((*conv).to_owned(), b.clone()))
+                .collect(),
+            ..AccountPrefs::default()
+        };
+        let kept = chats(&[("a", picture("/here/a")), ("b", picture("/here/b"))]);
+        let from = chats(&[
+            ("a", picture("/there/a")),
+            ("b", Backdrop::Colour(2)),
+            ("c", picture("/there/c")),
+            ("d", Backdrop::Pattern(0)),
+        ]);
+        assert_eq!(
+            restored_prefs(kept, from).backdrops,
+            chats(&[
+                ("a", picture("/here/a")),
+                ("b", Backdrop::Colour(2)),
+                ("d", Backdrop::Pattern(0)),
+            ])
+            .backdrops
+        );
     }
 
     #[test]

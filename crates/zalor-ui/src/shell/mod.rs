@@ -8,6 +8,7 @@
 
 pub(crate) mod activation;
 pub(crate) mod extra_notices;
+pub mod home_view;
 #[cfg(target_os = "android")]
 pub mod jni_policy;
 pub(crate) mod media_session;
@@ -20,7 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use zalor_model::{ConvId, IncomingMessage, State, Timestamp, UserId};
+use zalor_model::{ConvId, IncomingMessage, MsgId, State, Timestamp, UserId};
 
 use crate::model::SharedModel;
 use crate::wiring::Waker;
@@ -50,6 +51,19 @@ zalo_redact::redacted_debug!(
         SendFiles,
     }
 );
+
+/// What a `zalo:` or `zalo.me` link from outside asks for. The one way in for the desktop and
+/// the phone; what it asks of Zalo is confirmed first (`app/link_ask.rs`).
+#[must_use]
+pub fn link_intent(text: &str) -> Option<LaunchIntent> {
+    use zalor_model::links::{Link, parse_link};
+    Some(match parse_link(text)? {
+        Link::Group(link) => LaunchIntent::JoinGroup(link),
+        // The find page takes a username as it takes a number.
+        Link::Phone(who) | Link::Username(who) => LaunchIntent::FindPhone(who),
+        Link::CreateGroup => LaunchIntent::CreateGroup,
+    })
+}
 
 /// Something the desktop side asks the window to do.
 #[derive(Clone, PartialEq, Eq)]
@@ -386,6 +400,11 @@ pub struct MessageNotice {
     /// notification shows none and offers no reply.
     pub private: bool,
     pub kind: NoticeKind,
+    /// The message told about, when the notice is one: recalled, deleted or disappeared, its
+    /// notification goes ([`crate::NoticeSink::withdrawn`]).
+    pub msg: Option<MsgId>,
+    /// When that message disappears, in milliseconds.
+    pub expires_ms: Option<i64>,
 }
 
 zalo_redact::redacted_debug!(struct MessageNotice { conv, group, ts, request, mention, everyone, reminder, private });
@@ -517,6 +536,7 @@ pub struct Desktop {
 /// before the event is applied, if it is a new message from someone else.
 pub(crate) struct PendingNotice {
     conv: ConvId,
+    msg: MsgId,
     sender: UserId,
     preview: String,
     ts: Timestamp,
@@ -550,6 +570,7 @@ impl PendingNotice {
         }
         Some(Self {
             conv: conv.clone(),
+            msg: message.server_id.clone(),
             sender: message.sender.clone(),
             preview,
             ts: message.ts,
@@ -574,7 +595,16 @@ impl PendingNotice {
             })
         }
         .filter(|u| !u.is_empty());
+        let expires_ms = state
+            .messages(&self.conv)
+            .and_then(|window| window.by_server_id(&self.msg))
+            .and_then(|m| {
+                let ttl = state.message_ttl(m);
+                (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+            });
         let notice = MessageNotice {
+            msg: Some(self.msg.clone()),
+            expires_ms,
             conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
             group,
             sender_name,

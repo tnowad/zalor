@@ -1,7 +1,7 @@
 //! One segment file of a conversation's history: JSON lines, the first naming the conversation.
 
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Seek as _, Write as _};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -299,11 +299,13 @@ impl Seg {
                 for line in &lines[from..] {
                     encode(&mut bytes, line)?;
                 }
-                let mut file = fs::OpenOptions::new().append(true).open(path)?;
+                // Not in append mode: Windows refuses to shorten a file opened that way.
+                let mut file = fs::OpenOptions::new().write(true).open(path)?;
                 // What an interrupted append left is cut off first.
                 if file.metadata()?.len() > self.info.len {
                     file.set_len(self.info.len)?;
                 }
+                file.seek(io::SeekFrom::End(0))?;
                 let written = super::step()
                     .and_then(|()| file.write_all(&bytes))
                     .and_then(|()| super::step())

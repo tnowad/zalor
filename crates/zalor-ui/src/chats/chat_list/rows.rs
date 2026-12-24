@@ -524,6 +524,12 @@ pub(super) fn row(
         let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
         crate::presence::paint_text(painter, at, &galley);
     } else if let Some(text) = draft {
+        // Pictures alone have no words of their own.
+        let text = if text.is_empty() {
+            t("chats.draft_photo")
+        } else {
+            text
+        };
         // The draft's text, without a sender (the original's `senderName` is dropped for a draft).
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut job = LayoutJob::default();

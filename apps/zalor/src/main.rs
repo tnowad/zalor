@@ -386,6 +386,16 @@ fn main() -> ExitCode {
     }
     let data_dir = zalo_client::session::data_dir().ok();
     let storage_config = config_dir.clone();
+    if !fake {
+        backup::start_scheduled(
+            backup::Dirs {
+                data: data_dir.clone(),
+                config: config_dir.clone(),
+            },
+            &model,
+            &waker,
+        );
+    }
     let backups = backup::BackupRunner::new(
         model.clone(),
         backup::Dirs {

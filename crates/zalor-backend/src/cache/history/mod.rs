@@ -64,29 +64,6 @@ fn damaged(file: &Path) {
     }
 }
 
-/// The write steps left until one fails, to test an interruption at each.
-#[cfg(test)]
-pub(super) mod fault {
-    use std::cell::Cell;
-    use std::io;
-
-    thread_local!(static LEFT: Cell<Option<u32>> = const { Cell::new(None) });
-
-    pub fn after(steps: Option<u32>) {
-        LEFT.set(steps);
-    }
-
-    pub fn step() -> io::Result<()> {
-        match LEFT.get() {
-            Some(0) => Err(io::Error::from(io::ErrorKind::StorageFull)),
-            left => {
-                LEFT.set(left.map(|n| n - 1));
-                Ok(())
-            }
-        }
-    }
-}
-
 /// A [`Pause`] for work that keeps the files to itself.
 #[expect(clippy::unnecessary_wraps)]
 fn no_pause() -> io::Result<()> {
@@ -983,6 +960,32 @@ impl History {
         })
     }
 
+    /// [`Self::scan_conv`], letting others in between two segments.
+    pub(crate) fn scan_conv_pausing(
+        &self,
+        conv: &ConvId,
+        now: i64,
+        pause: Pause,
+        mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
+    ) -> io::Result<()> {
+        match self.conv(conv)? {
+            Some(mut open) => open.visit(now, pause, &mut f),
+            None => Ok(()),
+        }
+    }
+
+    /// The conversations that have messages stored.
+    pub fn convs(&self) -> io::Result<Vec<ConvId>> {
+        let mut found = Vec::new();
+        self.each_conv(false, &mut no_pause, |open, _| {
+            if open.segments.iter().any(|s| s.info.lines > 0) {
+                found.push(open.meta.conv);
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
     /// Calls `f` with every stored message of `conv`.
     pub fn scan_conv(
         &self,
@@ -1224,5 +1227,28 @@ fn conv_of(op: &HistoryOp) -> &ConvId {
         | HistoryOp::Recall { conv, .. }
         | HistoryOp::Delete { conv, .. }
         | HistoryOp::DropChat { conv, .. } => conv,
+    }
+}
+
+/// The write steps left until one fails, to test an interruption at each.
+#[cfg(test)]
+pub(super) mod fault {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static LEFT: Cell<Option<u32>> = const { Cell::new(None) });
+
+    pub fn after(steps: Option<u32>) {
+        LEFT.set(steps);
+    }
+
+    pub fn step() -> io::Result<()> {
+        match LEFT.get() {
+            Some(0) => Err(io::Error::from(io::ErrorKind::StorageFull)),
+            left => {
+                LEFT.set(left.map(|n| n - 1));
+                Ok(())
+            }
+        }
     }
 }

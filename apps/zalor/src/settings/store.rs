@@ -268,6 +268,10 @@ mod tests {
                 global_shortcuts: true,
                 check_updates: true,
             },
+            emoji: zalor_ui::KeptEmoji {
+                recent: vec!["\u{1f600}".into()],
+                favorites: vec!["\u{2764}".into()],
+            },
             account: Some("7".into()),
             unowned_declined: "1.0.0.0".into(),
             accounts: [(

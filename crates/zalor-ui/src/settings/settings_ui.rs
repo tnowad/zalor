@@ -182,6 +182,25 @@ const LANGUAGE_WIDTH: f32 = 160.0;
 
 // ---- general ---------------------------------------------------------------------------------
 
+/// A phone's: whether message notifications show on its lock screen.
+fn lock_screen_row(ui: &mut Ui) {
+    let Some(device) = crate::platform::device::device() else {
+        return;
+    };
+    let mut shown = device.on_lock_screen();
+    let was = shown;
+    switch::setting(
+        ui,
+        &mut shown,
+        t("settings.notify_lock_screen"),
+        Some(t("settings.notify_lock_screen_hint")),
+        true,
+    );
+    if shown != was {
+        device.set_on_lock_screen(shown);
+    }
+}
+
 /// The first card of the Notifications page.
 fn notification_switches(
     ui: &mut Ui,
@@ -193,6 +212,7 @@ fn notification_switches(
         // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
         ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
     }
+    lock_screen_row(ui);
     if Button::secondary(t("autoreply.manage")).show(ui).clicked() {
         crate::autoreply_ui::request(ui.ctx());
     }

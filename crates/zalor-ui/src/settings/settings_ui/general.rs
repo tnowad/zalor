@@ -2,6 +2,7 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
 fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
@@ -364,6 +365,41 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
     // Linux closes its notifications when zalor locks; these systems give no way to.
     if cfg!(any(windows, target_os = "macos")) {
         note(ui, t("applock.notices_stay"));
+    }
+    if on {
+        phone_lock_rows(ui, account.user_id.as_str());
+    }
+}
+
+/// What a phone adds to the app lock: the finger or face, and the screen kept private.
+fn phone_lock_rows(ui: &mut Ui, user: &str) {
+    let Some(device) = crate::platform::device::device() else {
+        return;
+    };
+    let state = device.biometric(user);
+    if state != Biometric::Unavailable {
+        let mut unlock = state == Biometric::On;
+        let hint = if state == Biometric::Changed {
+            "applock.biometric_changed"
+        } else {
+            "applock.biometric_hint"
+        };
+        switch::setting(ui, &mut unlock, t("applock.biometric"), Some(t(hint)), true);
+        if unlock != (state == Biometric::On) {
+            device.set_biometric(user, unlock);
+        }
+    }
+    let mut hidden = device.hides_screen();
+    let was = hidden;
+    switch::setting(
+        ui,
+        &mut hidden,
+        t("applock.hide_screen"),
+        Some(t("applock.hide_screen_hint")),
+        true,
+    );
+    if hidden != was {
+        device.set_hides_screen(hidden);
     }
 }
 

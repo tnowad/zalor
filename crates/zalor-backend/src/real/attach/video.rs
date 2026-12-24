@@ -27,8 +27,8 @@ use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
 use super::{
-    Live, Outcome, cleaned_source, client_id, dest, error_text, file_len, msg_id_of, progress,
-    report, send_one_file,
+    Live, Outcome, cleaned_source, client_id, dest, file_len, msg_id_of, progress, report,
+    send_one_file,
 };
 
 /// The poster's longest side in pixels.
@@ -63,7 +63,7 @@ pub(super) fn prepare(path: &Path, cover_ms: u32) -> Result<Prepared, String> {
     })
 }
 
-pub(super) async fn send_videos<T: Transport + 'static>(
+pub(in crate::real) async fn send_videos<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     items: Vec<OutgoingItem>,
@@ -155,9 +155,9 @@ pub(super) async fn send_one<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| super::failed(live, item.local_id, &e))?;
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(super::NO_MESSAGE_ID)?),
     })
 }
 
@@ -241,7 +241,7 @@ async fn upload_video<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| super::failed(live, item.local_id, &e))?;
     match uploaded {
         Uploaded::File { url, .. } if !url.is_empty() => Ok(url),
         _ => Err(zalor_ui::i18n::t("err.video_link").to_owned()),
@@ -274,7 +274,7 @@ async fn upload_poster<T: Transport + 'static>(
         |_, _| {},
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| super::failed(live, item.local_id, &e))?;
     let Uploaded::Photo { urls, .. } = uploaded else {
         return Err(zalor_ui::i18n::t("err.poster_back").to_owned());
     };

@@ -333,6 +333,11 @@ impl State {
     /// message of a group too large for seen status.
     pub fn receipt_label(&self, conv: &ConvId, message: &Message) -> Option<ReceiptLabel> {
         Some(match &message.status {
+            DeliveryStatus::Pending
+                if message.local_id.is_some_and(|id| self.outbox_waiting(id)) =>
+            {
+                ReceiptLabel::Waiting
+            }
             DeliveryStatus::Pending => ReceiptLabel::Sending,
             DeliveryStatus::Failed { .. } => ReceiptLabel::Failed,
             status => {
@@ -426,6 +431,8 @@ pub const MAX_GROUP_SEEN_MEMBERS: u32 = 20;
 /// "Sent", double check "Received", warning "Failed"; a read message shows avatars instead).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiptLabel {
+    /// Queued: not on its way yet ([`crate::outbox`]).
+    Waiting,
     Sending,
     Sent,
     /// Delivered ("Received" in the official client).

@@ -233,12 +233,10 @@ fn hough(edges: &Edges) -> Vec<Line> {
 
 fn meet(a: Line, b: Line) -> Option<(f32, f32)> {
     let det = a.cos * b.sin - a.sin * b.cos;
-    (det.abs() > 0.3).then(|| {
-        (
-            (a.rho * b.sin - b.rho * a.sin) / det,
-            (a.cos * b.rho - b.cos * a.rho) / det,
-        )
-    })
+    (det.abs() > 0.3).then_some((
+        (a.rho * b.sin - b.rho * a.sin) / det,
+        (a.cos * b.rho - b.cos * a.rho) / det,
+    ))
 }
 
 /// The area of a convex four-sided figure going clockwise, `None` for anything else.

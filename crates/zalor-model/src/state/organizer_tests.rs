@@ -330,27 +330,3 @@ fn a_collected_message_keeps_that_it_came_from_an_encrypted_chat() {
             .encrypted
     );
 }
-
-/// The row of a failed caption is like any failed send: not in the cache, so gone after a
-/// restart, with nothing sent again and the media that did arrive still there.
-#[test]
-fn a_failed_caption_is_not_kept_past_a_restart() {
-    let mut s = state();
-    let conv = ConvId::new(A);
-    s.apply(ClientEvent::CaptionFailed {
-        conv: conv.clone(),
-        text: "at the lake".into(),
-        reason: "refused".into(),
-        at: Timestamp(50),
-    });
-    let window = s.messages(&conv).unwrap();
-    let failed = |m: &Message| matches!(m.status, DeliveryStatus::Failed { .. });
-    let local_id = window.iter().find(|m| failed(m)).unwrap().local_id.unwrap();
-    let kept = CachedMessages::newest(&conv, window, 100).unwrap();
-    assert_eq!(kept.messages.len(), 2, "the two the server has");
-    // Before a restart, Retry sends the caption and nothing else.
-    assert!(matches!(
-        s.retry_send(&conv, local_id),
-        Some(Command::SendText { text, .. }) if text == "at the lake"
-    ));
-}

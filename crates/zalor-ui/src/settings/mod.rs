@@ -1,6 +1,7 @@
 //! Settings: the dialogs and their pages, and the preferences the app stores.
 
 pub mod app_prefs;
+pub mod auto_backup;
 pub(crate) mod autoreply_ui;
 pub(crate) mod backdrop_ui;
 pub(crate) mod backup_ui;

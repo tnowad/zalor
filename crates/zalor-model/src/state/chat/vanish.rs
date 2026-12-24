@@ -159,6 +159,27 @@ impl State {
         self.vanish.set_by_uid(uid, ttl);
     }
 
+    /// When [`Self::sweep_vanished`] next has something to delete, in milliseconds.
+    pub fn next_vanish_ms(&self) -> Option<i64> {
+        if !self.vanish.any_message() {
+            return None;
+        }
+        self.windows
+            .values()
+            .flat_map(crate::window::MessageWindow::iter)
+            .filter(|m| {
+                !matches!(
+                    m.status,
+                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                )
+            })
+            .filter_map(|m| {
+                let ttl = self.message_ttl(m);
+                (ttl > 0).then(|| m.ts.millis().saturating_add(ttl))
+            })
+            .min()
+    }
+
     /// Deletes the messages whose time is up, from the log, the chat list's line and the stars,
     /// and tells the client which to drop from its own stores (`8Nax` `filterDBMessage`, which
     /// the original runs on every read; here it runs on a timer too, so an open chat shrinks
@@ -214,6 +235,7 @@ impl State {
                 self.vanish.forget(uid, server_id.as_ref());
                 if let Some(id) = server_id {
                     self.drop_star(&conv, &id);
+                    self.withdraw(&conv, &id);
                     self.log_history(crate::state::HistoryOp::Delete {
                         conv: conv.clone(),
                         msg: id.clone(),

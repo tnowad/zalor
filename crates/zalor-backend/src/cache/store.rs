@@ -380,9 +380,9 @@ pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()>
 /// Makes what was renamed into or removed from `dir` survive a power cut. Windows has no such
 /// call for a folder; NTFS journals its names.
 pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
     #[cfg(test)]
     synced(dir);
+    #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = dir;

@@ -7979,8 +7979,6 @@ dependencies = [
 name = "zalor"
 version = "0.1.1-nightly.20261224.1"
 dependencies = [
- "aes-gcm",
- "argon2",
  "ashpd",
  "base64 0.22.1",
  "chrono",
@@ -8060,6 +8058,8 @@ dependencies = [
 name = "zalor-backend"
 version = "0.1.1-nightly.20261224.1"
 dependencies = [
+ "aes-gcm",
+ "argon2",
  "base64 0.22.1",
  "chrono",
  "directories",
@@ -8075,6 +8075,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "url",
  "xcap",

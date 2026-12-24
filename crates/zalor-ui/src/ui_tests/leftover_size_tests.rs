@@ -145,6 +145,7 @@ fn the_group_call_and_send_to_dialogs_fit_a_finger() {
     let mut send = crate::send_to::SendToDialog::shared(crate::platform::Share {
         files: Vec::new(),
         text: Some("Shared text that goes on for a while. ".repeat(10)),
+        ..Default::default()
     })
     .expect("something to send");
     fits_a_finger("send to", |ui| {
@@ -332,7 +333,7 @@ fn the_expired_session_prompt_and_its_question_fit_a_finger() {
         crate::dialogs::session_expired(ui.ctx());
     });
     fits_a_finger("log out question", |ui| {
-        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm");
+        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm", 3);
     });
 }
 

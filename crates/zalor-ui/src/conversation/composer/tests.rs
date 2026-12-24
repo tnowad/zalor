@@ -469,7 +469,7 @@ fn typing_asks_for_suggestions_and_the_preference_turns_them_off() {
 fn draft_outputs(out: &[ComposerOutput]) -> Vec<(&ConvId, Option<&str>)> {
     out.iter()
         .filter_map(|o| match o {
-            ComposerOutput::Draft { conv, draft } => {
+            ComposerOutput::Draft { conv, draft, .. } => {
                 Some((conv, draft.as_ref().map(|(t, _)| t.text.as_str())))
             }
             _ => None,
@@ -501,7 +501,7 @@ fn leaving_a_conversation_hands_its_draft_to_the_model_and_sending_clears_it() {
     );
     // The model keeps it and lists it.
     for o in out {
-        if let ComposerOutput::Draft { conv, draft } = o {
+        if let ComposerOutput::Draft { conv, draft, .. } = o {
             let cmd = rig
                 .state
                 .save_draft(&conv, draft, zalor_model::Timestamp(10));
@@ -532,6 +532,7 @@ fn a_saved_draft_fills_the_input_once_the_drafts_have_loaded() {
             text: rich,
             quote: None,
             time: zalor_model::Timestamp(3),
+            images: Vec::new(),
         },
     )]));
     rig.frame("g:1", vec![]);
@@ -707,4 +708,103 @@ fn a_draft_with_the_old_mention_all_text_still_sends_it() {
     let back = super::draft::Draft::from_rich(&old, None).to_rich();
     assert_eq!(back.text, old.text);
     assert_eq!(back.mentions, old.mentions);
+}
+
+/// Pasted pictures and formatting alone are part of the draft that is saved.
+#[test]
+fn a_draft_keeps_pasted_pictures_and_style_changes() {
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::DraftsLoaded(Vec::new()));
+    rig.frame("u:2", vec![]);
+    let image = std::sync::Arc::new(egui::ColorImage::new([2, 1], vec![egui::Color32::RED; 2]));
+    rig.frame("u:2", vec![egui::Event::PasteImage(image)]);
+    let out = rig.frame("g:1", vec![]);
+    let images = out
+        .iter()
+        .find_map(|o| match o {
+            ComposerOutput::Draft { images, .. } => Some(images.clone()),
+            _ => None,
+        })
+        .expect("saved on leaving");
+    assert_eq!(images.len(), 1);
+    assert_eq!((images[0].width, images[0].height), (2, 1));
+    assert_eq!(&images[0].rgba[..4], &[255, 0, 0, 255]);
+
+    // Another run: the picture comes back with the draft.
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::DraftsLoaded(vec![(
+        ConvId::new("u:2"),
+        zalor_model::StoredDraft {
+            text: RichText::plain(""),
+            quote: None,
+            time: zalor_model::Timestamp(3),
+            images,
+        },
+    )]));
+    rig.frame("u:2", vec![]);
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(out.iter().any(|o| matches!(
+        o,
+        ComposerOutput::Action(ComposerAction::SendImages(images)) if images.len() == 1
+    )));
+}
+
+#[test]
+fn the_format_buttons_show_over_a_selection_but_not_while_composing() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "xin chao");
+    let bold = |rig: &mut Rig, events| {
+        rig.ctx.enable_accesskit();
+        let input = RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..RawInput::default()
+        };
+        let mut full = rig.ctx.run_ui(input, |ui| {
+            rig.composer.show(ui, &rig.state, &ConvId::new("u:2"));
+        });
+        full.textures_delta.clear();
+        let update = full.platform_output.accesskit_update.expect("a tree");
+        let name = crate::i18n::t("composer.fmt_bold");
+        update.nodes.iter().any(|(_, n)| n.label() == Some(name))
+    };
+    assert!(!bold(&mut rig, vec![]));
+    let all = key(Key::A, Modifiers::COMMAND);
+    rig.frame("u:2", vec![all]);
+    assert!(bold(&mut rig, vec![]));
+    bold(&mut rig, vec![preedit("ơ")]);
+    assert!(!bold(&mut rig, vec![]), "the input method is composing");
+}
+
+/// Vietnamese input composes over a `:name` the user has put away: it stays put away.
+#[test]
+fn a_composition_does_not_undo_escape_on_an_emoji_name() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", ":smil");
+    let escape = key(Key::Escape, Modifiers::NONE);
+    rig.frame("u:2", vec![escape]);
+    let put_away = rig.composer.dismissed;
+    assert!(put_away.is_some(), "the suggestions were open");
+    rig.frame("u:2", vec![preedit("ê")]);
+    rig.frame("u:2", vec![preedit("")]);
+    rig.frame("u:2", vec![]);
+    assert_eq!(rig.composer.dismissed, put_away);
+}
+
+#[test]
+fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
+    let ctx = egui::Context::default();
+    let picture = PastedImage {
+        id: 1,
+        image: Arc::new(egui::ColorImage::filled([4000, 100], egui::Color32::RED)),
+    };
+    let first = thumbnails(&ctx, &ConvId::new("u:1"), std::slice::from_ref(&picture));
+    let [width, height] = first[0].1.size();
+    assert!(width <= THUMBNAIL_PIXELS && height >= 1, "{width}x{height}");
+    let again = thumbnails(&ctx, &ConvId::new("u:1"), std::slice::from_ref(&picture));
+    assert_eq!(first[0].1.id(), again[0].1.id());
+    assert!(thumbnails(&ctx, &ConvId::new("u:1"), &[]).is_empty());
 }

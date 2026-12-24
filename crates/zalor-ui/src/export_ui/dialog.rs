@@ -582,7 +582,7 @@ impl ExportUi {
 /// The line and the progress of a running stage.
 fn running(stage: &Stage) -> (String, Option<f32>) {
     #[expect(clippy::cast_precision_loss, reason = "a progress bar")]
-    let part = |done: u64, total: u64| (total > 0).then(|| done as f32 / total as f32);
+    let part = |done: u64, total: u64| (total > 0).then_some(done as f32 / total as f32);
     match stage {
         Stage::Downloading {
             prepared, count, ..

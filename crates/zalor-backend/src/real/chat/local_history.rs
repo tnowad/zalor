@@ -25,14 +25,24 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
     live: &Live<T>,
     f: impl FnOnce(&History) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
+    with_pauses(live, |history, _| f(history)).await
+}
+
+/// [`with`] for a long read: `f` lets others have the files wherever it pauses, and ends with
+/// an error when account files were removed meanwhile.
+async fn with_pauses<T: Transport + 'static, R: Send + 'static>(
+    live: &Live<T>,
+    f: impl FnOnce(&History, crate::cache::Pause) -> std::io::Result<R> + Send + 'static,
+) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
     let (root, uid) = (live.sync_root.clone()?, live.uid.clone());
     let at = root.clone();
     let (done, damaged) = tokio::task::spawn_blocking(move || {
         crate::real::scrub::at_start(&root, &uid);
         // A read can repair a damaged file.
-        let _files = crate::cache::files(&at);
-        (f(&history), history.take_damaged())
+        let files = crate::cache::files(&at);
+        let done = files.with_pauses(|pause| f(&history, pause)).0;
+        (done, history.take_damaged())
     })
     .await
     .ok()?;
@@ -66,7 +76,7 @@ pub(in crate::real) async fn take_synced<T: Transport + 'static>(
     .ok()
     .and_then(|loaded| {
         loaded
-            .inspect_err(|e| log::warn!("cannot read the synced history: {e}"))
+            .inspect_err(|_| log::warn!("cannot read the synced history"))
             .ok()
             .flatten()
     });
@@ -233,9 +243,9 @@ pub(in crate::real) async fn search<T: Transport + 'static>(
     }
     let (at, wanted, narrow) = (conv.clone(), query.clone(), filter.clone());
     let now = map::now().millis();
-    let hits = with(&live, move |h| {
+    let hits = with_pauses(&live, move |h, pause| {
         let mut hits = Vec::new();
-        h.scan_conv(&at, now, |_, m, _| {
+        h.scan_conv_pausing(&at, now, pause, |_, m, _| {
             if narrow.allows(&m.sender, m.ts)
                 && narrow.allows_mentions(&m.body)
                 && search::searchable_text(&m.body)

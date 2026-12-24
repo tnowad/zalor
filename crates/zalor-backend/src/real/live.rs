@@ -19,7 +19,9 @@ impl<T: Transport + 'static> Live<T> {
             ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
             _ => {}
         }
-        self.fence.send(|| emit_to(&self.events, event));
+        if self.outbox.observe(&event, &self.events, &self.fence) {
+            self.fence.send(|| emit_to(&self.events, event));
+        }
     }
 
     fn retract_stored(&self, conv: &ConvId, msg: &MsgId, recalled: bool) {

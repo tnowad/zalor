@@ -563,7 +563,11 @@ fn page_body(
         }
         Page::Sync => {
             sync(body, state, extra.prefs, actions);
-            crate::settings_ui::backup(body, extra.backup, extra.page, actions);
+            crate::settings::auto_backup::show(body);
+            // The Zalo PC import and the manual export need a file dialog.
+            if cfg!(not(target_os = "android")) {
+                crate::settings_ui::backup(body, extra.backup, extra.page, actions);
+            }
         }
         Page::Help => crate::diagnostics::page::show(body, state, &mut extra.page.help),
         Page::About => about_page(body, extra, actions),
