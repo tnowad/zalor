@@ -18,21 +18,18 @@ use std::time::{Duration, Instant};
 
 use zalor_model::ConvId;
 use zalor_ui::i18n::{t, tf};
-use zalor_ui::{
-    CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellSender, ShellStatus,
-};
+use zalor_ui::notify_rules::{self, Rules};
+pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
+use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeSink, ShellSender, ShellStatus};
 
 use crate::ringer::{Ringer, Tone};
 
 use crate::dbus_extras::Caps;
 use crate::settings::{Settings, SharedSettings};
 
-/// Whether a notice should become a notification at all: notifications are on, the account is
-/// not in busy mode (the official client skips both the notification and its sound then) and
-/// nobody is looking at its conversation. A focused window with another conversation open still
-/// notifies, as the official client does (it only skips the conversation that is open).
+/// Whether a notice should become a notification at all ([`notify_rules::should_notify`]).
 pub fn should_notify(settings: &Settings, status: &ShellStatus, conv: &ConvId) -> bool {
-    settings.notifications && !status.busy && !status.attending(conv)
+    notify_rules::should_notify(settings.notifications, status, conv)
 }
 
 /// The time of day the per-message decisions need.
@@ -56,44 +53,30 @@ impl Clock {
     }
 }
 
+/// The stored settings as the shared rules read them.
+fn rules(settings: &Settings, clock: Clock) -> Rules<'_> {
+    Rules {
+        enabled: settings.notifications,
+        notify_calls: settings.notify_calls,
+        muted_mentions: settings.notify_muted_mentions,
+        direct: settings.notify_direct,
+        groups: settings.notify_groups,
+        reactions: settings.notify_reactions,
+        birthdays: settings.notify_birthdays,
+        dnd: settings.dnd,
+        mutes: &settings.mutes,
+        exceptions: &settings.mute_exceptions,
+        muted_callers: &settings.muted_callers,
+        // "Mute notifications for 1 hour" and the tray's timed do-not-disturb.
+        paused: settings.paused_at(clock.now_ms) || settings.dnd_until_ms > clock.now_ms,
+    }
+}
+
 /// Whether this particular message may notify: its conversation is not muted and it is not in
-/// the do-not-disturb hours or a timed do-not-disturb. Combine with [`should_notify`].
-///
-/// A muted group still notifies for a message that mentions the account or everyone (the
-/// official client checks `isGroupMentionMeMuted` / `isGroupMentionAllMuted` for muted groups),
-/// unless that is switched off. A conversation with its own choice
-/// ([`zalor_ui::MuteExceptions`]) follows that instead, reminders included.
+/// the do-not-disturb hours or a timed do-not-disturb ([`Rules::notice_allowed`]). Combine with
+/// [`should_notify`].
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
-    let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
-    let through = zalor_ui::exceptions_of(
-        &settings.mute_exceptions,
-        notice.conv.as_str(),
-        settings.notify_muted_mentions,
-    );
-    let breaks_mute = (notice.mention
-        && if notice.everyone {
-            through.all
-        } else {
-            through.me
-        })
-        || (notice.reminder && through.reminders);
-    // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
-    let timed_dnd = settings.dnd_until_ms > clock.now_ms;
-    // The 1-1 and group switches; a friend request is neither.
-    let kind_on = if notice.kind == NoticeKind::Birthday {
-        settings.notify_birthdays
-    } else if notice.request {
-        true
-    } else if notice.group {
-        settings.notify_groups && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
-    } else {
-        settings.notify_direct && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
-    };
-    kind_on
-        && (!muted || breaks_mute)
-        && !settings.dnd.active_at(clock.minute_of_day)
-        && !settings.paused_at(clock.now_ms)
-        && !timed_dnd
+    rules(settings, clock).notice_allowed(notice, clock.now_ms, clock.minute_of_day)
 }
 
 /// The desktop's own Do Not Disturb is on and the user follows it. Messages only: calls ring.
@@ -101,21 +84,9 @@ pub fn silenced_by_system(settings: &Settings) -> bool {
     settings.follow_system_dnd && crate::system::dnd_active()
 }
 
-/// Whether a call notice may become a notification: notifications and call notifications are
-/// on, and for a group call its group is not muted. A 1-1 call rings even in a muted chat, and
-/// every call even in the do-not-disturb hours. "Stopped ringing" always passes (it only
-/// replaces a ringing notification that was shown).
+/// Whether a call notice may become a notification ([`Rules::call_allowed`]).
 pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> bool {
-    if !settings.notifications || !settings.notify_calls {
-        return false;
-    }
-    match notice {
-        CallNotice::Incoming {
-            conv, group: true, ..
-        } => !settings.mutes.is_muted(conv.as_str(), clock.now_ms),
-        CallNotice::Incoming { conv, .. } => !settings.muted_callers.contains(conv.as_str()),
-        CallNotice::Over { .. } => true,
-    }
+    rules(settings, clock).call_allowed(notice, clock.now_ms)
 }
 
 /// The sound to loop for a call. The ringtone follows the call notifications and the sound
@@ -153,121 +124,6 @@ impl Default for CoalesceLimits {
             per_conversation: Duration::from_secs(5),
             burst: 3,
             window: Duration::from_secs(10),
-        }
-    }
-}
-
-/// One notification to show.
-#[derive(Clone, PartialEq, Eq)]
-pub enum Toast {
-    /// `count` messages in one conversation; `latest` is the newest.
-    Conversation { latest: MessageNotice, count: u32 },
-    /// Messages in several conversations, merged because of the rate limit.
-    Summary { messages: u32, conversations: u32 },
-}
-
-zalo_redact::redacted_debug!(
-    enum Toast {
-        Conversation,
-        Summary,
-    }
-);
-
-impl Toast {
-    /// The conversation a click should open.
-    pub fn conv(&self) -> Option<&ConvId> {
-        match self {
-            Self::Conversation { latest, .. } => Some(&latest.conv),
-            Self::Summary { .. } => None,
-        }
-    }
-
-    /// The picture to show: the group's or the sender's avatar (a URL).
-    pub fn avatar_url(&self) -> Option<&str> {
-        match self {
-            Self::Conversation { latest, .. } => latest.avatar_url.as_deref(),
-            Self::Summary { .. } => None,
-        }
-    }
-
-    /// A friend request, which cannot be replied to or marked read.
-    pub fn is_request(&self) -> bool {
-        matches!(self, Self::Conversation { latest, .. } if latest.request)
-    }
-
-    /// About a hidden chat: no picture, mark-as-read or inline reply.
-    pub fn is_private(&self) -> bool {
-        matches!(self, Self::Conversation { latest, .. } if latest.private)
-    }
-
-    /// Who a reply goes to: the group, or the person.
-    pub fn reply_target(&self) -> Option<&str> {
-        match self {
-            Self::Conversation { latest, .. } => Some(&latest.conv_name),
-            Self::Summary { .. } => None,
-        }
-    }
-
-    /// `(summary, body)` of the notification.
-    pub fn content(&self, show_preview: bool) -> (String, String) {
-        // Locked: the original replaces title and text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
-        if zalor_ui::app_lock_ui::is_locked() {
-            return ("Zalo".to_owned(), t("notify.locked").to_owned());
-        }
-        // A hidden chat: no sender, group or text, whatever the preview setting.
-        if matches!(self, Self::Conversation { latest, .. } if latest.private) {
-            return ("Zalo".to_owned(), t("notify.locked").to_owned());
-        }
-        match self {
-            Self::Conversation { latest, count } if latest.request => {
-                // A friend request: who asked, and the greeting when previews are on.
-                let body = if show_preview && !latest.preview.is_empty() {
-                    format!("{}: {}", latest.sender_name, latest.preview)
-                } else if *count > 1 {
-                    tf("notify.n_new", &[("n", &count.to_string())])
-                } else {
-                    latest.sender_name.clone()
-                };
-                (t("notify.friend_request").to_owned(), body)
-            }
-            Self::Conversation { latest, count } => {
-                // "Sender (Group)" in a group, the sender in a 1-1 chat.
-                let title = if latest.group && latest.conv_name != latest.sender_name {
-                    format!("{} ({})", latest.sender_name, latest.conv_name)
-                } else {
-                    latest.sender_name.clone()
-                };
-                // Reactions and birthdays carry no message text.
-                let show_preview = show_preview || latest.kind != NoticeKind::Message;
-                let text = if show_preview {
-                    latest.preview.clone()
-                } else if latest.mention {
-                    t("notify.mentioned").to_owned()
-                } else {
-                    t("notify.new_message").to_owned()
-                };
-                let body = match (*count, show_preview) {
-                    (1, _) => text,
-                    (n, true) => {
-                        format!("{}\n{text}", tf("notify.n_new", &[("n", &n.to_string())]))
-                    }
-                    (n, false) => tf("notify.n_new", &[("n", &n.to_string())]),
-                };
-                (title, body)
-            }
-            Self::Summary {
-                messages,
-                conversations,
-            } => (
-                "zalor".to_owned(),
-                tf(
-                    "notify.summary",
-                    &[
-                        ("messages", &messages.to_string()),
-                        ("conversations", &conversations.to_string()),
-                    ],
-                ),
-            ),
         }
     }
 }
@@ -446,27 +302,6 @@ pub trait Toaster: Send + 'static {
     fn ring(&mut self, _tone: Option<Tone>) {}
 }
 
-/// `(summary, body)` of a call notification.
-pub fn call_content(notice: &CallNotice) -> (String, String) {
-    match notice {
-        CallNotice::Incoming {
-            peer_name,
-            video,
-            group,
-            ..
-        } => {
-            let what = match (*group, *video) {
-                (true, true) => t("notify.incoming_group_video"),
-                (true, false) => t("notify.incoming_group_call"),
-                (false, true) => t("notify.incoming_video"),
-                (false, false) => t("notify.incoming_call"),
-            };
-            (peer_name.clone(), format!("{what} · zalor"))
-        }
-        CallNotice::Over { text, .. } => ("zalor".to_owned(), text.clone()),
-    }
-}
-
 /// Messages to the notifier thread.
 enum Msg {
     Notice(MessageNotice, ShellStatus),
@@ -527,15 +362,6 @@ impl NoticeSink for Notifier {
     fn call_tone(&mut self, tone: Option<CallTone>) {
         let _ = self.tx.send(Msg::Tone(tone));
     }
-}
-
-/// The conversations in `before` that are not in `now` (both sorted): the ones that were read.
-pub fn newly_read(before: &[ConvId], now: &[ConvId]) -> Vec<ConvId> {
-    before
-        .iter()
-        .filter(|c| now.binary_search(c).is_err())
-        .cloned()
-        .collect()
 }
 
 fn run(
@@ -1034,6 +860,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use zalor_model::Timestamp;
+    use zalor_ui::NoticeKind;
 
     use super::*;
 

@@ -1,11 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The login QR picture goes to the gallery through MediaStore, which needs no permission from
-     Android 10. The microphone and camera are asked for on first use; the other call permissions (audio
-     routing, the screen off at the ear, a Bluetooth headset before Android 12) are not asked. Backups are off: the files hold the
-     login session. -->
+     Android 10. The microphone and camera are asked for on first use; the other call permissions
+     (audio routing, the screen off at the ear, a Bluetooth headset before Android 12) are not
+     asked. The rest are for notifications and background delivery (docs/android-build.md).
+     Backups are off: the files hold the login session. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
@@ -54,5 +61,24 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- specialUse: the only type without a time limit that describes holding the app's own
+             connection open; zalor cannot receive Zalo's push messages. -->
+        <service
+            android:name=".DeliveryService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the chat client's own connection open so messages arrive while the app is in the background; the server's push messages cannot reach this third-party client." />
+        </service>
+        <!-- Holds the microphone and camera of a running call in the background. -->
+        <service
+            android:name=".CallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|camera" />
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>
