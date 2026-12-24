@@ -1673,6 +1673,9 @@ impl UiApp {
                         ConversationAction::Log(
                             LogAction::ShowReactions(_)
                             | LogAction::Reply(_)
+                            | LogAction::ReplyToSelection { .. }
+                            | LogAction::Details(_)
+                            | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
                             | LogAction::Recall(_)
@@ -1682,6 +1685,34 @@ impl UiApp {
                             | LogAction::ShowSeen(_)
                             | LogAction::ShowStickerPack(_),
                         ) => None,
+                        ConversationAction::Log(LogAction::Remind(uid)) => {
+                            if let Some(intent) =
+                                crate::msg_menu::reminder_intent(core.state(), conv, uid)
+                            {
+                                self.tools.handle(core, intent);
+                            }
+                            None
+                        }
+                        ConversationAction::Log(LogAction::AssignTask { uid, selected }) => {
+                            let message = core.state().messages(conv).and_then(|w| w.by_uid(uid));
+                            if let Some(m) = message
+                                && let Some(text) =
+                                    selected.or_else(|| m.body.text().map(str::to_owned))
+                            {
+                                let people = crate::msg_menu::mentioned(m);
+                                self.todo.open_editor_with(conv.clone(), text, people);
+                            }
+                            None
+                        }
+                        ConversationAction::Message(request) => match request {
+                            crate::msg_dialogs::MsgRequest::Report { uid, reason, text } => {
+                                core.state_mut().report_message(conv, uid, reason, &text)
+                            }
+                            crate::msg_dialogs::MsgRequest::ReportClosed => {
+                                core.state_mut().clear_report();
+                                None
+                            }
+                        },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
                             .forward_many(conv, &request.uids, &request.targets, &request.note),

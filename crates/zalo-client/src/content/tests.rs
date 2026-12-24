@@ -405,6 +405,22 @@ fn a_quoted_sticker_shows_its_picture_and_tag() {
 }
 
 #[test]
+fn a_reply_to_a_selected_part_shows_that_part() {
+    for (part, attach) in [
+        (json!(r#"{"pos":"3","len":5}"#), json!("")),
+        (Value::Null, json!(r#"{"partialQuote":{"pos":3,"len":5}}"#)),
+    ] {
+        let m = web_with(
+            "webchat",
+            json!("ok"),
+            json!({"quote": {"ownerId": "42", "globalMsgId": 9, "cliMsgId": 1,
+                   "msg": "😀 hello world", "partialQuote": part, "attach": attach, "ts": 1}}),
+        );
+        assert_eq!(parse(&m).quote.unwrap().text, "hello");
+    }
+}
+
+#[test]
 fn text_with_styles_mentions_and_quote() {
     // "😀 @Lan xin chào": the emoji is two UTF-16 units, so the mention at UTF-16 3 is char 2.
     let text = "😀 @Lan xin chào";

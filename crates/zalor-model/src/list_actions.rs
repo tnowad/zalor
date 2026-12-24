@@ -131,6 +131,15 @@ pub enum ListCommand {
         reason: i64,
         text: String,
     },
+    /// Report a person with one of their messages attached (`quoted`: its text or address).
+    ReportMessage {
+        ticket: u64,
+        conv: ConvId,
+        msg: crate::ids::MsgId,
+        quoted: String,
+        reason: i64,
+        text: String,
+    },
 }
 
 /// `until_ms` of a mute that has no end.

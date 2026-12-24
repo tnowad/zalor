@@ -204,6 +204,19 @@ impl TodoUi {
         });
     }
 
+    /// Opens the editor on a message's text (its menu's "Assign task"), with `assignees`
+    /// already ticked (empty: the account, as for a blank task).
+    pub fn open_editor_with(&mut self, conv: ConvId, text: String, assignees: Vec<UserId>) {
+        let seeded = (!assignees.is_empty()).then(|| conv.clone());
+        self.editor = Some(Editor {
+            conv: Some(conv),
+            text,
+            assignees,
+            seeded,
+            ..Editor::default()
+        });
+    }
+
     /// The board, in the chat list's place. Returns the chat to open, if a row asked for it.
     pub fn pane(&mut self, ui: &mut Ui, core: &mut ModelCore) -> Option<OpenChat> {
         if let Some(command) = core.state_mut().request_todos(false) {
