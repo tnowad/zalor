@@ -1132,3 +1132,55 @@ fn the_jump_button_keeps_off_the_status_pill() {
         );
     }
 }
+
+/// A short message without a time line: its reactions and the react button stay under the text.
+#[test]
+fn the_reactions_of_a_short_message_stay_off_its_text() {
+    fn text_bottom(shape: &egui::Shape, want: &str) -> Option<f32> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => Some(t.pos.y + t.galley.rect.max.y),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| text_bottom(s, want)),
+            _ => None,
+        }
+    }
+    for density in [
+        crate::look::Density::Compact,
+        crate::look::Density::Comfortable,
+    ] {
+        for sender in ["lan", "me"] {
+            for words in ["ok", "a message a good deal longer than the pills under it"] {
+                let mut state = state_from(sender, vec![text(words), text("and the time")]);
+                state.apply(ClientEvent::ReactionChanged {
+                    conv: ConvId::new("a"),
+                    msg: MsgId::new("m0"),
+                    user: UserId::new("lan"),
+                    emoji: Some("👍".into()),
+                    action: None,
+                });
+                let mut rig = Rig::new(Platform::Winit, state);
+                let look = crate::look::LookPrefs {
+                    density,
+                    ..Default::default()
+                };
+                crate::look::set(&rig.ctx, &look, &Default::default());
+                rig.idle(6);
+                let bottom = rig
+                    .shapes
+                    .iter()
+                    .find_map(|s| text_bottom(&s.shape, words))
+                    .expect("the message");
+                // The one of this message: the nearest to its text.
+                let react = rig
+                    .react_buttons()
+                    .into_iter()
+                    .min_by(|a, b| (a.y - bottom).abs().total_cmp(&(b.y - bottom).abs()))
+                    .expect("its react button");
+                assert!(
+                    react.y - super::metrics::REACT_SIZE / 2.0 >= bottom,
+                    "{density:?} {sender} {words:?}: {} over {bottom}",
+                    react.y
+                );
+            }
+        }
+    }
+}
