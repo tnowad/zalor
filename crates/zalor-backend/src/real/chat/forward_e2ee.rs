@@ -23,7 +23,10 @@ fn cannot() -> String {
 
 /// The content field `key` as text.
 fn text<'a>(m: &'a GroupMsg, key: &str) -> &'a str {
-    m.content.get(key).and_then(Value::as_str).unwrap_or_default()
+    m.content
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 /// The JSON object a content field holds as text.

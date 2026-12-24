@@ -4,6 +4,7 @@ use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
 
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
+use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
@@ -22,6 +23,28 @@ impl State {
     /// The sender recalled `msg`.
     /// Rewrites a system line (its `rev` moves, so the log lays it out again).
     pub(super) fn notice_updated(&mut self, conv: &ConvId, msg: &MsgId, text: String) {
+        self.replace_body(conv, msg, MessageBody::Notice(text), |old| {
+            matches!(old, MessageBody::Notice(_))
+        });
+    }
+
+    /// Only the placeholder is replaced: a recalled or deleted row stays as it is.
+    pub(super) fn message_revealed(&mut self, conv: &ConvId, msg: &MsgId, body: MessageBody) {
+        self.replace_body(conv, msg, body, |old| {
+            matches!(old, MessageBody::Text(t)
+                if t == UNREADABLE_TEXT || t == GROUP_UNREADABLE_TEXT)
+        });
+    }
+
+    /// Gives the message `msg` the body `body` when `replaces` says so of its old one, and the
+    /// chat list's preview with it.
+    fn replace_body(
+        &mut self,
+        conv: &ConvId,
+        msg: &MsgId,
+        body: MessageBody,
+        replaces: impl Fn(&MessageBody) -> bool,
+    ) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
         };
@@ -30,8 +53,8 @@ impl State {
         };
         let updated = window
             .update(uid, |m| {
-                if matches!(m.body, MessageBody::Notice(_)) {
-                    m.body = MessageBody::Notice(text);
+                if replaces(&m.body) {
+                    m.body = body;
                 }
             })
             .cloned();
@@ -47,7 +70,6 @@ impl State {
             c.rev += 1;
         }
     }
-
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
         let found = self
             .windows

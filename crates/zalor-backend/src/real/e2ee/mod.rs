@@ -29,6 +29,7 @@ pub(super) mod attach;
 pub(super) mod contact;
 pub(super) mod group;
 pub(super) mod off;
+mod pending;
 mod send;
 mod sessions;
 pub(super) mod trust;
@@ -59,7 +60,7 @@ use zalo_e2ee::outgoing::{self, Entry};
 use zalo_e2ee::protocol::{self, BundleError, DeleteKind, SessionControl, SessionItem, cmd};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, PreKeyBundle, device};
 use zalo_realtime::{ChatMessage, E2eeSessionEvent, RealtimeHandle, ThreadKind};
-use zalor_model::e2ee::UNREADABLE_TEXT;
+use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
 use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, map};
@@ -92,6 +93,8 @@ pub(super) const STORE_LOCKED: &str = "e2ee.store_locked_phone";
 
 /// The E2EE state of the signed-in account.
 pub(super) struct E2ee {
+    /// Messages waiting for a key ([`pending`]).
+    pending: pending::Pending,
     path: Option<PathBuf>,
     vault: Vault,
     store: Mutex<E2eeStore>,
@@ -205,6 +208,7 @@ impl E2ee {
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
         Self {
+            pending: pending::Pending::default(),
             path,
             vault,
             store: Mutex::new(store),
@@ -888,6 +892,7 @@ fn finish_decrypt<T: Transport + 'static>(
         }
         Err(e) => {
             log::info!("e2ee: cannot decrypt a message ({}): {e}", m.msg_type);
+            live.e2ee.pending.keep(m);
             set_unreadable(m, unreadable);
             false
         }
@@ -910,6 +915,13 @@ async fn lookup_global_ids<T: Transport + 'static>(live: Arc<Live<T>>, ids: Vec<
             ),
         Err(e) => log::debug!("e2ee: global id lookup failed: {e}"),
     }
+}
+
+/// Whether `m` is what [`set_unreadable`] leaves.
+fn is_placeholder(m: &ChatMessage) -> bool {
+    m.content
+        .as_str()
+        .is_some_and(|t| [UNREADABLE_TEXT, GROUP_UNREADABLE_TEXT].contains(&t))
 }
 
 /// Replaces an unreadable message by a text notice (the i18n key `unreadable`, or the

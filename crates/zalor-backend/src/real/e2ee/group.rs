@@ -132,6 +132,7 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
                     status: Some(live.e2ee.status()),
                 });
             }
+            super::pending::retry(live, Some(&group), &item.uid_from);
             if item.kind != group_init::RESPONSE && item.uid_from != live.uid {
                 let _work = live.e2ee.work.lock().await;
                 send_key(

@@ -196,6 +196,9 @@ impl State {
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
             }
+            ClientEvent::MessageRevealed { conv, msg, body } => {
+                self.message_revealed(&conv, &msg, body);
+            }
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
             | ClientEvent::CallPhase { .. }

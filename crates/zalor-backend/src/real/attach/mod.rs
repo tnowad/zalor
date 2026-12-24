@@ -586,7 +586,8 @@ pub(in crate::real) async fn resend<T: Transport + 'static>(
         Resend::Voice => send_voice_encrypted(live, conv, &dest, &item, &token).await,
     };
     live.attachments.finish(item.local_id);
-    sent?.msg_id
+    sent?
+        .msg_id
         .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned())
 }
 

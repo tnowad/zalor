@@ -3,6 +3,7 @@
 mod command;
 pub use command::*;
 
+use crate::MessageBody;
 use crate::attach::AttachEvent;
 use crate::compose::{ComposerLoad, GroupMembers, QuickMessage, StickerInfo, StickerPack};
 use crate::contacts::ContactsEvent;
@@ -283,6 +284,12 @@ pub enum ClientEvent {
         conv: ConvId,
         msg: MsgId,
         text: String,
+    },
+    /// The message `msg`, shown as unreadable, was decrypted: a key arrived.
+    MessageRevealed {
+        conv: ConvId,
+        msg: MsgId,
+        body: MessageBody,
     },
     /// A file asked for with [`Command::OpenFile`] or [`Command::SaveFile`] is on disk at
     /// `path` (and was handed to the system's default app when `opened`).
@@ -565,6 +572,7 @@ zalo_redact::redacted_debug!(
         MediaFailed,
         MessageRecalled,
         NoticeUpdated,
+        MessageRevealed,
         FileDownloaded,
         FileFailed,
         FilesOnDevice,

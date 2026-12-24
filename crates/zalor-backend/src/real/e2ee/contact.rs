@@ -2,8 +2,8 @@
 //! name, avatar, profile link and `{gUid, qrCodeUrl}`, all encrypted. **Unverified.**
 
 use zalo_client::Transport;
-use zalo_client::api::e2ee::{EncryptUserIds, id_map};
 use zalo_client::api::GetProfilesV2;
+use zalo_client::api::e2ee::{EncryptUserIds, id_map};
 use zalo_client::api::upload::Dest;
 use zalo_e2ee::outgoing::Forward;
 use zalor_model::MsgId;

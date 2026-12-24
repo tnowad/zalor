@@ -210,9 +210,7 @@ async fn forward_one<T: Transport + 'static>(
             Some(text) => super::e2ee::send_text_to(live, &target, text)
                 .await
                 .map(drop),
-            None => {
-                super::forward_e2ee::forward(live, &target, &source, drop_caption).await
-            }
+            None => super::forward_e2ee::forward(live, &target, &source, drop_caption).await,
         };
         match result {
             Ok(()) => sent.push((target, String::new())),

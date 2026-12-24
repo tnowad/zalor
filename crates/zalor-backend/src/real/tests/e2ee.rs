@@ -693,7 +693,6 @@ fn group_sender_keys_messages_and_sends() {
         .group_decrypt("g1", UID, 2, p["stickerId"].as_str().unwrap())
         .unwrap();
     assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
-
 }
 
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.

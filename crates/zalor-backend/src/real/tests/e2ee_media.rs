@@ -2,8 +2,8 @@
 //! zalor sends is read by the other side's `zalo-e2ee` store (in a 1-1 chat, and by both other
 //! members of a group of three), media bytes included, and what a member sends is shown.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rand_core::OsRng;
 use zalo_client::api::e2ee::EncryptUserIds;
@@ -120,12 +120,19 @@ fn serve_until(
         assert!(
             Instant::now() < deadline,
             "no request to {url}: {:?}; {:?}",
-            h.events.try_iter().filter_map(|e| match e {
-                ClientEvent::Forwarded { failed, .. } => Some(format!("{:?}", failed)),
-                ClientEvent::SendFailed { reason, .. } => Some(reason),
-                _ => None,
-            }).collect::<Vec<_>>(),
-            h.http.requests().iter().map(|r| r.url.path().to_owned()).collect::<Vec<_>>()
+            h.events
+                .try_iter()
+                .filter_map(|e| match e {
+                    ClientEvent::Forwarded { failed, .. } => Some(format!("{:?}", failed)),
+                    ClientEvent::SendFailed { reason, .. } => Some(reason),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            h.http
+                .requests()
+                .iter()
+                .map(|r| r.url.path().to_owned())
+                .collect::<Vec<_>>()
         );
         let frame = h.rt.block_on(async {
             tokio::time::timeout(Duration::from_millis(50), conn.next_frame()).await
@@ -214,9 +221,8 @@ fn send_all(
     let picture = picture();
     let voice = b"not really aac".to_vec();
     let document = b"%PDF the report".to_vec();
-    let clip = zalor_video::testing::TempClip::new(&zalor_video::testing::sample_clip(
-        10, 10, 5, false,
-    ));
+    let clip =
+        zalor_video::testing::TempClip::new(&zalor_video::testing::sample_clip(10, 10, 5, false));
     let video = std::fs::read(clip.path()).unwrap();
     let sends: Vec<(&str, Command)> = vec![
         (
@@ -300,8 +306,10 @@ fn send_all(
             h.http.push_ok(
                 &super::url::<GetGroupInfo>(),
                 200,
-                &ok(&json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList":
-                    [format!("{UID}_0"), format!("{SECOND}_0"), format!("{THIRD}_0")]}}})),
+                &ok(
+                    &json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList":
+                    [format!("{UID}_0"), format!("{SECOND}_0"), format!("{THIRD}_0")]}}}),
+                ),
             );
         }
         let before = h.http.requests_to(&url).len();
@@ -480,8 +488,7 @@ fn what_a_member_sends_is_shown() {
         href: "https://zalo.me/x".into(),
     };
     let card = outgoing::forward(&mut enc, &card, tail()).unwrap();
-    let info: Value =
-        serde_json::from_str(card.get("msgInfo").unwrap().as_str().unwrap()).unwrap();
+    let info: Value = serde_json::from_str(card.get("msgInfo").unwrap().as_str().unwrap()).unwrap();
     let place = Forward::Location {
         desc: "1".into(),
         title: "Home".into(),
@@ -627,8 +634,7 @@ fn forwards_into_an_encrypted_chat_go_by_kind() {
             1 => assert_eq!(read(entry["href"].as_str().unwrap()), "https://g/o.gif"),
             _ => {
                 assert_eq!(p["msgType"], 7);
-                let info: Value =
-                    serde_json::from_str(entry["msgInfo"].as_str().unwrap()).unwrap();
+                let info: Value = serde_json::from_str(entry["msgInfo"].as_str().unwrap()).unwrap();
                 assert!(read(info["prmE2EE"].as_str().unwrap()).contains("21.5"));
                 assert!(!entry.to_string().contains("21.5"));
             }
@@ -690,4 +696,48 @@ fn an_encrypted_file_is_saved_decrypted() {
         .collect();
     assert_eq!(names, ["r.txt"], "no leftovers");
     assert_eq!(std::fs::read(dir.join("r.txt")).unwrap(), b"the report");
+}
+
+/// A group message that arrives before its sender's key is a placeholder that fills in.
+#[test]
+fn a_message_before_its_key_fills_in() {
+    let (mut h, conn, mut others) = group_of_three();
+    // A third member's chain the app has not seen: a new key for u4.
+    let to_pc = Address::new(UID, 2);
+    let store = others.get(THIRD);
+    store.reset_own_sender_key("g1", THIRD, 0);
+    let dist = store.own_distribution(&mut OsRng, "g1", THIRD, 0);
+    let text = store
+        .group_encrypt(&mut OsRng, "g1", THIRD, 0, "đến sớm".as_bytes())
+        .unwrap();
+    let key = store.encrypt(&to_pc, &dist).unwrap().envelope;
+    conn.push(
+        552,
+        0,
+        &json!({"groupMsgs": [{"msgId": "88", "cliMsgId": "88", "uidFrom": THIRD, "idTo": "g1",
+            "msgType": "webchat", "content": text, "ts": "1800000000800", "cmd": 552,
+            "e2ee": "{\"version\":0,\"compat_version\":0}", "paramsExt": {"platformType": 0}}]}),
+    );
+    let body = |s: &State| {
+        s.messages(&g1())
+            .and_then(|w| w.by_server_id(&MsgId::new("88")))
+            .map(|m| m.body.preview_text())
+    };
+    h.run_until("the placeholder", |s, _| {
+        body(s).is_some_and(|t| t != "đến sớm")
+    });
+    conn.push(
+        561,
+        0,
+        &session_push(
+            561,
+            "77",
+            THIRD,
+            0,
+            &json!({"tId": "g1", "type": 2, "data": key}),
+        ),
+    );
+    h.run_until("the text", |s, _| body(s).is_some_and(|t| t == "đến sớm"));
+    let last = h.state.conversation(&g1()).unwrap().last_message.clone();
+    assert_eq!(last.unwrap().text, "đến sớm");
 }

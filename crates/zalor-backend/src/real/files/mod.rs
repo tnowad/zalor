@@ -18,6 +18,7 @@ mod tasks;
 pub(super) mod temp;
 mod write;
 use super::files;
+pub(super) use decrypted::fetch_into;
 use std::collections::HashMap;
 use std::fs::File;
 use std::future::Future;
@@ -25,7 +26,6 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant};
-pub(super) use decrypted::fetch_into;
 pub(super) use tasks::*;
 pub(super) use write::*;
 
