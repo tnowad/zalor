@@ -164,3 +164,75 @@ fn rows_draw_headless() {
     });
     out.textures_delta.clear();
 }
+
+/// Messages arriving while a search is up do not run it again each time: once a second at most.
+/// A new query runs at once, and a chat hidden meanwhile leaves the results at once.
+#[test]
+fn an_open_search_is_not_repeated_for_every_message() {
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, ListEvent,
+        MessageBody, Reactions, Timestamp, UserId,
+    };
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Tôi".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    let conv = ConvId::new("u:1");
+    state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        conv.clone(),
+        ConversationKind::Direct {
+            peer: UserId::new("1"),
+        },
+        "Bình",
+    )]));
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    theme::apply(&ctx);
+    let mut list = ChatList {
+        search: "binh".into(),
+        ..ChatList::default()
+    };
+    let frame = |list: &mut ChatList, state: &State, time: f64| {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| {
+            list.show(ui, state);
+        })
+        .textures_delta
+        .clear();
+    };
+    let found = |list: &ChatList| list.cached.as_ref().unwrap().results.contacts.len();
+    frame(&mut list, &state, 1.0);
+    assert_eq!((list.searches, found(&list)), (1, 1));
+    for n in 0..10 {
+        state.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: IncomingMessage {
+                server_id: MsgId::new(format!("m{n}")),
+                local_id: None,
+                sender: UserId::new("1"),
+                ts: Timestamp(1_700_000_000_000 + n),
+                body: MessageBody::Text("chào".into()),
+                reactions: Reactions::default(),
+            },
+        });
+        frame(&mut list, &state, 1.0 + 0.01 * f64::from(u8::try_from(n).unwrap()));
+    }
+    assert_eq!(list.searches, 1);
+    frame(&mut list, &state, 2.5);
+    assert_eq!(list.searches, 2);
+    list.search = "chao".into();
+    frame(&mut list, &state, 2.6);
+    assert_eq!(list.searches, 3);
+    list.search = "binh".into();
+    frame(&mut list, &state, 2.7);
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv])));
+    frame(&mut list, &state, 2.8);
+    assert_eq!((list.searches, found(&list)), (4, 0));
+}

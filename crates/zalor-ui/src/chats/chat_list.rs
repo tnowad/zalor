@@ -48,6 +48,21 @@ fn tab_height(ui: &Ui) -> f32 {
 /// The people the global search's sender chip offers for a query and model revision.
 type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
 
+/// How long results stand after the model changed under an unchanged search: the search walks
+/// every loaded message on the UI thread, far too much to repeat for every message arriving.
+const SEARCH_REFRESH: f64 = 1.0;
+
+/// A search and its results.
+struct SearchCache {
+    query: String,
+    filter: zalor_model::search_filter::Filter,
+    /// [`State::changes`] and [`State::data_epoch`] when it ran.
+    revision: (u64, u64),
+    /// The frame time it ran at.
+    at: f64,
+    results: zalor_model::search::SearchResults,
+}
+
 #[derive(Default)]
 #[allow(clippy::struct_excessive_bools, reason = "independent one-frame flags")]
 pub struct ChatList {
@@ -76,11 +91,10 @@ pub struct ChatList {
     labels: LabelManager,
     /// The synced-history search asked for the current query.
     stored_for: String,
-    /// The last search: its query and the model's change count, and what it found.
-    cached: Option<(
-        (String, u64, zalor_model::search_filter::Filter),
-        zalor_model::search::SearchResults,
-    )>,
+    /// The last search: what was asked, of which model, and what it found.
+    cached: Option<SearchCache>,
+    /// How many searches have run.
+    searches: u32,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
     focus_search: bool,
     /// The search field's id, to take the focus from it.
@@ -681,31 +695,12 @@ impl ChatList {
         } else {
             filter.file_type = None;
         }
-        let key = (query.clone(), state.changes(), filter.clone());
-        if self.cached.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.cached = Some((key, search_filtered(state, &query, &filter)));
-        }
+        self.search_again(ui.ctx(), state, &query, filter);
         let chips = if self.panel.files {
             crate::search_filter_ui::Chips::FileType
         } else {
             crate::search_filter_ui::Chips::Sender
         };
-        // The people the sender chip offers: those of the query's unfiltered hits, so picking
-        // one does not shrink the list.
-        let sender_key = (query.clone(), state.changes());
-        if self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key) {
-            let all = search_filtered(
-                state,
-                &query,
-                &zalor_model::search_filter::Filter::default(),
-            );
-            let list = crate::search_filter_ui::senders_of(
-                all.messages.iter().map(|m| &m.sender),
-                state.account().map(|a| &a.user_id),
-                |id| state.display_name(id).to_owned(),
-            );
-            self.senders = Some((sender_key, list));
-        }
         let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
         let mut people = senders.to_vec();
         if let Some(me) = state.account().map(|a| &a.user_id)
@@ -715,7 +710,7 @@ impl ChatList {
         }
         self.search_filter_row
             .show(ui, &mut self.search_filter, chips, &people);
-        let results = &self.cached.as_ref()?.1;
+        let results = &self.cached.as_ref()?.results;
         let pick = self.panel.show(ui, state, results)?;
         if let SearchPick::Narrow(conv) = pick {
             self.panel.only = conv;
@@ -739,6 +734,70 @@ impl ChatList {
                 None
             }
         }
+    }
+
+    /// Runs the search when it was not run yet for this query and filter, or the model has
+    /// changed and the results are [`SEARCH_REFRESH`] old. Between those, a chat hidden since
+    /// is taken out of what is shown.
+    fn search_again(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        query: &str,
+        filter: zalor_model::search_filter::Filter,
+    ) {
+        let now = ctx.input(|i| i.time);
+        let revision = (state.changes(), state.data_epoch());
+        if let Some(c) = &mut self.cached
+            && c.query == query
+            && c.filter == filter
+            && c.revision.1 == revision.1
+        {
+            if c.revision.0 == revision.0 {
+                return;
+            }
+            let wait = c.at + SEARCH_REFRESH - now;
+            if wait > 0.0 {
+                let shown = |conv: &ConvId| !state.is_hidden(conv);
+                let results = &mut c.results;
+                results.messages.retain(|h| shown(&h.conv));
+                results.per_conv.retain(|h| shown(&h.conv));
+                for hits in [&mut results.contacts, &mut results.groups] {
+                    hits.retain(|h| h.conv.as_ref().is_none_or(shown));
+                }
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+                return;
+            }
+        }
+        let results = search_filtered(state, query, &filter);
+        self.searches += 1;
+        // The people the sender chip offers: those of the query's unfiltered hits, so picking
+        // one does not shrink the list. With no filter the results already are those.
+        let sender_key = (query.to_owned(), revision.0);
+        if self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key) {
+            let unfiltered = zalor_model::search_filter::Filter::default();
+            let all;
+            let hits = if filter == unfiltered {
+                &results
+            } else {
+                all = search_filtered(state, query, &unfiltered);
+                self.searches += 1;
+                &all
+            };
+            let list = crate::search_filter_ui::senders_of(
+                hits.messages.iter().map(|m| &m.sender),
+                state.account().map(|a| &a.user_id),
+                |id| state.display_name(id).to_owned(),
+            );
+            self.senders = Some((sender_key, list));
+        }
+        self.cached = Some(SearchCache {
+            query: query.to_owned(),
+            filter,
+            revision,
+            at: now,
+            results,
+        });
     }
 
     /// Hands what the user did this frame to the model: the row-menu and label intents (applied
