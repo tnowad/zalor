@@ -270,6 +270,22 @@ fn keep_older(folder: &Path, newer: &mut Snapshot) {
         }
         kept.push((conversation.clone(), messages));
     }
+    // Kept on this computer only: taken over when the newer cache says nothing.
+    if newer.organizer.is_empty() {
+        let mut organizer = older.organizer.clone();
+        for chat in &newer.messages {
+            for message in chat
+                .messages
+                .iter()
+                .filter(|m| m.body == MessageBody::Recalled)
+            {
+                organizer
+                    .collections
+                    .drop_message(&chat.conv, Some(&message.server_id));
+            }
+        }
+        newer.organizer = organizer;
+    }
     // A star that is there already is not added twice.
     newer.starred.extend(stars);
     newer.vanish.messages.extend(kept_ttls);

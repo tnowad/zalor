@@ -82,6 +82,87 @@ pub(crate) fn birthdays(
     })
 }
 
+/// One notice for the friends whose birthday is `days` days from `today`.
+pub(crate) fn birthdays_ahead(state: &State, today: Date, days: u8) -> Option<MessageNotice> {
+    let list: Vec<(UserId, Birthday)> = state
+        .contacts()
+        .upcoming_birthdays(today, u32::from(days))
+        .into_iter()
+        .filter(|e| e.days == u32::from(days))
+        .map(|e| (e.user.clone(), e.birthday))
+        .collect();
+    let day = today_after(today, u32::from(days));
+    let mut notice = birthdays(state, &list, day)?;
+    let names: Vec<&str> = list
+        .iter()
+        .filter(|(user, _)| !state.is_hidden(&zalor_model::direct_conv_id(user)))
+        .map(|(user, _)| state.display_name(user))
+        .collect();
+    notice.preview = tf(
+        "notify.birthday_ahead",
+        &[("n", &days.to_string()), ("names", &names.join(", "))],
+    );
+    Some(notice)
+}
+
+/// When the next reminder ahead of a birthday is to be looked for: the start of the day it is
+/// given on (today's start when it is today and `announced` is another day). `None` without a
+/// birthday to remind of.
+pub(crate) fn next_birthday_ahead(
+    state: &State,
+    today: Date,
+    days: u8,
+    announced: Option<Date>,
+) -> Option<zalor_model::Timestamp> {
+    state.account()?;
+    let days = u32::from(days);
+    if days == 0 {
+        return None;
+    }
+    let wait = state
+        .contacts()
+        .upcoming_birthdays(today, 366)
+        .into_iter()
+        .filter(|e| !state.is_hidden(&zalor_model::direct_conv_id(e.user)))
+        .map(|e| {
+            if e.days == days && announced == Some(today) {
+                1
+            } else if e.days >= days {
+                e.days - days
+            } else {
+                // Past this year's reminder: look again the day after the birthday.
+                e.days + 1
+            }
+        })
+        .min()?;
+    start_of(today_after(today, wait))
+}
+
+/// Midnight (local) at the start of `date`; an hour later where the clocks skip it.
+fn start_of(date: Date) -> Option<zalor_model::Timestamp> {
+    use chrono::TimeZone;
+    let day = chrono::NaiveDate::from_ymd_opt(date.year, date.month.into(), date.day.into())?;
+    (0..3).find_map(|hour| {
+        let at = chrono::Local.from_local_datetime(&day.and_hms_opt(hour, 0, 0)?);
+        at.earliest()
+            .map(|t| zalor_model::Timestamp(t.timestamp_millis()))
+    })
+}
+
+/// The date `days` days after `from`.
+fn today_after(from: Date, days: u32) -> Date {
+    use chrono::{Datelike, NaiveDate};
+    NaiveDate::from_ymd_opt(from.year, u32::from(from.month), u32::from(from.day))
+        .and_then(|d| d.checked_add_days(chrono::Days::new(u64::from(days))))
+        .map_or(from, |d| {
+            Date::new(
+                d.year(),
+                u8::try_from(d.month()).unwrap_or(1),
+                u8::try_from(d.day()).unwrap_or(1),
+            )
+        })
+}
+
 /// Today, local time.
 pub(crate) fn today() -> Date {
     use chrono::Datelike;
@@ -172,6 +253,53 @@ mod tests {
             year: None,
         };
         assert!(birthdays(&s, &[(other, born)], Date::new(2027, 3, 5)).is_none());
+    }
+
+    #[test]
+    fn a_birthday_days_ahead_is_announced() {
+        let mut s = state();
+        s.apply(ClientEvent::Contacts(
+            zalor_model::ContactsEvent::BirthdaysLoaded(vec![(
+                UserId::new("2"),
+                Birthday {
+                    day: 2,
+                    month: 1,
+                    year: None,
+                },
+            )]),
+        ));
+        let notice = birthdays_ahead(&s, Date::new(2026, 12, 30), 3).unwrap();
+        assert!(notice.preview.contains('3'));
+        assert!(birthdays_ahead(&s, Date::new(2026, 12, 30), 1).is_none());
+    }
+
+    #[test]
+    fn the_wake_for_a_birthday_is_the_day_it_is_announced_on() {
+        let mut s = state();
+        let today = Date::new(2026, 12, 30);
+        assert_eq!(next_birthday_ahead(&s, today, 3, None), None);
+        s.apply(ClientEvent::Contacts(
+            zalor_model::ContactsEvent::BirthdaysLoaded(vec![(
+                UserId::new("2"),
+                Birthday {
+                    day: 9,
+                    month: 1,
+                    year: None,
+                },
+            )]),
+        ));
+        let wake = |today, announced| next_birthday_ahead(&s, today, 3, announced);
+        // Ten days off: announced on 6 January, three days ahead.
+        assert_eq!(wake(today, None), start_of(Date::new(2027, 1, 6)));
+        let due = Date::new(2027, 1, 6);
+        assert_eq!(wake(due, None), start_of(due));
+        assert_eq!(wake(due, Some(due)), start_of(Date::new(2027, 1, 7)));
+        // Past the reminder: look again after the birthday.
+        assert_eq!(
+            wake(Date::new(2027, 1, 8), None),
+            start_of(Date::new(2027, 1, 10))
+        );
+        assert_eq!(next_birthday_ahead(&s, today, 0, None), None);
     }
 
     #[test]

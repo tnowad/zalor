@@ -1,0 +1,220 @@
+//! The board's month view and due-date filter. Both work on the tasks already read.
+
+use chrono::{Datelike, Days, Months, NaiveDate};
+use egui::{Align2, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+
+use crate::components::focus_ring;
+use crate::components::icon_button::IconButton;
+use crate::i18n::{t, tf};
+use crate::tokens::{radius, size, space, text};
+use crate::{icons, input_mode, theme, time_fmt};
+
+/// Which due dates the list shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum DueFilter {
+    #[default]
+    Any,
+    Today,
+    Week,
+    NoDate,
+}
+
+impl DueFilter {
+    pub(super) const ALL: [Self; 4] = [Self::Any, Self::Today, Self::Week, Self::NoDate];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Any => t("todo.filter.any"),
+            Self::Today => t("todo.filter.today"),
+            Self::Week => t("todo.filter.week"),
+            Self::NoDate => t("todo.filter.no_date"),
+        }
+    }
+
+    /// Whether a task due at `due` (Unix milliseconds) passes on `today`.
+    pub(super) fn admits(self, due: Option<i64>, today: NaiveDate) -> bool {
+        let date = due.and_then(day_of);
+        match self {
+            Self::Any => true,
+            Self::Today => date == Some(today),
+            Self::Week => date.is_some_and(|d| d >= today && d < today + Days::new(7)),
+            Self::NoDate => date.is_none(),
+        }
+    }
+}
+
+/// The local day of a due time; `None` for none.
+pub(super) fn day_of(due: i64) -> Option<NaiveDate> {
+    (due > 0)
+        .then(|| time_fmt::local_naive(zalor_model::Timestamp(due)))
+        .flatten()
+        .map(|d| d.date())
+}
+
+/// Today on this computer.
+pub(super) fn today() -> NaiveDate {
+    chrono::Local::now().date_naive()
+}
+
+/// The weeks of the month of `month`, Monday first; `None` outside the month.
+fn weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
+    let first = month.with_day(1).unwrap_or(month);
+    let mut weeks = Vec::new();
+    let mut week = [None; 7];
+    let mut day = first;
+    while day.month() == first.month() {
+        let column = day.weekday().num_days_from_monday() as usize;
+        week[column] = Some(day);
+        if column == 6 {
+            weeks.push(std::mem::take(&mut week));
+        }
+        let Some(next) = day.succ_opt() else { break };
+        day = next;
+    }
+    if week.iter().any(Option::is_some) {
+        weeks.push(week);
+    }
+    weeks
+}
+
+/// The month of `selected` with the number of tasks on each day. Changes `selected` when a day
+/// is picked or the month is turned.
+pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDate) -> usize) {
+    let p = theme::palette(ui);
+    ui.horizontal(|ui| {
+        if IconButton::new(icons::CARET_LEFT, t("todo.month.previous"))
+            .show(ui)
+            .clicked()
+        {
+            *selected = selected
+                .checked_sub_months(Months::new(1))
+                .unwrap_or(*selected);
+        }
+        let month = tf("contacts.month", &[("n", &selected.month().to_string())]);
+        ui.label(
+            egui::RichText::new(format!("{month} {}", selected.year()))
+                .font(theme::semibold(text::BODY))
+                .color(p.text),
+        );
+        if IconButton::new(icons::CARET_RIGHT, t("todo.month.next"))
+            .show(ui)
+            .clicked()
+        {
+            *selected = selected
+                .checked_add_months(Months::new(1))
+                .unwrap_or(*selected);
+        }
+    });
+    // Seven columns a finger wide are a few points more than the narrowest window leaves
+    // between its margins: the grid then reaches into them.
+    let available = ui.available_width();
+    let width = (available / 7.0)
+        .floor()
+        .max(input_mode::target(ui.ctx(), 0.0));
+    let left = ((available - 7.0 * width) / 2.0).min(0.0);
+    let height = input_mode::target(ui.ctx(), size::TABS).max(36.0);
+    // One row of the parent's width; the cells are placed over it, so that reaching into
+    // the margins widens nothing below.
+    let row = |ui: &mut Ui, height: f32| {
+        let (rect, _) = ui.allocate_exact_size(vec2(available, height), Sense::hover());
+        move |column: usize| {
+            #[expect(clippy::cast_precision_loss, reason = "a column of seven")]
+            let x = rect.min.x + left + width * column as f32;
+            Rect::from_min_size(pos2(x, rect.min.y), vec2(width, height))
+        }
+    };
+    let cell = row(ui, 18.0);
+    for (column, name) in t("todo.weekdays").split(' ').take(7).enumerate() {
+        ui.painter().text(
+            cell(column).center(),
+            Align2::CENTER_CENTER,
+            name,
+            egui::FontId::proportional(text::CAPTION),
+            p.text_secondary,
+        );
+    }
+    let now = today();
+    for week in weeks(*selected) {
+        let cell = row(ui, height);
+        for (column, day) in week.into_iter().enumerate() {
+            let Some(day) = day else { continue };
+            let rect = cell(column);
+            let id = ui.scope_id().with(("todo-day", day));
+            let response = ui
+                .interact(rect, id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let n = count(day);
+            let on = day == *selected;
+            let name = tf(
+                "todo.day",
+                &[
+                    ("date", &day.format("%d/%m/%Y").to_string()),
+                    ("n", &n.to_string()),
+                ],
+            );
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+            if on {
+                ui.painter()
+                    .rect_filled(rect.shrink(1.0), radius::SMALL, p.row_selected);
+            }
+            let color = if day == now { p.primary } else { p.text };
+            ui.painter().text(
+                rect.center() - vec2(0.0, space::S),
+                Align2::CENTER_CENTER,
+                day.day(),
+                egui::FontId::proportional(text::SMALL),
+                color,
+            );
+            if n > 0 {
+                ui.painter().text(
+                    rect.center() + vec2(0.0, space::M),
+                    Align2::CENTER_CENTER,
+                    n,
+                    theme::semibold(text::CAPTION),
+                    p.primary,
+                );
+            }
+            focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+            if response.clicked() {
+                *selected = day;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    #[test]
+    fn a_month_is_laid_out_from_monday() {
+        // December 2026 starts on a Tuesday and has 31 days.
+        let weeks = weeks(date(2026, 12, 24));
+        assert_eq!(weeks.len(), 5);
+        assert_eq!(weeks[0][0], None);
+        assert_eq!(weeks[0][1], Some(date(2026, 12, 1)));
+        assert_eq!(weeks[4][3], Some(date(2026, 12, 31)));
+    }
+
+    #[test]
+    fn the_due_filter_goes_by_local_day() {
+        let today = today();
+        let noon = |d: NaiveDate| {
+            d.and_hms_opt(12, 0, 0)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .unwrap()
+                .timestamp_millis()
+        };
+        let in_three = Some(noon(today + Days::new(3)));
+        assert!(DueFilter::Week.admits(in_three, today));
+        assert!(!DueFilter::Today.admits(in_three, today));
+        assert!(DueFilter::Today.admits(Some(noon(today)), today));
+        assert!(DueFilter::NoDate.admits(None, today));
+        assert!(!DueFilter::Week.admits(None, today));
+    }
+}

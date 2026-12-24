@@ -229,6 +229,13 @@ impl UiApp {
                 Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
+            DialogAction::MediaBox(on) => {
+                core.state_mut().organize(|o| {
+                    o.media_box_off = !*on;
+                    true
+                });
+                None
+            }
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
             DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
             DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),

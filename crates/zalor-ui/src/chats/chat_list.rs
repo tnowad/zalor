@@ -53,8 +53,8 @@ type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
 pub struct ChatList {
     search: String,
     tab: ChatTab,
-    /// Showing the conversations behind the "Strangers" line.
-    strangers: bool,
+    /// Showing the conversations behind the "Strangers" or "Media Box" line.
+    folder: Option<Folder>,
     /// The "Create group" dialog, while open.
     new_group: Option<crate::new_group::NewGroupDialog>,
     /// The global search results, while the search field has text.
@@ -129,6 +129,9 @@ struct ListOutput {
     /// The keyword of a search whose result was opened, and a change to the history.
     word: Option<String>,
     history: Option<HistoryChange>,
+    /// The Media Box line pinned or unpinned, and the folder switched off.
+    media_box_pin: Option<bool>,
+    media_box_off: bool,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
 }
@@ -138,10 +141,11 @@ enum HistoryChange {
     Clear,
 }
 
-/// What a list line is: a conversation, or the folded strangers.
+/// What a list line is: a conversation, or a folder of them.
 enum Line<'a> {
     Conv(&'a Conversation),
-    Strangers {
+    Folder {
+        folder: Folder,
         count: usize,
         unread: u32,
         newest: &'a Conversation,
@@ -292,7 +296,7 @@ impl ChatList {
         let (picked, tab_rect) = tabs(ui, state, self.tab);
         if let Some(tab) = picked {
             self.tab = tab;
-            self.strangers = false;
+            self.folder = None;
         }
         match label_filter(
             ui,
@@ -318,22 +322,7 @@ impl ChatList {
             }
             None => {}
         }
-        if self.strangers {
-            match strangers_header(ui) {
-                Some(StrangersAction::Back) => self.strangers = false,
-                Some(StrangersAction::MarkAllRead) => self.out.intents.extend(
-                    state
-                        .strangers(self.tab)
-                        .filter(|c| c.has_unread())
-                        .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
-                ),
-                // Asks first, as "Delete" of a selection does.
-                Some(StrangersAction::DeleteAll) => self
-                    .select
-                    .ask_delete(state.strangers(self.tab).map(|c| c.id.clone()).collect()),
-                None => {}
-            }
-        }
+        self.folder_header(ui, state);
 
         self.select.bar(ui, state, self.tab, &mut self.out.intents);
         self.undo.bar(ui);
@@ -343,15 +332,16 @@ impl ChatList {
         let wanted = |c: &Conversation| {
             passes(state, filter, unread_only, c) && mentioned_in(state, mentions, c)
         };
-        let rows: Vec<Line<'_>> = if self.strangers {
-            state
-                .strangers(self.tab)
+        let fold = filter.is_none() && mentions.is_none() && !unread_only;
+        let rows: Vec<Line<'_>> = if let Some(folder) = self.folder {
+            folder
+                .members(state, self.tab)
                 .filter(|c| wanted(c))
                 .map(Line::Conv)
                 .collect()
         } else {
             state
-                .chat_list(self.tab)
+                .chat_list_folding(self.tab, fold)
                 .into_iter()
                 .filter_map(|e| match e {
                     ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
@@ -361,7 +351,18 @@ impl ChatList {
                         count,
                         unread,
                         newest,
-                    } => Some(Line::Strangers {
+                    } => Some(Line::Folder {
+                        folder: Folder::Strangers,
+                        count,
+                        unread,
+                        newest,
+                    }),
+                    ListEntry::MediaBox {
+                        count,
+                        unread,
+                        newest,
+                    } => Some(Line::Folder {
+                        folder: Folder::MediaBox,
                         count,
                         unread,
                         newest,
@@ -426,14 +427,13 @@ impl ChatList {
                                 self.dialogs.open(extra, &conv, state);
                             }
                         }
-                        Line::Strangers {
+                        Line::Folder {
+                            folder,
                             count,
                             unread,
                             newest,
                         } => {
-                            if strangers_row(ui, *count, *unread, newest, now) {
-                                self.strangers = true;
-                            }
+                            self.folder_line(ui, state, *folder, (*count, *unread, newest), now);
                         }
                     }
                 }
@@ -583,22 +583,24 @@ impl ChatList {
                 .map(|c| c.id.clone())
                 .collect();
         }
-        if self.strangers {
-            return state
-                .strangers(self.tab)
+        if let Some(folder) = self.folder {
+            return folder
+                .members(state, self.tab)
                 .filter(|c| passes(state, self.filter, self.unread_only, c))
                 .filter(|c| mentioned_in(state, self.mention_days, c))
                 .map(|c| c.id.clone())
                 .collect();
         }
+        // As the rows are drawn: a filtered list shows Official Accounts as ordinary rows.
+        let fold = self.filter.is_none() && self.mention_days.is_none() && !self.unread_only;
         state
-            .chat_list(self.tab)
+            .chat_list_folding(self.tab, fold)
             .into_iter()
             .filter_map(|e| match e {
                 ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)
                     && mentioned_in(state, self.mention_days, c))
                 .then(|| c.id.clone()),
-                ListEntry::Strangers { .. } => None,
+                ListEntry::Strangers { .. } | ListEntry::MediaBox { .. } => None,
             })
             .collect()
     }
@@ -788,6 +790,18 @@ impl ChatList {
             }
         }
         self.undo.drive(ctx, core);
+        if let Some(pinned) = self.out.media_box_pin.take() {
+            core.state_mut().organize(|o| {
+                o.media_box_pinned = pinned;
+                true
+            });
+        }
+        if std::mem::take(&mut self.out.media_box_off) {
+            core.state_mut().organize(|o| {
+                o.media_box_off = true;
+                true
+            });
+        }
         core.dispatch_all(std::mem::take(&mut self.out.commands));
         if let Some((user, name, avatar)) = self.out.person.take()
             && let Some((_, commands)) =
@@ -856,11 +870,12 @@ impl ChatList {
     }
 }
 
+mod folder;
+use folder::Folder;
 mod rows;
 pub(crate) use rows::preview_parts;
 use rows::{
-    FilterPick, StrangersAction, find_phone_row, label_filter, looks_like_phone, mentioned_in,
-    passes, row, strangers_header, strangers_row, tabs,
+    FilterPick, find_phone_row, label_filter, looks_like_phone, mentioned_in, passes, row, tabs,
 };
 #[cfg(test)]
 mod tests;

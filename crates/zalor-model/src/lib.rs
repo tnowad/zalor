@@ -24,6 +24,7 @@ mod group;
 mod ids;
 mod media;
 mod message;
+pub mod organizer;
 mod state;
 pub mod storage;
 pub mod text;
@@ -117,7 +118,9 @@ pub use call::{
     MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
 };
 pub use card_action::{CardAction, QuickReply};
-pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
+pub use catalog::{
+    Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product, ProductDraft,
+};
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
     StickerInfo, StickerPack, StyleKind, TextStyle,

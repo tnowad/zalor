@@ -194,6 +194,9 @@ impl UiApp {
         self.tools_ui.show(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
         crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
+        if let Some((conv, msg)) = self.collections.show(&ctx, core) {
+            self.leave(core, Leave::chat(conv, Some(msg), None));
+        }
         self.copy_toast.show(&ctx, "e2ee-copy");
         self.maintenance_ui
             .show(&ctx, core.state(), time_fmt::now());
@@ -324,6 +327,8 @@ impl UiApp {
                 StarAction::Unstar(conv, msg) => {
                     core.state_mut().unstar(&conv, &msg);
                 }
+                StarAction::Collections => self.collections.open(),
+                StarAction::Collect(item) => self.collections.add(*item),
             }
         }
     }
@@ -547,6 +552,13 @@ impl UiApp {
                         ConversationAction::Log(LogAction::SetStarred { uid, star }) => {
                             core.state_mut()
                                 .set_starred(conv, uid, star, time_fmt::now());
+                            None
+                        }
+                        ConversationAction::Log(LogAction::Collect(uid)) => {
+                            if let Some(item) = core.state().collectable(conv, uid, time_fmt::now())
+                            {
+                                self.collections.add(item);
+                            }
                             None
                         }
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {

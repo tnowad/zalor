@@ -2,7 +2,7 @@
 
 use super::{HISTORY_PAGE, State};
 use crate::domain::{
-    ChatTab, Conversation, ConversationKind, ListEntry, Message, Preview, TopMember,
+    ChatTab, Conversation, ConversationKind, ListEntry, Message, Preview, SpecialChat, TopMember,
 };
 use crate::event::Command;
 use crate::group_create::NewGroup;
@@ -10,37 +10,66 @@ use crate::ids::{ConvId, UserId};
 use crate::window::MessageWindow;
 use std::collections::HashSet;
 
+fn is_official(c: &Conversation) -> bool {
+    matches!(c.special, SpecialChat::Official { .. })
+}
+
 impl State {
     /// The chat list of `tab`, in order: pinned first (highest pin first), then by last
     /// activity, newest first. The unpinned stranger conversations of the tab are folded into
-    /// one [`ListEntry::Strangers`] line where the newest of them would be.
+    /// one [`ListEntry::Strangers`] line where the newest of them would be, and the unpinned
+    /// Official Accounts into one [`ListEntry::MediaBox`] line (unless that is switched off).
     pub fn chat_list(&self, tab: ChatTab) -> Vec<ListEntry<'_>> {
+        self.chat_list_folding(tab, !self.organizer.media_box_off)
+    }
+
+    /// [`Self::chat_list`], with the Official Accounts as ordinary rows unless `media_box`
+    /// (a filtered list shows the ones that pass the filter).
+    pub fn chat_list_folding(&self, tab: ChatTab, media_box: bool) -> Vec<ListEntry<'_>> {
+        let media_box = media_box && !self.organizer.media_box_off;
         let mut out = Vec::new();
-        let mut folded: Option<usize> = None;
+        let (mut strangers, mut official): (Option<usize>, Option<usize>) = (None, None);
         for c in self
             .conversations()
             .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id))
         {
-            if !c.stranger || c.is_pinned() {
+            let (slot, line) = if c.is_pinned() {
                 out.push(ListEntry::Conversation(c));
                 continue;
+            } else if media_box && is_official(c) {
+                let line = ListEntry::MediaBox {
+                    count: 0,
+                    unread: 0,
+                    newest: c,
+                };
+                (&mut official, line)
+            } else if c.stranger && !is_official(c) {
+                let line = ListEntry::Strangers {
+                    count: 0,
+                    unread: 0,
+                    newest: c,
+                };
+                (&mut strangers, line)
+            } else {
+                out.push(ListEntry::Conversation(c));
+                continue;
+            };
+            let at = *slot.get_or_insert_with(|| {
+                out.push(line);
+                out.len() - 1
+            });
+            if let ListEntry::Strangers { count, unread, .. }
+            | ListEntry::MediaBox { count, unread, .. } = &mut out[at]
+            {
+                *count += 1;
+                *unread += c.unread;
             }
-            match folded {
-                None => {
-                    folded = Some(out.len());
-                    out.push(ListEntry::Strangers {
-                        count: 1,
-                        unread: c.unread,
-                        newest: c,
-                    });
-                }
-                Some(i) => {
-                    if let ListEntry::Strangers { count, unread, .. } = &mut out[i] {
-                        *count += 1;
-                        *unread += c.unread;
-                    }
-                }
-            }
+        }
+        if self.organizer.media_box_pinned
+            && let Some(at) = official
+        {
+            let line = out.remove(at);
+            out.insert(0, line);
         }
         out
     }
@@ -48,9 +77,18 @@ impl State {
     /// The unpinned stranger conversations of `tab` (behind its [`ListEntry::Strangers`]
     /// line), newest first.
     pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
-        self.conversations().filter(move |c| {
-            self.in_tab(c, tab) && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id)
-        })
+        self.folded(tab).filter(|c| c.stranger && !is_official(c))
+    }
+
+    /// The conversations behind the [`ListEntry::MediaBox`] line of `tab`, newest first.
+    pub fn media_box(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
+        let on = !self.organizer.media_box_off;
+        self.folded(tab).filter(move |c| on && is_official(c))
+    }
+
+    fn folded(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
+        self.conversations()
+            .filter(move |c| self.in_tab(c, tab) && !c.is_pinned() && !self.is_hidden(&c.id))
     }
 
     /// Whether `c` is listed under `tab`. With the tabs switched off, "Focused" is the whole

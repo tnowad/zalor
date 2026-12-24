@@ -100,6 +100,9 @@ fn entry_ids(list: &[ListEntry<'_>]) -> Vec<String> {
             ListEntry::Strangers { count, newest, .. } => {
                 format!("strangers({count}, {})", newest.id.as_str())
             }
+            ListEntry::MediaBox { count, newest, .. } => {
+                format!("media({count}, {})", newest.id.as_str())
+            }
         })
         .collect()
 }

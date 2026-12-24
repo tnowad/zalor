@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{Rejected, Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
 use crate::ids::{ConvId, MsgId};
+use crate::organizer::Organizer;
 use crate::segments::{CloudSegment, SegmentLog};
 use crate::starred::StarredMessage;
 use crate::vanish::VanishSnapshot;
@@ -100,6 +101,10 @@ pub struct Snapshot<M = Vec<CachedMessages>> {
     /// they existed.
     #[serde(default, skip_serializing_if = "crate::notices::Saved::is_empty")]
     pub notices: crate::notices::Saved,
+    /// The Media Box settings, collections and notes ([`crate::organizer`]). Absent in caches
+    /// written before they existed.
+    #[serde(default, skip_serializing_if = "Organizer::is_empty")]
+    pub organizer: Organizer,
     /// Disappearing messages: the conversations' ttl and that of the cached messages
     /// ([`crate::vanish`]). Absent in caches written before they existed.
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
@@ -160,6 +165,7 @@ impl State {
             segments: self.segments.clone(),
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
+            organizer: self.organizer.clone(),
             vanish: self.vanish_snapshot(),
             hidden: self.hidden_snapshot(),
         })
@@ -181,6 +187,7 @@ impl State {
         self.restore_hidden(snapshot.hidden);
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
+        self.restore_organizer(snapshot.organizer);
         self.restore_vanish(snapshot.vanish);
         self.mark_unencrypted(snapshot.unencrypted);
         for p in snapshot.profiles {
@@ -299,6 +306,7 @@ impl State {
             segments: SegmentLog::default(),
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
+            organizer: self.organizer.clone(),
             vanish,
             hidden: self.hidden_snapshot(),
         })

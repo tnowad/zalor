@@ -259,6 +259,18 @@ fn messages_card(
             Some(t("settings.avatar_background_hint")),
             light,
         );
+        let mut folded = !state.organizer().media_box_off;
+        if switch::setting(
+            ui,
+            &mut folded,
+            t("mediabox.setting"),
+            Some(t("mediabox.setting_hint")),
+            state.account().is_some(),
+        )
+        .changed()
+        {
+            actions.push(DialogAction::MediaBox(folded));
+        }
         // Stored on the account, not on this computer (`archived_chat_status`).
         let mut on = state.privacy().separate_tabs();
         if switch::setting(

@@ -14,6 +14,20 @@
   preview and never the linked site.
 - A theme change by the other side reads as a line in the chat.
 
+### Groups, contacts and tools
+- Media Box: chats with Official Accounts are folded into one line of the chat list, with mark all
+  as read, delete all and pin to top. Settings > General turns it off.
+- Collections: put messages into named collections, and rename, delete and search them (Starred
+  tab > folder button). They are kept on this device only and do not match the phone.
+- Product catalogs can be edited, not only read: create, rename, copy and delete catalogs; add,
+  edit (with a photo, price and description), copy, move and delete products. Not yet checked
+  against Zalo.
+- Contacts > Clean up: friends who share a phone number, friends without a message for six
+  months, vCard export and import. Notes about a person, kept on this device only. Birthday
+  reminders some days ahead and a whole-year birthday view.
+- To-do: a month calendar, a due-date filter and local reminders for due tasks, from the board as
+  it was last opened on this computer.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

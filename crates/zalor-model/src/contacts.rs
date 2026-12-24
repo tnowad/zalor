@@ -6,6 +6,11 @@
 mod types;
 pub use types::*;
 
+mod tidy;
+mod vcard;
+pub use tidy::{Imported, QUIET_AFTER_DAYS, phone_key};
+pub use vcard::{Card, parse_vcards, write_vcards};
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ids::{ConvId, UserId};
@@ -24,6 +29,9 @@ pub struct Contacts {
     /// goes out (the "Allow them to view my activities" box unticked).
     hide_from: HashSet<UserId>,
     birthdays: HashMap<UserId, Birthday>,
+    phones: HashMap<UserId, String>,
+    /// The friend list; `None` until it has been read. Profiles alone do not say who is one.
+    friends: Option<HashSet<UserId>>,
     lookup: Lookup,
     lookup_relation: Relation,
     /// The lookup was by username, not by phone number.
@@ -171,6 +179,16 @@ impl Contacts {
 
     pub fn details(&self, user: &UserId) -> Option<&Details> {
         self.details.get(user)
+    }
+
+    /// The friends, once the friend list has been read.
+    pub fn friends(&self) -> Option<&HashSet<UserId>> {
+        self.friends.as_ref()
+    }
+
+    /// The phone number of a friend who shares it.
+    pub fn phone(&self, user: &UserId) -> Option<&str> {
+        self.phones.get(user).map(String::as_str)
     }
 
     pub fn birthday(&self, user: &UserId) -> Option<Birthday> {
@@ -339,6 +357,11 @@ impl Contacts {
                 request,
             } => {
                 self.busy.remove(&user);
+                if matches!(resolution, Resolution::Accepted)
+                    && let Some(list) = &mut self.friends
+                {
+                    list.insert(user.clone());
+                }
                 match resolution {
                     Resolution::Accepted | Resolution::Declined => {
                         self.received.retain(|r| r.user != user);
@@ -364,6 +387,14 @@ impl Contacts {
             }
             ContactsEvent::FriendshipChanged { user, friends } => {
                 self.busy.remove(&user);
+                if let Some(list) = &mut self.friends {
+                    if friends {
+                        list.insert(user.clone());
+                    } else {
+                        list.remove(&user);
+                        self.phones.remove(&user);
+                    }
+                }
                 if friends {
                     self.sent.retain(|r| r.user != user);
                     self.received.retain(|r| r.user != user);
@@ -450,6 +481,11 @@ impl Contacts {
                 } else {
                     self.feed_blocked.remove(&user);
                 }
+                Notice::None
+            }
+            ContactsEvent::FriendsLoaded(list) => {
+                self.friends = Some(list.iter().map(|(user, _)| user.clone()).collect());
+                self.phones = list.into_iter().filter(|(_, p)| !p.is_empty()).collect();
                 Notice::None
             }
             ContactsEvent::BirthdaysLoaded(list) => {
