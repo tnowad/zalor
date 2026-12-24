@@ -66,6 +66,20 @@ fn still_there(state: &State, item: &StarredMessage) -> bool {
 
 /// The messages of `collection` that may be shown and match `query` (text or sender). A hidden
 /// chat's messages stay with it.
+/// Who said it and when, and that it came from an encrypted chat.
+fn title(state: &State, item: &StarredMessage) -> String {
+    let title = format!(
+        "{} - {}",
+        state.display_name(&item.sender),
+        crate::starred_list::sent_label(item.ts)
+    );
+    if item.encrypted {
+        format!("{title} \u{b7} {}", t("e2ee.collected"))
+    } else {
+        title
+    }
+}
+
 fn matching<'a>(
     state: &'a State,
     collection: &'a Collection,
@@ -301,11 +315,7 @@ impl CollectionsUi {
         let mut any = false;
         for item in matching(state, collection, &self.search) {
             any = true;
-            let title = format!(
-                "{} - {}",
-                state.display_name(&item.sender),
-                crate::starred_list::sent_label(item.ts)
-            );
+            let title = title(state, item);
             let line = crate::system_line::body_line(&item.body);
             let row_id =
                 Id::NULL.with(("zalor-collected", id, item.conv.as_str(), &item.server_id));

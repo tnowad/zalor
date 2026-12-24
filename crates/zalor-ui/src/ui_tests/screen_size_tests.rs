@@ -224,6 +224,34 @@ fn tool_dialogs_fit_every_screen() {
     }
 }
 
+#[test]
+fn export_dialog_fits_every_screen() {
+    for size in SIZES {
+        for (name, chat) in [("choice", None), ("one chat", Some(ConvId::new("g:1")))] {
+            let (model, _commands) = model();
+            let mut export = crate::export_ui::ExportUi::default();
+            export.open(chat);
+            let prefs = zalor_model::storage::FilePrefs::default();
+            let output = alone(size, |ctx| export.show(ctx, &mut model.lock(), &prefs));
+            assert_inside(&output, &[], size, name);
+            assert_targets(&output, &HashSet::new(), size, name);
+            let title = t("export.title");
+            assert!(
+                output.shapes.iter().any(|s| painted(&s.shape, title)),
+                "{name} at {size:?}: not open"
+            );
+        }
+    }
+}
+
+fn painted(shape: &egui::Shape, text: &str) -> bool {
+    match shape {
+        egui::Shape::Text(t) => t.galley.text() == text,
+        egui::Shape::Vec(v) => v.iter().any(|s| painted(s, text)),
+        _ => false,
+    }
+}
+
 fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
     let mut last = None;
     for _ in 0..n {

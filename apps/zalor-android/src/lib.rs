@@ -116,6 +116,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     // Trimmed videos go where the other passing copies go.
     zalor_ui::set_temp_dir(zalor_backend::real::temp_dir);
     platform::watch_saving();
+    zalor_ui::export_ui::set_local_data(zalor_backend::real::local_data());
     notify::install_call_hook();
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own

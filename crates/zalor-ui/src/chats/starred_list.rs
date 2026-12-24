@@ -328,6 +328,7 @@ mod tests {
 
     fn item(id: &str, starred_ms: i64) -> StarredMessage {
         StarredMessage {
+            encrypted: false,
             conv: ConvId::new("a"),
             server_id: MsgId::new(id),
             sender: UserId::new("bob"),

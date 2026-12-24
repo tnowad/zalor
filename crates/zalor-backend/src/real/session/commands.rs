@@ -138,6 +138,10 @@ impl<P: Platform> Runner<P> {
             }
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
+            Command::KeepFile { url, name } => match live {
+                Some(live) => files::autodl::keep(&live, url, name),
+                None => self.emit(ClientEvent::FileKept { url, path: None }),
+            },
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }

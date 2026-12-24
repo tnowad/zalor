@@ -205,6 +205,13 @@ pub enum Command {
     FetchVideo {
         url: String,
     },
+    /// Download the file at `url` to where opened files are kept, without opening it or
+    /// saying so (the export's "download the rest"). Ends with
+    /// [`ClientEvent::FileKept`](crate::ClientEvent::FileKept).
+    KeepFile {
+        url: String,
+        name: String,
+    },
     /// Download `url` into the user's downloads folder as `name` (made unique).
     SaveFile {
         url: String,
@@ -366,6 +373,7 @@ zalo_redact::redacted_debug!(
         FetchMedia,
         OpenFile,
         FetchVideo,
+        KeepFile,
         SaveFile,
         CancelDownload,
         Attach,

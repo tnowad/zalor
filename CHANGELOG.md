@@ -94,6 +94,20 @@
 - A forwarded caption that fails is retried on its own, without sending the photo or video again.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
+### Export
+- Recalled and deleted-for-me messages are also taken out of the history synced from the
+  phone, so they do not come back after a restart or in an export.
+- "Export chat" in a chat's details and in Settings, Data & storage, on desktop and Android:
+  one chat or several as a web page that works offline and prints, plain text and JSON, into a
+  folder or a zip file that can have a password (AES-256). A date range, with or without
+  photos, videos, voice messages and files, initials instead of names, and an option to
+  download the missing files first ([docs/export.md](docs/export.md)).
+- CLI: `zalor export` and `zalor search`; `zalor chats` and `zalor history` have filters and
+  versioned `--json`; man pages and shell completions are made at build time; exit codes are
+  documented in `zalor --help`.
+- CLI: `chats` and `history` now read what is on this device and connect only with `--online`.
+  `chats --json` and `history --json` print zalor's own documented shape, no longer the
+  server's answer.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
@@ -105,6 +119,8 @@
   says so.
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
+- The poll and note forms of an encrypted chat say that what is typed there is not end-to-end
+  encrypted, and collections mark what was added from an encrypted chat.
 - Signing in no longer waits for a large chat cache being written to a slow disk, and the line
   over the chats says "Connecting" meanwhile instead of "No internet connection".
 - A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.

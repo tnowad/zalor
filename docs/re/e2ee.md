@@ -637,7 +637,9 @@ has arrived.
 - Creating a task, reminders, polls, notes, pins, reports and the link preview lookup send
   their text in the clear from encrypted chats, as PC does (its task creation posts the
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
-  says so where it copies an encrypted message. Translation is not offered in encrypted chats
+  says so where it copies an encrypted message, and in the poll and note forms of an encrypted
+  chat. A message added to a collection stays on this computer and keeps the mark of an
+  encrypted chat. Translation is not offered in encrypted chats
   (PC hides it), nor voice-to-text for encrypted audio.
 - Forwarding a decrypted text, link, GIF, contact card or place to a chat that is not
   encrypted sends it in the clear, and so do "Save to My Documents" and the title of a pin.
