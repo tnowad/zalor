@@ -747,6 +747,17 @@ mod tests {
         assert!(!edit.next());
     }
 
+    /// The header is read on a thread, which a busy machine may run late.
+    fn wait_for_preview(edit: &mut VideoEdit, ctx: &Context) {
+        let started = std::time::Instant::now();
+        while edit.preview.is_none() {
+            assert!(edit.error.is_none(), "{:?}", edit.error);
+            assert!(started.elapsed().as_secs() < 30, "the video did not open");
+            edit.open(ctx);
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn the_dialog_draws_at_every_size_and_hands_over_the_trimmed_file() {
         let source = TempClip::new(&sample_clip(20, 10, 5, false));
@@ -771,6 +782,7 @@ mod tests {
                 });
                 out.textures_delta.clear();
             }
+            wait_for_preview(&mut edit, &ctx);
             let preview = edit.preview.as_mut().expect("the video opened");
             preview.part.set_start(1_000);
             edit.send();
@@ -792,6 +804,7 @@ mod tests {
         let ctx = Context::default();
         crate::fonts::install(&ctx);
         let mut edit = VideoEdit::new(&ConvId::new("u:1"), vec![source.path().to_path_buf()]);
+        wait_for_preview(&mut edit, &ctx);
         for press in [false, false, true] {
             let mut input = egui::RawInput::default();
             if press {
