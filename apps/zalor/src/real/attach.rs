@@ -572,6 +572,10 @@ async fn send_contact<T: Transport + 'static>(
 ) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
+        // No E2EE form of this yet; never send it in the clear into an encrypted chat.
+        if super::e2ee::attach::peer(&live, &dest).is_some() {
+            return Err("contact cards cannot be sent in an end-to-end encrypted chat yet".into());
+        }
         let qr = GetQr {
             uids: vec![contact.clone()],
         };
@@ -611,6 +615,10 @@ async fn send_bank<T: Transport + 'static>(
 ) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
+        // No E2EE form of this yet; never send it in the clear into an encrypted chat.
+        if super::e2ee::attach::peer(&live, &dest).is_some() {
+            return Err("bank cards cannot be sent in an end-to-end encrypted chat yet".into());
+        }
         let send = SendBankCard {
             dest,
             bin: card.bin,
