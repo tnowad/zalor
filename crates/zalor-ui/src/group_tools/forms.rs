@@ -467,7 +467,8 @@ fn poll_details(
                     poll,
                 });
             }
-            if p.joined && p.is_open(now) && Button::secondary(t("tools.unvote")).show(ui).clicked() {
+            if p.joined && p.is_open(now) && Button::secondary(t("tools.unvote")).show(ui).clicked()
+            {
                 outcome = Outcome::Then(super::cards::poll_intent(conv, poll, PollAction::Unvote));
             }
             if !p.closed && Button::secondary(t("tools.send_again")).show(ui).clicked() {

@@ -37,7 +37,6 @@ use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::{avatar, icons, input_mode, theme};
 
-
 /// A nav entry of the contacts screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ContactsTab {
@@ -401,8 +400,8 @@ impl ContactsView {
             );
             // A short window has little room for the list: less space above it, and the online
             // friends scroll away with it.
-            let short = HeightClass::for_height(ui.ctx().content_rect().height())
-                == HeightClass::Short;
+            let short =
+                HeightClass::for_height(ui.ctx().content_rect().height()) == HeightClass::Short;
             ui.add_space(if short { space::M } else { 20.0 });
             section::page_card(ui, |ui| {
                 TextField::search("zalor-contacts-search", search)

@@ -20,9 +20,9 @@ use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::{finger_sized, tabs};
-use crate::tokens::{space, text};
 use crate::i18n::{t, tf};
 use crate::message_log::{find_links, human_size, link_url};
+use crate::tokens::{space, text};
 use crate::{avatar, icons, media, modal, theme, time_fmt};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -316,10 +316,16 @@ impl StorageView {
         pad(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(glyphs::FUNNEL).color(p.text_secondary));
-                Dropdown::new("group-admin-storage-sender", t("gadmin.all_senders"))
-                    .show(ui, &people, &mut self.sender);
-                Dropdown::new("group-admin-storage-range", t("gadmin.range_any"))
-                    .show(ui, &ranges, &mut self.range);
+                Dropdown::new("group-admin-storage-sender", t("gadmin.all_senders")).show(
+                    ui,
+                    &people,
+                    &mut self.sender,
+                );
+                Dropdown::new("group-admin-storage-range", t("gadmin.range_any")).show(
+                    ui,
+                    &ranges,
+                    &mut self.range,
+                );
             });
         });
         let now = time_fmt::now();

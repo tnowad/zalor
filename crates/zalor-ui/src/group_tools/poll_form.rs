@@ -624,11 +624,7 @@ pub(super) fn show(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timesta
                 });
             } else {
                 let width = LEFT.min(room);
-                let height = if form.settings_open {
-                    0.0
-                } else {
-                    LEFT_HEIGHT
-                };
+                let height = if form.settings_open { 0.0 } else { LEFT_HEIGHT };
                 ui.vertical(|ui| left(ui, form, width, height));
                 if form.settings_open {
                     ui.vertical(|ui| right(ui, form, now, width, 0.0));

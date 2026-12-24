@@ -233,7 +233,10 @@ impl NewGroupDialog {
                 ui.label(error);
             });
         }
-        let note = tf("newgroup.selected", &[("n", &self.picked.len().to_string())]);
+        let note = tf(
+            "newgroup.selected",
+            &[("n", &self.picked.len().to_string())],
+        );
         let create = Footer::new(t("chats.create_group"))
             .without_cancel()
             .note(&note)

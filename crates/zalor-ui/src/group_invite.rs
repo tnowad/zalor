@@ -17,9 +17,9 @@ use crate::components::loading;
 use crate::components::text_field::TextField;
 use crate::group_admin::pad;
 use crate::i18n::{t, tf};
-use crate::tokens::{space, text};
 use crate::model::ModelCore;
 use crate::picker::{self, PickAvatar, PickRow};
+use crate::tokens::{space, text};
 use crate::{modal, theme, time_fmt};
 
 /// A dialog somebody asked for.
@@ -437,7 +437,11 @@ fn share_dialog(
                                 .font(theme::regular(text::BODY))
                                 .color(p.text_secondary),
                         );
-                        if may && Button::secondary(t("gadmin.turn_on_link")).show(ui).clicked() {
+                        if may
+                            && Button::secondary(t("gadmin.turn_on_link"))
+                                .show(ui)
+                                .clicked()
+                        {
                             out = Outcome::EnableLink;
                         }
                     });

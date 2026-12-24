@@ -9,10 +9,10 @@ use super::{Out, error_line, pad};
 use crate::components::button::Button;
 use crate::components::loading;
 use crate::components::text_field::TextField;
-use crate::tokens::space;
 use crate::group_invite as invite;
 use crate::i18n::{t, tf};
 use crate::keyboard::Kind;
+use crate::tokens::space;
 use crate::{modal, theme};
 
 pub struct LinkDialog {
@@ -87,7 +87,10 @@ impl LinkDialog {
             });
             ui.add_space(space::S);
             pad(ui, |ui| {
-                if Button::secondary(t("ginvite.share_title")).show(ui).clicked() {
+                if Button::secondary(t("ginvite.share_title"))
+                    .show(ui)
+                    .clicked()
+                {
                     invite::request(
                         ui.ctx(),
                         invite::Request::ShareLink {
@@ -178,7 +181,10 @@ impl LinkDialog {
             return;
         };
         ui.vertical_centered(|ui| {
-            ui.add(egui::Image::new(texture).fit_to_exact_size(egui::Vec2::splat(ui.available_width().min(220.0))));
+            ui.add(
+                egui::Image::new(texture)
+                    .fit_to_exact_size(egui::Vec2::splat(ui.available_width().min(220.0))),
+            );
             if Button::secondary(t("gadmin.copy_qr")).show(ui).clicked() {
                 ui.ctx().copy_image(image.clone());
                 self.copied = true;

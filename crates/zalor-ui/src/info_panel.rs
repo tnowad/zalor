@@ -132,15 +132,16 @@ impl InfoPanel {
                     IconButton::new(icons::X, t("common.close"))
                 };
                 // Centred on the title bar: back on the left, close on the right.
-                let side = input_mode::target(ui.ctx(), size::CONTROL);
+                let button_side = input_mode::target(ui.ctx(), size::CONTROL);
                 let x = if page {
                     body.min.x + space::M
                 } else {
-                    body.max.x - space::L - side
+                    body.max.x - space::L - button_side
                 };
-                let at = Pos2::new(x, body.min.y + (HEADER - 1.0 - side) / 2.0);
+                let at = Pos2::new(x, body.min.y + (HEADER - 1.0 - button_side) / 2.0);
                 let mut child = ui.new_child(
-                    egui::UiBuilder::new().max_rect(Rect::from_min_size(at, Vec2::splat(side))),
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(at, Vec2::splat(button_side))),
                 );
                 close = button.show(&mut child).clicked();
             });
@@ -495,9 +496,7 @@ fn top_block(
             .interact(hit, ui.scope_id().with("rename"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(t("gadmin.group_name"));
-        response.widget_info(|| {
-            WidgetInfo::labeled(Role::Button, true, t("gadmin.group_name"))
-        });
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("gadmin.group_name")));
         focus_ring(ui, &response, hit, radius::CONTROL, p.primary);
         let painter = ui.painter();
         painter.circle_filled(

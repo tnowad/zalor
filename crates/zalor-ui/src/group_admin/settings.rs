@@ -10,8 +10,8 @@ use crate::components::button::Button;
 use crate::components::section;
 use crate::components::switch::Switch;
 use crate::components::text_field::TextField;
-use crate::tokens::space;
 use crate::i18n::{t, tf};
+use crate::tokens::space;
 use crate::{modal, theme};
 
 pub struct SettingsDialog {
@@ -166,8 +166,7 @@ impl SettingsDialog {
         ui.add_space(space::S);
         pad(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let name_changed =
-                    self.name.trim() != current_name && !self.name.trim().is_empty();
+                let name_changed = self.name.trim() != current_name && !self.name.trim().is_empty();
                 let desc_changed = self.description != current_desc;
                 if Button::primary(t("common.save"))
                     .enabled(may_info && (name_changed || desc_changed))

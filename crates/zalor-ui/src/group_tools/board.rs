@@ -10,8 +10,8 @@ use super::time::{from_local, month_grid, shift_month, utc_offset_s, when};
 use super::{Intent, cards};
 use crate::components::button::Button;
 use crate::components::tabs;
-use crate::tokens::{size, space, text};
 use crate::i18n::{t, tf};
+use crate::tokens::{size, space, text};
 use crate::{icons, input_mode, theme};
 
 /// Which part of the board shows.

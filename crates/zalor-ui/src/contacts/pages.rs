@@ -16,9 +16,9 @@ use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::text_field::TextField;
 use crate::components::{loading, section};
+use crate::i18n::{t, tf};
 use crate::keyboard::Kind;
 use crate::tokens::{size, space, text};
-use crate::i18n::{t, tf};
 use crate::{avatar, icons, theme};
 
 /// How the groups page sorts.
@@ -632,73 +632,73 @@ fn find_body(
     show_qr: &mut bool,
     actions: &mut Vec<ContactsAction>,
 ) {
-            let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
-            let field = |ui: &mut Ui, phone: &mut String| {
-                TextField::new("zalor-find-phone", phone)
-                    .hint(t("contacts.phone_number"))
-                    .kind(Kind::Phone)
-                    .show(ui)
-            };
-            let search = |ui: &mut Ui, phone: &str| {
-                let ready = !searching && !phone.trim().is_empty();
-                action(ui, t("chats.search"), true, ready)
-            };
-            // The button beside the field where there is room for both, else under it.
-            let (edit, pressed) = if ui.available_width() < 360.0 {
-                let edit = field(ui, phone);
-                (edit, search(ui, phone))
-            } else {
-                ui.horizontal(|ui| {
-                    let edit = ui
-                        .allocate_ui(egui::vec2(260.0, 0.0), |ui| field(ui, phone))
-                        .inner;
-                    let pressed = search(ui, phone);
-                    (edit, pressed)
-                })
-                .inner
-            };
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (pressed || enter) && !phone.trim().is_empty() {
-                *greeting = None;
-                actions.push(ContactsAction::Find(phone.trim().to_owned()));
-            }
-            if button(ui, t("contacts.my_qr"), false, true).clicked() {
-                *show_qr = !*show_qr;
-                if *show_qr {
-                    actions.push(ContactsAction::LoadMyQr);
-                }
-            }
-            if *show_qr {
-                my_qr(ui, state);
-            }
-            if crate::qr_scan::SCREEN && button(ui, t("qr.scan_screen"), false, true).clicked() {
-                crate::qr_scan::request_screen(ui.ctx());
-            }
-            ui.add_space(12.0);
-            match state.contacts().lookup() {
-                Lookup::Idle => {
-                    ui.weak(t("contacts.find_hint"));
-                }
-                Lookup::Searching { .. } => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.weak(t("contacts.searching"));
-                    });
-                }
-                Lookup::NotFound { phone } => {
-                    ui.label(
-                        RichText::new(tf("contacts.not_found", &[("phone", phone)]))
-                            .color(p.text_secondary),
-                    );
-                }
-                Lookup::Failed { reason, .. } => {
-                    ui.label(RichText::new(reason).color(p.badge));
-                }
-                Lookup::Found(found) => {
-                    let relation = state.contacts().lookup_relation();
-                    result_card(ui, state, found, relation, greeting, actions);
-                }
-            }
+    let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
+    let field = |ui: &mut Ui, phone: &mut String| {
+        TextField::new("zalor-find-phone", phone)
+            .hint(t("contacts.phone_number"))
+            .kind(Kind::Phone)
+            .show(ui)
+    };
+    let search = |ui: &mut Ui, phone: &str| {
+        let ready = !searching && !phone.trim().is_empty();
+        action(ui, t("chats.search"), true, ready)
+    };
+    // The button beside the field where there is room for both, else under it.
+    let (edit, pressed) = if ui.available_width() < 360.0 {
+        let edit = field(ui, phone);
+        (edit, search(ui, phone))
+    } else {
+        ui.horizontal(|ui| {
+            let edit = ui
+                .allocate_ui(egui::vec2(260.0, 0.0), |ui| field(ui, phone))
+                .inner;
+            let pressed = search(ui, phone);
+            (edit, pressed)
+        })
+        .inner
+    };
+    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if (pressed || enter) && !phone.trim().is_empty() {
+        *greeting = None;
+        actions.push(ContactsAction::Find(phone.trim().to_owned()));
+    }
+    if button(ui, t("contacts.my_qr"), false, true).clicked() {
+        *show_qr = !*show_qr;
+        if *show_qr {
+            actions.push(ContactsAction::LoadMyQr);
+        }
+    }
+    if *show_qr {
+        my_qr(ui, state);
+    }
+    if crate::qr_scan::SCREEN && button(ui, t("qr.scan_screen"), false, true).clicked() {
+        crate::qr_scan::request_screen(ui.ctx());
+    }
+    ui.add_space(12.0);
+    match state.contacts().lookup() {
+        Lookup::Idle => {
+            ui.weak(t("contacts.find_hint"));
+        }
+        Lookup::Searching { .. } => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak(t("contacts.searching"));
+            });
+        }
+        Lookup::NotFound { phone } => {
+            ui.label(
+                RichText::new(tf("contacts.not_found", &[("phone", phone)]))
+                    .color(p.text_secondary),
+            );
+        }
+        Lookup::Failed { reason, .. } => {
+            ui.label(RichText::new(reason).color(p.badge));
+        }
+        Lookup::Found(found) => {
+            let relation = state.contacts().lookup_relation();
+            result_card(ui, state, found, relation, greeting, actions);
+        }
+    }
 }
 
 /// The account's own QR code, for a friend to scan with the phone app.

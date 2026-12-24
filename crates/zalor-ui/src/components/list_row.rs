@@ -152,6 +152,7 @@ impl<'a> ListRow<'a> {
 
     /// [`Self::show`] with widgets at the right edge, laid out right to left. They take their
     /// own clicks; the text gets the room they leave.
+    #[expect(clippy::too_many_lines, reason = "one row, laid out top to bottom")]
     pub fn show_with(self, ui: &mut Ui, trailing: impl FnOnce(&mut Ui)) -> Response {
         let p = theme::palette(ui);
         let base = self.height();

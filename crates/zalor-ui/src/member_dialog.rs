@@ -6,8 +6,8 @@ use zalor_model::{ConvId, State, UserId};
 use crate::components::dialog::Footer;
 use crate::group_invite::PhoneFind;
 use crate::i18n::{t, tf};
-use crate::picker::{self, PickAvatar, PickRow};
 use crate::modal;
+use crate::picker::{self, PickAvatar, PickRow};
 use crate::tokens::space;
 
 /// The dialog's state while it is open.
@@ -104,7 +104,10 @@ impl AddMemberDialog {
             picker::list_height(ui, 72.0, 320.0),
         );
         ui.separator();
-        let note = tf("newgroup.selected", &[("n", &self.picked.len().to_string())]);
+        let note = tf(
+            "newgroup.selected",
+            &[("n", &self.picked.len().to_string())],
+        );
         let add = Footer::new(t("common.add"))
             .without_cancel()
             .note(&note)

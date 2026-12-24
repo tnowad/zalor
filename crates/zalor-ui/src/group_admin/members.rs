@@ -8,14 +8,14 @@ use zalor_model::{AdminCommand, ConvId, State, UserId};
 use super::confirm::Confirm;
 use super::glyphs;
 use super::{Dialog, Out, error_line, pad};
+use crate::avatar::{Avatar, Badge};
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
 use crate::components::{finger_sized, loading, tabs};
-use crate::tokens::{size, space};
-use crate::avatar::{Avatar, Badge};
 use crate::i18n::{t, tf};
+use crate::tokens::{size, space};
 use crate::{icons, modal, picker, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

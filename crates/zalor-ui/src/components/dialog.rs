@@ -15,6 +15,10 @@ pub enum Choice {
 
 /// Cancel and the main action, at the right.
 #[must_use = "a footer does nothing until shown"]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the builder"
+)]
 pub struct Footer<'a> {
     confirm: &'a str,
     kind: ButtonKind,
