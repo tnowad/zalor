@@ -9,6 +9,7 @@ use super::{Out, Request, error_line, pad, request};
 use crate::components::button::Button;
 use crate::components::section;
 use crate::components::switch::Switch;
+use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
 use crate::tokens::space;
@@ -156,12 +157,10 @@ impl SettingsDialog {
         });
         title(ui, t("gadmin.group_description"));
         pad(ui, |ui| {
-            ui.add_enabled(
-                may_info,
-                egui::TextEdit::multiline(&mut self.description)
-                    .desired_rows(3)
-                    .desired_width(ui.available_width()),
-            );
+            let name = t("gadmin.group_description");
+            TextArea::new("group-settings-description", name, &mut self.description)
+                .enabled(may_info)
+                .show(ui);
         });
         ui.add_space(space::S);
         pad(ui, |ui| {

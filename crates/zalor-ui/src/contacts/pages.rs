@@ -15,6 +15,7 @@ use crate::components::checkbox::Checkbox;
 use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
+use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::{loading, section};
 use crate::i18n::{t, tf};
@@ -901,12 +902,9 @@ fn result_card(
     {
         ui.add_space(8.0);
         ui.label(RichText::new(t("contacts.greeting")).color(p.text_secondary));
-        ui.add(
-            egui::TextEdit::multiline(text)
-                .id_salt("zalor-find-greeting")
-                .desired_rows(3)
-                .desired_width(360.0_f32.min(ui.available_width())),
-        );
+        TextArea::new("zalor-find-greeting", t("contacts.greeting"), text)
+            .width(360.0)
+            .show(ui);
         crate::profile_media_ui::activities_box(ui, state, &user, actions);
         let mut cancel = false;
         ui.horizontal_wrapped(|ui| {

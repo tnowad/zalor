@@ -23,6 +23,7 @@ use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, Footer};
 use crate::components::dropdown::Dropdown;
 use crate::components::loading;
+use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::{radio, section, touch_rows};
 use crate::tokens::{space, text};
@@ -283,14 +284,10 @@ fn reminder_form(
 ) -> Outcome {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
-        ui.add(
-            egui::TextEdit::multiline(&mut form.title)
-                .id_salt("reminder-title")
-                .hint_text(t("tools.enter_content_link"))
-                .char_limit(TOPIC_MAX_TEXT)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
+        TextArea::new("reminder-title", t("tools.content"), &mut form.title)
+            .hint(t("tools.enter_content_link"))
+            .char_limit(TOPIC_MAX_TEXT)
+            .show(ui);
         heading(ui, t("tools.select_time"));
         form.time.show(ui, "reminder-time");
         let at = form.time.resolve(now);
@@ -338,14 +335,11 @@ fn reminder_form(
 fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
-        ui.add(
-            egui::TextEdit::multiline(&mut form.text)
-                .id_salt("note-text")
-                .hint_text(t("tools.enter_content"))
-                .char_limit(TOPIC_MAX_TEXT)
-                .desired_rows(6)
-                .desired_width(f32::INFINITY),
-        );
+        TextArea::new("note-text", t("tools.content"), &mut form.text)
+            .hint(t("tools.enter_content"))
+            .char_limit(TOPIC_MAX_TEXT)
+            .rows(6)
+            .show(ui);
         let id = egui::Id::unique("note-pin");
         if Checkbox::new(id, form.pin, t("tools.pin_top"))
             .show(ui)

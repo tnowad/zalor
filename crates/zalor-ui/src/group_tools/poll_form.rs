@@ -19,6 +19,7 @@ use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::components::scroll::finger_scroll;
 use crate::components::switch::Switch;
+use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::touch_rows;
 use crate::keyboard::Kind;
@@ -54,7 +55,6 @@ pub fn width(settings_open: bool) -> f32 {
 /// Heights of the two columns, top padding included: what the body takes at least.
 const LEFT_HEIGHT: f32 = 326.0;
 const RIGHT_HEIGHT: f32 = 348.0;
-const QUESTION_HEIGHT: f32 = 106.0;
 const ROW: f32 = 32.0;
 
 /// The border of the inputs: between the card and its divider lines.
@@ -101,40 +101,18 @@ fn frame(ui: &Ui, rect: Rect, focused: bool) {
     );
 }
 
-/// The question box: a multi-line input with the `n/200` counter at its bottom right.
+/// The question box, with the `n/200` counter at its bottom right.
 fn question(ui: &mut Ui, form: &mut PollForm) {
-    let p = theme::palette(ui);
-    let size = vec2(ui.available_width(), QUESTION_HEIGHT);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let inner = Rect::from_min_max(rect.min + vec2(11.0, 17.0), rect.max - vec2(11.0, 34.0));
-    let edit = edit_at(
-        ui,
-        inner,
-        egui::TextEdit::multiline(&mut form.draft.question)
-            .id_salt("poll-question")
-            .font(theme::regular(14.5))
-            .hint_text(
-                RichText::new(t("tools.enter_question"))
-                    .font(theme::regular(14.5))
-                    .color(hint(p)),
-            )
-            .char_limit(POLL_MAX_QUESTION)
-            .frame(egui::Frame::NONE)
-            .margin(egui::Margin::ZERO)
-            .desired_rows(1)
-            .desired_width(inner.width()),
-    );
-    frame(ui, rect, edit.has_focus());
-    ui.painter().text(
-        Pos2::new(rect.max.x - 11.0, rect.max.y - 20.0),
-        Align2::RIGHT_CENTER,
-        format!(
-            "{}/{POLL_MAX_QUESTION}",
-            form.draft.question.chars().count()
-        ),
-        theme::regular(12.0),
-        p.text,
-    );
+    TextArea::new(
+        "poll-question",
+        t("tools.poll_question"),
+        &mut form.draft.question,
+    )
+    .hint(t("tools.enter_question"))
+    .rows(4)
+    .char_limit(POLL_MAX_QUESTION)
+    .counter()
+    .show(ui);
 }
 
 /// The option inputs; returns the index to remove, if its × was clicked.

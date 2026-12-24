@@ -8,6 +8,7 @@ use super::ContactsAction;
 use super::pages::{button, default_greeting, request_error_text};
 use crate::components::button::Button;
 use crate::components::loading;
+use crate::components::text_area::TextArea;
 use crate::i18n::{t, tf};
 use crate::{avatar, modal, theme};
 
@@ -264,12 +265,8 @@ impl ProfileDialog {
                     && let Some(text) = &mut self.greeting
                 {
                     ui.add_space(8.0);
-                    ui.add(
-                        egui::TextEdit::multiline(text)
-                            .id_salt("zalor-profile-greeting")
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let name = t("contacts.greeting");
+                    TextArea::new("zalor-profile-greeting", name, text).show(ui);
                     crate::profile_media_ui::activities_box(ui, state, &user, actions);
                     let mut cancel = false;
                     ui.horizontal_wrapped(|ui| {
