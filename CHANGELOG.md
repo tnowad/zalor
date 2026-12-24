@@ -15,6 +15,12 @@
 - A reply typed on a desktop notification while zalor is locked now says that it was not sent.
 - Android: a voice recording releases the microphone as soon as the app goes to the background.
 - Locking zalor while its window is in the tray pauses a voice preview that is playing.
+- Signing out, also after the session has expired, removes the account's files, the picture cache
+  and temporary copies of videos and files. The encryption key store is kept.
+- An expired session can be logged out from its prompt.
+- Imported history is shown only to the account that imported it.
+- Temporary copies of videos and files are private to the running app, not in the shared temporary
+  directory.
 
 ## 0.1.1-nightly.20261224.1
 
@@ -91,12 +97,6 @@ Most of this has not been tried against live Zalo yet.
 - Risky received files ask before opening, and links are limited to safe schemes.
 - Hidden chats no longer show in notifications, pickers or media controls.
 - Encrypted groups no longer send content in the clear.
-- Signing out, also after the session has expired, removes the account's files, the picture cache
-  and temporary copies of videos and files. The encryption key store is kept.
-- An expired session can be logged out from its prompt.
-- Imported history is shown only to the account that imported it.
-- Temporary copies of videos and files are private to the running app, not in the shared temporary
-  directory.
 
 ### Logs keep your messages out
 - Debug logs, error texts and panic messages no longer carry message text (end-to-end chats
