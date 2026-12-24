@@ -21,9 +21,9 @@ pub struct ChatPrefs {
     pub open_at_last_seen: bool,
     /// Look for QR codes in the photo shown in the viewer, and offer what they say.
     pub detect_qr: bool,
-    /// A deleted conversation can be taken back for a few seconds ([`crate::undo_delete`]).
+    /// A deleted conversation can be taken back for a few seconds (`crate::undo_delete`).
     pub undo_delete: bool,
-    /// The size of message text: an index into [`TEXT_SIZES`].
+    /// The size of message text: an index into `TEXT_SIZES`.
     pub text_size: u8,
 }
 
