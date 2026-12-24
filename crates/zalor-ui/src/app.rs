@@ -3022,8 +3022,19 @@ mod tests {
             conv: Some(conv.clone()),
             ..Task::default()
         };
+        // A task of a hidden chat is neither listed nor counted.
+        let secret = Task {
+            id: "8".into(),
+            content: "Việc kín".into(),
+            conv: Some(ConvId::new("g:hidden")),
+            ..task.clone()
+        };
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+                ConvId::new("g:hidden"),
+            ])));
         rig.events.send(ClientEvent::Todo(TodoEvent::Synced {
-            tasks: vec![task.clone()],
+            tasks: vec![task.clone(), secret],
             deleted: vec![],
         }));
         rig.pump();

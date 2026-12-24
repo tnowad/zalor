@@ -385,7 +385,9 @@ impl TodoUi {
             self.section = Section::Doing;
             self.selected = None;
         }
-        let counts = state.todo().counts(self.tab, &me, now);
+        let counts = state
+            .todo()
+            .counts(self.tab, &me, now, |task| shown(state, task));
         let doing = format!("{}: {}", t("todo.sub.doing"), counts.open());
         let done = format!("{}: {}", t("todo.sub.done"), counts.done);
         let subs = [
@@ -456,12 +458,7 @@ impl TodoUi {
         let tasks: Vec<Task> = todo
             .view(self.tab, self.section, &me, now)
             .into_iter()
-            .filter(|task| {
-                !task
-                    .conv
-                    .as_ref()
-                    .is_some_and(|c| core.state().is_hidden(c))
-            })
+            .filter(|task| shown(core.state(), task))
             .filter(|task| matches(core.state(), task, &self.search))
             .cloned()
             .collect();
@@ -888,6 +885,11 @@ fn people_picker(
                 });
             finger_scroll(ui, &scrolled);
         });
+}
+
+/// Whether the board may list and count `task`: not one from a hidden chat.
+fn shown(state: &State, task: &Task) -> bool {
+    !task.conv.as_ref().is_some_and(|c| state.is_hidden(c))
 }
 
 #[cfg(test)]
