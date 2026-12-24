@@ -13,6 +13,7 @@
 - Contacts > Clean up: friends who share a phone number, friends without a message for six
   months, vCard export and import. Notes about a person, kept on this device only. Birthday
   reminders some days ahead and a whole-year birthday view.
+- To-do: a month calendar, a due-date filter and local reminders for due tasks.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

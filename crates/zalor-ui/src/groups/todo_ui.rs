@@ -15,6 +15,10 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
+mod calendar;
+
+use calendar::DueFilter;
+
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_area::TextArea;
@@ -106,6 +110,9 @@ pub struct TodoUi {
     flash: Option<(String, f64)>,
     /// "Search To-Do" (`STR_SEARCH_TODO`).
     search: String,
+    due: DueFilter,
+    /// The month view, with its chosen day.
+    month: Option<NaiveDate>,
 }
 
 impl Default for TodoUi {
@@ -118,6 +125,8 @@ impl Default for TodoUi {
             confirm_delete: None,
             flash: None,
             search: String::new(),
+            due: DueFilter::Any,
+            month: None,
         }
     }
 }
@@ -365,8 +374,44 @@ impl TodoUi {
             .style(FieldStyle::Filled)
             .show(ui);
         ui.add_space(space::S);
+        self.options(ui, core);
         open = self.list(ui, core, now).or(open);
         open
+    }
+
+    /// The due filter, the month view and the reminder switch.
+    fn options(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        ui.horizontal_wrapped(|ui| {
+            if self.month.is_none() {
+                let choices = DueFilter::ALL.map(|f| (f, f.label()));
+                Dropdown::new("todo-due-filter", t("todo.filter")).show(
+                    ui,
+                    &choices,
+                    &mut self.due,
+                );
+            }
+            let label = if self.month.is_some() {
+                t("todo.view.list")
+            } else {
+                t("todo.view.calendar")
+            };
+            if Button::secondary(label).show(ui).clicked() {
+                self.month = self.month.xor(Some(calendar::today()));
+                self.selected = None;
+            }
+            let on = !core.state().organizer().task_reminders_off;
+            let id = egui::Id::unique("todo-remind");
+            if Checkbox::new(id, on, t("todo.remind_me"))
+                .show(ui)
+                .clicked()
+            {
+                core.state_mut().organize(|o| {
+                    o.task_reminders_off = on;
+                    true
+                });
+            }
+        });
+        ui.add_space(space::S);
     }
 
     /// Moves a pending notice of the model into a toast.
@@ -462,20 +507,41 @@ impl TodoUi {
             loading::show(ui, Some(t("todo.loading")));
             return None;
         }
-        let tasks: Vec<Task> = todo
-            .view(self.tab, self.section, &me, now)
-            .into_iter()
+        // The month view shows open and finished tasks alike.
+        let sections = if self.month.is_some() {
+            &[Section::Doing, Section::Done][..]
+        } else {
+            std::slice::from_ref(&self.section)
+        };
+        let today = calendar::today();
+        let mut tasks: Vec<Task> = sections
+            .iter()
+            .flat_map(|section| todo.view(self.tab, *section, &me, now))
             .filter(|task| shown(core.state(), task))
             .filter(|task| matches(core.state(), task, &self.search))
+            .filter(|task| self.month.is_some() || self.due.admits(task.due, today))
             .cloned()
             .collect();
-        if tasks.is_empty() {
+        if tasks.is_empty() && self.month.is_none() {
             self.empty(ui);
             return None;
         }
         let mut open = None;
         let mut commands = Vec::new();
         let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            if let Some(day) = &mut self.month {
+                let days: Vec<_> = tasks
+                    .iter()
+                    .filter_map(|t| t.due.and_then(calendar::day_of))
+                    .collect();
+                calendar::show(ui, day, |d| days.iter().filter(|x| **x == d).count());
+                let day = *day;
+                tasks.retain(|t| t.due.and_then(calendar::day_of) == Some(day));
+                ui.separator();
+                if tasks.is_empty() {
+                    EmptyState::new(t("todo.day.empty")).show(ui);
+                }
+            }
             for task in &tasks {
                 self.row(ui, core.state(), task, &me, now, &mut open, &mut commands);
                 ui.separator();
