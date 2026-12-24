@@ -120,18 +120,20 @@ impl TimeInput {
         });
         if self.quick == Quick::Other {
             ui.horizontal(|ui| {
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(&mut self.date)
                         .id_salt((id, "date"))
                         .hint_text("dd/mm/yyyy")
                         .desired_width(110.0),
                 );
-                ui.add(
+                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
+                let field = ui.add(
                     egui::TextEdit::singleline(&mut self.time)
                         .id_salt((id, "time"))
                         .hint_text("HH:MM")
                         .desired_width(64.0),
                 );
+                crate::keyboard::set(&field, crate::keyboard::Kind::Time);
                 if parse(&self.date, &self.time).is_none() {
                     let p = theme::palette(ui);
                     ui.label(RichText::new("dd/mm/yyyy HH:MM").size(12.0).color(p.error));

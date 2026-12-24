@@ -81,9 +81,11 @@ impl FilterRow {
             let response = ui.menu_button(format!("{label}  {}", crate::icons::CARET_DOWN), |ui| {
                 ui.set_min_width(220.0);
                 ui.label(t("search.from_date"));
-                ui.text_edit_singleline(&mut self.from_text);
+                let field = ui.text_edit_singleline(&mut self.from_text);
+                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
                 ui.label(t("search.to_date"));
-                ui.text_edit_singleline(&mut self.to_text);
+                let field = ui.text_edit_singleline(&mut self.to_text);
+                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
                 ui.horizontal_wrapped(|ui| {
                     for (key, first, last) in PRESETS {
                         if ui.button(t(key)).clicked() {
