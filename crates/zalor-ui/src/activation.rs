@@ -57,6 +57,7 @@ mod native {
     }
 
     impl eframe::ViewportHooks for Hooks {
+        #[cfg(target_os = "linux")]
         fn window_created(&self, viewport: ViewportId, window: &winit::window::Window) {
             use raw_window_handle::RawWindowHandle;
             use raw_window_handle::{
