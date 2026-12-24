@@ -3,6 +3,7 @@
 mod command;
 pub use command::*;
 
+use crate::MessageBody;
 use crate::attach::AttachEvent;
 use crate::compose::{ComposerLoad, GroupMembers, QuickMessage, StickerInfo, StickerPack};
 use crate::contacts::ContactsEvent;
@@ -284,6 +285,12 @@ pub enum ClientEvent {
         msg: MsgId,
         text: String,
     },
+    /// The message `msg`, shown as unreadable, was decrypted: a key arrived.
+    MessageRevealed {
+        conv: ConvId,
+        msg: MsgId,
+        body: MessageBody,
+    },
     /// A file asked for with [`Command::OpenFile`] or [`Command::SaveFile`] is on disk at
     /// `path` (and was handed to the system's default app when `opened`).
     FileDownloaded {
@@ -495,6 +502,14 @@ pub enum ClientEvent {
         sent: Vec<ConvId>,
         failed: Vec<(ConvId, String)>,
     },
+    /// A forwarded photo or video arrived in `conv` but its caption `text` did not: the chat
+    /// shows it as a failed message of its own, so that a retry sends the caption alone.
+    CaptionFailed {
+        conv: ConvId,
+        text: String,
+        reason: String,
+        at: Timestamp,
+    },
     /// A [`Command::Recall`] failed; `code` is Zalo's `error_code` when it sent one (211: the
     /// recipient's Zalo cannot recall).
     RecallFailed {
@@ -573,6 +588,7 @@ zalo_redact::redacted_debug!(
         MediaFailed,
         MessageRecalled,
         NoticeUpdated,
+        MessageRevealed,
         FileDownloaded,
         FileFailed,
         FilesOnDevice,
@@ -611,6 +627,7 @@ zalo_redact::redacted_debug!(
         GroupTopMembers,
         MessageDeleted,
         Forwarded,
+        CaptionFailed,
         RecallFailed,
         DeleteFailed,
         MembersAdded,

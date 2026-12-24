@@ -182,9 +182,8 @@ async fn forward_one<T: Transport + 'static>(
         }
     };
     let source = source.unwrap_or_default();
-    // A text is sent again, encrypted, into E2EE chats (PC's E2EE forward calls are not mapped:
-    // `docs/re/message-actions.md`); other kinds are refused there. An attachment of an E2EE
-    // chat carries its key in its URL, so it does not leave for plain chats either.
+    // Into E2EE chats a message is sent again, encrypted (`forward_e2ee`). An attachment of an
+    // E2EE chat carries its key in its URL, so it does not leave for plain chats.
     let text = (source.msg_type == "webchat")
         .then(|| source.content.as_str().map(str::to_owned))
         .flatten();
@@ -207,17 +206,14 @@ async fn forward_one<T: Transport + 'static>(
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
-        let Some(text) = &text else {
-            failed.push((target, E2EE_ONLY_TEXT.to_owned()));
-            continue;
-        };
-        match super::e2ee::send_text_to(live, &target, text).await {
-            Ok(_) => sent.push((target, String::new())),
+        match send_again(live, &target, &source, text.as_deref(), drop_caption).await {
+            Ok(()) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),
         }
     }
     let targets = if keyed {
-        failed.extend(targets.into_iter().map(|t| (t, E2EE_ATTACHMENT.to_owned())));
+        let why = zalor_ui::i18n::t("err.e2ee_forward_plain");
+        failed.extend(targets.into_iter().map(|t| (t, why.to_owned())));
         Vec::new()
     } else {
         targets
@@ -265,11 +261,21 @@ async fn forward_one<T: Transport + 'static>(
     (sent.into_iter().map(|(c, _)| c).collect(), failed)
 }
 
-/// Why a forward into an E2EE chat was refused.
-const E2EE_ONLY_TEXT: &str = "only texts can be forwarded into an end-to-end encrypted chat";
-/// Why a forward of an E2EE chat's attachment to a plain chat was refused.
-const E2EE_ATTACHMENT: &str =
-    "attachments of an end-to-end encrypted chat cannot be forwarded to other chats";
+/// A forward into an encrypted chat: the text, or the message by its kind.
+async fn send_again<T: Transport + 'static>(
+    live: &Live<T>,
+    target: &ConvId,
+    source: &GroupMsg,
+    text: Option<&str>,
+    drop_caption: bool,
+) -> Result<(), String> {
+    match text {
+        Some(text) => super::e2ee::send_text_to(live, target, text)
+            .await
+            .map(drop),
+        None => super::forward_e2ee::forward(live, target, source, drop_caption).await,
+    }
+}
 
 /// The note that goes with a forward: a text to the same conversation (encrypted in an E2EE
 /// chat).

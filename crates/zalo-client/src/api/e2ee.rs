@@ -66,6 +66,12 @@ pub enum E2eeKind {
     File,
     /// 16111, groups only.
     Mention,
+    /// 16002 / 16102.
+    Link,
+    /// 16011 / 16113.
+    Gif,
+    /// 16012 / 16112: contact cards, videos and voice messages, with their `msgType`.
+    Forward(i64),
 }
 
 impl E2eeKind {
@@ -77,6 +83,9 @@ impl E2eeKind {
             Self::Photo => "photo",
             Self::File => "file",
             Self::Mention => "mention",
+            Self::Link => "link",
+            Self::Gif => "gif",
+            Self::Forward(_) => "forward",
         }
     }
 }
@@ -94,17 +103,19 @@ zalo_redact::redacted_debug!(struct SendE2ee { client_id });
 
 impl SendE2ee {
     pub fn request(&self) -> ApiRequest {
+        let mut params = Params::new()
+            .with("listParams", self.list_params.as_str())
+            .with("destType", DEST_TYPE_USER)
+            .with("threadId", self.thread_id.as_str())
+            .with("clientId", self.client_id);
+        if let E2eeKind::Forward(msg_type) = self.kind {
+            params = params.with("msgType", msg_type);
+        }
         ApiRequest::post(
             DomainType::ChatE2ee,
             format!("/api/e2ee/pc/message/{}", self.kind.name()),
         )
-        .params(
-            Params::new()
-                .with("listParams", self.list_params.as_str())
-                .with("destType", DEST_TYPE_USER)
-                .with("threadId", self.thread_id.as_str())
-                .with("clientId", self.client_id),
-        )
+        .params(params)
         .query(NRETRY.0, NRETRY.1)
     }
 }
@@ -124,8 +135,11 @@ zalo_redact::redacted_debug!(
 
 impl SendE2eeGroup {
     pub fn request(&self) -> crate::Result<ApiRequest> {
-        let params = Params::from_json(&self.entry_json)
+        let mut params = Params::from_json(&self.entry_json)
             .map_err(|e| crate::Error::Storage(format!("group entry: {e}")))?;
+        if let E2eeKind::Forward(msg_type) = self.kind {
+            params = params.with("msgType", msg_type);
+        }
         Ok(ApiRequest::post(
             DomainType::ChatE2eeGroup,
             format!("/api/e2ee/pc/group/{}", self.kind.name()),
