@@ -339,18 +339,23 @@ async fn send_entry<T: Transport + 'static>(
     client_id: i64,
     build: &mut (dyn FnMut(&mut Enc<'_>) -> zalo_e2ee::Result<Entry> + Send),
 ) -> Result<MsgId, String> {
+    let id = u64::try_from(client_id).unwrap_or_default();
+    let unsent = |why: String| {
+        live.outbox.note_unsent(id);
+        why
+    };
     if let E2eeStatus::NotReady(why) = live.e2ee.status() {
-        return Err(why);
+        return Err(unsent(why));
     }
     if !registered(live) {
-        return Err(super::NOT_SET_UP.to_owned());
+        return Err(unsent(super::NOT_SET_UP.to_owned()));
     }
     let _work = live.e2ee.work.lock().await;
     let rt = live
         .e2ee
         .realtime()
         .ok_or(zalor_ui::i18n::t("err.e2ee_offline"))?;
-    let members = members(live, group).await?;
+    let members = members(live, group).await.map_err(unsent)?;
     // Every member device (and our other devices) gets our key before the first message.
     let mut targets = Vec::new();
     for uid in &members {
@@ -378,7 +383,7 @@ async fn send_entry<T: Transport + 'static>(
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
+        let e = build(&mut enc).map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
         live.e2ee.save(&store);
         e
     };
@@ -386,12 +391,11 @@ async fn send_entry<T: Transport + 'static>(
         kind,
         entry_json: entry.to_json(),
     };
-    let req = call.request().map_err(|e| e.to_string())?;
-    let data = live
-        .api
-        .call(&req, &live.codec)
-        .await
-        .map_err(|e| e.to_string())?;
+    let req = call.request().map_err(|e| unsent(e.to_string()))?;
+    let data = live.api.call(&req, &live.codec).await.map_err(|e| {
+        live.outbox.note(id, &e);
+        e.to_string()
+    })?;
     sent_msg_id(&data)
         .map(|id| MsgId::new(id.as_str()))
         .inspect(|id| live.e2ee.note_sent(id, client_id))

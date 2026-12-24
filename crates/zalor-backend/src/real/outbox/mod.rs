@@ -19,23 +19,25 @@ mod pump;
 mod rows;
 
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::time::Instant;
 use zalo_client::Transport;
 use zalor_model::outbox::OutboxCommand;
-use zalor_model::{ClientEvent, ConvId, LocalId};
+use zalor_model::{AdminEvent, ClientEvent, ConvId, LocalId, MsgId};
 use zalor_ui::EventSink;
 
-use classify::Outcome;
+use classify::{Kind, Noted, Outcome};
 pub(super) use pump::{intercept, start};
 
 use super::files::Fence;
 use super::stores::list_store::Writer;
-use super::stores::outbox_store::{self as store, Item, Saved};
+use super::stores::outbox_store::{self as store, Item, Payload, Saved};
 use super::{Live, map};
 
 /// Messages the queue holds at most; further ones are refused.
@@ -44,6 +46,15 @@ const MAX_QUEUED: usize = 200;
 const WAS_ENCRYPTED: &str = "outbox.reason_was_encrypted";
 /// Why the queue takes no more.
 const FULL: &str = "outbox.reason_full";
+/// Why a queued file cannot go.
+const FILE_GONE: &str = "outbox.reason_file_gone";
+/// Why a waiting message is not sent by itself any more.
+const LEFT: &str = "outbox.reason_left";
+const CHAT_DELETED: &str = "outbox.reason_chat_deleted";
+const BLOCKED: &str = "outbox.reason_blocked";
+const QUOTE_RECALLED: &str = "outbox.reason_quote_recalled";
+/// How far the wall clock may be behind the time a message started waiting.
+const CLOCK_SLACK_MS: i64 = 5 * 60 * 1000;
 
 /// How the queue paces itself.
 #[derive(Clone, Debug)]
@@ -84,6 +95,8 @@ struct Inner {
     last_backlog: Option<Instant>,
     /// Lost answers of group texts to look for, and when.
     check: HashMap<u64, Instant>,
+    /// zalo-client's error of a send, by local id, until its failure is reported.
+    noted: HashMap<u64, Noted>,
 }
 
 impl Inner {
@@ -93,6 +106,15 @@ impl Inner {
 
     fn by_key(&mut self, key: u64) -> Option<&mut Item> {
         self.items.iter_mut().find(|i| i.ids.first() == Some(&key))
+    }
+}
+
+/// What waits is sent only when the user says so.
+fn hold_waiting(inner: &mut Inner) {
+    for item in &mut inner.items {
+        if item.state == Saved::Waiting {
+            item.state = Saved::Held;
+        }
     }
 }
 
@@ -111,6 +133,10 @@ pub(super) struct Outbox {
     root: Option<PathBuf>,
     uid: String,
     limits: Limits,
+    /// The last write of the queue failed: nothing is sent on the strength of it.
+    unwritten: Arc<AtomicBool>,
+    /// Keeps other processes off this queue while it is used.
+    _lock: Option<Arc<File>>,
 }
 
 impl Outbox {
@@ -122,10 +148,16 @@ impl Outbox {
         limits: Limits,
         check_at: Instant,
     ) -> Self {
-        let mut items = root
-            .as_deref()
-            .map(|r| store::load(r, uid))
-            .unwrap_or_default();
+        // Without the lock another process sends the stored queue: this one keeps only its
+        // own messages, and writes none of them.
+        let lock = root.as_deref().and_then(|r| store::lock(r, uid));
+        if root.is_some() && lock.is_none() {
+            log::warn!("another process has the outbox of this account");
+        }
+        let mut root = root.filter(|_| lock.is_some());
+        let stored = root.as_deref().map(|r| store::read(r, uid));
+        let readable = !matches!(stored, Some(Err(())));
+        let mut items = stored.and_then(Result::ok).unwrap_or_default();
         let mut check = HashMap::new();
         for item in &mut items {
             item.backlog = true;
@@ -138,8 +170,17 @@ impl Outbox {
                 check.insert(id, check_at);
             }
         }
-        if let Some(root) = &root {
+        if readable && let Some(root) = &root {
             store::sweep(root, uid, &items);
+        }
+        // A file that cannot even be set aside is left as it is.
+        if !readable
+            && root
+                .as_deref()
+                .and_then(|r| store::path(r, uid))
+                .is_some_and(|p| p.exists())
+        {
+            root = None;
         }
         Self {
             inner: Mutex::new(Inner {
@@ -152,11 +193,34 @@ impl Outbox {
             root,
             uid: uid.to_owned(),
             limits,
+            unwritten: Arc::default(),
+            _lock: lock,
         }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether what was last written of the queue is on disk, and may still be written.
+    fn is_written(&self) -> bool {
+        !self.unwritten.load(Ordering::SeqCst) && !self.writer.is_closed()
+    }
+
+    /// Takes note of the error of the send of `local_id`, ahead of its failure event.
+    pub(super) fn note(&self, local_id: u64, error: &zalo_client::Error) {
+        self.lock()
+            .noted
+            .insert(local_id, classify::of_error(error));
+    }
+
+    /// The send of `local_id` gave up before anything was asked of the server to send it.
+    pub(super) fn note_unsent(&self, local_id: u64) {
+        let noted = Noted {
+            outcome: Kind::Refused,
+            limit: false,
+        };
+        self.lock().noted.entry(local_id).or_insert(noted);
     }
 
     /// The writer of the file, for sign-out to wait for.
@@ -169,8 +233,12 @@ impl Outbox {
         let root = self.root.clone()?;
         let (ticket, items) = (self.writer.ticket(), inner.items.clone());
         let (uid, writer) = (self.uid.clone(), self.writer.clone());
+        let unwritten = self.unwritten.clone();
         Some(tokio::task::spawn_blocking(move || {
-            writer.run(ticket, || store::save(&root, &uid, &items));
+            writer.run(ticket, || {
+                let written = store::save(&root, &uid, &items);
+                unwritten.store(!written, Ordering::SeqCst);
+            });
         }))
     }
 
@@ -217,6 +285,15 @@ impl Outbox {
             ClientEvent::SendFailed {
                 local_id, reason, ..
             } => return self.failed(local_id.0, reason, events, fence),
+            ClientEvent::GroupAdmin(AdminEvent::Left { conv } | AdminEvent::Disbanded { conv }) => {
+                self.stop_chat(conv, LEFT, events, fence);
+            }
+            ClientEvent::GroupAdmin(AdminEvent::MembersRemoved { conv, users, .. })
+                if users.iter().any(|u| u.as_str() == self.uid) =>
+            {
+                self.stop_chat(conv, LEFT, events, fence);
+            }
+            ClientEvent::MessageRecalled { conv, msg } => self.recalled(conv, msg, events, fence),
             _ => {}
         }
         true
@@ -259,15 +336,46 @@ impl Outbox {
 
     fn failed(&self, id: u64, reason: &str, events: &EventSink, fence: &Fence) -> bool {
         let mut inner = self.lock();
+        let noted = inner.noted.remove(&id);
         let Some(at) = inner.find(id) else {
             return true;
         };
-        let outcome = classify::classify(reason);
+        let outcome = match &noted {
+            _ if reason == "cancelled" => Outcome::Cancelled,
+            Some(n) => match n.outcome {
+                Kind::NotSent => Outcome::NotSent,
+                Kind::Lost => Outcome::Lost,
+                Kind::Refused => Outcome::Refused(reason.to_owned()),
+                Kind::Cancelled => Outcome::Cancelled,
+            },
+            None => classify::by_reason(reason),
+        };
         let forward = matches!(outcome, Outcome::Lost | Outcome::Refused(_));
         let key = inner.items[at].ids.first().copied().unwrap_or(id);
         // A batch is settled when its send ends: the rest of it may still be going. A single
         // message is settled now, so that the model learns where it stands before the failure.
         let batch = inner.items[at].ids.len() > 1;
+        if noted.is_some_and(|n| n.limit) && inner.items[at].backlog {
+            hold_waiting(&mut inner);
+        }
+        // One file of a batch the user cancelled: the others still go.
+        if batch && outcome == Outcome::Cancelled {
+            let item = &mut inner.items[at];
+            item.ids.retain(|i| *i != id);
+            item.payload = rows::without(&item.payload, id);
+            let now = item.ids.first().copied();
+            if key == id
+                && let Some(new) = now
+                && let Some(mark) = inner.running.remove(&key)
+            {
+                inner.running.insert(new, mark);
+            }
+            drop(self.save(&inner));
+            announce(&inner, events, fence);
+            drop(inner);
+            self.remove_copies(&[id]);
+            return forward;
+        }
         if let Some((_, mark)) = inner.running.get_mut(&key)
             && batch
         {
@@ -316,6 +424,47 @@ impl Outbox {
         }
     }
 
+    /// Nothing more of `conv` is sent by itself: each message of it waits for the user.
+    fn stop_chat(&self, conv: &ConvId, why: &str, events: &EventSink, fence: &Fence) {
+        let mut inner = self.lock();
+        let mut changed = false;
+        for item in &mut inner.items {
+            if item.conv == conv.as_str() && matches!(item.state, Saved::Waiting | Saved::Held) {
+                item.state = Saved::Failed(why.to_owned());
+                changed = true;
+            }
+        }
+        if changed {
+            drop(self.save(&inner));
+            announce(&inner, events, fence);
+        }
+    }
+
+    /// `msg` was recalled: a waiting reply to it loses the quote, with its copy of the
+    /// recalled words, and waits for the user.
+    fn recalled(&self, conv: &ConvId, msg: &MsgId, events: &EventSink, fence: &Fence) {
+        let mut inner = self.lock();
+        let mut changed = false;
+        for item in &mut inner.items {
+            if item.conv != conv.as_str() || item.state == Saved::Sending {
+                continue;
+            }
+            if let Payload::Rich { quote, .. } = &mut item.payload
+                && quote.as_ref().is_some_and(|q| q.msg == *msg)
+            {
+                *quote = None;
+                if item.state != Saved::Unconfirmed {
+                    item.state = Saved::Failed(QUOTE_RECALLED.to_owned());
+                }
+                changed = true;
+            }
+        }
+        if changed {
+            drop(self.save(&inner));
+            announce(&inner, events, fence);
+        }
+    }
+
     /// Whether there is a connection. Coming back, what waited is tried at once.
     pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) {
         let mut inner = self.lock();
@@ -325,6 +474,9 @@ impl Outbox {
         inner.online = online;
         if online {
             inner.tries.clear();
+            // What the server kept while offline arrives first (a recall, a chat left):
+            // what waited starts one pause later.
+            inner.last_backlog = Some(Instant::now());
         } else {
             for item in &mut inner.items {
                 if item.state == Saved::Waiting {
@@ -347,8 +499,10 @@ impl Outbox {
                 .get(at)
                 .is_some_and(|i| pump::known_encrypted(live, &ConvId::new(i.conv.as_str())));
             let item = &mut inner.items[at];
-            // The user saw why it did not go and says send: as the chat is now.
-            item.encrypted = encrypted;
+            // Only a user who was told the chat's encryption went sends it without: any other
+            // "send" keeps what it was written as.
+            let told = matches!(&item.state, Saved::Failed(why) if why == WAS_ENCRYPTED);
+            item.encrypted = encrypted || (item.encrypted && !told);
             item.state = Saved::Waiting;
             item.backlog = backlog;
             item.waiting_since = now;
@@ -364,14 +518,16 @@ impl Outbox {
                     let backlog = !inner.online;
                     release(&mut inner, at, backlog);
                 }
-                _ => return,
+                // The model may not know yet that it is on its way: tell it again.
+                _ => return announce(&inner, &live.events, &live.fence),
             },
             OutboxCommand::Delete { local_id } => match inner.find(local_id.0) {
                 Some(at) if inner.items[at].state != Saved::Sending => {
                     removed = inner.items.remove(at).ids;
                 }
-                _ => return,
+                _ => return announce(&inner, &live.events, &live.fence),
             },
+            OutboxCommand::Hold => hold_waiting(&mut inner),
             OutboxCommand::SendHeld => {
                 for at in 0..inner.items.len() {
                     if inner.items[at].state == Saved::Held {
@@ -400,23 +556,29 @@ impl Outbox {
         else {
             return false;
         };
-        let item = inner.items.remove(at);
-        drop(self.save(&inner));
-        for id in &item.ids {
-            live.fence.send(|| {
-                super::emit_to(
-                    &live.events,
-                    ClientEvent::SendFailed {
-                        conv: ConvId::new(item.conv.as_str()),
-                        local_id: LocalId(*id),
-                        reason: "cancelled".to_owned(),
-                    },
-                );
-            });
+        // One file of a batch: the others still wait.
+        let item = &mut inner.items[at];
+        let conv = ConvId::new(item.conv.as_str());
+        item.ids.retain(|i| *i != local_id.0);
+        item.payload = rows::without(&item.payload, local_id.0);
+        if item.ids.is_empty() {
+            inner.items.remove(at);
         }
+        drop(self.save(&inner));
+        live.fence.send(|| {
+            super::emit_to(
+                &live.events,
+                ClientEvent::SendFailed {
+                    conv,
+                    local_id,
+                    reason: "cancelled".to_owned(),
+                },
+            );
+        });
         announce(&inner, &live.events, &live.fence);
         drop(inner);
-        self.remove_copies(&item.ids);
+        self.remove_copies(&[local_id.0]);
+        self.wake.notify_one();
         true
     }
 }

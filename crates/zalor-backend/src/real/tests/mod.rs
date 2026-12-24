@@ -660,6 +660,7 @@ mod list_cache;
 mod media_rules;
 mod message_actions;
 mod outbox;
+mod outbox_forced;
 mod password_login;
 mod profile_social;
 mod reactions;

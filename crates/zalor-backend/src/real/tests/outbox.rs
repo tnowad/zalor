@@ -9,7 +9,7 @@ use super::*;
 use crate::real::stores::outbox_store::{self as store, Item, Payload, Saved};
 
 /// Signed in with the chat list loaded, and the realtime connection not yet up: offline.
-fn offline(
+pub(super) fn offline(
     prepare: impl FnOnce(&std::path::Path),
     script: impl FnOnce(&ScriptedTransport),
 ) -> Harness {
@@ -33,13 +33,13 @@ fn offline(
     h
 }
 
-fn online(h: &mut Harness) -> ServerConn {
+pub(super) fn online(h: &mut Harness) -> ServerConn {
     let conn = h.accept();
     h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
     conn
 }
 
-fn acks(http: &ScriptedTransport) {
+pub(super) fn acks(http: &ScriptedTransport) {
     let next = Arc::new(std::sync::atomic::AtomicU64::new(900));
     for path in [url::<SendText>(), url::<SendGroupText>()] {
         let next = next.clone();
@@ -50,7 +50,7 @@ fn acks(http: &ScriptedTransport) {
     }
 }
 
-fn say(h: &mut Harness, conv: &ConvId, text: &str) -> LocalId {
+pub(super) fn say(h: &mut Harness, conv: &ConvId, text: &str) -> LocalId {
     let command = h
         .state
         .send_text(conv, text, Timestamp(1_800_000_000_000))
@@ -62,12 +62,12 @@ fn say(h: &mut Harness, conv: &ConvId, text: &str) -> LocalId {
     local_id
 }
 
-fn states(s: &State) -> Vec<OutboxState> {
+pub(super) fn states(s: &State) -> Vec<OutboxState> {
     s.outbox().iter().map(|e| e.state.clone()).collect()
 }
 
 /// The texts sent, in the order of the requests.
-fn sent(h: &Harness) -> Vec<String> {
+pub(super) fn sent(h: &Harness) -> Vec<String> {
     let (user, group) = (url::<SendText>(), url::<SendGroupText>());
     h.http
         .requests()
@@ -77,7 +77,7 @@ fn sent(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-fn item(conv: &str, id: u64, text: &str, state: Saved) -> Item {
+pub(super) fn item(conv: &str, id: u64, text: &str, state: Saved) -> Item {
     let now = super::super::map::now().millis();
     Item {
         conv: conv.into(),
@@ -191,7 +191,7 @@ fn after_a_restart_each_message_is_where_it_was() {
         item("u:u3", 3, "bị từ chối", Saved::Failed("x".into())),
         old,
     ];
-    let mut h = offline(|root| store::save(root, UID, &items), acks);
+    let mut h = offline(|root| store::save_ok(root, UID, &items), acks);
     h.run_until("the queue", |s, _| s.outbox().len() == 4);
     assert_eq!(
         states(&h.state),
@@ -242,7 +242,7 @@ fn a_lost_group_message_is_found_in_the_history_and_not_sent_again() {
     let page = json!({"groupMsgs": [{"msgId": "970", "cliMsgId": "7", "uidFrom": "0",
         "idTo": "g1", "msgType": "webchat", "content": "trong nhóm", "ts": "1800000000100"}]});
     let mut h = offline(
-        |root| store::save(root, UID, &items),
+        |root| store::save_ok(root, UID, &items),
         move |http| {
             http.route(&url::<GetGroupRecent>(), move |_| {
                 Ok(reply(encrypted(&json!(page.to_string()))))
@@ -265,8 +265,8 @@ fn another_accounts_queue_is_neither_shown_nor_sent_and_sign_out_removes_only_it
     let theirs = [item("u:u3", 2, "của người khác", Saved::Waiting)];
     let mut h = offline(
         |root| {
-            store::save(root, UID, &mine);
-            store::save(root, "999", &theirs);
+            store::save_ok(root, UID, &mine);
+            store::save_ok(root, "999", &theirs);
         },
         acks,
     );
@@ -290,7 +290,7 @@ fn another_accounts_queue_is_neither_shown_nor_sent_and_sign_out_removes_only_it
 fn a_message_of_an_encrypted_chat_never_goes_in_the_clear() {
     let mut secret = item("u:u3", 1, "bí mật", Saved::Waiting);
     secret.encrypted = true;
-    let mut h = offline(|root| store::save(root, UID, &[secret]), acks);
+    let mut h = offline(|root| store::save_ok(root, UID, &[secret]), acks);
     let _conn = online(&mut h);
     h.run_until("refused", |s, _| {
         matches!(states(s).as_slice(), [OutboxState::Failed(r)] if r == "outbox.reason_was_encrypted")

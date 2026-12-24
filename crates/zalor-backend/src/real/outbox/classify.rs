@@ -1,6 +1,5 @@
-//! What a failed send means for a queued message. The send paths report their failure as text;
-//! this reads it, and takes anything it does not know for a refusal, which only the user
-//! repeats.
+//! What a failed send means for a queued message. The send paths note zalo-client's typed
+//! error ([`super::Outbox::note`]) before they report the failure as text.
 
 /// How a send ended when it did not end well.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,32 +27,71 @@ impl Outcome {
     }
 }
 
-/// Reads a failure reason: [`zalo_client::Error`]'s text, or one of the backend's own.
-pub(in crate::real) fn classify(reason: &str) -> Outcome {
+/// What zalo-client's error says of a send: told by its kind, never by its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::real) struct Noted {
+    pub outcome: Kind,
+    /// It may be a limit of the server: what else waits is not sent on top of it.
+    pub limit: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::real) enum Kind {
+    NotSent,
+    Lost,
+    Refused,
+    Cancelled,
+}
+
+/// Anything that does not certainly say no, or that nothing left, is [`Kind::Lost`]: only the
+/// user sends such a message again.
+pub(in crate::real) fn of_error(e: &zalo_client::Error) -> Noted {
+    use zalo_client::Error;
+    use zalo_client::http::TransportError;
+    let noted = |outcome, limit| Noted { outcome, limit };
+    if zalo_client::api::upload::is_cancelled(e) {
+        return noted(Kind::Cancelled, false);
+    }
+    match e {
+        // No connection was made, so nothing was said on it; a session the server calls
+        // expired had its request turned away.
+        Error::Transport(TransportError::Connect(_)) | Error::SessionExpired { .. } => {
+            noted(Kind::NotSent, false)
+        }
+        // The server answered, and said no. Which codes are its limits is not known
+        // (docs/re), so any of them may be one.
+        Error::Api { .. } => noted(Kind::Refused, true),
+        Error::Http { status: 429, .. } => noted(Kind::Refused, true),
+        Error::Http { status, .. } if (400..500).contains(status) && *status != 408 => {
+            noted(Kind::Refused, false)
+        }
+        _ => noted(Kind::Lost, false),
+    }
+}
+
+/// Reads a failure that came with no [`Noted`]: the backend's own reasons for not sending.
+/// Anything else is unclear, and so lost.
+pub(in crate::real) fn by_reason(reason: &str) -> Outcome {
     use zalor_ui::i18n::t;
     if reason == "cancelled" {
         return Outcome::Cancelled;
     }
-    // The server answered, and said no. Its words are not looked into.
-    if reason.starts_with("Zalo error") {
-        return Outcome::Refused(reason.to_owned());
-    }
-    // No connection was made, so nothing was said on it.
-    if reason.contains("transport: connect:")
-        || reason.starts_with("session expired")
-        || reason == t("err.e2ee_offline")
-    {
+    if reason == t("err.e2ee_offline") {
         return Outcome::NotSent;
     }
-    let lost = reason.contains("transport:")
-        || reason.contains("HTTP 5")
-        || reason.contains("malformed response")
-        || reason.contains("json:")
-        || reason == t("err.no_message_id");
-    if lost {
-        Outcome::Lost
-    } else {
+    let ours = [
+        super::FILE_GONE,
+        super::WAS_ENCRYPTED,
+        crate::real::e2ee::attach::NO_GROUP_MEDIA,
+        crate::real::e2ee::attach::TURNED_ON,
+        crate::real::e2ee::trust::OFF_UNCONFIRMED,
+        crate::real::e2ee::trust::NOT_LISTED_YET,
+        t("err.no_such_conv"),
+    ];
+    if ours.contains(&reason) {
         Outcome::Refused(reason.to_owned())
+    } else {
+        Outcome::Lost
     }
 }
 
@@ -64,34 +102,65 @@ mod tests {
 
     use super::*;
 
-    /// Against the text the client really gives, so that a change there cannot quietly turn a
-    /// lost answer into one that is sent again.
     #[test]
-    fn only_a_connection_never_made_is_sent_again_by_itself() {
-        let of = |e: Error| classify(&e.to_string());
-        let connect = Error::from(TransportError::Connect("refused".into()));
-        assert_eq!(of(connect), Outcome::NotSent);
+    fn only_certain_answers_are_not_lost() {
+        let kind = |e: &Error| of_error(e).outcome;
+        for not_sent in [
+            Error::Transport(TransportError::Connect("refused".into())),
+            Error::api(600, "out", None),
+        ] {
+            assert_eq!(kind(&not_sent), Kind::NotSent, "{not_sent}");
+        }
         for lost in [
-            Error::from(TransportError::Timeout),
-            Error::from(TransportError::Other("reset".into())),
+            Error::Transport(TransportError::Timeout),
+            Error::Transport(TransportError::Other("reset".into())),
             Error::Http {
                 status: 502,
                 body: String::new(),
             },
-            Error::Envelope("cut off".into()),
-        ] {
-            assert_eq!(of(lost), Outcome::Lost);
-        }
-        for refused in [
-            Error::api(216, "blocked", None),
-            Error::api(1, "transport: connect: a server's words", None),
             Error::Http {
-                status: 403,
+                status: 408,
                 body: String::new(),
             },
+            Error::Envelope("cut off".into()),
+            Error::Login("?".into()),
         ] {
-            assert!(matches!(of(refused), Outcome::Refused(_)));
+            assert_eq!(kind(&lost), Kind::Lost, "{lost}");
         }
-        assert_eq!(of(Error::api(600, "out", None)), Outcome::NotSent);
+        for (refused, limit) in [
+            (Error::api(216, "blocked", None), true),
+            (
+                Error::api(1, "transport: connect: a server's words", None),
+                true,
+            ),
+            (
+                Error::Http {
+                    status: 429,
+                    body: String::new(),
+                },
+                true,
+            ),
+            (
+                Error::Http {
+                    status: 403,
+                    body: String::new(),
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(
+                of_error(&refused),
+                Noted {
+                    outcome: Kind::Refused,
+                    limit
+                }
+            );
+        }
+        assert_eq!(by_reason("e2ee: something went wrong"), Outcome::Lost);
+        assert_eq!(by_reason("cancelled"), Outcome::Cancelled);
+        assert!(matches!(
+            by_reason("outbox.reason_file_gone"),
+            Outcome::Refused(_)
+        ));
     }
 }

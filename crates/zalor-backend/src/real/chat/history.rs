@@ -366,11 +366,14 @@ pub(in crate::real) async fn send_group_text<T: Transport + 'static>(
             local_id,
             reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         }),
-        Err(e) => live.emit(ClientEvent::SendFailed {
-            conv,
-            local_id,
-            reason: e.to_string(),
-        }),
+        Err(e) => {
+            live.outbox.note(local_id.0, &e);
+            live.emit(ClientEvent::SendFailed {
+                conv,
+                local_id,
+                reason: e.to_string(),
+            });
+        }
     }
 }
 
@@ -401,11 +404,14 @@ pub(in crate::real) async fn send_user_text<T: Transport + 'static>(
             local_id,
             reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         },
-        Err(e) => ClientEvent::SendFailed {
-            reason: e2ee::on_plain_send_error(&live, &peer, &e),
-            conv,
-            local_id,
-        },
+        Err(e) => {
+            live.outbox.note(local_id.0, &e);
+            ClientEvent::SendFailed {
+                reason: e2ee::on_plain_send_error(&live, &peer, &e),
+                conv,
+                local_id,
+            }
+        }
     };
     live.emit(event);
 }

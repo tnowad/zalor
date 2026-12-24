@@ -120,6 +120,15 @@ impl State {
             .then_some(Command::Outbox(OutboxCommand::SendHeld))
     }
 
+    /// Stops the sending of what waits.
+    pub fn hold_queued(&self) -> Option<Command> {
+        self.outbox
+            .entries
+            .iter()
+            .any(|e| e.state == OutboxState::Waiting)
+            .then_some(Command::Outbox(OutboxCommand::Hold))
+    }
+
     fn remove_unsent(&mut self, conv: &ConvId, local_id: LocalId) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;

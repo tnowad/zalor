@@ -1,0 +1,333 @@
+//! The queue of unsent messages with the order of things forced: held answers, a fake server's
+//! pushes, a dropped connection, a disk that cannot be written and a second process.
+
+use std::fs;
+
+use zalo_client::api::unverified::SendText;
+use zalo_client::http::TransportError;
+use zalor_model::outbox::{OutboxCommand, OutboxState};
+use zalor_model::{ContactsCommand, LocalId, MediaSource, OutgoingItem, Quote, UserId};
+
+use super::outbox::{acks, item, offline, online, say, sent, states};
+use super::*;
+use crate::real::stores::outbox_store::{self as store, Payload, Saved};
+
+fn echo(id: LocalId, msg: &str, text: &str) -> Value {
+    json!({"msgs": [{"msgId": msg, "cliMsgId": id.0.to_string(), "uidFrom": "0",
+        "idTo": "u3", "msgType": "webchat", "content": text, "ts": "1700000000000"}]})
+}
+
+fn waiting(h: &Harness, what: &str) -> usize {
+    h.state
+        .outbox()
+        .iter()
+        .filter(|e| e.conv.as_str() == what)
+        .count()
+}
+
+#[test]
+fn the_echo_before_the_answer_settles_it_whatever_the_answer_says() {
+    for lost in [false, true] {
+        let mut h = offline(|_| {}, |_| {});
+        let conn = online(&mut h);
+        let answer = h.http.hold(&url::<SendText>());
+        if lost {
+            h.http.push_err(&url::<SendText>(), TransportError::Timeout);
+        } else {
+            h.http
+                .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "950"})));
+        }
+        let id = say(&mut h, &u3(), "chào");
+        h.requests_to(&url::<SendText>(), 1);
+        assert!(conn.push(501, 0, &echo(id, "950", "chào")));
+        h.run_until("the echo", |s, _| s.outbox().is_empty());
+        answer.send(()).unwrap();
+        h.http
+            .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "951"})));
+        say(&mut h, &u3(), "sau");
+        h.run_until("the next", |s, _| {
+            s.outbox().is_empty()
+                && s.messages(&u3())
+                    .is_some_and(|w| w.by_server_id(&MsgId::new("951")).is_some())
+        });
+        assert_eq!(h.status(&u3(), "950"), Some(DeliveryStatus::Sent), "{lost}");
+        assert_eq!(sent(&h), ["chào", "sau"]);
+    }
+}
+
+#[test]
+fn after_a_restart_the_echo_settles_a_send_that_was_running() {
+    let items = [item("u:u3", 4, "đang gửi", Saved::Sending)];
+    let mut h = offline(|root| store::save_ok(root, UID, &items), |_| {});
+    h.run_until("the queue", |s, _| s.outbox().len() == 1);
+    let conn = online(&mut h);
+    assert!(conn.push(501, 0, &echo(LocalId(4), "950", "đang gửi")));
+    h.run_until("settled", |s, _| s.outbox().is_empty());
+    assert!(sent(&h).is_empty());
+}
+
+#[test]
+fn the_same_text_twice_arrives_twice() {
+    let mut h = offline(|_| {}, acks);
+    let first = say(&mut h, &u3(), "ừ");
+    let second = say(&mut h, &u3(), "ừ");
+    assert_ne!(first, second);
+    let _conn = online(&mut h);
+    h.run_until("both", |s, _| {
+        s.outbox().is_empty()
+            && s.messages(&u3())
+                .is_some_and(|w| w.iter().all(|m| m.server_id.is_some()))
+    });
+    assert_eq!(sent(&h), ["ừ", "ừ"]);
+    let requests = h.requests_to(&url::<SendText>(), 2);
+    assert_ne!(
+        params(&requests[0])["clientId"],
+        params(&requests[1])["clientId"]
+    );
+}
+
+#[test]
+fn what_cannot_be_written_to_disk_is_not_sent_until_it_can() {
+    let mut h = offline(
+        |root| {
+            // In the way of the temporary file every write goes through.
+            fs::create_dir_all(root.join(store::DIR).join(format!("{UID}.json.tmp"))).unwrap();
+        },
+        acks,
+    );
+    let _conn = online(&mut h);
+    say(&mut h, &u3(), "chưa ghi");
+    h.run_until("two tries given up", |_, seen| {
+        let back = |e: &&ClientEvent| {
+            matches!(e, ClientEvent::Outbox(q) if q.iter().any(|e| e.state == OutboxState::Sending))
+        };
+        seen.iter().filter(back).count() >= 2
+    });
+    assert!(sent(&h).is_empty());
+    fs::remove_dir(
+        h.dir
+            .path()
+            .join(store::DIR)
+            .join(format!("{UID}.json.tmp")),
+    )
+    .unwrap();
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&h), ["chưa ghi"]);
+}
+
+#[test]
+fn a_second_process_neither_sends_nor_overwrites_the_stored_queue() {
+    let items = [item("u:u3", 1, "của tiến trình kia", Saved::Waiting)];
+    let other = std::sync::Mutex::new(None);
+    let mut h = offline(
+        |root| {
+            store::save_ok(root, UID, &items);
+            let file = fs::File::create(store::lock_path(root, UID).unwrap()).unwrap();
+            file.try_lock().unwrap();
+            *other.lock().unwrap() = Some(file);
+        },
+        acks,
+    );
+    let _conn = online(&mut h);
+    say(&mut h, &u3(), "mới");
+    h.run_until("sent", |s, _| {
+        s.outbox().is_empty()
+            && s.messages(&u3())
+                .is_some_and(|w| w.iter().any(|m| m.server_id.is_some()))
+    });
+    assert_eq!(sent(&h), ["mới"]);
+    let kept = store::load(h.dir.path(), UID);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].state, Saved::Waiting);
+}
+
+#[test]
+fn a_clock_set_back_does_not_make_an_old_message_fresh() {
+    let mut old = item("u:u3", 1, "cũ", Saved::Waiting);
+    old.waiting_since += 60 * 60 * 1000;
+    let mut h = offline(|root| store::save_ok(root, UID, &[old]), acks);
+    let _conn = online(&mut h);
+    h.run_until("held", |s, _| states(s) == [OutboxState::Held]);
+    assert!(sent(&h).is_empty());
+}
+
+#[test]
+fn a_refusal_in_the_backlog_stops_it() {
+    let mut h = offline(
+        |_| {},
+        |http| {
+            http.route(&url::<SendText>(), |_| {
+                Ok(reply(super::reactions::api_error(221)))
+            });
+        },
+    );
+    say(&mut h, &u3(), "một");
+    say(&mut h, &u3(), "hai");
+    say(&mut h, &g1(), "ba");
+    h.run_until("queued", |s, _| s.outbox_queued() == 3);
+    let _conn = online(&mut h);
+    h.run_until("stopped", |s, _| {
+        matches!(
+            states(s).as_slice(),
+            [OutboxState::Failed(_), OutboxState::Held, OutboxState::Held]
+        )
+    });
+    assert_eq!(sent(&h), ["một"]);
+}
+
+#[test]
+fn the_user_stops_the_backlog_and_what_is_on_its_way_ends() {
+    let mut h = offline(|_| {}, acks);
+    say(&mut h, &u3(), "một");
+    say(&mut h, &u3(), "hai");
+    h.run_until("queued", |s, _| s.outbox_queued() == 2);
+    let answer = h.http.hold(&url::<SendText>());
+    let _conn = online(&mut h);
+    h.requests_to(&url::<SendText>(), 1);
+    h.run_until("on its way", |s, _| {
+        states(s) == [OutboxState::Sending, OutboxState::Waiting]
+    });
+    let stop = h.state.hold_queued().expect("something waits");
+    h.send(stop);
+    h.run_until("held", |s, _| {
+        states(s) == [OutboxState::Sending, OutboxState::Held]
+    });
+    answer.send(()).unwrap();
+    h.run_until("the first one done", |s, _| {
+        states(s) == [OutboxState::Held]
+    });
+    assert_eq!(sent(&h), ["một"]);
+}
+
+#[test]
+fn a_connection_lost_in_the_backlog_repeats_nothing() {
+    let mut h = offline(|_| {}, acks);
+    for text in ["một", "hai", "ba"] {
+        say(&mut h, &u3(), text);
+    }
+    h.run_until("queued", |s, _| s.outbox_queued() == 3);
+    let answer = h.http.hold(&url::<SendText>());
+    let conn = online(&mut h);
+    h.requests_to(&url::<SendText>(), 1);
+    assert!(conn.close(1006, ""));
+    h.run_until("offline", |s, _| s.connection() != ConnectionState::Online);
+    answer.send(()).unwrap();
+    let _again = online(&mut h);
+    h.run_until("all sent", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&h), ["một", "hai", "ba"]);
+}
+
+#[test]
+fn only_a_user_told_that_encryption_went_sends_without_it() {
+    let mut held = item("u:u3", 1, "bí mật", Saved::Held);
+    held.encrypted = true;
+    let mut h = offline(|root| store::save_ok(root, UID, &[held]), acks);
+    let _conn = online(&mut h);
+    h.run_until("the queue", |s, _| states(s) == [OutboxState::Held]);
+    let command = h.state.send_held().expect("held");
+    h.send(command);
+    h.run_until("refused", |s, _| {
+        matches!(states(s).as_slice(), [OutboxState::Failed(r)] if r == "outbox.reason_was_encrypted")
+    });
+    assert!(sent(&h).is_empty());
+    // Told, the user says send.
+    h.send(Command::Outbox(OutboxCommand::Retry {
+        local_id: LocalId(1),
+    }));
+    h.run_until("sent", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&h), ["bí mật"]);
+}
+
+#[test]
+fn what_waits_for_a_chat_that_is_deleted_or_blocked_stays_unsent() {
+    for (command, reason) in [
+        (
+            Command::List(zalor_model::ListCommand::Delete {
+                ticket: 1,
+                conv: u3(),
+                last: None,
+            }),
+            "outbox.reason_chat_deleted",
+        ),
+        (
+            Command::Contacts(ContactsCommand::Block {
+                user: UserId::new("u3"),
+            }),
+            "outbox.reason_blocked",
+        ),
+    ] {
+        let mut h = offline(|_| {}, acks);
+        say(&mut h, &u3(), "chờ");
+        say(&mut h, &g1(), "đi");
+        h.run_until("queued", |s, _| s.outbox_queued() == 2);
+        h.send(command);
+        h.run_until("stopped", |s, _| {
+            states(s).first() == Some(&OutboxState::Failed(reason.to_owned()))
+        });
+        let _conn = online(&mut h);
+        h.run_until("the other sent", |s, _| s.outbox().len() == 1);
+        assert_eq!(sent(&h), ["đi"]);
+        assert_eq!(waiting(&h, "u:u3"), 1);
+    }
+}
+
+#[test]
+fn one_file_of_a_waiting_batch_can_be_cancelled() {
+    let mut h = offline(|_| {}, |_| {});
+    let file = |id: u64, name: &str| OutgoingItem {
+        local_id: LocalId(id),
+        source: MediaSource::Bytes {
+            data: b"abc".to_vec().into(),
+            name: name.to_owned(),
+        },
+        size: 3,
+    };
+    h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![file(11, "a.txt"), file(12, "b.txt")],
+    }));
+    h.run_until("queued", |s, _| {
+        s.outbox().first().is_some_and(|e| e.rows.len() == 2)
+    });
+    h.send(Command::Attach(zalor_model::AttachCommand::Cancel {
+        local_id: LocalId(11),
+    }));
+    h.run_until("one left", |s, _| {
+        s.outbox()
+            .first()
+            .is_some_and(|e| e.rows.len() == 1 && e.has(LocalId(12)))
+    });
+}
+
+#[test]
+fn a_reply_to_a_message_recalled_meanwhile_loses_the_quote_and_waits() {
+    let mut reply = item("u:u3", 1, "đúng vậy", Saved::Held);
+    reply.payload = Payload::Rich {
+        text: zalor_model::RichText::plain("đúng vậy".to_owned()),
+        quote: Some(Quote {
+            msg: MsgId::new("60"),
+            owner: UserId::new("u3"),
+            cli_msg_id: 2,
+            msg_type: 1,
+            ts: Timestamp(1_700_000_000_060),
+            text: "hi".into(),
+            preview: "hi".into(),
+            partial: None,
+        }),
+        urgency: None,
+    };
+    let mut h = offline(|root| store::save_ok(root, UID, &[reply]), acks);
+    h.run_until("the queue", |s, _| states(s) == [OutboxState::Held]);
+    let conn = online(&mut h);
+    let recall = json!({"msgs": [{"msgId": "990", "cliMsgId": "99", "uidFrom": "u3",
+        "idTo": UID, "msgType": "chat.delete", "ts": "1700000000099",
+        "content": [{"globalDelMsgId": "60", "uidTo": UID, "uidFrom": "u3", "actionType": 1,
+            "type": 1}]}]});
+    assert!(conn.push(501, 0, &recall));
+    h.run_until("the quote is gone", |s, _| {
+        states(s) == [OutboxState::Failed("outbox.reason_quote_recalled".into())]
+    });
+    let entry = &h.state.outbox()[0];
+    assert!(entry.editable.as_deref().is_some_and(|(_, q)| q.is_none()));
+    assert!(sent(&h).is_empty());
+}

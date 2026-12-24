@@ -5,9 +5,11 @@
 //! original was moved, or was only a pasted picture or an Android share's temporary copy.
 //! Sign-out removes both ([`crate::real::files::sign_out`]); another account never reads them.
 
-use std::fs;
+use std::collections::HashMap;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{
@@ -19,6 +21,52 @@ pub(crate) const DIR: &str = "outbox";
 
 /// Files larger than this are not copied: the queue keeps their path.
 pub(in crate::real) const MAX_COPY_BYTES: u64 = 100 * 1024 * 1024;
+/// The copies of one account take no more than this; past it, further files keep their path.
+pub(in crate::real) const MAX_COPIES_BYTES: u64 = 500 * 1024 * 1024;
+
+/// `<root>/outbox/<uid>.lock`: held by the one process that sends this account's queue.
+pub(in crate::real) fn lock_path(root: &Path, uid: &str) -> Option<PathBuf> {
+    path(root, uid).map(|p| p.with_extension("lock"))
+}
+
+/// Takes the queue of `uid` for this process: `None` when another process has it, which then
+/// is the only one to send and write it. Sign-ins of one process share the lock.
+pub(in crate::real) fn lock(root: &Path, uid: &str) -> Option<Arc<File>> {
+    static HELD: LazyLock<Mutex<HashMap<PathBuf, Weak<File>>>> = LazyLock::new(Mutex::default);
+    let path = lock_path(root, uid)?;
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(file) = held.get(&path).and_then(Weak::upgrade)
+        && path.exists()
+    {
+        return Some(file);
+    }
+    let open = || -> io::Result<File> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+    };
+    let file = match open() {
+        Ok(file) => file,
+        Err(e) => {
+            log::warn!("cannot lock the outbox: {}", e.kind());
+            return None;
+        }
+    };
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return None,
+        // A system without file locks (some Android versions) runs one process.
+        Err(TryLockError::Error(e)) => log::warn!("no lock for the outbox: {}", e.kind()),
+    }
+    let file = Arc::new(file);
+    held.insert(path, Arc::downgrade(&file));
+    Some(file)
+}
 
 fn plain(uid: &str) -> bool {
     !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -55,6 +103,9 @@ pub(in crate::real) struct QueuedFile {
     pub path: PathBuf,
     /// It was bytes in memory (pasted, a screenshot, a recording), not a file the user picked.
     pub pasted: bool,
+    /// For an original that is not copied: when it was last changed, in milliseconds.
+    #[serde(default)]
+    pub modified: Option<u64>,
     /// Pixel size of a picture or video (0 when unknown).
     pub width: u32,
     pub height: u32,
@@ -129,50 +180,77 @@ pub(in crate::real) struct Item {
     pub payload: Payload,
 }
 
-/// The stored queue; empty when the file is missing or unreadable.
-pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<Item> {
+/// The stored queue; empty when there is none. A file that cannot be read is an error: what
+/// it holds must then be neither overwritten nor cleaned up after. One that is not valid is set
+/// aside as `<uid>.json.bad`.
+pub(in crate::real) fn read(root: &Path, uid: &str) -> Result<Vec<Item>, ()> {
     let Some(path) = path(root, uid) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
             log::warn!(
                 "the outbox {} is not valid: {}",
                 path.display(),
                 zalo_redact::scrub(&e.to_string())
             );
-            Vec::new()
+            if let Err(e) = fs::rename(&path, path.with_extension("json.bad")) {
+                log::warn!("cannot set the outbox aside: {}", e.kind());
+            }
         }),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => {
             log::warn!("cannot read the outbox: {}", e.kind());
-            Vec::new()
+            Err(())
         }
     }
 }
 
+/// [`read`], with nothing for a queue that cannot be read.
+#[cfg(test)]
+pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<Item> {
+    read(root, uid).unwrap_or_default()
+}
+
 /// Writes the queue (synced: it is what stops a second send after a power cut), removing the
-/// file when the queue is empty.
-pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) {
+/// file when the queue is empty. Returns whether the disk now says so.
+pub(in crate::real) fn save(root: &Path, uid: &str, items: &[Item]) -> bool {
     let Some(path) = path(root, uid) else {
-        return;
+        return true;
     };
     if items.is_empty() {
         if let Err(e) = fs::remove_file(&path)
             && e.kind() != io::ErrorKind::NotFound
         {
             log::warn!("cannot remove the outbox: {}", e.kind());
+            return false;
         }
-        return;
+        return true;
     }
     let result = serde_json::to_vec(items)
         .map_err(|e| e.to_string())
         .and_then(|bytes| {
             zalo_client::session::write_private_with(&path, &bytes, true).map_err(|e| e.to_string())
         });
-    if let Err(e) = result {
+    if let Err(e) = &result {
         log::warn!("cannot write the outbox: {e}");
     }
+    // The rename itself has to outlive a power cut.
+    #[cfg(unix)]
+    if result.is_ok()
+        && let Some(dir) = path.parent()
+        && let Err(e) = File::open(dir).and_then(|d| d.sync_all())
+    {
+        log::warn!("cannot sync the outbox's folder: {}", e.kind());
+        return false;
+    }
+    result.is_ok()
+}
+
+/// [`save`], for tests.
+#[cfg(test)]
+pub(in crate::real) fn save_ok(root: &Path, uid: &str, items: &[Item]) {
+    assert!(save(root, uid, items));
 }
 
 /// Removes the copies of the message `local_id`.
@@ -217,6 +295,18 @@ mod tests {
             state: Saved::Waiting,
             payload: Payload::Text("xin chào".into()),
         }
+    }
+
+    #[test]
+    fn a_queue_that_is_not_valid_is_set_aside_not_overwritten() {
+        let dir = zalo_client::testing::TempDir::new("outbox-bad");
+        let root = dir.path();
+        let file = path(root, "1").unwrap();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"[{\"conv\":").unwrap();
+        assert!(read(root, "1").is_err());
+        assert!(file.with_extension("json.bad").exists() && !file.exists());
+        assert!(read(root, "1").unwrap().is_empty());
     }
 
     #[test]

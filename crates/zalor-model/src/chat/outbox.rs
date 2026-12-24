@@ -101,8 +101,10 @@ pub enum OutboxCommand {
     Retry { local_id: LocalId },
     /// Drop it.
     Delete { local_id: LocalId },
-    /// Send everything that waited too long.
+    /// Send everything that is held.
     SendHeld,
+    /// Stop: what waits is held until the user says "send". What is on its way still ends.
+    Hold,
 }
 
 /// The queue of the signed-in account.

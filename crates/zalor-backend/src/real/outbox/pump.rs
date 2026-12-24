@@ -10,18 +10,21 @@ use zalo_client::compose::fetch_group_history;
 use zalo_realtime::ThreadKind;
 use zalor_model::gif::GifCommand;
 use zalor_model::link_preview::LinkCommand;
+use zalor_model::list_actions::ListCommand;
 use zalor_model::{
-    AttachCommand, ClientEvent, Command, ConvId, LocalId, MediaSource, MsgId, OutgoingItem,
+    AttachCommand, ClientEvent, Command, ContactsCommand, ConvId, LocalId, MediaSource, MsgId,
+    OutgoingItem,
 };
 
-use super::{FULL, Inner, Item, Live, MAX_QUEUED, Outbox, Saved, WAS_ENCRYPTED, announce, map};
+use super::{
+    BLOCKED, CHAT_DELETED, CLOCK_SLACK_MS, FILE_GONE, FULL, Inner, Item, Live, MAX_QUEUED, Outbox,
+    Saved, WAS_ENCRYPTED, announce, map,
+};
 use crate::real::attach;
 use crate::real::composer::{self, gif, link};
 use crate::real::e2ee;
 use crate::real::stores::outbox_store::{self as store, Payload, QueuedFile};
 
-/// Why a queued file cannot go.
-const FILE_GONE: &str = "outbox.reason_file_gone";
 /// Messages looked through when a lost answer is checked against a group's history.
 const CHECK_PAGE: u32 = 50;
 
@@ -40,6 +43,7 @@ fn queued_file(item: &OutgoingItem) -> (QueuedFile, Option<Arc<[u8]>>) {
         size: item.size,
         path,
         pasted,
+        modified: None,
         width: 0,
         height: 0,
     };
@@ -166,6 +170,16 @@ pub(in crate::real) fn intercept<T: Transport + 'static>(
         {
             return None;
         }
+        // What waits for a chat that is deleted or whose person is blocked stays, unsent.
+        Command::List(ListCommand::Delete { ref conv, .. }) => {
+            live.outbox
+                .stop_chat(conv, CHAT_DELETED, &live.events, &live.fence);
+        }
+        Command::Contacts(ContactsCommand::Block { ref user }) => {
+            let conv = map::conv_id(ThreadKind::User, user.as_str());
+            live.outbox
+                .stop_chat(&conv, BLOCKED, &live.events, &live.fence);
+        }
         _ => {}
     }
     match payload(command) {
@@ -237,8 +251,25 @@ fn queue<T: Transport + 'static>(
     }
 }
 
-/// Copies `file` (or writes its `data`) into the queue's folder. A file too large to copy, or
-/// one that cannot be, keeps its path.
+fn modified(meta: &std::fs::Metadata) -> Option<u64> {
+    let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH);
+    since.ok().and_then(|d| u64::try_from(d.as_millis()).ok())
+}
+
+/// The bytes of the files below `dir`.
+fn dir_size(dir: &Path) -> u64 {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_size(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// Copies `file` (or writes its `data`) into the queue's folder. A folder, a file too large to
+/// copy, or one that cannot be, keeps its path.
 fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
     // The name is the sender's own, and becomes one path component. Kept relative to the
     // queue's folder, which moves with the data directory.
@@ -252,16 +283,27 @@ fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>) {
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             return Ok(true);
         }
-        if std::fs::metadata(&file.path)?.len() > store::MAX_COPY_BYTES {
+        let meta = std::fs::metadata(&file.path)?;
+        file.modified = modified(&meta);
+        if meta.is_dir()
+            || meta.len() > store::MAX_COPY_BYTES
+            || dir_size(dir).saturating_add(meta.len()) > store::MAX_COPIES_BYTES
+        {
             return Ok(false);
         }
-        std::fs::create_dir_all(&folder)?;
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&folder)?;
         std::fs::copy(&file.path, &to)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600))?;
         }
+        // A kill now must not leave a queue that names a copy which is not all there.
+        std::fs::File::open(&to)?.sync_all()?;
         Ok(true)
     })();
     match kept {
@@ -295,15 +337,53 @@ async fn prepare<T: Transport + 'static>(
         payload
     })
     .await;
+    let dropped = settle_copies(&live, key, copied.ok());
+    // Here and not in the background: sign-out has removed the folder, and it stays removed.
+    if let Some(root) = outbox.root.clone() {
+        let uid = outbox.uid.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for id in dropped {
+                store::remove_copies(&root, &uid, id);
+            }
+        })
+        .await;
+    }
+    outbox.wake.notify_one();
+}
+
+/// Gives the queued item its copied files. Returns the ids whose copies have no message any
+/// more: signed out, deleted or cancelled while copying.
+fn settle_copies<T: Transport + 'static>(
+    live: &Live<T>,
+    key: u64,
+    copied: Option<Payload>,
+) -> Vec<u64> {
+    let outbox = &live.outbox;
     let mut inner = outbox.lock();
     inner.preparing.remove(&key);
-    if let (Ok(payload), Some(item)) = (copied, inner.by_key(key)) {
+    let Some(mut payload) = copied else {
+        return Vec::new();
+    };
+    let ids: Vec<u64> = payload.files().iter().map(|f| f.local_id).collect();
+    let closed = outbox.writer.is_closed();
+    let dropped: Vec<u64> = ids
+        .iter()
+        .copied()
+        .filter(|id| closed || inner.find(*id).is_none())
+        .collect();
+    for &id in &dropped {
+        payload = super::rows::without(&payload, id);
+    }
+    let item = inner
+        .items
+        .iter_mut()
+        .find(|i| ids.iter().any(|id| i.ids.contains(id)));
+    if let Some(item) = item {
         item.payload = payload;
         drop(outbox.save(&inner));
         announce(&inner, &live.events, &live.fence);
     }
-    drop(inner);
-    outbox.wake.notify_one();
+    dropped
 }
 
 /// What the pump does next.
@@ -378,7 +458,9 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
         if blocked.contains(&conv) {
             continue;
         }
-        if backlog && wall.saturating_sub(item.waiting_since) > max_wait {
+        // A clock that went back would make an old message look new.
+        let age = wall.saturating_sub(item.waiting_since);
+        if backlog && (age > max_wait || age < -CLOCK_SLACK_MS) {
             inner.items[at].state = Saved::Held;
             blocked.push(conv);
             changed = true;
@@ -424,6 +506,9 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     };
     inner.items[at].state = Saved::Sending;
     let item = inner.items[at].clone();
+    for id in &item.ids {
+        inner.noted.remove(id);
+    }
     if item.backlog {
         inner.last_backlog = Some(now);
     }
@@ -494,11 +579,25 @@ async fn deliver<T: Transport + 'static>(
     if let Some(written) = written {
         let _ = written.await;
     }
+    let outbox = live.outbox.clone();
+    if !outbox.is_written() {
+        // A kill now would leave the disk saying it was never sent: so it is not.
+        let mut inner = outbox.lock();
+        if let Some(&key) = item.ids.first()
+            && inner.running.remove(&key).is_some()
+        {
+            outbox.apply(&mut inner, key, super::Outcome::NotSent);
+            drop(outbox.save(&inner));
+            announce(&inner, &live.events, &live.fence);
+        }
+        drop(inner);
+        outbox.wake.notify_one();
+        return;
+    }
     // In its own task, so that a send that panics leaves its message unconfirmed, not stuck.
     if let Err(e) = tokio::spawn(send(live.clone(), item)).await {
         log::warn!("a queued send ended badly: {e}");
     }
-    let outbox = live.outbox.clone();
     let mut inner = outbox.lock();
     // Still this try's mark: not settled already, and not tried again since.
     let Some(key) = inner
@@ -545,7 +644,13 @@ async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<Out
                     }
                 } else {
                     let meta = std::fs::metadata(&f.path).ok()?;
-                    (meta.len() == f.size || f.size == 0).then_some(MediaSource::Path(f.path))?
+                    // An original that was not copied must still be what was picked.
+                    let same = f.path.is_relative()
+                        || dir.as_ref().is_some_and(|d| f.path.starts_with(d))
+                        || f.modified.is_none()
+                        || f.modified == modified(&meta);
+                    ((meta.len() == f.size || f.size == 0) && same)
+                        .then_some(MediaSource::Path(f.path))?
                 };
                 Some(OutgoingItem {
                     local_id: LocalId(f.local_id),
@@ -578,6 +683,13 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     // The chat may have changed while the message waited.
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
+    }
+    if item.encrypted && !e2ee::is_e2ee_chat(&live, &conv) {
+        return fail(WAS_ENCRYPTED);
+    }
+    // What waited may go before the disappearing-message times of this sign-in are read.
+    if item.backlog && !live.vanish.is_loaded() {
+        crate::real::vanish::load(&live).await;
     }
     let Some((kind, id)) = map::parse_conv(&conv).map(own) else {
         return fail("err.no_such_conv");

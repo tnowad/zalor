@@ -185,6 +185,18 @@ fn source_code(source: &MediaSource) -> i64 {
     }
 }
 
+const NO_MESSAGE_ID: &str = "the server returned no message id";
+
+/// [`error_text`] of a request of the send of `local_id`, whose kind the queue is told.
+fn failed<T: Transport + 'static>(
+    live: &Live<T>,
+    local_id: LocalId,
+    e: &zalo_client::Error,
+) -> String {
+    live.outbox.note(local_id.0, e);
+    error_text(e)
+}
+
 struct Outcome {
     msg_id: Option<String>,
 }
@@ -217,11 +229,17 @@ fn report<T: Transport + 'static>(
             log::info!("send of {local_id} accepted without a message id");
             return;
         }
-        Err(reason) => ClientEvent::SendFailed {
-            conv: conv.clone(),
-            local_id,
-            reason,
-        },
+        Err(reason) => {
+            // What the server was asked has noted its error; the rest gave up before.
+            if reason != NO_MESSAGE_ID {
+                live.outbox.note_unsent(local_id.0);
+            }
+            ClientEvent::SendFailed {
+                conv: conv.clone(),
+                local_id,
+                reason,
+            }
+        }
     };
     live.emit(event);
 }
@@ -357,7 +375,7 @@ async fn send_one_photo<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| failed(live, item.local_id, &e))?;
     let Uploaded::Photo { photo_id, urls } = uploaded else {
         return Err(zalor_ui::i18n::t("err.file_back").to_owned());
     };
@@ -412,13 +430,13 @@ async fn send_one_photo<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failed(live, item.local_id, &e))?;
     log::debug!(
         "photo sent: answer keys {:?}",
         data.as_object().map(|o| o.keys().collect::<Vec<_>>())
     );
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(NO_MESSAGE_ID)?),
     })
 }
 
@@ -460,7 +478,7 @@ pub(in crate::real) async fn send_voice<T: Transport + 'static>(
         let token = live.attachments.start(item.local_id);
         let request = send.request();
         let answer = tokio::select! {
-            r = live.api.call(&request, &live.codec) => r.map_err(|e| error_text(&e)),
+            r = live.api.call(&request, &live.codec) => r.map_err(|e| failed(&live, item.local_id, &e)),
             () = token.cancelled() => Err("cancelled".to_owned()),
         };
         live.attachments.finish(item.local_id);
@@ -563,7 +581,7 @@ async fn send_one_file<T: Transport + 'static>(
         progress(live, conv, item.local_id),
     )
     .await
-    .map_err(|e| error_text(&e))?;
+    .map_err(|e| failed(live, item.local_id, &e))?;
     let Uploaded::File { file_id, url } = uploaded else {
         return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
@@ -599,9 +617,9 @@ async fn send_one_file<T: Transport + 'static>(
         .api
         .call(&send.request(live.api.info()), &live.codec)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| failed(live, item.local_id, &e))?;
     Ok(Outcome {
-        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+        msg_id: Some(msg_id_of(&data).ok_or(NO_MESSAGE_ID)?),
     })
 }
 
@@ -628,7 +646,10 @@ pub(in crate::real) async fn send_contact<T: Transport + 'static>(
             .api
             .call(&qr.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
+            .map_err(|e| {
+                live.outbox.note(local_id.0, &e);
+                format!("could not get the contact's QR code: {e}")
+            })?;
         let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
         super::e2ee::attach::still_plain(&live, &conv)?;
         let ttl = live.ttl_of_dest(&dest);
@@ -644,7 +665,7 @@ pub(in crate::real) async fn send_contact<T: Transport + 'static>(
             .api
             .call(&send.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(&live, local_id, &e))?;
         Ok::<_, String>(Outcome {
             msg_id: msg_id_of(&data),
         })
@@ -678,7 +699,7 @@ pub(in crate::real) async fn send_bank<T: Transport + 'static>(
             .api
             .call(&send.request(live.api.info()), &live.codec)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| failed(&live, local_id, &e))?;
         Ok::<_, String>(Outcome {
             msg_id: msg_id_of(&data),
         })

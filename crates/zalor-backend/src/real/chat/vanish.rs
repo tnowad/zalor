@@ -14,6 +14,7 @@
 //! mapped, and told to the model in front of the message that carries it ([`announce`]).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalo_client::Error;
@@ -32,7 +33,7 @@ use super::{Live, map};
 
 /// The ttl of each conversation, in milliseconds (absent: none).
 #[derive(Default)]
-pub(in crate::real) struct Ttls(Mutex<HashMap<ConvId, i64>>);
+pub(in crate::real) struct Ttls(Mutex<HashMap<ConvId, i64>>, AtomicBool);
 
 impl Ttls {
     fn set(&self, conv: &ConvId, ttl_ms: i64) {
@@ -44,7 +45,13 @@ impl Ttls {
         }
     }
 
+    /// Whether the server's list has been read.
+    pub(in crate::real) fn is_loaded(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+
     fn replace(&self, list: &[(ConvId, i64)]) {
+        self.1.store(true, Ordering::Relaxed);
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
             list.iter().filter(|(_, t)| *t > 0).cloned().collect();
     }

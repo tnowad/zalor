@@ -134,6 +134,7 @@ pub(in crate::real) async fn send<T: Transport + 'static>(
         id: id.clone(),
     };
     if super::e2ee::attach::encrypted(&live, &dest) {
+        live.outbox.note_unsent(local_id.0);
         return live.emit(ClientEvent::SendFailed {
             conv,
             local_id,
