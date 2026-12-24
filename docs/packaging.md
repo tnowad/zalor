@@ -296,15 +296,19 @@ System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Ap
    - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`
      and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
+   - Arch package (x86_64, in an `archlinux:base-devel` container, with `pkgver` set to the
+     tag's version without the `-`; allowed to fail like Flatpak);
    - macOS universal (`macos-15`): dmg and CLI tarball;
    - Windows x86_64: NSIS installer and zip;
-   and creates a **draft** release with all files and `SHA256SUMS`, with generated notes.
+   and creates a **draft** release with all files and `SHA256SUMS`. The notes are the version's
+   section of `CHANGELOG.md` (`## <version>`), or GitHub's generated notes without one.
    Versions with a `-` suffix (`0.2.0-rc.1`) are marked as pre-releases. Re-running the
    workflow for an existing release re-uploads the files.
 4. Review the draft and publish it.
 
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
-artifacts without creating a release.
+artifacts without creating a release. It saves build caches only on `main`, or with
+`save_cache` ticked; tag builds can read `main`'s.
 
 Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`. A pre-release's `.deb` and
 `.rpm` carry `~` in their package version but `.` in their file name, which is what GitHub would
