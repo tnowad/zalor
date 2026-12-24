@@ -371,9 +371,16 @@ impl WhoReacted {
         else {
             return true;
         };
-        let ((), closed) = modal::show(ctx, "zalor-who-reacted", "Reactions", 440.0, true, |ui| {
-            self.body(ui, state, &r);
-        });
+        let ((), closed) = modal::show(
+            ctx,
+            "zalor-who-reacted",
+            t("react.title"),
+            440.0,
+            true,
+            |ui| {
+                self.body(ui, state, &r);
+            },
+        );
         closed
     }
 

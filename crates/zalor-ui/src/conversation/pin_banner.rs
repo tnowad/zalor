@@ -30,7 +30,7 @@ pub enum PinAction {
 /// The height of one pin row.
 pub const ROW_HEIGHT: f32 = 50.0;
 /// The card's corner radius.
-const CARD_RADIUS: u8 = 6;
+const CARD_RADIUS: u8 = crate::tokens::radius::CONTROL;
 /// Room for the "+N" toggle.
 const TOGGLE_ROOM: f32 = 52.0;
 /// The expanded list's height before it scrolls (five rows).
@@ -378,12 +378,9 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                         );
                     }
                     ui.label(
-                        egui::RichText::new(
-                            "This message is not in the loaded history, so it is shown as the \
-                             pin describes it.",
-                        )
-                        .font(theme::regular(text::CAPTION))
-                        .color(p.text_secondary),
+                        egui::RichText::new(t("pin.not_loaded"))
+                            .font(theme::regular(text::CAPTION))
+                            .color(p.text_secondary),
                     );
                 });
         },

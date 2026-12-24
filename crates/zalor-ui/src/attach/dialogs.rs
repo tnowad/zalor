@@ -525,7 +525,7 @@ impl CropDialog {
             );
         }
         let Some(texture_id) = self.texture.as_ref().map(TextureHandle::id) else {
-            return CropOutcome::Failed("the capture has no pixels".into());
+            return CropOutcome::Failed(t("attach.err_capture_empty").into());
         };
         let (w, h) = self.image.dimensions();
         let mut outcome = CropOutcome::Open;

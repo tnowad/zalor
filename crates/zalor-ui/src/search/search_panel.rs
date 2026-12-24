@@ -402,7 +402,7 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
         p.text,
     );
     let who = if hit.outgoing {
-        "You".to_owned()
+        t("search.you").to_owned()
     } else {
         hit.sender_name.clone()
     };
