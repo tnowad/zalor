@@ -176,7 +176,23 @@ impl Platform for TestPlatform {
         self.queues.clone()
     }
 
-    fn clear_queue_store(&self) {}
+    fn clear_queue_store(&self, uid: Option<&str>) {
+        if let Some(uid) = uid {
+            let _ = std::fs::remove_file(self.sync_root.join("queues").join(format!("{uid}.json")));
+        }
+    }
+
+    fn cache_dir(&self) -> Option<PathBuf> {
+        Some(self.sync_root.join("cache"))
+    }
+
+    fn handoff_dirs(&self) -> Vec<PathBuf> {
+        vec![self.sync_root.join("shared-out")]
+    }
+
+    fn reminder_dir(&self) -> Option<PathBuf> {
+        Some(self.sync_root.join("runtime"))
+    }
 
     fn sync_root(&self) -> zalo_client::Result<PathBuf> {
         Ok(self.sync_root.clone())
@@ -584,6 +600,7 @@ mod password_login;
 mod profile_social;
 mod reactions;
 mod row_sync;
+mod sign_out;
 mod startup;
 mod sync;
 mod versions;

@@ -1,5 +1,6 @@
 //! Signing in, and what starts with it.
 
+use crate::real::files::sign_out;
 use crate::real::{
     ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
@@ -12,8 +13,18 @@ use crate::real::{
 impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn startup(&mut self) {
         emoji::spawn_load(&*self.platform, &self.events);
+        // Copies an earlier run left behind (a player still had one open, or it was killed).
         let p = self.platform.clone();
-        match blocking(move || p.load_session()).await {
+        let _ = tokio::task::spawn_blocking(move || sign_out::remove_temporary(&*p)).await;
+        let p = self.platform.clone();
+        let stored = blocking(move || p.load_session()).await;
+        if let Ok(session) = &stored {
+            let p = self.platform.clone();
+            let keep = session.as_ref().map(|s| s.uid.clone());
+            let _ =
+                tokio::task::spawn_blocking(move || sign_out::retry(&*p, keep.as_deref())).await;
+        }
+        match stored {
             Ok(Some(session)) => {
                 let (p, s) = (self.platform.clone(), session.clone());
                 let device = tokio::task::spawn_blocking(move || p.session_device(&s))
@@ -98,6 +109,7 @@ impl<P: Platform> Runner<P> {
         restored: bool,
     ) {
         self.end_session();
+        self.account = Some(session.uid.clone());
         let jar = CookieJar::from_cookies(session.cookies.iter().cloned());
         let transport = match self.platform.transport(&device.user_agent, jar) {
             Ok(t) => t,
@@ -135,6 +147,10 @@ impl<P: Platform> Runner<P> {
             }
         };
         let account = map::account(&session.uid, me.as_ref());
+        let p = self.platform.clone();
+        let uid = session.uid.clone();
+        // Signed in again: a removal still owed to an earlier sign-out is off.
+        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         let (receipts, receipts_rx) = mpsc::unbounded_channel();
         let p = self.platform.clone();
         let sync_root = match blocking(move || p.sync_root()).await {

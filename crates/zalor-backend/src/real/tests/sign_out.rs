@@ -1,0 +1,314 @@
+//! What signing out removes from this computer (`files::sign_out`), with two accounts' files in
+//! a temporary folder.
+
+use std::path::Path;
+
+use super::expiry::qr_login_replies;
+use super::*;
+
+/// Another account that signed in here before.
+const OTHER: &str = "222";
+
+/// The files of account `uid` that sign-out removes, below the data folder.
+fn account_files_of(uid: &str) -> Vec<String> {
+    let mut files: Vec<String> = [
+        "chat-cache",
+        "list-cache",
+        "search-index",
+        "sticker-store",
+        "download-index",
+        "settings-cache",
+        "drafts",
+        "todo",
+    ]
+    .iter()
+    .flat_map(|dir| [format!("{dir}/{uid}.json"), format!("{dir}/{uid}.json.tmp")])
+    .collect();
+    files.push(format!("download-index/{uid}.json.bad"));
+    files.push(format!("history/{uid}/u_9.json"));
+    files.push(format!("media/{uid}/ZaloDownloads/secret.pdf"));
+    files.push(format!("queues/{uid}.json"));
+    files
+}
+
+/// What no sign-out of [`UID`] removes.
+fn kept_files() -> Vec<String> {
+    let mut files = account_files_of(OTHER);
+    files.extend(
+        [
+            "e2ee/100.json",
+            "e2ee/222.json",
+            "device.json",
+            "trust.json",
+            "Downloads/saved.pdf",
+            "cache/emoji/sheet.png",
+            "runtime/another.ics",
+            "runtime/zalor-reminder-x.ics",
+        ]
+        .map(str::to_owned),
+    );
+    files
+}
+
+/// Copies and caches that go with any sign-out, whoever signed in.
+fn shared_files() -> Vec<String> {
+    [
+        "cache/media/0123.jpg",
+        "cache/resp_cache/404.json",
+        "open/video/video-00.mp4",
+        "open/report.pdf",
+        "shared-out/1-0/photo.jpg",
+        "runtime/zalor-reminder-42.ics",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn put(root: &Path, files: &[String]) {
+    for file in files {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"{}").unwrap();
+    }
+}
+
+fn present(root: &Path, files: &[String]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|f| root.join(f).exists())
+        .cloned()
+        .collect()
+}
+
+/// The account's files that are still there. Its caches may have been rewritten with what the
+/// signed-in session loads, which is as good as present.
+fn assert_all_there(root: &Path, files: &[String]) {
+    assert_eq!(present(root, files), files);
+}
+
+fn assert_signed_out_cleanly(h: &Harness) {
+    let root = h.dir.path();
+    let none = Vec::<String>::new();
+    assert_eq!(present(root, &account_files_of(UID)), none);
+    assert_eq!(present(root, &shared_files()), none);
+    assert_eq!(present(root, &[format!("media/{UID}")]), none);
+    assert_eq!(present(root, &["signed-out/100".to_owned()]), none);
+    assert_all_there(root, &kept_files());
+}
+
+fn sign_out(h: &mut Harness) {
+    h.send(Command::Logout);
+    // Not by the model's session, which an expired one can find signed out already.
+    h.run_until("signed out", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoggedOut { reason: Some(_) }))
+    });
+}
+
+#[test]
+fn signing_out_removes_the_accounts_files_and_only_them() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    put(h.dir.path(), &kept_files());
+    put(h.dir.path(), &shared_files());
+    std::fs::write(
+        h.dir.path().join(IDENTITY_FILE),
+        br#"{"version":1,"uid":"100","identityKey":"","pending":[]}"#,
+    )
+    .unwrap();
+    sign_out(&mut h);
+    assert_signed_out_cleanly(&h);
+    assert!(!h.dir.path().join(IDENTITY_FILE).exists());
+}
+
+#[test]
+fn the_sync_key_of_another_account_stays() {
+    let (mut h, _conn) = restored();
+    let key = h.dir.path().join(IDENTITY_FILE);
+    std::fs::write(
+        &key,
+        br#"{"version":1,"uid":"222","identityKey":"","pending":[]}"#,
+    )
+    .unwrap();
+    sign_out(&mut h);
+    assert!(key.exists());
+}
+
+/// The session expires while running: nothing is removed until the user signs out.
+#[test]
+fn signing_out_after_the_session_expired_removes_the_same() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    put(h.dir.path(), &kept_files());
+    put(h.dir.path(), &shared_files());
+    h.http
+        .push_ok(&url::<GetGroupRecent>(), 200, &api_error(600));
+    for command in h.state.open_conversation(&g1()) {
+        h.send(command);
+    }
+    h.run_until("the expiry", |s, _| s.session_expired());
+    std::thread::sleep(Duration::from_millis(100));
+    assert_all_there(h.dir.path(), &account_files_of(UID));
+    assert_all_there(h.dir.path(), &shared_files());
+    sign_out(&mut h);
+    assert_signed_out_cleanly(&h);
+}
+
+/// The stored session is found expired at start-up, so it was never signed in in this run.
+#[test]
+fn signing_out_of_a_session_that_expired_while_closed_removes_its_files() {
+    let device = device();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| http.push_ok(&url::<GetMe>(), 200, &api_error(102)),
+        |dir| {
+            put(dir, &account_files_of(UID));
+            put(dir, &kept_files());
+            put(dir, &["cache/media/0123.jpg".to_owned()]);
+        },
+    );
+    h.run_until("the expiry", |s, _| s.session_expired());
+    assert_all_there(h.dir.path(), &account_files_of(UID));
+    assert_all_there(h.dir.path(), &["cache/media/0123.jpg".to_owned()]);
+    put(h.dir.path(), &shared_files());
+    sign_out(&mut h);
+    assert_signed_out_cleanly(&h);
+}
+
+/// "Log in" after expiry and then another account: signing that one out leaves the first.
+#[test]
+fn signing_out_of_the_next_account_leaves_the_expired_one() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    h.http
+        .push_ok(&url::<GetGroupRecent>(), 200, &api_error(600));
+    for command in h.state.open_conversation(&g1()) {
+        h.send(command);
+    }
+    h.run_until("the expiry", |s, _| s.session_expired());
+    qr_login_replies(&h.http, OTHER);
+    let command = h.state.log_in_again().expect("expired");
+    h.send(command);
+    h.run_until("the other account", |s, _| {
+        s.account().is_some_and(|a| a.user_id.as_str() == OTHER)
+    });
+    put(h.dir.path(), &account_files_of(OTHER));
+    sign_out(&mut h);
+    assert_eq!(
+        present(h.dir.path(), &account_files_of(OTHER)),
+        Vec::<String>::new()
+    );
+    assert_all_there(h.dir.path(), &account_files_of(UID));
+}
+
+/// Copies an earlier run left are removed at start-up; an account's files are not.
+#[test]
+fn start_up_removes_leftover_copies() {
+    let device = device();
+    let leftovers = [
+        "open/video/video-00.mp4",
+        "open/report.pdf",
+        "runtime/zalor-reminder-42.ics",
+    ]
+    .map(str::to_owned);
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| {
+            put(dir, &leftovers);
+            put(dir, &account_files_of(OTHER));
+            // Android expires these itself.
+            put(dir, &["shared-out/1-0/photo.jpg".to_owned()]);
+        },
+    );
+    h.run_until("signed in", |s, _| s.account().is_some());
+    assert_eq!(present(h.dir.path(), &leftovers), Vec::<String>::new());
+    assert_all_there(h.dir.path(), &account_files_of(OTHER));
+    assert_all_there(h.dir.path(), &["shared-out/1-0/photo.jpg".to_owned()]);
+}
+
+/// A removal an earlier sign-out could not finish is done at the next start.
+#[test]
+fn start_up_finishes_an_earlier_sign_out() {
+    let device = device();
+    let mut h = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        |http| {
+            me_reply(http);
+            chat_list_replies(http);
+        },
+        |dir| {
+            put(dir, &account_files_of(OTHER));
+            put(dir, &account_files_of("333"));
+            // The signed-in account's own note is stale: it signed in again.
+            put(dir, &["drafts/100.json".to_owned()]);
+            put(dir, &["signed-out/222".into(), "signed-out/100".into()]);
+        },
+    );
+    h.run_until("signed in", |s, _| s.account().is_some());
+    let root = h.dir.path();
+    assert_eq!(
+        present(root, &account_files_of(OTHER)),
+        Vec::<String>::new()
+    );
+    assert_all_there(root, &account_files_of("333"));
+    assert!(root.join("drafts/100.json").exists());
+    assert_eq!(
+        present(root, &["signed-out/222".into(), "signed-out/100".into()]),
+        Vec::<String>::new()
+    );
+}
+
+/// A file that cannot be removed does not stop sign-out, and is noted for the next start.
+/// (Not as root, who may remove it anyway.)
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_removed_does_not_block_sign_out() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    let folder = h.dir.path().join("media/100/ZaloDownloads");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let writable = std::fs::write(folder.join("probe"), b"").is_ok();
+    sign_out(&mut h);
+    let left = folder.join("secret.pdf").exists();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(left, !writable);
+    assert_eq!(h.dir.path().join("signed-out/100").exists(), !writable);
+    assert!(!h.dir.path().join("drafts/100.json").exists());
+    assert_eq!(h.cleared.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// Links are removed or passed by, never followed.
+#[cfg(unix)]
+#[test]
+fn sign_out_does_not_follow_links() {
+    use std::os::unix::fs::symlink;
+    let outside = TempDir::new("zalor-outside");
+    let files = [
+        "a/keep.txt".to_owned(),
+        "ZaloDownloads/keep.txt".to_owned(),
+        "100.json".to_owned(),
+    ];
+    put(outside.path(), &files);
+    let (mut h, _conn) = restored();
+    let root = h.dir.path().to_owned();
+    std::fs::create_dir_all(root.join("open/video")).unwrap();
+    std::fs::create_dir_all(root.join("media")).unwrap();
+    std::fs::create_dir_all(root.join("cache")).unwrap();
+    // A link among the videos, an account folder, a cache folder and a store folder.
+    symlink(outside.path().join("a"), root.join("open/video/link")).unwrap();
+    symlink(outside.path(), root.join("media/100")).unwrap();
+    symlink(outside.path(), root.join("cache/media")).unwrap();
+    let _ = std::fs::remove_dir_all(root.join("todo"));
+    symlink(outside.path(), root.join("todo")).unwrap();
+    sign_out(&mut h);
+    assert_all_there(outside.path(), &files);
+    assert!(root.join("open/video/link").symlink_metadata().is_err());
+}

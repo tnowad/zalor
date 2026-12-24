@@ -13,10 +13,17 @@
 pub mod last_dir;
 mod portal;
 
+/// Where the calendar file of a reminder is written: `zalor-reminder-<pid>.ics`, which sign-out
+/// removes.
+#[must_use]
+pub fn calendar_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from)
+}
+
 /// Writes `ics` to a new file of this user's and opens it in the calendar app.
 pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
     use std::io::Write as _;
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = calendar_dir();
     let path = dir.join(format!("zalor-reminder-{}.ics", std::process::id()));
     // `create_new` does not follow a link somebody else put there.
     let _ = std::fs::remove_file(&path);

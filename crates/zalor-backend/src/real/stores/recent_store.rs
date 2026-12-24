@@ -11,7 +11,7 @@ use zalor_model::{ConvId, SearchWords};
 const DIR: &str = "recent-search";
 
 /// `<root>/recent-search/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join(DIR).join(format!("{uid}.json")))
 }
@@ -57,7 +57,7 @@ pub(in crate::real) fn save(root: &Path, uid: &str, list: &[ConvId]) {
 }
 
 /// The searched keywords, beside the list: `recent-search/<uid>.words.json`.
-fn words_path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn words_path(root: &Path, uid: &str) -> Option<PathBuf> {
     path(root, uid).map(|p| p.with_extension("words.json"))
 }
 
@@ -83,19 +83,6 @@ pub(in crate::real) fn save_words(root: &Path, uid: &str, words: &SearchWords) {
     }
 }
 
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
-    for path in [path(root, uid), words_path(root, uid)]
-        .into_iter()
-        .flatten()
-    {
-        if let Err(e) = fs::remove_file(&path)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            log::warn!("cannot remove the recent searches {}: {e}", path.display());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,7 +101,7 @@ mod tests {
         save_words(dir.path(), "100", &words);
         assert_eq!(load_words(dir.path(), "100"), words);
         assert_eq!(load(dir.path(), "100"), list);
-        remove(dir.path(), "100");
+        std::fs::remove_file(path(dir.path(), "100").unwrap()).unwrap();
         assert!(load(dir.path(), "100").is_empty());
         assert_eq!(path(dir.path(), "../x"), None);
     }

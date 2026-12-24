@@ -12,6 +12,7 @@ pub mod file_prefs;
 pub(super) mod media;
 pub(super) mod media_cache;
 pub(super) mod resp_cache;
+pub(super) mod sign_out;
 mod tasks;
 mod write;
 use super::files;
@@ -311,7 +312,10 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
                 .map_err(|e| format!("cannot read {}: {e}", path.display()))
                 .and_then(|body| super::e2ee::media_plain(key.as_ref(), body))
                 .and_then(|plain| {
-                    std::fs::write(&path, plain)
+                    // Not after sign-out: it would stay when the folder has been emptied.
+                    live.fence
+                        .write(|| std::fs::write(&path, plain))
+                        .ok_or_else(|| "signed out".to_owned())?
                         .map_err(|e| format!("cannot write {}: {e}", path.display()))
                 });
             if let Err(e) = decrypted {

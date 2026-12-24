@@ -172,6 +172,9 @@ on the `zalor-storage` thread and finish with a fresh scan.
 | System data | the rest of the data folder: `chat-cache`, `list-cache`, `settings-cache`, `drafts`, `todo`, `download-index`, `session.json`, `e2ee`, imported history | never |
 | Other accounts | every per-account file or folder of an account that is not signed in (`media/<other>`, the files above named `<other>.json`) | Remove data. Their `session.json` entry, `e2ee/` keys and trust links stay, so signing in to them again works |
 
+Signing out removes the account's files and the picture cache (`docs/settings.md`, "Signing
+out").
+
 Account ids are checked to be plain ids before they become a path. A chat that was never opened
 in this run has no messages in the cache, so media downloaded for it counts in the total but has no
 row; the total and the groups are always right.

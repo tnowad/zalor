@@ -15,6 +15,8 @@ Most of this has not been tried against live Zalo yet.
 - Risky received files ask before opening, and links are limited to safe schemes.
 - Hidden chats no longer show in notifications, pickers or media controls.
 - Encrypted groups no longer send content in the clear.
+- Signing out, also after the session has expired, removes the account's files, the picture cache
+  and temporary copies of videos and files. The encryption key store is kept.
 
 ### Logs keep your messages out
 - Debug logs, error texts and panic messages no longer carry message text (end-to-end chats

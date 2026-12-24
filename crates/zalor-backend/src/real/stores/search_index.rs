@@ -199,7 +199,7 @@ impl SearchIndex {
 }
 
 /// `<root>/search-index/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join("search-index").join(format!("{uid}.json")))
 }
@@ -247,18 +247,13 @@ pub(in crate::real) fn save(root: &Path, uid: &str, index: &SearchIndex) {
     }
 }
 
-/// Removes the account's index, on disk and in memory.
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
+/// Forgets the index of `uid` held in memory (sign-out: [`crate::real::files::sign_out`]
+/// removes the file).
+pub(in crate::real) fn forget(uid: &str) {
     loaded()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(uid);
-    if let Some(path) = path(root, uid)
-        && let Err(e) = fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the search index {}: {e}", path.display());
-    }
 }
 
 /// The indexes loaded in this process, by account.
@@ -352,7 +347,7 @@ mod tests {
         assert_eq!(back.search(&Query::new("bao cao").unwrap(), 10).len(), 2);
         assert_eq!(load(&dir, "43").len(), 0);
         assert_eq!(load(&dir, "../x").len(), 0);
-        remove(&dir, "42");
+        std::fs::remove_file(path(&dir, "42").unwrap()).unwrap();
         assert_eq!(load(&dir, "42").len(), 0);
         drop(fs::remove_dir_all(&dir));
     }

@@ -54,8 +54,9 @@ pub(in crate::real) async fn fetch_body<T: Transport + 'static>(
         // The original retries once on an empty buffer.
         body = download_guarded(live, url, target).await?;
     }
-    let (stored, k) = (body.clone(), key);
-    let _ = tokio::task::spawn_blocking(move || cache.put(&k, &stored)).await;
+    let (stored, k, fence) = (body.clone(), key, live.fence.clone());
+    // Not after sign-out, which empties the cache.
+    let _ = tokio::task::spawn_blocking(move || fence.write(|| cache.put(&k, &stored))).await;
     Ok(body)
 }
 
@@ -80,7 +81,7 @@ pub(in crate::real) async fn download_guarded<T: Transport + 'static>(
     if let (Some(n), Err(e)) = (negative, &result)
         && e == HTTP_NOT_FOUND
     {
-        n.add(url, now);
+        live.fence.write(|| n.add(url, now));
     }
     result
 }

@@ -68,6 +68,27 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   chat caches and `settings.json` are archived). After a restore on a new machine you sign in
   again. A restore keeps this machine's `store_in_keyring`.
 
+## Signing out
+
+"Log out" (also the one on the app lock screen, and after the session has expired) removes what the
+account left on this computer. An expired session on its own removes nothing; neither does "Log in"
+on its prompt. `crates/zalor-backend/src/real/files/sign_out.rs` does the work.
+
+| Removed | Kept |
+|---|---|
+| The login (session and its keyring item) | The end-to-end encryption key store (`<data>/e2ee/<uid>.json`) and its keyring key `e2ee:<uid>` |
+| The account's chat list and messages, synced history, search index, drafts, to-dos, recent searches, sticker list, settings cache | Files you saved ("Save to Downloads", "Save as"), and history imported from a backup (`imported-history.json`) |
+| Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json` with saved bank accounts, call devices) |
+| Queue cursors; the sync key (`sync2.json`) when it is this account's | Other accounts' files; the device identity and trusted-device links (`device.json`, `trust.json`) |
+| The whole picture and avatar cache and the "not found" list, **other accounts' pictures included**: files are named by URL, not by account; they are downloaded again when needed | Zalo's emoji sheet |
+| Videos for the in-app player and other passing copies (`<tmp>/zalor`), calendar files of reminders, on Android `cacheDir/shared` | |
+
+`<tmp>/zalor` and the calendar files are also emptied when the app starts. A file that cannot be
+removed (Windows, while another program has it open) does not stop the sign-out; it is removed at a
+later start. Links are not followed: if a folder of zalor's data is a link to elsewhere, what is
+behind it stays. `zalor logout` (CLI) removes only the login, queue cursors, sync key and synced
+history.
+
 ## Notifications
 
 | Setting | Key | Notes |

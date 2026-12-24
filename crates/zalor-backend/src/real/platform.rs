@@ -37,8 +37,8 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Where the realtime queue cursors of account `uid` are kept.
     fn queue_store(&self, uid: &str) -> Arc<dyn QueueStore>;
-    /// Forgets the stored queue cursors (logout).
-    fn clear_queue_store(&self);
+    /// Forgets the stored queue cursors of account `uid` (logout); other accounts keep theirs.
+    fn clear_queue_store(&self, uid: Option<&str>);
 
     /// Where Sync V2 keeps the account's identity key (`sync2.json`) and the synced history
     /// (`history/<uid>/`): the data directory, next to the session.
@@ -87,6 +87,32 @@ pub trait Platform: Send + Sync + 'static {
     fn open_dir(&self) -> PathBuf {
         std::env::temp_dir().join("zalor")
     }
+
+    /// The folders that hold only passing copies (videos for the in-app player, files being
+    /// opened): emptied at sign-out and at start-up ([`super::files::sign_out`]).
+    fn temp_dirs(&self) -> Vec<PathBuf> {
+        vec![self.open_dir()]
+    }
+
+    /// Folders of copies made for, or taken from, other apps: emptied at sign-out only, as
+    /// their owner expires them itself (Android's `cacheDir/shared`, `FileActions.java`).
+    fn handoff_dirs(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Where calendar files of reminders are written (`zalor_ui::files`).
+    fn reminder_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// zalor's cache directory (pictures and the "not found" list, shared by the accounts).
+    /// `None` (the default, and in tests unless they bring their own) leaves it alone.
+    fn cache_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Forgets the in-memory list of URLs that answered "not found".
+    fn forget_failed_urls(&self) {}
 
     /// Opens `path` with the system's default app (a video in the video player, ...).
     fn open_path(&self, path: &Path) -> Result<(), String> {
@@ -228,9 +254,43 @@ impl Platform for SystemPlatform {
         Some(Arc::new(zalo_client::session::KeyringBackend::default()))
     }
 
-    fn clear_queue_store(&self) {
-        if let Err(e) = FileQueueStore::remove_all() {
-            log::warn!("cannot remove the queue cursors: {e}");
+    fn clear_queue_store(&self, uid: Option<&str>) {
+        // The legacy file has no owner in its name; the per-account one is this account's.
+        let paths = [
+            FileQueueStore::default_path().ok(),
+            uid.and_then(|uid| FileQueueStore::path_for(uid).ok()),
+        ];
+        for path in paths.into_iter().flatten() {
+            if let Err(e) = FileQueueStore::remove(&path) {
+                log::warn!("cannot remove the queue cursors: {e}");
+            }
+        }
+    }
+
+    fn temp_dirs(&self) -> Vec<PathBuf> {
+        vec![self.open_dir()]
+    }
+
+    #[cfg(target_os = "android")]
+    fn handoff_dirs(&self) -> Vec<PathBuf> {
+        // `android_main` points this at `Context.getCacheDir()`.
+        std::env::var_os("XDG_CACHE_HOME").map_or_else(Vec::new, |cache| {
+            let shared = PathBuf::from(cache).join("shared");
+            vec![shared.join("in"), shared.join("out")]
+        })
+    }
+
+    fn reminder_dir(&self) -> Option<PathBuf> {
+        Some(zalor_ui::calendar_dir())
+    }
+
+    fn cache_dir(&self) -> Option<PathBuf> {
+        directories::ProjectDirs::from("", "", "zalor").map(|d| d.cache_dir().to_path_buf())
+    }
+
+    fn forget_failed_urls(&self) {
+        if let Some(cache) = super::files::resp_cache::RespCache::global() {
+            cache.clear();
         }
     }
 }

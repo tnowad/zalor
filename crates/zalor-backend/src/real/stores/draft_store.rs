@@ -21,7 +21,7 @@ use super::list_store::Writer;
 pub(crate) const DIR: &str = "drafts";
 
 /// `<root>/drafts/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-pub(crate) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join(DIR).join(format!("{uid}.json")))
 }
@@ -55,7 +55,11 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
         return;
     };
     if drafts.is_empty() {
-        remove(root, uid);
+        if let Err(e) = fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!("cannot remove the drafts {}: {e}", path.display());
+        }
         return;
     }
     let result = serde_json::to_vec(drafts)
@@ -66,15 +70,6 @@ fn save(root: &Path, uid: &str, drafts: &Map) {
         });
     if let Err(e) = result {
         log::warn!("cannot write the drafts {}: {e}", path.display());
-    }
-}
-
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
-    if let Some(path) = path(root, uid)
-        && let Err(e) = fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the drafts {}: {e}", path.display());
     }
 }
 
