@@ -252,6 +252,8 @@ struct Live<T> {
     vanish: vanish::Ttls,
     /// Numbers the searches of the stored history: only the latest one is run.
     history_searches: std::sync::atomic::AtomicU64,
+    /// Reads the hidden chats again while that fails ([`chat_list::retry_hidden`]).
+    hidden_retry: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 impl<T: Transport + 'static> Live<T> {}
