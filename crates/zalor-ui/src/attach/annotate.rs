@@ -85,6 +85,11 @@ pub fn stroke_width(width: u32, height: u32) -> u32 {
 
 /// `img` with the marks painted on it.
 pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
+    apply_colored(img, marks, COLOR)
+}
+
+/// [`apply`] in a colour of the caller's choice.
+pub fn apply_colored(img: &RgbaImage, marks: &[Mark], color: Rgba<u8>) -> RgbaImage {
     let mut out = img.clone();
     let (width, height) = img.dimensions();
     #[expect(clippy::cast_precision_loss, reason = "screen sizes are small")]
@@ -101,7 +106,7 @@ pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
                     (a.0 + (b.0 - a.0) * t).round() as i64,
                     (a.1 + (b.1 - a.1) * t).round() as i64,
                 );
-                dot(&mut out, x, y, half);
+                dot(&mut out, x, y, half, color);
                 i += 1.0;
             }
         }
@@ -109,7 +114,7 @@ pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
     out
 }
 
-fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64) {
+fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64, color: Rgba<u8>) {
     for dy in -radius..=radius {
         for dx in -radius..=radius {
             if dx * dx + dy * dy > radius * radius {
@@ -119,7 +124,7 @@ fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64) {
                 && px < img.width()
                 && py < img.height()
             {
-                img.put_pixel(px, py, COLOR);
+                img.put_pixel(px, py, color);
             }
         }
     }

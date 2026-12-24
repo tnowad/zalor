@@ -13,6 +13,9 @@
 pub mod annotate;
 pub mod capture;
 mod dialogs;
+mod edit_ops;
+mod editing;
+pub mod editor;
 pub mod pick;
 pub mod store;
 
@@ -31,6 +34,7 @@ use crate::model::ModelCore;
 use crate::{icons, theme, time_fmt, widgets};
 use capture::ScreenCapture;
 use dialogs::{BankDialog, BankOutcome, ContactOutcome, ContactPicker, CropDialog, CropOutcome};
+pub(crate) use editing::take_edited;
 use pick::{MAX_PER_SEND, PickKind};
 use store::{Prefs, PrefsStore};
 
@@ -49,6 +53,10 @@ pub enum AttachRequest {
     BankAccount,
     /// Pick a folder and send it zipped.
     SendFolder,
+    /// Pick photos and edit them before sending.
+    EditPhotos,
+    /// Draw on a blank canvas and send it as a photo.
+    Doodle,
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
@@ -74,6 +82,7 @@ pub struct AttachUi {
     shot: (Option<ConvId>, Shot),
     contacts: Option<(ConvId, ContactPicker)>,
     bank: Option<(ConvId, BankDialog)>,
+    editing: Option<editing::Editing>,
     notice: Option<String>,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
     pub show_toolbar: bool,
@@ -97,6 +106,7 @@ impl AttachUi {
             shot: (None, Shot::Idle),
             contacts: None,
             bank: None,
+            editing: None,
             notice: None,
             show_toolbar: true,
         }
@@ -114,6 +124,8 @@ impl AttachUi {
             AttachRequest::PickPhotos => self.open_dialog(conv, PickKind::Photos),
             AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
             AttachRequest::SendFolder => self.open_dialog(conv, PickKind::Folder),
+            AttachRequest::EditPhotos => self.open_dialog(conv, PickKind::EditPhotos),
+            AttachRequest::Doodle => self.doodle(conv),
             AttachRequest::ShareContact => {
                 self.contacts = Some((conv.clone(), ContactPicker::default()));
             }
@@ -217,6 +229,7 @@ impl AttachUi {
     fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
+            || self.editing.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
         let (dropped, pasted) = ctx.input_mut(|i| {
             #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
@@ -336,6 +349,7 @@ impl AttachUi {
                 continue;
             };
             match kind {
+                PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Folder => {
                     Self::send_paths(core, &conv, paths, self.prefs.hd_photos);
                 }
@@ -456,6 +470,7 @@ impl AttachUi {
     }
 
     fn dialogs_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        self.editor_ui(ctx, core);
         if let Some((conv, picker)) = &mut self.contacts {
             match picker.show(ctx, core.state()) {
                 ContactOutcome::Open => {}

@@ -21,6 +21,8 @@ pub enum PickKind {
     Photos,
     Files,
     Folder,
+    /// Photos to open in the editor before sending.
+    EditPhotos,
 }
 
 /// Opens the native dialog on a thread; the answer (empty when cancelled) arrives on the
@@ -36,7 +38,7 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match kind {
-                PickKind::Photos => dialog
+                PickKind::Photos | PickKind::EditPhotos => dialog
                     .set_title(t("attach.send_photos"))
                     .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),

@@ -1771,3 +1771,25 @@ settings.sheet_paste_ask = Ask every time
 # HD photos
 composer.hd_on = HD photos: on (click for standard quality)
 composer.hd_off = Send photos in HD
+
+# Photo editor
+editor.title = Edit photo
+editor.edit = Click to edit
+editor.edit_and_send = Edit and send photos
+editor.doodle = Draw a doodle
+editor.crop = Crop
+editor.blur = Blur
+editor.text = Text
+editor.text_hint = Type the text, then click the photo where it goes
+editor.rotate_left = Rotate left
+editor.rotate_right = Rotate right
+editor.flip = Flip
+editor.filters = Filters
+editor.filter_gray = Black and white
+editor.filter_sepia = Sepia
+editor.filter_brighter = Brighter
+editor.filter_contrast = More contrast
+editor.filter_warm = Warm
+editor.filter_cool = Cool
+editor.done = Done
+editor.err_open = Could not open the photo: {e}

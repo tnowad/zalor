@@ -54,13 +54,23 @@ pub enum ComposerAction {
     SendFolder,
     /// The "HD" button: switch between HD and standard photos (remembered).
     ToggleHdPhotos,
+    /// More menu: "Edit and send photos".
+    EditPhotos,
+    /// More menu: "Draw a doodle".
+    Doodle,
+    /// A pasted image chip was clicked: edit it in place.
+    EditPasted(PastedImage),
 }
 
 impl ComposerAction {
     /// The feature's name, for a "not available yet" notice.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::PickPhotos | Self::ToggleHdPhotos => t("composer.sending_photos"),
+            Self::PickPhotos
+            | Self::ToggleHdPhotos
+            | Self::EditPhotos
+            | Self::Doodle
+            | Self::EditPasted(_) => t("composer.sending_photos"),
             Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::ShareContact => t("composer.sharing_card"),
             Self::Screenshot { .. } | Self::ScreenshotDelayed { .. } => t("composer.screenshots"),
@@ -93,6 +103,12 @@ pub fn handle(
         ComposerAction::PickPhotos => AttachRequest::PickPhotos,
         ComposerAction::AttachFile => AttachRequest::AttachFile,
         ComposerAction::SendFolder => AttachRequest::SendFolder,
+        ComposerAction::EditPhotos => AttachRequest::EditPhotos,
+        ComposerAction::Doodle => AttachRequest::Doodle,
+        ComposerAction::EditPasted(pasted) => {
+            features.attach.edit_pasted(conv, &pasted);
+            return None;
+        }
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,
@@ -152,9 +168,7 @@ fn send_images(
     }
     let now = crate::time_fmt::now();
     for batch in photos.chunks(MAX_PER_SEND) {
-        let command = core
-            .state_mut()
-            .send_photos(conv, batch.to_vec(), hd, now);
+        let command = core.state_mut().send_photos(conv, batch.to_vec(), hd, now);
         core.dispatch_all(command);
     }
     failed

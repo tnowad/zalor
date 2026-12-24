@@ -523,7 +523,9 @@ impl Composer {
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
-        attachment_chips(ui, draft);
+        if let Some(edit) = attachment_chips(ui, draft) {
+            out.push(ComposerOutput::Action(edit));
+        }
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
         if let Some(cancel) = crate::attach::chips(ui, state, conv) {
             out.push(ComposerOutput::Dispatch(cancel));
@@ -967,11 +969,18 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 }
 
 /// Pasted images waiting to be sent, each with a remove button.
-fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
+fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
-        return;
+        return None;
+    }
+    // What the editor finished since the last pass.
+    for a in &mut draft.attachments {
+        if let Some(image) = crate::attach::take_edited(ui.ctx(), a.id) {
+            a.image = image;
+        }
     }
     let mut remove = None;
+    let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for a in &draft.attachments {
@@ -985,7 +994,14 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
                     )
                 );
                 ui.group(|ui| {
-                    ui.label(label);
+                    if ui
+                        .add(egui::Label::new(label).sense(egui::Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(t("editor.edit"))
+                        .clicked()
+                    {
+                        edit = Some(ComposerAction::EditPasted(a.clone()));
+                    }
                     if ui
                         .small_button(crate::icons::X)
                         .on_hover_text(t("common.remove"))
@@ -1000,6 +1016,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
     if let Some(id) = remove {
         draft.attachments.retain(|a| a.id != id);
     }
+    edit
 }
 
 /// The toolbar row and the divider under it.
@@ -1210,6 +1227,22 @@ fn toolbar(
                         .clicked()
                     {
                         actions.push(ComposerAction::SendFolder);
+                    }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::IMAGE,
+                            t("editor.edit_and_send")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::EditPhotos);
+                    }
+                    if ui
+                        .button(format!("{}  {}", icons::NOTE_PENCIL, t("editor.doodle")))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::Doodle);
                     }
                     urgency::menu(ui, state, conv, out);
                 });

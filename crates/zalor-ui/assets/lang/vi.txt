@@ -1771,3 +1771,25 @@ settings.sheet_paste_ask = Hỏi mỗi lần
 # Ảnh HD
 composer.hd_on = Ảnh HD: đang bật (bấm để gửi chất lượng thường)
 composer.hd_off = Gửi ảnh HD
+
+# Sửa ảnh
+editor.title = Sửa ảnh
+editor.edit = Bấm để sửa
+editor.edit_and_send = Sửa rồi gửi ảnh
+editor.doodle = Vẽ hình
+editor.crop = Cắt
+editor.blur = Làm mờ
+editor.text = Chữ
+editor.text_hint = Nhập chữ rồi bấm vào chỗ muốn đặt trên ảnh
+editor.rotate_left = Xoay trái
+editor.rotate_right = Xoay phải
+editor.flip = Lật
+editor.filters = Bộ lọc
+editor.filter_gray = Đen trắng
+editor.filter_sepia = Nâu cổ điển
+editor.filter_brighter = Sáng hơn
+editor.filter_contrast = Tương phản
+editor.filter_warm = Ấm
+editor.filter_cool = Lạnh
+editor.done = Xong
+editor.err_open = Không mở được ảnh: {e}
