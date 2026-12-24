@@ -171,7 +171,7 @@ impl State {
             return Vec::new();
         }
         // The expired messages are to leave the chat cache too.
-        self.changes += 1;
+        self.mark_changed();
         let mut commands = Vec::new();
         let mut relisted = false;
         for (conv, dead) in gone {

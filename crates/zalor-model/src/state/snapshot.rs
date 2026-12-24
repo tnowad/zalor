@@ -2,6 +2,8 @@
 //! messages of the conversations that were opened. The desktop app stores it on disk and restores
 //! it at startup, so the first frame needs no network.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Session, State};
@@ -195,7 +197,7 @@ impl State {
             window.has_older = true;
             window.restored_tip = window.newest_server_ts();
         }
-        self.changes += 1;
+        self.mark_changed();
     }
 
     /// The first chat list from the server after a restore: a restored window is up to date when
@@ -226,5 +228,19 @@ impl State {
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// Has `listener` called whenever [`Self::changes`] moves, so that a writer can sleep until
+    /// then. It runs inside the change, with the state borrowed: it may only signal. One
+    /// listener at a time.
+    pub fn on_change(&mut self, listener: Arc<dyn Fn() + Send + Sync>) {
+        self.listener = Some(listener);
+    }
+
+    pub(super) fn mark_changed(&mut self) {
+        self.changes += 1;
+        if let Some(listener) = &self.listener {
+            listener();
+        }
     }
 }

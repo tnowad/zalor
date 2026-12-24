@@ -15,7 +15,9 @@ impl State {
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         self.end_upload(&event);
-        self.changes += u64::from(Self::is_cached(&event));
+        if Self::is_cached(&event) {
+            self.mark_changed();
+        }
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;

@@ -244,6 +244,8 @@ pub struct State {
     pub(crate) clock: Timestamp,
     /// See [`State::changes`].
     changes: u64,
+    /// See [`State::on_change`].
+    listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
@@ -341,7 +343,7 @@ impl State {
             image: None,
             phase: QrPhase::Requesting,
         });
-        self.changes += 1;
+        self.mark_changed();
         Some(Command::LogInAgain)
     }
 

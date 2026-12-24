@@ -82,7 +82,7 @@ impl State {
         if self.hidden_check_failed() {
             self.list.hidden_overridden = true;
             self.list.hidden_withheld = false;
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 
@@ -129,7 +129,7 @@ impl State {
         let asks = !passed && self.list.hidden.contains(conv) && self.active.as_ref() != Some(conv);
         if asks {
             self.list.pin_asked = Some(conv.clone());
-            self.changes += 1;
+            self.mark_changed();
         } else {
             self.list.pin_asked = None;
         }
@@ -375,7 +375,7 @@ impl State {
             self.list.hidden.remove(conv);
         }
         self.bump(conv);
-        self.changes += 1;
+        self.mark_changed();
         let ticket = self.ticket(Undo::Hide {
             conv: conv.clone(),
             was_hidden,

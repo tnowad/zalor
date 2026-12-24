@@ -137,13 +137,13 @@ impl State {
         {
             return commands;
         }
+        if self.notices.read_conv(conv) {
+            self.mark_changed();
+        }
         let Some(c) = self.conversations.get_mut(conv) else {
             return commands;
         };
         self.active = Some(conv.clone());
-        if self.notices.read_conv(conv) {
-            self.changes += 1;
-        }
         self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;

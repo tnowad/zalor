@@ -3,8 +3,8 @@
 //!
 //! [`restore`] runs before the window opens and before any network call, so the first frame
 //! already shows the chat list. [`CacheSaver`] keeps the file current in the background: it
-//! watches [`zalor_model::State::changes`], and writes at most once per interval. When the
-//! account signs out, the file is removed.
+//! sleeps until [`zalor_model::State::changes`] moves, and writes at most once per interval.
+//! When the account signs out, the file is removed.
 //!
 //! The file also holds the ids of the hidden chats ([`zalor_model::Snapshot::hidden`]), so they
 //! stay out from the first frame: private like the rest of it, never logged, removed with it.
@@ -23,7 +23,9 @@ use std::fs;
 use std::hash::Hasher;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -160,8 +162,8 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
 struct Kept {
     /// [`zalor_model::MessageWindow::stamp`] of the messages `json` was made from.
     stamp: u64,
-    /// Its [`CachedMessages`] as written; `None` when it has nothing to cache.
-    json: Option<Box<RawValue>>,
+    /// Its [`CachedMessages`] as written.
+    json: Box<RawValue>,
 }
 
 /// The state of the background writer. The file is one JSON document, rewritten whole; only the
@@ -187,33 +189,31 @@ impl Writer {
         }
     }
 
-    fn tick(&mut self, model: &SharedModel, data_dir: &Path) {
+    /// Brings the file up to date. `false` when that failed and has to be tried again.
+    fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
         let mut order = Vec::new();
         let mut fresh = Vec::new();
         let (changes, head) = {
             let core = model.lock();
             let state = core.state();
             if self.written == Some(state.changes()) {
-                return;
+                return true;
             }
             for (conv, window) in state.cached_windows() {
                 if order.len() == MAX_CACHED_CONVERSATIONS {
                     break;
                 }
                 let stamp = window.stamp();
-                let cached = match self.kept.get(conv) {
-                    Some(kept) if kept.stamp == stamp => kept.json.is_some(),
-                    _ => {
-                        let messages =
-                            CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION);
-                        let cached = messages.is_some();
-                        fresh.push((conv.clone(), stamp, messages));
-                        cached
-                    }
-                };
-                if cached {
-                    order.push(conv.clone());
+                if self.kept.get(conv).is_none_or(|kept| kept.stamp != stamp) {
+                    // Nothing to cache costs nothing to find out again.
+                    let Some(messages) =
+                        CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION)
+                    else {
+                        continue;
+                    };
+                    fresh.push((stamp, messages));
                 }
+                order.push(conv.clone());
             }
             (state.changes(), state.snapshot_with(()))
         };
@@ -225,19 +225,23 @@ impl Writer {
             self.kept.clear();
             self.last = None;
             self.written = Some(changes);
-            return;
+            return true;
         };
         let uid = head.account.user_id.as_str().to_owned();
         let Some(path) = path_for(data_dir, &uid) else {
             self.written = Some(changes);
-            return;
+            return true;
         };
         match self.write(&path, head, &order, fresh) {
             Ok(()) => {
                 self.written = Some(changes);
                 self.account = Some(uid);
+                true
             }
-            Err(e) => log::warn!("cannot save the chat cache: {e}"),
+            Err(e) => {
+                log::warn!("cannot save the chat cache: {e}");
+                false
+            }
         }
     }
 
@@ -246,22 +250,18 @@ impl Writer {
         path: &Path,
         head: Snapshot<()>,
         order: &[ConvId],
-        fresh: Vec<(ConvId, u64, Option<CachedMessages>)>,
+        fresh: Vec<(u64, CachedMessages)>,
     ) -> io::Result<()> {
-        for (conv, stamp, messages) in fresh {
-            let json = messages
-                .map(|m| serde_json::value::to_raw_value(&m))
-                .transpose()
-                .map_err(io::Error::other)?;
-            self.kept.insert(conv, Kept { stamp, json });
+        for (stamp, messages) in fresh {
+            let json = serde_json::value::to_raw_value(&messages).map_err(io::Error::other)?;
+            self.kept.insert(messages.conv, Kept { stamp, json });
         }
         // What is no longer cached is not kept in memory either.
         let listed: HashSet<&ConvId> = order.iter().collect();
-        self.kept
-            .retain(|conv, kept| kept.json.is_none() || listed.contains(conv));
+        self.kept.retain(|conv, _| listed.contains(conv));
         let messages: Vec<&RawValue> = order
             .iter()
-            .filter_map(|conv| self.kept.get(conv)?.json.as_deref())
+            .filter_map(|conv| Some(&*self.kept.get(conv)?.json))
             .collect();
         let document = Snapshot {
             version: head.version,
@@ -292,10 +292,19 @@ impl Writer {
     }
 }
 
+/// What wakes the writer.
+enum Wake {
+    Changed,
+    Stop,
+}
+
 /// The background writer.
 pub struct CacheSaver {
-    stop: Sender<()>,
-    handle: JoinHandle<()>,
+    stop: Sender<Wake>,
+    handle: Option<JoinHandle<()>>,
+    /// Writes looked at.
+    #[cfg(test)]
+    ticks: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl CacheSaver {
@@ -305,32 +314,81 @@ impl CacheSaver {
         data_dir: PathBuf,
         restored: Option<String>,
     ) -> io::Result<Self> {
-        let (stop, rx) = mpsc::channel::<()>();
+        Self::spawn_every(SAVE_INTERVAL, model, data_dir, restored)
+    }
+
+    fn spawn_every(
+        interval: Duration,
+        model: SharedModel,
+        data_dir: PathBuf,
+        restored: Option<String>,
+    ) -> io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        // Set while a wake-up is under way, so that many changes send one. The first is for
+        // what is there already.
+        let pending = Arc::new(AtomicBool::new(true));
+        tx.send(Wake::Changed).ok();
+        let (signal, raised) = (tx.clone(), Arc::clone(&pending));
+        model.lock().state_mut().on_change(Arc::new(move || {
+            if !raised.swap(true, Ordering::SeqCst) {
+                signal.send(Wake::Changed).ok();
+            }
+        }));
+        #[cfg(test)]
+        let ticks = Arc::<std::sync::atomic::AtomicUsize>::default();
+        #[cfg(test)]
+        let counted = Arc::clone(&ticks);
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
                 let mut writer = Writer::new(restored);
+                let mut retry = false;
                 loop {
-                    let done = !matches!(
-                        rx.recv_timeout(SAVE_INTERVAL),
-                        Err(RecvTimeoutError::Timeout)
-                    );
-                    writer.tick(&model, &data_dir);
+                    let done = wait(&rx, interval, retry);
+                    // Before reading the model: a change from here on wakes it again.
+                    pending.store(false, Ordering::SeqCst);
+                    retry = !writer.tick(&model, &data_dir);
+                    #[cfg(test)]
+                    counted.fetch_add(1, Ordering::SeqCst);
                     if done {
                         break;
                     }
                 }
             })?;
-        Ok(Self { stop, handle })
+        Ok(Self {
+            stop: tx,
+            handle: Some(handle),
+            #[cfg(test)]
+            ticks,
+        })
     }
 
     /// Writes any last changes and stops.
-    pub fn finish(self) {
-        self.stop.send(()).ok();
-        if self.handle.join().is_err() {
+    pub fn finish(mut self) {
+        self.stop.send(Wake::Stop).ok();
+        if self.handle.take().is_some_and(|h| h.join().is_err()) {
             log::warn!("the cache thread panicked");
         }
     }
+}
+
+/// Dropped without [`CacheSaver::finish`], it still writes once more and stops.
+impl Drop for CacheSaver {
+    fn drop(&mut self) {
+        self.stop.send(Wake::Stop).ok();
+    }
+}
+
+/// Sleeps until there is something to write and `interval` has passed since. `true` to stop
+/// after writing it.
+fn wait(rx: &Receiver<Wake>, interval: Duration, retry: bool) -> bool {
+    if !retry && !matches!(rx.recv(), Ok(Wake::Changed)) {
+        return true;
+    }
+    !matches!(
+        rx.recv_timeout(interval),
+        Err(RecvTimeoutError::Timeout) | Ok(Wake::Changed)
+    )
 }
 
 #[cfg(test)]
@@ -513,10 +571,8 @@ mod tests {
         let mut writer = Writer::new(None);
         writer.tick(&model, &d);
         assert_eq!(fs::read(&path).unwrap(), full());
-        let kept = |writer: &Writer, conv: &str| {
-            let json = writer.kept[&ConvId::new(conv)].json.as_ref().unwrap();
-            json.get().as_ptr()
-        };
+        let kept =
+            |writer: &Writer, conv: &str| writer.kept[&ConvId::new(conv)].json.get().as_ptr();
         let (team, other) = (kept(&writer, "g1"), kept(&writer, "u:2"));
         receive(&model, "u:2", "b");
         writer.tick(&model, &d);
@@ -545,6 +601,183 @@ mod tests {
         writer.written = None;
         writer.tick(&model, &d);
         assert!(load(&path).is_some());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Every kind of change at random (fixed seed): after each, the file is byte for byte what a
+    /// full snapshot gives, so no conversation's kept text is stale; signed out, nothing is kept
+    /// and the file is gone. Now and then another process removes or truncates the file.
+    #[test]
+    fn the_written_file_is_always_the_full_snapshot() {
+        let d = dir("random");
+        let (model, _) = quiet_model();
+        let mut writer = Writer::new(None);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = move |n: u64| {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % n
+        };
+        let account = |id: &str| {
+            ClientEvent::LoggedIn(Account {
+                user_id: UserId::new(id),
+                display_name: id.into(),
+                phone: None,
+                avatar_url: None,
+            })
+        };
+        model.lock().state_mut().apply(account("me"));
+        let mut saved = None;
+        let (mut compared, mut bytes_compared) = (0, 0);
+        for n in 0..4_000 {
+            {
+                let mut core = model.lock();
+                let s = core.state_mut();
+                // Few chats and ids, so that changes meet what is there.
+                let conv = ConvId::new(format!("u:{}", below(6)));
+                let held: Vec<(MsgId, u64)> = s
+                    .messages(&conv)
+                    .map(|w| {
+                        w.iter()
+                            .filter_map(|m| Some((m.server_id.clone()?, m.uid)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let pick = below(held.len().max(1) as u64);
+                let msg = held
+                    .get(usize::try_from(pick).unwrap())
+                    .map_or_else(|| MsgId::new("0"), |m| m.0.clone());
+                let at = i64::try_from(below(1_000)).unwrap();
+                let incoming = |id: u64, text: u64| IncomingMessage {
+                    server_id: MsgId::new(id.to_string()),
+                    local_id: None,
+                    sender: UserId::new("an"),
+                    ts: Timestamp(at),
+                    body: MessageBody::Text(format!("chữ {text}")),
+                    reactions: zalor_model::Reactions::default(),
+                };
+                match below(16) {
+                    0..=2 => drop(s.apply(ClientEvent::MessageReceived {
+                        conv,
+                        message: incoming(below(10_000), n),
+                    })),
+                    3 => drop(
+                        s.apply(ClientEvent::HistoryLoaded {
+                            conv,
+                            messages: (0..below(100))
+                                .map(|i| incoming(20_000 + n * 100 + i, i))
+                                .collect(),
+                            has_older: true,
+                        }),
+                    ),
+                    4 => drop(s.apply(ClientEvent::MessageDeleted { conv, msg })),
+                    5 => drop(s.apply(ClientEvent::MessageRecalled { conv, msg })),
+                    6 => drop(s.apply(ClientEvent::ReactionChanged {
+                        conv,
+                        msg,
+                        user: UserId::new("an"),
+                        emoji: (below(2) == 0).then(|| "❤️".into()),
+                    })),
+                    7 => {
+                        if let Some(zalor_model::Command::SendText { local_id, .. }) =
+                            s.send_text(&conv, "gửi", Timestamp(at))
+                            && below(2) == 0
+                        {
+                            s.apply(ClientEvent::SendAcked {
+                                conv,
+                                local_id,
+                                server_id: MsgId::new(format!("s{n}")),
+                                ts: Timestamp(at + 1),
+                            });
+                        }
+                    }
+                    8 => drop(s.hide_conversation(&conv, below(2) == 0)),
+                    9 => drop(s.delete_conversation(&conv)),
+                    10 => drop(s.open_conversation(&conv)),
+                    11 => drop(s.pin_conversation(&conv, below(2) == 0, Timestamp(at))),
+                    12 if below(2) == 0 => saved = s.snapshot(MESSAGES_PER_CONVERSATION),
+                    12 => {
+                        if let Some(snapshot) = saved.clone() {
+                            s.apply(ClientEvent::Restored(Box::new(snapshot)));
+                        }
+                    }
+                    13 if below(3) == 0 => {
+                        drop(s.apply(account(["me", "other"][usize::from(below(2) == 0)])));
+                    }
+                    14 if below(4) == 0 => {
+                        drop(s.apply(ClientEvent::LoggedOut { reason: None }));
+                    }
+                    _ => {
+                        if s.account().is_none() {
+                            s.apply(account("me"));
+                        }
+                    }
+                }
+            }
+            let harmed = writer.account.as_ref().and_then(|uid| path_for(&d, uid));
+            if below(20) == 0
+                && let Some(path) = harmed.filter(|p| p.exists())
+            {
+                if below(2) == 0 {
+                    fs::remove_file(path).unwrap();
+                } else {
+                    fs::write(path, b"{").unwrap();
+                }
+            }
+            // Looked at even when `changes` did not move, so that what is compared is the kept
+            // text and not the gate in front of it.
+            writer.written = None;
+            let was = writer.account.clone();
+            assert!(writer.tick(&model, &d));
+            let full = model.lock().state().snapshot(MESSAGES_PER_CONVERSATION);
+            if let Some(full) = full {
+                let path = path_for(&d, full.account.user_id.as_str()).unwrap();
+                let full = serde_json::to_vec(&full).unwrap();
+                assert!(fs::read(&path).unwrap() == full, "step {n}");
+                compared += 1;
+                bytes_compared += full.len();
+            } else {
+                assert!(writer.kept.is_empty() && writer.last.is_none());
+                assert!(was.is_none_or(|uid| !path_for(&d, &uid).unwrap().exists()));
+            }
+        }
+        assert!(
+            compared > 3_000 && bytes_compared / compared > 2_000,
+            "{compared} documents, {bytes_compared} bytes"
+        );
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The writer sleeps while nothing changes, and writes after a change and when stopped.
+    #[test]
+    fn the_saver_sleeps_until_something_changes() {
+        let d = dir("sleep");
+        let path = path_for(&d, "me").unwrap();
+        let model = populated();
+        let interval = Duration::from_millis(5);
+        let saver = CacheSaver::spawn_every(interval, model.clone(), d.clone(), None).unwrap();
+        let ticks = Arc::clone(&saver.ticks);
+        let reach = |n: usize| {
+            for _ in 0..2_000 {
+                if ticks.load(Ordering::SeqCst) >= n {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            // And it stays there.
+            thread::sleep(interval * 20);
+            assert_eq!(ticks.load(Ordering::SeqCst), n);
+        };
+        reach(1);
+        assert!(path.exists(), "what was there at the start is written");
+        receive(&model, "u:2", "a");
+        reach(2);
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.contains("u:2"));
+        receive(&model, "u:2", "last");
+        saver.finish();
+        assert!(fs::read_to_string(&path).unwrap().contains("last"));
         fs::remove_dir_all(d).unwrap();
     }
 
