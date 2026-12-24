@@ -10,7 +10,7 @@ use zalor_ui::AccountPrefs;
 use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
 
 use super::history::History;
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE};
+use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -55,6 +55,8 @@ pub fn own_settings(bytes: &[u8], uid: &str) -> Option<Vec<u8>> {
 pub struct Scoped {
     /// The account's files, under the names they are written to.
     pub files: Vec<(String, Vec<u8>)>,
+    /// The account's message history.
+    pub messages: Option<Vec<u8>>,
     /// Imported messages that name no account: kept aside, to be claimed.
     pub unowned_history: Option<History>,
     pub settings: Option<Settings>,
@@ -74,6 +76,7 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
     let mut legacy_cache = None;
     let mut legacy_history = History::default();
     let own_prefs = prefs_file(uid);
+    let own_messages = format!("{MESSAGES_DIR}/{uid}.json");
     // Whether anything in the archive is this account's.
     let mut named = false;
     for (name, data) in files {
@@ -143,6 +146,7 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
                 }
             }
             n if own.iter().any(|file| file == n) => scoped.files.push((name, data)),
+            n if n == own_messages => scoped.messages = Some(data),
             n => {
                 let owner = n
                     .split_once('/')
@@ -151,8 +155,10 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
             }
         }
     }
-    named |=
-        !scoped.files.is_empty() || legacy_cache.is_some() || legacy_history.message_count() > 0;
+    named |= scoped.messages.is_some()
+        || !scoped.files.is_empty()
+        || legacy_cache.is_some()
+        || legacy_history.message_count() > 0;
     // An archive of an earlier version holds these for every account together: they are this
     // account's only when the archive names no other.
     if let Some(settings) = &scoped.settings
