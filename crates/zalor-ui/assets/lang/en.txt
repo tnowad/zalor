@@ -2378,3 +2378,4 @@ outbox.reason_held = it has waited a long time: send it now?
 outbox.reason_was_encrypted = this chat is no longer end-to-end encrypted
 outbox.reason_full = too many messages are waiting
 outbox.reason_file_gone = the file was moved or changed
+outbox.logout_unsent = {n} messages that are not sent yet will be deleted.

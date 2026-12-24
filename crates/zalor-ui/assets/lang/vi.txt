@@ -2378,3 +2378,4 @@ outbox.reason_held = tin đã chờ lâu: bạn có muốn gửi bây giờ?
 outbox.reason_was_encrypted = cuộc trò chuyện này không còn được mã hóa đầu cuối
 outbox.reason_full = quá nhiều tin đang chờ gửi
 outbox.reason_file_gone = tệp đã bị di chuyển hoặc thay đổi
+outbox.logout_unsent = {n} tin nhắn chưa gửi sẽ bị xóa.

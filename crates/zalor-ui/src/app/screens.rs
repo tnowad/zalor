@@ -133,7 +133,11 @@ impl UiApp {
                     self.storage_status.outcome = None;
                 }
             } else {
-                Self::dialog_action(core, &action);
+                if action == DialogAction::Logout && !core.state().outbox().is_empty() {
+                    self.unsent_logout = true;
+                } else {
+                    Self::dialog_action(core, &action);
+                }
             }
         }
         match self.settings_page.ownerless.request.take() {
