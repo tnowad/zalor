@@ -193,8 +193,12 @@ fn saver_write(model: &SharedModel, dir: &std::path::Path) {
     let live = LIVE.load(Relaxed);
     let saver =
         cache::CacheSaver::spawn(model.clone(), dir.to_owned(), Some("me".to_owned())).unwrap();
-    // Its first write copies everything, as after a start.
-    std::thread::sleep(Duration::from_secs(3));
+    // Its first write copies everything, as after a start; the first of all also starts the
+    // message history with what is cached.
+    let flush = saver.flusher();
+    measure("cache saver: first write (starts the history)", || {
+        flush.flush(Duration::from_secs(120));
+    });
     eprintln!(
         "PERF memory: {} KiB held by the cache saver",
         LIVE.load(Relaxed).saturating_sub(live) / 1024

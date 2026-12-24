@@ -580,7 +580,8 @@ impl Unstored {
     /// Writes what was taken, then applies the limits when they are new or enough was added.
     fn write(&mut self, history: &History) -> io::Result<()> {
         self.added += history.apply(&self.ops)?;
-        self.ops.clear();
+        // Not `clear`: the first write's list holds every cached message.
+        self.ops = Vec::new();
         if self.seeding {
             history.set_seeded()?;
             self.seeding = false;

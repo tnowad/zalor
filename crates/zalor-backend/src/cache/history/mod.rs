@@ -43,6 +43,9 @@ const FORMAT: u32 = 1;
 /// Histories in which something could not be read since [`take_damaged`] last asked.
 static DAMAGED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+/// Histories whose last write failed: a rename may be there without having been synced.
+static UNSYNCED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
 /// `file` of a conversation in a history is damaged: the user is to be told.
 fn damaged(file: &Path) {
     log::warn!("part of the message history is damaged");
@@ -579,6 +582,18 @@ impl History {
         if ops.is_empty() {
             return Ok(0);
         }
+        let unsynced = || UNSYNCED.lock().unwrap_or_else(PoisonError::into_inner);
+        let again = unsynced().contains(&self.dir);
+        let written = self.write_ops(ops, again);
+        match &written {
+            Ok(_) => unsynced().remove(&self.dir),
+            Err(_) => unsynced().insert(self.dir.clone()),
+        };
+        written
+    }
+
+    /// [`Self::apply`]; `again` after a failure, when every name touched is synced anew.
+    fn write_ops(&self, ops: &[HistoryOp], again: bool) -> io::Result<u64> {
         let _lock = self.lock()?;
         let salt = self.salt()?;
         // By conversation, each in its own order.
@@ -595,8 +610,10 @@ impl History {
                 .push(op);
         }
         let mut added = 0;
+        let mut new_folder = false;
         for conv in order {
             let dir = self.folder(&salt, conv);
+            new_folder |= !store::is_real_dir(&dir);
             let Some(mut open) = Conv::read(dir, Some(conv))? else {
                 continue;
             };
@@ -611,18 +628,19 @@ impl History {
             }
             added += open.segments.iter().map(Seg::unwritten).sum::<u64>();
             open.write()?;
-            // Also when nothing changed: the try before may have failed after its rename.
-            if store::is_real_dir(&open.dir) {
+            // Also when nothing changed now.
+            if again && store::is_real_dir(&open.dir) {
                 sync_dir(&open.dir)?;
             }
             if removes {
                 open.forget_copies();
             }
         }
-        // The names of new folders, for the same reason always.
-        step()?;
-        sync_dir(&self.dir)?;
-        if let Some(parent) = self.dir.parent() {
+        if new_folder || again {
+            step()?;
+            sync_dir(&self.dir)?;
+        }
+        if again && let Some(parent) = self.dir.parent() {
             sync_dir(parent)?;
         }
         Ok(added)
