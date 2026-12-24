@@ -110,6 +110,8 @@ pub(crate) struct Out {
     pub close: bool,
     pub admin: Vec<AdminCommand>,
     pub raw: Vec<Command>,
+    /// A file to open, `(url, name)`: the app asks about unusual types first.
+    pub open_file: Option<(String, String)>,
     /// Replaces this dialog.
     pub open: Option<Dialog>,
     /// The settings dialog wants a photo.
@@ -164,9 +166,16 @@ pub struct GroupAdminUi {
     error: Option<String>,
     /// A photo being picked for the group of the settings dialog.
     pick: Option<Receiver<Vec<PathBuf>>>,
+    /// A file the storage view asked to open.
+    open_file: Option<(String, String)>,
 }
 
 impl GroupAdminUi {
+    /// The file to open, once.
+    pub(crate) fn take_open_file(&mut self) -> Option<(String, String)> {
+        self.open_file.take()
+    }
+
     /// Opens what `request` asks for and loads what it needs.
     pub fn open(&mut self, core: &mut ModelCore, request: Request) {
         self.error = None;
@@ -262,6 +271,9 @@ impl GroupAdminUi {
             Self::send(core, command);
         }
         core.dispatch_all(out.raw);
+        if out.open_file.is_some() {
+            self.open_file = out.open_file;
+        }
         if let Some(conv) = out.older {
             let older = core
                 .state_mut()

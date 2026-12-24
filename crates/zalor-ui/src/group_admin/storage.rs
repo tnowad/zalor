@@ -538,10 +538,7 @@ fn file_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
         });
     }
     if child.button(t("gadmin.open")).clicked() {
-        out.raw.push(Command::OpenFile {
-            url: url.clone(),
-            name: file_name(item),
-        });
+        out.open_file = Some((url.clone(), file_name(item)));
     }
 }
 

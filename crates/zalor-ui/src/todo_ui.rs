@@ -631,7 +631,11 @@ impl TodoUi {
             return;
         };
         if ed.conv.is_none() && ed.editing.is_none() {
-            ed.conv = core.state().conversations().next().map(|c| c.id.clone());
+            let state = core.state();
+            ed.conv = state
+                .conversations()
+                .find(|c| !state.is_hidden(&c.id))
+                .map(|c| c.id.clone());
         }
         if ed.asked != ed.conv {
             ed.asked.clone_from(&ed.conv);
@@ -663,6 +667,7 @@ impl TodoUi {
         let convs: Vec<(ConvId, String)> = core
             .state()
             .conversations()
+            .filter(|c| !core.state().is_hidden(&c.id))
             .take(100)
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();

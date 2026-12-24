@@ -3236,7 +3236,12 @@ fn paint_file_card(
             tile,
             rect.max.x - 32.0,
             m.uid,
-            state.display_name(&m.sender),
+            // Kept for the desktop's media controls, which a hidden chat stays out of.
+            if state.active().is_some_and(|c| state.is_hidden(c)) {
+                ""
+            } else {
+                state.display_name(&m.sender)
+            },
             a,
         ));
     } else {

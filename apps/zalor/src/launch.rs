@@ -17,7 +17,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::settings::SharedSettings;
-use zalor_model::links::percent_decode;
 use zalor_ui::{LaunchIntent, ShellRequest, ShellSender};
 
 /// `--new-message`: the "New message" desktop action.

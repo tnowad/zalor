@@ -43,7 +43,7 @@ impl GroupSort {
 pub fn group_list<'a>(state: &'a State, search: &str, sort: GroupSort) -> Vec<&'a Conversation> {
     let mut list: Vec<&Conversation> = state
         .conversations()
-        .filter(|c| c.is_group())
+        .filter(|c| c.is_group() && !state.is_hidden(&c.id))
         .filter(|c| search.trim().is_empty() || matches_search(&c.name, search))
         .collect();
     let members = |c: &Conversation| match c.kind {

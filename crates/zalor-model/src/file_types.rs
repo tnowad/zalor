@@ -1,5 +1,6 @@
 //! The extensions of files that open without asking (the default of the "open file" check, see
-//! `docs/re/storage-management.md`). Sorted, lower case, so [`is_safe`] binary-searches it.
+//! `docs/re/storage-management.md`). PC's list without `py` and `xll`, which run code when
+//! opened. Sorted, lower case, so [`is_safe`] binary-searches it.
 
 /// Documents, pictures, audio, video, archives of data and source files: nothing that runs.
 pub const SAFE_EXTENSIONS: &[&str] = &[
@@ -330,7 +331,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "pwd",
     "pxc",
     "pxs",
-    "py",
     "qvf",
     "raf",
     "rar",
@@ -439,7 +439,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "x_t",
     "xla",
     "xlk",
-    "xll",
     "xls",
     "xlsx",
     "xlt",
