@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Message history on this device
+- Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
+  search, and jump to old messages. Recalled, deleted and disappeared messages leave it too.
+- Settings, Data & storage: how much of it to keep (by size and by age), and its size
+  ([docs/history.md](docs/history.md)).
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

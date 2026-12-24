@@ -47,7 +47,7 @@ elsewhere does not bring a message back.
   and the open chat keeps what was paged back to until it is left).
 - A group pages from the server as before. When a request fails or comes back empty, the history
   answers instead.
-- A jump (search result, star, notice, pin) to a message older than what is loaded reads
+- A jump (search result, star, notice) to a message older than what is loaded reads
   everything from it on.
 - Global search reads every segment, as well as the synced copy's index.
 - The shared photos, files and links lists are of the loaded messages; "Load older messages"
@@ -70,14 +70,26 @@ are removed from the disk at the next limit check, or at once when a running app
 
 `perf_heavy_account`, 100 000 messages in one chat (ext4 SSD, release):
 
-| | |
+| What | Time |
 |---|---|
-| PERF_TABLE | |
+| First write of 100 000 messages (25 MiB on disk) | 0.7 s, in the background |
+| One new message, synced | 4 ms |
+| Newest page / a page from the middle (50) | 4 ms / 5 ms |
+| Recall of an old message | 10 ms |
+| Search through all of it | 0.23 s, off the UI thread |
+| Limit check at start | 2 ms |
+| Paging all 100 000 into the window, 500 at a time | 0.9 s in total |
+| Frame with 100 000 messages loaded, idle / scrolling | 9 ms / 10 ms (1 ms with a normal chat) |
+
+Start-up does not read the history. The first run with it writes what the cache holds: 3 s in
+the background for 1 000 conversations of 68 messages. A burst over 200 conversations costs
+one more sync each (0.4 s in all for chat cache and history together).
 
 ## Not done
 
 - Media are not kept by the history: it holds their addresses.
 - "Go to date" has no screen yet.
+- A pinned message older than what is loaded still shows the pin's own text instead of jumping.
 - The in-chat search bar looks in the loaded messages only.
 - A group's page from the history can have holes where this device missed messages; the server's
   pages have none.

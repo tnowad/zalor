@@ -4,6 +4,9 @@ The cache is what makes start-up instant: the chat list, names, hidden set and t
 messages of up to 1000 conversations, read before the window opens. Code:
 `crates/zalor-backend/src/cache/`.
 
+Older messages are kept in the message history ([history.md](history.md)), which the same writer
+fills.
+
 ## Why a folder per account
 
 It was one JSON file, rewritten whole. A heavy account (2000 chats, 10 000 people, 1000 cached

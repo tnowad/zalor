@@ -8,8 +8,8 @@
 //! ```
 //!
 //! A new message is appended and synced. A change to a stored one (recall, delete, reaction,
-//! expiry) rewrites its segment, so that removed text leaves the disk. Writers and removers hold
-//! [`super::files`]; a reader needs no lock (a segment is appended to or replaced by rename).
+//! expiry) rewrites its segment, so that removed text leaves the disk. Whoever writes, removes
+//! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
 mod segment;
 #[cfg(test)]
@@ -291,6 +291,12 @@ impl Conv {
                     merged.reactions = old.reactions.clone();
                 }
                 merged.local_id = merged.local_id.or(old.local_id);
+                // An imported backup has the words only.
+                if matches!(new.body, MessageBody::Text(_))
+                    && !matches!(old.body, MessageBody::Text(_) | MessageBody::Notice(_))
+                {
+                    merged.body = old.body.clone();
+                }
                 if merged == *old && *had == ttl {
                     return Ok(());
                 }

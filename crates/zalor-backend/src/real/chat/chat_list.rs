@@ -598,6 +598,7 @@ fn with_local_hits(
         return hits;
     };
     let now = map::now().millis();
+    let _files = crate::cache::files();
     let found = local_history::matching(&history, now, STORED_LIMIT, |m| {
         searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
     })

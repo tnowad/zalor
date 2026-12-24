@@ -49,6 +49,8 @@ with what Zalo PC does, in [re/storage-management.md](re/storage-management.md).
 |---|---|---|
 | Save file in folder | `files.save_dir` | Empty is the system downloads folder. Applies to the next save. |
 | Auto-download | `files.auto_download` (default on) | Files and voice messages of at most 30 MB that arrive live are fetched ahead; `.zip` never. |
+| Message history: keep at most | `files.history_max_mb` (default 1024, 0 is everything) | [history.md](history.md) |
+| Message history: keep messages for | `files.history_max_days` (default 0, everything) | |
 | Allowed extensions | `files.trusted_extensions` | Extensions that open without the "open this file?" question, added by its "Always open" box. |
 
 The page also measures zalor's data (media messages, saved files, cache, system data, other

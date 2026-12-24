@@ -23,9 +23,13 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
     f: impl FnOnce(&History) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
-    let done = tokio::task::spawn_blocking(move || f(&history))
-        .await
-        .ok()?;
+    let done = tokio::task::spawn_blocking(move || {
+        // A read can repair a damaged file.
+        let _files = crate::cache::files();
+        f(&history)
+    })
+    .await
+    .ok()?;
     done.inspect_err(|e| log::warn!("cannot read the message history: {}", e.kind()))
         .ok()
 }

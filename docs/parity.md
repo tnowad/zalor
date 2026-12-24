@@ -315,6 +315,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Download progress and cancel (media in chat) — ✅ — files, photos, voice and video show real bytes and a percent (a ring over the tile, "Downloading 45% · 1.20 MB / 2.66 MB" on a file card); a downloading file's button cancels it, as does closing or cancelling the video player; "Cancelled" shows until it is started again. No pause: the PC has none for chat files (pause and resume exist only for the zCloud group download) — — STR_DOWNLOADING, STR_MEDIA_DOWNLOADING, STR_CANCELLED, STR_FILE_CANCEL; docs/re/media-viewer-downloads.md
 - [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — rotate left/right, forward, download, the thumbnail strip with hide/show, original size, sender and time, copy photo, view in folder, jump to message; no OCR ("Extract text"): a pure-Rust route needs a bundled text model, not worth it — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*, STR_OCR; docs/re/media-viewer-downloads.md
 - [x] Photo cache, avatar cache, history cache — ✅ — 64 MiB bounded — — docs/re/cache-system.md
+- [x] Message history kept on this computer, with size and age limits — ✅ — docs/history.md — — Zalo PC keeps its message database without a limit
 
 ## 11. To-do, reminders and notes
 

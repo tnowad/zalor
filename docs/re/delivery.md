@@ -25,7 +25,7 @@ one.
    it decrypted (`zalo-e2ee` journal), so an envelope that comes again is still readable.
 3. The cache saver (woken by a change or a mark, then after 2 s, and at exit) takes the marks
    with its look at the model, writes the changed files, syncs them and their folders
-   (`docs/chat-cache.md`), and only then calls them, in order. A mark waits for session items (keys) that
+   (`docs/chat-cache.md`) and into the message history (`docs/history.md`), and only then calls them, in order. A mark waits for session items (keys) that
    were still being handled (given up after 2 minutes). The kept plaintexts are dropped, the key
    store is written, and then the cursor is saved.
 4. Nothing is acknowledged while the cache or the key store cannot be written (a banner says so
@@ -60,8 +60,8 @@ to 8192 events per save.
 
 ## What can still be lost or repeated
 
-- The cache keeps the newest 68 messages of a conversation. Older ones of a long burst are
-  acknowledged once the cache is written, and are only on the server (groups) or the phone (1-1).
+- The cache keeps the newest 68 messages of a conversation; older ones are in the message
+  history, within its limits. A burst longer than a loaded window is recorded as it arrives.
 - A message whose frame cannot be decoded is passed by the next frame's cursor (counted in the
   log). A backlog page that cannot be decoded keeps the cursors of later pushes back.
 - The server may drop entries of a full or old queue.

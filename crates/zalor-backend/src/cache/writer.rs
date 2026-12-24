@@ -557,9 +557,14 @@ impl Unstored {
         };
         let now = self.owner.clone().map(|owner| (owner, limits));
         if self.enforced != now || self.added >= ENFORCE_EVERY {
-            history.enforce(limits, super::now_ms())?;
-            self.enforced = now;
-            self.added = 0;
+            // What was added is on the disk: a failure here holds up no acknowledgement.
+            match history.enforce(limits, super::now_ms()) {
+                Ok(()) => {
+                    self.enforced = now;
+                    self.added = 0;
+                }
+                Err(e) => log::warn!("cannot bound the message history: {}", e.kind()),
+            }
         }
         Ok(())
     }
