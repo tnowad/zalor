@@ -145,6 +145,37 @@ struct TestPlatform {
     sync_root: PathBuf,
     /// The accounts remembered beside the stored session.
     parked: Arc<Mutex<Parked>>,
+    gates: Arc<Gates>,
+}
+
+/// Holds the next call of its name until the test lets it go.
+#[derive(Default)]
+struct Gates {
+    save_session: Gate,
+    remembered: Gate,
+}
+
+#[derive(Default)]
+struct Gate(Mutex<Option<GateEnds>>);
+
+type GateEnds = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+
+impl Gate {
+    /// The next call reports on the first end and waits for the second.
+    fn hold(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (entered, at_gate) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        *self.0.lock().unwrap() = Some((entered, released));
+        (at_gate, release)
+    }
+
+    fn pass(&self) {
+        let gate = self.0.lock().unwrap().take();
+        if let Some((entered, released)) = gate {
+            let _ = entered.send(());
+            let _ = released.recv_timeout(WAIT);
+        }
+    }
 }
 
 type Parked = std::collections::BTreeMap<String, (Session, Remembered)>;
@@ -161,6 +192,7 @@ impl Platform for TestPlatform {
     }
 
     fn save_session(&self, session: &Session) -> zalo_client::Result<()> {
+        self.gates.save_session.pass();
         *self.store.lock().unwrap() = Some(session.clone());
         Ok(())
     }
@@ -173,6 +205,7 @@ impl Platform for TestPlatform {
     }
 
     fn remembered(&self) -> Vec<Remembered> {
+        self.gates.remembered.pass();
         let parked = self.parked.lock().unwrap();
         parked.values().map(|(_, label)| label.clone()).collect()
     }
@@ -330,6 +363,7 @@ struct Harness {
     store: Arc<Mutex<Option<Session>>>,
     /// The other remembered accounts.
     parked: Arc<Mutex<Parked>>,
+    gates: Arc<Gates>,
     cleared: Arc<std::sync::atomic::AtomicUsize>,
     rt: tokio::runtime::Runtime,
     /// The platform's data directory (sync key, synced history).
@@ -429,8 +463,10 @@ impl Harness {
         prepare(dir.path());
         let cleared = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let parked: Arc<Mutex<Parked>> = Arc::default();
+        let gates: Arc<Gates> = Arc::default();
         let platform = TestPlatform {
             parked: parked.clone(),
+            gates: gates.clone(),
             store: store.clone(),
             cleared: cleared.clone(),
             device: device.clone(),
@@ -451,6 +487,7 @@ impl Harness {
             server,
             store,
             parked,
+            gates,
             cleared,
             rt: tokio::runtime::Builder::new_current_thread()
                 .enable_all()

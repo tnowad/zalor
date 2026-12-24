@@ -13,6 +13,15 @@ fn cached(root: &Path, uid: &str) -> Option<Box<Snapshot>> {
     crate::cache::load(&crate::cache::path_for(root, uid)?).map(Box::new)
 }
 
+/// Stops what an ended sign-in of an account being removed is still writing: waits for the
+/// writes under way, and none starts after.
+fn silence(fence: &Fence, writers: &[list_store::Writer]) {
+    fence.mute();
+    fence.close();
+    fence.wait();
+    writers.iter().for_each(list_store::Writer::close);
+}
+
 impl<P: Platform> Runner<P> {
     /// Reports the accounts other than the signed-in one.
     pub(in crate::real) async fn announce_accounts(&mut self) {
@@ -202,9 +211,7 @@ impl<P: Platform> Runner<P> {
         self.ended = kept;
         let removed = blocking(move || {
             for (_, fence, writers) in &gone {
-                fence.mute();
-                fence.wait();
-                writers.iter().for_each(list_store::Writer::close);
+                silence(fence, writers);
             }
             // Noted first, as at sign-out.
             sign_out::owe(&*p, &target);
@@ -237,5 +244,23 @@ impl<P: Platform> Runner<P> {
         let uid = label.uid.clone();
         self.profile = Some(label);
         let _ = tokio::task::spawn_blocking(move || p.unpark_session(&uid)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_accounts_late_writers_write_nothing() {
+        let (fence, writer) = (Fence::default(), list_store::Writer::default());
+        // Taken before the removal, run after it.
+        let ticket = writer.ticket();
+        silence(&fence, std::slice::from_ref(&writer));
+        let mut wrote = false;
+        writer.run(ticket, || wrote = true);
+        assert!(!wrote);
+        assert!(fence.write(|| ()).is_none());
+        assert!(fence.write_unless_signed_out(|| ()).is_none());
     }
 }

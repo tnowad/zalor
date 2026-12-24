@@ -6,6 +6,17 @@ use super::*;
 
 /// The calls of a QR login that ends signed in as `uid`, and of the chat list after it.
 pub(super) fn qr_login_replies(http: &ScriptedTransport, uid: &str) {
+    qr_confirm_replies(http, uid);
+    http.push_ok(
+        &url::<GetMe>(),
+        200,
+        &ok(&json!({"profile": {"userId": uid, "displayName": "Tôi"}})),
+    );
+    chat_list_replies(http);
+}
+
+/// The QR login itself, up to the stored session.
+pub(super) fn qr_confirm_replies(http: &ScriptedTransport, uid: &str) {
     http.push_ok(
         &format!("{AUTH}/api/login/getServerInfo"),
         200,
@@ -37,12 +48,6 @@ pub(super) fn qr_login_replies(http: &ScriptedTransport, uid: &str) {
             "zpw_ws": [WS]}),
         ),
     );
-    http.push_ok(
-        &url::<GetMe>(),
-        200,
-        &ok(&json!({"profile": {"userId": uid, "displayName": "Tôi"}})),
-    );
-    chat_list_replies(http);
 }
 
 pub(super) fn session_expired_events(h: &Harness) -> usize {

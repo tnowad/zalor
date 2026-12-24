@@ -6,7 +6,7 @@ use zalor_model::{AccountsCommand, RememberedAccount};
 
 use zalo_client::api::unverified::SendText;
 
-use super::expiry::qr_login_replies;
+use super::expiry::{qr_confirm_replies, qr_login_replies};
 use super::*;
 
 const OTHER: &str = "222";
@@ -194,6 +194,128 @@ fn logging_out_leaves_a_login_another_process_stored() {
         seen.iter()
             .any(|e| matches!(e, ClientEvent::LoggedOut { .. }))
     });
+    assert_eq!(
+        h.store.lock().unwrap().as_ref().map(|s| s.uid.clone()),
+        Some(OTHER.into())
+    );
+}
+
+/// A QR login that finishes while another account is being switched to belongs to the screen
+/// that goes away.
+#[test]
+fn a_login_finished_during_a_switch_does_not_take_over() {
+    let (mut h, _conn) = restored();
+    h.send(Command::Accounts(AccountsCommand::Add));
+    h.run_until("the sign-in screen", |s, _| {
+        s.account().is_none() && others(s) == [UID]
+    });
+    let confirm = h.http.hold(CFIRM);
+    qr_confirm_replies(&h.http, "333");
+    let command = h.state.start_qr_login();
+    h.send(command);
+    // The switch stands still while the login finishes behind it.
+    let (at_gate, switch_on) = h.gates.remembered.hold();
+    h.send(Command::Accounts(AccountsCommand::Switch(UserId::new(UID))));
+    at_gate.recv_timeout(WAIT).expect("the switch");
+    let (saving, saved) = h.gates.save_session.hold();
+    let _ = confirm.send(());
+    saving.recv_timeout(WAIT).expect("the login");
+    let _ = saved.send(());
+    let deadline = Instant::now() + WAIT;
+    while h
+        .store
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_none_or(|s| s.uid != "333")
+    {
+        assert!(Instant::now() < deadline, "the login was not stored");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Only the profile is scripted: the chat list is not what is looked at here.
+    me_is(&h.http, UID);
+    let _ = switch_on.send(());
+    h.run_until("the chosen account", |_, seen| {
+        let after = seen
+            .iter()
+            .rev()
+            .take_while(|e| !matches!(e, ClientEvent::AccountSwitched { .. }));
+        after
+            .into_iter()
+            .any(|e| matches!(e, ClientEvent::LoggedIn(a) if a.user_id.as_str() == UID))
+    });
+    // Questions asked and answered afterwards, so the client has been past the login. The
+    // switch reports the accounts twice itself.
+    let reports = |seen: &[ClientEvent]| {
+        seen.iter()
+            .rev()
+            .take_while(|e| !matches!(e, ClientEvent::AccountSwitched { .. }))
+            .filter(|e| matches!(e, ClientEvent::Accounts(_)))
+            .count()
+    };
+    h.run_until("the switch's reports", |_, seen| reports(seen) >= 2);
+    for asked in 1..=3 {
+        h.send(Command::Accounts(AccountsCommand::Remove(UserId::new(
+            "999",
+        ))));
+        h.run_until("the answer", |_, seen| reports(seen) >= 2 + asked);
+    }
+    assert_eq!(h.state.account().map(|a| a.user_id.as_str()), Some(UID));
+    // Signed in once at the start and once after the switch: never for the login.
+    assert_eq!(h.http.requests_to(&url::<GetMe>()).len(), 2);
+    assert!(
+        !h.seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::LoggedIn(a) if a.user_id.as_str() == "333"))
+    );
+}
+
+/// The to-do setting is saved with the session when it arrives: not over the account that is
+/// switched to meanwhile.
+#[test]
+fn a_setting_being_saved_does_not_land_over_the_next_account() {
+    let device = device();
+    let mut session = stored_session(&device);
+    session.task_setting = None;
+    let server_info = format!("{AUTH}/api/login/getServerInfo");
+    let mut release = None;
+    let mut h = Harness::start(Some(session), &device, |http| {
+        release = Some(http.hold(&server_info));
+        http.route(&server_info, |_| {
+            Ok(reply(ok(&json!({
+                "zpw_service_map_v3": service_map(),
+                "setttings": {"features": {"task_setting": {"enable_feature": 1}}},
+            }))))
+        });
+        me_reply(http);
+        chat_list_replies(http);
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    remember_other(&h);
+    let (saving, saved) = h.gates.save_session.hold();
+    let _ = release.expect("held").send(());
+    saving.recv_timeout(WAIT).expect("the save");
+    me_is(&h.http, OTHER);
+    chat_list_replies(&h.http);
+    h.send(Command::Accounts(AccountsCommand::Switch(UserId::new(
+        OTHER,
+    ))));
+    // Nothing of the switch happens while the save is under way. (A switch that does not wait
+    // is there at once; a slow machine can only make this pass when it should not.)
+    let until = Instant::now() + Duration::from_millis(300);
+    while let Ok(event) = h
+        .events
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+    {
+        h.seen.push(event);
+    }
+    let waited = !h
+        .seen
+        .iter()
+        .any(|e| matches!(e, ClientEvent::AccountSwitched { .. }));
+    let _ = saved.send(());
+    assert!(waited, "switched over a session being saved");
+    h.run_until("the other account", signed_in_as(OTHER));
     assert_eq!(
         h.store.lock().unwrap().as_ref().map(|s| s.uid.clone()),
         Some(OTHER.into())
