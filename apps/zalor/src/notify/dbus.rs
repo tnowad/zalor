@@ -223,9 +223,10 @@ mod imp {
             .interface(NOTIFICATIONS)?
             .member("ActivationToken")?
             .build();
+        let queries = Connection::session()?;
         for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
             let message = message?;
-            if !sent_by_owner_of(conn, &message.header(), NOTIFICATIONS) {
+            if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");
                 continue;
             }
@@ -246,9 +247,10 @@ mod imp {
             .interface(NOTIFICATIONS)?
             .member("NotificationReplied")?
             .build();
+        let queries = Connection::session()?;
         for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
             let message = message?;
-            if !sent_by_owner_of(conn, &message.header(), NOTIFICATIONS) {
+            if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");
                 continue;
             }
@@ -347,6 +349,10 @@ mod imp {
             };
             reply(&forger, None, "forged, to everyone");
             reply(&forger, Some(&name), "forged, to us");
+            // More than the listener's queue holds, all while it asks who owns the name.
+            for _ in 0..500 {
+                reply(&forger, Some(&name), "forged, a flood");
+            }
             thread::sleep(Duration::from_millis(200));
             reply(&server, None, "typed");
             assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "typed");

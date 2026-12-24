@@ -120,8 +120,9 @@ mod linux {
             .name("zalor-logind".into())
             .spawn(move || {
                 let followed = Connection::system()
+                    .and_then(|conn| Ok((conn, Connection::system()?)))
                     .map_err(Into::into)
-                    .and_then(|conn| logind_loop(&conn, &login));
+                    .and_then(|(conn, queries)| logind_loop(&conn, &queries, &login));
                 if let Err(e) = followed {
                     log::debug!("not following logind (no systemd-logind or elogind?): {e}");
                 }
@@ -192,7 +193,12 @@ mod linux {
         }
     }
 
-    fn logind_loop(conn: &Connection, actions: &Actions) -> Result<(), Box<dyn std::error::Error>> {
+    /// `queries` is a second connection, for what is asked while `conn`'s signals are read.
+    fn logind_loop(
+        conn: &Connection,
+        queries: &Connection,
+        actions: &Actions,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // Subscribe before anything else so no signal slips by.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
@@ -223,7 +229,7 @@ mod linux {
         for message in signals {
             let message = message?;
             let header = message.header();
-            if !sent_by_owner_of(conn, &header, LOGIN1) {
+            if !sent_by_owner_of(queries, &header, LOGIN1) {
                 log::debug!("ignoring a signal that is not logind's");
                 continue;
             }
@@ -324,7 +330,10 @@ mod linux {
                 quit: count(&quits),
                 lock: Box::new(|| {}),
             };
-            thread::spawn(move || logind_loop(&ours, &actions).map_err(|e| e.to_string()));
+            let queries = Connection::session().unwrap();
+            thread::spawn(move || {
+                logind_loop(&ours, &queries, &actions).map_err(|e| e.to_string())
+            });
             thread::sleep(Duration::from_millis(500));
 
             let forger = Connection::session().unwrap();

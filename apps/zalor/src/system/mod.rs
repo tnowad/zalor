@@ -57,6 +57,9 @@ pub fn mako_mode_is_dnd(output: &str) -> bool {
 /// Whether a signal comes from whoever owns `name` now. A match rule cannot promise that: a
 /// signal sent straight to our connection arrives whatever the rules say, from any user on the
 /// system bus and any program on the session bus.
+///
+/// `conn` must not be the connection the signal is being read from: a reply can wait behind that
+/// one's full signal queue, and then neither moves.
 #[cfg(target_os = "linux")]
 pub fn sent_by_owner_of(
     conn: &zbus::blocking::Connection,
