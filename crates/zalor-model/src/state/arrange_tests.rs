@@ -230,7 +230,7 @@ fn a_snooze_of_a_chat_not_loaded_yet_is_kept_for_it() {
 #[test]
 fn undo_takes_back_its_own_change_only() {
     let mut s = signed_in();
-    let (a, b, c) = (ConvId::new("u:a"), ConvId::new("g:b"), ConvId::new("u:c"));
+    let (snoozed, archived, chosen) = (ConvId::new("u:a"), ConvId::new("g:b"), ConvId::new("u:c"));
     let folder = s
         .arrange(|x| {
             x.put_folder(Folder {
@@ -240,28 +240,31 @@ fn undo_takes_back_its_own_change_only() {
         })
         .flatten()
         .unwrap();
-    s.snooze_chat(&a, Timestamp(100));
+    s.snooze_chat(&snoozed, Timestamp(100));
     let before = s.arrangement().clone();
-    s.set_archived(&a, true);
-    s.set_archived(&b, true);
-    s.arrange(|x| x.folders[0].rules.chats.insert(c.clone()));
+    s.set_archived(&snoozed, true);
+    s.set_archived(&archived, true);
+    s.arrange(|x| x.folders[0].rules.chats.insert(chosen.clone()));
     let after = s.arrangement().clone();
     // Later: a message is snoozed, a folder renamed and another chat put in it, and one of
     // the archived chats taken back and snoozed.
-    s.snooze_message(&c, &MsgId::new("m"), Timestamp(500));
+    s.snooze_message(&chosen, &MsgId::new("m"), Timestamp(500));
     s.arrange(|x| {
         x.folders[0].name = "G".into();
-        x.folders[0].rules.chats.insert(a.clone());
+        x.folders[0].rules.chats.insert(snoozed.clone());
     });
-    s.snooze_chat(&b, Timestamp(900));
+    s.snooze_chat(&archived, Timestamp(900));
     s.arrange(|x| x.revert(&before, &after));
-    assert!(!s.is_archived(&a));
-    assert_eq!(s.arrangement().snoozed.get(&a), Some(&Timestamp(100)));
-    assert_eq!(s.arrangement().snoozed.get(&b), Some(&Timestamp(900)));
+    assert!(!s.is_archived(&snoozed));
+    assert_eq!(s.arrangement().snoozed.get(&snoozed), Some(&Timestamp(100)));
+    assert_eq!(
+        s.arrangement().snoozed.get(&archived),
+        Some(&Timestamp(900))
+    );
     assert_eq!(s.arrangement().messages.len(), 1);
     let f = s.arrangement().folder(folder).unwrap();
     assert_eq!(f.name, "G");
-    assert_eq!(f.rules.chats, [a].into());
+    assert_eq!(f.rules.chats, [snoozed].into());
 }
 
 #[test]

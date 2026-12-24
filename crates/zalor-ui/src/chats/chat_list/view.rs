@@ -111,10 +111,12 @@ pub(crate) fn slot_name(state: &State, slot: Slot) -> (Cow<'static, str>, &'stat
         Slot::Focused => (t("chats.all").into(), icons::CHAT_CIRCLE),
         Slot::Other => (t("chats.other").into(), icons::CHAT_CIRCLE_DOTS),
         Slot::MediaBox => (t("mediabox.title").into(), icons::FOLDER),
-        Slot::Folder(id) => state.arrangement().folder(id).map_or_else(
-            || (Cow::Borrowed(""), icons::FOLDER),
-            |f| (f.name.clone().into(), folder_icon(f.icon)),
-        ),
+        Slot::Folder(id) => state
+            .arrangement()
+            .folder(id)
+            .map_or((Cow::Borrowed(""), icons::FOLDER), |f| {
+                (f.name.clone().into(), folder_icon(f.icon))
+            }),
     }
 }
 
