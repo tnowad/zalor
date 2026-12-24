@@ -4,6 +4,7 @@
 //! The PC client offers preset windows and a full schedule picker; zalor asks for the two times
 //! of day, which is what a rule's `startTime`/`endTime` mean. The same time twice is "all day".
 
+use crate::components::text_area::TextArea;
 use chrono::{Duration, NaiveDateTime, NaiveTime};
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::auto_reply::MAX_PICKED;
@@ -229,13 +230,11 @@ impl AutoReplyUi {
             return;
         };
         let p = theme::palette(ui);
-        ui.add(
-            egui::TextEdit::multiline(&mut ed.rule.content)
-                .hint_text(t("autoreply.placeholder"))
-                .char_limit(zalor_model::auto_reply::MAX_CONTENT)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY),
-        );
+        let hint = t("autoreply.placeholder");
+        TextArea::new("auto-reply-content", hint, &mut ed.rule.content)
+            .hint(hint)
+            .char_limit(zalor_model::auto_reply::MAX_CONTENT)
+            .show(ui);
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {

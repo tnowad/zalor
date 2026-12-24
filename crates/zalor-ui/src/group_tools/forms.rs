@@ -7,6 +7,7 @@
 //! - "Create note" / "Edit note": content (3000 characters) and "Pin to the top of the chat".
 
 use crate::components::scroll::finger_scroll;
+use crate::components::tabs;
 use crate::i18n::{t, tf};
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
@@ -300,13 +301,14 @@ fn reminder_form(
         heading(ui, t("tools.repeat"));
         repeat_row(ui, form, at);
         heading(ui, t("tools.icon"));
-        ui.horizontal_wrapped(|ui| {
-            for e in EMOJI {
-                if ui.selectable_label(form.emoji == e, e).clicked() {
-                    e.clone_into(&mut form.emoji);
-                }
-            }
-        });
+        let icons = EMOJI.map(|e| (e, e));
+        let mut icon = EMOJI
+            .into_iter()
+            .find(|e| *e == form.emoji)
+            .unwrap_or_default();
+        if tabs::show_wrapped(ui, "reminder-icon", &icons, &mut icon) {
+            icon.clone_into(&mut form.emoji);
+        }
         if group {
             heading(ui, t("tools.audience"));
             let audience = [(false, t("tools.everyone")), (true, t("tools.only_me"))];

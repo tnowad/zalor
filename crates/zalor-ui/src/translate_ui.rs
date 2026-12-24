@@ -2,6 +2,9 @@
 //! and the translation with its language choice and copy button. The PC shows the translation
 //! under the bubble; here it is a dialog.
 
+use crate::components::button::Button;
+use crate::components::{loading, tabs};
+use crate::tokens::text;
 use egui::{Context, RichText, Ui};
 use zalor_model::ConvId;
 use zalor_model::translate::{TransLang, Translation, TranslationStatus};
@@ -106,10 +109,10 @@ fn consent(ui: &mut Ui) -> Option<Choice> {
             ui.label(t("translate.consent_desc"));
             ui.add_space(12.0);
             ui.horizontal(|ui| {
-                if ui.button(t("translate.allow")).clicked() {
+                if Button::primary(t("translate.allow")).show(ui).clicked() {
                     choice = Some(Choice::Allow);
                 }
-                if ui.button(t("translate.cancel")).clicked() {
+                if Button::secondary(t("translate.cancel")).show(ui).clicked() {
                     choice = Some(Choice::Close);
                 }
             });
@@ -128,10 +131,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
                 .show(ui, |ui| {
                     match &translation.status {
                         TranslationStatus::Translating => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(t("translate.translating"));
-                            });
+                            loading::compact(ui, Some(t("translate.translating")));
                         }
                         TranslationStatus::Done(text) => {
                             ui.add(egui::Label::new(text).wrap());
@@ -148,34 +148,28 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
             if matches!(translation.status, TranslationStatus::Done(_)) {
                 ui.label(
                     RichText::new(t("translate.by"))
-                        .size(12.0)
+                        .size(text::CAPTION)
                         .color(p.text_secondary),
                 );
             }
             ui.add_space(8.0);
             let targets = TransLang::targets(translation.source);
             if targets.len() > 1 {
-                ui.horizontal(|ui| {
-                    ui.label(t("translate.to"));
-                    for &lang in targets {
-                        if ui
-                            .selectable_label(translation.target == lang, t(lang_key(lang)))
-                            .clicked()
-                            && lang != translation.target
-                        {
-                            choice = Some(Choice::Translate(Some(lang)));
-                        }
-                    }
-                });
+                ui.label(t("translate.to"));
+                let choices: Vec<_> = targets.iter().map(|&l| (l, t(lang_key(l)))).collect();
+                let mut target = translation.target;
+                if tabs::show_wrapped(ui, "translate-to", &choices, &mut target) {
+                    choice = Some(Choice::Translate(Some(target)));
+                }
             }
             ui.horizontal(|ui| match &translation.status {
                 TranslationStatus::Done(text) => {
-                    if ui.button(t("translate.copy")).clicked() {
+                    if Button::secondary(t("translate.copy")).show(ui).clicked() {
                         ui.ctx().copy_text(text.clone());
                     }
                 }
                 TranslationStatus::Failed(_) => {
-                    if ui.button(t("translate.retry")).clicked() {
+                    if Button::secondary(t("translate.retry")).show(ui).clicked() {
                         choice = Some(Choice::Translate(Some(translation.target)));
                     }
                 }

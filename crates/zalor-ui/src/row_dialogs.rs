@@ -7,6 +7,7 @@
 //! model's command goes to the client through [`ModelCore::dispatch`].
 
 use crate::clock::{Duration, Instant};
+use crate::components::text_area::TextArea;
 
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::text::matches_search;
@@ -371,12 +372,10 @@ pub(crate) fn report_body(
         let reasons = ReportReason::ALL.map(|r| (r, t(r.label_key())));
         radio::show(ui, "report-reason", &reasons, reason);
         if *reason == ReportReason::Other {
-            ui.add(
-                egui::TextEdit::multiline(text)
-                    .hint_text(t("report.other_hint"))
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(3),
-            );
+            let hint = t("report.other_hint");
+            TextArea::new("report-other", hint, text)
+                .hint(hint)
+                .show(ui);
         }
         if let Some(ReportState::Failed(why)) = status {
             ui.label(RichText::new(why).color(p.error));

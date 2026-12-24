@@ -15,7 +15,9 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
+use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
+use crate::components::text_area::TextArea;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use egui::{Context, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use zalor_model::todo::{Section, Tab};
@@ -426,8 +428,9 @@ impl TodoUi {
                 tf("todo.more.accepted", &[("n", &accepted.to_string())]),
             ),
         ] {
-            if ui
-                .selectable_label(self.section == section, label)
+            let id = egui::Id::unique(("todo-section", &label));
+            if Radio::new(id, self.section == section, &label)
+                .show(ui)
                 .clicked()
             {
                 self.section = section;
@@ -714,12 +717,10 @@ impl TodoUi {
                         .enabled(ed.editing.is_none())
                         .show(ui, &options, &mut ed.conv);
                     ui.add_space(space::M);
-                    ui.add(
-                        egui::TextEdit::multiline(&mut ed.text)
-                            .hint_text(t("todo.editor.text_hint"))
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let hint = t("todo.editor.text_hint");
+                    TextArea::new("todo-text", hint, &mut ed.text)
+                        .hint(hint)
+                        .show(ui);
                     ui.add_space(space::XS);
                     TextField::new("todo-description", &mut ed.description)
                         .hint(t("todo.editor.desc_hint"))

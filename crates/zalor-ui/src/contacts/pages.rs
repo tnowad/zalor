@@ -714,9 +714,7 @@ fn find_body(
 fn my_qr(ui: &mut Ui, state: &State) {
     const SIDE: f32 = 200.0;
     match state.contacts().my_qr() {
-        None => {
-            ui.spinner();
-        }
+        None => loading::compact(ui, None),
         Some(url) => match crate::media::texture(ui, state, url) {
             Some(texture) => {
                 // A click opens it large, where it can be saved or copied.

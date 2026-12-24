@@ -19,7 +19,7 @@ use crate::components::button::Button;
 use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
-use crate::components::{tabs, touch_rows};
+use crate::components::{menu_body, tabs};
 use crate::i18n::{t, tf};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::tokens::{space, text};
@@ -395,7 +395,6 @@ impl StorageView {
 
 /// "Delete for me", as the PC's storage view deletes the message behind an item.
 fn delete_entry(ui: &mut Ui, conv: &ConvId, item: &Item, out: &mut Out) {
-    touch_rows(ui);
     if ui.button(t("gadmin.delete_for_me")).clicked() {
         out.delete.push((conv.clone(), item.uid));
         ui.close();
@@ -458,7 +457,7 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     item.name
                 ));
             if state.sharing_blocked(conv) {
-                response.context_menu(|ui| delete_entry(ui, conv, item, out));
+                response.context_menu(|ui| menu_body(ui, |ui| delete_entry(ui, conv, item, out)));
             } else if let Some(url) = &item.url {
                 if response
                     .clone()
@@ -468,19 +467,20 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
                 response.context_menu(|ui| {
-                    touch_rows(ui);
-                    if ui.button(t("gadmin.open")).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        ui.close();
-                    }
-                    if ui.button(t("gadmin.save")).clicked() {
-                        out.raw.push(Command::SaveFile {
-                            url: url.clone(),
-                            name: file_name(item),
-                        });
-                        ui.close();
-                    }
-                    delete_entry(ui, conv, item, out);
+                    menu_body(ui, |ui| {
+                        if ui.button(t("gadmin.open")).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            ui.close();
+                        }
+                        if ui.button(t("gadmin.save")).clicked() {
+                            out.raw.push(Command::SaveFile {
+                                url: url.clone(),
+                                name: file_name(item),
+                            });
+                            ui.close();
+                        }
+                        delete_entry(ui, conv, item, out);
+                    });
                 });
             }
         }
@@ -529,7 +529,7 @@ fn file_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
                 out.open_file = Some((url.clone(), file_name(item)));
             }
         });
-    response.context_menu(|ui| delete_entry(ui, conv, item, out));
+    response.context_menu(|ui| menu_body(ui, |ui| delete_entry(ui, conv, item, out)));
 }
 
 fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Out) {
@@ -547,15 +547,16 @@ fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     response.context_menu(|ui| {
-        touch_rows(ui);
-        if ui.button(t("gadmin.open")).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            ui.close();
-        }
-        if !state.sharing_blocked(conv) && ui.button(t("gadmin.copy_link")).clicked() {
-            ui.ctx().copy_text(url.clone());
-            ui.close();
-        }
-        delete_entry(ui, conv, item, out);
+        menu_body(ui, |ui| {
+            if ui.button(t("gadmin.open")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                ui.close();
+            }
+            if !state.sharing_blocked(conv) && ui.button(t("gadmin.copy_link")).clicked() {
+                ui.ctx().copy_text(url.clone());
+                ui.close();
+            }
+            delete_entry(ui, conv, item, out);
+        });
     });
 }
