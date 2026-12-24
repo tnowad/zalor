@@ -508,21 +508,85 @@ fn contact(c: &Value, p: &Value) -> Contact {
     }
 }
 
-/// `content.params` (or `content`) `{latitude, longitude}` / `{lat, long}`.
+/// Longest place name and address kept, in characters.
+const MAX_PLACE_NAME: usize = 120;
+const MAX_ADDRESS: usize = 300;
+
+/// A line of somebody else's text: no control or direction characters, at most `max` long.
+fn one_line(text: &str, max: usize) -> String {
+    let kept: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(max)
+        .collect();
+    kept.trim().to_owned()
+}
+
+/// `text` when it is a number within `limit` of zero.
+fn coordinate(text: &str, limit: f64) -> Option<String> {
+    let text = text.trim();
+    (text.len() <= 32
+        && text
+            .parse::<f64>()
+            .is_ok_and(|v| (-limit..=limit).contains(&v)))
+    .then(|| text.to_owned())
+}
+
+/// `content.params` (or `content`) `{latitude, longitude}` / `{lat, long}`, `content.title` and
+/// `content.description`. `content.href` (a map link) is never used: zalor builds its own from
+/// the numbers.
 fn location(c: &Value, p: &Value) -> Location {
     let pick = |keys: &[&str]| {
         let v = first(p, keys);
         if v.is_empty() { first(c, keys) } else { v }
     };
+    let (lat, lng) = coordinate(&pick(&["latitude", "lat"]), 90.0)
+        .zip(coordinate(&pick(&["longitude", "long", "lng"]), 180.0))
+        .unwrap_or_default();
+    let label = one_line(&s(c, "title"), MAX_PLACE_NAME);
+    let mut address = one_line(&s(c, "description"), MAX_ADDRESS);
+    if address == label {
+        address.clear();
+    }
+    let thumb = s(c, "thumb");
+    let thumb = if crate::http::is_zalo_picture(&thumb) {
+        thumb
+    } else {
+        String::new()
+    };
     Location {
-        lat: pick(&["latitude", "lat"]),
-        lng: pick(&["longitude", "long", "lng"]),
-        label: first(c, &["title", "description"]),
+        lat,
+        lng,
+        label,
+        address,
+        thumb,
+        ..Location::default()
     }
 }
 
-/// The title of a live location or live video that has none of its own.
-pub const LIVE_LOCATION_LABEL: &str = "Live location";
+/// `chat.msg.update`: a change to an earlier message, never a row of its own (Android,
+/// docs/re/android-endpoints.md). Only `live.location.end` is followed.
+fn msg_update(c: &Value, p: &Value) -> Content {
+    let ends = if s(c, "action") == "live.location.end" {
+        s(p, "globalMsgId")
+    } else {
+        String::new()
+    };
+    let at = location(c, p);
+    Content::Location(Location {
+        lat: at.lat,
+        lng: at.lng,
+        live: true,
+        update_of: Some(ends),
+        ..Location::default()
+    })
+}
+
+/// The title of a live video that has none of its own.
 pub const LIVE_VIDEO_LABEL: &str = "Live video";
 
 /// `chat.video.live.msg`: a link to the stream's playback (or, while it runs, live) address.
@@ -631,17 +695,12 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> 
             }
         }
         "chat.video.live.msg" => live_video(content, &params).unwrap_or_else(|| unsupported(kind)),
-        // Where someone sharing their live location is; `action` also reports the end.
-        "chat.livelocation" => {
-            let mut l = location(content, &params);
-            if l.lat.is_empty() || l.lng.is_empty() {
-                return unsupported(kind);
-            }
-            if l.label.is_empty() {
-                LIVE_LOCATION_LABEL.clone_into(&mut l.label);
-            }
-            Content::Location(l)
-        }
+        // Someone's live location: what else it holds (how long, later positions) is not known.
+        "chat.livelocation" => Content::Location(Location {
+            live: true,
+            ..location(content, &params)
+        }),
+        "chat.msg.update" => msg_update(content, &params),
         // A new shared chat theme: nothing to show but the fact (no card of its picture).
         "chat.sync.theme" => unsupported(kind),
         "chat.todo" => {

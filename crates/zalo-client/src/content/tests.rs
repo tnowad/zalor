@@ -298,7 +298,8 @@ fn location() {
         Content::Location(Location {
             lat: "21.0285".into(),
             lng: "105.8542".into(),
-            label: "Hồ Gươm".into()
+            label: "Hồ Gươm".into(),
+            ..Location::default()
         })
     );
 }
@@ -905,13 +906,8 @@ fn phone_only_types() {
         "chat.livelocation",
         json!({"params": "{\"lat\":21.0,\"long\":105.8}"}),
     );
-    assert!(matches!(content(&here), Content::Location(l) if l.label == LIVE_LOCATION_LABEL));
-    for kind in [
-        "chat.video.memo",
-        "chat.video.live.msg",
-        "chat.livelocation",
-        "chat.sync.theme",
-    ] {
+    assert!(matches!(content(&here), Content::Location(l) if l.live && l.lat == "21.0"));
+    for kind in ["chat.video.memo", "chat.video.live.msg", "chat.sync.theme"] {
         let empty = web(kind, json!({"title": "x", "params": "{}"}));
         assert_eq!(
             content(&empty),
@@ -1038,4 +1034,55 @@ fn deeply_nested_content_does_not_overflow_the_stack() {
         }
     }
     assert!(serde_json::from_str::<Value>(&deep).is_err());
+}
+
+#[test]
+fn a_place_keeps_only_what_is_a_place() {
+    let place = web(
+        "chat.location.new",
+        json!({
+            "title": "Cafe\u{202e}\n\u{7}" , "description": "x".repeat(5_000),
+            "href": "file:///etc/passwd", "thumb": "https://evil.test/map.png",
+            "params": "{\"latitude\":91,\"longitude\":\"105.8\"}",
+        }),
+    );
+    let Content::Location(l) = content(&place) else {
+        panic!("a location");
+    };
+    assert_eq!((l.lat.as_str(), l.lng.as_str()), ("", ""));
+    assert_eq!(l.label, "Cafe");
+    assert_eq!(l.address.chars().count(), 300);
+    assert_eq!(l.thumb, "", "not Zalo's host");
+    for (thumb, kept) in [
+        ("https://s.zadn.vn/a.jpg", true),
+        ("http://s.zadn.vn/a.jpg", false),
+        ("https://zadn.vn.evil.test/a.jpg", false),
+        ("javascript:alert(1)", false),
+    ] {
+        let place = web(
+            "chat.location.new",
+            json!({"thumb": thumb, "params": {"latitude": "NaN", "longitude": "1"}}),
+        );
+        let Content::Location(l) = content(&place) else {
+            panic!("a location");
+        };
+        assert_eq!(!l.thumb.is_empty(), kept, "{thumb}");
+        assert_eq!(l.lat, "");
+    }
+}
+
+#[test]
+fn a_message_update_is_never_a_message() {
+    let end = web(
+        "chat.msg.update",
+        json!({"action": "live.location.end",
+               "params": "{\"globalMsgId\":123,\"lat\":21.5,\"long\":105.8}"}),
+    );
+    assert!(matches!(content(&end), Content::Location(l)
+        if l.update_of.as_deref() == Some("123") && l.lat == "21.5"));
+    let other = web(
+        "chat.msg.update",
+        json!({"action": "live.stream.end", "params": "{}"}),
+    );
+    assert!(matches!(content(&other), Content::Location(l) if l.update_of.as_deref() == Some("")));
 }

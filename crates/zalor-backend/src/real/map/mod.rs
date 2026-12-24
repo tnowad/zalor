@@ -20,7 +20,7 @@ use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::emoji_set::REACTION_EMOJI;
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
-    ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
+    ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, Live, LocalId, Location,
     MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
     RichText, SpecialChat, Sticker, Timestamp, Urgency, UserId,
 };

@@ -172,6 +172,10 @@ fn menu_list(
         actions.push(LogAction::SaveToMyDocs(m.uid));
         ui.close();
     }
+    if matches!(m.body, MessageBody::Location(_)) && ui.button(t("place.view")).clicked() {
+        crate::place_ui::request(ui.ctx(), m.uid);
+        ui.close();
+    }
     if let Some(url) = &found.link {
         if ui.button(t("msg.open_link")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));

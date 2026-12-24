@@ -485,7 +485,8 @@ pub(super) fn layout_group(
         visual = Visual::Card { size: vec2(w, h) };
         None
     } else if let Visual::Card { .. } = visual {
-        let card = parts::card_layout(painter, p, &m.body, inner_max);
+        let sharer = crate::place_ui::sharer(state, m);
+        let card = parts::card_layout(painter, p, &m.body, inner_max, &sharer);
         visual = Visual::Card {
             size: card.as_ref().map_or(Vec2::ZERO, |c| c.size),
         };

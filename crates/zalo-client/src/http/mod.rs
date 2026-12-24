@@ -32,6 +32,13 @@ pub use cookies::{APP_COOKIE_DOMAINS, APP_COOKIE_TTL_SECS, CookieJar, StoredCook
 pub use multipart::{Multipart, Part};
 pub use reqwest_transport::ReqwestTransport;
 
+/// Whether `text` is an HTTPS address on one of Zalo's own hosts: a picture there may be
+/// loaded unasked without telling anybody new about it.
+pub(crate) fn is_zalo_picture(text: &str) -> bool {
+    url::Url::parse(text)
+        .is_ok_and(|u| u.scheme() == "https" && reqwest_transport::is_zalo_host(&u))
+}
+
 use zalo_proto::session as envelope;
 
 use crate::codec::{EncodedParams, Params, RequestCodec};

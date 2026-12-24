@@ -202,9 +202,18 @@ zalo_redact::redacted_debug!(
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Location {
+    /// Empty, like `lng`, when what was sent is not a place.
     pub lat: String,
     pub lng: String,
     pub label: String,
+    pub address: String,
+    /// A preview picture on one of Zalo's own hosts.
+    pub thumb: String,
+    /// `chat.livelocation`, and the updates of one.
+    pub live: bool,
+    /// Set on a `chat.msg.update`: the global id of the message whose sharing it ends, empty
+    /// for an update zalor ignores. Never a message of its own.
+    pub update_of: Option<String>,
 }
 
 zalo_redact::redacted_debug!(

@@ -429,6 +429,7 @@ impl MessageBody {
             Self::Call(c) => c.marker(),
             Self::Link(l) => tagged("Link", if l.title.is_empty() { &l.url } else { &l.title }),
             Self::Contact(c) => tagged("Contact", &c.name),
+            Self::Location(l) if l.live.is_some() => "[Live location]".to_owned(),
             Self::Location(l) => tagged("Location", &l.label),
             Self::Poll(p) => match &p.event {
                 Some(e) => crate::system_line::preview(e),

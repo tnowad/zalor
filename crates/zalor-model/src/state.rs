@@ -28,6 +28,7 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 pub use guard::Rejected;
+pub use message::live_location::fold_live_updates;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
 pub use snapshot::{
@@ -217,6 +218,8 @@ pub struct State {
     history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
+    /// Ends of live locations whose message is not here yet, oldest first.
+    live_ends: std::collections::VecDeque<(ConvId, message::live_location::LiveEnd)>,
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,

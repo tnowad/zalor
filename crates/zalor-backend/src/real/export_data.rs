@@ -37,6 +37,7 @@ pub fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<Incomin
         .map(|m| map::incoming(&to_group_msg(&synced, m, uid), uid))
         .collect();
     messages.sort_by_key(|m| m.ts);
+    zalor_model::fold_live_updates(&mut messages);
     messages
 }
 

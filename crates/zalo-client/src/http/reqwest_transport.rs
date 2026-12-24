@@ -332,7 +332,7 @@ fn message_without_query(e: &reqwest::Error) -> String {
 }
 
 /// The domains Zalo serves its API, login and chat from.
-fn is_zalo_host(url: &Url) -> bool {
+pub(super) fn is_zalo_host(url: &Url) -> bool {
     const DOMAINS: [&str; 6] = [
         "zalo.me",
         "zaloapp.com",
