@@ -39,6 +39,8 @@ struct Hub {
     board: Board,
     network: NetworkGate,
     signed_in: bool,
+    /// The app lock, as last reported.
+    locked: bool,
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
     ringing: Option<(u32, String)>,
@@ -73,6 +75,7 @@ pub(crate) fn start(
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let prefs = stored.to_prefs();
+    zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
     i18n::set_language(prefs.effective_language());
 
@@ -176,8 +179,14 @@ impl NoticeSink for Sink {
     fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
         let (now_ms, _) = notify_rules::local_now();
         let locked = zalor_ui::app_lock_ui::is_locked();
+        let pending = model().map_or_else(Vec::new, |(model, ..)| {
+            model.lock().state().pending_mute_updates().to_vec()
+        });
         let (allowed, silent) = hub(|h| {
-            let rules = Rules::from_prefs(&h.prefs);
+            let mutes =
+                mobile_notify::mutes_with_pending(&h.prefs.mutes, &pending, h.prefs.mutes_synced);
+            let mut rules = Rules::from_prefs(&h.prefs);
+            rules.mutes = &mutes;
             (rules.call_allowed(&notice, now_ms), !h.prefs.notify.sound)
         });
         let (mut title, text) = notify_rules::call_content(&notice);
@@ -211,6 +220,18 @@ impl NoticeSink for Sink {
 
 /// Signed in or out, and which conversations are still unread.
 fn apply_status(status: &ShellStatus) {
+    let engaged = hub(|h| {
+        let engaged = status.locked && !h.locked;
+        h.locked = status.locked;
+        if engaged {
+            h.board.clear();
+        }
+        engaged
+    });
+    if engaged {
+        // What is on screen was written before the lock.
+        cancel_all();
+    }
     let (read, signed_in, changed, open) = hub(|h| {
         let changed = h.signed_in != status.signed_in;
         h.signed_in = status.signed_in;
@@ -237,10 +258,7 @@ fn apply_status(status: &ShellStatus) {
         if signed_in {
             ask_permission(false);
         } else {
-            call_java("cancelAll", |env, object| {
-                env.call_method(object, jni_str!("cancelAll"), jni_sig!("()V"), &[])?;
-                Ok(())
-            });
+            cancel_all();
         }
     }
 }
@@ -364,6 +382,13 @@ fn show(post: &Post, silent: bool) {
                 JValue::Bool(silent),
             ],
         )?;
+        Ok(())
+    });
+}
+
+fn cancel_all() {
+    call_java("cancelAll", |env, object| {
+        env.call_method(object, jni_str!("cancelAll"), jni_sig!("()V"), &[])?;
         Ok(())
     });
 }

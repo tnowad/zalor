@@ -159,6 +159,8 @@ zalo_redact::redacted_debug!(struct Post { conv, group, actions, alert });
 struct Thread {
     lines: VecDeque<Line>,
     alerted: Option<Instant>,
+    /// Whether the last message's text could show.
+    preview: bool,
 }
 
 /// The conversation notifications on screen.
@@ -201,10 +203,11 @@ impl Board {
             (conv_name, sender_name)
         };
         let thread = self.threads.entry(conv.clone()).or_default();
-        // Nothing written before the lock stays readable.
-        if hidden {
+        // Nothing written before the lock, or before previews were turned off, stays readable.
+        if hidden || (thread.preview && !preview) {
             thread.lines.clear();
         }
+        thread.preview = preview;
         thread.lines.push_back(Line {
             sender,
             text,
@@ -235,6 +238,11 @@ impl Board {
         let read = newly_read(&self.unread, now);
         self.unread = now.to_vec();
         read.into_iter().filter(|conv| self.remove(conv)).collect()
+    }
+
+    /// Forgets every notification (the app lock engaged).
+    pub fn clear(&mut self) {
+        self.threads.clear();
     }
 
     /// Forgets `conv` (dismissed, read or replied to). Returns whether it was there.
@@ -349,6 +357,22 @@ mod tests {
         let mut board = Board::default();
         let post = board.push(notice("g", "secret"), false, false, Instant::now());
         assert!(!post.lines[0].text.contains("secret"));
+        // Turned off later: the text already held does not come back with the next message.
+        board.push(notice("h", "secret"), true, false, Instant::now());
+        let post = board.push(notice("h", "secret"), false, false, Instant::now());
+        assert!(post.lines.iter().all(|l| !l.text.contains("secret")));
+    }
+
+    #[test]
+    fn clearing_forgets_the_text() {
+        let mut board = Board::default();
+        let now = Instant::now();
+        board.push(notice("g", "one"), true, false, now);
+        board.clear();
+        assert_eq!(
+            board.push(notice("g", "two"), true, false, now).lines.len(),
+            1
+        );
     }
 
     #[test]
