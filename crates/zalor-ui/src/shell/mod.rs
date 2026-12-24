@@ -628,7 +628,29 @@ impl PendingNotice {
     }
 }
 
+impl CallNotice {
+    /// The notice as the system may draw it ([`zalor_model::storage::system_text`]).
+    pub(crate) fn tidied(mut self) -> Self {
+        if let Self::Incoming { peer_name, .. } = &mut self {
+            *peer_name = zalor_model::storage::system_text(peer_name);
+        }
+        self
+    }
+}
+
 impl MessageNotice {
+    /// The notice as the system may draw it ([`zalor_model::storage::system_text`]).
+    pub(crate) fn tidied(mut self) -> Self {
+        for text in [
+            &mut self.conv_name,
+            &mut self.sender_name,
+            &mut self.preview,
+        ] {
+            *text = zalor_model::storage::system_text(text);
+        }
+        self
+    }
+
     /// Empties everything that tells who wrote what if the chat is hidden.
     pub(crate) fn redacted_if_hidden(mut self, state: &State) -> Self {
         if state.is_hidden(&self.conv) {
