@@ -5,7 +5,7 @@ use egui::{RichText, Sense, Ui, vec2};
 use zalor_model::{ConvId, Gender, OfficialInfo, Relation, SpecialChat, State, UserId};
 
 use super::ContactsAction;
-use super::pages::{button, default_greeting, request_error_text};
+use super::pages::{default_greeting, request_error_text};
 use crate::components::button::Button;
 use crate::components::loading;
 use crate::components::text_area::TextArea;
@@ -213,7 +213,7 @@ impl ProfileDialog {
                 let mut close = false;
                 let blocked_now = contacts.is_blocked(&user);
                 ui.horizontal_wrapped(|ui| {
-                    if button(ui, t("contacts.message"), true, true).clicked() {
+                    if Button::primary(t("contacts.message")).show(ui).clicked() {
                         actions.push(ContactsAction::Message {
                             user: user.clone(),
                             name: name.clone(),
@@ -221,14 +221,22 @@ impl ProfileDialog {
                         });
                         close = true;
                     }
-                    if button(ui, t("ginvite.add_to_group"), false, !blocked_now).clicked() {
+                    if Button::secondary(t("ginvite.add_to_group"))
+                        .enabled(!blocked_now)
+                        .show(ui)
+                        .clicked()
+                    {
                         crate::group_invite::request(
                             ui.ctx(),
                             crate::group_invite::Request::AddToGroups(user.clone()),
                         );
                         close = true;
                     }
-                    if button(ui, t("ginvite.create_with"), false, !blocked_now).clicked() {
+                    if Button::secondary(t("ginvite.create_with"))
+                        .enabled(!blocked_now)
+                        .show(ui)
+                        .clicked()
+                    {
                         crate::group_invite::request(
                             ui.ctx(),
                             crate::group_invite::Request::CreateWith(user.clone()),
@@ -237,22 +245,38 @@ impl ProfileDialog {
                     }
                     match relation {
                         Relation::Stranger if self.greeting.is_none() => {
-                            if button(ui, t("contacts.add_friend"), false, !busy).clicked() {
+                            if Button::secondary(t("contacts.add_friend"))
+                                .enabled(!busy)
+                                .show(ui)
+                                .clicked()
+                            {
                                 self.greeting = Some(default_greeting(state));
                             }
                         }
                         Relation::Friend | Relation::Stranger => {}
                         Relation::RequestSent => {
-                            if button(ui, t("contacts.cancel_request"), false, !busy).clicked() {
+                            if Button::secondary(t("contacts.cancel_request"))
+                                .enabled(!busy)
+                                .show(ui)
+                                .clicked()
+                            {
                                 actions.push(ContactsAction::Undo(user.clone()));
                             }
                         }
                         Relation::RequestReceived => {
                             crate::profile_media_ui::activities_box(ui, state, &user, actions);
-                            if button(ui, t("contacts.decline"), false, !busy).clicked() {
+                            if Button::secondary(t("contacts.decline"))
+                                .enabled(!busy)
+                                .show(ui)
+                                .clicked()
+                            {
                                 actions.push(ContactsAction::Decline(user.clone()));
                             }
-                            if button(ui, t("contacts.accept"), true, !busy).clicked() {
+                            if Button::primary(t("contacts.accept"))
+                                .enabled(!busy)
+                                .show(ui)
+                                .clicked()
+                            {
                                 actions.push(ContactsAction::Accept(user.clone()));
                             }
                         }
@@ -270,13 +294,17 @@ impl ProfileDialog {
                     crate::profile_media_ui::activities_box(ui, state, &user, actions);
                     let mut cancel = false;
                     ui.horizontal_wrapped(|ui| {
-                        if button(ui, t("contacts.send_request"), true, !busy).clicked() {
+                        if Button::primary(t("contacts.send_request"))
+                            .enabled(!busy)
+                            .show(ui)
+                            .clicked()
+                        {
                             actions.push(ContactsAction::Send {
                                 user: user.clone(),
                                 message: text.clone(),
                             });
                         }
-                        cancel = button(ui, t("common.cancel"), false, true).clicked();
+                        cancel = Button::secondary(t("common.cancel")).show(ui).clicked();
                     });
                     if cancel {
                         self.greeting = None;
@@ -293,10 +321,18 @@ impl ProfileDialog {
                 let feed = contacts.is_feed_blocked(&user);
                 ui.horizontal_wrapped(|ui| {
                     if blocked {
-                        if button(ui, t("contacts.unblock"), false, !busy).clicked() {
+                        if Button::secondary(t("contacts.unblock"))
+                            .enabled(!busy)
+                            .show(ui)
+                            .clicked()
+                        {
                             actions.push(ContactsAction::Unblock(user.clone()));
                         }
-                    } else if button(ui, t("profile.block"), false, !busy).clicked() {
+                    } else if Button::secondary(t("profile.block"))
+                        .enabled(!busy)
+                        .show(ui)
+                        .clicked()
+                    {
                         actions.push(ContactsAction::Block(user.clone()));
                     }
                     let label = if feed {
@@ -304,7 +340,7 @@ impl ProfileDialog {
                     } else {
                         t("profile.hide_diary")
                     };
-                    if button(ui, label, false, !busy).clicked() {
+                    if Button::secondary(label).enabled(!busy).show(ui).clicked() {
                         actions.push(ContactsAction::FeedBlock {
                             user: user.clone(),
                             blocked: !feed,
@@ -366,7 +402,7 @@ fn official_body(
     let blocked = contacts.is_oa_blocked(user);
     let mut close = false;
     ui.horizontal_wrapped(|ui| {
-        if button(ui, t("contacts.message"), true, true).clicked() {
+        if Button::primary(t("contacts.message")).show(ui).clicked() {
             actions.push(ContactsAction::Message {
                 user: user.clone(),
                 name: name.to_owned(),
@@ -379,7 +415,11 @@ fn official_body(
         } else {
             t("profile.oa_block")
         };
-        if button(ui, label, false, !contacts.is_busy(user)).clicked() {
+        if Button::secondary(label)
+            .enabled(!contacts.is_busy(user))
+            .show(ui)
+            .clicked()
+        {
             actions.push(ContactsAction::BlockOa {
                 user: user.clone(),
                 blocked: !blocked,

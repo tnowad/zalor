@@ -8,7 +8,7 @@ use std::time::Duration;
 use egui::{Context, Id, ViewportCommand};
 use image::GrayImage;
 
-use crate::contacts::button;
+use crate::components::button::Button;
 use crate::i18n::t;
 use crate::modal;
 
@@ -204,12 +204,12 @@ impl QrScan {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 if openable(code)
-                                    && button(ui, t("card.open"), true, true).clicked()
+                                    && Button::primary(t("card.open")).show(ui).clicked()
                                 {
                                     ui.ctx().open_url(egui::OpenUrl::new_tab(code));
                                     done = true;
                                 }
-                                if button(ui, t("qr.copy"), false, true).clicked() {
+                                if Button::secondary(t("qr.copy")).show(ui).clicked() {
                                     ui.ctx().copy_text(code.clone());
                                 }
                             });
