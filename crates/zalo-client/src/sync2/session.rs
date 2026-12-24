@@ -37,6 +37,8 @@ pub(crate) struct SessionSpec {
 pub(crate) struct SessionOutput {
     pub chunks: Vec<Vec<u8>>,
     pub failures: Vec<BatchFailure>,
+    /// The sender identity keys of the metadata ciphers.
+    pub sender_keys: Vec<Vec<u8>>,
 }
 
 zalo_redact::redacted_debug!(
@@ -452,6 +454,27 @@ async fn download<I: SyncIo>(
     Err(last.unwrap_or_else(|| SyncError::Download("no attempt made".into())))
 }
 
+/// Most decompressed history one sync session holds. A batch has 2000 messages at most, a few
+/// megabytes; this is room for over a million messages.
+const MAX_SESSION_BYTES: u64 = 1 << 30;
+
+/// Decompresses the chunks, refusing them once together they pass `max` bytes: each one alone
+/// is capped, but the phone chooses how many there are.
+fn decompress_all(chunks: Vec<Vec<u8>>, max: u64) -> Result<Vec<Vec<u8>>, SyncError> {
+    let mut room = max;
+    let mut out = Vec::new();
+    for chunk in chunks {
+        let cap = room.min(zalo_sync::history::MAX_DECOMPRESSED);
+        let bytes = zalo_sync::history::decompress_capped(&chunk, cap)
+            .map_err(|e| SyncError::Decode(format!("zstd: {e}")))?;
+        room -= bytes.len() as u64;
+        if !bytes.is_empty() {
+            out.push(bytes);
+        }
+    }
+    Ok(out)
+}
+
 /// Downloads every usable batch (metadata first), decrypts and decompresses its chunks.
 async fn process<I: SyncIo>(
     ctx: &mut Ctx<'_, I>,
@@ -521,6 +544,10 @@ async fn process<I: SyncIo>(
                         m.plaintext.len()
                     );
                     session = Some(m.session.clone());
+                    let key = m.sender_identity.to_bytes().to_vec();
+                    if !out.sender_keys.contains(&key) {
+                        out.sender_keys.push(key);
+                    }
                     m.plaintext
                 }
                 BatchType::Message => {
@@ -541,17 +568,24 @@ async fn process<I: SyncIo>(
             total,
         });
     }
-    for p in plaintexts {
-        let bytes = zalo_sync::history::decompress(&p)
-            .map_err(|e| SyncError::Decode(format!("zstd: {e}")))?;
-        if !bytes.is_empty() {
-            out.chunks.push(bytes);
-        }
-    }
+    out.chunks = decompress_all(plaintexts, MAX_SESSION_BYTES)?;
     log::debug!(
         "sync2: {} chunk payload(s), {} failed part(s)",
         out.chunks.len(),
         out.failures.len()
     );
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunks_together_are_limited() {
+        let chunk = zalo_sync::history::compress(&[7; 100]);
+        let chunks = || vec![chunk.clone(), Vec::new(), chunk.clone()];
+        assert_eq!(decompress_all(chunks(), 200).unwrap().len(), 2);
+        assert!(decompress_all(chunks(), 199).is_err());
+    }
 }

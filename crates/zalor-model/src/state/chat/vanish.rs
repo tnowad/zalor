@@ -10,6 +10,7 @@ use crate::group_admin::Role;
 use crate::ids::{ConvId, MsgId};
 use crate::reactions::Reactions;
 use crate::sharing::SharingEvent;
+use crate::system_line::{encode, token};
 use crate::vanish::{
     DURATIONS_MS, Denied, TtlChange, Vanish, VanishCommand, VanishEvent, VanishSnapshot, event_id,
     expired, parse_event_id,
@@ -87,7 +88,7 @@ impl State {
                     self.vanish.set_by_server(id, ttl);
                 }
             }
-            VanishEvent::SetFailed { reason, .. } => self.set_error(reason),
+            VanishEvent::SetFailed { reason, .. } => self.set_outside_error(reason),
         }
     }
 
@@ -102,12 +103,28 @@ impl State {
         if !change.show_line || self.echoed(&change) {
             return;
         }
-        let name = if self.my_id() == Some(&change.actor) {
-            "You".to_owned()
+        let me = self.my_id() == Some(&change.actor);
+        let name = if me {
+            "You"
         } else {
-            self.display_name(&change.actor).to_owned()
+            self.display_name(&change.actor)
         };
-        let text = crate::vanish::english_line(&name, change.ttl_ms);
+        let fallback = crate::vanish::english_line(name, change.ttl_ms);
+        let who = if me {
+            token("chats.you")
+        } else {
+            name.to_owned()
+        };
+        let time = token(&format!("dur:{}", change.ttl_ms));
+        let key = match change.sub_act {
+            1 => "vanish.community",
+            2 if me => "vanish.zbiz",
+            3 if me => "vanish.owner_changed_you",
+            3 => "vanish.owner_changed_other",
+            _ if change.ttl_ms > 0 => "vanish.line_set",
+            _ => "vanish.line_stop",
+        };
+        let text = encode(&fallback, key, &[("who", &who), ("t", &time)]);
         let message = IncomingMessage {
             server_id: event_id(&change),
             local_id: None,
@@ -167,7 +184,15 @@ impl State {
                 gone.push((conv.clone(), dead));
             }
         }
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        // The expired messages are to leave the chat cache too.
+        self.mark_changed();
+        self.expired_in
+            .extend(gone.iter().map(|(conv, _)| conv.clone()));
         let mut commands = Vec::new();
+        let mut relisted = false;
         for (conv, dead) in gone {
             let mut ids = Vec::new();
             if let Some(window) = self.windows.get_mut(&conv) {
@@ -176,6 +201,7 @@ impl State {
                 }
                 let newest = window.iter().rev().find(|m| !m.body.is_notice()).cloned();
                 if let Some(c) = self.conversations.get_mut(&conv) {
+                    relisted |= c.last_message.is_some() != newest.is_some();
                     c.last_message = newest.map(|m| Preview {
                         sender: m.sender,
                         text: m.body.preview_text(),
@@ -194,6 +220,10 @@ impl State {
             if !ids.is_empty() {
                 commands.push(Command::Vanish(VanishCommand::Purge { conv, ids }));
             }
+        }
+        // Whether a contact's chat is listed follows whether it has a line.
+        if relisted {
+            self.resort();
         }
         commands
     }

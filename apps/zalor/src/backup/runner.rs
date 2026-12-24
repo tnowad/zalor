@@ -1,0 +1,379 @@
+//! [`BackupRunner`]: the jobs of the Settings dialog, each on a thread of its own.
+
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use zalor_model::{ClientEvent, UserId};
+use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, SharedModel, Waker};
+
+use super::HISTORY_DIR;
+use super::archive::{ArchiveError, Dirs, collect_files, read_archive, write_archive, write_files};
+use super::history::{
+    History, account_history_path, adopt_unowned, delete_unowned_history, history_of, history_path,
+    import_zalo, load_history, save_history,
+};
+use crate::settings::SharedSettings;
+
+/// How often the signed-in account is looked at.
+const FOLLOW_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Runs backup jobs for the Settings dialog and reports their status.
+#[derive(Clone)]
+pub struct BackupRunner {
+    status: Arc<Mutex<BackupStatus>>,
+    model: SharedModel,
+    dirs: Dirs,
+    settings: SharedSettings,
+    waker: Waker,
+    /// The account whose imported history is in the model. Held while history files change.
+    shown: Arc<Mutex<Option<String>>>,
+}
+
+impl BackupRunner {
+    pub fn new(model: SharedModel, dirs: Dirs, settings: SharedSettings, waker: Waker) -> Self {
+        Self {
+            status: Arc::default(),
+            model,
+            dirs,
+            settings,
+            waker,
+            shown: Arc::default(),
+        }
+    }
+
+    /// Follows the signed-in account on a thread of its own, for as long as the app runs.
+    pub fn follow(&self) {
+        let runner = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-history".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(FOLLOW_INTERVAL);
+                    runner.follow_account();
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("imported history is shown only at start: {e}");
+        }
+    }
+
+    fn account(&self) -> Option<String> {
+        let core = self.model.lock();
+        core.state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+    }
+
+    /// Shows the imported history of the account that has signed in since the last call.
+    pub fn follow_account(&self) {
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let account = self.account();
+        if *shown == account {
+            return;
+        }
+        shown.clone_from(&account);
+        let (history, unowned) = match (&account, &self.dirs.data) {
+            (Some(uid), Some(data_dir)) => history_of(data_dir, uid),
+            _ => (History::default(), false),
+        };
+        if let Some(uid) = &account
+            && history.message_count() > 0
+        {
+            self.show(uid, &history);
+        }
+        self.update(|s| s.unowned_history = unowned);
+    }
+
+    /// Puts `history` into the model, unless another account is signed in by now.
+    fn show(&self, uid: &str, history: &History) {
+        let mut core = self.model.lock();
+        if core
+            .state()
+            .account()
+            .is_none_or(|a| a.user_id.as_str() != uid)
+        {
+            return;
+        }
+        let events = history.events(|id| core.state().display_name(&UserId::new(id)).to_owned());
+        for event in events {
+            let follow_ups = core.state_mut().apply(event);
+            core.dispatch_all(follow_ups);
+        }
+    }
+
+    pub fn status(&self) -> BackupStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn update(&self, f: impl FnOnce(&mut BackupStatus)) {
+        f(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
+        self.waker.wake();
+    }
+
+    /// Starts `request` on its own thread. Ignored while another job runs.
+    pub fn start(&self, request: BackupRequest) {
+        let started = {
+            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            if status.busy {
+                false
+            } else {
+                *status = BackupStatus {
+                    busy: true,
+                    fraction: Some(0.0),
+                    step: Some("backup.step_decrypt"),
+                    outcome: None,
+                    unowned_history: status.unowned_history,
+                };
+                true
+            }
+        };
+        if !started {
+            return;
+        }
+        let runner = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-backup".into())
+            .spawn(move || {
+                let outcome = runner.run(request);
+                log::info!("backup job finished: {outcome:?}");
+                runner.update(|s| {
+                    *s = BackupStatus {
+                        busy: false,
+                        fraction: None,
+                        step: None,
+                        outcome: Some(outcome),
+                        unowned_history: s.unowned_history,
+                    };
+                });
+            });
+        if let Err(e) = spawned {
+            self.update(|s| {
+                *s = BackupStatus {
+                    outcome: Some(BackupOutcome::Failed(e.to_string())),
+                    unowned_history: s.unowned_history,
+                    ..BackupStatus::default()
+                };
+            });
+        }
+    }
+
+    fn step(&self, step: &'static str, fraction: f32) {
+        self.update(|s| {
+            s.step = Some(step);
+            s.fraction = Some(fraction);
+        });
+    }
+
+    fn run(&self, request: BackupRequest) -> BackupOutcome {
+        match request {
+            BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
+            BackupRequest::ClaimHistory => self.run_claim(),
+            BackupRequest::DeleteUnownedHistory => self.run_delete_unowned(),
+            BackupRequest::Export { path, password } => {
+                self.run_export(&path, &password.0).map_or_else(
+                    |e| BackupOutcome::Failed(e.to_string()),
+                    |()| BackupOutcome::Exported,
+                )
+            }
+            BackupRequest::Restore { path, password } => self
+                .run_restore(&path, &password.0)
+                .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
+        }
+    }
+
+    fn run_import(&self, path: &Path, key: &str) -> BackupOutcome {
+        let Some(data_dir) = &self.dirs.data else {
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.no_data_dir").to_owned());
+        };
+        // The import is this account's, whoever is signed in when it ends.
+        let Some(uid) = self.account() else {
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
+        };
+        let Some(file) = account_history_path(data_dir, &uid) else {
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.bad_account").to_owned());
+        };
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return BackupOutcome::Failed(format!("{}: {e}", path.display())),
+        };
+        let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut history = match load_history(&file) {
+            Ok(history) => history,
+            Err(e) => return BackupOutcome::Failed(format!("{}: {e}", file.display())),
+        };
+        let (_, conversations) =
+            match import_zalo(&bytes, key, &mut history, |s, f| self.step(s, f)) {
+                Ok(done) => done,
+                Err(outcome) => return outcome,
+            };
+        self.step("backup.step_apply", 0.8);
+        if let Err(e) = save_history(&file, &history) {
+            return BackupOutcome::Failed(format!("{}: {e}", file.display()));
+        }
+        self.show(&uid, &history);
+        BackupOutcome::Imported {
+            messages: history.message_count(),
+            conversations,
+        }
+    }
+
+    /// The user says the history without an owner is the signed-in account's.
+    fn run_claim(&self) -> BackupOutcome {
+        let (Some(data_dir), Some(uid)) = (&self.dirs.data, self.account()) else {
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.not_signed_in").to_owned());
+        };
+        let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = adopt_unowned(data_dir, &uid) {
+            return BackupOutcome::Failed(e.to_string());
+        }
+        self.update(|s| s.unowned_history = false);
+        let (history, _) = history_of(data_dir, &uid);
+        self.show(&uid, &history);
+        BackupOutcome::Imported {
+            messages: history.message_count(),
+            conversations: history.conversations.len(),
+        }
+    }
+
+    /// Deletes the history that no account can be told to own.
+    fn run_delete_unowned(&self) -> BackupOutcome {
+        let Some(data_dir) = &self.dirs.data else {
+            return BackupOutcome::Failed(zalor_ui::i18n::t("err.no_data_dir").to_owned());
+        };
+        let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = delete_unowned_history(data_dir) {
+            return BackupOutcome::Failed(e.to_string());
+        }
+        self.update(|s| s.unowned_history = false);
+        BackupOutcome::Deleted
+    }
+
+    fn run_export(&self, path: &Path, password: &str) -> io::Result<()> {
+        self.step("backup.step_export", 0.3);
+        let uid = self
+            .account()
+            .ok_or_else(|| io::Error::other("not signed in"))?;
+        // Not while a history file is being moved or written.
+        let files = {
+            let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            collect_files(&self.dirs, &uid)?
+        };
+        let created = chrono::Utc::now().timestamp_millis();
+        let mut archive = write_archive(&files, created)?;
+        if !password.is_empty() {
+            archive = super::archive::seal(&archive, password)
+                .ok_or_else(|| io::Error::other("the archive could not be encrypted"))?;
+        }
+        self.step("backup.step_export", 0.8);
+        zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)
+    }
+
+    fn run_restore(&self, path: &Path, password: &str) -> io::Result<BackupOutcome> {
+        self.step("backup.step_restore", 0.2);
+        let mut bytes = fs::read(path)?;
+        if super::archive::is_sealed(&bytes) {
+            let Some(open) = super::archive::open(&bytes, password) else {
+                return Ok(BackupOutcome::WrongPassword);
+            };
+            bytes = open;
+        }
+        let files = match read_archive(&bytes) {
+            Ok(files) => files,
+            Err(ArchiveError::NotArchive) => return Ok(BackupOutcome::WrongKeyOrFile),
+            Err(e) => return Ok(BackupOutcome::Failed(e.to_string())),
+        };
+        self.step("backup.step_restore", 0.5);
+        // The restore is this account's, whoever is signed in when it ends.
+        let Some(uid) = self.account() else {
+            return Ok(BackupOutcome::Failed(
+                zalor_ui::i18n::t("err.not_signed_in").to_owned(),
+            ));
+        };
+        let mut scoped = super::scope::scope(files, &uid);
+        {
+            // Not while a history without an owner is being moved.
+            let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            // Imported messages are added to those here, never written over them. A file
+            // here that cannot be read stops the restore before anything is written.
+            if let Some(data_dir) = &self.dirs.data
+                && let Some(path) = account_history_path(data_dir, &uid)
+            {
+                let own = format!("{HISTORY_DIR}/{uid}.json");
+                for (_, data) in scoped.files.iter_mut().filter(|(name, _)| *name == own) {
+                    let mut history = load_history(&path)?;
+                    history.absorb(&serde_json::from_slice(data)?);
+                    *data = serde_json::to_vec(&history)?;
+                }
+            }
+            // The chat cache goes into the running app below, which saves it. Written here it
+            // would pass for the newest cache at the next start.
+            let signed_in = self.account().as_deref() == Some(uid.as_str());
+            let files: Vec<(String, Vec<u8>)> = scoped
+                .files
+                .iter()
+                .filter(|(name, _)| !(signed_in && name.starts_with("chat-cache/")))
+                .cloned()
+                .collect();
+            write_files(&self.dirs, &files)?;
+            if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
+                // Added to what already waits there, never written over it.
+                let path = history_path(data_dir);
+                let mut history = load_history(&path)?;
+                history.absorb(unowned);
+                save_history(&path, &history)?;
+            }
+        }
+        self.step("backup.step_restore", 0.8);
+        // Into the running app: no restart needed.
+        for (name, data) in &scoped.files {
+            if name.starts_with("chat-cache/") {
+                let snapshot = match serde_json::from_slice::<zalor_model::Snapshot>(data) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => {
+                        log::warn!(
+                            "the restored chat cache cannot be read: {}",
+                            zalo_redact::scrub(&e.to_string())
+                        );
+                        continue;
+                    }
+                };
+                let mut core = self.model.lock();
+                if core
+                    .state()
+                    .account()
+                    .is_some_and(|a| a.user_id.as_str() == uid)
+                {
+                    let follow_ups = core
+                        .state_mut()
+                        .apply(ClientEvent::Restored(Box::new(snapshot)));
+                    core.dispatch_all(follow_ups);
+                }
+            }
+        }
+        self.settings.update(|s| {
+            if let Some(restored) = scoped.settings {
+                *s = super::scope::restored_settings(s, restored, &uid);
+            }
+            if let Some(prefs) = scoped.prefs {
+                let mut all = s.app_prefs();
+                let kept = all.all_accounts().remove(&uid).unwrap_or_default();
+                all.put_account(&uid, super::scope::restored_prefs(kept, prefs));
+                s.set_app_prefs(&all);
+            }
+        });
+        // Restored imported history: read again, for the account it belongs to only.
+        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.follow_account();
+        Ok(BackupOutcome::Restored(LeftOut {
+            other_accounts: scoped.others.len(),
+            history_aside: scoped.unowned_history.is_some(),
+            account_settings: scoped.unowned_prefs,
+        }))
+    }
+}

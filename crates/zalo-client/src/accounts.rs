@@ -13,6 +13,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
+use crate::seal::{is_unopenable, peek_private};
 use crate::session::{
     FileSessionStore, SESSION_FILE, SIGNED_OUT_DIR, is_account_id, write_private_with,
 };
@@ -41,7 +42,7 @@ const PER_ACCOUNT: &[&str] = &[
 ];
 
 fn read_json(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    serde_json::from_slice(&peek_private(path)?).ok()
 }
 
 /// Stands for the accounts of a list that cannot be read: with it, no account is the only one.
@@ -91,6 +92,14 @@ pub fn known_accounts(root: &Path) -> BTreeSet<String> {
             .as_str()
             .map(str::to_owned)
     };
+    // A key file that cannot be opened may be any account's.
+    let trust = crate::login::trust::TRUST_FILE;
+    if ["sync2.json", trust]
+        .iter()
+        .any(|file| is_unopenable(&root.join(file)))
+    {
+        found.insert(LOST.to_owned());
+    }
     // The files of one account at a time, and the chat cache of earlier versions.
     found.extend(field("queues.json", "/uid"));
     found.extend(field("sync2.json", "/uid"));
@@ -170,5 +179,17 @@ mod tests {
         put(root, "trust.json", r#"{"records":[{"uid":"6"}]}"#);
         put(root, "signed-out/7", "");
         assert_eq!(known_accounts(root).len(), 7);
+    }
+
+    /// A sealed file nobody can open may name any account.
+    #[test]
+    fn a_key_file_that_cannot_be_opened_leaves_no_account_the_only_one() {
+        for file in ["sync2.json", "trust.json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            put(root, "drafts/222.json", "{}");
+            put(root, file, "zalor-sealed-1\nabc");
+            assert_eq!(sole_account(&known_accounts(root)), None, "{file}");
+        }
     }
 }

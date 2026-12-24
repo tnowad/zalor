@@ -1,0 +1,628 @@
+//! Desktop notifications for new messages.
+//!
+//! The model thread hands [`MessageNotice`]s to a [`Notifier`] thread ([`NoticeSink`]), whether or
+//! not the window exists. That thread decides whether to show them ([`should_notify`]), coalesces
+//! bursts ([`Coalescer`]) and shows them through `notify-rust`. Showing never runs on the UI or
+//! model thread, because a D-Bus round trip (or its timeout when no notification daemon runs)
+//! must not stall either.
+//!
+//! Clicking a notification opens the window (creating it if it was closed to the tray) and its
+//! conversation on Linux, where the XDG notification spec reports the default action over D-Bus. notify-rust does not report clicks on Windows or macOS;
+//! there a click only brings the app forward the way the OS does it.
+
+mod coalesce;
+pub mod dbus;
+mod rules;
+pub mod sound;
+mod toaster;
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::thread;
+use std::time::Instant;
+
+use zalor_model::ConvId;
+pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
+use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeSink, ShellStatus};
+
+pub use coalesce::{CoalesceLimits, Coalescer};
+pub use rules::{Clock, notice_allowed, should_notify, silenced_by_system, tone_allowed};
+pub use toaster::{DESKTOP_ENTRY, SystemToaster};
+
+use rules::call_allowed;
+use sound::Tone;
+
+use crate::settings::{Settings, SharedSettings};
+
+/// How one toast is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShowOptions {
+    /// Put the message text in the notification.
+    pub preview: bool,
+    /// The notification sound is on: the server plays it when it can, else zalor does.
+    pub sound: bool,
+}
+
+/// Shows toasts. The real one uses notify-rust; tests record.
+pub trait Toaster: Send + 'static {
+    fn show(&mut self, toast: &Toast, options: ShowOptions);
+
+    /// Plays the notification sound, once for a batch of toasts, unless the server plays it.
+    fn sound(&mut self) {}
+
+    /// These conversations were read (here or on another device): take their notifications
+    /// away.
+    fn close_read(&mut self, _convs: &[ConvId]) {}
+
+    /// A call rings (with accept and decline) or stopped ringing.
+    fn call(&mut self, notice: &CallNotice);
+
+    /// Starts looping `tone`, or silences it (`None`).
+    fn ring(&mut self, _tone: Option<Tone>) {}
+}
+
+/// Messages to the notifier thread.
+enum Msg {
+    Notice(MessageNotice, ShellStatus),
+    Call(CallNotice),
+    Tone(Option<CallTone>),
+    /// The window is attended; drop pending notifications.
+    Attended,
+    /// The conversations with unread messages, sorted. A conversation that left the list was
+    /// read, here or on another device.
+    Unread(Arc<[ConvId]>),
+}
+
+/// The UI side's handle to the notifier thread.
+#[derive(Clone)]
+pub struct Notifier {
+    tx: Sender<Msg>,
+}
+
+impl Notifier {
+    /// Starts the notifier thread.
+    pub fn spawn(
+        settings: SharedSettings,
+        limits: CoalesceLimits,
+        toaster: impl Toaster,
+    ) -> std::io::Result<Self> {
+        let (tx, rx) = mpsc::channel();
+        thread::Builder::new()
+            .name("zalor-notify".into())
+            .spawn(move || run(&rx, &settings, Coalescer::new(limits), toaster))?;
+        Ok(Self { tx })
+    }
+
+    pub fn notice(&self, notice: MessageNotice, status: &ShellStatus) {
+        let _ = self.tx.send(Msg::Notice(notice, status.clone()));
+    }
+
+    pub fn attended(&self) {
+        let _ = self.tx.send(Msg::Attended);
+    }
+
+    /// Reports which conversations have unread messages now.
+    pub fn unread(&self, convs: Arc<[ConvId]>) {
+        let _ = self.tx.send(Msg::Unread(convs));
+    }
+}
+
+impl NoticeSink for Notifier {
+    fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus) {
+        self.notice(notice, status);
+    }
+
+    /// Calls are shown whether or not the window is looked at (the call bar is in the window
+    /// too), as long as notifications are on.
+    fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
+        let _ = self.tx.send(Msg::Call(notice));
+    }
+
+    fn call_tone(&mut self, tone: Option<CallTone>) {
+        let _ = self.tx.send(Msg::Tone(tone));
+    }
+}
+
+fn run(
+    rx: &Receiver<Msg>,
+    settings: &SharedSettings,
+    mut coalescer: Coalescer,
+    mut toaster: impl Toaster,
+) {
+    let mut unread: Arc<[ConvId]> = Arc::from([]);
+    loop {
+        let msg = match coalescer.next_deadline() {
+            Some(deadline) => {
+                match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(msg) => Some(msg),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            None => match rx.recv() {
+                Ok(msg) => Some(msg),
+                Err(_) => return,
+            },
+        };
+        let settings = settings.get();
+        let now = Instant::now();
+        let toasts = match msg {
+            Some(Msg::Notice(notice, status))
+                if should_notify(&settings, &status, &notice.conv)
+                    && notice_allowed(&settings, &notice, Clock::now())
+                    && !silenced_by_system(&settings) =>
+            {
+                coalescer.push(notice, now)
+            }
+            Some(Msg::Attended) => {
+                coalescer.clear();
+                Vec::new()
+            }
+            Some(Msg::Unread(convs)) => {
+                let read = newly_read(&unread, &convs);
+                unread = convs;
+                if !read.is_empty() {
+                    coalescer.forget(&read);
+                    toaster.close_read(&read);
+                }
+                coalescer.poll(now)
+            }
+            Some(Msg::Call(notice)) => {
+                if call_allowed(&settings, &notice, Clock::now()) {
+                    toaster.call(&notice);
+                }
+                coalescer.poll(now)
+            }
+            Some(Msg::Tone(tone)) => {
+                toaster.ring(tone.and_then(|t| tone_allowed(&settings, &t, Clock::now())));
+                coalescer.poll(now)
+            }
+            Some(Msg::Notice(..)) | None => coalescer.poll(now),
+        };
+        if !settings.notifications {
+            coalescer.clear();
+            continue;
+        }
+        if !toasts.is_empty() && settings.notify_sound {
+            toaster.sound();
+        }
+        for toast in &toasts {
+            let options = ShowOptions {
+                preview: preview_for(&settings, toast),
+                sound: settings.notify_sound,
+            };
+            toaster.show(toast, options);
+        }
+    }
+}
+
+/// Whether `toast` may show the message text: previews are on, and on for its kind of chat.
+fn preview_for(settings: &Settings, toast: &Toast) -> bool {
+    settings.show_preview
+        && match toast {
+            Toast::Conversation { latest, .. } if latest.group => settings.preview_groups,
+            Toast::Conversation { .. } => settings.preview_direct,
+            Toast::Summary { .. } => true,
+        }
+}
+
+/// What the notification tests share.
+#[cfg(test)]
+mod testing {
+    use std::time::Duration;
+
+    use zalor_model::{ConvId, Timestamp};
+    use zalor_ui::{MessageNotice, NoticeKind};
+
+    use super::{Clock, CoalesceLimits};
+
+    pub(super) fn notice(conv: &str, text: &str) -> MessageNotice {
+        MessageNotice {
+            conv: ConvId::new(conv),
+            conv_name: format!("Nhóm {conv}"),
+            group: conv.starts_with('g'),
+            sender_name: "Lan".into(),
+            preview: text.into(),
+            ts: Timestamp(0),
+            request: false,
+            mention: false,
+            everyone: false,
+            reminder: false,
+            avatar_url: None,
+            kind: NoticeKind::Message,
+            private: false,
+        }
+    }
+
+    pub(super) fn at(hour: u16, minute: u16) -> Clock {
+        Clock {
+            now_ms: 1_000_000,
+            minute_of_day: hour * 60 + minute,
+        }
+    }
+
+    pub(super) fn limits() -> CoalesceLimits {
+        CoalesceLimits {
+            per_conversation: Duration::from_secs(5),
+            burst: 3,
+            window: Duration::from_secs(10),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use super::testing::{limits, notice};
+    use super::*;
+
+    #[test]
+    fn a_hidden_chat_is_announced_without_who_or_what() {
+        let toast = Toast::Conversation {
+            latest: MessageNotice {
+                private: true,
+                ..notice("d1", "mật khẩu là 1234")
+            },
+            count: 2,
+        };
+        for preview in [true, false] {
+            assert_eq!(
+                toast.content(preview),
+                ("Zalo".into(), "You have a new message".into())
+            );
+        }
+        assert!(toast.is_private());
+    }
+
+    #[test]
+    fn content_respects_preview_setting() {
+        let group = Toast::Conversation {
+            latest: notice("g1", "Ăn cơm chưa?"),
+            count: 1,
+        };
+        assert_eq!(
+            group.content(true),
+            ("Lan (Nhóm g1)".into(), "Ăn cơm chưa?".into())
+        );
+        assert_eq!(
+            group.content(false),
+            ("Lan (Nhóm g1)".into(), "New message".into())
+        );
+        let direct = Toast::Conversation {
+            latest: notice("d1", "chào"),
+            count: 3,
+        };
+        assert_eq!(
+            direct.content(true),
+            ("Lan".into(), "3 new messages\nchào".into())
+        );
+        assert_eq!(
+            direct.content(false),
+            ("Lan".into(), "3 new messages".into())
+        );
+    }
+
+    #[test]
+    fn a_friend_request_toast_names_who_and_follows_the_settings() {
+        let mut request = notice("u:7", "Chào bạn");
+        request.sender_name = "Châu".into();
+        request.request = true;
+        let toast = Toast::Conversation {
+            latest: request.clone(),
+            count: 1,
+        };
+        assert_eq!(
+            toast.content(true),
+            ("New friend request".into(), "Châu: Chào bạn".into())
+        );
+        // Previews off: who, not what they wrote.
+        assert_eq!(
+            toast.content(false),
+            ("New friend request".into(), "Châu".into())
+        );
+        // The same switches as a message: notifications on, window not looked at, not in the
+        // do-not-disturb hours, chat not muted.
+        let away = ShellStatus::default();
+        let off = Settings {
+            notifications: false,
+            ..Settings::default()
+        };
+        assert!(should_notify(&Settings::default(), &away, &request.conv));
+        assert!(!should_notify(&off, &away, &request.conv));
+        let quiet = Settings {
+            dnd: zalor_ui::DoNotDisturb {
+                enabled: true,
+                start_minute: 9 * 60,
+                end_minute: 11 * 60,
+            },
+            ..Settings::default()
+        };
+        let at = |minute_of_day| Clock {
+            now_ms: 0,
+            minute_of_day,
+        };
+        assert!(!notice_allowed(&quiet, &request, at(10 * 60)));
+        assert!(notice_allowed(&quiet, &request, at(12 * 60)));
+    }
+
+    #[test]
+    fn a_group_toast_names_sender_and_group_and_redacts_the_preview() {
+        let toast = Toast::Conversation {
+            latest: notice("g1", "Ăn cơm chưa?"),
+            count: 1,
+        };
+        zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::En, || {
+            assert_eq!(
+                toast.content(true),
+                ("Lan (Nhóm g1)".to_owned(), "Ăn cơm chưa?".to_owned())
+            );
+            // Privacy: no text in the body, but the title still says who and where.
+            assert_eq!(
+                toast.content(false),
+                ("Lan (Nhóm g1)".to_owned(), "New message".to_owned())
+            );
+            let mut m = notice("g1", "secret @Tôi");
+            m.mention = true;
+            let toast = Toast::Conversation {
+                latest: m,
+                count: 1,
+            };
+            assert_eq!(toast.content(false).1, "mentioned you");
+            assert!(!toast.content(false).1.contains("secret"));
+        });
+        // 1-1: just the sender.
+        let direct = Toast::Conversation {
+            latest: notice("d1", "hi"),
+            count: 1,
+        };
+        assert_eq!(direct.content(true).0, "Lan");
+    }
+
+    #[test]
+    fn the_notifier_closes_what_was_read() {
+        #[derive(Clone, Default)]
+        struct Closer(Arc<Mutex<Vec<ConvId>>>);
+        impl Toaster for Closer {
+            fn show(&mut self, _: &Toast, _: ShowOptions) {}
+            fn close_read(&mut self, convs: &[ConvId]) {
+                self.0.lock().unwrap().extend_from_slice(convs);
+            }
+            fn call(&mut self, _: &CallNotice) {}
+        }
+        let settings = SharedSettings::new(Settings::default(), None);
+        let closer = Closer::default();
+        let notifier = Notifier::spawn(settings, limits(), closer.clone()).unwrap();
+        let ids = |v: &[&str]| -> Arc<[ConvId]> { v.iter().map(|s| ConvId::new(*s)).collect() };
+        notifier.unread(ids(&["a", "b"]));
+        notifier.unread(ids(&["b"]));
+        wait_for(|| !closer.0.lock().unwrap().is_empty());
+        assert_eq!(*closer.0.lock().unwrap(), [ConvId::new("a")]);
+    }
+
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<(String, String)>>>);
+
+    impl Toaster for Recorder {
+        fn show(&mut self, toast: &Toast, options: ShowOptions) {
+            self.0.lock().unwrap().push(toast.content(options.preview));
+        }
+
+        fn call(&mut self, notice: &CallNotice) {
+            self.0.lock().unwrap().push(call_content(notice));
+        }
+    }
+
+    #[test]
+    fn calls_are_shown_even_when_attended() {
+        let settings = SharedSettings::new(Settings::default(), None);
+        let recorder = Recorder::default();
+        let mut notifier = Notifier::spawn(settings.clone(), limits(), recorder.clone()).unwrap();
+        let attended = ShellStatus {
+            visible: true,
+            focused: true,
+            ..ShellStatus::default()
+        };
+        NoticeSink::call(
+            &mut notifier,
+            CallNotice::Incoming {
+                call_id: 1,
+                conv: ConvId::new("u:1"),
+                peer_name: "Lan".into(),
+                video: false,
+                group: false,
+            },
+            &attended,
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while recorder.0.lock().unwrap().is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [("Lan".to_owned(), "Incoming call · zalor".to_owned())]
+        );
+    }
+
+    #[test]
+    fn notifier_thread_shows_and_coalesces() {
+        let settings = SharedSettings::new(
+            Settings {
+                show_preview: false,
+                ..Settings::default()
+            },
+            None,
+        );
+        let recorder = Recorder::default();
+        let notifier = Notifier::spawn(
+            settings.clone(),
+            CoalesceLimits {
+                per_conversation: Duration::from_millis(200),
+                ..limits()
+            },
+            recorder.clone(),
+        )
+        .unwrap();
+        let hidden = ShellStatus::default();
+        let attended = ShellStatus {
+            visible: true,
+            focused: true,
+            active: Some(ConvId::new("g1")),
+            ..ShellStatus::default()
+        };
+        notifier.notice(notice("g1", "secret"), &attended);
+        notifier.notice(notice("g1", "secret"), &hidden);
+        notifier.notice(notice("g1", "secret"), &hidden);
+        notifier.notice(notice("g1", "secret"), &hidden);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while recorder.0.lock().unwrap().len() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [
+                ("Lan (Nhóm g1)".to_owned(), "New message".to_owned()),
+                ("Lan (Nhóm g1)".to_owned(), "2 new messages".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn hidden_previews_keep_the_text_out_of_the_notification() {
+        let toast = Toast::Conversation {
+            latest: notice("d1", "mật khẩu là 1234"),
+            count: 1,
+        };
+        let (title, body) = toast.content(false);
+        assert_eq!(title, "Lan");
+        assert_eq!(body, "New message");
+        assert!(!format!("{title}{body}").contains("1234"));
+        let (_, shown) = toast.content(true);
+        assert!(shown.contains("1234"));
+    }
+
+    #[test]
+    fn notification_texts_follow_the_language() {
+        use zalor_ui::Lang;
+        let toast = Toast::Conversation {
+            latest: notice("d1", "chào"),
+            count: 3,
+        };
+        zalor_ui::i18n::with_lang(Lang::Vi, || {
+            assert_eq!(
+                toast.content(false),
+                ("Lan".into(), "3 tin nhắn mới".into())
+            );
+            let one = Toast::Conversation {
+                latest: notice("d1", "chào"),
+                count: 1,
+            };
+            assert_eq!(one.content(false).1, "Tin nhắn mới");
+            assert_eq!(
+                Toast::Summary {
+                    messages: 5,
+                    conversations: 2
+                }
+                .content(true)
+                .1,
+                "5 tin nhắn mới trong 2 cuộc trò chuyện"
+            );
+            let call = CallNotice::Incoming {
+                call_id: 1,
+                conv: ConvId::new("u:1"),
+                peer_name: "Lan".into(),
+                video: true,
+                group: false,
+            };
+            assert_eq!(call_content(&call).1, "Cuộc gọi video đến · zalor");
+        });
+    }
+
+    #[derive(Clone, Default)]
+    struct Counter {
+        shown: Arc<Mutex<usize>>,
+        sounds: Arc<Mutex<usize>>,
+        calls: Arc<Mutex<usize>>,
+    }
+
+    impl Toaster for Counter {
+        fn show(&mut self, _toast: &Toast, _options: ShowOptions) {
+            *self.shown.lock().unwrap() += 1;
+        }
+
+        fn sound(&mut self) {
+            *self.sounds.lock().unwrap() += 1;
+        }
+
+        fn call(&mut self, _notice: &CallNotice) {
+            *self.calls.lock().unwrap() += 1;
+        }
+    }
+
+    fn wait_for(what: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !what() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_notifier_obeys_sound_calls_and_mutes() {
+        let mut stored = Settings::default();
+        stored.mutes.mute("muted", zalor_ui::mute::FOREVER);
+        let settings = SharedSettings::new(stored, None);
+        let counter = Counter::default();
+        let notifier = Notifier::spawn(settings.clone(), limits(), counter.clone()).unwrap();
+        let away = ShellStatus::default();
+
+        // A muted conversation: nothing.
+        notifier.notice(notice("muted", "x"), &away);
+        // Another: a toast with a sound.
+        notifier.notice(notice("open", "x"), &away);
+        wait_for(|| *counter.shown.lock().unwrap() == 1);
+        assert_eq!(*counter.shown.lock().unwrap(), 1);
+        assert_eq!(*counter.sounds.lock().unwrap(), 1);
+
+        // Sound off: a toast without one.
+        settings.update(|s| s.notify_sound = false);
+        notifier.notice(notice("other", "x"), &away);
+        wait_for(|| *counter.shown.lock().unwrap() == 2);
+        assert_eq!(*counter.shown.lock().unwrap(), 2);
+        assert_eq!(*counter.sounds.lock().unwrap(), 1);
+
+        // Calls have their own switch. (Settings are read when a message is handled, so each
+        // step waits for the notifier to get to it before the next change.)
+        let settle = || thread::sleep(Duration::from_millis(150));
+        let ring = CallNotice::Incoming {
+            call_id: 7,
+            conv: ConvId::new("u:1"),
+            peer_name: "Lan".into(),
+            video: false,
+            group: false,
+        };
+        let mut sink = notifier.clone();
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        wait_for(|| *counter.calls.lock().unwrap() == 1);
+        assert_eq!(*counter.calls.lock().unwrap(), 1);
+        settings.update(|s| s.notify_calls = false);
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        settle();
+        assert_eq!(*counter.calls.lock().unwrap(), 1, "calls switched off");
+        settings.update(|s| {
+            s.notify_calls = true;
+            s.notifications = false;
+        });
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        settle();
+        assert_eq!(
+            *counter.calls.lock().unwrap(),
+            1,
+            "notifications switched off"
+        );
+        settings.update(|s| s.notifications = true);
+        NoticeSink::call(&mut sink, ring, &away);
+        wait_for(|| *counter.calls.lock().unwrap() == 2);
+        assert_eq!(*counter.calls.lock().unwrap(), 2);
+    }
+}

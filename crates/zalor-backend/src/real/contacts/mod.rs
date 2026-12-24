@@ -197,7 +197,7 @@ impl<T: Transport + 'static> Live<T> {
         log::warn!("{what} failed: {e}");
         self.contact(ContactsEvent::ActionFailed {
             user: UserId::new(user),
-            reason: format!("Could not {what}: {e}"),
+            reason: crate::real::phrases::could_not(what, e),
         });
     }
 }
@@ -273,7 +273,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                     None => log::warn!("no QR code in the answer"),
                 },
                 Err(e) => live.emit(ClientEvent::Error {
-                    message: format!("Could not load your QR code: {e}"),
+                    message: zalor_ui::i18n::tf("err.qr_code", &[("e", &e.to_string())]),
                 }),
             }
         }
@@ -503,7 +503,7 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
     let Some(phone) = normalize_phone(&typed) else {
         return live.contact(ContactsEvent::LookupFailed {
             phone: typed,
-            reason: "Enter a valid phone number.".into(),
+            reason: zalor_ui::i18n::t("err.phone_invalid").to_owned(),
         });
     };
     let found = live.api.call_api(&FindUser::new(phone), &live.codec).await;

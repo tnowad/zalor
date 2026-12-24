@@ -2,12 +2,13 @@ package io.github.tnowad.zalor;
 
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.ViewGroup;
 
 /**
  * NativeActivity plus the view the soft keyboard types into (ImeView). The ime* methods are
- * called from the Rust thread (crates/zalor-ui/src/android_ime.rs) and run on the UI thread.
+ * called from the Rust thread (crates/zalor-ui/src/platform/android_ime.rs) and run on the UI thread.
  */
 public class ZalorActivity extends NativeActivity {
     // NativeActivity loads the library with dlopen, which does not resolve Java's native
@@ -18,10 +19,13 @@ public class ZalorActivity extends NativeActivity {
 
     private ImeView ime;
     private FileActions files;
+    /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
+    private final Vault vault = new Vault();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        report(getResources().getConfiguration());
         files = new FileActions(this);
         if (savedInstanceState == null) {
             files.receive(getIntent());
@@ -30,6 +34,31 @@ public class ZalorActivity extends NativeActivity {
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         Notify.attach(this, savedInstanceState == null);
+    }
+
+    /** The manifest keeps the activity for these changes; the Rust side follows them. */
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        report(configuration);
+    }
+
+    private static void report(Configuration c) {
+        nativeConfiguration(
+                c.fontScale,
+                (c.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES,
+                c.getLocales().toLanguageTags(),
+                c.screenWidthDp,
+                c.screenHeightDp);
+    }
+
+    /** apps/zalor-android/src/platform.rs. */
+    private static native void nativeConfiguration(
+            float fontScale, boolean dark, String languages, int widthDp, int heightDp);
+
+    /** Called from the Rust thread (apps/zalor-android/src/vault.rs). */
+    public Vault vault() {
+        return vault;
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */

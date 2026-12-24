@@ -1,6 +1,7 @@
 //! Message actions of the open conversation: forward, delete for me, add members, the "new
 //! messages" mark and search (`docs/re/message-actions.md`).
 
+use crate::system_line::{encode, plural_s};
 use std::ops::Range;
 
 use super::State;
@@ -279,7 +280,9 @@ impl State {
         window.remove(uid);
         // The chat list's line follows the newest message left.
         let newest = window.iter().rev().find(|m| !m.body.is_notice()).cloned();
+        let mut relisted = false;
         if let Some(c) = self.conversations.get_mut(conv) {
+            relisted = c.last_message.is_some() != newest.is_some();
             c.last_message = newest.map(|m| Preview {
                 sender: m.sender,
                 text: m.body.preview_text(),
@@ -287,21 +290,38 @@ impl State {
             });
             c.rev += 1;
         }
+        // Whether a contact's chat is listed follows whether it has a line.
+        if relisted {
+            self.resort();
+        }
     }
 
     pub(in crate::state) fn forwarded(&mut self, sent: &[ConvId], failed: &[(ConvId, String)]) {
         if let Some((_, reason)) = failed.first() {
             let lost = failed.len();
-            self.set_error(format!(
-                "Could not forward to {lost} conversation{}: {reason}",
-                if lost == 1 { "" } else { "s" }
+            self.set_error(encode(
+                &format!(
+                    "Could not forward to {lost} conversation{}: {reason}",
+                    plural_s(lost)
+                ),
+                if lost == 1 {
+                    "err.forward_one"
+                } else {
+                    "err.forward_many"
+                },
+                &[("n", &lost.to_string()), ("e", reason)],
             ));
         }
         if !sent.is_empty() {
-            self.info = Some(format!(
-                "Forwarded to {} conversation{}",
-                sent.len(),
-                if sent.len() == 1 { "" } else { "s" }
+            let n = sent.len();
+            self.info = Some(encode(
+                &format!("Forwarded to {n} conversation{}", plural_s(n)),
+                if n == 1 {
+                    "info.forwarded_one"
+                } else {
+                    "info.forwarded_many"
+                },
+                &[("n", &n.to_string())],
             ));
         }
     }
@@ -329,7 +349,15 @@ impl State {
         self.members_joined(conv, added);
         let n = added.len();
         if refused.is_empty() {
-            self.info = Some(format!("Added {n} member{}", if n == 1 { "" } else { "s" }));
+            self.info = Some(encode(
+                &format!("Added {n} member{}", plural_s(n)),
+                if n == 1 {
+                    "info.added_member"
+                } else {
+                    "info.added_members"
+                },
+                &[("n", &n.to_string())],
+            ));
         } else {
             self.invites.report = Some(InviteReport::of_people(conv.clone(), n, refused));
         }

@@ -13,6 +13,12 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         let live = self.live.clone();
+        if live
+            .as_ref()
+            .is_some_and(|l| e2ee::trust::refuse(l, &command))
+        {
+            return;
+        }
         match command {
             Command::StartQrLogin if live.is_some() => {
                 log::info!("already signed in; not starting a QR login");
@@ -55,11 +61,11 @@ impl<P: Platform> Runner<P> {
                 }
                 (None, _) => self.emit(ClientEvent::HistoryUnavailable {
                     conv,
-                    reason: "Not signed in.".into(),
+                    reason: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
                 (_, None) => self.emit(ClientEvent::HistoryUnavailable {
                     conv,
-                    reason: "Unknown conversation.".into(),
+                    reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
             Command::SendText {
@@ -78,12 +84,12 @@ impl<P: Platform> Runner<P> {
                 (Some(_), None) => self.emit(ClientEvent::SendFailed {
                     conv,
                     local_id,
-                    reason: "unknown conversation".into(),
+                    reason: zalor_ui::i18n::t("err.no_such_conv").to_owned(),
                 }),
                 (None, _) => self.emit(ClientEvent::SendFailed {
                     conv,
                     local_id,
-                    reason: "not signed in".into(),
+                    reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
                 }),
             },
             Command::MarkRead { conv, up_to } => match (live, map::parse_conv(&conv)) {
@@ -112,7 +118,7 @@ impl<P: Platform> Runner<P> {
                 }
                 None => self.emit(ClientEvent::MediaFailed {
                     url,
-                    reason: "not signed in".into(),
+                    reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
                 }),
             },
             Command::FetchVideo { url } => match live {
@@ -122,7 +128,7 @@ impl<P: Platform> Runner<P> {
                 }
                 None => self.emit(ClientEvent::VideoFailed {
                     url,
-                    reason: "not signed in".into(),
+                    reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
                 }),
             },
             Command::CancelDownload { url } => {
@@ -188,27 +194,32 @@ impl<P: Platform> Runner<P> {
             Command::Contacts(c) => match live {
                 Some(live) => contacts::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::Todo(c) => match live {
                 Some(live) => todo::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::AutoReply(c) => match live {
                 Some(live) => auto_reply::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::VoiceToText { url } => match live {
                 Some(live) => voice_text::request(live, url),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
+            Command::AcknowledgeSecurity { conv, off } => {
+                if let Some(live) = live {
+                    e2ee::trust::acknowledge(&live, &conv, off);
+                }
+            }
             Command::DisableE2ee(conv) => {
                 if let Some(live) = live {
                     e2ee::off::command(live, conv);
@@ -217,25 +228,25 @@ impl<P: Platform> Runner<P> {
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::Translate(c) => match live {
                 Some(live) => translate::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::Security(c) => match live {
                 Some(live) => account_security::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::Privacy(c) => match live {
                 Some(live) => privacy::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::GroupTools(c) => match live {
@@ -251,7 +262,7 @@ impl<P: Platform> Runner<P> {
             Command::List(c) => match live {
                 Some(live) => chat_list::command(&live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: zalor_ui::i18n::t("err.signed_out").to_owned(),
                 }),
             },
             Command::SaveDraft { conv, draft } => {
@@ -336,7 +347,7 @@ impl<P: Platform> Runner<P> {
             }
             None => self.emit(ClientEvent::FileFailed {
                 url,
-                reason: "not signed in".into(),
+                reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
             }),
         }
     }
@@ -357,7 +368,9 @@ impl<P: Platform> Runner<P> {
                         peer,
                         outgoing: true,
                         video,
-                        outcome: zalor_model::CallOutcome::Failed("not signed in".into()),
+                        outcome: zalor_model::CallOutcome::Failed(
+                            zalor_ui::i18n::t("err.not_signed_in").to_owned(),
+                        ),
                         duration_s: 0,
                         ts: map::now(),
                     });
@@ -407,7 +420,9 @@ impl<P: Platform> Runner<P> {
                         peer: UserId::new(""),
                         outgoing: true,
                         video,
-                        outcome: zalor_model::CallOutcome::Failed("not signed in".into()),
+                        outcome: zalor_model::CallOutcome::Failed(
+                            zalor_ui::i18n::t("err.not_signed_in").to_owned(),
+                        ),
                         duration_s: 0,
                         ts: map::now(),
                     }),

@@ -1,6 +1,7 @@
 mod calls;
 mod events;
 mod history;
+mod replay;
 mod sending;
 mod snapshot;
 
@@ -31,7 +32,7 @@ fn direct(id: &str, peer: &str, activity: i64) -> Conversation {
     c
 }
 
-fn incoming(server: &str, sender: &str, ts: i64, text: &str) -> IncomingMessage {
+pub(crate) fn incoming(server: &str, sender: &str, ts: i64, text: &str) -> IncomingMessage {
     IncomingMessage {
         server_id: MsgId::new(server),
         local_id: None,
@@ -43,7 +44,7 @@ fn incoming(server: &str, sender: &str, ts: i64, text: &str) -> IncomingMessage 
 }
 
 /// Signed in, with conversations `a` (peer alice) and `b` (peer bob).
-fn signed_in() -> State {
+pub(crate) fn signed_in() -> State {
     let mut s = State::new();
     let follow = s.apply(ClientEvent::LoggedIn(account()));
     assert_eq!(follow, vec![Command::LoadConversations]);
@@ -55,7 +56,7 @@ fn signed_in() -> State {
     s
 }
 
-fn conv(id: &str) -> ConvId {
+pub(crate) fn conv(id: &str) -> ConvId {
     ConvId::new(id)
 }
 

@@ -189,7 +189,7 @@ pub(in crate::real) fn prepare(
     let img = image::load_from_memory(file).map_err(|e| e.to_string())?;
     let origin = (img.width(), img.height());
     if img.width() < avatar::MIN_SIDE || img.height() < avatar::MIN_SIDE {
-        return Err("the picture is too small".into());
+        return Err(zalor_ui::i18n::t("err.picture_small").to_owned());
     }
     // The square the user framed, kept inside the picture.
     let side = crop.side.clamp(1, origin.0.min(origin.1));

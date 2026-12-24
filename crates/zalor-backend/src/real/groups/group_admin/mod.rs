@@ -40,7 +40,7 @@ use zalor_model::group_admin::{
 };
 use zalor_model::group_stats::DayStats;
 use zalor_model::{AdminCommand, AdminEvent, ClientEvent, ConvId, Profile, Timestamp, UserId};
-use zalor_ui::i18n::{t, tf};
+use zalor_ui::i18n::t;
 
 use super::{Live, group_create, map};
 
@@ -71,7 +71,11 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: AdminCommand
 
 /// The answer to an admin command while signed out.
 pub fn signed_out(command: &AdminCommand) -> ClientEvent {
-    failure(command.conv(), command.what(), "Not signed in.".into())
+    failure(
+        command.conv(),
+        command.what(),
+        zalor_ui::i18n::t("err.signed_out").to_owned(),
+    )
 }
 
 fn failure(conv: Option<&ConvId>, what: AdminWhat, reason: String) -> ClientEvent {

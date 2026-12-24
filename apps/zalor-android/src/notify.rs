@@ -5,19 +5,23 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_backend::cache::CacheFlush;
+use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::{CallPhase, ConvId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
+use zalor_ui::stored;
 use zalor_ui::{
-    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, MessageNotice, NoticeSink,
-    SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
+    AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
+    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest, StorageStatus,
+    Waker, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -178,13 +182,18 @@ pub(crate) fn start(
         .internal_data_path()
         .ok_or("the app has no private directory")?
         .join(FILE_NAME);
-    let mut stored: StoredPrefs = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    if let Some(dir) = file.parent() {
-        (stored.accounts, stored.unowned) = account_prefs::load(dir);
+    let dir = file.parent().ok_or("the settings have no directory")?;
+    // Before the settings: reading a damaged file replaces it.
+    let app_lock = stored::load_lock(dir, &file);
+    let mut stored: StoredPrefs = stored::load(&file);
+    if stored.app_lock != app_lock {
+        // The settings' copy was lost or is behind: it is written again at once.
+        stored.app_lock = app_lock;
+        if let Err(e) = stored::save(&file, &stored) {
+            log::warn!("the notification settings are not saved: {e}");
+        }
     }
+    (stored.accounts, stored.unowned) = account_prefs::load(dir);
     let mut prefs = stored.to_prefs();
     // The account of the last run's chat list, so its mutes hold before the first frame.
     let cached = model
@@ -224,8 +233,13 @@ pub(crate) fn start(
         }
         stay
     }));
+    // The desktop's Data & storage jobs, over the app's private directories.
+    let storage = storage::Dirs::system().map(|mut dirs| {
+        dirs.config = hub(|h| h.file.parent().map(PathBuf::from));
+        StorageRunner::new(dirs, waker.clone())
+    });
     let desktop = Desktop {
-        hooks: Box::new(Hooks),
+        hooks: Box::new(Hooks { storage }),
         requests,
     };
     Ok((desktop, Box::new(Sink)))
@@ -238,7 +252,9 @@ pub(crate) fn stop() {
     call_over("", "");
 }
 
-struct Hooks;
+struct Hooks {
+    storage: Option<StorageRunner>,
+}
 
 impl DesktopHooks for Hooks {
     fn app_prefs(&mut self) -> Option<AppPrefs> {
@@ -249,7 +265,9 @@ impl DesktopHooks for Hooks {
         // Also where an unlock, and a call placed or answered in the window, are noticed.
         answer_if_ready();
         sync_call();
-        Some(hub(|h| h.prefs.clone()))
+        let mut prefs = hub(|h| h.prefs.clone());
+        show_login_storage(&mut prefs);
+        Some(prefs)
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
@@ -268,6 +286,32 @@ impl DesktopHooks for Hooks {
     fn status_changed(&mut self, status: &ShellStatus) {
         apply_status(status);
     }
+
+    fn storage_request(&mut self, request: StorageRequest) {
+        if let Some(storage) = &self.storage {
+            storage.start(request);
+        }
+    }
+
+    fn storage_status(&mut self) -> StorageStatus {
+        self.storage
+            .as_ref()
+            .map(StorageRunner::status)
+            .unwrap_or_default()
+    }
+}
+
+/// Where the login is, for Settings, Security. A phone always seals it, so the desktop's
+/// keyring switch stays on; "keyring" there is the Android Keystore here.
+fn show_login_storage(prefs: &mut AppPrefs) {
+    use zalo_client::session::{SecretLocation, keyring_failed, login_location};
+    prefs.keyring = true;
+    prefs.login_storage = match login_location() {
+        None => LoginStorage::None,
+        Some(SecretLocation::Keyring) => LoginStorage::Keyring,
+        Some(SecretLocation::File) if keyring_failed() => LoginStorage::FileKeyringUnavailable,
+        Some(SecretLocation::File) => LoginStorage::File,
+    };
 }
 
 struct Sink;
@@ -407,17 +451,15 @@ fn save_if_changed() {
     let Some((stored, file, signed_in, switched, switched_on)) = change else {
         return;
     };
-    if let Some(dir) = file.parent()
-        && let Err(e) = account_prefs::save(dir, &stored.accounts, stored.unowned.as_ref())
-    {
-        log::warn!("the account's notification settings are not saved: {e}");
+    if let Some(dir) = file.parent() {
+        if let Err(e) = account_prefs::save(dir, &stored.accounts, stored.unowned.as_ref()) {
+            log::warn!("the account's notification settings are not saved: {e}");
+        }
+        if let Err(e) = stored::save_lock(dir, &stored.app_lock) {
+            log::warn!("the app lock is not saved: {e}");
+        }
     }
-    let tmp = file.with_extension("tmp");
-    let written = serde_json::to_vec(&stored)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| std::fs::write(&tmp, bytes))
-        .and_then(|()| std::fs::rename(&tmp, &file));
-    if let Err(e) = written {
+    if let Err(e) = stored::save(&file, &stored) {
         log::warn!("the notification settings are not saved: {e}");
     }
     if switched {
@@ -461,6 +503,17 @@ fn strings<'local>(
     Ok(array)
 }
 
+/// Follows a change of the phone's language while the app's language is "system".
+pub(crate) fn system_language_changed() {
+    let Some(prefs) = hub(|h| h.model.is_some().then(|| h.prefs.clone())) else {
+        return;
+    };
+    if prefs.language.is_none() {
+        i18n::set_language(prefs.effective_language());
+        publish_labels();
+    }
+}
+
 /// The channel names and button labels, in the app's language.
 fn publish_labels() {
     let labels = [
@@ -474,6 +527,10 @@ fn publish_labels() {
         t("notify.reply"),
         t("notify.locked"),
         t("notify.you"),
+        t("notify.failed"),
+        t("notify.decline"),
+        t("notify.accept"),
+        t("notify.in_call"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;
@@ -642,6 +699,16 @@ fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
     true
 }
 
+/// What saves the chat cache when the activity is paused.
+static SAVE_ON_PAUSE: Mutex<Option<CacheFlush>> = Mutex::new(None);
+/// How long pausing waits for that write: far longer than it takes, and short of the system's
+/// patience.
+const PAUSE_SAVE_WAIT: Duration = Duration::from_millis(500);
+
+pub fn on_pause(save: Option<CacheFlush>) {
+    *SAVE_ON_PAUSE.lock().unwrap_or_else(PoisonError::into_inner) = save;
+}
+
 fn reconnect(wanted: bool) {
     if wanted && let Some((model, ..)) = model() {
         model.lock().dispatch(zalor_model::Command::NetworkChanged);
@@ -682,6 +749,13 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         // Here, not on the next frame, which may only come when the user returns. The UI then
         // keeps the recording as a preview. Calls record through `CallAudio`, not this.
         zalor_audio::release_microphones();
+        let save = SAVE_ON_PAUSE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(save) = save {
+            save.flush(PAUSE_SAVE_WAIT);
+        }
     }
     let Some((model, _, waker)) = model() else {
         return;

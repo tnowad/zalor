@@ -431,6 +431,7 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
   devices, E2EE groups, own devices. It is sealed with AES-256-GCM (random 12-byte nonce, AAD
   `zalor-e2ee-store-v1`) under a 32-byte key kept in the OS keyring (service `zalor`, account
   `e2ee:<uid>`; Secret Service, Keychain or Credential Manager): `{"sealed":1,"nonce","data"}`.
+  It also holds what zalor remembers about trust (§13).
   Without a keyring (or when it refuses the key) the file stays plain 0600 and the log says so; a
   plain store is sealed on the next save once a keyring works. A sealed store whose key is not
   available is **left untouched** and the chats show `e2ee.store_locked`.
@@ -453,6 +454,7 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
 | receipts | E2EE 1-1 delivered receipts to 16200 with `fDI`, `rGmi`; read receipts as before (`seenv2`). |
 | storage | Keyring-sealed store (§10). |
 | UI | A lock after the name (grey when ready, amber when not), the notice under the header; notices are i18n keys (English and Vietnamese). |
+| trust | §13. |
 
 In encrypted groups zalor sends texts (with styles), mentions (`group/mention`: each `uid`
 becomes an encrypted `gUid`), replies (`group/quote`) and stickers (`group/sticker`) encrypted;
@@ -502,3 +504,85 @@ Nothing here was run live. Each step changes account state as noted. Keep
    "cannot open its encryption keys" notice, the file unchanged. Unlock and restart: back to
    normal. Removing the keyring entry for good loses the keys: register again (step 2).
 8. **Remove**: delete `<data dir>/e2ee/<uid>.json` and the `e2ee:<uid>` keyring entry.
+
+## 13. Trust: what zalor tells the user
+
+This is zalor's own behaviour. The official client accepts every identity key
+(`isTrustedIdentity` is always true) and no safety number, security code or key fingerprint for a
+chat was found in its bundles, so zalor shows none. Nothing here changes what is sent to Zalo.
+Code: `zalo-e2ee/src/trust.rs`, `zalor-backend/src/real/e2ee/trust.rs`.
+
+### 13.1 Messages in the clear
+
+A wrong mark is worse than a missing one: nothing here was checked on live traffic. A message is
+marked "Not encrypted" only in these two cases.
+
+| Rule | Evidence | Weak point |
+|---|---|---|
+| A live push (501, 521) without an `e2ee` string into a chat that is encrypted (a peer, an E2EE group, or one turned off and not yet confirmed) | PC's own test: a message is E2EE when it came on an E2EE cmd or queue or carries `e2ee` (§7.2, `getMsgE2eeStatus`) **[V-bundle]** | No 1-1 message was captured (web-1 saw no 501) |
+| A message of an E2EE cmd or queue whose media URL has no `e2esession` (photo, file, voice, video) or whose sticker number is a number | The receiving fields of §5.5 **[V-bundle]** | Not seen on the wire |
+
+Not marked, because the evidence is not there (each is counted in the log without content, to
+check it later):
+
+- old-message answers (510, 511), the group history of the cloud, history copied by Sync V2: it
+  has not been seen whether they keep `e2ee` or the cmd of an encrypted message;
+- links, cards, GIFs, locations and recalls that came the encrypted way: which of their fields
+  are ciphertexts is not known (§5.5);
+- system lines, calls, polls, tasks, recalls and template cards, which the server makes;
+- reactions (not messages) and chat-list previews.
+
+A message the account's own other devices send is judged as any other: the phone and Zalo Web
+encrypt into these chats, and the echo of this computer's own slot is dropped (§7.2).
+
+### 13.2 Keys
+
+The identity key of each device of each user is remembered on first use (541 bundles whose
+signature verifies, prekey messages that decrypt). A different key for a known device is "the
+security key changed". A key for a new device id is "a new device", only for users whose device
+list was fetched before. Each chat has at most one notice, however many members or messages; it
+stays until closed. Sends are not blocked. A store written before this takes the keys in its
+sessions as known, silently. Bounds: 5000 users, 8 devices each, 5000 chats, 32 names a notice.
+
+Limits: trust is on first use. The official PC derives its identity key from
+`SHA-256("<uid>:<deviceId>")`, which anyone who knows the uid can compute, so a key check cannot
+show that a message to or from an official PC (device 2) reaches that PC.
+
+### 13.3 Encryption turned off
+
+A 580 from the peer or another device, or a 582 downgrade, marks the chat off **[V-bundle]**
+(§2.4, §9). The 563 list does not: PC merges it (`mergeMetaListFromServer` sets every listed
+user, waiting ones included, to enabled and never disables one that is missing) **[V-bundle]**,
+and zalor does the same, so a known chat that a list omits stays encrypted and the omission is
+only logged.
+
+Sends to a chat that is off (texts, replies, attachments, voice, stickers, GIFs, links, cards,
+forwards, tasks) fail with a reason until the user confirms in the chat. The message stays in
+the chat as failed, to be retried by hand. Turning it on again clears this. Turning it off from
+this computer (after a 550) does not hold anything. Each send without encryption asks again
+right before it goes, so a change during an upload stops it.
+
+With a key store that cannot be opened, nothing is sent through those paths until the 563 list
+has arrived.
+
+### 13.4 Not covered
+
+- A chat this computer has never seen as encrypted (first start, a removed key store) is sent
+  as plain until the 563 list or an encrypted message says otherwise. Nothing is delayed.
+- With a key store that cannot be opened, what it remembers (E2EE groups, chats turned off and
+  not confirmed) is missing for that run.
+- An unregistered computer does not learn E2EE groups (`getlg` is asked only when registered).
+- A group left (or removed from) is forgotten; added again, it counts as encrypted only once
+  the list, a 561 or a 552 says so.
+- Creating a task, reminders, polls, notes, pins, reports and the link preview lookup send
+  their text in the clear from encrypted chats, as PC does (its task creation posts the
+  message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
+  says so where it copies an encrypted message. Translation is not offered in encrypted chats
+  (PC hides it), nor voice-to-text for encrypted audio.
+- Forwarding a decrypted text to a chat that is not encrypted sends it in the clear.
+
+### 13.5 Sync V2
+
+The phone's sync identity (`docs/re/sync-v2-flow.md` §1.3) is remembered and a different one
+at a later sync is logged, without the key. It is not shown: no bundle reads it, and whether
+the phone keeps it between app runs or how it relates to its E2EE identity is not known.

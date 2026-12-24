@@ -112,6 +112,7 @@ async fn send_one<T: Transport + 'static>(
         thumb_url: thumb_url.clone(),
         full_url: String::new(),
     }));
+    super::super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
     let send = SendVideo {
         dest,
@@ -165,7 +166,7 @@ async fn upload_video<T: Transport + 'static>(
     .map_err(|e| error_text(&e))?;
     match uploaded {
         Uploaded::File { url, .. } if !url.is_empty() => Ok(url),
-        _ => Err("the video upload answered without a link".into()),
+        _ => Err(zalor_ui::i18n::t("err.video_link").to_owned()),
     }
 }
 
@@ -197,7 +198,7 @@ async fn upload_poster<T: Transport + 'static>(
     .await
     .map_err(|e| error_text(&e))?;
     let Uploaded::Photo { urls, .. } = uploaded else {
-        return Err("the poster upload answered with a file".into());
+        return Err(zalor_ui::i18n::t("err.poster_back").to_owned());
     };
     // PC takes `oriUrl`, else `hdUrl`.
     [urls.normal, urls.hd, urls.thumb]

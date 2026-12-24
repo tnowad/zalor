@@ -24,6 +24,8 @@ fn account_files_of(uid: &str) -> Vec<String> {
     .iter()
     .flat_map(|dir| [format!("{dir}/{uid}.json"), format!("{dir}/{uid}.json.tmp")])
     .collect();
+    files.push(format!("chat-cache/{uid}/index"));
+    files.push(format!("chat-cache/{uid}.unreadable/index"));
     files.push(format!("download-index/{uid}.json.bad"));
     files.push(format!("history/{uid}/u_9.json"));
     files.push(format!("media/{uid}/ZaloDownloads/secret.pdf"));

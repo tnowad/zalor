@@ -41,6 +41,10 @@ pub struct LockEntry {
 
 zalo_redact::redacted_debug!(struct LockEntry { iterations });
 
+/// The owner of the entry that stands for a lock that was set and can no longer be read (a
+/// damaged file): it holds for every account, no passcode opens it, and signing out removes it.
+pub const UNKNOWN_OWNER: &str = "*";
+
 /// The credentials, by account id (the vault's entries are scoped by user id).
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -53,8 +57,9 @@ impl std::fmt::Debug for LockStore {
 }
 
 impl LockStore {
+    /// The lock of `user`: its own, else the one of [`UNKNOWN_OWNER`].
     pub fn get(&self, user: &str) -> Option<&LockEntry> {
-        self.0.get(user)
+        self.0.get(user).or_else(|| self.0.get(UNKNOWN_OWNER))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -65,8 +70,11 @@ impl LockStore {
         self.0.insert(user.to_owned(), entry);
     }
 
+    /// Removes the lock of `user` on signing out or with the passcode, and with it the
+    /// unreadable one.
     pub fn remove(&mut self, user: &str) -> bool {
-        self.0.remove(user).is_some()
+        let unknown = self.0.remove(UNKNOWN_OWNER).is_some();
+        self.0.remove(user).is_some() || unknown
     }
 }
 
@@ -132,6 +140,20 @@ impl LockEntry {
             iterations,
             hash: hex(&pbkdf2(passcode.as_bytes(), &salt, iterations)),
         }
+    }
+
+    /// An entry no passcode matches, for a lock that cannot be read.
+    pub fn unreadable() -> Self {
+        Self {
+            salt: String::new(),
+            iterations: 1,
+            hash: String::new(),
+        }
+    }
+
+    /// Whether any passcode could match. An entry read from a damaged file may hold none.
+    pub fn can_be_checked(&self) -> bool {
+        unhex(&self.salt).is_some() && unhex(&self.hash).is_some_and(|h| h.len() == 32)
     }
 
     /// Whether `passcode` matches. A damaged entry never matches.
@@ -293,6 +315,20 @@ mod tests {
         assert!(!e.matches("1234"));
         e.hash.clear();
         assert!(!e.matches("1234"));
+    }
+
+    #[test]
+    fn an_unreadable_lock_holds_for_everyone_until_a_sign_out() {
+        let mut store = LockStore::default();
+        store.set(UNKNOWN_OWNER, LockEntry::unreadable());
+        store.set("1", entry("1234"));
+        assert!(store.get("1").is_some_and(|e| e.matches("1234")));
+        assert!(store.get("2").is_some_and(|e| !e.matches("")));
+        assert!(store.get("2").is_some_and(|e| !e.can_be_checked()));
+        assert!(store.get("1").is_some_and(LockEntry::can_be_checked));
+        assert!(store.remove("2"));
+        assert_eq!(store.get("2"), None);
+        assert!(store.get("1").is_some());
     }
 
     #[test]

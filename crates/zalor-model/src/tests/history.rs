@@ -213,6 +213,7 @@ fn reactions_count_every_tap_and_clear_per_user() {
         msg: MsgId::new("m1"),
         user: UserId::new(user),
         emoji: emoji.map(str::to_owned),
+        action: None,
     };
     let reactions = |s: &State| {
         s.messages(&conv("a"))
@@ -252,6 +253,7 @@ fn reactions_count_every_tap_and_clear_per_user() {
         msg: MsgId::new("nope"),
         user: UserId::new("bob"),
         emoji: Some("❤".into()),
+        action: None,
     });
 }
 
@@ -292,6 +294,7 @@ fn own_reactions_are_optimistic_and_settled_by_the_echo() {
         msg: MsgId::new("m1"),
         user: me(),
         emoji: emoji.map(str::to_owned),
+        action: None,
     };
     s.apply(echo(Some("👍")));
     assert_eq!(mine(&s), vec![("👍".to_owned(), 1)]);
@@ -465,7 +468,10 @@ fn logout_clears_account_data() {
     assert_eq!(s.session(), &Session::SignedOut);
     assert_eq!(s.conversations().len(), 0);
     assert!(s.active().is_none());
-    assert_eq!(s.last_error(), Some("kicked by another session"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("kicked by another session")
+    );
 }
 
 #[test]
@@ -533,6 +539,15 @@ fn logging_out_after_an_expiry_forgets_the_account() {
     s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.snapshot(10).is_none());
     assert!(!s.session_expired());
+}
+
+#[test]
+fn a_server_reason_is_never_read_as_a_kept_line() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::Error {
+        message: "no\n\u{1e}info.saved_to\u{1d}path\u{1d}/x".into(),
+    });
+    assert_eq!(s.last_error().and_then(crate::system_line::decode), None);
 }
 
 #[test]

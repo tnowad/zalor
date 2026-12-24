@@ -6,8 +6,8 @@ Notification settings, Hotkeys, and Export & sync.
 
 App preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
 `ZALOR_CONFIG_DIR` overrides it). Unknown fields are ignored and missing ones take their default,
-so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings.rs` (storage),
-`crates/zalor-ui/src/settings_ui.rs` (pages), `crates/zalor-ui/src/app_prefs.rs` (the types the
+so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings/` (storage),
+`crates/zalor-ui/src/settings/settings_ui.rs` (pages), `crates/zalor-ui/src/settings/app_prefs.rs` (the types the
 dialog edits). The preferences that are one account's (mutes, mute exceptions, muted callers,
 quick contacts, translation consent) live in `accounts/<uid>.json` beside it; see
 [Accounts sharing a computer](#accounts-sharing-a-computer).
@@ -17,7 +17,7 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Setting | Key in `settings.json` | Notes |
 |---|---|---|
 | Language | `language` (`""`, `"en"`, `"vi"`) | Empty follows the system locale. Applies live. |
-| Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` (the default for new installs) follows the OS and its changes: on Linux the colour scheme and accent colour come from the xdg-desktop-portal Settings interface (`org.freedesktop.appearance` `color-scheme`, `accent-color`) and follow the `SettingChanged` signal live (`apps/zalor/src/system.rs`); the accent recolours links and text selection. Without a portal the windowing system's own report is used. |
+| Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` (the default for new installs) follows the OS and its changes: on Linux the colour scheme and accent colour come from the xdg-desktop-portal Settings interface (`org.freedesktop.appearance` `color-scheme`, `accent-color`) and follow the `SettingChanged` signal live (`apps/zalor/src/system/mod.rs`); the accent recolours links and text selection. Without a portal the windowing system's own report is used. |
 | Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
 | Start zalor when I log in | `autostart` | See Start at login. |
 | Lock zalor with the screen | `lock_with_screen` (default on) | Linux only. When the desktop locks the screen (logind or elogind, or the screen saver service), the app lock engages, if a passcode is set. See [linux.md](linux.md). |
@@ -26,6 +26,19 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Close to the tray | `close_to_tray` | |
 | Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
+
+## Damaged files
+
+`settings.json`, `accounts/<uid>.json` and Android's `notify.json` are read value by value
+(`crates/zalor-ui/src/platform/stored.rs`): one that cannot be read takes its default, the rest stay. A
+file that was not read in full is moved aside to `<name>.bad` before anything is written over it
+(to `<name>.bad2` while there is a `.bad`).
+
+The app lock is kept in `app_lock.json` beside them, with a copy in the settings file. If its
+own file is damaged the copy is used. Damaged settings still count where the lock itself can be
+read in full, so that a file that says there is no passcode does not lock zalor. If neither can
+say, zalor stays locked: the lock screen says the file is damaged, and "Log out" is the way
+out. A passcode that an older copy (`.tmp`, `.bad`, `.bad2`) still holds opens its own account.
 
 ## Data & storage
 
@@ -66,9 +79,15 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   available); it does not read this setting.
 - The E2EE key store's wrapping key (`e2ee:<uid>`) is separate and always uses the keyring when
   there is one.
-- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`). After a
-  restore on a new machine you sign in again. A restore keeps this machine's `store_in_keyring`.
-- Export and restore are for the signed-in account (`apps/zalor/src/backup_scope.rs`): its chat
+- Backups never contain the session or any keyring item (`apps/zalor/src/backup/`). After a
+  restore on a new machine you sign in again.
+- An archive can come from anyone, so a restore takes only the settings listed in
+  `restored_settings` (`apps/zalor/src/backup/scope.rs`) over this machine's: looks and habits.
+  It keeps the autostart switches, `store_in_keyring`, the save folder, trusted file types, the
+  window's place, running mutes and do-not-disturb timers, the account's chat mutes and its
+  consent to translate. It can turn message previews and desktop search off but not on, and
+  screen-lock locking on but not off.
+- Export and restore are for the signed-in account (`apps/zalor/src/backup/scope.rs`): its chat
   cache, drafts and imported history, and `settings.json` without other accounts' app-lock
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
   version that holds every account, writes no other account's file, keeps a passcode set on this
@@ -161,12 +180,12 @@ attachment switches.
 | Setting | Key | Notes |
 |---|---|---|
 | Notify new messages | `notifications` | Master switch; also in the tray menu. |
-| Play a sound | `notify_sound` | A short chime zalor generates itself (`apps/zalor/src/sound.rs`), played with `pw-play`, `paplay`, `aplay` or `play` (Linux), `afplay` (macOS) or PowerShell (Windows). No player, no sound. |
+| Play a sound | `notify_sound` | A short chime zalor generates itself (`apps/zalor/src/notify/sound.rs`), played with `pw-play`, `paplay`, `aplay` or `play` (Linux), `afplay` (macOS) or PowerShell (Windows). No player, no sound. |
 | Show message previews | `show_preview` | Off: the notification names who wrote, not what. |
 | Notify for mentions in muted groups | `notify_muted_mentions` | On (default): a muted group still notifies when a message mentions you or @All, as the official client does (`isGroupMentionMeMuted` / `isGroupMentionAllMuted` in the muted branch of `_notifyNewMessage`). Do-not-disturb still wins. |
 | Incoming call notifications | `notify_calls` | Calls ring even in do-not-disturb hours. |
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
-| Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
+| Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system/mod.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
 | Timed do not disturb | `dnd_until_ms` (0 is off) | Set from the tray's "Do not disturb" submenu (1 hour, until 08:00 tomorrow morning, off) and "Mute all notifications" (until switched off). Messages only; calls ring. |
 | Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced`, in `accounts/<uid>.json` | See Muting. |
 | Sync suggestion | `sync_suggest`, `sync_handled` | On (default): "Sync recent messages" shows until this computer has synced from the phone for the account or the suggestion was closed (`sync_handled`, account ids). |
@@ -193,7 +212,7 @@ field (`inline-reply`, KDE Plasma) whose text is sent through the normal send pa
 server's own sound (`sound`; otherwise zalor plays its chime). The body is escaped when the server
 renders markup. A conversation read in zalor or on another device closes its notification, and the
 launcher icon shows the unread count through `com.canonical.Unity.LauncherEntry` (KDE Plasma, Dash
-to Dock). Code: `apps/zalor/src/notify.rs`, `apps/zalor/src/dbus_extras.rs`.
+to Dock). Code: `apps/zalor/src/notify/`, `apps/zalor/src/notify/dbus.rs`.
 
 ### Muting a conversation
 
@@ -247,12 +266,12 @@ markers.
 
 ### Desktop media integration (Linux)
 
-- **Media keys and now-playing (MPRIS).** `apps/zalor/src/mpris.rs`. While a voice message or a
+- **Media keys and now-playing (MPRIS).** `apps/zalor/src/media/mpris.rs`. While a voice message or a
   video plays, or a call is connected, zalor owns `org.mpris.MediaPlayer2.zalor`
   (`org.mpris.MediaPlayer2.io.github.tnowad.Zalor` in Flatpak) with title, sender and length, and
   the headset and media keys, `playerctl` and the shell's media widget control it. With nothing
   playing the name is released, so zalor never takes the keys of another player. The UI side is
-  `crates/zalor-ui/src/media_session.rs`; the two meet in `zalor_model::media_hub`.
+  `crates/zalor-ui/src/shell/media_session.rs`; the two meet in `zalor_model::media_hub`.
 
   | On | Play | Pause | Play/Pause | Stop | Seek |
   |---|---|---|---|---|---|
@@ -262,7 +281,7 @@ markers.
 
   A connected call takes the keys over from a video or voice message. The Play/Pause key is a mute
   button during a call and never hangs up; only Stop does, and few keyboards have one.
-- **No sleep, no screen saver.** `apps/zalor/src/inhibit.rs`. A call (from the moment its audio
+- **No sleep, no screen saver.** `apps/zalor/src/media/inhibit.rs`. A call (from the moment its audio
   starts) and a playing video hold an xdg-desktop-portal `Inhibit` request (idle and suspend),
   falling back to `org.freedesktop.ScreenSaver.Inhibit`. The request lives in an RAII guard: it
   is released when the call's audio is dropped (hang-up, failure, sign-out, panic unwinding) or
@@ -282,7 +301,7 @@ markers.
 
 ## Start at login
 
-`apps/zalor/src/autostart.rs`. On Linux, when a systemd user manager runs and
+`apps/zalor/src/startup/autostart.rs`. On Linux, when a systemd user manager runs and
 `graphical-session.target` is active (GNOME, KDE Plasma and other sessions started through
 systemd), it writes and enables the user unit `$XDG_CONFIG_HOME/systemd/user/zalor.service`
 (`Type=notify`, restarted on a crash or a hang, stopped with the session; see
@@ -311,7 +330,7 @@ changes:
 
 ## Keyboard shortcuts
 
-`crates/zalor-ui/src/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
+`crates/zalor-ui/src/app/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
 A test fails if two shortcuts that can be active together share a key. `Ctrl` is `Cmd` on macOS.
 
 | Keys | Action |
@@ -375,13 +394,13 @@ direct chats keyed by the id in the backup; a conversation the account already h
 ### Export and restore zalor's own data
 
 Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
-(`chat-cache/<uid>.json`), drafts, the imported history, the account's `accounts/<uid>.json` and
+(as one `chat-cache/<uid>.json` document), drafts, the imported history, the account's `accounts/<uid>.json` and
 `settings.json`. The login session and anything else
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply
-at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
+at once, and the files on disk are replaced, except that imported history is added to what is there. This machine's start-at-login switches are kept. The
 archive holds your chat cache and message history. Export can take a password (Argon2id key,
-AES-256-GCM, `apps/zalor/src/backup_crypt.rs`), asked for again on restore and unrecoverable if
+AES-256-GCM, `apps/zalor/src/backup/archive.rs`), asked for again on restore and unrecoverable if
 forgotten. Without one the file is readable by anyone who has it, so keep it somewhere private.
 
 ## Desktop search

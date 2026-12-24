@@ -98,7 +98,10 @@ fn pin_moves_to_the_top_and_rolls_back_on_error() {
     assert!(s.conversation(&conv("a")).unwrap().is_pinned());
     settle(&mut s, t, Some("no network"));
     assert_eq!(ids(&s, ChatTab::Focused), ["g", "b", "a"]);
-    assert_eq!(s.last_error(), Some("no network"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("no network")
+    );
 }
 
 #[test]

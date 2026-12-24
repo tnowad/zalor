@@ -47,6 +47,7 @@ fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
         }
         new
     };
+    super::trust::turned_on(live, &group_conv(group));
     if new {
         live.emit(ClientEvent::E2eeStatus {
             conv: group_conv(group),
@@ -55,18 +56,18 @@ fn learn<T: Transport + 'static>(live: &Live<T>, group: &str) {
     }
 }
 
-/// A 552/514 group message: decrypted with the sender's key. Returns `false` for our own
-/// send echoed back to this device.
+/// A 552/514 group message: decrypted with the sender's key. Returns as
+/// [`super::incoming`] does.
 pub(in crate::real) fn incoming<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     m: &mut ChatMessage,
-) -> bool {
+) -> Option<bool> {
     let group = m.thread_id.clone();
     learn(live, &group);
     let sender_device = protocol::sender_device(&m.raw);
     let own = m.is_self || m.uid_from == "0";
     if own && sender_device == Some(device::PC) {
-        return false;
+        return None;
     }
     let sender = if own {
         live.uid.clone()
@@ -78,14 +79,20 @@ pub(in crate::real) fn incoming<T: Transport + 'static>(
         .and_then(|d| {
             let mut store = live.e2ee.store();
             let mut raw = m.raw.clone();
-            let out =
-                content::decrypt_message(&mut raw, |c| store.group_decrypt(&group, &sender, d, c))?;
+            let out = content::decrypt_message(&mut raw, |c| {
+                live.e2ee
+                    .once(&mut store, c, |s| s.group_decrypt(&group, &sender, d, c))
+            })?;
             live.e2ee.save(&store);
             m.raw = raw;
             Ok(out)
         });
-    finish_decrypt(live, m, result, GROUP_UNREADABLE_TEXT);
-    true
+    super::trust::deliver(
+        live,
+        Some(&group_conv(&group)),
+        std::slice::from_ref(&sender),
+    );
+    Some(finish_decrypt(live, m, result, GROUP_UNREADABLE_TEXT))
 }
 
 /// A member's sender key (561 `eesession`, `processInitGroup`): decrypted with the pairwise
@@ -98,8 +105,11 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
     let new_group = !live.e2ee.store().is_group(&group);
     let stored = {
         let mut store = live.e2ee.store();
-        let r = store
-            .decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
+        let r = live
+            .e2ee
+            .once(&mut store, &item.data, |s| {
+                s.decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
+            })
             .and_then(|dist| {
                 store.process_distribution(&group, &item.uid_from, item.device, &dist)
             });
@@ -110,6 +120,12 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
     };
     match stored {
         Ok(_) => {
+            super::trust::turned_on(live, &group_conv(&group));
+            super::trust::deliver(
+                live,
+                Some(&group_conv(&group)),
+                std::slice::from_ref(&item.uid_from),
+            );
             if new_group {
                 live.emit(ClientEvent::E2eeStatus {
                     conv: group_conv(&group),
@@ -205,6 +221,9 @@ pub(in crate::real) async fn send_text<T: Transport + 'static>(
     text: String,
 ) {
     if !live.e2ee.store().is_group(&group) {
+        if super::trust::refused_plain(&live, &conv, local_id) {
+            return;
+        }
         return crate::real::send_group_text(live, conv, group, local_id, text).await;
     }
     let client_id = i64::try_from(local_id.0).unwrap_or(i64::MAX);
@@ -330,7 +349,7 @@ async fn send_entry<T: Transport + 'static>(
     let rt = live
         .e2ee
         .realtime()
-        .ok_or("Not connected: encrypted sends need the realtime connection.")?;
+        .ok_or(zalor_ui::i18n::t("err.e2ee_offline"))?;
     let members = members(live, group).await?;
     // Every member device (and our other devices) gets our key before the first message.
     let mut targets = Vec::new();
@@ -345,6 +364,8 @@ async fn send_entry<T: Transport + 'static>(
             Err(why) => log::info!("e2ee: a member has no E2EE device yet: {why}"),
         }
     }
+    // Keys that changed, among all the members: one notice.
+    super::trust::deliver(live, Some(&group_conv(group)), &members);
     for (uid, d) in &targets {
         let init = if live.e2ee.store().has_sender_key(group, uid, *d) {
             group_init::RESPONSE
@@ -374,7 +395,7 @@ async fn send_entry<T: Transport + 'static>(
     sent_msg_id(&data)
         .map(|id| MsgId::new(id.as_str()))
         .inspect(|id| live.e2ee.note_sent(id, client_id))
-        .ok_or_else(|| "the server returned no message id".into())
+        .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned())
 }
 
 /// The group's member uids (`getmg-v2`).
@@ -470,12 +491,15 @@ pub(super) fn downgraded<T: Transport + 'static>(live: &Live<T>, group: &str) {
             return;
         }
         store.forget_group(group);
+        // Under the same lock: no send may find the group plain and not held.
+        store.trust.set_off(group_conv(group).as_str());
         live.e2ee.save(&store);
     }
     live.emit(ClientEvent::E2eeStatus {
         conv: group_conv(group),
         status: None,
     });
+    super::trust::announce_off(live, &group_conv(group));
 }
 
 /// A device changed its keys (548): the sender keys it gave us are void.

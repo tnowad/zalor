@@ -1,11 +1,13 @@
 # Maintainer: zalor contributors
 #
 # Release PKGBUILD for zalor: the desktop app (zalor-desktop) and the CLI (zalor).
-# Builds the v$pkgver tag tarball. After bumping pkgver, run `updpkgsums`.
+# Builds the v$_version tag tarball. After bumping _version, run `updpkgsums`.
 # packaging/arch/build-local.sh builds the current checkout with this file instead.
 
 pkgname=zalor
-pkgver=0.1.1nightly.20261224.1
+# The version in Cargo.toml; its tag is v$_version. Arch allows no "-" in pkgver.
+_version=0.1.1-nightly.20261224.2
+pkgver=${_version//-/}
 pkgrel=1
 pkgdesc='Unofficial native Zalo client (desktop app and CLI)'
 arch=(x86_64 aarch64)
@@ -47,31 +49,31 @@ optdepends=(
 # The workspace release profile already uses LTO and strips the binaries: makepkg's -flto for
 # the C parts (ring) only adds build time, and a debug package would be empty.
 options=(!lto !debug)
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$_version.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo build --frozen --release -p zalor -p zalor-cli
 }
 
 check() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   cargo test --frozen --release -p zalor -p zalor-cli
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  cd "$pkgname-$_version"
   packaging/linux/install-files.sh target/release "$pkgdir/usr"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

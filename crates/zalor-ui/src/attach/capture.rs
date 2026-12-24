@@ -13,6 +13,8 @@ use std::io::Cursor;
 
 use image::RgbaImage;
 
+use crate::i18n::t;
+
 /// Takes a picture of the screen. Called on a background thread.
 pub trait ScreenCapture: Send + Sync {
     fn capture(&self) -> Result<RgbaImage, String>;
@@ -90,10 +92,7 @@ fn portal_capture() -> Result<RgbaImage, String> {
 /// can give a 0×0 image; showing it would upload a texture with a zero side.
 pub fn non_empty(img: RgbaImage) -> Result<RgbaImage, String> {
     if img.width() == 0 || img.height() == 0 {
-        Err(
-            "the capture is empty (the screenshot was cancelled or the compositor gave no image)"
-                .into(),
-        )
+        Err(t("attach.err_capture_empty").into())
     } else {
         Ok(img)
     }
@@ -105,7 +104,7 @@ pub struct NoCapture;
 
 impl ScreenCapture for NoCapture {
     fn capture(&self) -> Result<RgbaImage, String> {
-        Err("this build has no screen capture (the `screenshot` feature is off)".into())
+        Err(t("attach.err_no_capture").into())
     }
 }
 
@@ -195,10 +194,10 @@ pub fn selection(a: (f32, f32), b: (f32, f32), size: (u32, u32)) -> Option<Pixel
 /// `img` cut to `rect` (the whole image for `None`), as PNG bytes.
 pub fn crop_png(img: &RgbaImage, rect: Option<PixelRect>) -> Result<Vec<u8>, String> {
     if img.width() == 0 || img.height() == 0 {
-        return Err("the screenshot is empty".into());
+        return Err(t("attach.err_capture_empty").into());
     }
     if rect.is_some_and(|r| r.width == 0 || r.height == 0) {
-        return Err("the selection is empty".into());
+        return Err(crate::i18n::t("err.selection_empty").to_owned());
     }
     let view = match rect {
         Some(r) => image::imageops::crop_imm(img, r.x, r.y, r.width, r.height).to_image(),

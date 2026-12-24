@@ -62,6 +62,12 @@ struct Chain {
     message_keys: BTreeMap<u32, StoredSeed>,
 }
 
+impl Drop for Chain {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 struct StoredSeed(#[serde(with = "b64::key32")] [u8; 32]);
@@ -141,6 +147,14 @@ fn key_id(public: &[u8]) -> String {
     b64::encode(public)
 }
 
+/// The X3DH master secret before its DH outputs: wiped when dropped, and large enough for all
+/// four so that growing it leaves no copy behind.
+fn master_secret() -> zeroize::Zeroizing<Vec<u8>> {
+    let mut master = zeroize::Zeroizing::new(Vec::with_capacity(5 * 32));
+    master.resize(32, 0xFF);
+    master
+}
+
 impl SessionState {
     /// X3DH as the initiator, from a peer's bundle. Draws the base key, then
     /// the first ratchet key, from `rng` (the order libsignal uses).
@@ -154,7 +168,7 @@ impl SessionState {
         }
         let base = KeyPair::generate(rng);
         let spk = bundle.signed_prekey.to_bytes();
-        let mut master = vec![0xFF; 32];
+        let mut master = master_secret();
         master.extend(our_identity.private.agree(&bundle.signed_prekey));
         master.extend(base.private.agree(&bundle.identity_key));
         master.extend(base.private.agree(&bundle.signed_prekey));
@@ -162,7 +176,6 @@ impl SessionState {
             master.extend(base.private.agree(opk));
         }
         let [root_key, _, _] = kdf::derive_secrets(&master, &[0; 32], INFO_TEXT);
-        zeroize::Zeroize::zeroize(&mut master);
 
         let ratchet = KeyPair::generate(rng);
         let mut s = Self {
@@ -200,7 +213,7 @@ impl SessionState {
     ) -> Result<Self> {
         let their_identity_key = PublicKey::from_bytes(their_identity)?;
         let base = PublicKey::from_bytes(their_base_key)?;
-        let mut master = vec![0xFF; 32];
+        let mut master = master_secret();
         master.extend(signed_prekey.private.agree(&their_identity_key));
         master.extend(our_identity.private.agree(&base));
         master.extend(signed_prekey.private.agree(&base));
@@ -208,7 +221,6 @@ impl SessionState {
             master.extend(opk.private.agree(&base));
         }
         let [root_key, _, _] = kdf::derive_secrets(&master, &[0; 32], INFO_TEXT);
-        zeroize::Zeroize::zeroize(&mut master);
         Ok(Self {
             remote_registration_id: their_registration_id,
             remote_identity: their_identity_key.to_bytes().to_vec(),
@@ -285,7 +297,8 @@ impl SessionState {
         }
         if let Some(i) = self.chain_index(&self.last_remote_ratchet.clone()) {
             fill(&mut self.chains[i], previous_counter, max_keys)?;
-            self.chains[i].key = None;
+            // Wipes the chain key and leaves `None`: the chain is closed.
+            zeroize::Zeroize::zeroize(&mut self.chains[i].key);
             self.old_chains.push(key_id(&self.last_remote_ratchet));
         }
         self.add_chain(their, ChainKind::Receiving)?;
@@ -438,6 +451,10 @@ fn fill(chain: &mut Chain, target: u32, max_keys: u32) -> Result<()> {
     }
     chain.key = Some(key);
     zeroize::Zeroize::zeroize(&mut key);
+    // A peer can skip `max_keys` again with every message: the oldest keys go (libsignal).
+    while chain.message_keys.len() > max_keys as usize {
+        chain.message_keys.pop_first();
+    }
     Ok(())
 }
 
@@ -457,6 +474,13 @@ impl SessionRecord {
 
     pub fn open_mut(&mut self) -> Option<&mut SessionState> {
         self.sessions.iter_mut().find(|s| s.closed.is_none())
+    }
+
+    /// The peer's identity in the open session, else in the last one kept.
+    pub fn newest_remote_identity(&self) -> Option<&[u8]> {
+        self.open()
+            .or_else(|| self.sessions.last())
+            .map(SessionState::remote_identity)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -560,7 +584,7 @@ impl SessionRecord {
         body: &[u8],
         max_keys: u32,
         now_ms: i64,
-    ) -> Result<(Vec<u8>, Option<UsedPrekey>)> {
+    ) -> Result<(Vec<u8>, Option<UsedPrekey>, Vec<u8>)> {
         let m = PreKeyMessage::parse(body)?;
         let our_identity = local.identity_public().to_vec();
         let existing = self.theirs_by_base_key(&m.base_key);
@@ -594,8 +618,9 @@ impl SessionRecord {
         if existing.is_none() {
             self.archive_current(now_ms);
         }
+        let identity = session.remote_identity().to_vec();
         self.put(session);
-        Ok((plain, used))
+        Ok((plain, used, identity))
     }
 }
 
@@ -650,5 +675,23 @@ mod tests {
             .decrypt_prekey(&mut OsRng, &wrong, &m.encode(), MAX_MESSAGE_KEYS, 0)
             .unwrap_err();
         assert_eq!(err, Error::BadMac);
+    }
+    /// A peer that skips counters over and over must not grow the stored keys without end.
+    #[test]
+    fn skipped_message_keys_are_capped() {
+        let mut chain = Chain {
+            ratchet: Vec::new(),
+            kind: ChainKind::Receiving,
+            counter: -1,
+            key: Some([3; 32]),
+            message_keys: BTreeMap::new(),
+        };
+        for target in [1_999, 3_999, 5_999] {
+            fill(&mut chain, target, MAX_MESSAGE_KEYS).unwrap();
+        }
+        assert_eq!(chain.message_keys.len(), MAX_MESSAGE_KEYS as usize);
+        // The newest are the ones kept.
+        assert!(chain.message_keys.contains_key(&5_999));
+        assert!(!chain.message_keys.contains_key(&3_999));
     }
 }

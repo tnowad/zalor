@@ -29,11 +29,15 @@ pub(in crate::real) async fn flow<P: Platform>(
     let p = platform.clone();
     let device = match blocking(move || p.login_device()).await {
         Ok(d) => d,
-        Err(e) => return fail(format!("Cannot prepare the device id: {e}")),
+        Err(e) => {
+            return fail(zalor_ui::i18n::tf("err.device_id", &[("e", &e.clone())]));
+        }
     };
     let transport = match platform.transport(&device.user_agent, CookieJar::new()) {
         Ok(t) => t,
-        Err(e) => return fail(format!("Cannot build the HTTP client: {e}")),
+        Err(e) => {
+            return fail(zalor_ui::i18n::tf("err.http_client", &[("e", &e.clone())]));
+        }
     };
     let client = ApiClient::new(transport, device.client_info(), HostMap::new());
     let pre_login = ParamCodec::new(client.info());
@@ -108,7 +112,7 @@ pub(in crate::real) async fn flow<P: Platform>(
 fn reason(e: &Error) -> String {
     match e {
         Error::Api { message, .. } if !message.is_empty() => message.clone(),
-        other => format!("Sign in failed: {other}"),
+        other => zalor_ui::i18n::tf("err.sign_in", &[("e", &other.to_string())]),
     }
 }
 
@@ -130,11 +134,11 @@ async fn captcha<T: zalo_client::Transport>(login: &mut PasswordLogin<'_, T>, ev
                 token: c.token,
             },
             Err(e) => PasswordEvent::Failed {
-                reason: format!("The captcha picture is not readable: {e}"),
+                reason: zalor_ui::i18n::tf("err.captcha_picture", &[("e", &e.to_string())]),
             },
         },
         Err(e) => PasswordEvent::Failed {
-            reason: format!("Cannot get a captcha: {e}"),
+            reason: zalor_ui::i18n::tf("err.captcha", &[("e", &e.to_string())]),
         },
     };
     emit_to(events, ClientEvent::Password(event));

@@ -82,7 +82,7 @@ impl State {
         if self.hidden_check_failed() {
             self.list.hidden_overridden = true;
             self.list.hidden_withheld = false;
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 
@@ -129,7 +129,7 @@ impl State {
         let asks = !passed && self.list.hidden.contains(conv) && self.active.as_ref() != Some(conv);
         if asks {
             self.list.pin_asked = Some(conv.clone());
-            self.changes += 1;
+            self.mark_changed();
         } else {
             self.list.pin_asked = None;
         }
@@ -255,6 +255,7 @@ impl State {
         c.pin_ts = pinned.then_some(top);
         c.rev += 1;
         self.resort();
+        self.mark_changed();
         let ticket = self.ticket(Undo::Pin {
             conv: conv.clone(),
             prev,
@@ -324,6 +325,7 @@ impl State {
         if !unread {
             self.list.mentions.remove(conv);
         }
+        self.mark_changed();
         let ticket = self.ticket(undo);
         // Reading what is on screen also needs the read receipt; "mark as read" from the list
         // is the unread mark only (the official client sends removeUnreadMark).
@@ -349,6 +351,7 @@ impl State {
         let prev = c.tab;
         c.tab = tab;
         c.rev += 1;
+        self.mark_changed();
         let ticket = self.ticket(Undo::Tab {
             conv: conv.clone(),
             prev,
@@ -375,7 +378,7 @@ impl State {
             self.list.hidden.remove(conv);
         }
         self.bump(conv);
-        self.changes += 1;
+        self.mark_changed();
         let ticket = self.ticket(Undo::Hide {
             conv: conv.clone(),
             was_hidden,
@@ -399,6 +402,7 @@ impl State {
         if was_active {
             self.active = None;
         }
+        self.mark_changed();
         let ticket = self.ticket(Undo::Delete {
             conv: Box::new(c),
             window: window.map(Box::new),
@@ -416,6 +420,7 @@ impl State {
     pub fn undo_delete(&mut self, ticket: u64) {
         if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
             self.roll_back(undo);
+            self.mark_changed();
         }
     }
 
@@ -637,7 +642,7 @@ impl State {
                 if let (Some(error), Some(undo)) = (error, undo) {
                     self.row_action_failed(&undo, &error);
                     self.roll_back(undo);
-                    self.last_error = Some(error);
+                    self.set_outside_error(error);
                 }
             }
             ListEvent::PinLimits(limits) => self.list.pin_limits = Some(limits),

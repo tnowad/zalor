@@ -1,6 +1,10 @@
 //! Messages of a conversation: history, sending, receiving and reconciling.
 
-use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
+use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, Rejected, State};
+use crate::window::MessageWindow;
+
+/// Recalls remembered for messages that have not arrived.
+const MAX_RECALLED_EARLY: usize = 500;
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
@@ -46,10 +50,18 @@ impl State {
     }
 
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
-        let Some(window) = self.windows.get_mut(conv) else {
-            return;
-        };
-        let Some(uid) = window.uid_for_server(msg) else {
+        let found = self
+            .windows
+            .get_mut(conv)
+            .and_then(|w| w.uid_for_server(msg).map(|uid| (w, uid)));
+        // The recall can be pushed while the message is still in a backlog being pulled.
+        let Some((window, uid)) = found else {
+            if !self.was_recalled(conv, msg) {
+                if self.recalled_early.len() >= MAX_RECALLED_EARLY {
+                    self.recalled_early.pop_front();
+                }
+                self.recalled_early.push_back((conv.clone(), msg.clone()));
+            }
             return;
         };
         let updated = window
@@ -69,6 +81,24 @@ impl State {
             });
             c.rev += 1;
         }
+    }
+
+    fn was_recalled(&self, conv: &ConvId, msg: &MsgId) -> bool {
+        self.recalled_early
+            .iter()
+            .any(|(c, m)| c == conv && m == msg)
+    }
+
+    /// Whether a message that is not in the log is nothing new all the same: it was recalled
+    /// before it arrived, or it was saved in an earlier run and no longer fits in the cache (the
+    /// queue is pulled again after a restart).
+    pub fn is_old_news(&self, conv: &ConvId, msg: &MsgId, ts: Timestamp) -> bool {
+        self.was_recalled(conv, msg)
+            || self
+                .windows
+                .get(conv)
+                .and_then(|w| w.saved_floor)
+                .is_some_and(|floor| ts < floor)
     }
 
     /// Asks for the page before the oldest loaded message, unless one is in flight, there is none,
@@ -306,7 +336,18 @@ impl State {
             window.rev += 1;
         }
         for message in messages {
-            self.ingest(conv, message, false);
+            let before = self.before(conv, &message);
+            let id = message.server_id.clone();
+            let added = self.caught(conv, &before, |s| {
+                s.ingest(conv, message, false);
+                panic_seam(s.windows.get(conv), &id);
+            });
+            if added.is_none() {
+                self.drop_half_added(conv, &id, before);
+                // Not set aside: the server still has it.
+                log::warn!("a message of a history page could not be applied");
+                self.note_unshown(conv, &id);
+            }
         }
         self.prune_window(conv);
         self.resolve_unread_mark(conv);
@@ -317,6 +358,20 @@ impl State {
         conv: ConvId,
         message: IncomingMessage,
     ) -> Vec<Command> {
+        let before = self.before(&conv, &message);
+        let kept = message.clone();
+        let applied = self.caught(&conv, &before, |s| s.apply_received(conv.clone(), message));
+        applied.unwrap_or_else(|| {
+            self.drop_half_added(&conv, &kept.server_id, before);
+            self.reject(Rejected::Live {
+                conv,
+                message: Box::new(kept),
+            });
+            Vec::new()
+        })
+    }
+
+    fn apply_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         if let MessageBody::Task(card) = &message.body {
             self.todo_line(&conv, card);
@@ -330,6 +385,7 @@ impl State {
         let (sender, ts) = (message.sender.clone(), message.ts);
         let busy = self.user_mode().is_busy().then(|| message.body.clone());
         let ingested = self.ingest(&conv, message, true);
+        panic_seam(self.windows.get(&conv), &server_id);
         if ingested == Ingest::NewIncoming
             && let Some(body) = busy
             && let Some(me) = self.my_id().cloned()
@@ -411,9 +467,14 @@ impl State {
     pub(super) fn ingest(
         &mut self,
         conv: &ConvId,
-        incoming: IncomingMessage,
+        mut incoming: IncomingMessage,
         live: bool,
     ) -> Ingest {
+        let old = live && self.is_old_news(conv, &incoming.server_id, incoming.ts);
+        if self.was_recalled(conv, &incoming.server_id) {
+            incoming.body = MessageBody::Recalled;
+            incoming.reactions = Reactions::default();
+        }
         let window = self.windows.entry(conv.clone()).or_default();
         if window.uid_for_server(&incoming.server_id).is_some() {
             return Ingest::Duplicate;
@@ -458,6 +519,7 @@ impl State {
             rev: 0,
         };
         self.touch_preview(conv, &message);
+        let live = live && !old;
         self.note_notice_message(conv, &message, live);
         let unread = live && !outgoing && !self.reading(conv);
         if unread {
@@ -474,7 +536,9 @@ impl State {
         if live {
             self.prune_window(conv);
         }
-        if outgoing {
+        if old {
+            Ingest::Duplicate
+        } else if outgoing {
             Ingest::NewOutgoing
         } else {
             Ingest::NewIncoming
@@ -513,4 +577,16 @@ impl State {
             self.touch_preview(conv, &m);
         }
     }
+}
+
+/// Panics, in a test, once the message `id` is in `window` with [`PANIC_SEAM`] as its text.
+pub(super) fn panic_seam(window: Option<&MessageWindow>, id: &MsgId) {
+    #[cfg(any(test, feature = "panic-seam"))]
+    if let Some(m) = window.and_then(|w| w.by_server_id(id))
+        && matches!(&m.body, MessageBody::Text(t) if t == crate::PANIC_SEAM)
+    {
+        panic!("the panic a test asked for");
+    }
+    #[cfg(not(any(test, feature = "panic-seam")))]
+    let _ = (window, id);
 }

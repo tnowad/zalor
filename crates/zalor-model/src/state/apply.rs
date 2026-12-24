@@ -15,7 +15,9 @@ impl State {
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         self.end_upload(&event);
-        self.changes += u64::from(Self::is_cached(&event));
+        if Self::is_cached(&event) {
+            self.mark_changed();
+        }
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -33,11 +35,18 @@ impl State {
                 avatar_url,
             }),
             ClientEvent::QrExpired => self.set_qr_phase(QrPhase::Expired),
+            ClientEvent::SaveMark(mark) => {
+                if self.keeps_save_marks {
+                    self.save_marks.push(mark);
+                    // Nothing to write, but the writer has a mark to call.
+                    self.wake_writer();
+                }
+            }
             ClientEvent::LoginFailed { reason } => {
                 if let Session::QrLogin(qr) = &mut self.session {
                     qr.phase = QrPhase::Failed { reason };
                 } else {
-                    self.last_error = Some(reason);
+                    self.last_error = Some(crate::system_line::plain(&reason));
                 }
             }
             ClientEvent::Restored(snapshot) => self.restore(*snapshot),
@@ -51,25 +60,21 @@ impl State {
                     self.clear_account_data();
                 }
                 self.kept_account = None;
+                if self.signed_out.as_ref() == Some(&account.user_id) {
+                    self.signed_out = None;
+                }
                 self.session_expired = false;
                 self.session = Session::SignedIn(account);
                 self.terminated = None;
                 follow_ups.push(Command::LoadConversations);
             }
             ClientEvent::LoggedOut { reason } => {
-                self.clear_account_data();
-                self.sync = None;
-                self.call = None;
-                self.call_problem = None;
-                self.redial = None;
-                self.session = Session::SignedOut;
-                self.password_form = None;
-                self.connection = ConnectionState::Offline;
-                self.terminated = None;
-                self.session_expired = false;
-                self.kept_account = None;
-                self.last_error = reason;
+                if let Some(account) = self.account().or(self.kept_account.as_ref()) {
+                    self.signed_out = Some(account.user_id.clone());
+                }
+                self.end_sign_in(reason);
             }
+            ClientEvent::SessionUnavailable { reason } => self.end_sign_in(reason),
             ClientEvent::SessionExpired => {
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;
@@ -97,9 +102,10 @@ impl State {
             ClientEvent::MessageDeleted { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_deleted(&conv, &msg);
+                self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
-            ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
+            ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
                 conv,
@@ -164,10 +170,12 @@ impl State {
             ClientEvent::LastOnline { users } => self.last_online_loaded(&users),
             ClientEvent::UnreadCleared { conv } => self.unread_cleared(&conv),
             ClientEvent::HistoryUnavailable { conv, reason } => {
-                self.history_unavailable(conv, reason);
+                self.history_unavailable(conv, crate::system_line::plain(&reason));
             }
-            ClientEvent::Terminated { reason } => self.set_terminated(reason),
-            ClientEvent::Error { message } => self.set_error(message),
+            ClientEvent::Terminated { reason } => {
+                self.set_terminated(crate::system_line::plain(&reason));
+            }
+            ClientEvent::Error { message } => self.set_outside_error(message),
             event @ (ClientEvent::MediaLoaded { .. }
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
@@ -183,6 +191,10 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.expired_in.insert(conv);
+            }
+            ClientEvent::MessageUnreadable { conv, msg, raw } => {
+                self.reject(super::Rejected::Unparsed { conv, msg, raw });
             }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
@@ -229,6 +241,8 @@ impl State {
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
+            ClientEvent::Unencrypted { msgs } => self.mark_unencrypted(msgs),
+            ClientEvent::E2eeNotice { conv, notice } => self.set_security_notice(conv, notice),
             ClientEvent::Password(event) => self.apply_password(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -266,8 +280,37 @@ impl State {
         }
     }
 
+    /// Back to signed out, with nothing of the account left in the model (its files are not
+    /// this function's business).
+    fn end_sign_in(&mut self, reason: Option<String>) {
+        self.clear_account_data();
+        self.sync = None;
+        self.call = None;
+        self.call_problem = None;
+        self.redial = None;
+        self.session = Session::SignedOut;
+        self.password_form = None;
+        self.connection = ConnectionState::Offline;
+        self.terminated = None;
+        self.session_expired = false;
+        self.kept_account = None;
+        // It may quote the server's words: never a kept line.
+        self.last_error = reason.map(|r| crate::system_line::plain(&r));
+    }
+
     pub(super) fn clear_account_data(&mut self) {
+        self.data_epoch += 1;
+        self.expired_in.clear();
+        // What the account's marks cover goes with it: never acknowledged.
+        self.save_marks.clear();
+        self.recalled_early.clear();
+        self.rejected.clear();
+        self.unshown = super::guard::Unshown::default();
         self.pins.clear();
+        // These are merged with what the next account has stored, not replaced by it.
+        self.drafts = crate::drafts::Drafts::default();
+        self.recent_searches.clear();
+        self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
@@ -314,6 +357,7 @@ impl State {
         !matches!(
             event,
             ClientEvent::Connection(_)
+                | ClientEvent::SaveMark(_)
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
@@ -350,6 +394,7 @@ impl State {
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
+                | ClientEvent::E2eeNotice { .. }
                 | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)
         )

@@ -456,6 +456,9 @@ async fn send_text<T: Transport + 'static>(
     client_id: i64,
     text: &str,
 ) -> Result<MsgId, String> {
+    if let Some(why) = super::e2ee::trust::held(live, &map::conv_id(kind, id)) {
+        return Err(why.to_owned());
+    }
     let sent = if kind == ThreadKind::User && super::e2ee::attach::is_peer(live, id) {
         return composer::send_text_e2ee(live, id, client_id, text).await;
     } else if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(live, id) {
@@ -475,7 +478,7 @@ async fn send_text<T: Transport + 'static>(
     };
     match sent {
         Ok(s) if !s.msg_id.is_empty() => Ok(MsgId::new(s.msg_id.as_str())),
-        Ok(_) => Err("the server returned no message id".into()),
+        Ok(_) => Err(zalor_ui::i18n::t("err.no_message_id").to_owned()),
         Err(e) => Err(e.to_string()),
     }
 }

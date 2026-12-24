@@ -192,7 +192,13 @@ impl<'a> Database<'a> {
     pub fn rows(&self, table: &Table) -> Result<Vec<Vec<Value>>, SqliteError> {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
+        // A table's payloads are separate bytes of the file, so together they cannot be longer
+        // than it; cells that share bytes would otherwise be copied again and again.
+        let mut budget = self.data.len();
         self.walk(table.root, 0, &mut seen, &mut |rowid, payload| {
+            budget = budget
+                .checked_sub(payload.len())
+                .ok_or(SqliteError::Corrupt("cells overlap"))?;
             let mut row = self.record(&payload)?;
             if let Some(i) = table.rowid_column
                 && let Some(v) = row.get_mut(i)
@@ -269,6 +275,10 @@ impl<'a> Database<'a> {
         let total = varint(buf, &mut pos).ok_or(SqliteError::Corrupt("cell size"))?;
         let rowid = varint(buf, &mut pos).ok_or(SqliteError::Corrupt("rowid"))?;
         let total = usize::try_from(total).map_err(|_| SqliteError::Corrupt("cell size"))?;
+        // Checked before following overflow pages, which may loop.
+        if total > self.data.len() {
+            return Err(SqliteError::Corrupt("cell size"));
+        }
         let max_local = self.usable - 35;
         let local = if total <= max_local {
             total
@@ -468,6 +478,54 @@ mod tests {
         );
         assert_eq!(cols, ["id", "sender id", "c"]);
         assert_eq!(rowid, Some(0));
+    }
+
+    /// Page 1 is only the file header; page 2 is a table leaf holding `cells` pointers to one
+    /// cell, whose bytes are `cell`. Page 3 is an overflow page pointing at itself.
+    fn one_cell_db(cells: u16, cell: &[u8]) -> Vec<u8> {
+        let mut data = HEADER.to_vec();
+        data.resize(3 * 512, 0);
+        data[16..18].copy_from_slice(&512u16.to_be_bytes());
+        let leaf = &mut data[512..1024];
+        leaf[0] = 0x0d;
+        leaf[3..5].copy_from_slice(&cells.to_be_bytes());
+        for i in 0..usize::from(cells) {
+            leaf[8 + 2 * i..10 + 2 * i].copy_from_slice(&300u16.to_be_bytes());
+        }
+        leaf[300..300 + cell.len()].copy_from_slice(cell);
+        data[1024..1028].copy_from_slice(&3u32.to_be_bytes());
+        data
+    }
+
+    fn rows_of_page_2(data: &[u8]) -> Result<Vec<Vec<Value>>, SqliteError> {
+        let table = Table {
+            name: "t".into(),
+            columns: Vec::new(),
+            root: 2,
+            rowid_column: None,
+        };
+        Database::open(data).unwrap().rows(&table)
+    }
+
+    #[test]
+    fn one_cell_cannot_be_copied_without_end() {
+        // 100 pointers to a 100 byte payload: more than the whole file.
+        let mut cell = vec![100, 1, 1];
+        cell.resize(102, 0);
+        assert!(rows_of_page_2(&one_cell_db(100, &cell)).is_err());
+        assert_eq!(rows_of_page_2(&one_cell_db(2, &cell)).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_looping_overflow_chain_is_not_followed_past_the_file() {
+        // A 2 MiB payload in a 1.5 KiB file: 39 bytes here, the rest in page 3 again and again.
+        let mut cell = vec![0x81, 0x80, 0x80, 0x00, 1, 1];
+        cell.resize(5 + 39, 0);
+        cell.extend_from_slice(&3u32.to_be_bytes());
+        assert!(matches!(
+            rows_of_page_2(&one_cell_db(1, &cell)),
+            Err(SqliteError::Corrupt("cell size"))
+        ));
     }
 
     #[test]

@@ -251,10 +251,21 @@ impl Platform for SystemPlatform {
         zalo_client::emoji_sheet::Cache::in_default_dir()
     }
 
-    /// Android has no keyring here: the E2EE key store stays a 0600 file in the app sandbox.
     #[cfg(not(target_os = "android"))]
     fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
         Some(Arc::new(zalo_client::session::KeyringBackend::default()))
+    }
+
+    /// The files sealed by the Android Keystore stand in for a keyring.
+    #[cfg(target_os = "android")]
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        match zalo_client::seal::SealedSecrets::installed() {
+            Ok(sealed) => sealed.map(|s| Arc::new(s) as _),
+            Err(e) => {
+                log::warn!("no sealed storage: {e}");
+                None
+            }
+        }
     }
 
     fn clear_queue_store(&self, uid: Option<&str>) {
@@ -290,5 +301,35 @@ impl Platform for SystemPlatform {
         if let Some(cache) = super::files::resp_cache::RespCache::global() {
             cache.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use zalo_client::http::Transport;
+
+    /// Pictures, files and videos on desktop and Android are fetched through this transport,
+    /// whose downloads keep away from this machine and its network.
+    #[tokio::test]
+    async fn the_apps_downloads_refuse_local_addresses() {
+        let transport = SystemPlatform
+            .transport("zalor test", CookieJar::new())
+            .expect("a transport");
+        let url = url::Url::parse("http://127.0.0.1:9/picture.jpg").expect("a URL");
+        let dest = std::env::temp_dir().join(format!("zalor-guard-{}", std::process::id()));
+        let secs = std::time::Duration::from_secs(5);
+        let picture = transport
+            .get_bytes_progress(url.clone(), secs, 100, &|_, _| {})
+            .await
+            .expect_err("refused");
+        let video = transport
+            .download(url, secs, &dest, 100, &|_, _| {})
+            .await
+            .expect_err("refused");
+        for error in [picture, video] {
+            assert!(error.to_string().contains("refused"), "{error}");
+        }
+        assert!(!dest.exists());
     }
 }

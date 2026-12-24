@@ -16,6 +16,8 @@ pub(crate) mod dialogs;
 mod edit_ops;
 mod editing;
 pub mod editor;
+#[cfg(test)]
+mod layout_tests;
 pub mod pick;
 pub mod store;
 
@@ -24,6 +26,7 @@ use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
 use crate::my_docs_picker::{MyDocsPicker, PickOutcome};
 use crate::platform::SentCopies;
+use crate::tokens::{pad, radius, text};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -449,7 +452,7 @@ impl AttachUi {
             .frame(
                 egui::Frame::new()
                     .fill(p.surface)
-                    .inner_margin(egui::Margin::symmetric(12, 4)),
+                    .inner_margin(egui::Margin::symmetric(pad::L, pad::XS)),
             )
             .show_separator_line(true)
             .show(ui, |ui| {
@@ -673,8 +676,8 @@ pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
             for u in &uploads {
                 egui::Frame::new()
                     .fill(p.input_bg)
-                    .corner_radius(egui::CornerRadius::same(12))
-                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .corner_radius(egui::CornerRadius::same(radius::LARGE))
+                    .inner_margin(egui::Margin::symmetric(pad::M, pad::XS))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             let name: String = if u.name.chars().count() > 24 {
@@ -716,7 +719,7 @@ fn drop_overlay(ctx: &Context) {
     // The drop zone: a rounded outline inset from the window edge.
     painter.rect_stroke(
         rect.shrink(16.0),
-        egui::CornerRadius::same(16),
+        egui::CornerRadius::same(radius::PILL),
         egui::Stroke::new(3.0, p.primary),
         egui::StrokeKind::Inside,
     );
@@ -724,8 +727,8 @@ fn drop_overlay(ctx: &Context) {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         t("attach.drop_to_send"),
-        theme::semibold(20.0),
-        egui::Color32::WHITE,
+        theme::semibold(text::LARGE),
+        crate::tokens::overlay::FG,
     );
 }
 

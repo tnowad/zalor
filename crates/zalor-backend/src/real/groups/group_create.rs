@@ -73,7 +73,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
         Ok(r) => r,
         Err(e) => {
             live.emit(ClientEvent::Error {
-                message: format!("Could not create the group: {e}"),
+                message: zalor_ui::i18n::tf("err.group_create", &[("e", &e.to_string())]),
             });
             return;
         }
@@ -81,7 +81,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
     let id = resp.group_id.clone();
     if id.is_empty() {
         live.emit(ClientEvent::Error {
-            message: "Could not create the group: the server sent no group id.".into(),
+            message: zalor_ui::i18n::t("err.group_no_id").to_owned(),
         });
         return;
     }
@@ -101,7 +101,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
             &id,
             &format!("exists:{id}"),
             &live.uid,
-            "This group already exists.".into(),
+            zalor_ui::i18n::t("err.group_exists").to_owned(),
         );
     } else {
         notice(
@@ -109,7 +109,10 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
             &id,
             &format!("create:{id}"),
             &live.uid,
-            "You created the group".into(),
+            zalor_ui::system_line::phrase(
+                "event.created",
+                &[("actor", &zalor_ui::system_line::phrase("event.you", &[]))],
+            ),
         );
     }
     let failed: usize = resp
@@ -138,7 +141,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
         && let Err(e) = upload_avatar(&live, &id, &bytes).await
     {
         live.emit(ClientEvent::Error {
-            message: format!("The group was created, but its photo was not set: {e}"),
+            message: zalor_ui::i18n::tf("err.group_photo", &[("e", &e.clone())]),
         });
     }
     refresh(&live, &id, false).await;

@@ -63,7 +63,7 @@ mentions those, it says so and falls back to the commonly known pattern.
 
 | Token | Approx hex | Used for |
 |---|---|---|
-| `primary` | `#0068ff` | Active tab underline, links, primary buttons, selected nav tile fill (darker variant) |
+| `primary` | `#0068ff` | Active tab underline, links, primary buttons, selected nav tile fill (darker variant). zalor draws accent text and outlines a step darker (`#0061ec`) for 4.5:1 and keeps this value for fills |
 | `rail_bg` | `#0a5fe8` (flat) | Nav rail background |
 | `rail_active` | `#0046b8` | Selected nav tile (rounded 8 px square, ~54×46) |
 | `rail_icon` | `#ffffff` | Rail icons (outline, 24 px) |
@@ -338,44 +338,44 @@ form.
 
 | Item | zalor | Ref |
 |---|---|---|
-| Nav rail (avatar, Messages, Contacts, settings) | **Lacks.** The window is a top status bar + left list + centre. | `app.rs` (`UiApp::main_screen`) |
-| Top status bar with name, connection, Log out, Sync | Has, but the reference has no such bar: account goes to the rail avatar, sync to a banner in the list, connection to a banner. | `app.rs` (`UiApp::main_screen`) |
-| Chat-list width | 300 px default, resizable 220–480 (reference: fixed ~345). Fine to keep resizable. | `app.rs` (`UiApp::chat_list_pane`) |
+| Nav rail (avatar, Messages, Contacts, settings) | **Lacks.** The window is a top status bar + left list + centre. | `app/screens.rs` (`UiApp::main_screen`) |
+| Top status bar with name, connection, Log out, Sync | Has, but the reference has no such bar: account goes to the rail avatar, sync to a banner in the list, connection to a banner. | `app/screens.rs` (`UiApp::main_screen`) |
+| Chat-list width | 300 px default, resizable 220–480 (reference: fixed ~345). Fine to keep resizable. | `app/screens.rs` (`UiApp::chat_list_pane`) |
 | Info panel on the right | **Lacks.** | — |
-| Empty state when nothing is open | Has a plain "Select a conversation" label. | `app.rs` (`UiApp::conversation_pane`) |
-| Theme / palette | **Lacks.** No `set_visuals`/`Style` anywhere; stock egui light/dark visuals. Only bubble colours are custom. | `message_log/mod.rs` (`MessageLog::show`) |
-| Dark mode | Follows egui's default theme switch; no tuned dark palette. | `message_log/mod.rs` (`MessageLog::show`) |
-| Default window size | 1040×720, min 640×420. With rail+list+panel the min should be ~900 wide or the panel must auto-hide. | `app.rs` (`WindowSpec`) |
-| Icons | **Lacks** an icon font; uses emoji (`👥`, `🟢`, `✕`). | `chat_list.rs` (`row`), `app.rs` (`UiApp::main_screen`) |
-| Font weights | Inter Regular only; no semibold for names/titles. | `fonts.rs` (`install`) |
+| Empty state when nothing is open | Has a plain "Select a conversation" label. | `app/screens.rs` (`UiApp::conversation_pane`) |
+| Theme / palette | **Lacks.** No `set_visuals`/`Style` anywhere; stock egui light/dark visuals. Only bubble colours are custom. | `messages/message_log/mod.rs` (`MessageLog::show`) |
+| Dark mode | Follows egui's default theme switch; no tuned dark palette. | `messages/message_log/mod.rs` (`MessageLog::show`) |
+| Default window size | 1040×720, min 640×420. With rail+list+panel the min should be ~900 wide or the panel must auto-hide. | `app/mod.rs` (`WindowSpec`) |
+| Icons | **Lacks** an icon font; uses emoji (`👥`, `🟢`, `✕`). | `chats/chat_list/rows.rs` (`row`), `app/screens.rs` (`UiApp::main_screen`) |
+| Font weights | Inter Regular only; no semibold for names/titles. | `style/fonts.rs` (`install`) |
 
 ### 4.2 Chat list
 
 | Item | zalor | Ref |
 |---|---|---|
-| Search field | Has (stock `TextEdit`, no icon, no fill styling). | `chat_list.rs` (`ChatList::show`) |
+| Search field | Has (stock `TextEdit`, no icon, no fill styling). | `chats/chat_list.rs` (`ChatList::show`) |
 | Add friend / create group buttons | Lacks (no model support either). | — |
 | Focused / Other tabs, Labels filter | Lacks (no model data). | — |
-| Row height / avatar | 60 px / 40 px (ref 78 / 48). | `chat_list.rs` (`ROW_HEIGHT`) |
-| Avatar images | Lacks: initials on a hashed colour only; `Conversation::avatar_url` unused. | `chat_list.rs` (`row`), `zalor-model/src/domain.rs` (`Conversation::avatar_url`) |
-| Group composite avatar | Lacks; groups get an emoji prefix on the name. | `chat_list.rs` (`row`) |
-| Name weight when unread | Lacks (always strong colour, 14.5 px). | `chat_list.rs` (`row`) |
-| Time | Has: `HH:MM` today, else `dd/mm` (ref: relative "N mins/hours", "Yesterday"). | `time_fmt.rs` (`list_time_relative`), `chat_list.rs` (`row`) |
-| Preview with sender prefix | Has ("You: ", "Name: "). Lacks type icons (image/file/call). | `chat_list.rs` (`preview_parts`) |
-| Unread badge | Has (red pill, 99+ cap). Ref caps at "5+" for rail and uses grey when muted. | `chat_list.rs` (`row`) |
+| Row height / avatar | 60 px / 40 px (ref 78 / 48). | `chats/chat_list.rs` (`ROW_HEIGHT`) |
+| Avatar images | Lacks: initials on a hashed colour only; `Conversation::avatar_url` unused. | `chats/chat_list/rows.rs` (`row`), `zalor-model/src/domain.rs` (`Conversation::avatar_url`) |
+| Group composite avatar | Lacks; groups get an emoji prefix on the name. | `chats/chat_list/rows.rs` (`row`) |
+| Name weight when unread | Lacks (always strong colour, 14.5 px). | `chats/chat_list/rows.rs` (`row`) |
+| Time | Has: `HH:MM` today, else `dd/mm` (ref: relative "N mins/hours", "Yesterday"). | `time_fmt.rs` (`list_time_relative`), `chats/chat_list/rows.rs` (`row`) |
+| Preview with sender prefix | Has ("You: ", "Name: "). Lacks type icons (image/file/call). | `chats/chat_list/rows.rs` (`preview_parts`) |
+| Unread badge | Has (red pill, 99+ cap). Ref caps at "5+" for rail and uses grey when muted. | `chats/chat_list/rows.rs` (`row`) |
 | Pin icon | Lacks in UI; model has `pinned` and sorts by it. | `zalor-model/src/domain.rs` (`Conversation::pinned`), `State::conversations` |
 | Mute icon | Lacks (no model field). | — |
 | Mention "@" marker | Lacks (no model field). | — |
-| Selected / hover fill | Has (selection colour at 50 %, radius 6, no horizontal inset). | `chat_list.rs` (`row`) |
-| Sync banner in the list | Has as a top-bar button + an in-conversation notice; not a list banner. | `app.rs` (`UiApp::main_screen`), `conversation.rs` (`ConversationView::show`) |
+| Selected / hover fill | Has (selection colour at 50 %, radius 6, no horizontal inset). | `chats/chat_list/rows.rs` (`row`) |
+| Sync banner in the list | Has as a top-bar button + an in-conversation notice; not a list banner. | `app/screens.rs` (`UiApp::main_screen`), `conversation/mod.rs` (`ConversationView::show`) |
 
 ### 4.3 Conversation header
 
 | Item | zalor | Ref |
 |---|---|---|
-| Avatar | Lacks. | `conversation.rs` (`header`) |
-| Name + subtitle | Has (`heading()` + "Direct message" / "Group · N members"). Ref: 17 px semibold, members icon, no "Direct message" text (shows online/last-seen for 1-1). | `conversation.rs` (`header`) |
-| Header height | Content-driven (~50 px); ref 68 px with a bottom divider. | `conversation.rs` (`header`) |
+| Avatar | Lacks. | `conversation/mod.rs` (`header`) |
+| Name + subtitle | Has (`heading()` + "Direct message" / "Group · N members"). Ref: 17 px semibold, members icon, no "Direct message" text (shows online/last-seen for 1-1). | `conversation/mod.rs` (`header`) |
+| Header height | Content-driven (~50 px); ref 68 px with a bottom divider. | `conversation/mod.rs` (`header`) |
 | Action buttons (call, video, add member, search, info panel) | Lacks all. **Call button is being added by another agent** (see §5, step 0). | — |
 | Pinned-message banner | Lacks (no model data). | — |
 
@@ -383,32 +383,32 @@ form.
 
 | Item | zalor | Ref |
 |---|---|---|
-| Own vs other alignment | Has. | `message_log/blocks.rs` (`row_specs`) |
-| Bubble colours | Own `#dbeaff` / dark `#1d457f`; other = `weak_bg_fill` (grey on white). Ref: other white on grey log, own `#e5efff` + border. | `message_log/mod.rs` (`MessageLog::show`) |
-| Log background | Panel default (white); ref `#eef0f1`. | `conversation.rs` (`ConversationView::show`) |
-| Bubble radius / padding | 10 / (10,6). Ref 8 / (12,10). | `message_log/metrics.rs` (`RADIUS`, `PAD`) |
-| Max width | 72 %. Ref ~75 %. OK. | `message_log/rows.rs` (`max_bubble_width`) |
-| Body font | 14 px. Ref 15 px. | `message_log/metrics.rs` (`BODY_SIZE`) |
-| Sender avatar beside first bubble | **Lacks.** | `message_log/blocks.rs` (`row_specs`) |
-| Sender name | Has, but **outside** the bubble above it; ref inside, top. | `message_log/blocks.rs` (`row_specs`) |
-| Grouping | Has runs (same sender, < 5 min). Gap is uniform 4 px; ref 6 px in-run, 16 px between runs. | `message_log/metrics.rs` (`GAP_SAME_SENDER`, `GAP_OTHER_SENDER`), `message_log/blocks.rs` (`row_specs`) |
-| Timestamp | In every bubble, bottom-right, with status text. Ref: bottom-left, only on the last bubble of a cluster. | `message_log/layout.rs` (`RowLayout`), `message_log/blocks.rs` (`row_specs`) |
-| Read receipts | Text per own bubble ("✓", "✓✓", "Seen"). Ref: one status pill under the last own message only. | `message_log/layout.rs` (`RowLayout`) |
-| Failed + retry | Has (clickable meta). Ref equivalent is a red "!" with retry; keep. | `message_log/mod.rs` (`MessageLog::show`) |
-| Reactions | Has as a raw emoji string under the bubble. Ref: chip(s) overlapping the bubble's bottom corner with counts, plus a hover "like" button. No way to react from the UI (model has `Command::React`). | `message_log/mod.rs` (`MessageLog::show`), `Command::React` |
-| Day separators | Has a chip (`faint_bg_color`, radius 8). Ref: grey pill with white text, plus time separators after long gaps, weekday format. | `message_log/rows.rs` (`Separator`), `message_log/blocks.rs` (`row_specs`), `time_fmt.rs` (`time_separator`) |
+| Own vs other alignment | Has. | `messages/message_log/blocks.rs` (`row_specs`) |
+| Bubble colours | Own `#dbeaff` / dark `#1d457f`; other = `weak_bg_fill` (grey on white). Ref: other white on grey log, own `#e5efff` + border. | `messages/message_log/mod.rs` (`MessageLog::show`) |
+| Log background | Panel default (white); ref `#eef0f1`. | `conversation/mod.rs` (`ConversationView::show`) |
+| Bubble radius / padding | 10 / (10,6). Ref 8 / (12,10). | `messages/message_log/metrics.rs` (`RADIUS`, `PAD`) |
+| Max width | 72 %. Ref ~75 %. OK. | `messages/message_log/rows.rs` (`max_bubble_width`) |
+| Body font | 14 px. Ref 15 px. | `messages/message_log/metrics.rs` (`BODY_SIZE`) |
+| Sender avatar beside first bubble | **Lacks.** | `messages/message_log/blocks.rs` (`row_specs`) |
+| Sender name | Has, but **outside** the bubble above it; ref inside, top. | `messages/message_log/blocks.rs` (`row_specs`) |
+| Grouping | Has runs (same sender, < 5 min). Gap is uniform 4 px; ref 6 px in-run, 16 px between runs. | `messages/message_log/metrics.rs` (`GAP_SAME_SENDER`, `GAP_OTHER_SENDER`), `messages/message_log/blocks.rs` (`row_specs`) |
+| Timestamp | In every bubble, bottom-right, with status text. Ref: bottom-left, only on the last bubble of a cluster. | `messages/message_log/layout.rs` (`RowLayout`), `messages/message_log/blocks.rs` (`row_specs`) |
+| Read receipts | Text per own bubble ("✓", "✓✓", "Seen"). Ref: one status pill under the last own message only. | `messages/message_log/layout.rs` (`RowLayout`) |
+| Failed + retry | Has (clickable meta). Ref equivalent is a red "!" with retry; keep. | `messages/message_log/mod.rs` (`MessageLog::show`) |
+| Reactions | Has as a raw emoji string under the bubble. Ref: chip(s) overlapping the bubble's bottom corner with counts, plus a hover "like" button. No way to react from the UI (model has `Command::React`). | `messages/message_log/mod.rs` (`MessageLog::show`), `Command::React` |
+| Day separators | Has a chip (`faint_bg_color`, radius 8). Ref: grey pill with white text, plus time separators after long gaps, weekday format. | `messages/message_log/rows.rs` (`Separator`), `messages/message_log/blocks.rs` (`row_specs`), `time_fmt.rs` (`time_separator`) |
 | Replies / quotes | Lacks (no model data). | — |
-| Images / files / stickers | Rendered as text placeholders (`[Image] …`). Ref: file cards, thumbnails, stickers. | `message_log/layout.rs` (`RowLayout`) |
-| Links | Plain text, not clickable. | `message_log/mod.rs` (`MessageLog::show`) |
+| Images / files / stickers | Rendered as text placeholders (`[Image] …`). Ref: file cards, thumbnails, stickers. | `messages/message_log/layout.rs` (`RowLayout`) |
+| Links | Plain text, not clickable. | `messages/message_log/mod.rs` (`MessageLog::show`) |
 | Hover actions (react, reply, more) | Lacks. | — |
 
 ### 4.5 Composer
 
 | Item | zalor | Ref |
 |---|---|---|
-| Toolbar (sticker, image, file, …) | **Lacks.** | `conversation.rs` (`ConversationView::show`) |
-| Input | Has multiline, Enter sends, IME-safe, per-conv drafts. Hint text is instructional; ref uses "Type @, message to <name>". | `conversation.rs` (`ConversationView::show`) |
-| Send button | A text "Send" button 64×32. Ref: emoji + quick-like, Send icon when non-empty. | `conversation.rs` (`ConversationView::show`) |
+| Toolbar (sticker, image, file, …) | **Lacks.** | `conversation/mod.rs` (`ConversationView::show`) |
+| Input | Has multiline, Enter sends, IME-safe, per-conv drafts. Hint text is instructional; ref uses "Type @, message to <name>". | `conversation/mod.rs` (`ConversationView::show`) |
+| Send button | A text "Send" button 64×32. Ref: emoji + quick-like, Send icon when non-empty. | `conversation/mod.rs` (`ConversationView::show`) |
 | Emoji picker | Lacks. | — |
 
 ### 4.6 Info panel, contacts, modals
@@ -417,30 +417,30 @@ form.
 |---|---|---|
 | Info panel (avatar, quick actions, members, media, files, links) | Lacks. | — |
 | Contacts screen | Lacks (`Profile` list exists in the model). | `State` (`zalor-model/src/state.rs`) |
-| Account modal | Lacks; account name sits in the status bar. | `app.rs` (`UiApp::main_screen`) |
-| Settings | **Lacks entirely** (no settings screen; Log out is a top-bar button). | `app.rs` (`UiApp::main_screen`) |
+| Account modal | Lacks; account name sits in the status bar. | `app/screens.rs` (`UiApp::main_screen`) |
+| Settings | **Lacks entirely** (no settings screen; Log out is a top-bar button). | `app/screens.rs` (`UiApp::main_screen`) |
 
 ### 4.7 Login
 
 | Item | zalor | Ref |
 |---|---|---|
-| Layout | Has centred column: heading, QR 260 px, status text, buttons. No card, no brand mark, default background. | `login.rs` (`LoginScreen::show`, `QR_SIDE`) |
-| States (requesting, waiting + countdown, scanned, expired, failed) | Has, more explicit than the reference. Keep. | `login.rs` (`LoginScreen::show`) |
-| QR framing | Raw image. Ref: rounded bordered frame with caption. | `login.rs` (`qr`) |
-| Branding | Text "Sign in to Zalo". Use the zalor icon above the card and keep "Zalo" only as the account/service name. | `login.rs` (`LoginScreen::show`) |
+| Layout | Has centred column: heading, QR 260 px, status text, buttons. No card, no brand mark, default background. | `account/login.rs` (`LoginScreen::show`, `QR_SIDE`) |
+| States (requesting, waiting + countdown, scanned, expired, failed) | Has, more explicit than the reference. Keep. | `account/login.rs` (`LoginScreen::show`) |
+| QR framing | Raw image. Ref: rounded bordered frame with caption. | `account/login.rs` (`qr`) |
+| Branding | Text "Sign in to Zalo". Use the zalor icon above the card and keep "Zalo" only as the account/service name. | `account/login.rs` (`LoginScreen::show`) |
 
 ---
 
 ## 5. Prioritised implementation plan
 
-Each step is independently mergeable, keeps the headless tests in `app.rs` passing, and is ordered
-smallest-change / highest-impact first. Put shared constants in a new `crates/zalor-ui/src/theme.rs`
+Each step is independently mergeable, keeps the headless tests in `app/mod.rs` passing, and is ordered
+smallest-change / highest-impact first. Put shared constants in a new `crates/zalor-ui/src/style/theme.rs`
 so later steps do not scatter colours (step 1 creates it).
 
 ### Step 0. Coordinate with the call-UI work (in progress elsewhere)
 
 Another agent is adding a call button in the chat header, an incoming-call prompt and an in-call
-bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
+bar (in `conversation/mod.rs`, `app/mod.rs` and zalor-model). To avoid conflicts:
 
 - Land the call work first, then do step 4 (header) on top of it. Step 4 must keep their call
   button and its action variant; it only restyles it into the icon-button row (voice and video
@@ -451,36 +451,36 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   text, ~40 px. The incoming-call prompt should use the same modal frame as step 11 (centred
   card, 8 px radius, scrim) so the styles match; if it already exists as a different widget, step
   11 restyles it rather than replacing it.
-- Steps 1-3 only touch `theme.rs`, `fonts.rs`, `chat_list.rs` and `message_log/`, which the call
+- Steps 1-3 only touch `style/theme.rs`, `style/fonts.rs`, `chats/chat_list.rs` and `message_log/`, which the call
   work should not need; they can proceed in parallel.
 
 ### Step 1. Theme module and visuals (small, high impact)
 
-- New `theme.rs` with the palette in §1 as `Color32` consts (light + dark sets) and a
+- New `style/theme.rs` with the palette in §1 as `Color32` consts (light + dark sets) and a
   `pub fn apply(ctx: &egui::Context)` that sets `Visuals` for both themes via
   `ctx.set_visuals_of(Theme::Light, ..)` / `Theme::Dark`: `panel_fill = surface`,
   `extreme_bg_color = input_bg`, `selection.bg_fill = row_selected`, `hyperlink_color = primary`,
   widget corner radius 6, window corner radius 8, `window_shadow` soft. Call it next to
   `fonts::install` (`lib.rs`, and the headless test contexts at the tests in
-  `app.rs`).
+  `app/mod.rs`).
 - Dark set: list `#1e1f22`, log `#16171a`, surface `#25262a`, own bubble `#2f5fb3`, other bubble
   `#2e3036`, text `#e6e8eb`, secondary `#9aa3ae`.
 - Replace `bubble_fill` (`message_log/`) with `theme::bubble_own(dark)` /
-  `bubble_other(dark)`. Fill the log's `CentralPanel` (`conversation.rs`) with
+  `bubble_other(dark)`. Fill the log's `CentralPanel` (`conversation/mod.rs`) with
   `egui::Frame::NONE.fill(theme::chat_bg(dark))`.
 
 ### Step 2. Fonts and icons (assets)
 
 - Add **Inter SemiBold** (`Inter-SemiBold.ttf`, SIL OFL 1.1, same upstream and `OFL.txt` as the
   bundled Regular) as `FontFamily::Name("inter-semibold")` with the proportional fallbacks after it.
-  Add `theme::semibold(size) -> FontId`. Extend the Vietnamese coverage test in `fonts.rs`.
+  Add `theme::semibold(size) -> FontId`. Extend the Vietnamese coverage test in `style/fonts.rs`.
 - Icons: **Phosphor Icons** (MIT, © Phosphor Icons). Two options:
   - `egui-phosphor` crate (MIT/Apache-2.0). It pins an egui version; with egui 0.37 from the
     storytold fork via `[patch.crates-io]` it only works if a release targets 0.37. Check before
     adding.
   - Preferred if not: vendor `Phosphor.ttf` (regular weight) into `crates/zalor-ui/assets/fonts/`
     with its MIT `LICENSE`, add it as a fallback in the proportional family, and a small
-    `icons.rs` with `pub const` codepoint strings for the ~30 glyphs used (chat-circle,
+    `style/icons.rs` with `pub const` codepoint strings for the ~30 glyphs used (chat-circle,
     address-book, gear, cloud, folder, briefcase, magnifying-glass, user-plus, users-three,
     phone, video-camera, sidebar-simple, push-pin, bell-slash, smiley, sticker, image, paperclip,
     identification-card, selection, text-aa, lightning, check, checks, caret-down, dots-three,
@@ -493,12 +493,12 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   colour emoji. The picker and reactions still prefer Zalo's sprite sheet when it is loaded.
 - Do not bundle any official artwork, wordmark, mascot or sticker image.
 
-### Step 3. Chat-list row polish (`chat_list.rs` only)
+### Step 3. Chat-list row polish (`chats/chat_list.rs` only)
 
 - `ROW_HEIGHT` 60→72 (78 if it fits the 720 px default window comfortably), `AVATAR` 40→48;
   8 px horizontal inset on the selection/hover rect, radius 6, fills `row_selected` / `row_hover`.
 - Name 16 px, semibold when `conv.unread > 0`; time 12 px, semibold + `text` when unread.
-- Replace the `👥` prefix (`chat_list.rs`, `row`) with the Phosphor users icon in secondary colour.
+- Replace the `👥` prefix (`chats/chat_list.rs`, `row`) with the Phosphor users icon in secondary colour.
 - Pinned: draw a push-pin icon left of the time when `conv.pinned` (model already has it).
 - Badge: keep red; cap label at "99+"; 18 px height. Leave room in the code for a muted (grey)
   variant once the model has `muted`.
@@ -510,11 +510,11 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
   markers from `MessageBody::preview_text` (`zalor-model/src/domain.rs`), draw the
   icon and the localised word instead of the bracket marker.
 
-### Step 4. Conversation header (`conversation.rs`, `header`) — after step 0
+### Step 4. Conversation header (`conversation/mod.rs`, `header`) — after step 0
 
 - Fixed 68 px `Panel::top` with `surface` fill and a 1 px bottom divider.
 - Left: 48 px avatar (reuse a shared `avatar::paint(painter, center, size, conv)` extracted from
-  `chat_list.rs`, so both places later get images in step 10). Name 17 px semibold,
+  `chats/chat_list.rs`, so both places later get images in step 10). Name 17 px semibold,
   elided. Subtitle 13 px secondary: groups "👤icon N members"; 1-1 nothing for now (later: online
   / last seen).
 - Right, `Layout::right_to_left`: 32×32 icon buttons with hover fill `row_hover`, radius 6: panel
@@ -534,7 +534,7 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   groups; paint the avatar only on the first row of a run (`RowSpec.sender`). 1-1 chats: same,
   or no avatar column (the reference shows it in 1-1 too; choose one and keep it consistent).
 - Gaps: replace the uniform `GAP` with per-row top spacing: 6 px inside a run, 16 px at a new run.
-  `Geometry::new(HEADER, heights, GAP)` takes a single gap (`log_geometry.rs`); fold the variable
+  `Geometry::new(HEADER, heights, GAP)` takes a single gap (`messages/log_geometry.rs`); fold the variable
   spacing into each row's height instead and pass `GAP = 0`.
 - Time: move to bottom-left inside the bubble, 12 px secondary, and show it only on the last row
   of a cluster (next message from another sender, or > 5 min later, or a new day). That needs a
@@ -553,7 +553,7 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
 - Links: build the body as a `LayoutJob` with URL ranges in `primary` + underline; hit-test with
   `Galley::cursor_from_pos` and open via `ctx.open_url`. Cache key unchanged (rev covers it).
 
-### Step 6. Composer (`conversation.rs`, `ConversationView::show`)
+### Step 6. Composer (`conversation/mod.rs`, `ConversationView::show`)
 
 - Toolbar row (42 px, 1 px top divider): icon buttons 32×32 for sticker, image, file, and "more".
   Wire only what the model supports; the rest are disabled with "Coming soon" hover text, or
@@ -565,20 +565,20 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   "quick like" (sends "👍" via `ConversationAction::Send`) when the draft is empty and a Send
   arrow (`primary`) when it is not. Replace the "Send" text button.
 
-### Step 7. Nav rail + move the status bar (`app.rs`)
+### Step 7. Nav rail + move the status bar (`app/mod.rs`)
 
 - `Panel::left("zalor-rail")` 64-70 px, `rail_bg` fill, before the chat-list panel. Top: own
   avatar (40 px, initials until step 10; click opens the account modal, step 11). Tiles 48×48
   radius 8 with Phosphor icons in white: Messages (badge = `State::total_unread`, "5+" cap),
   Contacts. Bottom: Settings. Selected tile `rail_active`.
 - Keep a `Section { Messages, Contacts }` enum in `UiApp`; Contacts shows step 12's screen.
-- Remove the top status bar (`app.rs`): connection state becomes a thin banner at the
+- Remove the top status bar (`app/mod.rs`): connection state becomes a thin banner at the
   top of the chat list when not Online ("Connecting…" spinner / "Offline" / "Disconnected" in
   error colour with the reason as hover text); `last_error` becomes a dismissible banner in the
   same place; "Sync messages from phone" and its progress move into the chat-list banner (the
   reference's "Syncing messages…" strip with × to dismiss) and the settings screen; "Log out"
   moves to settings and the account modal.
-- Raise `with_min_inner_size` (`app.rs`, `WindowSpec`) to ~[760, 480]; auto-hide the info panel when the
+- Raise `with_min_inner_size` (`app/mod.rs`, `WindowSpec`) to ~[760, 480]; auto-hide the info panel when the
   central area would drop under ~420 px.
 
 ### Step 8. Emoji picker and reacting
@@ -629,7 +629,7 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   phone if present, a "Log out" button.
 - Settings modal (S6): 760×560, left 200 px sidebar with icon rows (General, Notifications,
   Appearance, Sync, About) and content cards on `page_bg`. Appearance: theme Light/Dark/System
-  (`ctx.set_theme`). Sync: the start/cancel/progress controls moved from `app.rs`.
+  (`ctx.set_theme`). Sync: the start/cancel/progress controls moved from `app/mod.rs`.
   About: the zalor icon (`packaging/icons/png/128x128.png`, include as bytes), version, licence.
   Persist choices once the app crate has a settings store (stage2-ui §1.4 `craft-settings`).
 
@@ -641,13 +641,13 @@ All changes affect row height, so update `layout_row`/`RowLayout::height` and th
   `zalor_model::text`), 72 px rows with 48 px avatars. Click opens/creates the 1-1 conversation
   (needs a model helper to find the direct conversation by peer).
 
-### Step 13. Login screen restyle (`login.rs`)
+### Step 13. Login screen restyle (`account/login.rs`)
 
 - Page fill `#e8f3ff` (light) / `#16171a` (dark). zalor icon (64 px, from
   `packaging/icons/png/128x128.png`) + "zalor" wordmark in Inter SemiBold above a 480 px white card
   (radius 12, shadow). Card header "Sign in with QR code" 48 px + divider. QR in a bordered rounded
   frame (QR_SIDE 260→236 is fine either way) with the existing state texts as the caption. Keep all
-  current states and buttons (`login.rs`, `LoginScreen::show`). Keep "Zalo" only where it names the user's
+  current states and buttons (`account/login.rs`, `LoginScreen::show`). Keep "Zalo" only where it names the user's
   account or the phone app ("Scan with the Zalo app on your phone").
 
 ### Not planned yet (need model or protocol work first)

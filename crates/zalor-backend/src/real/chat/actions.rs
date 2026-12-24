@@ -62,7 +62,7 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
 
 /// The answer to a message action command while signed out.
 pub fn signed_out(command: Command) -> ClientEvent {
-    let reason = "Not signed in.".to_owned();
+    let reason = zalor_ui::i18n::t("err.signed_out").to_owned();
     match command {
         Command::Forward { targets, .. } => ClientEvent::Forwarded {
             sent: Vec::new(),
@@ -195,6 +195,14 @@ async fn forward_one<T: Transport + 'static>(
             .contains(zalo_e2ee::media::KEY_PARAM);
     let mut sent = Vec::new();
     let mut failed = Vec::new();
+    let mut targets = targets;
+    targets.retain(|t| match super::e2ee::trust::held(live, t) {
+        Some(why) => {
+            failed.push((t.clone(), why.to_owned()));
+            false
+        }
+        None => true,
+    });
     let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = targets
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
@@ -216,7 +224,15 @@ async fn forward_one<T: Transport + 'static>(
     };
     let base = map::now().millis();
     for kind in [ThreadKind::User, ThreadKind::Group] {
-        let group: Vec<(ConvId, String)> = ids_of(&targets, kind);
+        let mut group: Vec<(ConvId, String)> = ids_of(&targets, kind);
+        // The encrypted sends above took a while: a target may have changed since.
+        group.retain(|(c, _)| match super::e2ee::trust::plain_refusal(live, c) {
+            Some(why) => {
+                failed.push((c.clone(), why.to_owned()));
+                false
+            }
+            None => true,
+        });
         if group.is_empty() {
             continue;
         }
@@ -262,6 +278,10 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
         if let Err(e) = super::e2ee::send_text_to(live, conv, note).await {
             log::warn!("the note of a forward to {conv} failed: {e}");
         }
+        return;
+    }
+    if let Some(why) = super::e2ee::trust::held(live, conv) {
+        log::warn!("the note of a forward to {conv} was held: {why}");
         return;
     }
     let result = match map::parse_conv(conv) {
@@ -369,7 +389,7 @@ async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: 
         reason,
     };
     let Some((thread, id)) = map::parse_conv(&conv) else {
-        live.emit(fail(None, "unknown conversation".into()));
+        live.emit(fail(None, zalor_ui::i18n::t("err.no_such_conv").to_owned()));
         return;
     };
     let mut targets = Vec::new();
@@ -433,7 +453,7 @@ async fn delete<T: Transport + 'static>(
         reason,
     };
     let Some((thread, id)) = map::parse_conv(&conv) else {
-        live.emit(fail("unknown conversation".into()));
+        live.emit(fail(zalor_ui::i18n::t("err.no_such_conv").to_owned()));
         return;
     };
     let known = live.known().get(&conv, msg.as_str()).map(|m| {
@@ -477,14 +497,17 @@ async fn delete<T: Transport + 'static>(
         Ok(()) if only_me => live.emit(ClientEvent::MessageDeleted { conv, msg }),
         // Deleted for everyone: the line stays, as other devices show it (`remote_delete.rs`).
         Ok(()) => live.emit(ClientEvent::MessageRecalled { conv, msg }),
-        Err(e) => live.emit(fail(format!("Could not delete the message: {e}"))),
+        Err(e) => live.emit(fail(zalor_ui::i18n::tf(
+            "err.delete_message",
+            &[("e", &e.to_string())],
+        ))),
     }
 }
 
 async fn add_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, users: Vec<UserId>) {
     let Some((ThreadKind::Group, group)) = map::parse_conv(&conv) else {
         live.emit(ClientEvent::Error {
-            message: "Members can only be added to a group.".into(),
+            message: zalor_ui::i18n::t("err.members_group_only").to_owned(),
         });
         return;
     };
@@ -520,7 +543,7 @@ async fn add_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, u
                 refused: vec![Refusal { problem, users }],
             }),
             None => live.emit(ClientEvent::Error {
-                message: format!("Could not add the members: {e}"),
+                message: zalor_ui::i18n::tf("err.add_members", &[("e", &e.to_string())]),
             }),
         },
     }

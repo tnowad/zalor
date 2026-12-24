@@ -6,7 +6,7 @@ use crate::real::{
     Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
     blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
     group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile,
-    password_login, phone_sync, qr_flow, receipts_loop, recent_store, t, todo, vanish,
+    password_login, phone_sync, phrases, qr_flow, receipts_loop, recent_store, t, tf, todo, vanish,
     versions_live, voice_text, watch,
 };
 
@@ -16,6 +16,13 @@ impl<P: Platform> Runner<P> {
         // Copies an earlier run left behind (a player still had one open, or it was killed).
         let p = self.platform.clone();
         let _ = tokio::task::spawn_blocking(move || sign_out::remove_temporary(&*p)).await;
+        let p = self.platform.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let (Some(keyring), Ok(root)) = (p.e2ee_keyring(), p.sync_root()) {
+                e2ee::seal_stores(&root, keyring.as_ref());
+            }
+        })
+        .await;
         let p = self.platform.clone();
         let stored = blocking(move || p.load_session()).await;
         if let Ok(session) = &stored {
@@ -33,23 +40,17 @@ impl<P: Platform> Runner<P> {
                 self.sign_in(session, device, true).await;
             }
             Ok(None) => {
-                self.forget_restored();
+                self.emit(ClientEvent::SessionUnavailable { reason: None });
                 self.start_qr();
             }
             Err(e) => {
-                self.forget_restored();
-                self.emit(ClientEvent::Error {
-                    message: format!("Cannot read the stored session: {e}"),
+                log::warn!("cannot read the stored session: {e}");
+                self.emit(ClientEvent::SessionUnavailable {
+                    reason: Some(t(phrases::SESSION_UNREADABLE).into()),
                 });
                 self.start_qr();
             }
         }
-    }
-
-    /// The chat list restored from the local cache belongs to a session that is not there (any
-    /// more): drop it before the QR login.
-    pub(in crate::real) fn forget_restored(&self) {
-        self.emit(ClientEvent::LoggedOut { reason: None });
     }
 
     pub(in crate::real) fn password(&mut self, command: zalor_model::PasswordCommand) {
@@ -89,17 +90,17 @@ impl<P: Platform> Runner<P> {
         )));
     }
 
-    /// A stored session (`restored`) could not be used: say so and fall back to the QR login.
-    /// A fresh login that cannot be used fails the QR screen.
-    pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, reason: String) {
+    /// A stored session (`restored`) could not be used: show `shown` and fall back to the QR
+    /// login, deleting nothing. A fresh login that cannot be used fails the QR screen.
+    pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, why: String, shown: String) {
         if restored {
-            self.forget_restored();
-            self.emit(ClientEvent::Error {
-                message: format!("{reason}. Sign in again."),
+            log::warn!("the stored session cannot be used: {why}");
+            self.emit(ClientEvent::SessionUnavailable {
+                reason: Some(shown),
             });
             self.start_qr();
         } else {
-            self.emit(ClientEvent::LoginFailed { reason });
+            self.emit(ClientEvent::LoginFailed { reason: why });
         }
     }
 
@@ -123,13 +124,21 @@ impl<P: Platform> Runner<P> {
         let transport = match self.platform.transport(&device.user_agent, jar) {
             Ok(t) => t,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("Cannot build the HTTP client: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    zalor_ui::i18n::tf("err.http_client", &[("e", &e.clone())]),
+                    t(phrases::SESSION_UNREADABLE).into(),
+                );
             }
         };
         let codec = match SessionCodec::from_session(&session) {
             Ok(c) => c,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    zalor_ui::i18n::tf("err.session_key", &[("e", &e.to_string())]),
+                    t(phrases::SESSION_UNREADABLE).into(),
+                );
             }
         };
         self.session_gen += 1;
@@ -147,8 +156,12 @@ impl<P: Platform> Runner<P> {
                 return self.session_expired();
             }
             Err(e) if restored && e.api_code().is_some() => {
-                return self
-                    .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
+                let shown = tf(phrases::SESSION_REJECTED, &[("error", &e.to_string())]);
+                return self.sign_in_failed(
+                    restored,
+                    format!("The stored session was rejected ({e})"),
+                    shown,
+                );
             }
             Err(e) => {
                 log::warn!("me-v2 failed, signing in with the uid only: {e}");
@@ -231,7 +244,7 @@ impl<P: Platform> Runner<P> {
             fence: files::Fence::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
-            e2ee,
+            e2ee: Arc::new(e2ee),
             vanish: vanish::Ttls::default(),
             call_task: group_cards::CallTask::default(),
         });
@@ -248,6 +261,8 @@ impl<P: Platform> Runner<P> {
             session.important_msg_config.as_ref(),
         )));
         if let Some(live) = &self.live {
+            // Held sends have their way out in the notice, also while offline.
+            e2ee::trust::announce_all(live);
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
             if let Some(root) = live.sync_root.clone() {
                 let uid = live.uid.clone();
@@ -296,7 +311,7 @@ impl<P: Platform> Runner<P> {
             Ok(cfg) => cfg,
             Err(e) => {
                 self.emit(ClientEvent::Error {
-                    message: format!("Realtime updates are unavailable: {e}"),
+                    message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
                 });
                 return;
             }

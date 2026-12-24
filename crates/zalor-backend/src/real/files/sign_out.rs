@@ -2,7 +2,7 @@
 //!
 //! | Removed | Where |
 //! |---|---|
-//! | the account's chat list and messages | `chat-cache/`, `list-cache/`, `history/<uid>/` |
+//! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
 //! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
@@ -11,7 +11,8 @@
 //!
 //! Kept: files the user saved, settings of the app, other accounts' files, the device identity,
 //! trusted-device links and the end-to-end encryption key store (`e2ee/`: without it old
-//! encrypted messages may not be readable again).
+//! encrypted messages may not be readable again; the plaintexts it keeps for messages not yet
+//! saved are removed from it).
 //!
 //! Nothing is emptied that is not an absolute path below a root, or that holds the folder the
 //! user saves files to. In the picture cache only files are removed, never a folder.
@@ -32,6 +33,7 @@ use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
 use crate::real::composer::sticker_store;
+use crate::real::e2ee;
 use crate::real::platform::Platform;
 use crate::real::stores::{draft_store, list_store, recent_store, search_index, versions_store};
 use crate::real::todo::todo_store;
@@ -139,7 +141,6 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
 fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
     let index = download_index::index_path(root, uid);
     let files = [
-        crate::cache::path_for(root, uid),
         list_store::path(root, uid),
         search_index::path(root, uid),
         sticker_store::path(root, uid),
@@ -150,7 +151,7 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         todo_store::path(root, uid),
         index.clone(),
     ];
-    let mut paths = Vec::new();
+    let mut paths = crate::cache::account_paths(root, uid);
     for file in files.into_iter().flatten() {
         // What a killed process left while writing it.
         let mut tmp = file.as_os_str().to_owned();
@@ -170,6 +171,8 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
     search_index::forget(uid);
+    // The cache writer may be writing this account from what the model held a moment ago.
+    let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();
     let mut all = each(account_paths(root, uid), |path| {
         holds_saved(platform, &path) || remove_below(root, &path)
@@ -182,7 +185,10 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
         }
     }
     let identity = root.join(IDENTITY_FILE);
-    if SyncIdentity::owner(&identity).map_or(unnamed_key, |owner| owner == uid) {
+    // A sealed key that cannot be opened now may be another account's.
+    if !zalo_client::seal::is_unopenable(&identity)
+        && SyncIdentity::owner(&identity).map_or(unnamed_key, |owner| owner == uid)
+    {
         all &= remove(&identity);
     }
     all
@@ -274,6 +280,8 @@ pub(in crate::real) fn run<P: Platform>(platform: &P, uid: Option<&str>) {
         return;
     };
     all &= remove_account(platform, &root, uid, true);
+    let keyring = platform.e2ee_keyring();
+    all &= e2ee::purge_journal(&root, uid, keyring.as_deref());
     if all && plain(uid) {
         remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
     }
@@ -302,7 +310,9 @@ pub(in crate::real) fn retry<P: Platform>(platform: &P, signed_in: Option<&str>)
         }
         platform.clear_queue_store(Some(uid));
         let cache = remove_shared_cache(platform);
-        if remove_account(platform, &root, uid, signed_in.is_none()) && cache {
+        let keyring = platform.e2ee_keyring();
+        let journal = e2ee::purge_journal(&root, uid, keyring.as_deref());
+        if remove_account(platform, &root, uid, signed_in.is_none()) && cache && journal {
             remove(&entry.path());
         }
     }
@@ -314,6 +324,7 @@ pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
         && plain(uid)
     {
         remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
+        crate::cache::signed_in(&root, uid);
     }
 }
 

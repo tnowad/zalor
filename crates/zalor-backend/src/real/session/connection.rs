@@ -56,7 +56,8 @@ impl<T: Transport + 'static> SessionCheck for LiveCheck<T> {
     }
 }
 
-/// The queue cursors of one sign-in: not saved once it has ended.
+/// The queue cursors of one sign-in: not saved once it has signed out. They are still saved
+/// when the app is closing, so that what was saved last is not pulled again.
 pub(super) struct FencedQueueStore {
     pub(super) store: Arc<dyn QueueStore>,
     pub(super) fence: Fence,
@@ -68,7 +69,8 @@ impl QueueStore for FencedQueueStore {
     }
 
     fn set_last_id(&self, queue: QueueId, last_id: &str) {
-        self.fence.write(|| self.store.set_last_id(queue, last_id));
+        self.fence
+            .write_unless_signed_out(|| self.store.set_last_id(queue, last_id));
     }
 }
 
@@ -117,7 +119,7 @@ impl<P: Platform> Runner<P> {
                 self.set_connection(ConnectionState::Connecting);
             }
             Err(e) => self.emit(ClientEvent::Error {
-                message: format!("Realtime updates are unavailable: {e}"),
+                message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
             }),
         }
     }

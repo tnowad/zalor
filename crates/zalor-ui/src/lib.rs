@@ -10,192 +10,105 @@
 //! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
 //! lets the window close to the tray on Wayland.
 
-pub mod account_prefs;
-mod account_security_ui;
-mod activation;
-#[cfg(target_os = "android")]
-mod android;
-#[cfg(target_os = "android")]
-mod android_ime;
+mod account;
 mod app;
-pub mod app_lock_ui;
-pub mod app_prefs;
 pub mod attach;
-mod autoreply_ui;
-mod avatar;
-mod backup_ui;
-mod banners;
-mod brand;
-mod busy_ui;
-mod call_bar;
-pub mod call_devices_ui;
-mod call_problem;
-mod call_text;
-mod card_actions;
-mod catalog_ui;
-mod chat_bg;
-mod chat_list;
-mod chat_list_menu;
-mod chat_prefs;
-mod chat_select;
-mod clock;
+mod calls;
+mod chats;
 mod components;
-mod composer;
 mod contacts;
 mod conversation;
-mod dialogs;
-mod e2ee;
-mod emoji_art;
-mod emoji_data;
-mod emoji_picker;
-pub mod expired_ui;
-mod extra_notices;
-mod favorites;
-#[cfg(not(target_arch = "wasm32"))]
-mod files;
-#[cfg(not(target_arch = "wasm32"))]
-pub use files::calendar_dir;
-#[cfg(not(target_arch = "wasm32"))]
-pub use files::uri::path_from_uri;
-pub mod fonts;
-mod forward_dialog;
-mod frame_stats;
-mod gif_anim;
-mod group_admin;
-mod group_call_add;
-mod group_invite;
-mod group_tools;
-mod hidden_chats;
+mod groups;
 pub mod i18n;
-pub mod icons;
-mod image_viewer;
-#[cfg(any(target_os = "android", test))]
-mod ime_bridge;
-mod info_panel;
-mod input_mode;
-#[cfg(target_os = "android")]
-pub mod jni_policy;
-mod jump_buttons;
-mod keyboard;
-mod last_pos;
-mod layout;
-mod lifecycle;
-mod log_extras;
-mod log_geometry;
-mod login;
-mod maintenance_ui;
 mod media;
-mod media_session;
-#[cfg(test)]
-mod media_touch_tests;
-mod member_dialog;
-mod message_log;
-mod message_parts;
-mod modal;
-mod model;
-mod msg_dialogs;
-mod msg_menu;
-mod msg_select;
-mod speech_ui;
-pub use chat_prefs::ChatPrefs;
-pub use msg_menu::set_double_click_reply;
-#[cfg(test)]
-mod hidden_filter_tests;
-#[cfg(test)]
-mod leftover_size_tests;
-pub mod mobile_notify;
-mod multi_actions;
-pub mod mute;
-mod muted_callers_ui;
-mod my_docs_picker;
-mod my_docs_ui;
-mod my_profile_ui;
-mod new_group;
-mod noti_center;
-pub mod notify_rules;
-mod ownerless;
-mod password_ui;
-#[cfg(test)]
-mod perf_tests;
-mod picker;
-mod pin_banner;
-mod pin_limit;
+mod messages;
 pub mod platform;
-mod platform_call;
-mod presence;
-mod privacy_ui;
-#[cfg(test)]
-mod privacy_ui_tests;
-mod private_file;
-mod profile_media_ui;
-mod qr;
-mod qr_scan;
-mod rail;
-mod reactions;
-mod recent_panel;
-#[cfg(test)]
-mod responsive_tests;
-mod row_dialogs;
-#[cfg(test)]
-mod screen_size_tests;
-pub mod screenshot_keys;
-mod search_bar;
-mod search_filter_ui;
-mod search_panel;
-mod seen_dialog;
-mod send_to;
-mod settings_search;
-mod settings_ui;
-mod sharing_ui;
+mod search;
+mod settings;
 mod shell;
-pub mod shortcuts;
-#[cfg(test)]
-mod snapshot_tests;
-mod special_chat;
-mod starred_list;
-mod sticker_pack_dialog;
-mod sticker_store_dialog;
-pub(crate) mod sticker_view;
-mod storage_job;
-mod storage_ui;
-mod swipe;
-mod sync_suggest;
-#[cfg(not(target_arch = "wasm32"))]
-mod system_font;
-mod template_card;
-mod texture;
-pub mod theme;
+mod stickers;
+mod style;
 mod time_fmt;
-mod todo_ui;
-mod tokens;
-mod tools_menu;
-#[cfg(test)]
-mod transfer_tests;
-mod transfer_ui;
-mod translate_ui;
 #[cfg(test)]
 mod ui_guard_tests;
-mod undo_delete;
-mod urgency_ui;
-mod vanish_ui;
 #[cfg(test)]
-mod video_player_tests;
-#[cfg(test)]
-mod video_tests;
-mod video_view;
+mod ui_tests;
+
+// Public modules keep their paths.
+pub use account::account_prefs;
+pub use account::app_lock_ui;
+pub use app::shortcuts;
+pub use calls::call_devices_ui;
+pub use chat_prefs::ChatPrefs;
+pub use messages::expired_ui;
+pub use messages::system_line;
+pub use msg_menu::set_double_click_reply;
 #[cfg(not(target_arch = "wasm32"))]
-mod video_viewer;
-mod voice;
-mod voice_rec;
-mod voice_text_ui;
+pub use platform::files::calendar_dir;
+#[cfg(not(target_arch = "wasm32"))]
+pub use platform::files::uri::path_from_uri;
+pub use settings::app_prefs;
+pub use settings::screenshot_keys;
+#[cfg(target_os = "android")]
+pub use shell::jni_policy;
+pub use shell::mobile_notify;
+pub use shell::mute;
+pub use shell::notify_rules;
+pub use style::fonts;
+pub use style::icons;
+pub use style::theme;
+pub use style::zalo_icons;
+
+// Every module is also named at the crate root (`crate::chat_list`), wherever its folder is.
+use account::{
+    account_security_ui, catalog_ui, login, my_profile_ui, ownerless, password_ui, profile_media_ui,
+};
+use app::{frame_stats, lifecycle, model, window_state, wiring};
+use calls::{call_bar, call_text, group_call_add, video_view};
+use chats::{
+    banners, busy_ui, chat_list, chat_list_menu, chat_select, favorites, hidden_chats,
+    my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs, starred_list,
+    sync_suggest, undo_delete, welcome,
+};
+use conversation::{
+    chat_bg, composer, e2ee, info_panel, jump_buttons, last_pos, pin_banner, presence, sharing_ui,
+    special_chat, vanish_ui,
+};
+use groups::{group_admin, group_invite, group_tools, member_dialog, new_group, todo_ui};
+#[cfg(not(target_arch = "wasm32"))]
+use media::video_viewer;
+use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
+use messages::{
+    card_actions, forward_dialog, log_extras, log_geometry, message_log, message_parts,
+    msg_dialogs, msg_menu, msg_select, multi_actions, picker, reactions, seen_dialog, send_to,
+    speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use platform::files;
+#[cfg(target_os = "android")]
+use platform::ime_bridge;
+use platform::keyboard;
+use platform::private_file;
+pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
-mod web_back;
-mod welcome;
-mod widget_card;
-mod widgets;
-mod window_state;
-mod wiring;
-pub mod zalo_icons;
+use platform::web_back;
+#[cfg(target_os = "android")]
+use platform::{android, android_ime};
+use search::{recent_panel, search_bar, search_filter_ui, search_panel};
+use settings::{
+    autoreply_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui, privacy_ui,
+    settings_search, settings_ui, storage_job, storage_ui,
+};
+use shell::{activation, extra_notices, media_session};
+use stickers::{
+    emoji_art, emoji_data, emoji_picker, gif_anim, sticker_pack_dialog, sticker_store_dialog,
+    sticker_view,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use style::system_font;
+use style::{brand, input_mode, layout, modal, swipe, texture, tokens, widgets};
+#[cfg(test)]
+use ui_tests::{perf_tests, responsive_tests, snapshot_tests};
 
 pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
@@ -203,13 +116,13 @@ pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
+pub use calls::{CallControls, call_controls, set_call_controls};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
-pub use platform_call::{CallControls, call_controls, set_call_controls};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

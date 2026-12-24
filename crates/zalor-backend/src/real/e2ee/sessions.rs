@@ -1,9 +1,12 @@
 //! Encryption sessions with peers: the server's session events and prekeys.
 
+use std::future::Future;
+use std::pin::Pin;
+
 use super::{
     Address, Arc, ClientEvent, DeleteKind, E2eeSessionEvent, Live, OsRng, PrekeyAction,
     PrekeyRequest, RealtimeHandle, SessionControl, SessionItem, Transport, Value, cmd, conv,
-    device, ensure_sessions, group, learn_peer, map, off, protocol, registered,
+    device, ensure_sessions, group, learn_peer, map, off, protocol, registered, trust,
 };
 
 /// An `eesession` item: a session init or ack (543/544), a prekey request (549), a key
@@ -24,7 +27,7 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
     match control {
         SessionControl::Disable if !item.ignore => {
             if let Some(peer) = &item.thread_id {
-                disable_peer(live, peer);
+                disable_peer(live, peer, false);
             }
         }
         SessionControl::Enable if !item.ignore => learn_peer(live, &item.data, None),
@@ -38,19 +41,21 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
         // PC): neither processed nor acknowledged here.
         return log::debug!("e2ee: session item ignored: this computer is not registered");
     }
-    let live = live.clone();
+    // A job per item: the queue's cursor is not saved before it is handled.
+    let (jobs, live) = (live.clone(), live.clone());
+    let spawn = |job: Pin<Box<dyn Future<Output = ()> + Send>>| jobs.e2ee.spawn_job(job);
     match control {
         SessionControl::Init | SessionControl::Ack => {
-            tokio::spawn(process_session_item(live, item));
+            spawn(Box::pin(process_session_item(live, item)));
         }
         SessionControl::RequestPrekeys(kind) => {
-            tokio::spawn(request_prekeys(live, item, kind, from_offline));
+            spawn(Box::pin(request_prekeys(live, item, kind, from_offline)));
         }
         SessionControl::DeleteKey(kind) => {
-            tokio::spawn(delete_key(live, item, kind));
+            spawn(Box::pin(delete_key(live, item, kind)));
         }
         SessionControl::Enable if !item.ignore && !item.data.is_empty() => {
-            tokio::spawn(async move {
+            spawn(Box::pin(async move {
                 let peer = item.data.clone();
                 {
                     let _work = live.e2ee.work.lock().await;
@@ -61,25 +66,25 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
                     }
                 }
                 done(&live, &item).await;
-            });
+            }));
         }
         SessionControl::GroupInit => {
-            tokio::spawn(async move {
+            spawn(Box::pin(async move {
                 group::on_sender_key(&live, &item).await;
                 done(&live, &item).await;
-            });
+            }));
         }
         SessionControl::Other if item.cmd == i64::from(cmd::DOWNGRADE_E2EE_GROUP) => {
             if let Some(g) = &item.thread_id {
                 group::downgraded(&live, g);
             }
-            tokio::spawn(async move { done(&live, &item).await });
+            spawn(Box::pin(async move { done(&live, &item).await }));
         }
         SessionControl::Disable | SessionControl::Enable | SessionControl::Other => {
             if control == SessionControl::Other {
                 log::debug!("e2ee: session item of cmd {} not handled", item.cmd);
             }
-            tokio::spawn(async move { done(&live, &item).await });
+            spawn(Box::pin(async move { done(&live, &item).await }));
         }
     }
 }
@@ -95,12 +100,17 @@ pub(super) async fn done<T: Transport + 'static>(live: &Live<T>, item: &SessionI
     }
 }
 
-/// 580: E2EE was turned off with `peer` (by them or by our other device).
-pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) {
+/// 580: E2EE was turned off with `peer`. Unless the user asked for it here (`by_user`), the
+/// chat says so and holds sends until they have seen it.
+pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, by_user: bool) {
     let was = {
         let mut store = live.e2ee.store();
         let was = store.disable_peer(peer);
         if was {
+            // Under the same lock: no send may find the chat plain and not held.
+            if !by_user {
+                store.trust.set_off(conv(peer).as_str());
+            }
             live.e2ee.save(&store);
         }
         was
@@ -111,6 +121,9 @@ pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) {
             conv: conv(peer),
             status: None,
         });
+        if !by_user {
+            trust::announce_off(live, &conv(peer));
+        }
     }
 }
 
@@ -250,6 +263,7 @@ pub(super) async fn delete_key<T: Transport + 'static>(
             log::info!("e2ee: forced re-init failed: {why}");
         }
     }
+    trust::deliver(&live, None, &[]);
     done(&live, &item).await;
 }
 
@@ -283,7 +297,9 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
     let result = {
         let mut store = live.e2ee.store();
         let before = store.local.as_ref().map_or(0, |l| l.prekeys.len());
-        let r = store.decrypt(&mut OsRng, &addr, &item.data, map::now().millis());
+        let r = live.e2ee.once(&mut store, &item.data, |s| {
+            s.decrypt(&mut OsRng, &addr, &item.data, map::now().millis())
+        });
         if store.local.as_ref().map_or(0, |l| l.prekeys.len()) < before {
             drop(store);
             after_prekey_use(&live);
@@ -302,6 +318,7 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
         }
         r
     };
+    trust::deliver(&live, None, &[]);
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };

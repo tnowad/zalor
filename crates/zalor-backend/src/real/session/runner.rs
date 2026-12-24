@@ -2,8 +2,9 @@
 
 use crate::real::files::sign_out;
 use crate::real::{
-    Arc, ClientEvent, Command, ConnectionState, EventSink, LOGGED_OUT, Platform, RealtimeEvent,
-    Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to, mpsc, t,
+    Arc, ClientEvent, Command, ConnectionState, EventReceiver, EventSink, LOGGED_OUT, Platform,
+    RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
+    mpsc, t,
 };
 
 impl<P: Platform> Runner<P> {
@@ -46,7 +47,9 @@ impl<P: Platform> Runner<P> {
             ClientEvent::SessionExpired => {
                 crate::service::status("Signed out: the session expired");
             }
-            ClientEvent::LoggedOut { .. } => crate::service::status("Signed out"),
+            ClientEvent::LoggedOut { .. } | ClientEvent::SessionUnavailable { .. } => {
+                crate::service::status("Signed out");
+            }
             _ => {}
         }
         emit_to(&self.events, event);
@@ -160,7 +163,7 @@ impl<P: Platform> Runner<P> {
         });
         if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
-                message: format!("Could not remove the stored session: {e}"),
+                message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
         self.start_qr();
@@ -176,6 +179,11 @@ impl<P: Platform> Runner<P> {
         let live = self.live.as_ref().map(|l| &l.fence);
         for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
             fence.mute();
+        }
+        // Session items still being handled may write the key store after the files are
+        // removed: without the plaintexts.
+        if let Some(live) = &self.live {
+            live.e2ee.drop_plaintexts();
         }
         self.end_session();
         if let Some(task) = self.login_task.take() {
@@ -203,7 +211,7 @@ impl<P: Platform> Runner<P> {
         .await;
         if let Err(e) = forgotten {
             self.emit(ClientEvent::Error {
-                message: format!("Could not remove the stored session: {e}"),
+                message: zalor_ui::i18n::tf("err.session_remove", &[("e", &e.clone())]),
             });
         }
         self.connection = ConnectionState::Offline;
@@ -221,7 +229,7 @@ impl<P: Platform> Runner<P> {
 }
 
 pub(in crate::real) async fn next_realtime(
-    rx: &mut Option<UnboundedReceiver<RealtimeEvent>>,
+    rx: &mut Option<EventReceiver>,
 ) -> Option<RealtimeEvent> {
     match rx {
         Some(rx) => rx.recv().await,

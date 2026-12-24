@@ -47,12 +47,12 @@ pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, chat:
             log::info!("e2ee: turning encryption off failed: {e}");
             return failed(&live);
         }
-        super::disable_peer(&live, peer);
+        super::disable_peer(&live, peer, true);
     });
 }
 
 fn failed<T: Transport + 'static>(live: &Live<T>) {
     live.emit(ClientEvent::Error {
-        message: "Could not turn end-to-end encryption off. Try again.".into(),
+        message: zalor_ui::i18n::t("err.e2ee_off").to_owned(),
     });
 }

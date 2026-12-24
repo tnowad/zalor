@@ -226,12 +226,16 @@ fn buttons(actions: Option<&Value>, label_keys: &[&str]) -> Vec<TemplateButton> 
         .unwrap_or_default()
 }
 
+/// Most bytes the names may add to a template line: the message picks how often each repeats.
+const MAX_SUBSTITUTED: usize = 64 * 1024;
+
 /// `%1$s`, `%2$s`, ... in `msg` replaced by `highLightsV2[N-1]`: a user's name (`dpn`, or
 /// `name(uid)`), or for type 1 a time. Left as is when there is no such highlight.
 pub fn substitute(msg: &str, highlights: Option<&Value>, name: &dyn Fn(&str) -> String) -> String {
     let list = highlights.and_then(Value::as_array);
     let mut out = String::with_capacity(msg.len());
     let mut rest = msg;
+    let mut added = 0usize;
     while let Some(at) = rest.find('%') {
         out.push_str(&rest[..at]);
         let tail = &rest[at + 1..];
@@ -241,13 +245,17 @@ pub fn substitute(msg: &str, highlights: Option<&Value>, name: &dyn Fn(&str) -> 
             && let Some(after) = after.strip_prefix("$s")
             && let Ok(n) = digits.parse::<usize>()
             && let Some(h) = n.checked_sub(1).and_then(|i| list?.get(i))
+            && added < MAX_SUBSTITUTED
         {
             let uid = s(h, "uid");
             let text = match s(h, "dpn") {
                 d if !d.is_empty() => d,
                 _ => name(&uid),
             };
-            out.push_str(&text);
+            added = added.saturating_add(text.len());
+            if added <= MAX_SUBSTITUTED {
+                out.push_str(&text);
+            }
             rest = after;
         } else {
             out.push('%');
@@ -270,10 +278,8 @@ pub fn widget(content: &Value, params: &Value, name: &dyn Fn(&str) -> String) ->
         .unwrap_or_default();
     if text.is_empty() {
         let bundle = object(object(params.get("item")).get("bundle_data"));
-        text = first(
-            &bundle,
-            &["description_en", "description_vi", "description"],
-        );
+        let [first_language, other] = super::languages().map(|l| format!("description_{l}"));
+        text = first(&bundle, &[&first_language, &other, "description"]);
     }
     if text.is_empty() {
         text = first(content, &["label", "title", "description"]);

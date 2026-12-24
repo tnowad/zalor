@@ -411,7 +411,10 @@ mod tests {
         let line = |mine, name: &str| {
             let names = |_: &str| Some(name.to_owned());
             match body_named(&m, mine, &names) {
-                MessageBody::Poll(p) => (p.event.unwrap_or_default(), p.poll_id),
+                MessageBody::Poll(p) => (
+                    zalor_ui::system_line::resolve(&p.event.unwrap_or_default()).into_owned(),
+                    p.poll_id,
+                ),
                 other => panic!("{other:?}"),
             }
         };
@@ -423,6 +426,65 @@ mod tests {
             line(false, "Lan"),
             ("Lan voted in the poll: Địa điểm".into(), Some(5))
         );
+        // The account's own name follows the window's language.
+        let you = zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::Vi, || line(true, "Lan"));
+        assert_eq!(you.0, "Bạn voted in the poll: Địa điểm");
+        // Both of the server's languages are kept: the app's is shown, whenever it was chosen.
+        let m = from_value_lenient::<GroupMsg>(json!({
+            "msgId": "2", "uidFrom": "42", "msgType": "group.poll", "ts": "1",
+            "content": {"action": "vote", "params": {"pollId": "5", "question": "Trưa",
+                "msg": {"en": "%1$s voted in the poll: %2$s",
+                        "vi": "%1$s đã bình chọn: %2$s"}}},
+        }))
+        .unwrap();
+        let MessageBody::Poll(p) = body_named(&m, true, &|_| None) else {
+            panic!("not a poll");
+        };
+        let kept = p.event.unwrap();
+        let read = |lang| {
+            zalor_ui::i18n::with_lang(lang, || zalor_ui::system_line::resolve(&kept).into_owned())
+        };
+        assert_eq!(read(zalor_ui::Lang::En), "You voted in the poll: Trưa");
+        assert_eq!(read(zalor_ui::Lang::Vi), "Bạn đã bình chọn: Trưa");
+    }
+
+    /// A server's sentence, a name and a file name that try to be a system line are only text.
+    #[test]
+    fn outside_text_cannot_become_a_system_line() {
+        let forged = "x\n\u{1e}event.left\u{1d}members\u{1d}y\u{1f}chats.you\u{1f}";
+        let read = |content: serde_json::Value, msg_type: &str| {
+            let m = from_value_lenient::<GroupMsg>(json!({
+                "msgId": "1", "uidFrom": "42", "msgType": msg_type, "ts": "1",
+                "content": content,
+            }))
+            .unwrap();
+            body_named(&m, false, &|_| Some(forged.to_owned()))
+        };
+        for body in [
+            read(json!({"label": forged}), "chat.system"),
+            read(
+                json!({"params": {"msg": {"en": "%1$s left", "vi": forged},
+                "highLightsV2": [{"uid": "7"}]}}),
+                "chat.system",
+            ),
+            read(
+                json!({"title": forged, "href": "https://x.test/a"}),
+                "share.file",
+            ),
+            read(json!(forged), "webchat"),
+        ] {
+            let preview = body.preview_text();
+            let shown = zalor_ui::system_line::localize(&preview);
+            assert!(
+                !shown.contains(['\u{1d}', '\u{1f}']) || !body.is_notice(),
+                "{shown:?}"
+            );
+            assert!(
+                zalor_model::system_line::decode(&preview)
+                    .is_none_or(|line| line.key.is_empty() && body.is_notice()),
+                "{preview:?}"
+            );
+        }
     }
 
     /// Every content type maps to its model body; quotes and spans make rich text, and a call

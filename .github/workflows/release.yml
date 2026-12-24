@@ -17,9 +17,14 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      save_cache:
+        description: Save build caches from this branch (otherwise only main saves them)
+        type: boolean
+        default: false
 
-permissions:
-  contents: read
+# Each job asks for what it needs.
+permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -29,16 +34,23 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
 
 jobs:
   meta:
     name: version
+    permissions:
+      contents: read
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Read the version and check it against the tag
         id: version
         shell: bash
@@ -63,6 +75,9 @@ jobs:
 
   linux:
     name: linux (${{ matrix.arch }})
+    permissions:
+      contents: read
+    timeout-minutes: 45
     needs: meta
     strategy:
       fail-fast: false
@@ -77,27 +92,20 @@ jobs:
     env:
       VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
       - name: Install Linux build dependencies
-        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
-        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: the default screen-share and
-        # screenshot features (xcap) and the V4L2 camera bindings (nokhwa); g++ builds OpenH264.
         # dpkg-dev: dpkg-shlibdeps, which cargo-deb runs for depends = "$auto" (the .deb/.rpm).
-        # The desktop stack loads Wayland, X11, xkbcommon, Vulkan and GL with dlopen at runtime.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            pkg-config libdbus-1-dev libasound2-dev dpkg-dev \
-            libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev \
-            libxcb1-dev libwayland-dev libclang-dev g++
-      - uses: Swatinem/rust-cache@v2
+        run: .github/scripts/apt-install.sh --build-deps dpkg-dev
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.arch }}
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - name: Build
         run: cargo build --release --locked -p zalor -p zalor-cli
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           # cargo-generate-rpm is not in install-action's tool list; built by cargo install below.
           tool: cargo-deb@3.8.0
@@ -111,7 +119,7 @@ jobs:
         if: matrix.arch == 'x86_64'
         continue-on-error: true
         run: |
-          sudo apt-get install -y --no-install-recommends lintian rpmlint
+          .github/scripts/apt-install.sh lintian rpmlint
           lintian dist/*.deb || true
           rpmlint dist/*.rpm || true
       - name: AppImage
@@ -124,7 +132,7 @@ jobs:
           packaging/linux/install-files.sh target/release "stage/$name"
           cp LICENSE README.md "stage/$name/"
           tar -C stage -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
@@ -132,15 +140,23 @@ jobs:
 
   flatpak-sources:
     name: flatpak cargo sources
+    permissions:
+      contents: read
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.x"
       - name: Generate cargo-sources.json
+        env:
+          # flatpak-builder-tools is run as it is downloaded: take a known commit.
+          FLATPAK_BUILDER_TOOLS_REF: 9d86d336a39b9af38b86f114b6ce5820fe260f91
         run: packaging/flatpak/generate-sources.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-cargo-sources
           path: packaging/flatpak/cargo-sources.json
@@ -148,43 +164,99 @@ jobs:
 
   flatpak:
     name: flatpak (x86_64)
+    permissions:
+      contents: read
+    timeout-minutes: 45
     needs: [meta, flatpak-sources]
     runs-on: ubuntu-latest
     # The Flatpak bundle is a convenience; a failure here does not hold back the release (the
     # release job only requires the other packages).
     continue-on-error: true
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:da1a416ff36581a49002a90a5c02450b0b402f3c7334a3810e359d845ae293dd
       options: --privileged
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: flatpak-cargo-sources
           path: packaging/flatpak
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: packaging/flatpak/io.github.tnowad.Zalor.yml
           bundle: zalor-${{ needs.meta.outputs.version }}-x86_64.flatpak
           cache-key: flatpak-builder-${{ github.sha }}
+          # A cache saved on a tag or branch is not read by later releases.
+          cache: ${{ github.ref == 'refs/heads/main' }}
           upload-artifact: true
+
+  arch:
+    name: arch (x86_64)
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    needs: meta
+    runs-on: ubuntu-latest
+    # As with Flatpak, a failure here does not hold back the release.
+    continue-on-error: true
+    container:
+      # base-devel of 2026-12-24; pacman -Syu brings it up to date.
+      image: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Before the checkout, which without git would fetch no repository for git archive.
+      - name: Update the system and install git
+        run: |
+          for attempt in 1 2 3; do
+            pacman -Syu --noconfirm --needed git && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Build the package (packaging/arch/PKGBUILD)
+        run: |
+          sed -i "s/^_version=.*/_version=$VERSION/" packaging/arch/PKGBUILD
+          # makepkg refuses to run as root, and its builder gets no sudo: dependencies first.
+          (source packaging/arch/PKGBUILD && pacman -S --noconfirm --needed "${depends[@]}" "${makedepends[@]}")
+          useradd --create-home builder
+          chown -R builder: .
+          runuser -u builder -- packaging/arch/build-local.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch-x86_64
+          path: target/packages/arch/*.pkg.tar.zst
+          if-no-files-found: error
 
   macos:
     name: macos (universal)
+    permissions:
+      contents: read
+    timeout-minutes: 60
     needs: meta
     runs-on: macos-15
     env:
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-macos
-      - uses: taiki-e/install-action@v2
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-packager@0.11.8
       - name: Import the signing certificate
@@ -212,7 +284,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/packages/macos/*.dmg target/packages/macos/*.tar.gz dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-universal
           path: dist/*
@@ -220,6 +292,9 @@ jobs:
 
   windows:
     name: windows (x86_64)
+    permissions:
+      contents: read
+    timeout-minutes: 45
     needs: meta
     runs-on: windows-latest
     env:
@@ -228,12 +303,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-windows
-      - uses: taiki-e/install-action@v2
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-packager@0.11.8
       - name: Build
@@ -251,7 +329,7 @@ jobs:
           mkdir -p "stage/$name"
           cp target/release/zalor-desktop.exe target/release/zalor.exe LICENSE README.md "stage/$name/"
           (cd stage && 7z a -tzip "../dist/$name.zip" "$name")
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
           path: dist/*
@@ -259,6 +337,8 @@ jobs:
 
   android:
     name: android (arm64-v8a, x86_64)
+    permissions:
+      contents: read
     needs: meta
     runs-on: ubuntu-24.04
     # A failure here does not hold back the desktop release.
@@ -286,24 +366,27 @@ jobs:
               exit 1
               ;;
           esac
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-linux-android,x86_64-linux-android
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
           gradle-version: "9.9.4"
       - name: Install the Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-android
+          save-if: ${{ github.ref == 'refs/heads/main' || inputs.save_cache == true }}
       - name: Install cargo-ndk
         run: cargo install --locked cargo-ndk@4.1.2
       - name: Build
@@ -341,7 +424,7 @@ jobs:
               --v4-signing-enabled false "$apk"
             "$apksigner" verify --print-certs "$apk"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # The release job takes "android-release" only, never the debug-signed ones.
           name: ${{ env.SIGNED == 'true' && 'android-release' || 'debug-signed-android' }}
@@ -350,7 +433,8 @@ jobs:
 
   release:
     name: draft release
-    needs: [meta, linux, flatpak, macos, windows, android]
+    timeout-minutes: 20
+    needs: [meta, linux, flatpak, arch, macos, windows, android]
     if: >-
       !cancelled() && github.ref_type == 'tag' &&
       needs.linux.result == 'success' && needs.macos.result == 'success' &&
@@ -359,11 +443,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v5
+      # For the CHANGELOG. It clears the work tree, so it goes before the downloads.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           # Package artifacts only; flatpak-cargo-sources is a build input.
-          pattern: "{linux-*,macos-*,windows-*,zalor-*,android-release}"
+          pattern: "{linux-*,arch-*,macos-*,windows-*,zalor-*,android-release}"
           merge-multiple: true
       - name: Checksums
         working-directory: dist
@@ -384,10 +472,20 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           PRERELEASE: ${{ needs.meta.outputs.prerelease }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG is already published: its files are not replaced"
+              exit 1
+            fi
             gh release upload "$TAG" dist/* --clobber
           else
-            flags=(--draft --verify-tag --generate-notes --title "zalor $VERSION")
+            flags=(--draft --verify-tag --title "zalor $VERSION")
+            if .github/scripts/changelog-section.sh "$VERSION" > "$RUNNER_TEMP/notes.md"; then
+              flags+=(--notes-file "$RUNNER_TEMP/notes.md")
+            else
+              echo "::warning::CHANGELOG.md has no section for $VERSION: using generated notes"
+              flags+=(--generate-notes)
+            fi
             if [ "$PRERELEASE" = true ]; then
               flags+=(--prerelease)
             fi

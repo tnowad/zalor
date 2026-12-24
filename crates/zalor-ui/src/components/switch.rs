@@ -123,12 +123,22 @@ impl<'a> Switch<'a> {
         } else {
             Color32::from_gray(0xb5)
         };
-        let mut track = if self.on { p.primary } else { off };
-        if !self.enabled {
-            track = track.lerp_to_gamma(p.surface, 0.62);
-        }
+        let mut track = if self.on { p.primary_fill } else { off };
+        let mut knob_fill = Color32::WHITE;
         let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(TRACK_RADIUS), track);
+        let corner = CornerRadius::same(TRACK_RADIUS);
+        if !self.enabled {
+            let own = if self.on { p.primary } else { p.text_secondary };
+            track = own.lerp_to_gamma(p.surface, 1.0 - theme::DISABLED_ALPHA);
+            if !self.on {
+                // Hollow: an outline and a knob of the same colour.
+                knob_fill = track;
+                track = Color32::TRANSPARENT;
+                let line = egui::Stroke::new(1.5, knob_fill);
+                painter.rect_stroke(rect, corner, line, egui::StrokeKind::Inside);
+            }
+        }
+        painter.rect_filled(rect, corner, track);
         let knob = Pos2::new(
             if self.on {
                 rect.max.x - 10.0
@@ -137,7 +147,7 @@ impl<'a> Switch<'a> {
             },
             rect.center().y,
         );
-        painter.circle_filled(knob, 6.5, Color32::WHITE);
+        painter.circle_filled(knob, 6.5, knob_fill);
     }
 }
 

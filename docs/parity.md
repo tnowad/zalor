@@ -63,7 +63,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 | **Total** | **202** | **31** | **17** | **35** | **5** | **290** |
 ## 1. Login, accounts and devices
 
-- [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `login.rs`, `qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
+- [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `account/login.rs`, `media/qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
 - [x] Session kept in the OS keyring, re-login at start without scanning — ✅ — keyring with private-file fallback, verified migration — — `docs/settings.md` Login storage
 - [x] Session expired prompt and "log in again" — ✅ — `ClientEvent::SessionExpired`, `Command::LogInAgain` — — STR_LOGOUT_*
 - [x] Log out — ✅ — rail avatar, Account dialog, deletes the keyring item — — STR_LOGOUT_CONFIRM
@@ -80,7 +80,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 ## 2. Conversation list
 
-- [x] Chat list: avatar, name, last message, time, unread badge — ✅ — row layout follows the official one — — `chat_list.rs`
+- [x] Chat list: avatar, name, last message, time, unread badge — ✅ — row layout follows the official one — — `chats/chat_list.rs`
 - [x] Focused and Other tabs (archive), move to Other / Focused — ✅ — unread dot on the inactive tab — — STR_TAB_CONV_FOCUS @13484617; `/api/archivedchat/update` 12077
 - [x] Labels: filter dropdown, assign from the row menu, manage (create, rename, delete) — ✅ — `list.labels_title`; colours and emoji come from the server and are shown — — STR_LABEL_MANA_TITLE; `/api/convlabel/update`
 - [x] Label colour and emoji editing — ✅ — the manage dialog renames and cycles the colour presets; the emoji from the server is kept, not edited — — Modal MANAGE_LABEL @790951
@@ -96,12 +96,12 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] "@" mention badge and typing line in the list — ✅ — — — STR_MENTIONED_YOU_IN_GROUP
 - [x] My Cloud pinned conversation — ✅ — opens as a chat — — STR_SEND2ME_*
 - [x] Draft preview ("Draft: ...") in the row — ✅ — the draft text replaces the preview, "Draft" replaces the time — — STR_DRAFT_*
-- [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
+- [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`conversation/composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
 - [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
 - [ ] Suggested / recent conversations (suggestconvers, recent search list) — 🟡 — recent searches done (section 8); `suggestconvers/list` (the PC's "night chat" suggestions, `getNightChat`) not built: no capture of its answer — S — `/api/suggestconvers/list`; STR_RECENT_SEARCH @13650869
 - [ ] Broadcast a message to many people or a label — ⛔ — a zBusiness package feature: off unless the server turns on `broadcast_msg` and `broadcast.isEnable` (off by default), with its recipient and frequency limits; not offered to a plain account — — STR_BROADCAST_*, Modal BROADCAST_COMPSE, `canBroadcast`
-- [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
+- [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`chats/noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
@@ -167,7 +167,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Send a name card (contact) — ✅ — unverified on the wire — — STR_FORWARD_NAME_CARD
 - [x] Send a bank account — ✅ — bank list, STK add/save — unverified on the wire — — Modal BANK_ACCOUNT_MANAGEMENT @6660643; `/api/transfer/*`
 - [x] Bank account management (edit, delete, default account) — ✅ — on the locally saved accounts (zalor writes none to the server); the default one is preselected and cannot be deleted while there are others — — STR_BANK_ACCOUNT_DELETE_CONFIRM
-- [x] Stickers and sticker suggestions while typing — ✅ — `composer/sticker_suggest.rs` — — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
+- [x] Stickers and sticker suggestions while typing — ✅ — `conversation/composer/sticker_suggest.rs` — — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
 - [x] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — ✅ — `composer/emoji_picker.rs` — — — STR_EMOTICON_TT; Modal EMOJI_SETTING
 - [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
 - [ ] AI stickers and personalized sticker pack — 🟡 — the personalized pack list is read and saved by "My stickers"; the AI sticker panel is not built — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
@@ -194,7 +194,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Delete for me — ✅ — — — PC@12404163
 - [x] Delete several selected messages — ✅ — delete for me, at most 50 — — STR_DELETE_MSG, STR_RECALL_SELECTED_MSG
 - [x] Pin / unpin message (group and 1-1), pin banner with list — ✅ — — — PC@12408261; `/api/board/topic/createv2`, `/api/friendboard/create`
-- [x] Copy text, copy selected text, copy link, open link — ✅ — — — msg_select.rs
+- [x] Copy text, copy selected text, copy link, open link — ✅ — — — messages/msg_select.rs
 - [x] Copy image to clipboard — ✅ — Copy image in the file menu — — PC@12401661 (CopyMedia)
 - [ ] Copy message info / copy zCloud info — ⛔ — debug-style helper — — PC@12400856
 - [x] Select several messages: copy text, range select with Shift — ✅ — Share, Copy text, Recall, Delete, Cancel as in the PC bar (which has no star) — — PC@12412404 (SelectMessage)
@@ -280,7 +280,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
 - [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
-- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
+- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search/search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
 - [x] Desktop search integration (KRunner, GNOME) — ✅ — plus for zalor — — `launcher_search.rs`
@@ -334,13 +334,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Desktop notifications (title, avatar, preview, mark as read, inline reply) — ✅ — Linux freedesktop actions — — STR_SETTINGS_NOTICATIONS_SHOW
 - [x] Notification sound toggle, DND hours, follow system DND — ✅ — — — STR_SETTINGS_NOTICATIONS_SOUND
 - [x] Mentions notify in muted groups — ✅ — — — isGroupMentionMeMuted
-- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — Linux only for the richer menu — — tray.rs
+- [x] Tray icon with unread count, top conversations, DND submenu — ✅ — Linux only for the richer menu — — tray/
 - [x] Close to tray, start minimised, start at login — ✅ — — — STR_SETTINGS_REMINDER
 - [ ] Launcher badge, taskbar status — 🟡 — unread badge yes; online/busy dot on the tray icon (off by default), not on the taskbar window icon — S — STR_SETTING_STATUS_TASKBAR_TITLE
-- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — launch.rs
-- [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `noti_center.rs`; STR_MENTION_ME_FILTER
+- [x] Single instance, `zalo:` and `zalo.me` links, Wayland focus — ✅ — — — startup/launch.rs
+- [x] Notification center (all, mentions @You / @All, reactions, important) — 🟡 — Mention and Emotion tabs with read state, jump and delete; no important / urgent messages (field not captured); the PC draws no @You / @All filter either — S — `chats/noti_center.rs`; STR_MENTION_ME_FILTER
 - [ ] Notification guide and per-conversation notification previews on Windows / macOS — 🟡 — notification actions work only where the server supports them; the NOTI_GUIDE modal is the browser permission guide of Zalo Web, not needed here — S — Modal NOTI_GUIDE
-- [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray.rs
+- [ ] Windows and macOS tray parity (DND, mute-all, top conversations) — 🟡 — added; not compiled or run on either yet (CI builds them) — S — tray/
 - [ ] Server maintenance banner and popup — 🟡 — banner before, popup in the last minute, notice while it runs (the PC restarts itself, zalor does not); unverified on the wire — S — STR_BANNER_WARNING_MAINTENANCE_MODE, Modal WARNING_MAINTENANCE_MODE
 
 
@@ -371,7 +371,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Edit profile (name, avatar, birthday, gender, bio) — ✅ — name, gender, birthday, avatar with crop; unverified on the wire. PC has no bio or cover edit — — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
 - [ ] Status text ("What is on your mind") — ⛔ — Zalo PC has the request builder and the string but no screen for it — — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
 - [ ] Health center (CPU/memory, title-bar info) — ⛔ — Zalo PC's own diagnostics — — STR_HEALTH_CENTER_*
-- [x] Safe mode / crash guard — ✅ — plus for zalor — — start_guard.rs
+- [x] Safe mode / crash guard — ✅ — plus for zalor — — startup/mod.rs
 - [x] Keyring status and storage options — ✅ — plus for zalor — — docs/settings.md
 
 ## 14. E2EE, sync and backup

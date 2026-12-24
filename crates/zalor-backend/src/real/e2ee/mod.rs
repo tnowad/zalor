@@ -17,6 +17,8 @@
 //! - Lifecycle: 549 prekey requests (542 refill, 540 renewal), 548 key deletions, 550
 //!   unsupported devices, 580/581 E2EE off/on with a peer.
 //! - Groups ([`group`]): sender keys over 561, `/api/e2ee/pc/group/sms`, 552/514 messages.
+//! - Trust ([`trust`]): messages that came in the clear are marked, changed keys are told
+//!   once, and a chat whose encryption was turned off holds sends until the user has seen it.
 //! - Delivery receipts of E2EE 1-1 messages go to `/api/e2ee/pc/t/message/delivered`.
 //!
 //! The store is `<data dir>/e2ee/<uid>.json`, mode 0600, sealed with AES-256-GCM under a key
@@ -28,12 +30,16 @@ pub(super) mod group;
 pub(super) mod off;
 mod send;
 mod sessions;
+pub(super) mod trust;
 mod vault;
 
 pub(in crate::real) use send::*;
 pub(in crate::real) use sessions::*;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 pub(in crate::real) use vault::*;
 
 use rand_core::{OsRng, RngCore};
@@ -46,6 +52,7 @@ use zalo_client::api::e2ee::{
 use zalo_client::session::SecretBackend;
 use zalo_e2ee::content;
 use zalo_e2ee::identity::{PrekeyAction, PrekeyRequest};
+use zalo_e2ee::journal::envelope_id;
 use zalo_e2ee::media::{self, MediaKey};
 use zalo_e2ee::outgoing::{self, Entry};
 use zalo_e2ee::protocol::{self, BundleError, DeleteKind, SessionControl, SessionItem, cmd};
@@ -55,6 +62,9 @@ use zalor_model::e2ee::UNREADABLE_TEXT;
 use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, map};
+
+/// The cmds of live 1-1 and group pushes.
+const LIVE_PUSHES: [i64; 2] = [501, 521];
 
 /// Directory of the stores, below the data directory.
 const STORE_DIR: &str = "e2ee";
@@ -73,7 +83,11 @@ pub(super) const REPLACED: &str = "e2ee.replaced";
 /// `error_code` 10002 on a send: the chat needs a trusted device.
 pub(super) const TRUSTED_DEVICE: &str = "e2ee.trusted_device";
 /// The key store exists but cannot be opened (keyring locked or unavailable, damaged file).
+#[cfg(not(target_os = "android"))]
 pub(super) const STORE_LOCKED: &str = "e2ee.store_locked";
+/// A phone has no keyring to name.
+#[cfg(target_os = "android")]
+pub(super) const STORE_LOCKED: &str = "e2ee.store_locked_phone";
 
 /// The E2EE state of the signed-in account.
 pub(super) struct E2ee {
@@ -84,6 +98,13 @@ pub(super) struct E2ee {
     register: bool,
     /// Why this computer cannot take part (one of the texts above), when it cannot.
     blocked: Mutex<Option<&'static str>>,
+    /// Envelopes decrypted since the last checkpoint ([`Self::once`]).
+    decrypted: Mutex<Vec<String>>,
+    /// The session items being handled: a checkpoint waits for those that began before it.
+    jobs: Mutex<Vec<Arc<AtomicBool>>>,
+    /// The store holds something the file does not ([`Self::flush`]). Changed only with the
+    /// store locked.
+    unwritten: AtomicBool,
     /// One session setup or send at a time.
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
@@ -93,6 +114,52 @@ pub(super) struct E2ee {
     /// Server id to `cliMsgId` of what this computer sent encrypted: those are not echoed
     /// back, and a recall or delete has to name them.
     sent: Mutex<std::collections::HashMap<String, i64>>,
+    /// Whether the server's list of encrypted chats arrived since the start.
+    listed: std::sync::atomic::AtomicBool,
+}
+
+/// How long a session item may take: far above its few requests and their timeouts.
+const JOB_LIMIT: Duration = Duration::from_secs(120);
+
+/// Removes the plaintexts kept in the store of `uid` (sign-out keeps the store itself).
+/// `false` when the file could not be written.
+pub(super) fn purge_journal(root: &Path, uid: &str, keyring: Option<&dyn SecretBackend>) -> bool {
+    let path = store_path(root, uid);
+    // What a killed process left while writing the store holds them too.
+    let tmp = path.with_extension("tmp");
+    if let Err(e) = std::fs::remove_file(&tmp)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("e2ee: cannot remove a partial key store: {}", e.kind());
+    }
+    if !path.exists() {
+        return true;
+    }
+    let e2ee = E2ee::open(Some(root), uid, keyring);
+    if e2ee.blocked() == Some(STORE_LOCKED) {
+        // Sealed, and nobody can open it now.
+        return true;
+    }
+    {
+        let mut store = e2ee.store();
+        if store.clear_plaintexts() {
+            e2ee.save(&store);
+        }
+    }
+    e2ee.flush()
+}
+
+/// Marks a job that panicked as handled: run again after a restart it would panic again, and
+/// nothing after it would ever be acknowledged. One cancelled because the app is closing stays
+/// not done.
+struct Done(Arc<AtomicBool>);
+
+impl Drop for Done {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 impl E2ee {
@@ -104,6 +171,9 @@ impl E2ee {
         keyring: Option<&dyn SecretBackend>,
     ) -> Self {
         let path = root.map(|r| store_path(r, uid));
+        if let (Some(path), Some(keyring)) = (path.as_deref(), keyring) {
+            set_aside_orphan(path, keyring, &vault_account(uid));
+        }
         let sealed = path.as_deref().is_some_and(E2eeStore::is_sealed);
         let vault = match keyring.map(|k| wrap_key(k, &vault_account(uid), sealed)) {
             Some(Ok(Some(k))) => Vault::Sealed(k),
@@ -128,6 +198,9 @@ impl E2ee {
                 }
             },
         };
+        if let (false, Vault::Sealed(k), Some(p)) = (sealed, &vault, path.as_deref()) {
+            seal_in_place(&store, p, &k.0);
+        }
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
         Self {
@@ -137,10 +210,14 @@ impl E2ee {
             realtime: Mutex::new(None),
             register: register && !locked,
             blocked: Mutex::new(locked.then_some(STORE_LOCKED)),
+            decrypted: Mutex::default(),
+            jobs: Mutex::default(),
+            unwritten: AtomicBool::new(false),
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
             sent: Mutex::default(),
+            listed: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -164,6 +241,90 @@ impl E2ee {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// `decrypt`, once per envelope: an envelope that comes again before its message was saved
+    /// (the queue is pulled again after a restart) gives the plaintext kept the first time, not
+    /// a "duplicate message" error. Save the store afterwards: the plaintext and the ratchet
+    /// state then reach the disk in one write.
+    fn once(
+        &self,
+        store: &mut E2eeStore,
+        envelope: &str,
+        decrypt: impl FnOnce(&mut E2eeStore) -> zalo_e2ee::Result<Vec<u8>>,
+    ) -> zalo_e2ee::Result<Vec<u8>> {
+        let plain = if let Some(plain) = store.kept_plaintext(envelope) {
+            plain
+        } else {
+            let plain = decrypt(store)?;
+            store.keep_plaintext(envelope, &plain);
+            plain
+        };
+        self.decrypted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(envelope_id(envelope));
+        Ok(plain)
+    }
+
+    /// The envelopes decrypted and the jobs still running, for a checkpoint.
+    pub(super) fn checkpoint(&self) -> (Vec<String>, Vec<Arc<AtomicBool>>) {
+        let decrypted = std::mem::take(
+            &mut *self
+                .decrypted
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        jobs.retain(|done| !done.load(Ordering::SeqCst));
+        (decrypted, jobs.clone())
+    }
+
+    /// The messages those envelopes were in are saved. The file is written by the next
+    /// [`Self::flush`], one write for a whole backlog of marks.
+    pub(super) fn forget_decrypted(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let mut store = self.store();
+        if store.forget_plaintexts(ids) {
+            self.unwritten.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Forgets every kept plaintext (sign-out: nothing is pulled again). Written with the next
+    /// save.
+    pub(super) fn drop_plaintexts(&self) {
+        self.store().clear_plaintexts();
+    }
+
+    /// Writes the store when the file is behind it. `false`: it still cannot be written, so
+    /// nothing received may be acknowledged yet (the ratchet state would be lost with the
+    /// process).
+    pub(super) fn flush(&self) -> bool {
+        if self.unwritten.load(Ordering::SeqCst) {
+            let store = self.store();
+            self.save(&store);
+        }
+        !self.unwritten.load(Ordering::SeqCst)
+    }
+
+    /// Runs `job`, the handling of a session item. Checkpoints made while it runs wait for it,
+    /// and one the app closes under is never acknowledged. One still running after
+    /// [`JOB_LIMIT`] is given up: it would hold back every later acknowledgement.
+    fn spawn_job(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let done = Arc::new(AtomicBool::new(false));
+        self.jobs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(done.clone());
+        let done = Done(done);
+        tokio::spawn(async move {
+            if tokio::time::timeout(JOB_LIMIT, job).await.is_err() {
+                log::warn!("e2ee: a session item took too long and was given up");
+            }
+            done.0.store(true, Ordering::SeqCst);
+        });
+    }
+
     fn save(&self, store: &E2eeStore) {
         let Some(path) = &self.path else {
             return;
@@ -173,6 +334,7 @@ impl E2ee {
             Vault::Plain => store.save(path),
             Vault::Locked => return,
         };
+        self.unwritten.store(result.is_err(), Ordering::SeqCst);
         if let Err(e) = result {
             log::warn!("e2ee: cannot save the key store: {e}");
         }
@@ -209,6 +371,69 @@ impl E2ee {
     }
 }
 
+/// Seals the plain stores of every account, not only of the one that signs in. Only where a
+/// kept key is kept for good (a phone). Blocks.
+pub(super) fn seal_stores(root: &Path, keyring: &dyn SecretBackend) {
+    if !keyring.loss_is_final() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root.join("e2ee")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(uid) = path.file_stem().and_then(|uid| uid.to_str()) else {
+            continue;
+        };
+        // What an interrupted plain save left is a copy of the keys.
+        let _ = std::fs::remove_file(path.with_extension("tmp"));
+        if !E2eeStore::is_sealed(&path) {
+            drop(E2ee::open(Some(root), uid, Some(keyring)));
+        }
+    }
+}
+
+/// A sealed store whose key is gone for good is renamed, so that a new one can start.
+fn set_aside_orphan(path: &Path, keyring: &dyn SecretBackend, account: &str) {
+    if keyring.loss_is_final()
+        && E2eeStore::is_sealed(path)
+        && matches!(keyring.get(account), Ok(None))
+    {
+        log::warn!("e2ee: the key store's key is gone; the old store is kept aside");
+        if let Err(e) = zalo_client::seal::set_aside(path) {
+            log::warn!("e2ee: cannot move the old key store: {e}");
+        }
+    }
+}
+
+/// Seals a plain store from before there was a key for it. The plain file is replaced only by a
+/// copy that was read back and holds the same.
+fn seal_in_place(store: &E2eeStore, path: &Path, key: &[u8; 32]) {
+    if !path.exists() {
+        return;
+    }
+    // What an interrupted plain save left.
+    let _ = std::fs::remove_file(path.with_extension("tmp"));
+    let copy = path.with_extension("sealing");
+    let sealed = store
+        .save_sealed(&mut OsRng, &copy, key)
+        .and_then(|()| E2eeStore::load_with(&copy, Some(key)))
+        .map_err(|e| e.to_string())
+        .and_then(|back| {
+            let same = serde_json::to_value(&back).ok() == serde_json::to_value(store).ok();
+            same.then_some(())
+                .ok_or_else(|| "the sealed copy differs".to_owned())
+        })
+        .and_then(|()| std::fs::rename(&copy, path).map_err(|e| e.to_string()));
+    if let Err(e) = sealed {
+        let _ = std::fs::remove_file(&copy);
+        log::warn!("e2ee: the key store stays unsealed: {e}");
+    }
+}
+
 /// `<root>/e2ee/<uid>.json` (the uid reduced to digits).
 pub(super) fn store_path(root: &Path, uid: &str) -> PathBuf {
     let safe: String = uid.chars().filter(char::is_ascii_alphanumeric).collect();
@@ -240,6 +465,7 @@ fn emit_statuses<T: Transport + 'static>(live: &Live<T>) {
             status: Some(status.clone()),
         });
     }
+    trust::announce_all(live);
 }
 
 /// Marks `peer` as an E2EE peer (when it was not) and tells the model.
@@ -247,6 +473,7 @@ fn learn_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, device: Option
     if peer.is_empty() || peer == live.uid || peer == "0" {
         return;
     }
+    trust::turned_on(live, &conv(peer));
     let new = {
         let mut store = live.e2ee.store();
         let new = !store.is_peer(peer);
@@ -280,6 +507,7 @@ pub(super) fn connected<T: Transport + 'static>(
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = handle;
     emit_statuses(live);
+    trust::deliver(live, None, &[]);
     tokio::spawn(refresh(live.clone()));
 }
 
@@ -296,8 +524,9 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
         let _work = live.e2ee.work.lock().await;
         register(&live, &rt).await;
     }
-    // The E2EE groups matter only to a registered computer (group E2EE is off by default).
-    if registered(&live) {
+    // The E2EE groups matter to a registered computer (group E2EE is off by default), and to
+    // one that cannot open its store and so knows none.
+    if registered(&live) || matches!(live.e2ee.vault, Vault::Locked) {
         fetch_groups(&live).await;
     }
     emit_statuses(&live);
@@ -307,31 +536,55 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
 async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
     match live.api.call_api(&GetE2eeGroups, &live.codec).await {
         Ok(data) => {
-            let mut store = live.e2ee.store();
-            let mut changed = false;
-            for g in e2ee_group_ids(&data) {
-                changed |= store.learn_group(&g);
+            let groups = e2ee_group_ids(&data);
+            {
+                let mut store = live.e2ee.store();
+                let mut changed = false;
+                for g in &groups {
+                    changed |= store.learn_group(g);
+                }
+                if changed {
+                    live.e2ee.save(&store);
+                }
             }
-            if changed {
-                live.e2ee.save(&store);
+            for g in groups {
+                trust::turned_on(live, &map::conv_id(ThreadKind::Group, &g));
             }
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
     }
 }
 
-/// The 563 list replaces the known peers (and their devices).
+/// The 563 list is merged into the known peers, as PC does (`mergeMetaListFromServer`): every
+/// contact listed, waiting ones included, is on E2EE with the devices listed. A contact it no
+/// longer has stays: PC does not turn encryption off for that, so only a 580 does.
 fn apply_list<T: Transport + 'static>(live: &Live<T>, list: protocol::E2eeList) {
-    let mut store = live.e2ee.store();
-    store.peers.clear();
-    for (uid, devices) in list.threads {
-        store.peers.entry(uid).or_default().devices = devices.into_iter().collect();
+    let listed: Vec<String> = {
+        let mut store = live.e2ee.store();
+        let mut listed = std::collections::BTreeSet::new();
+        for (uid, devices) in list.threads {
+            listed.insert(uid.clone());
+            store.peers.entry(uid).or_default().devices = devices.into_iter().collect();
+        }
+        for uid in list.uids.into_iter().chain(list.wait_uids) {
+            listed.insert(uid.clone());
+            store.peers.entry(uid).or_default();
+        }
+        listed.remove(&live.uid);
+        store.peers.remove(&live.uid);
+        live.e2ee.save(&store);
+        let omitted = store.peers.keys().filter(|p| !listed.contains(*p)).count();
+        if omitted > 0 {
+            log::info!("e2ee: the list omits {omitted} encrypted chat(s); they stay encrypted");
+        }
+        listed.into_iter().collect()
+    };
+    for peer in listed {
+        trust::turned_on(live, &conv(&peer));
     }
-    for uid in list.uids {
-        store.peers.entry(uid).or_default();
-    }
-    store.peers.remove(&live.uid);
-    live.e2ee.save(&store);
+    live.e2ee
+        .listed
+        .store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// ws 563, every page.
@@ -413,8 +666,9 @@ async fn register<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
     local.registered = true;
     {
         let mut store = live.e2ee.store();
-        // New keys: every old session is void.
-        *store = E2eeStore::with_identity(local);
+        // New keys: every old session is void. Which chats are encrypted, and what is
+        // remembered of other people's keys, stay.
+        store.reset_identity(local);
         live.e2ee.save(&store);
     }
     live.e2ee.set_blocked(None);
@@ -479,6 +733,13 @@ async fn ensure_sessions_for<T: Transport + 'static>(
     let mut devices = Vec::new();
     {
         let mut store = live.e2ee.store();
+        store.trust.observe_list(
+            uid,
+            bundles
+                .iter()
+                .filter(|b| !(mine && b.device_id == device::PC) && b.verify())
+                .map(|b| (b.device_id, b.identity_key.to_bytes())),
+        );
         for b in &bundles {
             if mine && b.device_id == device::PC {
                 continue;
@@ -521,11 +782,30 @@ async fn ensure_sessions_for<T: Transport + 'static>(
 // ---- incoming --------------------------------------------------------------------------------
 
 /// Decrypts an incoming E2EE message in place (every encrypted field of its type,
-/// `zalo_e2ee::content`). Returns `false` when the message should not reach the model (our
-/// own send, echoed back to the device that sent it).
-pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut ChatMessage) -> bool {
+/// `zalo_e2ee::content`). Returns `None` when the message should not reach the model (our
+/// own send, echoed back to the device that sent it), else whether what it shows came
+/// without encryption into an encrypted chat.
+pub(super) fn incoming<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    m: &mut ChatMessage,
+) -> Option<bool> {
+    let chat = map::conv_id(m.thread, &m.thread_id);
     if !protocol::is_e2ee_message(&m.raw) {
-        return true;
+        let pushed = m
+            .raw
+            .get("cmd")
+            .and_then(Value::as_i64)
+            .is_some_and(|c| LIVE_PUSHES.contains(&c));
+        let marked = trust::unencrypted(live, &chat, pushed);
+        if marked || (!pushed && trust::known_encrypted(live, &chat)) {
+            // Content-free: helps to check the rule against real traffic.
+            log::info!(
+                "e2ee: no encryption marker in an encrypted chat (cmd {}, type {}, marked {marked})",
+                m.raw.get("cmd").and_then(Value::as_i64).unwrap_or(-1),
+                m.msg_type,
+            );
+        }
+        return Some(marked);
     }
     if m.thread == ThreadKind::Group {
         return group::incoming(live, m);
@@ -534,7 +814,7 @@ pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut Chat
     learn_peer(live, &m.thread_id, None);
     if m.is_self && sender_device == Some(device::PC) {
         // Encrypted for the other devices: Zalo PC skips it too ("sender chain").
-        return false;
+        return None;
     }
     let sender = if m.is_self {
         live.uid.clone()
@@ -551,24 +831,27 @@ pub(super) fn incoming<T: Transport + 'static>(live: &Arc<Live<T>>, m: &mut Chat
             let addr = Address::new(sender.as_str(), d);
             let now = map::now().millis();
             let mut raw = m.raw.clone();
-            let out =
-                content::decrypt_message(&mut raw, |c| store.decrypt(&mut OsRng, &addr, c, now))?;
+            let out = content::decrypt_message(&mut raw, |c| {
+                live.e2ee
+                    .once(&mut store, c, |s| s.decrypt(&mut OsRng, &addr, c, now))
+            })?;
             live.e2ee.save(&store);
             m.raw = raw;
             Ok(out)
         });
-    finish_decrypt(live, m, result, UNREADABLE_TEXT);
-    true
+    trust::deliver(live, Some(&chat), std::slice::from_ref(&sender));
+    Some(finish_decrypt(live, m, result, UNREADABLE_TEXT))
 }
 
 /// After decrypting a message: the typed content follows `raw`, global ids are mapped (from
 /// the cache; unknown ones are looked up for next time). A failure leaves `unreadable`.
+/// Returns whether the message claimed to be encrypted and what it shows was not.
 fn finish_decrypt<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     m: &mut ChatMessage,
     result: zalo_e2ee::Result<content::DecryptedMessage>,
     unreadable: &str,
-) {
+) -> bool {
     match result {
         Ok(out) => {
             m.content = m.raw["content"].clone();
@@ -589,10 +872,23 @@ fn finish_decrypt<T: Transport + 'static>(
                     tokio::spawn(lookup_global_ids(live.clone(), missing));
                 }
             }
+            if !content::is_checked_kind(&m.msg_type) {
+                log::info!(
+                    "e2ee: an encrypted message of type {} is not checked for a mark",
+                    m.msg_type
+                );
+            } else if out.clear {
+                log::info!(
+                    "e2ee: nothing encrypted in an encrypted {} message",
+                    m.msg_type
+                );
+            }
+            out.clear
         }
         Err(e) => {
             log::info!("e2ee: cannot decrypt a message ({}): {e}", m.msg_type);
             set_unreadable(m, unreadable);
+            false
         }
     }
 }
@@ -652,5 +948,48 @@ pub(super) fn media_plain(key: Option<&MediaKey>, body: Vec<u8>) -> Result<Vec<u
     match key {
         None => Ok(body),
         Some(k) => media::decrypt(k, &body).map_err(|e| format!("cannot decrypt the file: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod journal_tests {
+    use super::*;
+
+    /// A session item whose task never ends is given up, so later messages are acknowledged.
+    #[tokio::test(start_paused = true)]
+    async fn a_job_that_never_ends_is_given_up() {
+        let e2ee = E2ee::open(None, "1", None);
+        e2ee.spawn_job(std::future::pending());
+        let (_, jobs) = e2ee.checkpoint();
+        assert!(!jobs[0].load(Ordering::SeqCst));
+        tokio::time::sleep(JOB_LIMIT + Duration::from_secs(1)).await;
+        assert!(jobs[0].load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_written_is_not_flushed() {
+        let dir = zalo_client::testing::TempDir::new("zalor-e2ee-flush");
+        let e2ee = E2ee::open(Some(dir.path()), "1", None);
+        let path = store_path(dir.path(), "1");
+        // A folder where the file goes.
+        std::fs::create_dir_all(&path).unwrap();
+        e2ee.save(&e2ee.store());
+        assert!(!e2ee.flush());
+        std::fs::remove_dir(&path).unwrap();
+        assert!(e2ee.flush());
+        assert!(path.is_file());
+    }
+
+    #[test]
+    fn purging_removes_the_kept_plaintexts() {
+        let dir = zalo_client::testing::TempDir::new("zalor-e2ee-purge");
+        let path = store_path(dir.path(), "1");
+        let mut store = E2eeStore::default();
+        store.keep_plaintext("env", b"secret");
+        store.save(&path).unwrap();
+        std::fs::write(path.with_extension("tmp"), "left over").unwrap();
+        assert!(purge_journal(dir.path(), "1", None));
+        assert_eq!(E2eeStore::load(&path).unwrap().kept_plaintext("env"), None);
+        assert!(!path.with_extension("tmp").exists());
     }
 }

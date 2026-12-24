@@ -27,6 +27,7 @@
 
 mod client;
 mod config;
+mod delivery;
 pub mod event;
 mod queue;
 mod socket;
@@ -39,6 +40,7 @@ pub use client::{
     ConfigError, RealtimeClient, RealtimeHandle, RequestError, SendError, wraps_in_data,
 };
 pub use config::{DEFAULT_ORIGIN, DEFAULT_PING_INTERVAL, RealtimeConfig};
+pub use delivery::{Checkpoint, EventReceiver};
 pub use event::{
     AuthInfo, ChatMessage, ClearUnreadEvent, CloudEvent, ControlEvent, ControlKind, DeliveredEvent,
     DisconnectReason, E2eeSessionEvent, InteractiveFileEvent, OnlineStatusEvent, ParamsExt,

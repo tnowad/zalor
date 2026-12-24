@@ -9,6 +9,7 @@
 //! pending. The server's echo of an own reaction settles a pending one instead of counting twice;
 //! a failure (`ReactionFailed`) rolls it back.
 
+use crate::system_line::encode;
 use std::collections::BTreeMap;
 
 use crate::event::Command;
@@ -17,6 +18,8 @@ use crate::state::State;
 
 /// Pending own reactions kept for echoes and rollbacks.
 const MAX_PENDING: usize = 200;
+/// Applied server reactions remembered per message.
+const MAX_APPLIED: usize = 100;
 
 /// The reactions on one message: icon (an emoji, or Zalo's icon text when it has no emoji) →
 /// user → how many times they reacted with it.
@@ -27,6 +30,10 @@ pub struct Reactions {
     last: BTreeMap<UserId, String>,
     /// Order in which icons first appeared (ties in the summary keep it).
     seen: Vec<String>,
+    /// Ids of the server reactions counted or removed here, newest last: the same one coming
+    /// again (the queue is pulled again after a restart) changes nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    applied: Vec<String>,
 }
 
 zalo_redact::redacted_debug!(
@@ -40,6 +47,22 @@ impl Reactions {
 
     pub fn is_empty(&self) -> bool {
         self.by_icon.is_empty()
+    }
+
+    /// Notes the server reaction `action`; `false` when it was already applied.
+    pub fn note_applied(&mut self, action: &str) -> bool {
+        if self.was_applied(action) {
+            return false;
+        }
+        if self.applied.len() >= MAX_APPLIED {
+            self.applied.remove(0);
+        }
+        self.applied.push(action.to_owned());
+        true
+    }
+
+    pub fn was_applied(&self, action: &str) -> bool {
+        self.applied.iter().any(|a| a == action)
     }
 
     /// `user` reacted `count` more times with `icon`.
@@ -215,6 +238,13 @@ impl State {
         })
     }
 
+    /// Whether the server reaction `action` on `msg` is already counted or removed here.
+    pub fn reaction_applied(&self, conv: &ConvId, msg: &MsgId, action: &str) -> bool {
+        self.messages(conv)
+            .and_then(|w| w.by_server_id(msg))
+            .is_some_and(|m| m.reactions.was_applied(action))
+    }
+
     /// A reaction from the server (`ReactionChanged`): `Some` adds one, `None` removes all of
     /// `user`'s reactions. An echo of a pending own reaction only settles it.
     pub(crate) fn reaction_changed(
@@ -223,8 +253,20 @@ impl State {
         msg: &MsgId,
         user: &UserId,
         icon: Option<String>,
+        action: Option<&str>,
     ) {
         let icon_seen = icon.clone();
+        // Noted also for the echo of an own reaction, which only settles the pending one.
+        if let Some(action) = action
+            && let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.uid_for_server(msg)
+        {
+            let mut new = true;
+            window.update(uid, |m| new = m.reactions.note_applied(action));
+            if !new {
+                return;
+            }
+        }
         if self.my_id() == Some(user)
             && let Some(i) = self
                 .pending_reactions
@@ -275,6 +317,10 @@ impl State {
                 }
             });
         }
-        self.set_error(format!("Could not react to the message: {reason}"));
+        self.set_error(encode(
+            &format!("Could not react to the message: {reason}"),
+            "err.react",
+            &[("e", reason)],
+        ));
     }
 }

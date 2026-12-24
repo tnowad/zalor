@@ -125,6 +125,7 @@ mod tests {
             msg: MsgId::new("1"),
             user: UserId::new(user),
             emoji: emoji.map(str::to_owned),
+            action: None,
         });
     }
 

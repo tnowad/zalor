@@ -5,12 +5,20 @@ use super::{
     ClientEvent, Current, EndReason, Instant, Peer, PeerMedia, Phase, UserId, Value, VoipControl,
     call_id_from_random, missing_device_blocks_calls, outcome, random_u32, request_shape, wall_ms,
 };
+use zalo_call::signal::CONTROL_MAX_AGE_MS;
 
 impl<A: AudioIo> CallDriver<A> {
     #[allow(clippy::too_many_lines)] // one arm per input
     pub(super) fn input(&mut self, input: CallInput, now: Instant) {
         match input {
-            CallInput::Control { act, data, .. } if act.starts_with("group_") => {
+            CallInput::Control { act, data, ts } if act.starts_with("group_") => {
+                // An invitation the queue delivers again, or late, must not ring (the age
+                // limit of 1-1 controls).
+                if act == "group_request"
+                    && ts.is_some_and(|ts| wall_ms().saturating_sub(ts) > CONTROL_MAX_AGE_MS)
+                {
+                    return log::info!("call: an old group invitation is ignored");
+                }
                 self.group_control(&act, &data, now);
             }
             CallInput::Control { act, data, ts } => match VoipControl::parse(&act, &data) {
@@ -42,7 +50,7 @@ impl<A: AudioIo> CallDriver<A> {
                         peer,
                         outgoing: true,
                         video,
-                        outcome: CallOutcome::Failed("already in a call".into()),
+                        outcome: CallOutcome::Failed(zalor_ui::i18n::t("err.in_a_call").to_owned()),
                         duration_s: 0,
                         ts: super::super::map::now(),
                     });

@@ -114,9 +114,9 @@ action `action.open.logindevices`.
 - **Model:** `zalor_model::Template`, as `MessageBody::Template(Box<Template>)`.
   `SpecialChat::{MyCloud, Official {verified}}` lives on `Conversation`.
 - **UI:**
-  - `crates/zalor-ui/src/template_card.rs` draws the banner, text, rows, e-card avatar and
+  - `crates/zalor-ui/src/messages/template_card/mod.rs` draws the banner, text, rows, e-card avatar and
     buttons. Only parts with a web link are clickable.
-  - `crates/zalor-ui/src/special_chat.rs` draws the cloud tile, the verified badge and the
+  - `crates/zalor-ui/src/conversation/special_chat.rs` draws the cloud tile, the verified badge and the
     subtitles.
 
 ## 6. Card actions and quick replies

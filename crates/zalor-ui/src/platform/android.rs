@@ -1,0 +1,207 @@
+//! The Android entry point of the UI (docs/android-build.md).
+//!
+//! What winit does not do on Android is done here: it reports no content-rect changes (status
+//! bar, navigation bar, soft keyboard), gives the app no way to act on the Back key, and has no
+//! input method support (`ime_bridge`, which needs the activity in `apps/zalor-android`).
+
+use std::time::Duration;
+
+use eframe::egui;
+pub use winit::platform::android::activity::AndroidApp;
+
+use crate::app::Back;
+use crate::ime_bridge::{Bridge, ToJava};
+use crate::platform::system_config;
+use crate::{
+    Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
+    android_ime, mobile_notify,
+};
+
+/// How often the content rect is read again while nothing else repaints the window.
+const INSETS_POLL: Duration = Duration::from_millis(250);
+
+/// How long a finger rests before it counts as a right-click, in seconds (egui's own long
+/// touch, which every context menu answers to; its default is 0.8).
+const LONG_PRESS: f64 = 0.5;
+
+/// How often a resting finger is looked at again: nothing else repaints while it is still.
+const TOUCH_POLL: Duration = Duration::from_millis(50);
+
+/// Runs the UI in the activity's window until it quits (Back on the chat list).
+///
+/// Call it once per process: winit cannot create a second event loop.
+pub fn launch_android(
+    options: &LaunchOptions,
+    waker: &Waker,
+    model: SharedModel,
+    android_app: AndroidApp,
+    desktop: Option<Desktop>,
+) -> Result<(), LaunchError> {
+    let window = WindowSpec {
+        title: options.title.clone(),
+        app_id: options.app_id.clone(),
+    };
+    let prefs = options.prefs.sanitized();
+    let native = eframe::NativeOptions {
+        android_app: Some(android_app.clone()),
+        wgpu_options: crate::gpu_configuration(options.safe_mode),
+        ..Default::default()
+    };
+    let waker = waker.clone();
+    eframe::run_native(
+        &options.title,
+        native,
+        Box::new(move |cc| {
+            let inner = crate::build_app(
+                cc,
+                &waker,
+                model,
+                Surface::Root { can_hide: false },
+                window,
+                crate::WindowState::default(),
+                prefs,
+                desktop,
+            );
+            cc.egui_ctx
+                .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
+            if let Some(platform) = crate::platform::get() {
+                cc.egui_ctx
+                    .add_plugin(crate::platform::RouteOutput(platform));
+                crate::platform::set_waker(cc.egui_ctx.clone());
+            }
+            android_ime::set_context(cc.egui_ctx.clone());
+            Ok(Box::new(AndroidShell {
+                inner,
+                android_app,
+                ime: Bridge::default(),
+            }))
+        }),
+    )
+}
+
+/// [`UiApp`] plus the insets, the Back key and the soft keyboard.
+struct AndroidShell {
+    inner: UiApp,
+    android_app: AndroidApp,
+    ime: Bridge,
+}
+
+impl AndroidShell {
+    /// The parts of the window the system bars and the soft keyboard cover, in points.
+    fn insets(&self, ctx: &egui::Context) -> Option<egui::SafeAreaInsets> {
+        let window = self.android_app.native_window()?;
+        let content = self.android_app.content_rect();
+        // Before the first layout the content rect is empty.
+        if content.right <= content.left || content.bottom <= content.top {
+            return None;
+        }
+        let ppp = ctx.pixels_per_point();
+        let points = |px: i32| f64::from(px.max(0)) as f32 / ppp;
+        Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
+            left: points(content.left),
+            right: points(window.width() - content.right),
+            top: points(content.top),
+            bottom: points(window.height() - content.bottom),
+        }))
+    }
+}
+
+impl eframe::App for AndroidShell {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        ctx.request_repaint_after(if ctx.input(egui::InputState::any_touches) {
+            TOUCH_POLL
+        } else {
+            INSETS_POLL
+        });
+        eframe::App::logic(&mut self.inner, ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // The root `Ui` covers the whole window whatever the insets say, so the app is drawn in
+        // a child of the part nothing covers, over a plain background for the rest.
+        let safe = ui.ctx().content_rect();
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
+            ui.shrink_clip_rect(safe);
+            eframe::App::ui(&mut self.inner, ui, frame);
+        });
+
+        let ctx = ui.ctx();
+        // Taken, not read: `egui-winit` would otherwise hide and show the keyboard through
+        // winit, which shows it for the window and not for `ImeView`, where it is ignored.
+        let ime = ctx.output_mut(|o| o.ime.take());
+        let command = self.ime.after_frame(ctx, ime.as_ref());
+        if let Some(command) = &command {
+            android_ime::send(&self.android_app, command);
+        }
+        // The keyboard can be dismissed with the field still focused: a tap brings it back.
+        // (`Start` shows it anyway.)
+        if let Some(ime) = &ime
+            && !matches!(command, Some(ToJava::Start { .. }))
+            && ctx.input(|i| {
+                i.pointer.primary_clicked()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| ime.rect.contains(p))
+            })
+        {
+            android_ime::show(&self.android_app);
+        }
+        if self.ime.has_pending() {
+            ctx.request_repaint();
+        }
+        // Last, so that nothing else of this frame reads a zoom that is about to change.
+        if let Some(system) = system_config::current() {
+            system_config::follow_font_scale(ctx, system);
+        }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(insets) = self.insets(ctx) {
+            raw_input.safe_area_insets = Some(insets);
+        }
+        if let Some(system) = system_config::current() {
+            system_config::follow_theme(system, raw_input);
+        }
+        let mut events = Vec::with_capacity(raw_input.events.len());
+        for mut event in raw_input.events.drain(..) {
+            if matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::BrowserBack,
+                    pressed: true,
+                    ..
+                }
+            ) {
+                match self.inner.back(ctx) {
+                    Back::Escape => event = crate::app::escape_key(true),
+                    Back::Done => {
+                        ctx.request_repaint();
+                        continue;
+                    }
+                    Back::Leave => {
+                        // Quitting ends the connection: with background delivery the app only
+                        // goes to the background.
+                        if mobile_notify::leave_to_background() {
+                            continue;
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        continue;
+                    }
+                }
+            }
+            events.push(event);
+        }
+        for message in android_ime::take_messages() {
+            self.ime.receive(message);
+        }
+        self.ime.before_frame(&mut events);
+        events.extend(crate::platform::take_paste_events());
+        raw_input.events = events;
+    }
+
+    fn on_exit(&mut self) {
+        eframe::App::on_exit(&mut self.inner);
+    }
+}

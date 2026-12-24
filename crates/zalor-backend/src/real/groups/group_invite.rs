@@ -147,7 +147,7 @@ async fn to_groups<T: Transport + 'static>(live: &Live<T>, user: UserId, groups:
             });
         }
         Err(e) => live.invite(InviteEvent::Failed {
-            reason: format!("Could not send the invitations: {e}"),
+            reason: zalor_ui::i18n::tf("err.invitations", &[("e", &e.to_string())]),
         }),
     }
 }

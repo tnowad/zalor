@@ -2,6 +2,7 @@
 
 pub(super) mod commands;
 pub(super) mod connection;
+pub(super) mod delivery;
 pub(super) mod events;
 pub(super) mod maintenance;
 pub(super) mod password_login;

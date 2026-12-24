@@ -9,6 +9,11 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`crates/zalor-backend/src/real`).
 
+// The guard of `state/guard.rs` catches a panic; a build that aborts instead would lose it
+// without a word. The web build aborts, but it has no queue that sends a message again.
+#[cfg(all(panic = "abort", not(target_arch = "wasm32")))]
+compile_error!("zalor must be built with panic = \"unwind\" (see state/guard.rs)");
+
 mod account;
 pub mod call;
 mod chat;
@@ -30,6 +35,10 @@ mod window;
 // Some small modules were folded into a neighbour. Their old paths stay, with only what they
 // used to hold.
 /// Working-time statistics, from [`auto_reply`].
+/// A text that panics while it is applied, in tests.
+#[cfg(any(test, feature = "panic-seam"))]
+pub const PANIC_SEAM: &str = "zalor-test: panic here";
+
 pub mod busy {
     pub use crate::chat::auto_reply::{BusyChat, BusyStats};
 }
@@ -93,6 +102,7 @@ use message::pins;
 pub use message::quick;
 use message::reactions;
 pub use message::recall;
+pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
@@ -128,7 +138,7 @@ pub use domain::{CALL_MARKER, RECALLED_TEXT, VANISHED_TEXT, format_duration, uns
 pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
-pub use event::{ClientEvent, Command};
+pub use event::{AfterSave, ClientEvent, Command, SaveMark};
 pub use gif::{GifCommand, GifEvent, GifItem, Gifs};
 pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
@@ -161,9 +171,10 @@ pub use state::presence::{
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES,
-    Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,
-    SendState, Session, Snapshot, State, VideoLoad, forwardable,
+    CACHED_MESSAGES, CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS,
+    MAX_WINDOW_MESSAGES, Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster,
+    Rejected, SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad,
+    forwardable,
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};

@@ -320,6 +320,7 @@ impl Backend for FakeBackend {
                         msg,
                         user: UserId::new(ME),
                         emoji,
+                        action: None,
                     });
                 }
                 c @ (Command::LoadPins { .. }
@@ -443,6 +444,8 @@ impl Backend for FakeBackend {
                 Command::DisableE2ee(conv) => {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
+                // The fake keeps no notices.
+                Command::AcknowledgeSecurity { .. } => {}
                 Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
                     url,
                     state: zalor_model::VoiceText::Done {

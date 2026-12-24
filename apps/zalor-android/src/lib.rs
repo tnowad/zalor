@@ -11,13 +11,14 @@ mod live;
 mod media;
 mod notify;
 mod platform;
+mod vault;
 
 use std::time::Duration;
 
 use zalor_backend::cache;
 use zalor_model::{Command, VideoFeed};
 use zalor_ui::{
-    AndroidApp, Lang, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
+    AndroidApp, LaunchOptions, ModelOptions, ModelThread, SharedModel, Waker, event_channel,
     launch_android, set_qr_saver,
 };
 
@@ -52,7 +53,18 @@ extern "Rust" fn android_main(app: AndroidApp) {
     };
     // winit allows one event loop per process, and Android reuses the process for the next
     // activity: end it, so that the next start is a fresh one.
-    std::process::exit(status);
+    end_process(status);
+}
+
+/// Ends the process without the C library's exit handlers: they destroy globals that the
+/// system's threads (rendering, binder, ours in Java) may still be using, which aborts on some
+/// phones. Everything zalor writes is on disk by now.
+#[expect(unsafe_code, reason = "_exit is a C function")]
+fn end_process(status: i32) -> ! {
+    unsafe extern "C" {
+        safe fn _exit(status: i32) -> !;
+    }
+    _exit(status)
 }
 
 /// Gives what earlier versions stored for every account together to its owner, or sets it
@@ -92,9 +104,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
         "zalor Android starting ({} backend)",
         if live::DEMO { "fake" } else { "live" }
     );
-    if app.config().language().as_deref() == Some("vi") {
-        zalor_ui::i18n::set_language(Lang::Vi);
-    }
+    // From the locale set above; what the activity reports counts more.
+    zalor_ui::i18n::set_language(zalor_ui::i18n::detect_system());
     let gallery_app = app.clone();
     set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
     if let Err(e) = media::install(&app) {
@@ -104,6 +115,12 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     platform::install(&app);
     notify::install_call_hook();
     if !live::DEMO {
+        // Before anything reads a secret. Without it the files stay plain in the app's own
+        // directory, and sealed ones ask for a new sign-in.
+        match vault::install(&app) {
+            Ok(()) => zalo_client::seal::seal_key_files(),
+            Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
+        }
         // Before the client starts, which removes what earlier sign-outs left.
         migrate_account_data(app.internal_data_path().as_deref());
     }
@@ -131,6 +148,8 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
             .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
             .ok()
     });
+    // A paused app may be ended without another word: save at once.
+    notify::on_pause(cache_saver.as_ref().map(cache::CacheSaver::flusher));
     let (desktop, notices) = notify::start(&app, &waker, &model)?;
     let model_thread = ModelThread::spawn(model.clone(), events_rx, waker.clone(), Some(notices))?;
 
@@ -140,6 +159,7 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     };
     let result = launch_android(&options, &waker, model.clone(), app, Some(desktop));
     notify::stop();
+    notify::on_pause(None);
 
     model.lock().dispatch(Command::Shutdown);
     client.join(Duration::from_secs(3));

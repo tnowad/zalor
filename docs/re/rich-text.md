@@ -97,7 +97,7 @@ Every span gets `white-space: pre-wrap`, and each code adds CSS **[PC]**:
 
 Mentions, links, phone numbers and e-mails are tokenized separately over the same text. Mentions are drawn in the mention colour, `#0068FF` in the light theme and `#66A6FF` in the dark theme, and open the profile on click. **[PC]**
 
-zalor's renderer (`crates/zalor-ui/src/composer/styled.rs`) builds an egui `LayoutJob`:
+zalor's renderer (`crates/zalor-ui/src/conversation/composer/styled.rs`) builds an egui `LayoutJob`:
 
 - **Weight.** Bold uses the semibold face, the closest to weight 500 that zalor bundles.
 - **Italic.** zalor bundles no italic face, so italic text sets egui's `TextFormat::italics`, which skews the regular glyphs. **[inferred UI choice]**

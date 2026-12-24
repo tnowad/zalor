@@ -38,10 +38,15 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
     let mut identity = match blocking(load).await {
         Ok(i) => i,
         Err(e) => {
-            live.sync_progress(
-                SyncPhase::Failed,
-                tf("sync.key_failed", &[("error", &e.clone())]),
-            );
+            // On a phone the key file is sealed, and the error's own words are for the log.
+            #[cfg(target_os = "android")]
+            let text = {
+                log::warn!("the sync key is unavailable: {e}");
+                t("sync.key_failed_phone").to_owned()
+            };
+            #[cfg(not(target_os = "android"))]
+            let text = tf("sync.key_failed", &[("error", &e.clone())]);
+            live.sync_progress(SyncPhase::Failed, text);
             return;
         }
     };
@@ -113,6 +118,7 @@ pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
             tf("sync.stopped_early", &[("why", &why.clone())])
         );
     }
+    live.note_sync_keys(&result.sender_keys);
     if let Err(e) = saved {
         let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }

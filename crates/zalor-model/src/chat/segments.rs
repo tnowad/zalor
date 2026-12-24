@@ -113,6 +113,14 @@ pub struct SegmentLog {
     convs: BTreeMap<ConvId, CloudSegment>,
 }
 
+impl FromIterator<(ConvId, CloudSegment)> for SegmentLog {
+    fn from_iter<I: IntoIterator<Item = (ConvId, CloudSegment)>>(rows: I) -> Self {
+        Self {
+            convs: rows.into_iter().collect(),
+        }
+    }
+}
+
 impl SegmentLog {
     pub fn is_empty(&self) -> bool {
         self.convs.is_empty()
@@ -214,6 +222,16 @@ impl SegmentLog {
     /// The conversation's history was cleared: the segment goes (`removeCloudSegmentByConvId`).
     pub fn forget(&mut self, conv: &ConvId) {
         self.convs.remove(conv);
+    }
+
+    /// Puts the row of `conv` back to what it was.
+    pub(crate) fn set(&mut self, conv: &ConvId, segment: Option<CloudSegment>) {
+        match segment {
+            Some(segment) => {
+                self.convs.insert(conv.clone(), segment);
+            }
+            None => self.forget(conv),
+        }
     }
 
     /// Keeps only the conversations `keep` accepts (a restored cache of unknown chats).

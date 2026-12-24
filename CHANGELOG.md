@@ -1,8 +1,137 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-nightly.20261224.2
+
+This nightly is mostly about not losing messages, keeping each account's data its own and being
+honest about encrypted chats.
+
+Limits to know before you rely on it:
+
+- None of this has been tried against live Zalo, and Android and touch screens have not been
+  tried on a real phone.
+- The Android APK is test-signed (there is no release signing key yet). It does not install over
+  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
+- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
+  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
+  chats). How long the server holds messages for an app that is closed is not known.
+
+### Reliability
+- A message is no longer lost when zalor stops right after receiving it: the server is told a
+  message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
+  Repeats change nothing: no second message, notification, unread count or reaction, and an
+  encrypted message stays readable.
+- A flood of events or a slow disk no longer grows memory without limit: zalor stops reading from
+  the server until it has caught up. If messages cannot be saved (disk full or read-only), zalor
+  says so.
+- A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.
+- A recall that arrives before its message is applied, an expired disappearing message no longer
+  comes back, and an old group call invitation no longer rings.
+- `zalor tail` and `zalor sync` no longer mark what they receive as received for the app; `tail`
+  may show earlier messages again.
+- Signing in to another account without signing out no longer overwrites that account's cached
+  chats.
+
+### Changed
+- The chat cache is a folder per account with one file per conversation, and only what changed is
+  written: one new message writes about 17 KiB on a heavy account, not 18 MiB every two seconds
+  while messages arrive. The single file of earlier versions is moved on the first start
+  ([docs/chat-cache.md](docs/chat-cache.md)).
+- Android: the chat cache is saved as soon as the app is paused.
+- Deleting, pinning, archiving, reading and marking a chat unread are saved without waiting for
+  the server's answer.
+- The text of a disappeared, recalled or deleted message is also removed from the set-aside
+  copies of the chat cache.
+- Going back to an earlier version and upgrading again keeps the stars and 1-1 messages that only
+  the chat cache folder has.
+
+### Fixed
+- A message that makes zalor panic while it is read or applied no longer does so again at every
+  start: it is set aside, zalor says that a message couldn't be shown, and the others arrive. A
+  message that panics while its row is drawn says so in its place.
+- Linux: the tray icon appears when the tray starts after zalor, and the window is never left
+  hidden with no tray to bring it back.
+- Linux: notifications come back when the notification service starts after zalor.
+- Leaving a chat while recording a voice message no longer leaves the microphone on: zalor asks
+  before discarding the recording, and where the recording bar goes away otherwise, it stops the
+  microphone and keeps the recording in its chat.
+- Back closes one thing at a time, also with stacked dialogs, on the call screen and in the chat
+  list's search or selection.
+- "@All" is shown and sent as "@All".
+- A sign-in that could not be used no longer deletes the account's chats on this computer or
+  phone. A locked keyring, a session file that cannot be read, or a session Zalo refuses or that is
+  missing now shows the sign-in screen with the reason, and the chats come back on signing in to the
+  same account. Only signing out removes them.
+- Switching back to an account used earlier keeps its cached chats instead of starting over them.
+- A chat cache that cannot be read is kept aside instead of being written over or deleted.
+- Chats of an account signed out with `zalor logout` are not shown at the next start.
+- Android: the end-to-end key stores of accounts that are not signed in are sealed at start-up too,
+  and plain leftovers of interrupted saves of key files are removed.
+- Android: a sealed key file that cannot be opened for the moment is not counted as nobody's:
+  signing out leaves another account's sync key.
+- Android: Settings, the encrypted-chat notice and the sync error say "protected by this phone"
+  instead of naming a system keyring.
+- The reason a saved sign-in or a sync key could not be used is shown whole on small screens
+  instead of being cut after three lines.
+- A damaged settings file no longer turns the app lock off, and costs only the values that cannot
+  be read. The file is kept beside the new one (`.bad`, `.bad2`).
+- If the app lock cannot be read at all, zalor stays locked, says why, and offers "Log out".
+- A session that takes long to restore still comes up locked.
+- Restoring a backup keeps messages imported since it was made, takes only looks and habits from
+  its settings (not autostart, the save folder or trusted file types), and cannot turn privacy
+  protections off.
+- An export fails instead of silently leaving a file out.
+- Very long file names are shortened, and a download still running at sign-out writes nothing
+  more.
+- Android: the sign-in and encryption keys are now sealed with a key kept in the Android
+  Keystore.
+- Android: Settings > Data & storage shows usage and can clear the cache and downloads and remove
+  other accounts' data.
+- Android: the app lock and notification settings are kept the same way as on the desktop.
+- Android: the app follows the phone's font size, its dark mode while the theme is "System", and
+  a change of the phone's language while the language is "System", without a restart.
+
+### End-to-end encrypted chats
+- A message that arrives live without encryption in an encrypted chat or group is marked "Not
+  encrypted", also in replies that quote it, search results and notifications. Older messages
+  loaded from history are not marked.
+- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
+  you confirm. Encryption changing while a file uploads stops the send.
+- A contact the server's list of encrypted chats omits stays encrypted.
+- zalor remembers the security key of each device and says once when a key changes or a new
+  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
+  not show one.
+- Pinning an encrypted photo, video or file no longer sends its key to the server.
+- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
+  reminders, pins, reports, link previews, forwards and My Documents.
+
+### Language
+- System lines in a chat, its chat-list preview and notifications are in the app's language,
+  also after the language is changed. A Vietnamese user no longer reads "Bạn voted in the poll".
+  Lines cached by an earlier version stay as they were written.
+- Previews such as "[Image]", "Message recalled" and "Missed call" are translated in
+  notifications, starred messages, the notification centre and copies.
+- English call lines from the server's chat list ("Missed video call") are translated too, and
+  English no longer says "You was added to the group".
+- Errors and results in banners, history notices, upload and call failures, poll and group-name
+  checks and the desktop's "keeps awake" reasons are in the app's language. The detail after the
+  colon still comes from the library or server in English.
+- Vietnamese wording is consistent: "file" and "link" (not "tệp" and "liên kết"), one tone-mark
+  spelling ("xóa", "hủy"), "phó nhóm" for a group admin, and a few untranslated or wrong strings
+  ("Busy", "Không tồn tại" for a missing camera).
+- A name, a group name or a server's text can no longer be read as a system line or change one.
+  A message that only reads like a marker ("Missed call") is shown as typed in notifications,
+  quotes, forwards, the notification centre and starred messages.
+- The launcher's chat results and the friend-request banner are translated.
+- Android: the notification words "Accept", "Decline", "Not sent" and "Call in progress" follow
+  the app's language.
 
 ### Security
+- Linux: only the desktop's notification server can send a reply typed in a notification, and only
+  the system's session manager can lock or quit zalor over D-Bus.
+- Linux: the folder of the single-instance socket is private to you.
+- Downloads are refused from addresses on your own computer or network, cookies are only taken
+  from and sent to Zalo's hosts, and oversized or malformed responses, files and call video are
+  rejected.
 - Hidden chats no longer show at startup before the server says which they are: they are kept with
   the chat cache, and without them no chat is shown until the answer comes. They are also left out
   of starred messages, recent searches, search results, to-do lists, unread badges and more
@@ -41,6 +170,34 @@
   synced history and recent searches, and says so.
 - Restoring a backup no longer takes a chat cache or imported history that is named for the
   signed-in account but holds another's.
+
+### Look and contrast
+- Text and buttons are easier to read in both themes: secondary text, links, errors, badges and
+  the day label reach 4.5:1 contrast. The light theme's links are a step darker (`#0061ec`), and
+  in the dark theme links are lighter while filled buttons use the official `#0068ff`.
+- A main button that has keyboard focus now shows it.
+- The photo editor and the screenshot tool keep their buttons on screen while the rest scrolls,
+  and put the picture beside the tools on a phone held sideways.
+- The editor's colour dots stay together, and a long window name in the share picker is cut to
+  one line.
+- The note on a pinned message that is not loaded, the reactions title, "You" in search results
+  and the screen capture's errors are in the app's language.
+- The main buttons of dialogs (Create Poll, Log out in Account, Forward, Save and the like) stay
+  in view while the form above them scrolls, also on a phone held sideways. A contact's profile has
+  Message (or Accept, or Send request) at its foot.
+- Forwarding a long message no longer pushes the dialog's buttons off the window.
+- A group call's name, view button and sharing line no longer lie over the members' tiles, and
+  a long name is cut short.
+- In the call bar along the top, a long group name is cut short instead of running under the
+  buttons.
+- In a short window Settings stays at the foot of the left rail while the rest scrolls, with a
+  caret where there is more.
+- The jump buttons over a chat stand above the "Sent" mark of your newest message instead of
+  covering it.
+- Disabled buttons, glyphs, checkboxes and switches are easier to read (at least 3:1 in both
+  themes) while still looking disabled.
+- In Vietnamese, your own poll notices say "Bạn" instead of "You", and the reason a pasted
+  picture cannot be sent is translated too.
 
 ## 0.1.1-nightly.20261224.1
 

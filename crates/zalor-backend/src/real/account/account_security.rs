@@ -30,9 +30,12 @@ fn two_factor_error(e: &Error, on: bool, had_code: bool) -> SecurityEvent {
         Some(c) if c == OTP_REQUIRED && !had_code => SecurityEvent::CodeNeeded { on, error: None },
         Some(c) if c == OTP_INVALID || c == OTP_REQUIRED => SecurityEvent::CodeNeeded {
             on,
-            error: Some(format!("The code was not accepted: {e}")),
+            error: Some(zalor_ui::i18n::tf(
+                "err.code_rejected",
+                &[("e", &e.to_string())],
+            )),
         },
-        _ => SecurityEvent::Failed(format!("Could not change two-step verification: {e}")),
+        _ => SecurityEvent::Failed(zalor_ui::i18n::tf("err.two_step", &[("e", &e.to_string())])),
     }
 }
 
@@ -73,13 +76,21 @@ async fn run<T: Transport + 'static>(live: &Live<T>, command: SecurityCommand) -
             let request =
                 match change_password_request(live.api.info(), &live.codec, &old.0, &new.0) {
                     Ok(r) => r,
-                    Err(e) => return SecurityEvent::Failed(format!("Could not encrypt: {e}")),
+                    Err(e) => {
+                        return SecurityEvent::Failed(zalor_ui::i18n::tf(
+                            "err.encrypt",
+                            &[("e", &e.to_string())],
+                        ));
+                    }
                 };
             match live.api.call(&request, &live.codec).await {
                 Ok(_) => SecurityEvent::PasswordChanged,
                 Err(e) => {
                     log::warn!("cannot change the password: {e}");
-                    SecurityEvent::Failed(format!("Could not change the password: {e}"))
+                    SecurityEvent::Failed(zalor_ui::i18n::tf(
+                        "err.password",
+                        &[("e", &e.to_string())],
+                    ))
                 }
             }
         }

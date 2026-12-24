@@ -126,7 +126,7 @@ is paged in from the server or the synced store. `zalor_model::search::find_matc
 and accents with the fold every search shares (`zalor_model::text::fold_vietnamese`: Vietnamese,
 `đ`, Latin-1 and Latin Extended-A, combining marks) and returns byte ranges; the global search
 (chat-list-actions.md §9) is the same module;
-`State::search` lists the matching messages oldest first. The bar (`search_bar.rs`) goes to the
+`State::search` lists the matching messages oldest first. The bar (`search/search_bar.rs`) goes to the
 newest match, Up goes older and pages in more history when the loaded matches run out (up to 20
 pages by itself while there is no match at all), Down goes newer, Enter and Shift+Enter do the
 same, Escape closes. Matches are highlighted in the bubbles.
@@ -231,7 +231,7 @@ cache, structure only]:
   (`font-size: 15`), `font-weight: medium`, `aspect-ratio: 16/9`, and an absolutely positioned
   overlay `div` is the click target of the whole card.
 
-zalor (`widget_card.rs`) parses that subset (flex rows and columns, width/height/max-width,
+zalor (`messages/widget_card.rs`) parses that subset (flex rows and columns, width/height/max-width,
 padding and margin, colours, font size and weight, corner radius, aspect ratio, images), lays it
 out (cards are at most 360 points wide) and paints it, light and dark. The document is fetched
 through the model like pictures (`FetchMedia`); until it arrives, and when the download or the
@@ -241,7 +241,7 @@ Links in the document are not followed yet (the official client's overlay opens 
 
 ## 10. Fonts
 
-Segoe UI is proprietary and is **not** bundled. `system_font.rs` looks for it among the
+Segoe UI is proprietary and is **not** bundled. `style/system_font.rs` looks for it among the
 installed fonts with `fontdb` (MIT) on a thread at startup, and when it is found puts it in
 front of the bundled Inter (Inter stays behind it for glyphs Segoe lacks; "Segoe UI Semibold"
 leads the semibold family). Nothing is configured; when Segoe UI is not installed, nothing

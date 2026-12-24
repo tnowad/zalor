@@ -67,7 +67,7 @@ pub fn command<T: Transport + 'static>(
         (None, LinkCommand::Send { conv, local_id, .. }) => emit(ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "not signed in".into(),
+            reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
         }),
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
@@ -118,6 +118,9 @@ async fn send<T: Transport + 'static>(
     if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
         let result = super::e2ee::group::send_encrypted(&live, &id, client_id, &text.text).await;
         return e2ee_ack(&live, conv, local_id, result);
+    }
+    if super::e2ee::trust::refused_plain(&live, &conv, local_id) {
+        return;
     }
     let ttl = live.ttl_of(kind, &id);
     let result = match kind {

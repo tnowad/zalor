@@ -45,11 +45,14 @@ pub enum BackupError {
 }
 
 /// One file stored in a backup container.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub data: Vec<u8>,
 }
+
+// The data is the user's message database.
+zalo_redact::redacted_debug!(struct Entry { name });
 
 impl Entry {
     pub fn is_sqlite(&self) -> bool {
@@ -182,14 +185,17 @@ fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
     }
 
     let payload = decompress(&pt[cur.pos..])?;
-    let mut off = 0;
+    let mut off = 0usize;
     toc.into_iter()
         .map(|(name, size)| {
+            let end = off
+                .checked_add(size)
+                .ok_or(BackupError::Truncated("payload"))?;
             let data = payload
-                .get(off..off + size)
+                .get(off..end)
                 .ok_or(BackupError::Truncated("payload"))?
                 .to_vec();
-            off += size;
+            off = end;
             Ok(Entry { name, data })
         })
         .collect()
@@ -341,7 +347,60 @@ mod tests {
     }
 
     #[test]
+    fn debug_of_an_entry_leaves_the_file_out() {
+        let e = Entry {
+            name: "msg.db".into(),
+            data: b"secret".to_vec(),
+        };
+        assert!(!format!("{e:?}").contains("115, 101, 99"));
+    }
+
+    #[test]
     fn wrong_key_reports_bad_magic() {
         assert!(matches!(decrypt(&[0; 64], "k"), Err(BackupError::BadMagic)));
+    }
+
+    #[test]
+    fn mangled_containers_and_databases_never_panic() {
+        let entry = |data: &[u8]| Entry {
+            name: "msg.db".into(),
+            data: data.to_vec(),
+        };
+        let key = derive_key_v2("k");
+        let good = build(&[entry(b"hello hello hello")], "k");
+        let plain = decrypt_container(&good, &key).unwrap();
+        let db: &[u8] = include_bytes!("../tests/fixtures/msg.db");
+        let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move |below: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            usize::try_from(x % below as u64).unwrap()
+        };
+        for end in 0..plain.len() {
+            let _ = unpack(&plain[..end]);
+        }
+        for _ in 0..3000 {
+            let mut bad = plain.clone();
+            for _ in 0..=next(3) {
+                let at = next(bad.len());
+                bad[at] = next(256) as u8;
+            }
+            let _ = unpack(&bad);
+        }
+        for _ in 0..600 {
+            let mut bad = db[..db.len() - next(2) * next(db.len())].to_vec();
+            for _ in 0..=next(6) {
+                let at = next(bad.len().max(1));
+                if let Some(b) = bad.get_mut(at) {
+                    *b = next(256) as u8;
+                }
+            }
+            if let Ok(opened) = sqlite::Database::open(&bad) {
+                for table in opened.tables().unwrap_or_default() {
+                    let _ = opened.rows(&table);
+                }
+            }
+        }
     }
 }

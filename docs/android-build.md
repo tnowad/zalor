@@ -230,7 +230,7 @@ gh secret set ANDROID_KEY_PASSWORD             # PKCS12: the same as the keystor
 gh secret set ANDROID_KEY_ALIAS --body zalor
 ```
 
-Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
+Handled in `crates/zalor-ui/src/platform/android.rs`: the status bar, navigation bar and keyboard insets
 (read from the content rect, polled because winit does not report changes), the Back key, and a
 0.5 s long-press as right-click (egui's long touch).
 
@@ -243,11 +243,11 @@ winit or egui change, no GameActivity, no androidx.
 - `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
   autocorrect and swipe typing have what they need. After each change it sends the whole text and
   selection over JNI.
-- `crates/zalor-ui/src/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
+- `crates/zalor-ui/src/platform/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
   app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
-  tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
+  tested on the desktop against a real `TextEdit` (`platform/ime_bridge_tests.rs`).
 - The composing underline is not drawn in the field; the text itself appears as it is typed.
-- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/keyboard.rs`), which
+- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/platform/keyboard.rs`), which
   picks the keyboard (search, phone, number, date, time, code); passwords are never learned. In
   the message composer the soft keyboard's Return starts a new line and only the send button
   sends; elsewhere it is the Enter key. A hardware keyboard's Enter reaches egui through winit,
@@ -269,6 +269,8 @@ done by `FileActions.java`). No storage permission is used.
 - Other apps can share text and files to zalor, which asks which chats get them. Only `content:`
   URIs of other apps are read. What is shared while nobody is signed in waits five minutes, and
   signing out drops it.
+- Settings, Data & storage, runs the desktop's jobs (`zalor-backend`, `storage.rs`): usage,
+  clearing the cache and downloads, and removing other accounts' data.
 - Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
   composer; a picture zalor itself copied is read from its own file, until the app's process
   ends). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
@@ -277,9 +279,24 @@ done by `FileActions.java`). No storage permission is used.
 What the app does for the phone:
 
 - **Files.** `android_main` points `HOME`, the XDG directories and `TMPDIR` into the app's
-  private directory. The session is a 0600 `session.json` there (the `keyring` crate is left out
-  on Android, where its only store forgets everything). It is not encrypted with the Android
-  Keystore. Backups and device transfer are off.
+  private directory. Backups and device transfer are off.
+- **Secrets.** The `keyring` crate is left out on Android, where its only store forgets
+  everything. Instead `zalo_client::seal` seals them with an AES-256-GCM key that stays in the
+  Android Keystore (`Vault.java`; no user authentication, so a locked phone can still read them):
+  the session secrets and the E2EE store's key in `sealed/` (the places the desktop keyring
+  holds), and `trust.json` and `sync2.json` in place. Chats and drafts are not sealed. Plain files
+  from earlier builds are sealed when first read, each replaced only by a copy that was opened
+  again and compared. The E2EE stores of every account on the phone are sealed at start-up, not
+  only that of the account signing in.
+  - A lost or unusable key: the file is renamed to `*.unreadable` (the first and the latest are
+    kept), and the app asks for a new sign-in. A lost E2EE key starts an empty key store beside
+    the old one.
+  - A Keystore that fails for the moment: what is sealed stays as it is, and the sign-in screen
+    says to restart zalor or the phone, or to sign in again. A save meanwhile falls back to a
+    plain file in the app's private directory (losing the login or the keys would be worse),
+    sealed at the next start.
+  - Neither deletes anything of an account: the chats come back on signing in to it again. Only
+    signing out removes them.
 - **Login.** "Save QR to gallery" under the login code writes it to `Pictures/zalor`
   (Android 10 or later), to be picked from the photos in the official app's scanner. Whether
   that app accepts a login code from a picture is not known. The code expires; the pictures stay
@@ -296,6 +313,20 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No folder picker ("Send folder" does nothing).
 - Only the settings notifications need (and theme and language) are saved between runs.
 - The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
+
+### Font size, dark mode and language
+
+The manifest keeps the activity when the phone's settings change, so `ZalorActivity` reports
+them at start and in `onConfigurationChanged`, and `zalor_ui::platform::system_config` follows
+them while the app runs:
+
+- **Font size.** `fontScale` from 0.9 to 1.3 multiplies the zoom, on top of the user's own.
+  Above 1 it stops where the window would have less than 320 x 568 points (either way up), so a
+  360 dp phone goes to 1.125 and a 320 dp one stays at 1. egui has no text-only scale, so
+  buttons and spacing grow with the text.
+- **Dark mode**, when the theme setting is "System".
+- **Language**, when the language setting is "System": the first of the phone's languages that
+  the app has, else English. Notification channels and buttons are renamed too.
 
 ### Background delivery and notifications
 

@@ -129,7 +129,7 @@ impl Widget for IconButton<'_> {
             if self.overlay {
                 painter.rect_filled(rect, corner, overlay::CONTROL_BG);
                 if hovered || self.active {
-                    painter.rect_filled(rect, corner, overlay::HOVER);
+                    painter.rect_filled(rect, corner, overlay::FILL_STRONG);
                 }
             } else if self.active {
                 painter.rect_filled(rect, corner, p.row_selected);
@@ -140,7 +140,12 @@ impl Widget for IconButton<'_> {
             }
             let base = if self.overlay { overlay::FG } else { p.text };
             let fg = if !self.enabled {
-                base.gamma_multiply(0.3)
+                // Over a picture the ground is dark: half the white reads there.
+                if self.overlay {
+                    base.gamma_multiply(0.5)
+                } else {
+                    p.text_secondary.gamma_multiply(theme::DISABLED_ALPHA)
+                }
             } else if self.active && !self.overlay {
                 p.primary
             } else {

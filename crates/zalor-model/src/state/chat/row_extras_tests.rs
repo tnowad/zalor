@@ -235,7 +235,10 @@ fn a_pin_is_four_digits_and_goes_out_as_its_hash() {
     // A refusal reaches the error line.
     let t = ticket(command);
     settle(&mut s, t, Some("PIN refused"));
-    assert_eq!(s.last_error(), Some("PIN refused"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("PIN refused")
+    );
 }
 
 #[test]
@@ -408,7 +411,7 @@ fn group_invitations_are_answered_one_at_a_time() {
     }));
     assert!(!s.contacts().is_invite_busy("2"));
     assert_eq!(s.contacts().invites().len(), 1, "a failure keeps it");
-    assert_eq!(s.last_error(), Some("nope"));
+    assert_eq!(s.last_error().and_then(|t| t.lines().next()), Some("nope"));
 }
 
 #[test]

@@ -1,6 +1,8 @@
 //! Keeps screens on the shared components (`docs/ui-components.md`): a file outside
 //! `components/` that uses one of egui's controls with a shared replacement fails here, unless
-//! it is listed below with the reason.
+//! it is listed below with the reason. [`values`] does the same for sizes and colours.
+
+mod values;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -35,40 +37,42 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("attach/dialogs.rs", 1),
     // Context and popup menu items, sized by `menu_body` or `touch_rows`.
     ("attach/editor.rs", 1),
-    ("chat_list.rs", 8),
-    ("chat_list_menu.rs", 10),
-    ("chat_select.rs", 1),
-    ("conversation.rs", 1),
-    ("group_admin/members.rs", 1),
-    ("group_admin/storage.rs", 5),
-    ("message_log/menu.rs", 23),
-    ("msg_menu.rs", 6),
-    ("noti_center.rs", 3),
-    ("pin_banner.rs", 2),
-    ("speech_ui.rs", 2),
-    ("starred_list.rs", 2),
-    ("tools_menu.rs", 1),
-    ("video_view.rs", 2),
+    ("chats/chat_list/rows.rs", 8),
+    ("chats/chat_list_menu.rs", 10),
+    ("chats/chat_select.rs", 1),
+    ("conversation/mod.rs", 1),
+    ("groups/group_admin/members.rs", 1),
+    ("groups/group_admin/storage.rs", 5),
+    ("messages/message_log/menu.rs", 23),
+    ("messages/msg_menu.rs", 6),
+    ("chats/noti_center.rs", 3),
+    ("conversation/pin_banner.rs", 2),
+    ("messages/speech_ui.rs", 2),
+    ("chats/starred_list.rs", 2),
+    ("chats/rail.rs", 1),
+    ("calls/video_view.rs", 1),
+    ("calls/video_view/stage.rs", 1),
     // The composer's menus and toolbar toggles, and its multiline fields, which no component
     // covers (the draft has its own layout and styling).
-    ("composer/mod.rs", 2),
-    ("composer/quick_manager.rs", 1),
-    ("composer/toolbar.rs", 6),
+    ("conversation/composer/mod.rs", 1),
+    ("conversation/composer/show.rs", 1),
+    ("conversation/composer/quick_manager.rs", 1),
+    ("conversation/composer/toolbar.rs", 6),
     // The row menu's entries, some in the error colour.
     ("contacts/mod.rs", 1),
     // Removable chips of the picked people, and a card's quick replies.
-    ("new_group.rs", 1),
-    ("card_actions.rs", 1),
+    ("groups/new_group.rs", 1),
+    ("messages/card_actions.rs", 1),
     // The emoji of a reaction picker and the tabs of who reacted.
-    ("reactions.rs", 3),
+    ("messages/reactions.rs", 3),
     // A calendar's day cells.
-    ("group_tools/board.rs", 1),
+    ("groups/group_tools/board.rs", 1),
     // The coloured call pills, drawn over the accent strip and the video.
-    ("call_bar.rs", 1),
+    ("calls/call_bar.rs", 1),
 ];
 
 /// The lines of `source` before its test module that use a stock control.
-fn stock_uses(source: &str) -> Vec<(usize, &str)> {
+fn stock_uses(source: &str) -> Vec<(usize, String)> {
     let mut uses = Vec::new();
     let mut importing = false;
     let mut testing = false;
@@ -89,7 +93,7 @@ fn stock_uses(source: &str) -> Vec<(usize, &str)> {
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
                 .any(|word| IMPORTS.contains(&word));
         if imported || STOCK.iter().any(|stock| line.contains(stock)) {
-            uses.push((number + 1, line));
+            uses.push((number + 1, line.to_owned()));
         }
         importing &= !line.ends_with(';');
     }
@@ -97,7 +101,7 @@ fn stock_uses(source: &str) -> Vec<(usize, &str)> {
 }
 
 /// What is wrong with `file`, which has `uses` and may have `allowed` of them.
-fn complaint(file: &str, uses: &[(usize, &str)], allowed: usize) -> Option<String> {
+fn complaint(file: &str, uses: &[(usize, String)], allowed: usize) -> Option<String> {
     if uses.len() == allowed {
         return None;
     }
@@ -108,46 +112,62 @@ fn complaint(file: &str, uses: &[(usize, &str)], allowed: usize) -> Option<Strin
     Some(out)
 }
 
-fn check(root: &Path, dir: &Path, seen: &mut Vec<String>, found: &mut Vec<String>) {
-    for entry in std::fs::read_dir(dir).expect("the source folder") {
-        let path = entry.expect("a source file").path();
-        // With "/" between the parts, on Windows too.
-        let file = path
-            .strip_prefix(root)
-            .expect("inside the source folder")
-            .to_string_lossy()
-            .replace('\\', "/");
-        if path.is_dir() {
-            if file != "components" && !file.ends_with("tests") {
-                check(root, &path, seen, found);
+/// The sources a guard reads: every file but the components and the tests. Paths relative to `src`, with "/" between the parts on Windows too.
+fn sources() -> Vec<(String, String)> {
+    fn read(root: &Path, dir: &Path, found: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("the source folder") {
+            let path = entry.expect("a source file").path();
+            let file = path
+                .strip_prefix(root)
+                .expect("inside the source folder")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                if file != "components" && !file.ends_with("tests") {
+                    read(root, &path, found);
+                }
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                && !path
+                    .file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().ends_with("tests"))
+            {
+                let source = std::fs::read_to_string(&path).expect("a readable source file");
+                found.push((file, source));
             }
-        } else if path.extension().is_some_and(|ext| ext == "rs")
-            && !path
-                .file_stem()
-                .is_some_and(|stem| stem.to_string_lossy().ends_with("tests"))
-        {
-            let source = std::fs::read_to_string(&path).expect("a readable source file");
-            let allowed = DELIBERATE
-                .iter()
-                .find(|(name, _)| *name == file)
-                .map_or(0, |(_, count)| *count);
-            found.extend(complaint(&file, &stock_uses(&source), allowed));
-            seen.push(file);
         }
     }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut found = Vec::new();
+    read(&root, &root, &mut found);
+    found
+}
+
+/// Where the files' uses differ from the counts `listed` allows them.
+fn without_values_allowed(
+    sources: Vec<(String, String)>,
+    listed: &[(&str, usize)],
+    uses: impl Fn(&str) -> Vec<(usize, String)>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+    for (name, _) in listed {
+        if !sources.iter().any(|(file, _)| file == name) {
+            found.push(format!("src/{name}: listed but not there"));
+        }
+    }
+    for (file, source) in sources {
+        let allowed = listed
+            .iter()
+            .find(|(name, _)| *name == file)
+            .map_or(0, |(_, count)| *count);
+        found.extend(complaint(&file, &uses(&source), allowed));
+    }
+    found.sort();
+    found
 }
 
 #[test]
 fn screens_use_the_shared_components() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let (mut seen, mut found) = (Vec::new(), Vec::new());
-    check(&root, &root, &mut seen, &mut found);
-    for (name, _) in DELIBERATE {
-        if !seen.iter().any(|file| file == name) {
-            found.push(format!("src/{name}: listed but not there"));
-        }
-    }
-    found.sort();
+    let found = without_values_allowed(sources(), DELIBERATE, stock_uses);
     assert!(
         found.is_empty(),
         "egui's own controls and the list in src/ui_guard_tests.rs differ. Use the shared \

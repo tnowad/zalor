@@ -22,6 +22,7 @@ use zalo_proto::Frame;
 use zalo_proto::ws::{self, CipherKey, Inbound, QueueId, WsError, cmd};
 
 use crate::config::RealtimeConfig;
+use crate::delivery::{self, Budget, Cursors, EventReceiver, Permit, Queued};
 use crate::event::{self, AuthInfo, Body, DisconnectReason, RealtimeEvent, TerminalReason};
 use crate::queue::{LastId, PullBody};
 use crate::socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};
@@ -279,14 +280,15 @@ impl RealtimeHandle {
 }
 
 /// A running realtime connection. Events arrive in order through
-/// [`Self::recv`] or the [`futures_util::Stream`] impl; the channel is
-/// unbounded so a slow consumer cannot stall pongs and trip the ping timeout.
+/// [`Self::recv`] or the [`futures_util::Stream`] impl. What waits for the
+/// consumer is bounded, and queue cursors are saved only when the consumer
+/// commits them: see [`EventReceiver`] and [`crate::Checkpoint`].
 /// Dropping the client (or the receiver from [`Self::into_parts`]) stops the
 /// task.
 #[derive(Debug)]
 pub struct RealtimeClient {
     handle: RealtimeHandle,
-    events: mpsc::UnboundedReceiver<RealtimeEvent>,
+    events: EventReceiver,
 }
 
 impl RealtimeClient {
@@ -313,6 +315,9 @@ impl RealtimeClient {
         let request_timeout = config.request_timeout;
         let driver = Driver {
             req_ids: req_ids.clone(),
+            budget: Budget::new(config.max_pending_events, config.max_pending_bytes),
+            cursors: Cursors::new(config.queue_store.clone()),
+            undecodable: 0,
             cfg: config,
             connector,
             events: ev_tx,
@@ -330,7 +335,7 @@ impl RealtimeClient {
                 req_ids,
                 request_timeout,
             },
-            events: ev_rx,
+            events: EventReceiver { rx: ev_rx },
         })
     }
 
@@ -343,7 +348,7 @@ impl RealtimeClient {
         self.handle.clone()
     }
 
-    pub fn into_parts(self) -> (RealtimeHandle, mpsc::UnboundedReceiver<RealtimeEvent>) {
+    pub fn into_parts(self) -> (RealtimeHandle, EventReceiver) {
         (self.handle, self.events)
     }
 }
@@ -376,12 +381,18 @@ enum Step {
     Reping,
     Cmd(Command),
     Msg(Option<Result<WsMessage, SocketError>>),
+    /// The consumer caught up after the client stopped reading.
+    Room,
 }
 
 struct Driver<C> {
     cfg: RealtimeConfig,
     connector: C,
-    events: mpsc::UnboundedSender<RealtimeEvent>,
+    events: mpsc::UnboundedSender<Queued>,
+    budget: Arc<Budget>,
+    cursors: Arc<Cursors>,
+    /// Frames that could not be decoded, so far.
+    undecodable: u64,
     cmds: mpsc::UnboundedReceiver<Command>,
     cmds_open: bool,
     /// Frames waiting for authentication.
@@ -455,6 +466,15 @@ impl<C: Connector> Driver<C> {
                 rotated_at = None;
                 host_failures = 0;
             }
+            // Connecting would only bring more: wait for the consumer first.
+            match self.idle(None).await {
+                None => {}
+                Some(End::Terminal(r)) => {
+                    self.emit(RealtimeEvent::Terminated(r));
+                    return;
+                }
+                Some(_) => return,
+            }
             attempt = attempt.saturating_add(1);
             let Some(url) = self.cfg.url_for(self.host, now_ms()) else {
                 return; // unreachable: ws_urls is non-empty and host < len
@@ -522,7 +542,7 @@ impl<C: Connector> Driver<C> {
             }) {
                 return;
             }
-            match self.wait(delay).await {
+            match self.idle(Some(delay)).await {
                 None => {}
                 Some(End::Terminal(r)) => {
                     self.emit(RealtimeEvent::Terminated(r));
@@ -570,8 +590,38 @@ impl<C: Connector> Driver<C> {
         Some(verdict == SessionVerdict::Expired)
     }
 
-    fn emit(&self, ev: RealtimeEvent) -> bool {
-        self.events.send(ev).is_ok()
+    fn emit(&self, event: RealtimeEvent) -> bool {
+        let permit = self.budget.charge(1, size_of::<RealtimeEvent>());
+        self.queue_event(event, Some(permit))
+    }
+
+    fn queue_event(&self, event: RealtimeEvent, permit: Option<Permit>) -> bool {
+        self.events.send(Queued { event, permit }).is_ok()
+    }
+
+    /// The events of one frame. With `cursors` (an empty list: the frame had
+    /// cursors that are held back), a checkpoint follows them and holds their
+    /// share of the budget.
+    fn emit_frame(
+        &self,
+        events: Vec<RealtimeEvent>,
+        bytes: usize,
+        cursors: Option<Vec<(QueueId, String)>>,
+    ) -> bool {
+        let count = events.len();
+        let bytes = bytes.saturating_add(count * size_of::<RealtimeEvent>());
+        let Some(cursors) = cursors else {
+            return events.into_iter().all(|event| {
+                let permit = self.budget.charge(1, bytes / count);
+                self.queue_event(event, Some(permit))
+            });
+        };
+        let permit = self.budget.charge(count, bytes);
+        if !events.into_iter().all(|e| self.queue_event(e, None)) {
+            return false;
+        }
+        let checkpoint = self.cursors.checkpoint(cursors, permit);
+        self.queue_event(RealtimeEvent::Checkpoint(checkpoint), None)
     }
 
     fn next_rand(&mut self) -> u64 {
@@ -584,12 +634,20 @@ impl<C: Connector> Driver<C> {
         x
     }
 
-    /// Sleep between attempts while still accepting commands.
-    async fn wait(&mut self, delay: Duration) -> Option<End> {
-        let until = Instant::now() + delay;
+    /// Between connections, still accepting commands: sleeps for `delay`, or
+    /// without one waits until the consumer has caught up.
+    async fn idle(&mut self, delay: Option<Duration>) -> Option<End> {
+        if delay.is_none() && !self.budget.full() {
+            return None;
+        }
+        let until = delay.map(|d| Instant::now() + d);
+        let budget = self.budget.clone();
         loop {
             let step = tokio::select! {
-                () = sleep_until(until) => return None,
+                () = sleep_until(until.unwrap_or_else(Instant::now)), if until.is_some() => {
+                    return None;
+                }
+                () = budget.room(), if until.is_none() => return None,
                 () = self.events.closed() => Step::Gone,
                 c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
             };
@@ -600,7 +658,9 @@ impl<C: Connector> Driver<C> {
                 Step::Cmd(Command::Request { reply, .. }) => {
                     let _ = reply.send(Err(RequestError::NotConnected));
                 }
-                Step::Cmd(Command::Reconnect) => return None,
+                // Skips a retry delay; no reason to overrun the bound.
+                Step::Cmd(Command::Reconnect) if until.is_some() => return None,
+                Step::Cmd(Command::Reconnect) => {}
                 Step::Cmd(Command::Shutdown) => {
                     return Some(End::Terminal(TerminalReason::Shutdown));
                 }
@@ -632,6 +692,8 @@ impl<C: Connector> Driver<C> {
             last_pong_wall: SystemTime::now(),
             requests: HashMap::new(),
             pulls: HashMap::new(),
+            backlog: HashMap::new(),
+            paused: false,
         };
         let end = self.session_loop(&mut conn, deadline).await;
         // Every request still waiting on this socket fails now.
@@ -642,9 +704,19 @@ impl<C: Connector> Driver<C> {
     }
 
     async fn session_loop(&mut self, conn: &mut Conn<C::Socket>, deadline: Instant) -> End {
+        let budget = self.budget.clone();
         loop {
-            let pong_deadline = conn.pong_deadline;
-            let reping_at = conn.reping_at;
+            // Stop reading at the bound, unless an answer is waited for.
+            let paused = budget.full() && {
+                conn.requests.retain(|_, r| !r.is_closed());
+                conn.requests.is_empty()
+            };
+            if conn.paused && !paused {
+                conn.resume_keepalive();
+            }
+            conn.paused = paused;
+            let pong_deadline = conn.pong_deadline.filter(|_| !paused);
+            let reping_at = conn.reping_at.filter(|_| !paused);
             let step = tokio::select! {
                 () = self.events.closed() => Step::Gone,
                 () = sleep_until(deadline), if !conn.authed => Step::EstablishTimeout,
@@ -654,9 +726,10 @@ impl<C: Connector> Driver<C> {
                 () = sleep_until(reping_at.unwrap_or(deadline)), if reping_at.is_some() => {
                     Step::Reping
                 }
-                () = tick(&mut conn.ping) => Step::Ping,
+                () = tick(&mut conn.ping), if !paused => Step::Ping,
                 c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
-                m = conn.sock.recv() => Step::Msg(m),
+                () = budget.room(), if paused => Step::Room,
+                m = conn.sock.recv(), if !paused => Step::Msg(m),
             };
             if let Some(end) = self.step(conn, step).await {
                 return end;
@@ -715,6 +788,7 @@ impl<C: Connector> Driver<C> {
                 let _ = conn.sock.send(close_msg(1000)).await;
                 Some(End::Gone)
             }
+            Step::Room => None,
             Step::EstablishTimeout => retry(DisconnectReason::EstablishTimeout),
             Step::PongMissed => {
                 conn.pong_deadline = None;
@@ -799,8 +873,24 @@ impl<C: Connector> Driver<C> {
                 }
                 retry(DisconnectReason::Closed { code, reason })
             }
-            Step::Msg(Some(Ok(WsMessage::Binary(bytes)))) => self.on_binary(conn, &bytes).await,
+            Step::Msg(Some(Ok(WsMessage::Binary(bytes)))) => self.on_frame(conn, &bytes).await,
         }
+    }
+
+    /// A binary frame, and the reconnect when it took a full client past twice the bound.
+    async fn on_frame(&mut self, conn: &mut Conn<C::Socket>, bytes: &[u8]) -> Option<End> {
+        // Only a waiting request keeps a full client reading.
+        let was_full = self.budget.full();
+        let end = self.on_binary(conn, bytes).await;
+        if end.is_none() && was_full && self.budget.overrun() {
+            log::warn!("realtime: the consumer is too far behind; reconnecting");
+            let _ = conn.sock.send(close_msg(1000)).await;
+            return Some(End::Retry {
+                reason: DisconnectReason::Backlog,
+                authenticated: conn.authed,
+            });
+        }
+        end
     }
 
     async fn on_binary(&mut self, conn: &mut Conn<C::Socket>, bytes: &[u8]) -> Option<End> {
@@ -813,6 +903,7 @@ impl<C: Connector> Driver<C> {
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
             Err(e) => {
+                self.note_undecodable(None, bytes.len());
                 self.emit(RealtimeEvent::FrameError {
                     cmd: None,
                     sub_cmd: None,
@@ -856,7 +947,11 @@ impl<C: Connector> Driver<C> {
                 }
                 if self.cfg.pull_queues {
                     for q in info.queues {
-                        if let Err(e) = self.pull(conn, q, true, 0).await {
+                        // Until its backlog is in, a push cursor of the queue
+                        // would skip what is still to be pulled.
+                        conn.backlog.insert(q, None);
+                        let from = self.cfg.queue_store.last_id(q);
+                        if let Err(e) = self.pull(conn, q, true, 0, from).await {
                             return fail(e);
                         }
                     }
@@ -899,8 +994,8 @@ impl<C: Connector> Driver<C> {
         }
     }
 
-    /// A non-control frame: answer a pending request, track queue cursors,
-    /// continue pulls, emit events.
+    /// A non-control frame: answer a pending request, continue pulls, emit
+    /// events and the cursors they end at.
     async fn on_data(&mut self, conn: &mut Conn<C::Socket>, frame: &Frame) -> Option<End> {
         let error = |e: &WsError| RealtimeEvent::FrameError {
             cmd: Some(frame.cmd),
@@ -910,12 +1005,12 @@ impl<C: Connector> Driver<C> {
         let (req_id, data) = match event::decode_body(frame, conn.key.as_ref()) {
             Ok(Body::Bare(v)) => (None, Ok(v)),
             Ok(Body::Data { req_id, data }) => (req_id, data),
-            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+            Err(e) => {
+                self.note_undecodable(Some((frame.cmd, frame.sub_cmd)), frame.payload.len());
+                return (!self.emit(error(&e))).then_some(End::Gone);
+            }
         };
         if let Some(reply) = req_id.as_ref().and_then(|r| conn.requests.remove(r)) {
-            if let Ok(d) = &data {
-                self.track_cursors(d);
-            }
             let _ = reply.send(data.map_err(|e| match e {
                 WsError::Server { code, message } => RequestError::Server { code, message },
                 other => RequestError::Server {
@@ -927,29 +1022,62 @@ impl<C: Connector> Driver<C> {
         }
         let data = match data {
             Ok(d) => d,
-            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+            Err(e) => {
+                // A server error answer is decoded well enough.
+                if !matches!(e, WsError::Server { .. }) {
+                    self.note_undecodable(Some((frame.cmd, frame.sub_cmd)), frame.payload.len());
+                }
+                return (!self.emit(error(&e))).then_some(End::Gone);
+            }
         };
-        self.track_cursors(&data);
-        if let Some(pull) = req_id.as_ref().and_then(|r| conn.pulls.remove(r))
-            && let Err(e) = self.continue_pull(conn, pull, &data).await
-        {
-            return Some(End::Retry {
-                reason: e,
-                authenticated: true,
-            });
+        for queue in event::evicted_queues(&data) {
+            log::warn!("realtime: the server dropped items of queue {queue} (it was full)");
         }
-        for ev in event::classify(frame.cmd, frame.sub_cmd, data) {
-            if !self.emit(ev) {
-                return Some(End::Gone);
+        let mut cursors = event::queue_cursors(&data);
+        let has_cursors = !cursors.is_empty();
+        let pull = req_id.as_ref().and_then(|r| conn.pulls.remove(r));
+        let pulled = pull.as_ref().map(|p| p.queue);
+        cursors.retain(|(queue, last_id)| match conn.backlog.get_mut(queue) {
+            Some(held) if pulled != Some(*queue) => {
+                *held = Some(last_id.clone());
+                false
+            }
+            _ => true,
+        });
+        let mut finished = false;
+        if let Some(pull) = pull {
+            match self.continue_pull(conn, pull, &data).await {
+                Ok(done) => {
+                    if let Some(queue) = done
+                        && let Some(held) = conn.backlog.remove(&queue)
+                    {
+                        finished = true;
+                        cursors.extend(held.map(|last_id| (queue, last_id)));
+                    }
+                }
+                Err(e) => {
+                    return Some(End::Retry {
+                        reason: e,
+                        authenticated: true,
+                    });
+                }
             }
         }
-        None
+        let cursors = (has_cursors || finished).then_some(cursors);
+        let bytes = delivery::weight(&data).saturating_mul(2);
+        let events = event::classify(frame.cmd, frame.sub_cmd, data);
+        (!self.emit_frame(events, bytes, cursors)).then_some(End::Gone)
     }
 
-    fn track_cursors(&self, data: &Value) {
-        for (q, last_id) in event::queue_cursors(data) {
-            self.cfg.queue_store.set_last_id(q, &last_id);
-        }
+    /// A frame that is passed over: a later frame's cursor goes past what it held. Nothing
+    /// of its content is logged.
+    fn note_undecodable(&mut self, cmd: Option<(u16, u8)>, len: usize) {
+        self.undecodable += 1;
+        let cmd = cmd.map_or_else(|| "?".to_owned(), |(c, s)| format!("{c}/{s}"));
+        log::warn!(
+            "realtime: a frame could not be decoded (cmd {cmd}, {len} bytes); {} so far",
+            self.undecodable
+        );
     }
 
     async fn ping(&mut self, conn: &mut Conn<C::Socket>) -> Result<(), DisconnectReason> {
@@ -968,9 +1096,9 @@ impl<C: Connector> Driver<C> {
         queue: QueueId,
         first: bool,
         round: u32,
+        last_id: Option<String>,
     ) -> Result<(), DisconnectReason> {
         let req_id = self.req_ids.next();
-        let last_id = self.cfg.queue_store.last_id(queue);
         let body = PullBody {
             first,
             req_id: &req_id,
@@ -991,25 +1119,31 @@ impl<C: Connector> Driver<C> {
         Ok(())
     }
 
-    /// Pull again while the answer says `more` and the cursor moved.
+    /// Pull again while the answer says `more` and the cursor moved, from the
+    /// cursor of the answer (Zalo PC does not wait to have saved it either).
+    /// `Some(queue)` once the queue's backlog is in.
     async fn continue_pull(
         &mut self,
         conn: &mut Conn<C::Socket>,
         pull: Pull,
         data: &Value,
-    ) -> Result<(), DisconnectReason> {
-        if !event::flag(data.get("more")) || pull.round >= self.cfg.max_pull_rounds {
-            return Ok(());
+    ) -> Result<Option<QueueId>, DisconnectReason> {
+        if !event::flag(data.get("more")) {
+            return Ok(Some(pull.queue));
         }
-        let now = self.cfg.queue_store.last_id(pull.queue);
-        if now.is_none() || now == pull.sent_last_id {
+        let now = event::queue_cursors(data)
+            .into_iter()
+            .find_map(|(q, last_id)| (q == pull.queue).then_some(last_id));
+        if pull.round >= self.cfg.max_pull_rounds || now.is_none() || now == pull.sent_last_id {
             log::debug!(
-                "realtime: queue {} says more but its cursor did not move",
+                "realtime: queue {} has more that is not pulled now",
                 pull.queue
             );
-            return Ok(());
+            return Ok(None);
         }
-        self.pull(conn, pull.queue, false, pull.round + 1).await
+        self.pull(conn, pull.queue, false, pull.round + 1, now)
+            .await?;
+        Ok(None)
     }
 }
 
@@ -1043,9 +1177,23 @@ struct Conn<S> {
     requests: HashMap<String, Reply>,
     /// Pending queue pulls by `reqId`.
     pulls: HashMap<String, Pull>,
+    /// Queues whose backlog is not all pulled yet, with the newest cursor a
+    /// push gave meanwhile.
+    backlog: HashMap<QueueId, Option<String>>,
+    /// Not reading: the consumer is at the bound.
+    paused: bool,
 }
 
 impl<S: Socket> Conn<S> {
+    /// Pongs were not read while paused: none of them is overdue.
+    fn resume_keepalive(&mut self) {
+        self.pong_deadline = None;
+        self.unanswered_since = None;
+        self.reping_at = None;
+        self.misses = 0;
+        self.last_pong_wall = SystemTime::now();
+    }
+
     async fn send(&mut self, frame: &Frame) -> Result<(), DisconnectReason> {
         self.sock
             .send(WsMessage::Binary(frame.encode()))

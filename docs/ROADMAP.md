@@ -103,7 +103,7 @@ Done:
   (`src/real`: zalo-client + zalo-realtime) and the scripted `--fake` backend.
 - Desktop integration: single instance, settings, tray (ksni / tray-icon),
   notifications, close to tray with a windowless root, read tracking.
-- Keyring session, start on login (`apps/zalor/src/autostart.rs`), local chat cache
+- Keyring session, start on login (`apps/zalor/src/startup/autostart.rs`), local chat cache
   and settings backup/restore.
 - Media and rich text: photo/file/contact/bank-card sends, voice and video message
   playback, emoji, styled text, mentions and replies.

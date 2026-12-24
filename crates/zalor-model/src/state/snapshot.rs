@@ -2,17 +2,25 @@
 //! messages of the conversations that were opened. The desktop app stores it on disk and restores
 //! it at startup, so the first frame needs no network.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use super::{Session, State};
+use super::{Rejected, Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
-use crate::ids::ConvId;
-use crate::segments::SegmentLog;
+use crate::ids::{ConvId, MsgId};
+use crate::segments::{CloudSegment, SegmentLog};
 use crate::starred::StarredMessage;
 use crate::vanish::VanishSnapshot;
+use crate::window::MessageWindow;
 
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
+
+/// `new_msgcache.msgs_per_conv` of the original: the newest messages a stored snapshot keeps
+/// per conversation.
+pub const CACHED_MESSAGES: usize = 68;
 
 /// `new_msgcache.max_conv` of the original: conversations whose messages a snapshot keeps.
 pub const MAX_CACHED_CONVERSATIONS: usize = crate::segments::MAX_SEGMENT_CONVERSATIONS;
@@ -26,18 +34,60 @@ pub struct CachedMessages {
 
 zalo_redact::redacted_debug!(struct CachedMessages { conv });
 
+impl CachedMessages {
+    /// The newest `per_conversation` messages of `window` that the server has; `None` when it
+    /// holds none.
+    pub fn newest(conv: &ConvId, window: &MessageWindow, per_conversation: usize) -> Option<Self> {
+        let mut newest: Vec<IncomingMessage> = window
+            .iter()
+            .rev()
+            .filter(|m| {
+                !matches!(
+                    m.status,
+                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                )
+            })
+            .filter_map(|m| {
+                Some(IncomingMessage {
+                    server_id: m.server_id.clone()?,
+                    local_id: m.local_id,
+                    sender: m.sender.clone(),
+                    ts: m.ts,
+                    body: m.body.clone(),
+                    reactions: m.reactions.clone(),
+                })
+            })
+            .take(per_conversation)
+            .collect();
+        if newest.is_empty() {
+            return None;
+        }
+        newest.reverse();
+        Some(Self {
+            conv: conv.clone(),
+            messages: newest,
+        })
+    }
+}
+
+/// `M` is the messages part: what [`State::snapshot`] copies, or what a writer that keeps the
+/// unchanged conversations already serialized puts there ([`State::snapshot_with`]).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
+pub struct Snapshot<M = Vec<CachedMessages>> {
     pub version: u32,
     pub account: Account,
     pub profiles: Vec<Profile>,
     /// In chat-list order.
     pub conversations: Vec<Conversation>,
-    pub messages: Vec<CachedMessages>,
+    pub messages: M,
     /// Groups with an unread message that mentions the account (the row's "@" marker). Absent
     /// in caches written before it was kept.
     #[serde(default)]
     pub mentions: Vec<ConvId>,
+    /// Cached messages of encrypted chats that came in the clear. Absent in caches written
+    /// before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unencrypted: Vec<crate::ids::MsgId>,
     /// Which stretches of each group's history the cloud verified (`cloud_segment`). Absent in
     /// caches written before it was kept: every restored window is then fetched once.
     #[serde(default, skip_serializing_if = "SegmentLog::is_empty")]
@@ -67,47 +117,35 @@ impl State {
     /// A copy of the chat list, names and the newest `per_conversation` messages of every
     /// conversation with a loaded window. `None` while nobody is signed in.
     pub fn snapshot(&self, per_conversation: usize) -> Option<Snapshot> {
+        let messages: Vec<CachedMessages> = self
+            .cached_windows()
+            .filter_map(|(id, window)| CachedMessages::newest(id, window, per_conversation))
+            .take(MAX_CACHED_CONVERSATIONS)
+            .collect();
+        let unencrypted = messages
+            .iter()
+            .flat_map(|c| &c.messages)
+            .filter(|m| self.unencrypted.contains(&m.server_id))
+            .map(|m| m.server_id.clone())
+            .collect();
+        let mut snapshot = self.snapshot_with(messages)?;
+        snapshot.unencrypted = unencrypted;
+        Some(snapshot)
+    }
+
+    /// The loaded windows in chat-list order, which is the order a snapshot keeps them in.
+    pub fn cached_windows(&self) -> impl Iterator<Item = (&ConvId, &MessageWindow)> {
+        self.order
+            .iter()
+            .filter_map(|id| Some((id, self.windows.get(id)?)))
+    }
+
+    /// [`Self::snapshot`] with `messages` as its messages part.
+    pub fn snapshot_with<M>(&self, messages: M) -> Option<Snapshot<M>> {
         // An expired session's account counts until the next login: its chats stay cached.
         let account = self.account().or(self.kept_account.as_ref())?.clone();
         let mut profiles: Vec<Profile> = self.profiles.values().cloned().collect();
         profiles.sort_by(|a, b| a.user_id.cmp(&b.user_id));
-        let messages = self
-            .order
-            .iter()
-            .filter_map(|id| {
-                let window = self.windows.get(id)?;
-                let mut newest: Vec<IncomingMessage> = window
-                    .iter()
-                    .rev()
-                    .filter(|m| {
-                        !matches!(
-                            m.status,
-                            DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
-                        )
-                    })
-                    .filter_map(|m| {
-                        Some(IncomingMessage {
-                            server_id: m.server_id.clone()?,
-                            local_id: m.local_id,
-                            sender: m.sender.clone(),
-                            ts: m.ts,
-                            body: m.body.clone(),
-                            reactions: m.reactions.clone(),
-                        })
-                    })
-                    .take(per_conversation)
-                    .collect();
-                if newest.is_empty() {
-                    return None;
-                }
-                newest.reverse();
-                Some(CachedMessages {
-                    conv: id.clone(),
-                    messages: newest,
-                })
-            })
-            .take(MAX_CACHED_CONVERSATIONS)
-            .collect();
         let mut mentions: Vec<ConvId> = self.list.mentions.iter().cloned().collect();
         mentions.sort();
         Some(Snapshot {
@@ -117,6 +155,8 @@ impl State {
             conversations: self.conversations().cloned().collect(),
             messages,
             mentions,
+            // [`Self::snapshot`] sets it: only it knows what `messages` holds.
+            unencrypted: Vec::new(),
             segments: self.segments.clone(),
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
@@ -142,6 +182,7 @@ impl State {
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
         self.restore_vanish(snapshot.vanish);
+        self.mark_unencrypted(snapshot.unencrypted);
         for p in snapshot.profiles {
             self.profiles.entry(p.user_id.clone()).or_insert(p);
         }
@@ -165,8 +206,24 @@ impl State {
             if !self.conversations.contains_key(&cached.conv) {
                 continue;
             }
+            let floor = (cached.messages.len() >= CACHED_MESSAGES)
+                .then(|| cached.messages.first().map(|m| m.ts))
+                .flatten();
             for message in cached.messages {
-                self.ingest(&cached.conv, message, false);
+                let conv = &cached.conv;
+                let before = self.before(conv, &message);
+                let kept = message.clone();
+                let added = self.caught(conv, &before, |s| {
+                    s.ingest(conv, message, false);
+                    super::messaging::panic_seam(s.windows.get(conv), &kept.server_id);
+                });
+                if added.is_none() {
+                    self.drop_half_added(conv, &kept.server_id, before);
+                    self.reject(Rejected::Live {
+                        conv: conv.clone(),
+                        message: Box::new(kept),
+                    });
+                }
             }
             self.prune_window(&cached.conv);
             // More history may exist. The first open fetches the fresh page and its cursor,
@@ -174,9 +231,10 @@ impl State {
             // (`restored_tip`, see `State::verify_restored_windows`).
             let window = self.windows.entry(cached.conv).or_default();
             window.has_older = true;
+            window.saved_floor = floor;
             window.restored_tip = window.newest_server_ts();
         }
-        self.changes += 1;
+        self.mark_changed();
     }
 
     /// The first chat list from the server after a restore: a restored window is up to date when
@@ -204,8 +262,131 @@ impl State {
         }
     }
 
+    /// The part of [`Self::snapshot`] that belongs to no single conversation, for a cache that
+    /// stores each conversation on its own: profiles, conversations, messages, mentions and
+    /// segments are empty, and `vanish` has the ttl of those messages only that no window of a
+    /// listed conversation holds ([`Self::cached_ttls`] has the others).
+    pub fn cache_head(&self) -> Option<Snapshot<()>> {
+        let account = self.account().or(self.kept_account.as_ref())?.clone();
+        let mut vanish = self.vanish.snapshot();
+        if self.vanish.any_message() {
+            // A window of no listed conversation is stored nowhere else.
+            let (listed, unlisted): (Vec<_>, Vec<_>) = self
+                .windows
+                .iter()
+                .partition(|(conv, _)| self.conversations.contains_key(*conv));
+            let held: HashSet<&MsgId> = listed
+                .into_iter()
+                .flat_map(|(_, window)| window.iter())
+                .filter_map(|m| m.server_id.as_ref())
+                .collect();
+            vanish.messages.retain(|(id, _)| !held.contains(id));
+            for (_, window) in unlisted {
+                vanish.messages.extend(self.cached_ttls(window));
+            }
+            // Stable: what was remembered by id wins, as in a full snapshot.
+            vanish.messages.sort_by(|a, b| a.0.cmp(&b.0));
+            vanish.messages.dedup_by(|a, b| a.0 == b.0);
+        }
+        Some(Snapshot {
+            version: SNAPSHOT_VERSION,
+            account,
+            profiles: Vec::new(),
+            conversations: Vec::new(),
+            messages: (),
+            mentions: Vec::new(),
+            unencrypted: Vec::new(),
+            segments: SegmentLog::default(),
+            starred: self.stars.items().to_vec(),
+            notices: self.notices.saved(),
+            vanish,
+            hidden: self.hidden_snapshot(),
+        })
+    }
+
+    /// The names a snapshot keeps, in no order.
+    pub fn cached_profiles(&self) -> impl ExactSizeIterator<Item = &Profile> {
+        self.profiles.values()
+    }
+
+    /// Whether `conv` has an unread message that mentions the account.
+    pub fn cached_mention(&self, conv: &ConvId) -> bool {
+        self.list.mentions.contains(conv)
+    }
+
+    /// The verified stretches of `conv`'s history.
+    pub fn cached_segment(&self, conv: &ConvId) -> Option<&CloudSegment> {
+        self.segments.get(conv)
+    }
+
+    /// The ttl of the disappearing messages in `window`, by message id.
+    pub fn cached_ttls(&self, window: &MessageWindow) -> Vec<(MsgId, i64)> {
+        if !self.vanish.any_message() {
+            return Vec::new();
+        }
+        let mut ttls: Vec<(MsgId, i64)> = window
+            .iter()
+            .filter_map(|m| {
+                let ttl = self.message_ttl(m);
+                Some((m.server_id.clone()?, ttl)).filter(|(_, ttl)| *ttl > 0)
+            })
+            .collect();
+        ttls.sort();
+        ttls
+    }
+
+    /// The messages in `window` marked as not encrypted, oldest first.
+    pub fn cached_unencrypted(&self, window: &MessageWindow) -> Vec<MsgId> {
+        if self.unencrypted.is_empty() {
+            return Vec::new();
+        }
+        window
+            .iter()
+            .filter_map(|m| m.server_id.as_ref())
+            .filter(|id| self.unencrypted.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    /// The conversations in which messages have disappeared, been recalled or been deleted
+    /// since the account's data was loaded: no stored copy of what they held may stay.
+    pub fn expired_in(&self) -> impl ExactSizeIterator<Item = &ConvId> {
+        self.expired_in.iter()
+    }
+
+    /// Call when something writes [`Self::snapshot`]s to disk: the marks of what was applied
+    /// are then kept for it.
+    pub fn keep_save_marks(&mut self) {
+        self.keeps_save_marks = true;
+    }
+
+    /// The marks of what has been applied since the last call, oldest first. Take them with
+    /// the snapshot they belong to, and call each once that snapshot is on disk.
+    pub fn take_save_marks(&mut self) -> Vec<crate::SaveMark> {
+        std::mem::take(&mut self.save_marks)
+    }
+
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.
     pub fn changes(&self) -> u64 {
         self.changes
+    }
+
+    /// Has `listener` called whenever [`Self::changes`] moves, so that a writer can sleep until
+    /// then. It runs inside the change, with the state borrowed: it may only signal. One
+    /// listener at a time.
+    pub fn on_change(&mut self, listener: Arc<dyn Fn() + Send + Sync>) {
+        self.listener = Some(listener);
+    }
+
+    pub(super) fn mark_changed(&mut self) {
+        self.changes += 1;
+        self.wake_writer();
+    }
+
+    /// Calls the listener of [`Self::on_change`].
+    pub(super) fn wake_writer(&self) {
+        if let Some(listener) = &self.listener {
+            listener();
+        }
     }
 }

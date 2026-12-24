@@ -32,7 +32,8 @@ use zalo_sync::trust::{
 use prost::Message as _;
 
 use crate::error::{Error, Result};
-use crate::session::{data_dir, write_private};
+use crate::seal::{read_private, write_secret};
+use crate::session::data_dir;
 
 /// File name inside the data directory.
 pub const TRUST_FILE: &str = "trust.json";
@@ -141,11 +142,19 @@ impl TrustStore {
         Ok(data_dir()?.join(TRUST_FILE))
     }
 
-    /// Opens the file at `path`; a missing or unreadable file is an empty store.
+    /// Opens the file at `path`; a missing or unreadable file is an empty store. One that a
+    /// phone's key store cannot open for now is left alone: the store is then memory only.
     pub fn open(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
-        let records = fs::read(&path)
-            .ok()
+        let bytes = match read_private(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if path.exists() => {
+                log::warn!("trusted-device links are kept in memory only: {e}");
+                return Self::in_memory();
+            }
+            Err(_) => None,
+        };
+        let records = bytes
             .and_then(|b| serde_json::from_slice::<TrustFile>(&b).ok())
             .filter(|f| f.version == FILE_VERSION)
             .map(|f| f.records)
@@ -183,7 +192,7 @@ impl TrustStore {
         };
         let bytes = serde_json::to_vec_pretty(&file)
             .map_err(|e| Error::Storage(format!("trust store: {e}")))?;
-        write_private(path, &bytes)
+        write_secret(path, &bytes)
     }
 
     /// The link with the newest `linking_timestamp` (`findByLatestLinkingTimestamp`).

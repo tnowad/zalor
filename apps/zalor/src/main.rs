@@ -11,56 +11,38 @@
 //! `launch` returns only when the app quits (docs/stage2-ui.md §5).
 //!
 //! Window placement is saved in Settings and restored at startup; a start that never reaches its
-//! window leaves a marker behind, so the next one runs in safe mode ([`start_guard`]).
+//! window leaves a marker behind, so the next one runs in safe mode ([`startup`]).
 //!
-//! Start on login ([`autostart`]), the notification sound ([`sound`]) and the in-app backup
-//! ([`backup`]) are described in docs/settings.md.
+//! Start on login ([`startup::autostart`]), the notification sound ([`notify::sound`]) and the
+//! in-app backup ([`backup`]) are described in docs/settings.md.
 
-mod autostart;
 mod backup;
-mod backup_crypt;
-mod backup_scope;
-mod call_media;
-mod dbus_extras;
 mod desktop;
-mod fake_video;
-mod inhibit;
-mod launch;
+mod fake;
 mod launcher_search;
-mod logging;
-#[cfg(target_os = "linux")]
-mod mpris;
-mod network;
+mod media;
 mod notify;
-mod ringer;
-mod session;
 mod settings;
-mod signals;
-mod single_instance;
-mod sound;
 mod speech;
-mod start_guard;
-mod storage;
+mod startup;
 mod system;
 mod tray;
-
-#[cfg(test)]
-mod fake_tests;
 
 use std::process::ExitCode;
 use std::time::Duration;
 
-use zalor_backend::{backend, cache, real, service, video};
+use zalor_backend::{backend, cache, real, service, storage, video};
 use zalor_model::{Command, VideoFeed};
 
 use backend::ClientThread;
 use desktop::DesktopIntegration;
-use fake_video::fake_call_video_factory;
+use fake::fake_call_video_factory;
 use notify::{CoalesceLimits, Notifier, SystemToaster};
 use real::{RealBackend, SystemPlatform};
 use settings::{AppDirs, SharedSettings};
-use single_instance::{Instance, InstancePaths};
-use start_guard::StartGuard;
+use startup::single_instance::{self, Instance, InstancePaths};
+use startup::{StartGuard, autostart, launch, logging, signals};
+use system::{network, session};
 use zalor_fake::{FakeBackend, FakeScript};
 use zalor_ui::{
     Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, Waker,
@@ -204,7 +186,7 @@ fn main() -> ExitCode {
     logging::init();
     // What the desktop does for the length of a call (awake, other players paused).
     zalor_backend::call_media::set_hook(|pause_others| {
-        Box::new(call_media::CallMedia::start(pause_others))
+        Box::new(media::CallMedia::start(pause_others))
     });
     zalo_client::install_crypto_provider();
     let fake = use_fake_backend();
@@ -330,8 +312,10 @@ fn main() -> ExitCode {
 
     let chime = dirs
         .as_ref()
-        .and_then(|d| sound::Chime::new(&d.runtime).ok());
-    let ringer = dirs.as_ref().map(|d| ringer::Ringer::new(&d.runtime));
+        .and_then(|d| notify::sound::Chime::new(&d.runtime).ok());
+    let ringer = dirs
+        .as_ref()
+        .map(|d| notify::sound::Ringer::new(&d.runtime));
     let notifier = Notifier::spawn(
         settings.clone(),
         CoalesceLimits::default(),
@@ -354,7 +338,7 @@ fn main() -> ExitCode {
     shell.attach_model(model.clone());
     // The media keys and the shell's now-playing view (MPRIS); the UI feeds the hub.
     #[cfg(target_os = "linux")]
-    if let Err(e) = mpris::spawn(zalor_model::media_hub::hub()) {
+    if let Err(e) = media::mpris::spawn(zalor_model::media_hub::hub()) {
         log::warn!("media keys are off: cannot start the MPRIS thread: {e}");
     }
     // Before the model thread starts: nothing the backend reports can come first.
@@ -409,6 +393,7 @@ fn main() -> ExitCode {
     }
     if let Some(mut dirs) = storage::Dirs::system() {
         dirs.config = storage_config;
+        dirs.old_history = Some(backup::others_old_history);
         integration = integration.with_storage(storage::StorageRunner::new(dirs, waker.clone()));
     }
     if let Some(guard) = start_guard {

@@ -4,7 +4,7 @@ use egui::{Align, Color32, Context, Frame, Layout, Margin, Ui, vec2};
 
 use crate::components::button::{Button, ButtonKind};
 use crate::i18n::t;
-use crate::tokens::{size, space, text};
+use crate::tokens::{pad, size, space, text};
 use crate::{input_mode, modal, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,12 +27,18 @@ pub struct Footer<'a> {
     cancel: Option<&'a str>,
     without_cancel: bool,
     note: Option<&'a str>,
+    more: &'a [&'a str],
     flush: bool,
+    #[cfg(test)]
+    origin: &'static std::panic::Location<'static>,
 }
 
 impl<'a> Footer<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(confirm: &'a str) -> Self {
         Self {
+            #[cfg(test)]
+            origin: std::panic::Location::caller(),
             confirm,
             kind: ButtonKind::Primary,
             enabled: true,
@@ -40,6 +46,7 @@ impl<'a> Footer<'a> {
             cancel: None,
             without_cancel: false,
             note: None,
+            more: &[],
             flush: false,
         }
     }
@@ -74,6 +81,13 @@ impl<'a> Footer<'a> {
         self
     }
 
+    /// Other actions, between the main one and Cancel; [`Footer::show_more`] says which was
+    /// pressed.
+    pub fn more(mut self, labels: &'a [&'a str]) -> Self {
+        self.more = labels;
+        self
+    }
+
     /// No side margin: the body it is in has one already.
     pub fn flush(mut self) -> Self {
         self.flush = true;
@@ -87,10 +101,16 @@ impl<'a> Footer<'a> {
     }
 
     pub fn show(self, ui: &mut Ui) -> Option<Choice> {
+        self.show_more(ui).0
+    }
+
+    /// [`Footer::show`], with the index of the [`Footer::more`] button pressed.
+    pub fn show_more(self, ui: &mut Ui) -> (Option<Choice>, Option<usize>) {
         let mut choice = None;
+        let mut pressed = None;
         let height = input_mode::target(ui.ctx(), size::BUTTON);
         Frame::new()
-            .inner_margin(Margin::symmetric(if self.flush { 0 } else { 16 }, 0))
+            .inner_margin(Margin::symmetric(if self.flush { 0 } else { pad::XL }, 0))
             .show(ui, |ui| {
                 if self.fits_one_row(ui) {
                     ui.allocate_ui_with_layout(
@@ -99,6 +119,7 @@ impl<'a> Footer<'a> {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = space::M;
                             self.confirm_button(ui, false, &mut choice);
+                            self.more_buttons(ui, false, &mut pressed);
                             if !self.without_cancel {
                                 cancel_button(ui, self.cancel_text(), false, &mut choice);
                             }
@@ -116,6 +137,7 @@ impl<'a> Footer<'a> {
                             ui.spinner();
                         }
                         self.confirm_button(ui, true, &mut choice);
+                        self.more_buttons(ui, true, &mut pressed);
                         if !self.without_cancel {
                             cancel_button(ui, self.cancel_text(), true, &mut choice);
                         }
@@ -123,7 +145,19 @@ impl<'a> Footer<'a> {
                     });
                 }
             });
-        choice
+        (choice, pressed)
+    }
+
+    fn more_buttons(&self, ui: &mut Ui, full: bool, pressed: &mut Option<usize>) {
+        for (index, label) in self.more.iter().enumerate() {
+            let mut button = Button::secondary(label);
+            if full {
+                button = button.full_width();
+            }
+            if ui.add(button).clicked() {
+                *pressed = Some(index);
+            }
+        }
     }
 
     fn fits_one_row(&self, ui: &Ui) -> bool {
@@ -153,7 +187,8 @@ impl<'a> Footer<'a> {
             );
             space::M + galley.size().x
         });
-        width(self.confirm) + cancel + note + spinner <= ui.available_width()
+        let more: f32 = self.more.iter().map(|l| space::M + width(l)).sum();
+        width(self.confirm) + more + cancel + note + spinner <= ui.available_width()
     }
 
     fn note_label(&self, ui: &mut Ui) {
@@ -173,6 +208,10 @@ impl<'a> Footer<'a> {
 
     fn confirm_button(&self, ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
         let mut button = Button::new(self.kind, self.confirm).enabled(self.enabled && !self.busy);
+        #[cfg(test)]
+        {
+            button.origin = (self.origin, true);
+        }
         if full {
             button = button.full_width();
         }
@@ -195,7 +234,7 @@ fn cancel_button(ui: &mut Ui, label: &str, full: bool, choice: &mut Option<Choic
 /// The padded body of a modal that draws its own buttons.
 pub fn body<T>(ui: &mut Ui, contents: impl FnOnce(&mut Ui) -> T) -> T {
     Frame::new()
-        .inner_margin(Margin::symmetric(16, 12))
+        .inner_margin(Margin::symmetric(pad::XL, pad::L))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             crate::components::touch_rows(ui);
@@ -214,6 +253,7 @@ pub struct ConfirmDialog<'a> {
 }
 
 impl<'a> ConfirmDialog<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(id: &'a str, title: &'a str, confirm: &'a str) -> Self {
         Self {
             id,
@@ -258,20 +298,28 @@ impl<'a> ConfirmDialog<'a> {
             width,
             footer,
         } = self;
-        let ((choice, inner), closed) = modal::show(ctx, id, title, width, true, |ui| {
-            ui.add_space(space::L);
-            let inner = Frame::new()
-                .inner_margin(Margin::symmetric(16, 0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    body(ui)
-                })
-                .inner;
-            ui.add_space(space::XL);
-            let choice = footer.show(ui);
-            ui.add_space(space::L);
-            (choice, inner)
-        });
+        let mut choice = None;
+        let (inner, closed) = modal::show_pinned(
+            ctx,
+            id,
+            title,
+            width,
+            true,
+            |ui, _| {
+                ui.add_space(space::L);
+                let inner = Frame::new()
+                    .inner_margin(Margin::symmetric(pad::XL, 0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        body(ui)
+                    })
+                    .inner;
+                // With the footer's own gap, the room a confirmation has above its buttons.
+                ui.add_space(space::S);
+                inner
+            },
+            |ui| choice = footer.show(ui),
+        );
         (choice.or(closed.then_some(Choice::Cancel)), inner)
     }
 }

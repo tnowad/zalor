@@ -6,9 +6,12 @@ mod chat;
 mod composer;
 mod conversations;
 mod group;
+mod guard;
 mod media;
 mod message;
 mod messaging;
+#[cfg(test)]
+mod order_random_tests;
 mod settings;
 #[cfg(test)]
 mod top_members_tests;
@@ -21,9 +24,12 @@ mod snapshot;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+pub use guard::Rejected;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
-pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
+pub use snapshot::{
+    CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
+};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -179,6 +185,11 @@ pub struct State {
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
+    /// Set once the state is saved to disk ([`Self::keep_save_marks`]).
+    pub(crate) keeps_save_marks: bool,
+    pub(crate) save_marks: Vec<crate::SaveMark>,
+    /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
+    pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
@@ -233,6 +244,10 @@ pub struct State {
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
+    /// Messages of encrypted chats that came in the clear; kept in the snapshot.
+    pub(crate) unencrypted: std::collections::BTreeSet<crate::MsgId>,
+    /// Notices about keys and encryption, kept by the backend.
+    pub(crate) e2ee_notices: HashMap<ConvId, crate::e2ee::SecurityNotice>,
     /// The phone-and-password login form, when open ([`crate::password_login`]).
     pub(crate) password_form: Option<crate::PasswordForm>,
     /// Which stretches of each group's history the cloud verified ([`crate::segments`]).
@@ -242,6 +257,18 @@ pub struct State {
     pub(crate) clock: Timestamp,
     /// See [`State::changes`].
     changes: u64,
+    /// See [`State::data_epoch`].
+    data_epoch: u64,
+    /// See [`State::take_rejected`].
+    rejected: Vec<guard::Rejected>,
+    /// See [`State::unshown`].
+    unshown: guard::Unshown,
+    /// See [`State::signed_out_by_user`].
+    signed_out: Option<UserId>,
+    /// See [`State::expired_in`].
+    expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::on_change`].
+    listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
@@ -339,8 +366,20 @@ impl State {
             image: None,
             phase: QrPhase::Requesting,
         });
-        self.changes += 1;
+        self.mark_changed();
         Some(Command::LogInAgain)
+    }
+
+    /// Counts how often an account's data was dropped from the model. What was read into it
+    /// from disk before has to be read again.
+    pub fn data_epoch(&self) -> u64 {
+        self.data_epoch
+    }
+
+    /// The account the user signed out ([`ClientEvent::LoggedOut`](crate::ClientEvent::LoggedOut))
+    /// and has not signed in to since: the only one whose files may be deleted.
+    pub fn signed_out_by_user(&self) -> Option<&UserId> {
+        self.signed_out.as_ref()
     }
 
     /// The last "sync messages from phone" status, until dismissed.
@@ -418,7 +457,9 @@ impl State {
     }
 
     /// Shows `text` in the info banner.
-    pub fn set_info(&mut self, text: String) {
+    pub fn set_info(&mut self, mut text: String) {
+        // It may name a file, and a sender chose that name.
+        crate::system_line::make_plain(&mut text);
         self.info = Some(text);
     }
 
@@ -467,6 +508,12 @@ impl State {
     }
 
     /// Shows `message` as the current error.
+    pub(crate) fn set_outside_error(&mut self, mut reason: String) {
+        // A server's or a library's words: never a kept line, whatever is in them.
+        crate::system_line::make_plain(&mut reason);
+        self.set_error(reason);
+    }
+
     pub(crate) fn set_error(&mut self, message: String) {
         self.last_error = Some(message);
     }

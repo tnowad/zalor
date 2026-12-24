@@ -40,7 +40,7 @@ impl State {
             self.stars.unstar(conv, &server_id)
         };
         if changed {
-            self.changes += 1;
+            self.mark_changed();
         }
         changed
     }
@@ -49,7 +49,7 @@ impl State {
     pub fn unstar(&mut self, conv: &ConvId, msg: &MsgId) -> bool {
         let changed = self.stars.unstar(conv, msg);
         if changed {
-            self.changes += 1;
+            self.mark_changed();
         }
         changed
     }
@@ -64,7 +64,7 @@ impl State {
     pub(in crate::state) fn drop_stars_of(&mut self, conv: &ConvId) {
         self.drop_notices(conv, None);
         if self.stars.remove_conv(conv) {
-            self.changes += 1;
+            self.mark_changed();
         }
     }
 

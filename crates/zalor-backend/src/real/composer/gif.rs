@@ -67,7 +67,7 @@ pub fn command<T: Transport + 'static>(
         (None, GifCommand::Send { conv, local_id, .. }) => emit(ClientEvent::SendFailed {
             conv,
             local_id,
-            reason: "not signed in".into(),
+            reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
         }),
         (
             Some(live),
@@ -139,6 +139,9 @@ async fn send<T: Transport + 'static>(
             local_id,
             reason: "GIFs cannot be sent in an end-to-end encrypted chat yet".into(),
         });
+    }
+    if super::e2ee::trust::refused_plain(&live, &conv, local_id) {
+        return;
     }
     let ttl = live.ttl_of(kind, &id);
     let call = SendGif {

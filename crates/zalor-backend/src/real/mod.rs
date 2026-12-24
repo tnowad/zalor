@@ -101,7 +101,7 @@ use zalo_client::{
     ApiClient, CookieJar, HostMap, LoginCodecs, ParamCodec, Session, SessionCodec,
     SignedPlainCodec, Transport,
 };
-use zalo_realtime::{RealtimeEvent, RealtimeHandle, Sync2Control, ThreadKind};
+use zalo_realtime::{EventReceiver, RealtimeEvent, RealtimeHandle, Sync2Control, ThreadKind};
 use zalor_model::{
     ClientEvent, Command, ConnectionState, ConvId, Conversation, ConversationKind, LocalId, MsgId,
     Preview, Profile, SyncPhase, SyncStatus, Timestamp, UserId,
@@ -232,7 +232,7 @@ struct Live<T> {
     /// Reminders watched for the local "due" notice.
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
-    e2ee: e2ee::E2ee,
+    e2ee: Arc<e2ee::E2ee>,
     /// The call task, for the group call lines ([`group_cards`]).
     call_task: group_cards::CallTask,
     /// People found by phone number ([`group_invite`]): invitations say so.
@@ -271,7 +271,7 @@ struct Runner<P: Platform> {
     /// Feeds the password login task (held in `login_task`), while its form is open.
     password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,
     realtime: Option<RealtimeHandle>,
-    realtime_events: Option<UnboundedReceiver<RealtimeEvent>>,
+    realtime_events: Option<EventReceiver>,
     connection: ConnectionState,
     /// The realtime config (for restarts) and the resume check ([`connection`]).
     link: Option<connection::Link>,

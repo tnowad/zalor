@@ -98,7 +98,10 @@ fn a_request_arrives_is_accepted_and_clears_the_badge() {
     contacts(&mut s, ContactsEvent::RequestReceived(request("3", "Chi")));
     assert_eq!(s.contacts().received_count(), 2);
     assert_eq!(s.contacts().received()[0].user, UserId::new("3"));
-    assert_eq!(s.info(), Some("Chi sent you a friend request"));
+    assert_eq!(
+        s.info().and_then(|t| t.lines().next()),
+        Some("Chi sent you a friend request")
+    );
     // Accept: busy until the answer, then gone.
     let user = UserId::new("3");
     let cmd = s.accept_friend_request(&user);
@@ -143,7 +146,7 @@ fn decline_undo_and_failure() {
             reason: "no".into(),
         },
     );
-    assert_eq!(s.last_error(), Some("no"));
+    assert_eq!(s.last_error().and_then(|t| t.lines().next()), Some("no"));
     assert!(!s.contacts().is_busy(&a));
     assert_eq!(
         s.contacts().received_count(),

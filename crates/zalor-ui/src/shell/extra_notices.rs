@@ -1,0 +1,191 @@
+//! Desktop notices for things that are not messages, as Zalo Android has them: a reaction to the
+//! account's message and a friend's birthday.
+
+use zalor_model::contacts::{Birthday, Date};
+use zalor_model::{ConvId, Conversation, MsgId, State, UserId};
+
+use crate::i18n::{t, tf};
+use crate::{MessageNotice, NoticeKind};
+
+/// Someone else reacted with `emoji` to a message of ours. Asked **before** the event is
+/// applied, so that another tap of the same reaction stays quiet.
+pub(crate) fn reaction(
+    state: &State,
+    conv: &ConvId,
+    msg: &MsgId,
+    user: &UserId,
+    emoji: &str,
+) -> Option<MessageNotice> {
+    if state.account().is_none_or(|a| &a.user_id == user) {
+        return None;
+    }
+    let message = state.messages(conv)?.by_server_id(msg)?;
+    if !message.outgoing || message.reactions.last_of(user) == Some(emoji) {
+        return None;
+    }
+    let c = state.conversation(conv);
+    let sender_name = state.display_name(user).to_owned();
+    Some(
+        MessageNotice {
+            conv: conv.clone(),
+            conv_name: c.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
+            group: c.is_some_and(Conversation::is_group),
+            sender_name,
+            preview: tf("notify.reacted", &[("emoji", emoji)]),
+            ts: crate::time_fmt::now(),
+            request: false,
+            mention: false,
+            avatar_url: c.and_then(|c| c.avatar_url.clone()),
+            kind: NoticeKind::Reaction,
+            everyone: false,
+            reminder: false,
+            private: false,
+        }
+        .redacted_if_hidden(state),
+    )
+}
+
+/// One notice for the friends in `list` whose birthday is `today`; it opens the first one's chat.
+pub(crate) fn birthdays(
+    state: &State,
+    list: &[(UserId, Birthday)],
+    today: Date,
+) -> Option<MessageNotice> {
+    state.account()?;
+    let mut who: Vec<&UserId> = list
+        .iter()
+        .filter(|(_, b)| b.days_until(today) == 0)
+        // One notice names everyone: friends whose chat is behind the PIN stay out of it.
+        .filter(|(user, _)| !state.is_hidden(&zalor_model::direct_conv_id(user)))
+        .map(|(user, _)| user)
+        .collect();
+    who.sort();
+    let first = *who.first()?;
+    let names: Vec<&str> = who.iter().map(|u| state.display_name(u)).collect();
+    let conv = zalor_model::direct_conv_id(first);
+    let avatar_url = state.conversation(&conv).and_then(|c| c.avatar_url.clone());
+    let title = t("notify.birthday_title").to_owned();
+    Some(MessageNotice {
+        conv,
+        conv_name: title.clone(),
+        group: false,
+        sender_name: title,
+        preview: tf("notify.birthday_today", &[("names", &names.join(", "))]),
+        ts: crate::time_fmt::now(),
+        request: false,
+        mention: false,
+        avatar_url,
+        kind: NoticeKind::Birthday,
+        everyone: false,
+        reminder: false,
+        private: false,
+    })
+}
+
+/// Today, local time.
+pub(crate) fn today() -> Date {
+    use chrono::Datelike;
+    let d = chrono::Local::now().date_naive();
+    Date::new(
+        d.year(),
+        u8::try_from(d.month()).unwrap_or(1),
+        u8::try_from(d.day()).unwrap_or(1),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{
+        Account, ClientEvent, ConversationKind, IncomingMessage, MessageBody, Reactions, Timestamp,
+    };
+
+    use super::*;
+
+    fn state() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("u:2"),
+            ConversationKind::Direct {
+                peer: UserId::new("2"),
+            },
+            "Lan",
+        )]));
+        for (id, sender) in [("mine", "me"), ("theirs", "2")] {
+            s.apply(ClientEvent::MessageReceived {
+                conv: ConvId::new("u:2"),
+                message: IncomingMessage {
+                    server_id: MsgId::new(id),
+                    local_id: None,
+                    sender: UserId::new(sender),
+                    ts: Timestamp(1),
+                    body: MessageBody::Text("x".into()),
+                    reactions: Reactions::default(),
+                },
+            });
+        }
+        s
+    }
+
+    #[test]
+    fn only_a_new_reaction_from_someone_else_to_my_message_notifies() {
+        let mut s = state();
+        let conv = ConvId::new("u:2");
+        let (mine, theirs) = (MsgId::new("mine"), MsgId::new("theirs"));
+        let (me, other) = (UserId::new("me"), UserId::new("2"));
+        let notice = reaction(&s, &conv, &mine, &other, "👍").unwrap();
+        assert_eq!(notice.kind, NoticeKind::Reaction);
+        assert!(notice.preview.contains("👍"));
+        assert!(reaction(&s, &conv, &theirs, &other, "👍").is_none());
+        assert!(reaction(&s, &conv, &mine, &me, "👍").is_none());
+        s.apply(ClientEvent::ReactionChanged {
+            conv: conv.clone(),
+            msg: mine.clone(),
+            user: other.clone(),
+            emoji: Some("👍".into()),
+            action: None,
+        });
+        assert!(reaction(&s, &conv, &mine, &other, "👍").is_none());
+    }
+
+    #[test]
+    fn a_hidden_chat_gives_nothing_away_in_either_notice() {
+        let mut s = state();
+        let conv = ConvId::new("u:2");
+        let other = UserId::new("2");
+        s.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+            conv.clone(),
+        ])));
+        assert!(s.is_hidden(&conv));
+        let notice = reaction(&s, &conv, &MsgId::new("mine"), &other, "👍").unwrap();
+        assert!(notice.private);
+        assert!(notice.preview.is_empty() && notice.conv_name.is_empty());
+        assert!(notice.sender_name.is_empty());
+        let born = Birthday {
+            day: 5,
+            month: 3,
+            year: None,
+        };
+        assert!(birthdays(&s, &[(other, born)], Date::new(2027, 3, 5)).is_none());
+    }
+
+    #[test]
+    fn todays_birthdays_make_one_notice() {
+        let s = state();
+        let born = |day| Birthday {
+            day,
+            month: 3,
+            year: None,
+        };
+        let list = [(UserId::new("2"), born(5)), (UserId::new("3"), born(6))];
+        let notice = birthdays(&s, &list, Date::new(2027, 3, 5)).unwrap();
+        assert_eq!(notice.conv, zalor_model::direct_conv_id(&UserId::new("2")));
+        assert_eq!(notice.kind, NoticeKind::Birthday);
+        assert!(birthdays(&s, &list, Date::new(2027, 3, 7)).is_none());
+    }
+}

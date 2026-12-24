@@ -113,6 +113,17 @@ pub(crate) fn queue_cursors(data: &Value) -> Vec<(QueueId, String)> {
         .collect()
 }
 
+/// The queues `queueStatus` marks as overflowed (`evict` 1).
+pub(crate) fn evicted_queues(data: &Value) -> Vec<String> {
+    data.get("queueStatus")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| flag(v.get("evict")))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 pub(crate) fn id(v: Option<&Value>) -> Option<String> {
     match v? {
         Value::String(s) => Some(s.clone()),

@@ -18,6 +18,34 @@ use crate::my_profile::MyProfileEvent;
 use crate::pins::PinnedMessage;
 use crate::state::presence::Activity;
 
+/// What has to happen once every event before a [`ClientEvent::SaveMark`] is on disk: the
+/// client then tells the server it has them ([`crate::State::take_save_marks`]).
+pub trait AfterSave: Send + Sync {
+    /// The events before the mark are saved: what they hold in memory can be let go. Called
+    /// at once, whether or not an earlier mark still waits.
+    fn on_disk(&self) {}
+
+    /// The events before the mark are saved and no earlier mark waits. `false`: something else
+    /// of them is not saved yet, so call again later, before any mark that came after this one.
+    fn saved(&self) -> bool;
+}
+
+/// An [`AfterSave`] travelling among the events.
+#[derive(Clone)]
+pub struct SaveMark(pub std::sync::Arc<dyn AfterSave>);
+
+impl PartialEq for SaveMark {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SaveMark {}
+
+zalo_redact::redacted_debug!(
+    struct SaveMark {}
+);
+
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum ClientEvent {
@@ -33,6 +61,9 @@ pub enum ClientEvent {
     },
     /// The QR code expired before it was confirmed.
     QrExpired,
+    /// Everything before this is in the state: see [`AfterSave`]. Dropped, and so never
+    /// acknowledged to the server, unless someone saves the state.
+    SaveMark(SaveMark),
     LoginFailed {
         reason: String,
     },
@@ -41,7 +72,13 @@ pub enum ClientEvent {
     /// the network brings later. Ignored once signed in as another account.
     Restored(Box<crate::state::Snapshot>),
     LoggedIn(Account),
+    /// The user signed out: what the account left here is removed.
     LoggedOut {
+        reason: Option<String>,
+    },
+    /// There is no session to sign in with: none is stored, it cannot be read, or the server
+    /// refused it. The sign-in screen shows, and nothing of any account is deleted.
+    SessionUnavailable {
         reason: Option<String>,
     },
     Connection(ConnectionState),
@@ -95,6 +132,9 @@ pub enum ClientEvent {
         msg: MsgId,
         user: UserId,
         emoji: Option<String>,
+        /// The server's id of this reaction (or removal), when it has one: one that was
+        /// already applied, as after a restart, changes nothing.
+        action: Option<String>,
     },
     /// A [`Command::React`] failed: the optimistic change is rolled back and `reason` shown.
     ReactionFailed {
@@ -417,6 +457,15 @@ pub enum ClientEvent {
     E2eeDowngradeOffer {
         conv: ConvId,
     },
+    /// These messages of encrypted chats came without encryption. Sent before the messages.
+    Unencrypted {
+        msgs: Vec<MsgId>,
+    },
+    /// What `conv` has to tell about its encryption; empty when there is nothing any more.
+    E2eeNotice {
+        conv: ConvId,
+        notice: crate::e2ee::SecurityNotice,
+    },
     /// The phone-and-password login ([`crate::password_login`]).
     Password(crate::password_login::PasswordEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
@@ -466,6 +515,13 @@ pub enum ClientEvent {
         added: Vec<UserId>,
         refused: Vec<crate::group_invite::Refusal>,
     },
+    /// A message of `conv` arrived that could not be read; `raw` is it as it came, to be
+    /// set aside ([`crate::State::take_rejected`]).
+    MessageUnreadable {
+        conv: ConvId,
+        msg: MsgId,
+        raw: String,
+    },
     /// Phone lookups and invitations ([`crate::group_invite`]).
     Invite(crate::group_invite::InviteEvent),
 }
@@ -478,7 +534,9 @@ zalo_redact::redacted_debug!(
         QrScanned,
         QrExpired,
         LoginFailed,
+        SaveMark,
         LoggedOut,
+        SessionUnavailable,
         Connection,
         ProfilesLoaded,
         ConversationsLoaded,
@@ -487,6 +545,7 @@ zalo_redact::redacted_debug!(
         CloudPageLoaded,
         CloudSegmentsReset,
         MessageReceived,
+        MessageUnreadable,
         SendAcked,
         SendFailed,
         ReactionChanged,
@@ -545,6 +604,8 @@ zalo_redact::redacted_debug!(
         MyProfile,
         E2eeStatus,
         E2eeDowngradeOffer,
+        Unencrypted,
+        E2eeNotice,
         EmojiSheetLoaded,
         GroupCreated,
         GroupTopMembers,

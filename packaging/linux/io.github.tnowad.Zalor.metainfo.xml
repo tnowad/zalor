@@ -60,6 +60,11 @@
     <content_attribute id="social-contacts">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.1.1~nightly.20261224.2" date="2026-12-24" type="development">
+      <description>
+        <p>No message lost on a restart, privacy and sign-out fixes, and a faster chat cache.</p>
+      </description>
+    </release>
     <release version="0.1.1~nightly.20261224.1" date="2026-12-24" type="development">
       <description>
         <p>Screens of every size, touch gestures, a working Android build and download fixes.</p>

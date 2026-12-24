@@ -7,8 +7,8 @@ An Android build of zalor additionally needs the permissions noted per line.
 
 ## A. 1-1 calls
 
-- [x] Audible ringtone for incoming calls — ✅ — zalor's own synthesized tone, looped while a call rings (follows the call-notification and sound switches; `apps/zalor/src/ringer.rs`). No ringtone chooser.
-- [x] Ringback tone while the callee rings — ✅ — 425 Hz, 1 s on / 3 s off, while our call rings (`ringer.rs`).
+- [x] Audible ringtone for incoming calls — ✅ — zalor's own synthesized tone, looped while a call rings (follows the call-notification and sound switches; `apps/zalor/src/notify/sound.rs`). No ringtone chooser.
+- [x] Ringback tone while the callee rings — ✅ — 425 Hz, 1 s on / 3 s off, while our call rings (`notify/sound.rs`).
 - [ ] Voice call to video upgrade (ask, peer accepts or declines) — ❌ — button, confirm dialog, 30 s wait for the answer, 60 s for the peer's prompt, refusal and "version unsupported" notices; gated by server flag `enableA2V`. zalor greys the camera button (`call.no_video_switch`). Wire in section H — M — yes — str_call_switch_vi_*, q8t.D1/f/j2, igj case 15, cmd 412 + 421 — left: Android uses socket cmd 412/421; the PC session's 12056 has no known params and the incoming control's name is unknown, so it cannot work here without a capture (docs/re/calls.md §10.11).
 - [x] Hold / resume — ✅ — Hold button in 1-1 calls (not on a narrow video window); `docs/re/calls.md` §10.9. The incoming control's name is assumed; never exercised live.
 - [x] Connection quality and reconnect notices — ✅ — unstable (theirs / yours), reconnecting, and a weak-network bar with Call again (`docs/re/calls.md` §10.10). No always-on excellent/poor meter and no 'switching network' line.

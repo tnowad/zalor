@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::hosts::HostMap;
 use crate::http::StoredCookie;
+use crate::seal::SealedSecrets;
 
 /// File name of the session inside the data directory.
 pub const SESSION_FILE: &str = "session.json";
@@ -305,6 +306,12 @@ pub trait SecretBackend: Send + Sync {
     fn get(&self, account: &str) -> Result<Option<String>>;
     fn set(&self, account: &str, secret: &str) -> Result<()>;
     fn delete(&self, account: &str) -> Result<()>;
+
+    /// Whether an entry that is not there is gone for good, so that what it sealed is too. A
+    /// keyring can be locked or be another user's; a phone's key store cannot.
+    fn loss_is_final(&self) -> bool {
+        false
+    }
 }
 
 /// Whether new sessions go to the keyring (the "Store login in system keyring" setting). The
@@ -438,6 +445,8 @@ impl<B: SecretBackend> SplitSessionStore<B> {
         let _guard = lock();
         let Some(f) = self.file.read()? else {
             note_location(None);
+            // A first save that was interrupted holds the secrets with nothing to use them.
+            self.forget_tmp();
             return Ok(Migration::NoSession);
         };
         note_location(Some(f.secrets_in));
@@ -478,6 +487,11 @@ impl<B: SecretBackend> SplitSessionStore<B> {
                 note_location(Some(SecretLocation::File));
                 Ok(Migration::ToFile)
             }
+            (SecretLocation::Keyring, true) => {
+                // A plain save that was interrupted before the move may still lie there.
+                self.forget_tmp();
+                Ok(Migration::Unchanged)
+            }
             _ => Ok(Migration::Unchanged),
         }
     }
@@ -496,7 +510,13 @@ impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
             let raw = self
                 .backend
                 .get(&Self::account(&session.uid))?
-                .ok_or_else(|| Error::Storage("session secrets missing from keyring".into()))?;
+                .ok_or_else(|| {
+                    Error::Storage(
+                        "session secrets missing from keyring, or no longer readable: sign in \
+                         again"
+                            .into(),
+                    )
+                })?;
             session.put_secrets(serde_json::from_str(&raw)?);
         }
         Ok(Some(session))
@@ -608,6 +628,10 @@ impl SecretBackend for KeyringBackend {
 /// `keyring` feature is on and [`keyring_enabled`], plain file otherwise.
 pub fn default_store() -> Result<Box<dyn SessionStore>> {
     let file = FileSessionStore::at_default_path()?;
+    // A phone's sealed storage, whatever the preference says.
+    if let Some(sealed) = SealedSecrets::installed()? {
+        return Ok(Box::new(SplitSessionStore::new(file, sealed)));
+    }
     #[cfg(all(feature = "keyring", not(target_os = "android")))]
     {
         Ok(Box::new(
@@ -623,6 +647,9 @@ pub fn default_store() -> Result<Box<dyn SessionStore>> {
 /// Moves the default session's secrets to where the preference wants them (see
 /// [`SplitSessionStore::migrate`]). Blocking; call it off the UI thread.
 pub fn migrate_default() -> Result<Migration> {
+    if let Some(sealed) = SealedSecrets::installed()? {
+        return SplitSessionStore::new(FileSessionStore::at_default_path()?, sealed).migrate();
+    }
     #[cfg(all(feature = "keyring", not(target_os = "android")))]
     {
         SplitSessionStore::new(

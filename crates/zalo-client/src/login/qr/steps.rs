@@ -3,13 +3,12 @@
 use super::trust::LinkingState;
 use super::{
     MAX_SECOND_QRS, PollAnswer, QrEvent, QrLogin, QrOutcome, QrState, Step, Ticket, id_string,
-    parse_ticket, strip_data_prefix, trust_enabled, unix_millis, unix_secs,
+    parse_ticket, qr_lifetime, strip_data_prefix, trust_enabled, unix_millis, unix_secs,
 };
 use crate::codec::{EncodedParams, Params};
 use crate::error::{ApiCode, Error, Result};
 use crate::http::{ApiRequest, Transport, TransportError, parse_envelope};
 use serde_json::Value;
-use std::time::Duration;
 use tokio::time::{Instant, sleep};
 
 impl<T: Transport> QrLogin<'_, T> {
@@ -94,7 +93,7 @@ impl<T: Transport> QrLogin<'_, T> {
             .and_then(Value::as_u64)
             .filter(|t| *t > 0)
         {
-            code.expires_in = Duration::from_secs(t);
+            code.expires_in = qr_lifetime(t);
         }
         self.submitted = None;
         if qr_cnt.is_some() && ntk.is_none() {
