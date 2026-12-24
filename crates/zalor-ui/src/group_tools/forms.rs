@@ -9,7 +9,7 @@
 use crate::i18n::{t, tf};
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
-    PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note, weekday,
+    Poll, PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note, weekday,
 };
 use zalor_model::{Command, ConvId, State, Timestamp, ToolCommand, UserId};
 
@@ -357,6 +357,29 @@ fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
     })
 }
 
+/// "Not voted yet (n)", folded, when the voters are known and the member list may be seen.
+fn not_voted(ui: &mut Ui, state: &State, conv: &ConvId, poll: &Poll) {
+    let members = state
+        .composer()
+        .members(conv)
+        .filter(|_| state.may(conv, zalor_model::group_admin::Action::ViewMembers));
+    let Some(missing) = members.and_then(|m| poll.not_voted(&m.members)) else {
+        return;
+    };
+    if missing.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    let title = tf("tools.not_voted", &[("n", &missing.len().to_string())]);
+    egui::CollapsingHeader::new(title)
+        .id_salt("poll-not-voted")
+        .show(ui, |ui| {
+            for v in missing {
+                ui.label(state.display_name(v));
+            }
+        });
+}
+
 /// Poll details: the widget, the voters of each option, adding an option and locking.
 fn poll_details(
     ui: &mut Ui,
@@ -400,23 +423,7 @@ fn poll_details(
                 } else {
                     ui.weak(t("tools.vote_to_see"));
                 }
-                let members = state
-                    .composer()
-                    .members(conv)
-                    .filter(|_| state.may(conv, zalor_model::group_admin::Action::ViewMembers));
-                if let Some(missing) = members.and_then(|m| p.not_voted(&m.members))
-                    && !missing.is_empty()
-                {
-                    ui.add_space(6.0);
-                    let title = tf("tools.not_voted", &[("n", &missing.len().to_string())]);
-                    egui::CollapsingHeader::new(title)
-                        .id_salt("poll-not-voted")
-                        .show(ui, |ui| {
-                            for v in missing {
-                                ui.label(state.display_name(v));
-                            }
-                        });
-                }
+                not_voted(ui, state, conv, p);
             });
         if p.allow_add && p.is_open(now) {
             ui.horizontal(|ui| {
@@ -517,6 +524,21 @@ fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
 /// Shows `dialog`. Returns what it decided.
 pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestamp) -> Outcome {
     let (outcome, closed) = match dialog {
+        ToolDialog::Board { conv, view } => modal::show(
+            ctx,
+            "zalor-board",
+            t("info.group_board"),
+            480.0,
+            true,
+            |ui| {
+                body(ui, |ui| {
+                    super::board::show(ui, view, state, conv, now)
+                        .into_iter()
+                        .next()
+                        .map_or(Outcome::Open, Outcome::Then)
+                })
+            },
+        ),
         ToolDialog::CreatePoll { conv, form } => modal::show(
             ctx,
             "zalor-create-poll",

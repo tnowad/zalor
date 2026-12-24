@@ -11,6 +11,7 @@
 //! [`ToolKind::Note`]. Polls and notes are refused outside groups, as Zalo PC only offers them
 //! there.
 
+pub mod board;
 pub mod cards;
 pub mod forms;
 mod poll_form;
@@ -38,6 +39,10 @@ pub enum ToolKind {
 /// An open tool dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolDialog {
+    Board {
+        conv: ConvId,
+        view: board::BoardView,
+    },
     CreatePoll {
         conv: ConvId,
         form: PollForm,
@@ -347,7 +352,7 @@ impl GroupToolsUi {
             self.loaded_for = active;
         }
         if let Some(dialog) = &mut self.dialog {
-            let keep_open = matches!(dialog, ToolDialog::Poll { .. });
+            let keep_open = matches!(dialog, ToolDialog::Poll { .. } | ToolDialog::Board { .. });
             let outcome = forms::show(ctx, dialog, core.state(), time_fmt::now());
             if let ToolDialog::CreatePoll { form, .. } = dialog {
                 self.poll_settings_open = form.settings_open;
