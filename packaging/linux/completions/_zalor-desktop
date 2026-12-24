@@ -1,0 +1,12 @@
+#compdef zalor-desktop
+
+_arguments \
+    '--minimized[start in the tray]' \
+    '--new-message[start a new message]' \
+    '--toggle-mute[silence notifications for an hour]' \
+    '--quit[quit the running zalor]' \
+    '--safe-mode[software renderer, default window placement]' \
+    '--fake[run on made-up data]' \
+    '(- *)--help[show help]' \
+    '(- *)--version[show the version]' \
+    '*:file or link:_files'

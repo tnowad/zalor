@@ -125,8 +125,12 @@ pub(in crate::real) async fn receipts_loop<T: Transport + 'static>(
 pub(in crate::real) async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
     let prior = live.list_cache().clone();
-    let hidden =
-        |keys: Option<&_>, raw: &serde_json::Value| chat_list::report_hidden(&live, keys, raw);
+    let hidden = |keys: Option<&_>, raw: &serde_json::Value| {
+        chat_list::report_hidden(&live, keys, raw);
+        if keys.is_none() {
+            chat_list::retry_hidden(&live);
+        }
+    };
     let fetched = fetch_chat_list_reporting(&live.api, &live.codec, &prior, now, hidden).await;
     let list = match fetched {
         Ok((list, cache)) => {

@@ -215,6 +215,7 @@ impl<P: Platform> Runner<P> {
             None => std::collections::BTreeMap::default(),
         };
         let limits = self.platform.outbox_limits();
+        let limits_ttl = limits.ttl;
         let queue = {
             let (root, uid) = (sync_root.clone(), session.uid.clone());
             let check_at = tokio::time::Instant::now() + limits.check_after;
@@ -225,9 +226,13 @@ impl<P: Platform> Runner<P> {
             let limits = self.platform.outbox_limits();
             outbox::Outbox::open(None, &session.uid, limits, tokio::time::Instant::now())
         });
+        let fence = files::Fence::default();
+        let (chosen, keep) = queue.choices();
+        let ttls = vanish::Ttls::new(limits_ttl, chosen, keep, &session.uid, fence.clone());
         let live = Arc::new(Live {
             outbox: Arc::new(queue),
             history_searches: std::sync::atomic::AtomicU64::default(),
+            hidden_retry: std::sync::Mutex::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
             device_name: if device.computer_name.is_empty() {
@@ -259,14 +264,15 @@ impl<P: Platform> Runner<P> {
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
-            fence: files::Fence::default(),
+            fence,
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee: Arc::new(e2ee),
-            vanish: vanish::Ttls::default(),
+            vanish: ttls,
             call_task: group_cards::CallTask::default(),
         });
         group_tools::spawn_timer(&live);
+        vanish::start(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));

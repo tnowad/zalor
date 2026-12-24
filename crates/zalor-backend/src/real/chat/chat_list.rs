@@ -18,7 +18,8 @@
 //! `mark_unread`, `label_convers` and `hidden_chat`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use zalo_client::Transport;
 use zalo_client::api::chat_actions::{
@@ -27,7 +28,7 @@ use zalo_client::api::chat_actions::{
     UpdateHidden, UpdateLabels, UpdatePinned, hidden_change, pin_change, prefixed,
 };
 use zalo_client::api::{GetLastMsgs, ListArchived, ListHidden};
-use zalo_client::compose::{fetch_group_history, is_self};
+use zalo_client::compose::{fetch_group_history, fetch_hidden, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, MsgId, StoredHit, Timestamp,
@@ -885,6 +886,41 @@ async fn reload_unread_marks<T: Transport + 'static>(live: Arc<Live<T>>) {
     }
 }
 
+/// The pause before the first try to read the hidden chats again (it doubles), and the longest.
+const HIDDEN_PAUSE: Duration = Duration::from_secs(3);
+const HIDDEN_PAUSE_MAX: Duration = Duration::from_mins(5);
+
+/// Reads the hidden chats again, after growing pauses, until it works: while nothing is stored
+/// no chat is shown, and that must end without the user. One such task at a time.
+pub(in crate::real) fn retry_hidden<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    let mut running = live
+        .hidden_retry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if running.as_ref().is_some_and(|task| !task.is_finished()) {
+        return;
+    }
+    let mut pause = HIDDEN_PAUSE;
+    let weak = Arc::downgrade(live);
+    let task = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(HIDDEN_PAUSE_MAX);
+            let Some(live) = weak.upgrade() else {
+                return;
+            };
+            match fetch_hidden(&live.api, &live.codec).await {
+                Ok((Some(keys), raw)) => return report_hidden(&live, Some(&keys), &raw),
+                Ok((None, _)) => {}
+                // The sign-in is over: the next one reads the list itself.
+                Err(e) if e.is_session_expired() => return,
+                Err(e) => log::warn!("cannot read the hidden chats: {e}"),
+            }
+        }
+    });
+    *running = Some(task.abort_handle());
+}
+
 /// Tells the model which chats are hidden and their PIN, as soon as the server said so. `None`: the call
 /// failed, so the model keeps not knowing (or what it knew).
 pub(in crate::real) fn report_hidden<T: Transport + 'static>(
@@ -909,6 +945,15 @@ pub(in crate::real) fn report_hidden<T: Transport + 'static>(
         ),
         None => ListEvent::HiddenUnavailable,
     };
+    if hidden.is_some()
+        && let Some(task) = live
+            .hidden_retry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    {
+        task.abort();
+    }
     live.emit(ClientEvent::List(event));
     row_sync::announce_pin(live, raw);
 }

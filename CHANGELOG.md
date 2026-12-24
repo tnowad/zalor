@@ -16,6 +16,22 @@
 - Sticker animations are not restarted after the window was idle, and are not redrawn while the
   window is hidden.
 
+### Fixed
+- Disappearing messages: a message no longer goes without its chat's time when it is typed right
+  after start or a reconnect, right after changing the time, or sent as the note of a forward,
+  as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
+  be read, the last known one is used, you are asked (once per chat), or the chat says it could
+  not be checked. While it waits it can still be cancelled.
+
+### Desktop
+- A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
+  window title; the app lock takes notifications off the screen (Linux).
+- Global shortcuts to show zalor and to mute in a call (Settings > General, off by default).
+- Check for updates (Settings > About), by hand or daily; nothing is downloaded or installed.
+- The window comes back on a screen after one was removed.
+- A phone number or username from a `zalo:` link is sent to Zalo only after you confirm it.
+- Windows installer: `zalo:` links, "Send to > zalor", and a cleaner uninstall. Linux packages:
+  man pages and shell completions.
 ### Added
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
   with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",

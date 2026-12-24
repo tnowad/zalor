@@ -146,6 +146,19 @@ struct TestPlatform {
     sync_root: PathBuf,
 }
 
+/// Put in a test's data directory to make the wait for a disappearing time short.
+const SHORT_TTL_WAIT: &str = "short-ttl-wait";
+
+impl TestPlatform {
+    fn ttl_waits(&self) -> super::vanish::Waits {
+        let short = self.sync_root.join(SHORT_TTL_WAIT).exists();
+        super::vanish::Waits {
+            bound: Duration::from_millis(if short { 100 } else { 30_000 }),
+            pause: Duration::from_secs(if short { 60 } else { 1 }),
+        }
+    }
+}
+
 impl Platform for TestPlatform {
     type Transport = Arc<ScriptedTransport>;
     type Connector = FakeConnector;
@@ -242,6 +255,7 @@ impl Platform for TestPlatform {
             gap: Duration::ZERO,
             retry: vec![Duration::from_millis(10)],
             check_after: Duration::from_millis(10),
+            ttl: self.ttl_waits(),
             ..super::outbox::Limits::default()
         }
     }
@@ -686,5 +700,8 @@ mod sign_out;
 mod startup;
 mod sync;
 mod todo_board;
+mod ttl_random;
+mod ttl_review;
 mod unusable_session;
+mod vanish_send;
 mod versions;

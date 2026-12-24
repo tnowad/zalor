@@ -63,6 +63,8 @@ pub enum DialogAction {
         expect(dead_code, reason = "no export on the web")
     )]
     Export,
+    /// Turn to another page of Settings (a link on a page). Done by the dialog itself.
+    ShowPage(Page),
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).
@@ -73,6 +75,8 @@ pub enum DialogAction {
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Keep Official Accounts in the Media Box folder, or list them as ordinary chats.
     MediaBox(bool),
+    /// "Check for updates" was pressed.
+    CheckUpdates,
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
     /// Put someone on the block list.
@@ -100,6 +104,8 @@ pub struct DialogContext<'a> {
     pub(crate) page: &'a mut SettingsState,
     /// The camera check's picture.
     pub video: &'a zalor_model::VideoFeed,
+    /// Global shortcuts and new versions, where the platform has them.
+    pub desktop: &'a crate::desktop_prefs::DesktopInfo,
 }
 
 /// Shows `dialog`, if any. Closing it sets `dialog` to `None`.
@@ -511,6 +517,13 @@ fn settings(
                 return;
             }
             page_body(body, state, *page, extra, actions);
+            actions.retain(|action| match action {
+                DialogAction::ShowPage(to) => {
+                    *page = *to;
+                    false
+                }
+                _ => true,
+            });
             crate::settings_search::arrived(body.ctx());
         });
     finger_scroll(&body, &scrolled);
@@ -527,9 +540,14 @@ fn page_body(
     match page {
         Page::General => {
             crate::settings_ui::general(body, extra.prefs, state, actions);
+            crate::desktop_ui::shortcuts(body, extra.prefs, extra.desktop);
         }
         Page::Notifications => {
             crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
+            // Sounds are the desktop app's own.
+            if extra.desktop.update.is_some() {
+                crate::desktop_ui::sounds(body, extra.prefs);
+            }
         }
         Page::Privacy => {
             crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
@@ -561,7 +579,14 @@ fn page_body(
             }
         }
         Page::Help => crate::diagnostics::page::show(body, state, &mut extra.page.help),
-        Page::About => about(body),
+        Page::About => about_page(body, extra, actions),
+    }
+}
+
+fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<DialogAction>) {
+    about(ui);
+    if crate::desktop_ui::updates(ui, extra.prefs, extra.desktop) {
+        actions.push(DialogAction::CheckUpdates);
     }
 }
 

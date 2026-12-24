@@ -188,3 +188,40 @@ fn the_chat_list_shows_no_disappearing_message() {
         assert_eq!(shows, shown, "{ts} {chat_timed}");
     }
 }
+
+/// What only the message history keeps (no cache, no synced copy) is listed and exported.
+#[test]
+fn messages_only_in_the_history_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let conv = ConvId::new("u:7");
+    let mut kept = message("4", "7", 4_000, "only in the history");
+    kept.ts = Timestamp(
+        i64::try_from(
+            std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_millis(),
+        )
+        .unwrap(),
+    );
+    zalor_backend::cache::history::History::open(dir.path(), "100")
+        .unwrap()
+        .apply(&[zalor_model::HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(kept),
+            ttl: 0,
+            plain: false,
+        }])
+        .unwrap();
+    // The app has stored that no chat is hidden; without that the CLI shows none.
+    let cached = snapshot(Some(Vec::new()));
+    let local = Local::from_parts("100".into(), dir.path().into(), Some(cached));
+    assert!(local.chats().unwrap().iter().any(|c| c.conv == conv));
+    let mut seen = Vec::new();
+    Source::messages(&local, &conv, &mut |m| {
+        seen.push(m.server_id.clone());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, [MsgId::new("4")]);
+}

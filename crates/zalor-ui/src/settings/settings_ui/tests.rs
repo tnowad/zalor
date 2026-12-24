@@ -48,6 +48,7 @@ impl Harness {
         let mut output = ctx.run_ui(input, |ui| {
             let mut extra = DialogContext {
                 video: &zalor_model::VideoFeed::new(),
+                desktop: &crate::desktop_prefs::DesktopInfo::default(),
                 prefs: &mut self.prefs,
                 backup: &self.status,
                 storage: &self.storage,
@@ -515,7 +516,7 @@ fn a_running_job_shows_progress_and_locks_the_buttons() {
             "{:?}",
             texts(&shapes)
         );
-        h.click("Export…");
+        h.click("Back up…");
     });
     assert!(h.actions.is_empty());
     assert!(h.page.pending.is_none(), "no file dialog while busy");
@@ -674,5 +675,21 @@ fn limits_the_history_disagrees_with_are_asked_about() {
         h.click("Cancel");
         h.click("Keep the history's limits");
         assert_eq!(h.prefs.files.history_max_mb, 4096);
+    });
+}
+
+/// The two exports are easy to take for each other: each page leads to the other.
+#[test]
+fn the_export_and_the_backup_pages_lead_to_each_other() {
+    let mut h = Harness::new(Page::Sync);
+    with_lang(Lang::En, || {
+        h.settle();
+        h.scroll_to_end();
+        h.click("Export chats");
+        assert_eq!(h.dialog, Some(Dialog::Settings(Page::Storage)));
+        assert_eq!(h.page.query, "");
+        h.scroll_to_end();
+        h.click("Back up and restore");
+        assert_eq!(h.dialog, Some(Dialog::Settings(Page::Sync)));
     });
 }

@@ -100,6 +100,18 @@ impl State {
         }
     }
 
+    /// Sends a message that asks for its disappearing time ([`OutboxState::AskTime`]) with
+    /// `ttl_ms` (0 for none).
+    pub fn send_with_time(&self, local_id: LocalId, ttl_ms: i64) -> Option<Command> {
+        let entry = self.outbox_entry(local_id)?;
+        matches!(entry.state, OutboxState::AskTime(_)).then_some(Command::Outbox(
+            OutboxCommand::SendWithTime {
+                local_id: entry.id()?,
+                ttl_ms,
+            },
+        ))
+    }
+
     /// Takes a queued message out of the queue and its conversation. Not while it is being sent.
     pub fn delete_queued(&mut self, local_id: LocalId) -> Option<Command> {
         let entry = self.outbox_entry(local_id)?;

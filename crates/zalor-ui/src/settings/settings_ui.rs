@@ -27,7 +27,7 @@ use crate::components::section::{self, card};
 use crate::components::switch;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{loading, radio};
-use crate::dialogs::{DialogAction, zoom_row};
+use crate::dialogs::{DialogAction, Page, zoom_row};
 use crate::i18n::{Lang, t, tf};
 use crate::look::Density;
 use crate::screenshot_keys::{self, ShotKeys};
@@ -698,6 +698,15 @@ pub(crate) fn backup(
     });
 
     progress(ui, status);
+    // Easily taken for the backup above: the export to files a person can read. Below the
+    // outcome, which stays beside its buttons.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        note(ui, t("backup.not_export"));
+        if Button::text(t("backup.to_export")).show(ui).clicked() {
+            actions.push(DialogAction::ShowPage(Page::Storage));
+        }
+    }
 }
 
 /// The width of the backup page's fields, where there is room.

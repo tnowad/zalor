@@ -53,6 +53,8 @@ if [[ $bin_dir != "$root/target/release" ]]; then
     trap 'rm -rf "$stage"' EXIT
     mkdir -p "$stage/release"
     cp "$bin_dir/zalor-desktop" "$bin_dir/zalor" "$stage/release/"
+    # The CLI's man pages and completions.
+    cp -r "$bin_dir/share" "$stage/release/"
 fi
 
 echo "==> .deb (cargo-deb, version $version)"

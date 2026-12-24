@@ -173,6 +173,7 @@ the server's `error_code` and message.
 
 ```sh
 zalor send --user ID hello there           # prints the msgId and cliMsgId of the sent message
+                                           # --without-timer-check: if the disappearing times cannot be read
 zalor typing --user ID                     # "typing..."
 zalor read --user ID                       # read receipts for the newest synced messages
 zalor react --user ID --msg MSG_ID --icon heart   # type from the stored message, or --type

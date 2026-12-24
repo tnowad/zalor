@@ -70,6 +70,8 @@ pub struct Limits {
     pub retry: Vec<Duration>,
     /// How long after a lost answer a group's history is looked at for the message.
     pub check_after: Duration,
+    /// For the disappearing time of a chat.
+    pub ttl: crate::real::vanish::Waits,
 }
 
 impl Default for Limits {
@@ -79,6 +81,7 @@ impl Default for Limits {
             gap: Duration::from_millis(1500),
             retry: [5, 15, 60, 300].map(Duration::from_secs).to_vec(),
             check_after: Duration::from_secs(10),
+            ttl: crate::real::vanish::Waits::default(),
         }
     }
 }
@@ -95,8 +98,12 @@ struct Inner {
     preparing: HashSet<u64>,
     /// Tries that did not reach the server, and when the next may be made.
     tries: HashMap<u64, (usize, Instant)>,
-    /// Items waiting for their chat's disappearing-message time.
+    /// Items whose send gave up for their chat alone: they hold no other chat's up.
     put_off: HashSet<u64>,
+    /// Items whose chat's disappearing time is being waited for.
+    asking: HashSet<u64>,
+    /// Items that have waited for it, on the connection with this mark.
+    waited: HashMap<u64, u64>,
     last_backlog: Option<Instant>,
     /// Lost answers of group texts to look for, and when.
     check: HashMap<u64, Instant>,
@@ -117,7 +124,7 @@ impl Inner {
 /// What waits is sent only when the user says so.
 fn hold_waiting(inner: &mut Inner) {
     for item in &mut inner.items {
-        if item.state == Saved::Waiting {
+        if matches!(item.state, Saved::Waiting | Saved::AskTime(_)) {
             item.state = Saved::Held;
         }
     }
@@ -210,6 +217,14 @@ impl Outbox {
     /// Whether what was last written of the queue is on disk, and may still be written.
     fn is_written(&self) -> bool {
         !self.unwritten.load(Ordering::SeqCst) && !self.writer.is_closed()
+    }
+
+    /// The disappearing times the user chose, as kept, and where they are written: nowhere
+    /// while another process has the account.
+    pub(super) fn choices(&self) -> (store::Choices, Option<PathBuf>) {
+        let kept = self.root.as_deref();
+        let kept = kept.map(|r| store::read_choices(r, &self.uid));
+        (kept.unwrap_or_default(), self.root.clone())
     }
 
     /// Takes note of the error of the send of `local_id`, ahead of its failure event.
@@ -456,7 +471,8 @@ impl Outbox {
         let mut inner = self.lock();
         let mut changed = false;
         for item in &mut inner.items {
-            if item.conv == conv.as_str() && matches!(item.state, Saved::Waiting | Saved::Held) {
+            let unsent = matches!(item.state, Saved::Waiting | Saved::Held | Saved::AskTime(_));
+            if item.conv == conv.as_str() && unsent {
                 item.state = Saved::Failed(why.to_owned());
                 changed = true;
             }
@@ -492,11 +508,12 @@ impl Outbox {
         }
     }
 
-    /// Whether there is a connection. Coming back, what waited is tried at once.
-    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) {
+    /// Whether there is a connection. Coming back, what waited is tried at once. Returns whether
+    /// that changed.
+    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) -> bool {
         let mut inner = self.lock();
         if inner.online == online {
-            return;
+            return false;
         }
         inner.online = online;
         if online {
@@ -514,6 +531,7 @@ impl Outbox {
         announce(&inner, events, fence);
         drop(inner);
         self.wake.notify_one();
+        true
     }
 
     /// What the user does with a queued message.
@@ -539,7 +557,17 @@ impl Outbox {
             }
         };
         let mut removed = Vec::new();
+        let mut chose = None;
         match command {
+            OutboxCommand::SendWithTime { local_id, ttl_ms } => match inner.find(local_id.0) {
+                Some(at) if matches!(inner.items[at].state, Saved::AskTime(_)) => {
+                    inner.items[at].chosen = Some(ttl_ms);
+                    chose = Some((ConvId::new(inner.items[at].conv.as_str()), ttl_ms));
+                    let backlog = !inner.online;
+                    release(&mut inner, at, backlog);
+                }
+                _ => return announce(&inner, &live.events, &live.fence),
+            },
             OutboxCommand::Retry { local_id } => match inner.find(local_id.0) {
                 Some(at) if inner.items[at].state != Saved::Sending => {
                     let backlog = !inner.online;
@@ -579,6 +607,9 @@ impl Outbox {
         drop(self.save(&inner));
         announce(&inner, &live.events, &live.fence);
         drop(inner);
+        if let Some((conv, ttl_ms)) = chose {
+            live.vanish.choose(&conv, ttl_ms);
+        }
         self.remove_copies(&removed);
         self.wake.notify_one();
     }

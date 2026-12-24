@@ -385,12 +385,10 @@ fn a_video_that_cannot_be_opened_says_so() {
             path: junk.path().display().to_string(),
         },
     );
-    let shown = frames(&mut bench, 3);
-    assert!(
-        painted_containing(&shown, "cannot be played here"),
-        "{:?}",
-        texts(&shown)
-    );
+    // The file is read on a thread: a busy machine needs more than a few frames.
+    until(&mut bench, "the reason", |out| {
+        painted_containing(out, "cannot be played here")
+    });
     assert!(video_viewer::with_player(|_| ()).is_none());
     key(&mut bench, Key::Escape);
     assert!(!video_viewer::is_open());

@@ -273,7 +273,9 @@ impl UiApp {
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
             | DialogAction::Export
+            | DialogAction::ShowPage(_)
             | DialogAction::Storage(_)
+            | DialogAction::CheckUpdates
             | DialogAction::EditProfile
             | DialogAction::ChangeAvatar => None,
         };
