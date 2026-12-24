@@ -1162,7 +1162,7 @@ fn the_reactions_of_a_short_message_stay_off_its_text() {
                     density,
                     ..Default::default()
                 };
-                crate::look::set(&rig.ctx, &look, &Default::default());
+                crate::look::set(&rig.ctx, &look, &std::sync::Arc::default());
                 rig.idle(6);
                 let bottom = rig
                     .shapes
