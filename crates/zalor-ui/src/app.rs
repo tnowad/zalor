@@ -1748,6 +1748,9 @@ impl UiApp {
                                 .set_starred(conv, uid, star, time_fmt::now());
                             None
                         }
+                        ConversationAction::Log(LogAction::VoiceToText(url)) => {
+                            core.state_mut().request_voice_text(&url)
+                        }
                         // The conversation view handles these itself (the "who reacted"
                         // dialog, the composer's reply chip).
                         ConversationAction::Log(

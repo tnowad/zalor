@@ -606,6 +606,7 @@ impl Draft {
             styles,
             mentions,
             quote: None,
+            urgency: None,
         }
     }
 

@@ -309,6 +309,19 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
     b.finish()
 }
 
+/// The button of a birthday card: opens the composer's sticker panel instead of a page.
+pub const GREET_URL: &str = "zalor:greet";
+
+fn greet_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-greet")
+}
+
+/// Whether a greet button was clicked since the last call.
+pub(crate) fn take_greet(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(greet_id()))
+        .is_some()
+}
+
 /// Paints `l` at `rect` and opens a link when its part is clicked.
 pub(crate) fn paint(
     ui: &Ui,
@@ -367,7 +380,12 @@ pub(crate) fn paint(
     if let Some((_, url)) = hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            if url == GREET_URL {
+                ui.ctx().data_mut(|d| d.insert_temp(greet_id(), true));
+                ui.ctx().request_repaint();
+            } else {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
         }
     }
 }

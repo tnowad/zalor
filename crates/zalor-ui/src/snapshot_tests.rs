@@ -282,6 +282,7 @@ fn sample_state() -> (State, ConvId) {
                     text: "I'll bring the first-aid kit".into(),
                     thumb_url: None,
                 }),
+                urgency: None,
             }),
         ),
         msg("me", 78, text("Yes, the one next to the visitor centre")),
@@ -985,6 +986,7 @@ mod shell {
                     description: desc.into(),
                     thumb_url: None,
                     site: host.into(),
+                    sticker_pack: None,
                 }),
             )
         };
@@ -2021,6 +2023,7 @@ mod shell {
                 text: quoted.into(),
                 thumb_url: None,
             }),
+            urgency: None,
         })
     }
 

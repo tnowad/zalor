@@ -108,44 +108,45 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 3. Message types (how they are shown)
 
 - [x] Text with links, emoji, line breaks — ✅ — text selection, link opening, copy — — msgType `webchat`
-- [ ] Emoji rendering inside messages (Zalo sprite emoji and unicode) — 🔄 — being reworked now — — `docs/re/emoji.md`; Modal EMOJI_SETTING @5709820
+- [x] Emoji rendering inside messages (Zalo sprite emoji and unicode) — ✅ — `emoji_art`, big emoji for emoji-only messages — — `docs/re/emoji.md`; Modal EMOJI_SETTING @5709820
 - [x] Text styles (bold, italic, underline, strike, colour, size, list, indent) — ✅ — `textProperties`; `docs/re/rich-text.md` — — STR_FORMAT_*
 - [x] Mentions (@user, @All) — ✅ — highlighted, click opens profile — — STR_MENTION_*
 - [x] Quote / reply card — ✅ — click jumps to the original — — msgType `webchat` + `quote`
+- [x] "Pick up where you left off" on reopening a chat left far up — ✅ — more than two screens above the newest message: the chat reopens at the bottom with the button for 15 s, the place kept 15 min; off by default in the PC bundle (`conv_nav.enable_jump_last_pos` 0, a server switch) — — STR_LAST_POS_JUMP
 - [x] Photos, albums (grouped photos with caption) — ✅ — viewer with zoom and prev/next — — `chat.photo`; STR_ALBUM_MSG_NO_BRACKET
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
-- [ ] GIF messages — 🟡 — shown as the first frame, not animated — S — `chat.gif`; STR_FORWARD_GIF
+- [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md
 - [x] Video messages, in-app playback (H.264 + AAC, controls bar, full screen, seek, volume) — ✅ — `zalor-video` — — `chat.video.msg`; STR_VIDEO_INLINE_FULLSCREEN @2075410
-- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player — S — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
+- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player; autoplay means downloading every visible video unasked and keeping a decoder per visible row, which `zalor-video` (one player, in its own window) is not built for — M — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
-- [ ] Voice-to-text on a voice message — ❌ — needs the Zalo AI endpoint, not mapped — M — STR_VOICE_TO_TEXT_* @19776153
+- [x] Voice-to-text on a voice message — ✅ — "Aa" button on the voice card, the text under it; `POST /api/aifeatures/voice2text` and the `voice2text`/`convert_finish` control, unverified live; an end-to-end encrypted recording cannot be converted, and there is no onboarding tip or re-upload of an expired recording — — STR_VOICE_TO_TEXT_* @19776153
 - [x] Files (icon, name, size, download, open, save as, show in folder, open with) — ✅ — `files/` — — `share.file`
-- [ ] Folder messages (folder icon, "Folder" label) — 🟡 — shown as a file — S — STR_FOLDER_MSG; `fType` 2
-- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — ❌ — download fails with a generic error — M — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
-- [ ] Expired photo / video placeholder ("content unavailable on this device") — ❌ — — S — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
-- [ ] Stickers (static and animated) — 🔄 — rendering works; sticker work is in progress — — `chat.sticker`
-- [ ] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — 🔄 — part of the sticker rework — S — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
+- [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
+- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — "File is expired" / "Voice message expired" without a download button once a download answers 404; "Available on device" on a file saved or opened this session (not one fetched ahead or in an earlier run); no "Automatically downloading" label; zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
+- [x] Expired photo / video placeholder ("content unavailable on this device") — ✅ — once a fetch answers 404/410: "Photo unavailable" / "Video unavailable on device" with the explanation on hover; known only after the first try (`state/expired.rs`) — — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
+- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
+- [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
-- [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card — M — STR_SETTING_MSG_YOUTUBE @8642340
+- [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card that opens the browser; these sites only play in their own web player (an iframe in the PC), and zalor embeds no browser engine — M — STR_SETTING_MSG_YOUTUBE @8642340
 - [x] Contact (name card) message — ✅ — add friend / chat buttons — — `recommened.user`; STR_CONTACT_CARD_*
 - [x] Location message (map link, static thumb) — ✅ — opens OpenStreetMap — — `chat.location.new`
 - [ ] Bank card message (from the web card) — 🟡 — shown as a card when it arrives as a web card, otherwise as a link — S — STR_BANK_ACCOUNT_*, `chat.webcontent`
 - [x] Call lines (missed, declined, outgoing, incoming, group call) — ✅ — merged with the client's own line — — `recommened.calltime/misscall/calling/receivecall/groupcall`
 - [x] Poll card, vote and change-vote lines, close line — ✅ — — — `group.poll`
 - [x] Group notices (member added, left, renamed, pins, notes, admins, join approval) — ✅ — folded after two in a row — — `msginfo.actionlist`; STR_MSGINFO_*
-- [ ] Notices not covered: join-request lines, "block sharing on", community upgrade, translation on/off, E2EE on/off — 🟡 — logged and skipped — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_VANISH_*, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
+- [ ] Notices not covered: join-request lines, "block sharing on", community upgrade, translation on/off, E2EE on/off — 🟡 — done: "needs approval" lines after Add members, block-sharing on/off (`update_block_sharing`, unverified live), community upgrade; translation is a paid feature zalor has no switch for, and the E2EE upgrade lines are made by the PC from its key exchange — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
 - [x] Recalled message line — ✅ — "Message recalled" — — `chat.undo`
 - [x] To-do message line — ✅ — a card with the task, its status, due time and assignees; a live line updates the board — — `chat.todo` (actions `todo.create/update/delete/remind/ding`); docs/re/todo.md
 - [x] E-card, Official Account templates (list, header, button), zinstant widget cards — ✅ — `template_card`, `widget_card` — — `chat.ecard`, `chat.list.action`, `chat.webcontent(.v2)`
-- [ ] Birthday e-card with greeting action — 🟡 — "Today is X's birthday" line only — S — STR_ECARD_BIRTHDAY_TODAY; Modal EVENT_ECARD @12652996
+- [x] Birthday e-card with greeting action — ✅ — "Today is X's birthday" card with "Send a birthday sticker", which opens the sticker panel; the PC's suggested birthday stickers and card designs (its EVENT_ECARD modal) come from an unmapped service and are not offered — — STR_ECARD_BIRTHDAY_TODAY; Modal EVENT_ECARD @12652996
 - [x] Unsupported message fallback line — ✅ — — — `Unsupported{msg_type}`
 - [ ] Forwarded label on forwarded messages — ⛔ — the bundle carries no forwarded flag on received messages — — docs/re/message-types.md
 - [ ] Edited label — ⛔ — Zalo PC has no message edit and no flag — — docs/re/message-actions.md §3
 - [x] Reactions on messages (palette, counts, who reacted, remove mine) — ✅ — — — STR_REACTION_BT; `/api/message/reaction`
 - [x] Seen / received / sending / failed status as in Zalo PC (readers' avatars, +N, 1-1 seen dialog) — ✅ — status on the last item only — — STR_SEEN_NOTE; Modal MSG_INFO @155806
-- [x] Disappearing message line (`update_ttl` event line, on/off separator) and the countdown on messages — ✅ — done, see docs/re/vanish.md; the `chat.vanish` tombstone type (STR_VANISH_MSG) still falls to "unsupported" — M — STR_VANISH_MSG, msgType `chat.vanish`
-- [ ] Urgent and important message markers (`[Important]`, red edge) — ❌ — — M — STR_MARK_URGENT_MESSAGE @6646427, STR_IMPORTANT_PREFIX; `/api/message/fetchImportant` 12114
+- [x] Disappearing message line (`update_ttl` event line, on/off separator) and the countdown on messages — ✅ — done, see docs/re/vanish.md; the `chat.vanish` tombstone reads "[Message was deleted]" — M — STR_VANISH_MSG, msgType `chat.vanish`
+- [x] Urgent and important message markers (`[Important]`, red edge) — ✅ — a red "Urgent" / "Important" label over text and captioned photos, the tag in the chat-list preview and notifications (`specialMsgType`, unverified live); the pinned urgent list (`fetchImportant`) is not built — — STR_MARK_URGENT_MESSAGE @6646427, STR_IMPORTANT_PREFIX; `/api/message/fetchImportant` 12114
 
 ## 4. Composer and sending
 

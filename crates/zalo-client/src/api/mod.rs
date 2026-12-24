@@ -74,6 +74,8 @@ pub mod upload;
 #[cfg(feature = "unverified-api")]
 pub mod vanish;
 pub mod voice;
+#[cfg(feature = "unverified-api")]
+pub mod voice_text;
 
 #[cfg(test)]
 mod tests;

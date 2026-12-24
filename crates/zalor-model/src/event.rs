@@ -375,6 +375,11 @@ pub enum ClientEvent {
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
+    VoiceText {
+        url: String,
+        state: crate::voice_text::VoiceText,
+    },
     /// The account's own profile and online mode ([`crate::my_profile`]).
     MyProfile(MyProfileEvent),
     /// Auto-reply rules.
@@ -659,6 +664,11 @@ pub enum Command {
     DisableE2ee(ConvId),
     /// Sign in with a phone number and password ([`crate::password_login`]).
     Password(crate::password_login::PasswordCommand),
+    /// Convert the voice message at `url` to text; send it through
+    /// [`crate::State::request_voice_text`].
+    VoiceToText {
+        url: String,
+    },
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),

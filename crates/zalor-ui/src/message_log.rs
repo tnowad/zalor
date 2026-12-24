@@ -146,6 +146,8 @@ pub enum LogAction {
     ShowSeen(u64),
     /// Open the sticker pack with this id (a click on a sticker, "View sticker set").
     ShowStickerPack(u64),
+    /// Convert the voice message at this URL to text.
+    VoiceToText(String),
 }
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
@@ -223,7 +225,7 @@ const CAPTION_TOP: f32 = 7.0;
 const CAPTION_BOTTOM: f32 = 10.0;
 const CAPTION_MIN_WIDTH: f32 = 160.0;
 const STICKER: f32 = crate::sticker_view::MESSAGE_SIDE;
-const FILE_CARD_WIDTH: f32 = 374.0;
+pub(crate) const FILE_CARD_WIDTH: f32 = 374.0;
 const FILE_CARD_HEIGHT: f32 = 48.0;
 /// The narrowest text bubble: a 40 px text box in its padding.
 const MIN_TEXT_BUBBLE: f32 = 40.0 + 2.0 * PAD.x;
@@ -680,6 +682,8 @@ struct View {
     /// The scroll offset of the last frame, and when it last changed (the sticky day pill shows
     /// only while the user scrolls, like the official client's floating date).
     last_offset: f32,
+    /// The last frame was more than two screens above the newest message.
+    far_up: bool,
     scrolled_at: Option<f64>,
 }
 
@@ -706,6 +710,10 @@ pub struct MessageLog {
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
+    /// The places left far up, offered again when their conversation is reopened, and the
+    /// conversation shown last.
+    last_pos: crate::last_pos::LastPos,
+    shown: Option<ConvId>,
     /// What the last frame painted, for tests.
     #[cfg(test)]
     pub(crate) frame: FrameInfo,
@@ -715,6 +723,8 @@ pub struct MessageLog {
     jump: Option<u64>,
     /// The row jumped to and when (seconds, egui time), highlighted for [`FLASH_SECS`].
     flash: Option<(u64, f64)>,
+    /// "Pick up where you left off" was clicked: go there on the next frame.
+    to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
     /// The open search's matches, painted over the message text.
@@ -781,7 +791,8 @@ impl MessageLog {
             .group_tools()
             .rev()
             .wrapping_add(crate::widget_card::revision() << 40)
-            .wrapping_add(self.expanded_rev << 52);
+            .wrapping_add(self.expanded_rev << 52)
+            .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
         if !self
             .rows
@@ -816,6 +827,23 @@ impl MessageLog {
             return actions;
         };
         let viewport_height = ui.available_height();
+        if self.shown.as_ref() != Some(conv) {
+            // The conversation being left opens at its newest message next time, and offers
+            // the place it was at.
+            if let Some(old) = self.shown.replace(conv.clone())
+                && let Some(v) = self.views.get_mut(&old)
+                && std::mem::take(&mut v.far_up)
+                && let Some(anchor) = v.anchor.take()
+            {
+                v.at_bottom = true;
+                v.placed = false;
+                let now = ui.input(|i| i.time);
+                self.last_pos.leave(old, anchor, now);
+            }
+        }
+        let restore = std::mem::take(&mut self.to_last_pos)
+            .then(|| self.last_pos.take_offset(conv, &rows.geometry, &rows.uids))
+            .flatten();
         let view = self.views.entry(conv.clone()).or_default();
         // The rows at the bottom are what a view at the bottom shows: measure them whatever the
         // budget, so their heights are exact before the first paint and nothing visible moves
@@ -870,6 +898,10 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if let Some(offset) = restore {
+            area = area
+                .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
         } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
         } else if let Some(anchor) = &view.anchor
@@ -989,10 +1021,24 @@ impl MessageLog {
             view.scrolled_at = Some(now);
         }
         view.last_offset = offset;
+        view.far_up = crate::last_pos::is_far(max_offset - offset, viewport_height);
         view.anchor = Anchor::take(geometry, &rows.uids, offset);
         view.placed |= !geometry.is_empty();
         if view.at_bottom {
             view.seen_newest = messages.last().map(|m| m.uid);
+        }
+        if sent {
+            self.last_pos.forget(conv);
+        } else if self.last_pos.offer(conv, now) {
+            if crate::last_pos::button(ui, output.inner_rect) {
+                self.to_last_pos = true;
+            }
+            // Draws the jump, or the button's removal once its time is up.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+            if self.to_last_pos {
+                ui.ctx().request_repaint();
+            }
         }
         #[cfg(test)]
         let mut button = None;
@@ -1440,6 +1486,9 @@ fn body_text(body: &MessageBody) -> (String, bool) {
             false,
         ),
         MessageBody::Recalled => (t("recall.placeholder").to_owned(), true),
+        MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
+            (t("vanish.deleted").to_owned(), true)
+        }
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
         other => (other.preview_text(), false),
     }
@@ -1776,7 +1825,15 @@ fn layout_group(
     } else {
         None
     };
+    let voice_text = crate::voice_text_ui::layout(painter, p, state, &m.body, inner_max);
+    if let (Visual::File { size }, Some(g)) = (&mut visual, &voice_text) {
+        size.y += crate::voice_text_ui::GAP + g.size().y;
+    }
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
+    let urgency = m
+        .body
+        .urgency()
+        .filter(|_| visual == Visual::Text || caption);
     let poll_pill = visual == Visual::Notice && is_poll_event(&m.body);
     let poll_link = (visual == Visual::Notice)
         .then(|| poll_event_id(&m.body))
@@ -1937,6 +1994,10 @@ fn layout_group(
             inner.x = inner.x.max(meta.size().x + 2.0 * CAPTION_PAD_X);
             inner.y += TIME_GAP + meta.size().y;
         }
+    }
+    if let Some(u) = urgency {
+        inner.x = inner.x.max(crate::urgency_ui::width(painter, u));
+        inner.y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
     }
     if quote {
         inner.x = inner
@@ -2740,6 +2801,12 @@ fn paint_bubble_text(
         );
         y += sender.size().y + NAME_GAP;
     }
+    if let Some(u) = m.body.urgency()
+        && (layout.visual == Visual::Text || layout.caption)
+    {
+        crate::urgency_ui::paint(ui, Pos2::new(bubble.min.x + pad.x.max(CAPTION_PAD_X), y), u);
+        y += crate::urgency_ui::HEIGHT + crate::urgency_ui::GAP;
+    }
     if layout.quote
         && let Some(quote) = parts::quote_of(&m.body)
     {
@@ -2785,11 +2852,13 @@ fn paint_bubble_text(
             y += size.y;
         }
         Visual::File { size } => {
+            let card = Rect::from_min_size(body_pos, vec2(size.x, FILE_CARD_HEIGHT));
+            actions.extend(crate::voice_text_ui::paint(ui, state, m, card, size.y));
             actions.extend(paint_file_card(
                 ui,
                 state,
                 m,
-                Rect::from_min_size(body_pos, size),
+                card,
                 response,
                 state
                     .conversation(conv)
@@ -2805,6 +2874,15 @@ fn paint_bubble_text(
                 actions.extend(paint_live_poll(ui, m, poll, rect, false));
             } else if let Some(card) = &layout.card {
                 parts::paint_card(ui, state, card, rect, response);
+                if let MessageBody::Link(l) = &m.body
+                    && let Some(pack) = l.sticker_pack
+                    && response.hovered()
+                {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        actions.push(LogAction::ShowStickerPack(pack));
+                    }
+                }
             }
             y += size.y;
         }
@@ -2911,6 +2989,12 @@ fn paint_picture(
     }
     let p = theme::palette(ui);
     let url = media_url(&m.body);
+    if let Some(url) = url
+        && state.is_expired(url)
+    {
+        crate::expired_ui::picture(ui, rect, radius, response);
+        return None;
+    }
     // A GIF plays at once and for good, with no click action (`gif_anim`); the still (the
     // thumbnail) shows until the file is loaded and decoded.
     let animated = match &m.body {
@@ -3079,10 +3163,17 @@ fn paint_file_card(
         .name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| e.len() <= 4)
+        .filter(|e| e.len() <= 4 && !a.folder)
         .unwrap_or_default();
     // A 38×48 file-type tile, as tall as the card.
     let tile = Rect::from_min_size(rect.min, vec2(38.0, rect.height()));
+    if let Some(url) = &a.url
+        && state.is_expired(url)
+        && state.downloaded_path(url).is_none()
+    {
+        crate::expired_ui::file_card(ui, a, rect, tile, response);
+        return actions;
+    }
     let voice_look = a
         .url
         .as_deref()
@@ -3106,6 +3197,8 @@ fn paint_file_card(
                 icons::PLAY
             };
             (icon.to_owned(), FontId::proportional(18.0))
+        } else if a.folder {
+            (icons::FOLDER.to_owned(), FontId::proportional(20.0))
         } else if ext.is_empty() {
             (icons::FILE.to_owned(), FontId::proportional(18.0))
         } else {
@@ -3135,7 +3228,7 @@ fn paint_file_card(
             a,
         ));
     } else {
-        let mut name = crate::emoji_art::single_line(&a.name, theme::semibold(14.0), p.text);
+        let mut name = crate::emoji_art::single_line(a.title(), theme::semibold(14.0), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
         let name = painter.layout_job(name);
         crate::emoji_art::paint_galley(
@@ -3149,7 +3242,16 @@ fn paint_file_card(
             .url
             .as_deref()
             .and_then(|u| crate::transfer_ui::status_line(state, u))
-            .unwrap_or_else(|| parts::file_detail(a));
+            .unwrap_or_else(|| {
+                let detail = parts::file_detail(a);
+                // PC `STR_FILE_DOWNLOAD_SUCCESS_STATUS`, for what was saved or opened.
+                match &a.url {
+                    Some(u) if state.downloaded_path(u).is_some() => {
+                        format!("{detail} · {}", t("parts.on_device"))
+                    }
+                    _ => detail,
+                }
+            });
         let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),
             Align2::LEFT_BOTTOM,
@@ -4083,6 +4185,7 @@ mod tests {
                     text: "[Photo]".into(),
                     thumb_url: Some("https://cdn.test/q.jpg".into()),
                 }),
+                urgency: None,
             }),
             MessageBody::Link(LinkPreview {
                 url: "https://example.vn/a".into(),
@@ -4090,6 +4193,7 @@ mod tests {
                 description: "Mô tả".into(),
                 thumb_url: Some("https://cdn.test/t.jpg".into()),
                 site: "example.vn".into(),
+                sticker_pack: None,
             }),
             MessageBody::Contact(ContactCard {
                 user_id: Some(UserId::new("77")),
@@ -5183,6 +5287,29 @@ mod tests {
             "not at the bottom"
         );
         assert_eq!(log.frame.painted[0], a_top, "the same row is on top");
+    }
+
+    #[test]
+    fn a_place_far_up_opens_at_the_bottom_and_is_offered_again() {
+        let ctx = harness();
+        let state = chat_state(0..120);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        scroll_up(&ctx, &mut log, &state);
+        let a_top = log.frame.painted[0];
+        assert!(log.frame.max_offset - log.frame.offset > 1200.0);
+
+        frame(&ctx, &mut log, &state, "b");
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        // What the button does.
+        log.to_last_pos = true;
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert_eq!(log.frame.painted[0], a_top);
     }
 
     // ---- divider, scroll button, sticky day, album caption ---------------------------------

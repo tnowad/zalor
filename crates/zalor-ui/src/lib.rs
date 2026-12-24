@@ -38,7 +38,8 @@ mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod files;
+pub mod expired_ui;
+mod files;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;
@@ -52,6 +53,7 @@ pub mod i18n;
 pub mod icons;
 mod image_viewer;
 mod info_panel;
+mod last_pos;
 mod layout;
 mod lifecycle;
 mod log_extras;
@@ -119,6 +121,7 @@ mod todo_ui;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;
+mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]
 mod video_player_tests;
@@ -129,6 +132,7 @@ mod video_view;
 mod video_viewer;
 mod voice;
 mod voice_rec;
+mod voice_text_ui;
 mod welcome;
 mod widget_card;
 mod widgets;
@@ -148,6 +152,7 @@ pub use shell::{
     ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use template_card::GREET_URL;
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 

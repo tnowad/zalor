@@ -201,9 +201,29 @@ pub struct Attachment {
     pub duration_ms: u32,
     /// Set for a photo sent as part of an album.
     pub album: Option<Album>,
+    /// A file that is a zipped folder (`params.fType` 2).
+    #[serde(default)]
+    pub folder: bool,
+    /// A photo (with its caption) marked important or urgent.
+    #[serde(default)]
+    pub urgency: Option<crate::urgency::Urgency>,
 }
 
+/// What the official client cuts off a folder's zip name (`folderConfig.replaceSuffixs`).
+const FOLDER_SUFFIXES: [&str; 2] = ["[fromZaloPC]", "[ZaloPC_Folder]"];
+
 impl Attachment {
+    /// The name to show: a folder's zip name without `.zip` and the client's marker suffix.
+    pub fn title(&self) -> &str {
+        match self.name.strip_suffix(".zip") {
+            Some(stem) if self.folder => FOLDER_SUFFIXES
+                .iter()
+                .find_map(|s| stem.strip_suffix(s))
+                .unwrap_or(stem),
+            _ => &self.name,
+        }
+    }
+
     /// The picture to show in the bubble: the thumbnail, else the content of a picture kind.
     pub fn preview_url(&self) -> Option<&str> {
         self.thumb_url.as_deref().or(match self.kind {
@@ -273,12 +293,28 @@ pub enum MessageBody {
 /// The text shown for a recalled message.
 pub const RECALLED_TEXT: &str = "Message recalled";
 
-/// "Unsupported message (type X)".
+/// The text of a `chat.vanish` tombstone: a disappearing message that is gone (PC
+/// `STR_VANISH_MSG`).
+pub const VANISHED_TEXT: &str = "[Message was deleted]";
+
+/// "Unsupported message (type X)"; a `chat.vanish` tombstone is [`VANISHED_TEXT`].
 pub fn unsupported_text(msg_type: &str) -> String {
+    if msg_type == "chat.vanish" {
+        return VANISHED_TEXT.to_owned();
+    }
     format!("Unsupported message (type {msg_type})")
 }
 
 impl MessageBody {
+    /// The sender's "Important" or "Urgent" mark.
+    pub fn urgency(&self) -> Option<crate::urgency::Urgency> {
+        match self {
+            Self::RichText(r) => r.urgency,
+            Self::Attachment(a) => a.urgency,
+            _ => None,
+        }
+    }
+
     /// One-line text for the chat list and notifications.
     pub fn preview_text(&self) -> String {
         let first = |t: &str| t.lines().next().unwrap_or_default().to_owned();
@@ -292,12 +328,16 @@ impl MessageBody {
         };
         match self {
             Self::Text(text) => first(text),
-            Self::RichText(r) => first(&r.text),
+            Self::RichText(r) => match r.urgency {
+                Some(u) => format!("{} {}", u.tag(), first(&r.text)),
+                None => first(&r.text),
+            },
             Self::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } => "[Image]".to_owned(),
                 AttachmentKind::Video { .. } => "[Video]".to_owned(),
                 AttachmentKind::Gif { .. } => "[GIF]".to_owned(),
                 AttachmentKind::Voice => "[Voice]".to_owned(),
+                AttachmentKind::File if a.folder => format!("[Folder] {}", a.title()),
                 AttachmentKind::File => format!("[File] {}", a.name),
             },
             Self::Sticker(_) => "[Sticker]".to_owned(),
@@ -618,5 +658,34 @@ impl CallRecord {
             CallOutcome::Busy => format!("{dir} {what} · busy"),
             CallOutcome::Failed(why) => format!("{dir} {what} · failed ({why})"),
         }
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    #[test]
+    fn a_vanished_message_says_it_was_deleted() {
+        assert_eq!(unsupported_text("chat.vanish"), VANISHED_TEXT);
+    }
+
+    #[test]
+    fn a_folder_is_titled_without_zip_and_marker() {
+        let mut a = Attachment {
+            kind: AttachmentKind::File,
+            name: "trip[ZaloPC_Folder].zip".into(),
+            folder: true,
+            ..Attachment::default()
+        };
+        assert_eq!(a.title(), "trip");
+        assert_eq!(
+            MessageBody::Attachment(a.clone()).preview_text(),
+            "[Folder] trip"
+        );
+        a.name = "old.zip".into();
+        assert_eq!(a.title(), "old");
+        a.folder = false;
+        assert_eq!(a.title(), "old.zip");
     }
 }

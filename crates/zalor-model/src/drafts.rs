@@ -283,6 +283,7 @@ mod tests {
                     kind: crate::MentionKind::User,
                 }],
                 quote: None,
+                urgency: None,
             },
             quote: Some(quote()),
             time: Timestamp(77),

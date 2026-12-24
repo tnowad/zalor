@@ -422,6 +422,13 @@ impl Backend for FakeBackend {
                 Command::DisableE2ee(conv) => {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
+                Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
+                    url,
+                    state: zalor_model::VoiceText::Done {
+                        text: "This is what the voice message says.".into(),
+                        truncated: false,
+                    },
+                }),
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {

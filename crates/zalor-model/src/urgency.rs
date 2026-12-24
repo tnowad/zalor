@@ -7,8 +7,9 @@ use std::collections::HashMap;
 
 use crate::ids::{ConvId, LocalId};
 
-/// The mark (`URGENCY_MODE`; the value is what goes on the wire).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a message is marked (PC `URGENCY_MODE`): sent as `metaData.urgency`, received as
+/// `specialMsgType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Urgency {
     Important,
     /// The recipient is notified 5 times in 10 minutes.
@@ -16,10 +17,28 @@ pub enum Urgency {
 }
 
 impl Urgency {
+    /// The value on the wire.
     pub fn code(self) -> i64 {
         match self {
             Self::Important => 1,
             Self::Urgent => 2,
+        }
+    }
+
+    /// `specialMsgType`: 1 important, 2 urgent; anything else (-1 normal, 3 mention) is no mark.
+    pub fn from_wire(value: i64) -> Option<Self> {
+        match value {
+            1 => Some(Self::Important),
+            2 => Some(Self::Urgent),
+            _ => None,
+        }
+    }
+
+    /// The tag in front of the one-line preview, in English.
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Important => "[Important]",
+            Self::Urgent => "[Urgent]",
         }
     }
 }
@@ -131,5 +150,19 @@ impl Urgencies {
     /// The mark the pending message `local_id` was sent with (for a retry).
     pub(crate) fn sent(&self, local_id: LocalId) -> Option<Urgency> {
         self.sent.get(&local_id).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MessageBody, RichText};
+
+    #[test]
+    fn a_marked_text_is_tagged_in_the_preview() {
+        assert_eq!(Urgency::from_wire(-1), None);
+        let mut r = RichText::plain("call me");
+        r.urgency = Urgency::from_wire(2);
+        assert_eq!(MessageBody::RichText(r).preview_text(), "[Urgent] call me");
     }
 }

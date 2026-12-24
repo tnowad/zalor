@@ -998,7 +998,17 @@ pub(crate) fn badge_label(unread: u32) -> String {
 /// `[File] name` and `[Sticker]` markers of `MessageBody::preview_text` become icons, and call
 /// lines get a phone.
 pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
-    if text == "[Image]" {
+    for (tag, key) in [
+        ("[Urgent] ", "urgency.urgent"),
+        ("[Important] ", "urgency.important"),
+    ] {
+        if let Some(rest) = text.strip_prefix(tag) {
+            return (None, format!("[{}] {rest}", t(key)));
+        }
+    }
+    if text == zalor_model::VANISHED_TEXT {
+        (None, t("vanish.deleted").to_owned())
+    } else if text == "[Image]" {
         (Some(icons::IMAGE), t("common.photo").to_owned())
     } else if text == "[Video]" {
         (Some(icons::VIDEO), t("preview.video").to_owned())
@@ -1010,6 +1020,8 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
         (Some(icons::MICROPHONE), t("parts.voice_message").to_owned())
     } else if let Some(name) = text.strip_prefix("[File] ") {
         (Some(icons::FILE), name.to_owned())
+    } else if let Some(name) = text.strip_prefix("[Folder] ") {
+        (Some(icons::FOLDER), name.to_owned())
     } else if let Some(rest) = text.strip_prefix("[Link]") {
         (Some(icons::LINK), rest.trim_start().to_owned())
     } else if let Some(rest) = text.strip_prefix("[Location]") {

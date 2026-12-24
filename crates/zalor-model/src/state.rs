@@ -5,6 +5,7 @@ mod attach;
 mod busy_tests;
 mod call_group;
 pub(crate) mod contacts;
+mod expired;
 mod gif;
 mod group_admin;
 mod group_invite;
@@ -32,6 +33,7 @@ mod urgency;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
+mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -153,6 +155,10 @@ pub struct State {
     downloads: HashSet<String>,
     /// Where each finished [`Command::OpenFile`] / [`Command::SaveFile`] download landed.
     downloaded: HashMap<String, String>,
+    /// URLs the server no longer has ([`State::is_expired`]).
+    expired: HashSet<String>,
+    voice_texts: HashMap<String, crate::voice_text::VoiceText>,
+    voice_text_rev: u64,
     /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
     transfers: HashMap<String, crate::transfer::Transfer>,
     /// URLs whose download the user cancelled, until they start it again.
@@ -620,6 +626,7 @@ impl State {
                 }
             }
             ClientEvent::VideoFailed { url, reason } => {
+                self.note_gone(&url, &reason);
                 if let Some(slot) = self.videos.get_mut(&url) {
                     *slot = VideoLoad::Failed(reason);
                 }
@@ -649,6 +656,7 @@ impl State {
                 }
             }
             ClientEvent::FileFailed { url, reason } => {
+                self.note_gone(&url, &reason);
                 self.downloads.remove(&url);
                 self.transfers.remove(&url);
                 self.last_error = Some(format!("Download failed: {reason}"));
@@ -1409,6 +1417,7 @@ impl State {
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
+            ClientEvent::VoiceText { url, state } => self.set_voice_text(url, state),
             event @ (ClientEvent::VideoProgress { .. }
             | ClientEvent::VideoReady { .. }
             | ClientEvent::VideoFailed { .. }) => self.apply_video(event),
@@ -1486,7 +1495,10 @@ impl State {
     fn apply_media(&mut self, event: ClientEvent) {
         let (url, media) = match event {
             ClientEvent::MediaLoaded { url, bytes } => (url, Media::Loaded(bytes.into())),
-            ClientEvent::MediaFailed { url, reason: _ } => (url, Media::Failed),
+            ClientEvent::MediaFailed { url, reason } => {
+                self.note_gone(&url, &reason);
+                (url, Media::Failed)
+            }
             event => return self.apply_download(event),
         };
         self.transfers.remove(&url);

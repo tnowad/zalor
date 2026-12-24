@@ -117,6 +117,8 @@ pub struct FileInfo {
     pub ext: String,
     pub url: String,
     pub thumb: String,
+    /// A folder sent as a zip (`params.fType` 2).
+    pub folder: bool,
 }
 
 /// A sticker. `url` is the picture to show.
@@ -135,6 +137,8 @@ pub struct Link {
     pub thumb: String,
     /// Site name or host.
     pub site: String,
+    /// `recommened.stickerset`: the pack the card offers (`params.id`); 0 for a plain link.
+    pub sticker_pack: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -538,6 +542,7 @@ fn file(c: &Value, p: &Value) -> FileInfo {
         ext: ext.to_ascii_lowercase(),
         url: first(c, &["href", "fileUrl"]),
         thumb: pic(first(c, &["thumb"])),
+        folder: n(p, "fType") == Some(2),
     }
 }
 
@@ -593,6 +598,7 @@ fn link(c: &Value, p: &Value) -> Link {
         thumb: pic(first(c, &["thumb"])),
         site,
         url,
+        sticker_pack: 0,
     }
 }
 
@@ -747,6 +753,7 @@ pub fn english_phrase(key: &str, args: &[(&str, &str)]) -> String {
         "event.unpinned" => "{actor} unpinned a message",
         "event.pin_updated" => "{actor} updated a pinned message",
         "event.board" => "{actor} updated the group board",
+        "event.community" => "Group has been upgraded to community",
         other => other,
     };
     args.iter()
@@ -756,7 +763,7 @@ pub fn english_phrase(key: &str, args: &[(&str, &str)]) -> String {
 }
 
 /// Every phrase key [`group_event_text_with`] may ask its translator for.
-pub const GROUP_EVENT_KEYS: [&str; 22] = [
+pub const GROUP_EVENT_KEYS: [&str; 23] = [
     "event.you",
     "event.you_lower",
     "event.someone",
@@ -779,6 +786,7 @@ pub const GROUP_EVENT_KEYS: [&str; 22] = [
     "event.unpinned",
     "event.pin_updated",
     "event.board",
+    "event.community",
 ];
 
 /// A group control event as a system line ("Lan joined the group"), in English. See
@@ -905,6 +913,7 @@ pub fn group_event_text_with(
         "unpin_topic" => phrase("event.unpinned", &by_actor),
         "update_pin_topic" => phrase("event.pin_updated", &by_actor),
         "update_board" | "update_topic" => phrase("event.board", &by_actor),
+        "group_type" => phrase("event.community", &[]),
         _ => return None,
     })
 }
@@ -1143,6 +1152,12 @@ fn recommended(
         | "recommened.groupcall"
         | "recommened.calling"
         | "recommened.receivecall" => Content::Call(call_log(params, &action)),
+        "recommened.stickerset" if n_any(params, &["id", "catId"]).is_some() => {
+            Content::Link(Link {
+                sticker_pack: n_any(params, &["id", "catId"]).unwrap_or(0),
+                ..link(content, params)
+            })
+        }
         _ if is_custom_notice(params) => Content::Notice(notice_text(m, content, params, names)),
         _ if !first(content, &["href"]).is_empty() || !s(content, "title").is_empty() => {
             Content::Link(link(content, params))
