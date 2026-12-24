@@ -342,7 +342,13 @@ impl Disk {
             .map(|p| (p.name.as_str(), p.bytes.as_slice()))
             .collect();
         self.unsynced = true;
-        write_files(&self.dir, &files)?;
+        if let Err(e) = write_files(&self.dir, &files) {
+            // Some may have been renamed: what these hold is not known any more.
+            for pending in batch.drain(..) {
+                self.chats.insert(pending.name, None);
+            }
+            return Err(e);
+        }
         for pending in batch.drain(..) {
             let digest = Some(Digest::of(&pending.bytes));
             self.chats.insert(pending.name, digest);
@@ -586,7 +592,7 @@ impl Writer {
             self.marks.report(model, true);
             return false;
         }
-        let (changes, account, signed_out) = {
+        let (changes, account, signed_out, signed_in) = {
             let core = model.lock();
             let state = core.state();
             let account = state.cache_head().map(|head| {
@@ -597,6 +603,7 @@ impl Writer {
                 state.changes(),
                 account,
                 state.signed_out_by_user().map(|u| u.as_str().to_owned()),
+                state.account().is_some(),
             )
         };
         let Some(account) = account else {
@@ -610,6 +617,10 @@ impl Writer {
         };
         // Its cache is not in the model: nothing to write it from. Or not a plain id: nothing
         // can be stored.
+        // Somebody signed in after `read_back` looked: the next look reads that folder.
+        if signed_in && self.account.as_ref() != Some(&account) {
+            return false;
+        }
         let folder = path_for(data_dir, &account.0);
         let Some(folder) = folder.filter(|_| self.account.as_ref() == Some(&account)) else {
             return self.skip(model, changes);
@@ -633,15 +644,15 @@ impl Writer {
         let (changes, look) = {
             let mut core = model.lock();
             let state = core.state_mut();
-            // With the look, under one lock: what a mark covers is in it.
-            let marks = state.take_save_marks();
             let head = state.cache_head().filter(|head| {
                 head.account.user_id.as_str() == account.0 && state.data_epoch() == account.1
             });
             let Some(head) = head else {
                 return false;
             };
-            self.marks.take(self.account.as_ref(), marks);
+            // With the look, under one lock: what a mark covers is in it.
+            self.marks
+                .take(self.account.as_ref(), state.take_save_marks());
             (state.changes(), disk.look(state, head))
         };
         let written = disk.write(look);
