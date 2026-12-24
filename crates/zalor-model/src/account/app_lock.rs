@@ -151,6 +151,11 @@ impl LockEntry {
         }
     }
 
+    /// Whether any passcode could match. An entry read from a damaged file may hold none.
+    pub fn can_be_checked(&self) -> bool {
+        unhex(&self.salt).is_some() && unhex(&self.hash).is_some_and(|h| h.len() == 32)
+    }
+
     /// Whether `passcode` matches. A damaged entry never matches.
     pub fn matches(&self, passcode: &str) -> bool {
         let (Some(salt), Some(want)) = (unhex(&self.salt), unhex(&self.hash)) else {
@@ -319,6 +324,8 @@ mod tests {
         store.set("1", entry("1234"));
         assert!(store.get("1").is_some_and(|e| e.matches("1234")));
         assert!(store.get("2").is_some_and(|e| !e.matches("")));
+        assert!(store.get("2").is_some_and(|e| !e.can_be_checked()));
+        assert!(store.get("1").is_some_and(LockEntry::can_be_checked));
         assert!(store.remove("2"));
         assert_eq!(store.get("2"), None);
         assert!(store.get("1").is_some());

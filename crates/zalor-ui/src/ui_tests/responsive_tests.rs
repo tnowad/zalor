@@ -1003,3 +1003,58 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
         login.show(ui, &signing_in, Timestamp(0));
     });
 }
+
+/// The lock screen of a damaged lock: no passcode field, the whole explanation, and "Log out".
+#[test]
+fn a_damaged_app_lock_explains_itself_at_every_size() {
+    use zalor_model::app_lock::LockEntry;
+    let state = signed_in_state();
+    let entry = LockEntry::unreadable();
+    for lang in crate::i18n::Lang::ALL {
+        crate::i18n::with_lang(lang, || {
+            let mut lock =
+                crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+            let screen = |ui: &mut egui::Ui| {
+                lock.screen(ui, &state, Some(&entry));
+            };
+            fits_a_finger("damaged lock", screen);
+            for (width, height) in SIZES {
+                let ctx = egui::Context::default();
+                crate::fonts::install(&ctx);
+                crate::theme::apply(&ctx);
+                crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+                let mut painted = Vec::new();
+                for _ in 0..3 {
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            Pos2::ZERO,
+                            vec2(width, height),
+                        )),
+                        ..Default::default()
+                    };
+                    let mut output = ctx.run_ui(input, |ui| {
+                        lock.screen(ui, &state, Some(&entry));
+                    });
+                    output.textures_delta.clear();
+                    painted = texts(&output);
+                }
+                for key in [
+                    "applock.damaged_title",
+                    "applock.damaged_body",
+                    "applock.damaged_removes",
+                    "applock.logout",
+                ] {
+                    let want = crate::i18n::t(key);
+                    assert!(painted.iter().any(|t| t == want), "{width}x{height}: {key}");
+                }
+                for key in ["applock.ph_unlock", "applock.unlock", "applock.wrong"] {
+                    let gone = crate::i18n::t(key);
+                    assert!(
+                        !painted.iter().any(|t| t == gone),
+                        "{width}x{height}: {key}"
+                    );
+                }
+            }
+        });
+    }
+}

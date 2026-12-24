@@ -393,6 +393,11 @@ impl AppLock {
                 let (Some(entry), Some(account)) = (entry, state.account()) else {
                     return;
                 };
+                if !entry.can_be_checked() {
+                    let shown = damaged(ui, &account.display_name, p);
+                    self.logout_confirm |= shown;
+                    return;
+                }
                 // It scrolls in a short window, and with the soft keyboard up.
                 let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink(false)
@@ -663,6 +668,45 @@ impl AppLock {
         }
     }
 }
+
+/// The lock screen when no passcode can be checked, for the file that holds it is damaged:
+/// what happened, and the way out. Returns whether "Log out" was pressed.
+fn damaged(ui: &mut Ui, name: &str, p: &theme::Palette) -> bool {
+    let mut pressed = false;
+    let scrolled = egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| {
+            // Below the logo where the window is short.
+            let top = (ui.available_height() * 0.5 - 180.0).max(64.0);
+            ui.add_space(top);
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(ui.available_width().min(DAMAGED_WIDTH) - 2.0 * space::L);
+                ui.label(
+                    RichText::new(name)
+                        .font(theme::semibold(text::HEADLINE))
+                        .color(p.text),
+                );
+                ui.add_space(space::L);
+                ui.label(
+                    RichText::new(t("applock.damaged_title"))
+                        .font(theme::semibold(text::TITLE))
+                        .color(p.text),
+                );
+                ui.add_space(space::M);
+                ui.label(RichText::new(t("applock.damaged_body")).color(p.text));
+                ui.add_space(space::M);
+                ui.label(RichText::new(t("applock.damaged_removes")).color(p.text_secondary));
+                ui.add_space(space::XL);
+                pressed = Button::primary(t("applock.logout")).show(ui).clicked();
+                ui.add_space(space::XL);
+            });
+        });
+    finger_scroll(ui, &scrolled);
+    pressed
+}
+
+/// The widest the explanation of a damaged lock is set.
+const DAMAGED_WIDTH: f32 = 480.0;
 
 /// About what the Unlock button takes.
 const UNLOCK_WIDTH: f32 = 100.0;

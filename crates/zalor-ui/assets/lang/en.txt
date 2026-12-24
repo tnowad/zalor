@@ -1346,6 +1346,9 @@ applock.with_screen = Lock zalor with the screen
 applock.with_screen_hint = When your desktop locks the screen, zalor locks too (once a passcode is set).
 applock.on = Lock on
 applock.off = Lock off
+applock.damaged_title = zalor cannot check your passcode
+applock.damaged_body = The file that holds the app lock is damaged, so no passcode can be checked. zalor stays locked to keep your chats private. Log out and sign in again to get back in.
+applock.damaged_removes = Logging out removes this account's chats, messages, drafts and downloaded files from this device. Files you saved yourself, app settings and your encryption keys stay.
 notify.locked = You have a new message
 shortcuts.lock = Lock the screen (Zalo Lock)
 

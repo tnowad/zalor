@@ -1346,6 +1346,9 @@ applock.with_screen = Khóa zalor cùng màn hình
 applock.with_screen_hint = Khi máy tính khóa màn hình, zalor cũng khóa theo (khi đã đặt mã khóa).
 applock.on = Đang bật
 applock.off = Đã tắt
+applock.damaged_title = zalor không thể kiểm tra mã khóa
+applock.damaged_body = Tệp lưu khóa màn hình bị hỏng nên không thể kiểm tra mã khóa nào. zalor vẫn khóa để giữ kín tin nhắn của bạn. Hãy đăng xuất rồi đăng nhập lại để tiếp tục dùng.
+applock.damaged_removes = Đăng xuất sẽ xóa khỏi thiết bị này cuộc trò chuyện, tin nhắn, bản nháp và tệp đã tải về của tài khoản này. Tệp bạn tự lưu, cài đặt ứng dụng và khóa mã hóa vẫn được giữ.
 notify.locked = Bạn có tin nhắn mới
 shortcuts.lock = Khóa màn hình Zalo
 
