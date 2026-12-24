@@ -6,7 +6,7 @@ card", "screenshot" and "send bank account", and the evidence for each shape.
 **Nothing on this page was captured on the wire.** No upload or send was made live. Every
 request shape is read from the official client, and checked against zca-js where that helps.
 The user tests live. Implementation: `crates/zalo-client/src/api/upload.rs` (calls, upload
-driver), `crates/zalor-backend/src/real/attach.rs` and `photo.rs` (backend), `crates/zalor-ui/src/attach/`
+driver), `crates/zalor-backend/src/real/attach/mod.rs` and `attach/photo.rs` (backend), `crates/zalor-ui/src/attach/`
 (UI), `crates/zalor-model/src/media/attach.rs` (commands, events).
 
 ## Sources and marks
@@ -76,7 +76,7 @@ No new zalo-realtime event type was needed: the controls already pass through as
 
 ## 3. Photos
 
-### 3.1 Preparation (`crates/zalor-backend/src/real/photo.rs`)
+### 3.1 Preparation (`crates/zalor-backend/src/real/attach/photo.rs`)
 
 `DEFAULT_SEND_PHOTO_CONFIG` (PC@13850642, server `features.file_photo_limit`) **[PC]**:
 

@@ -33,7 +33,7 @@ zalor-fake.workspace = true
 # quick messages (zalo_client::api::composer, docs/re/rich-text.md).
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
-# End-to-end encrypted 1-1 chats (docs/re/e2ee.md, src/real/e2ee.rs).
+# End-to-end encrypted 1-1 chats (docs/re/e2ee.md, src/real/e2ee/mod.rs).
 zalo-e2ee.workspace = true
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 # 1-1 voice and video calls (docs/re/calls.md §7, §9): the sans-IO engine and relay session, the
@@ -50,7 +50,7 @@ flate2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true
 qrcode.workspace = true
-# Photos are resized and re-encoded as JPEG before upload (src/real/photo.rs).
+# Photos are resized and re-encoded as JPEG before upload (src/real/attach/photo.rs).
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -58,9 +58,9 @@ serde_json.workspace = true
 url = "2"
 xcap = { version = "0.9", default-features = false, optional = true }
 directories.workspace = true
-# A downloaded file takes its name only once complete (real/files.rs).
+# A downloaded file takes its name only once complete (real/files/write.rs).
 tempfile = "3.27"
-# The local time zone offset for monthly reminder repeats (real/group_tools.rs).
+# The local time zone offset for monthly reminder repeats (real/groups/group_tools/mod.rs).
 chrono = { workspace = true, features = ["clock", "std"] }
 
 # ShellExecute for opening received files, without a command interpreter in between (MIT).

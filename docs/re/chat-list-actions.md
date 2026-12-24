@@ -11,7 +11,7 @@ marked:
 No write below was sent live (the rules for this work: read-only HTTP only). All writes are
 `V` as to *request shape and key order* (from the bundle's request builders) and `I` as to
 *server behaviour* (error codes, side effects). Code: `crates/zalo-client/src/api/chat_actions.rs`
-(behind `unverified-api`), `crates/zalor-backend/src/real/chat_list.rs`, model in
+(behind `unverified-api`), `crates/zalor-backend/src/real/chat/chat_list.rs`, model in
 `crates/zalor-model/src/chat/{list_actions,search}.rs` and `state/chat/list_actions.rs`.
 
 Every write goes through `POST` with `params` AES-encrypted in the form, query `zpw_ver,

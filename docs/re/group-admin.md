@@ -145,7 +145,7 @@ Everybody may leave a group, look up a link and join by link.
 Shape (zca-js `TGroupEventBase`, **Z**): `{subType, groupId, creatorId, groupName, sourceId,
 updateMembers[{id, dName, avatar}], groupSetting, info{group_link, link_expired_time},
 avt, fullAvt, ...}`. `join_request` is `{uids[], totalPending, groupId, time}`.
-`crates/zalor-backend/src/real/group_admin.rs::events` maps them:
+`crates/zalor-backend/src/real/groups/group_admin/events.rs::events` maps them:
 
 | `act` | Mark | Model event |
 |---|---|---|

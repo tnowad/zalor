@@ -1,0 +1,379 @@
+//! What the signed-in account's tasks share: caches, names and arriving messages.
+
+use super::{
+    Arc, ClientEvent, ConvId, GroupMsg, HistoryStore, Live, MsgId, MutexGuard, Names, PoisonError,
+    Profile, RECENT_MESSAGES, StoredConversation, SyncPhase, SyncStatus, ThreadKind, Timestamp,
+    Transport, UserId, WeakUnboundedSender, autodl, blocking, call, emit_to, group_cards, is_self,
+    look_up_users, map, resolve_users, social, text_now_for, to_group_msg,
+};
+
+impl<T: Transport + 'static> Live<T> {
+    pub(in crate::real) fn emit(&self, event: ClientEvent) {
+        self.fence.send(|| emit_to(&self.events, event));
+    }
+
+    pub(in crate::real) fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
+        self.list_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the list cache in the background.
+    pub(in crate::real) fn save_list_cache(&self) {
+        let Some(root) = self.sync_root.clone() else {
+            return;
+        };
+        let (ticket, cache) = {
+            let cache = self.list_cache();
+            (self.list_writer.ticket(), cache.clone())
+        };
+        let (uid, writer) = (self.uid.clone(), self.list_writer.clone());
+        drop(tokio::task::spawn_blocking(move || {
+            writer.save(&root, &uid, &cache, ticket);
+        }));
+    }
+
+    pub(in crate::real) fn history_store(&self) -> Option<HistoryStore> {
+        self.sync_root
+            .as_ref()
+            .map(|root| HistoryStore::open(HistoryStore::dir_in(root, &self.uid)))
+    }
+
+    /// Every synced conversation (none when there is no store or it cannot be read).
+    pub(in crate::real) async fn stored_conversations(&self) -> Vec<StoredConversation> {
+        let Some(store) = self.history_store() else {
+            return Vec::new();
+        };
+        blocking(move || store.list()).await.unwrap_or_else(|e| {
+            log::warn!("cannot read the synced history: {e}");
+            Vec::new()
+        })
+    }
+
+    /// The synced copy of one conversation, as history messages, oldest first.
+    pub(in crate::real) async fn stored_history(
+        &self,
+        group: bool,
+        id: &str,
+    ) -> Vec<zalor_model::IncomingMessage> {
+        let Some(store) = self.history_store() else {
+            return Vec::new();
+        };
+        let id_owned = id.to_owned();
+        match blocking(move || store.load(group, &id_owned)).await {
+            Ok(Some(stored)) => {
+                let conv = stored.to_synced();
+                let thread = if group {
+                    ThreadKind::Group
+                } else {
+                    ThreadKind::User
+                };
+                let conv_id = map::conv_id(thread, id);
+                let msgs: Vec<GroupMsg> = stored
+                    .messages
+                    .iter()
+                    .map(|m| to_group_msg(&conv, m, &self.uid))
+                    .collect();
+                self.know(&conv_id, &msgs);
+                msgs.iter().map(|g| map::incoming(g, &self.uid)).collect()
+            }
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                log::warn!("cannot read the synced history of a conversation: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    pub(in crate::real) fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {
+        self.emit(ClientEvent::SyncProgress(SyncStatus {
+            phase,
+            text: text.into(),
+        }));
+    }
+
+    pub(in crate::real) fn names(&self) -> MutexGuard<'_, Names> {
+        self.names.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(in crate::real) fn known(&self) -> MutexGuard<'_, social::KnownMessages> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(in crate::real) fn social(&self) -> MutexGuard<'_, social::Social> {
+        self.social.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers messages of `conv` for reactions and pins.
+    pub(in crate::real) fn know<'a>(
+        &self,
+        conv: &ConvId,
+        msgs: impl IntoIterator<Item = &'a GroupMsg>,
+    ) {
+        let mut known = self.known();
+        for m in msgs {
+            known.insert(conv, m);
+        }
+    }
+
+    pub(in crate::real) fn remember<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
+        let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        for m in msgs {
+            recent.push_back(m.clone());
+            if recent.len() > RECENT_MESSAGES {
+                recent.pop_front();
+            }
+        }
+    }
+
+    pub(in crate::real) fn find_recent(&self, group: &str, msg: &str) -> Option<GroupMsg> {
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find(|m| m.id_to.as_str() == group && m.msg_id.as_str() == msg)
+            .cloned()
+    }
+
+    /// The remembered 1-1 messages from `peer` up to `up_to` that no read receipt covered yet,
+    /// oldest first. Marks them as covered.
+    pub(in crate::real) fn unacked_from(&self, peer: &str, up_to: &str) -> Vec<GroupMsg> {
+        let limit = up_to.parse::<u64>().unwrap_or(u64::MAX);
+        let mut sent = self
+            .seen_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let done = sent.get(peer).copied().unwrap_or(0);
+        let mut msgs: Vec<GroupMsg> = self
+            .recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|m| m.uid_from.as_str() == peer)
+            .filter(|m| {
+                m.msg_id
+                    .as_str()
+                    .parse::<u64>()
+                    .is_ok_and(|id| id > done && id <= limit)
+            })
+            .cloned()
+            .collect();
+        msgs.sort_by_key(|m| m.msg_id.as_str().parse::<u64>().unwrap_or(0));
+        if let Some(newest) = msgs.last().and_then(|m| m.msg_id.as_str().parse().ok()) {
+            sent.insert(peer.to_owned(), newest);
+        }
+        msgs
+    }
+
+    /// Records the senders' `dName`s and emits the new ones as profiles.
+    pub(in crate::real) fn learn_senders<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
+        let mut new = Vec::new();
+        {
+            let mut names = self.names();
+            for m in msgs {
+                let uid = m.uid_from.as_str();
+                if !is_self(uid, &self.uid) && names.insert_user(uid, &m.d_name) {
+                    new.push(Profile {
+                        user_id: UserId::new(uid),
+                        display_name: m.d_name.clone(),
+                        avatar_url: None,
+                    });
+                }
+            }
+        }
+        if !new.is_empty() {
+            self.emit(ClientEvent::ProfilesLoaded(new));
+        }
+    }
+
+    /// A group control event (member joined, group renamed, ...) as a system line in the
+    /// group's log. Its id is local (`ev:...`); the model never sends it to the server.
+    pub(in crate::real) fn group_event(self: &Arc<Self>, c: &zalo_realtime::ControlEvent) {
+        let Some(group) = zalo_client::content::group_event_group(&c.data) else {
+            return;
+        };
+        self.learn_event_names(&c.data);
+        let Some(text) = text_now_for(self, c) else {
+            log::debug!("group event {} not shown", c.act);
+            return;
+        };
+        let unknown = {
+            let names = self.names();
+            zalo_client::content::group_event_unknown_users(&c.data, &self.uid, |uid| {
+                names.user(uid).map(str::to_owned)
+            })
+        };
+        let ts = c.ts.map_or_else(map::now, Timestamp);
+        let id = c
+            .action_id
+            .clone()
+            .unwrap_or_else(|| format!("{}-{}", ts.millis(), c.act));
+        let sender = zalo_client::content::group_event_actor(&c.data);
+        let conv = map::conv_id(ThreadKind::Group, &group);
+        let server_id = MsgId::new(format!("ev:{id}"));
+        self.emit(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: zalor_model::IncomingMessage {
+                server_id: server_id.clone(),
+                local_id: None,
+                sender: UserId::new(if sender.is_empty() { &group } else { &sender }),
+                ts,
+                body: zalor_model::MessageBody::Notice(text.clone()),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        if unknown.is_empty() {
+            return;
+        }
+        // Names nobody has yet: ask for them, then rewrite the line.
+        let (live, c) = (self.clone(), c.clone());
+        tokio::spawn(async move {
+            let (users, _) = live
+                .names()
+                .take_missing(unknown.iter().map(String::as_str), []);
+            look_up_users(&live, &users).await;
+            if let Some(now) = text_now_for(&live, &c)
+                && now != text
+            {
+                live.emit(ClientEvent::NoticeUpdated {
+                    conv,
+                    msg: server_id,
+                    text: now,
+                });
+            }
+        });
+    }
+
+    /// Records the names a group event carries (`updateMembers[].dName`) and emits the new
+    /// ones as profiles.
+    pub(in crate::real) fn learn_event_names(&self, data: &serde_json::Value) {
+        let mut new = Vec::new();
+        {
+            let mut names = self.names();
+            for m in data
+                .get("updateMembers")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let id = m
+                    .get("id")
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+                let name = m
+                    .get("dName")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if let Some(id) = id
+                    && !is_self(&id, &self.uid)
+                    && names.insert_user(&id, name)
+                {
+                    new.push(Profile {
+                        user_id: UserId::new(id),
+                        display_name: name.to_owned(),
+                        avatar_url: None,
+                    });
+                }
+            }
+        }
+        if !new.is_empty() {
+            self.emit(ClientEvent::ProfilesLoaded(new));
+        }
+    }
+
+    /// [`map::incoming`] with the names this client knows for system lines.
+    pub(in crate::real) fn to_incoming(&self, g: &GroupMsg) -> zalor_model::IncomingMessage {
+        let names = self.names();
+        map::incoming_named(g, &self.uid, &|uid| names.user(uid).map(str::to_owned))
+    }
+
+    /// Looks up the users the system lines among `msgs` mention without a name, then rewrites
+    /// the lines (a `NoticeUpdated` each) that now read differently.
+    pub(in crate::real) fn resolve_notices(self: &Arc<Self>, conv: &ConvId, msgs: &[GroupMsg]) {
+        let pending: Vec<(GroupMsg, zalor_model::IncomingMessage, Vec<String>)> = msgs
+            .iter()
+            .filter_map(|g| {
+                let unnamed = zalo_client::content::notice_unnamed_users(g);
+                let names = self.names();
+                let unknown: Vec<String> = unnamed
+                    .into_iter()
+                    .filter(|u| names.user(u).is_none())
+                    .collect();
+                drop(names);
+                (!unknown.is_empty()).then(|| (g.clone(), self.to_incoming(g), unknown))
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let (live, conv) = (self.clone(), conv.clone());
+        tokio::spawn(async move {
+            let all: Vec<&str> = pending
+                .iter()
+                .flat_map(|(_, _, u)| u.iter().map(String::as_str))
+                .collect();
+            let (users, _) = live.names().take_missing(all, []);
+            look_up_users(&live, &users).await;
+            for (g, before, _) in pending {
+                let now = live.to_incoming(&g);
+                if now.body != before.body
+                    && let zalor_model::MessageBody::Notice(text) = now.body
+                {
+                    live.emit(ClientEvent::NoticeUpdated {
+                        conv: conv.clone(),
+                        msg: before.server_id,
+                        text,
+                    });
+                }
+            }
+        });
+    }
+
+    /// Tells the call task about the group calls the lines of group `group_id` announce.
+    pub(in crate::real) fn group_call_cards(&self, group_id: &str, msgs: &[GroupMsg]) {
+        let Some(tx) = self.call_task.get().and_then(WeakUnboundedSender::upgrade) else {
+            return;
+        };
+        for input in group_cards::inputs(&self.uid, group_id, msgs, map::now().millis()) {
+            let _ = tx.send(call::CallInput::Group(input));
+        }
+    }
+
+    /// A realtime message: model event, sender name, delivery receipt.
+    pub(in crate::real) fn message(
+        self: &Arc<Self>,
+        thread: ThreadKind,
+        thread_id: &str,
+        g: GroupMsg,
+    ) {
+        let conv = map::conv_id(thread, thread_id);
+        log::debug!(
+            "realtime message {} ({}, from self: {}) -> conversation {conv}",
+            g.msg_id,
+            g.msg_type,
+            is_self(g.uid_from.as_str(), &self.uid)
+        );
+        self.learn_senders([&g]);
+        self.know(&conv, [&g]);
+        if thread == ThreadKind::Group {
+            self.group_call_cards(thread_id, std::slice::from_ref(&g));
+        }
+        let uid = g.uid_from.to_string();
+        if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
+            tokio::spawn(resolve_users(self.clone(), vec![uid]));
+        }
+        let message = self.to_incoming(&g);
+        if !is_self(g.uid_from.as_str(), &self.uid) {
+            autodl::consider(self, thread, thread_id, &message.body);
+        }
+        self.emit(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message,
+        });
+        self.resolve_notices(&conv, std::slice::from_ref(&g));
+        if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {
+            self.remember([&g]);
+            let _ = self.receipts.send((thread, g));
+        }
+    }
+}
