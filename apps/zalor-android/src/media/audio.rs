@@ -95,7 +95,7 @@ extern "system" fn Java_io_github_tnowad_zalor_CallAudio_nativeCaptured<'local>(
         }
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 /// Fills the next 20 ms to play; silence where the call has nothing yet.
@@ -115,7 +115,7 @@ extern "system" fn Java_io_github_tnowad_zalor_CallAudio_nativePlayback<'local>(
         let count = out.len(env)?.min(FRAME_SAMPLES);
         out.set_region(env, 0, &frame[..count])
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -133,5 +133,5 @@ extern "system" fn Java_io_github_tnowad_zalor_CallAudio_nativeError<'local>(
         }
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }

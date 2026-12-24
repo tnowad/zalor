@@ -1239,9 +1239,29 @@ fn only_a_device_that_does_not_open_gets_a_dialog() {
     assert_eq!(open("audio device: busy"), Some(CallProblem::DeviceFailed));
     assert_eq!(audio_problem("audio device: xrun"), None);
     assert_eq!(
+        audio_problem(crate::platform_media::MICROPHONE_DENIED),
+        Some(CallProblem::MicrophoneDenied)
+    );
+    assert_eq!(
         missing_devices(false, false),
         Some(CallProblem::NoMicrophoneNorSpeaker)
     );
+}
+
+/// The Android side reports a refused permission in the words this side knows.
+#[test]
+fn the_android_devices_name_a_refused_permission() {
+    let java = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../apps/zalor-android/android/app/src/main/java/io/github/tnowad/zalor"
+    );
+    for (file, words) in [
+        ("CallAudio.java", crate::platform_media::MICROPHONE_DENIED),
+        ("CameraFeed.java", crate::platform_media::CAMERA_DENIED),
+    ] {
+        let source = std::fs::read_to_string(format!("{java}/{file}")).unwrap();
+        assert!(source.contains(&format!("\"{words}\"")), "{file}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

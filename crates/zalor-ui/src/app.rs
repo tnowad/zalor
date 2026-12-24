@@ -216,9 +216,13 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
-    /// A conversation a notification asked for, held while the app lock is on: opening it
-    /// would mark it read behind the lock screen.
-    held_open: Option<ConvId>,
+    /// The signed-in account of the last frame: what was shared to it does not outlive it.
+    account: Option<String>,
+    /// Since when files to send have waited with nobody signed in.
+    send_files_since: Option<i64>,
+    /// A conversation a notification asked for, held while it cannot be opened: the app lock is
+    /// on (opening it would mark it read behind the lock screen), or the chat list is not in yet.
+    held_open: Option<HeldOpen>,
     /// The "Send to..." picker for files from "Open with".
     send_to: Option<SendToDialog>,
 }
@@ -301,6 +305,8 @@ impl UiApp {
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            account: None,
+            send_files_since: None,
             held_open: None,
             send_to: None,
             lifecycle: Lifecycle::new(surface),
@@ -681,8 +687,11 @@ impl UiApp {
             effects.extend(more);
             open = conv.or(open);
         }
-        if open.is_some() {
-            self.held_open = open;
+        if let Some(conv) = open {
+            self.held_open = Some(HeldOpen {
+                conv,
+                waiting: None,
+            });
         }
         if !self.lock.is_locked() {
             let model = self.model.clone();
@@ -696,14 +705,30 @@ impl UiApp {
         self.sync_app_prefs(ctx);
     }
 
-    /// Opens the conversation a notification asked for.
+    /// Opens the conversation a notification asked for, once the chat list has it and the hidden
+    /// chats are known: within [`OPEN_WAIT_MS`] of the account being there, and not if the user
+    /// has opened something else in the meantime.
     fn open_held(&mut self, core: &mut ModelCore) {
-        if let Some(conv) = self.held_open.take()
-            // A notification click only shows the window for a hidden chat: opening it would
-            // get past its PIN.
-            && !core.state().is_hidden(&conv)
-        {
-            let follow_ups = core.state_mut().open_conversation(&conv);
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            return;
+        }
+        let Some(mut held) = self.held_open.take() else {
+            return;
+        };
+        let now = time_fmt::now().millis();
+        let active = core.state().active();
+        let (since, was_active) = held.waiting.get_or_insert_with(|| (now, active.cloned()));
+        if now - *since >= OPEN_WAIT_MS || active != was_active.as_ref() {
+            return;
+        }
+        if !core.state().hidden_known() || core.state().conversation(&held.conv).is_none() {
+            self.held_open = Some(held);
+            return;
+        }
+        // A notification click only shows the window for a hidden chat: opening it would get
+        // past its PIN.
+        if !core.state().is_hidden(&held.conv) {
+            let follow_ups = core.state_mut().open_conversation(&held.conv);
             core.dispatch_all(follow_ups);
         }
     }
@@ -837,6 +862,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
+        self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
@@ -925,7 +951,12 @@ impl UiApp {
         self.dialog = None;
         // Its chats are the account that left.
         self.drop_send_to();
-        self.held_open = None;
+        // Not while the session is still being restored: that is when a tap on a notification
+        // that started the app waits.
+        if matches!(core.state().session(), Session::QrLogin(_)) {
+            self.held_open = None;
+        }
+        self.expire_waiting(ui.ctx(), time_fmt::now().millis());
         Self::signed_out_banners(ui, core);
         let fill = if ui.visuals().dark_mode {
             theme::DARK.chat_bg
@@ -937,6 +968,57 @@ impl UiApp {
             .show(ui, |ui| {
                 self.login_screen(ui, core);
             });
+    }
+
+    /// When the account signs out, drops what was waiting to be sent from it: a share must not
+    /// turn up for whoever signs in next.
+    fn follow_account(&mut self, core: &ModelCore) {
+        let account = match core.state().session() {
+            Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
+            _ => None,
+        };
+        if self.account.is_some() && self.account != account {
+            discard_copies(&crate::platform::drop_shares());
+            self.drop_send_to();
+            self.drop_send_files();
+            self.held_open = None;
+        }
+        self.account = account;
+    }
+
+    /// While nobody is signed in: what was shared or handed over to send is kept for
+    /// [`crate::platform::SIGNED_OUT_SHARE_MS`] only.
+    fn expire_waiting(&mut self, ctx: &egui::Context, now: i64) {
+        let (files, mut next) = crate::platform::shares_wait_signed_out(now);
+        discard_copies(&files);
+        let waiting = self
+            .launches
+            .iter()
+            .any(|l| matches!(l, LaunchIntent::SendFiles(_)));
+        if waiting {
+            let since = *self.send_files_since.get_or_insert(now);
+            if crate::platform::share_too_old(since, now) {
+                self.drop_send_files();
+            } else {
+                let left = since + crate::platform::SIGNED_OUT_SHARE_MS - now;
+                next = Some(next.map_or(left, |n| n.min(left)));
+            }
+        }
+        if let Some(ms) = next {
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms.unsigned_abs()));
+        }
+    }
+
+    /// Forgets the files waiting for the "Send to..." picker.
+    fn drop_send_files(&mut self) {
+        self.send_files_since = None;
+        self.launches.retain(|intent| {
+            let LaunchIntent::SendFiles(files) = intent else {
+                return true;
+            };
+            discard_copies(files);
+            false
+        });
     }
 
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
@@ -970,6 +1052,17 @@ impl UiApp {
             .as_deref()
             .and_then(|u| self.app_prefs.app_lock.get(u))
             .cloned();
+        // A call goes on behind the lock: it can be ended here, without showing with whom.
+        if let Some(call) = core.state().call().cloned()
+            && let Some(action) = call_bar::locked(ui, &call, time_fmt::now())
+        {
+            // The camera a shared screen replaced must not take over when the share stops:
+            // turning it on needs an unlock.
+            if action == CallAction::ShareScreen(None) && call.camera_on {
+                self.call_action(core, CallAction::Camera(false));
+            }
+            self.call_action(core, action);
+        }
         if let Some(crate::app_lock_ui::LockAction::Logout) =
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
@@ -1005,6 +1098,16 @@ impl UiApp {
     /// Carries out what other launches asked for (links, files, desktop actions) now that the
     /// account is signed in, and draws the "Send to..." picker.
     fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        // Files that waited too long for this sign-in go nowhere, whether or not a frame was
+        // drawn when their time ran out.
+        let now = time_fmt::now().millis();
+        if self
+            .send_files_since
+            .take()
+            .is_some_and(|since| crate::platform::share_too_old(since, now))
+        {
+            self.drop_send_files();
+        }
         for intent in std::mem::take(&mut self.launches) {
             match intent {
                 LaunchIntent::NewMessage => {
@@ -1033,11 +1136,16 @@ impl UiApp {
                 },
             }
         }
-        for share in crate::platform::take_shares() {
+        let (shares, expired) = crate::platform::take_shares(now);
+        discard_copies(&expired);
+        for share in shares {
+            let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),
                 None => self.send_to = SendToDialog::shared(share),
             }
+            // Past the dialog's limit: nothing will send them.
+            discard_copies(&left_out(files, self.send_to.as_ref()));
         }
         let Some(dialog) = &mut self.send_to else {
             return;
@@ -2390,6 +2498,25 @@ impl UiApp {
     }
 }
 
+/// A conversation asked for that could not be opened yet.
+struct HeldOpen {
+    conv: ConvId,
+    /// Since when the chat list has been waited on, and the chat that was open then.
+    waiting: Option<(i64, Option<ConvId>)>,
+}
+
+/// How long a notification's conversation is waited for.
+const OPEN_WAIT_MS: i64 = 30_000;
+
+/// The `files` the "Send to..." picker did not take.
+fn left_out(
+    mut files: Vec<std::path::PathBuf>,
+    dialog: Option<&SendToDialog>,
+) -> Vec<std::path::PathBuf> {
+    files.retain(|f| !dialog.is_some_and(|d| d.files().contains(f)));
+    files
+}
+
 /// Deletes the private copies among `files`, where the platform makes any.
 fn discard_copies(files: &[std::path::PathBuf]) {
     if !files.is_empty()
@@ -2555,8 +2682,75 @@ mod tests {
             // No renderer here; the fork asserts that texture deltas are consumed.
             output.textures_delta.clear();
         }
+
+        /// The texts of one more frame, with the middle of each.
+        fn painted(&mut self, rig: &mut Rig) -> std::collections::HashMap<String, egui::Pos2> {
+            fn walk(shape: &egui::Shape, out: &mut std::collections::HashMap<String, egui::Pos2>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let rect = t.galley.rect.translate(t.pos.to_vec2());
+                        out.insert(t.galley.text().to_owned(), rect.center());
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            rig.pump();
+            self.time += 0.05;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| rig.app.draw(ui));
+            output.textures_delta.clear();
+            let mut out = std::collections::HashMap::new();
+            for clipped in &output.shapes {
+                walk(&clipped.shape, &mut out);
+            }
+            out
+        }
+
+        fn click(&mut self, rig: &mut Rig, pos: egui::Pos2) {
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(rig, vec![egui::Event::PointerMoved(pos), button(true)]);
+            self.frame(rig, vec![button(false)]);
+        }
     }
 
+    /// Back on the lock screen leaves the app; what is behind the lock stays as it was.
+    #[test]
+    fn back_reaches_nothing_behind_the_lock() {
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
+        rig.pump();
+        let a = ConvId::new("a");
+        rig.app.model().lock().state_mut().open_conversation(&a);
+        rig.app.section = Section::Contacts;
+        rig.app.info_drawer = true;
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        assert!(rig.app.lock.lock_now("me", &store));
+        let ctx = egui::Context::default();
+        assert_eq!(rig.app.back_depth(&ctx), 0);
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
+        assert_eq!(rig.app.section, Section::Contacts);
+        assert!(rig.app.info_drawer);
+        assert_eq!(rig.app.model().lock().state().active(), Some(&a));
+    }
+
+    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
         commands
             .try_iter()
@@ -3053,6 +3247,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Files handed over while signed out wait only so long, and never pass to the next account.
+    #[test]
+    fn files_waiting_for_a_sign_in_expire() {
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        let files = || LaunchIntent::SendFiles(vec![std::env::current_exe().unwrap()]);
+        rig.app.launches = vec![files(), LaunchIntent::NewMessage];
+        h.frame(&mut rig, vec![]);
+        assert_eq!(rig.app.launches.len(), 2, "kept for a while");
+        let past = time_fmt::now().millis() - crate::platform::SIGNED_OUT_SHARE_MS;
+        rig.app.send_files_since = Some(past);
+        h.frame(&mut rig, vec![]);
+        assert_eq!(rig.app.launches, [LaunchIntent::NewMessage]);
+
+        // A clock set back does not keep them.
+        rig.app.launches = vec![files()];
+        rig.app.send_files_since = Some(time_fmt::now().millis() + 60_000);
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.launches.is_empty());
+
+        // Expired between the last signed-out frame and the sign-in.
+        rig.app.launches = vec![files()];
+        rig.app.send_files_since = Some(past);
+        rig.signed_in();
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.send_to.is_none() && rig.app.launches.is_empty());
+    }
+
     /// The document window opens, closes to the tray, reopens on a notification click with the
     /// conversation open, and quits from the tray; the hooks see each step.
     #[test]
@@ -3101,6 +3323,8 @@ mod tests {
         assert_eq!(last_status(&seen).unread, 6);
 
         // A notification click reopens the window and opens the conversation.
+        rig.events.send(nothing_hidden());
+        rig.pump();
         assert!(shell.send(ShellRequest::OpenConversation(ConvId::new("b"))));
         rig.app.shell_logic(&h.ctx);
         assert!(rig.app.window_open());
@@ -3127,6 +3351,7 @@ mod tests {
         rig.signed_in();
         rig.events
             .send(ClientEvent::ConversationsLoaded(vec![conv("a", 1)]));
+        rig.events.send(nothing_hidden());
         rig.pump();
         let (mut rig, shell, _seen) = with_desktop(rig);
         let mut store = LockStore::default();
@@ -3143,6 +3368,188 @@ mod tests {
         rig.app.lock.sync(who, &LockStore::default(), 1.0);
         rig.app.shell_logic(&h.ctx);
         assert_eq!(model.lock().state().active(), Some(&ConvId::new("a")));
+    }
+
+    /// A call can be ended from the lock screen, which shows neither who it is nor any chat.
+    #[test]
+    fn a_call_can_be_hung_up_from_the_lock_screen() {
+        use crate::i18n::t;
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("Quyên", 1)]));
+        rig.pump();
+        rig.app
+            .model()
+            .lock()
+            .call_intent(|state| state.start_call(&ConvId::new("Quyên")));
+        let call = rig
+            .app
+            .model()
+            .lock()
+            .state()
+            .call()
+            .cloned()
+            .expect("call");
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+        assert!(rig.app.lock.lock_now("me", &store));
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+
+        let painted = h.painted(&mut rig);
+        assert!(painted.contains_key(t("call.hang_up")), "{painted:?}");
+        assert!(painted.contains_key(t("call.mute")));
+        assert_eq!(call.peer_name, "Quyên");
+        assert!(
+            !painted.keys().any(|text| text.contains(&call.peer_name)),
+            "no name: {painted:?}"
+        );
+        let at = painted[t("call.hang_up")];
+        h.click(&mut rig, at);
+        assert!(rig.app.lock.is_locked(), "still locked");
+        let ended = rig.app.model().lock().state().call().map(|c| c.phase);
+        assert!(
+            matches!(ended, None | Some(zalor_model::CallPhase::Ending)),
+            "{ended:?}"
+        );
+    }
+
+    /// While our camera or screen is being sent behind the lock, the lock screen says so and can
+    /// stop it; it can start neither again.
+    #[test]
+    fn the_lock_screen_shows_and_stops_what_is_being_sent() {
+        use crate::i18n::t;
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        use zalor_model::{CallPhase, ScreenSource};
+        for share in [false, true] {
+            let mut h = Headless::new();
+            let mut rig = Rig::new();
+            rig.signed_in();
+            for event in [
+                ClientEvent::CallStarted {
+                    call_id: 5,
+                    conv: ConvId::new("u:1"),
+                    peer: zalor_model::UserId::new("1"),
+                    video: true,
+                },
+                ClientEvent::CallPhase {
+                    call_id: 5,
+                    phase: CallPhase::Connected,
+                    at: time_fmt::now(),
+                },
+            ] {
+                rig.events.send(event);
+            }
+            rig.pump();
+            if share {
+                let screen = ScreenSource::Monitor {
+                    id: 1,
+                    name: "Built-in".into(),
+                };
+                let model = rig.app.model();
+                model
+                    .lock()
+                    .call_intent(|state| state.share_screen(Some(screen)));
+            }
+            let mut store = LockStore::default();
+            store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+            rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+            assert!(rig.app.lock.lock_now("me", &store));
+            h.frame(&mut rig, vec![]);
+            h.frame(&mut rig, vec![]);
+            let call = |rig: &Rig| rig.app.model().lock().state().call().cloned().unwrap();
+            assert!(call(&rig).camera_on, "locking leaves the camera as it was");
+
+            let (mark, stop) = if share {
+                (t("call.lock_sharing_on"), t("call.stop_sharing"))
+            } else {
+                (t("call.lock_camera_on"), t("call.camera_off"))
+            };
+            let painted = h.painted(&mut rig);
+            assert!(painted.contains_key(mark), "{painted:?}");
+            h.click(&mut rig, painted[stop]);
+            let after = call(&rig);
+            assert!(!after.sharing && !after.camera_on, "{share}");
+            assert!(rig.app.lock.is_locked());
+            let painted = h.painted(&mut rig);
+            for gone in [
+                t("call.lock_camera_on"),
+                t("call.lock_sharing_on"),
+                t("call.camera_on"),
+                t("call.camera_off"),
+                t("call.stop_sharing"),
+            ] {
+                assert!(!painted.contains_key(gone), "{gone}: {painted:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn files_past_the_pickers_limit_are_left_out() {
+        let own = std::env::current_exe().unwrap();
+        let gone = std::path::PathBuf::from("not-taken");
+        let files = vec![own.clone(), gone.clone()];
+        let dialog = SendToDialog::new(files.clone());
+        assert_eq!(left_out(files.clone(), dialog.as_ref()), [gone]);
+        assert_eq!(left_out(files.clone(), None), files);
+    }
+
+    fn nothing_hidden() -> ClientEvent {
+        ClientEvent::List(zalor_model::ListEvent::HiddenSet(Vec::new()))
+    }
+
+    /// A notification tapped before the chat list and the hidden chats are in opens its chat
+    /// when both have arrived, unless the chat is hidden or that takes too long.
+    #[test]
+    fn a_notification_waits_for_the_chat_list_and_the_hidden_chats() {
+        use zalor_model::ListEvent;
+        let h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        let tap = |id: &str| shell.send(ShellRequest::OpenConversation(ConvId::new(id)));
+        let apply = |rig: &mut Rig, event: ClientEvent| {
+            rig.events.send(event);
+            rig.pump();
+            rig.app.shell_logic(&h.ctx);
+        };
+        let loaded = |ids: &[&str]| {
+            ClientEvent::ConversationsLoaded(ids.iter().map(|i| conv(i, 1)).collect())
+        };
+        let hidden = |id: &str| ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(id)]));
+        let active = |rig: &Rig| rig.app.model().lock().state().active().cloned();
+
+        // Before the session is restored.
+        assert!(tap("h"));
+        rig.app.shell_logic(&h.ctx);
+        rig.signed_in();
+        rig.pump();
+        // The list is in, but a chat in it may yet turn out to be hidden.
+        apply(&mut rig, loaded(&["a", "h"]));
+        assert_eq!(active(&rig), None);
+        apply(&mut rig, hidden("h"));
+        assert_eq!(active(&rig), None, "never opened");
+        assert!(rig.app.held_open.is_none());
+
+        assert!(tap("a"));
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(active(&rig), Some(ConvId::new("a")));
+
+        // Too late, though nothing drew in between: forgotten.
+        assert!(tap("b"));
+        rig.app.shell_logic(&h.ctx);
+        let waiting = rig.app.held_open.as_mut().and_then(|h| h.waiting.as_mut());
+        waiting.expect("waiting").0 -= OPEN_WAIT_MS;
+        apply(&mut rig, loaded(&["a", "b", "h"]));
+        assert_eq!(active(&rig), Some(ConvId::new("a")));
+
+        // Another account's hidden chats are not this one's.
+        apply(&mut rig, ClientEvent::LoggedOut { reason: None });
+        rig.signed_in();
+        rig.pump();
+        assert!(!rig.app.model().lock().state().hidden_known());
     }
 
     #[test]

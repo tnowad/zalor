@@ -259,17 +259,19 @@ The screens ask `zalor_ui::platform::Platform` (set by `apps/zalor-android/src/p
 done by `FileActions.java`). No storage permission is used.
 
 - Attach: the system photo picker (Android 13; the document picker before), and the document
-  picker for files. Picks and shares are copied into `cacheDir/shared/in` (1 GiB a file, 50 a
-  time), which is emptied when the app starts. A copy also goes when its upload ends or the
+  picker for files. Picks and shares are copied into `cacheDir/shared/in` (1 GiB a file, 2 GiB and
+  50 files a time; a batch over the total is refused whole), which is emptied when the app starts. A copy also goes when its upload ends or the
   share picker is cancelled.
 - "Save to Downloads" and "Save to gallery" add to MediaStore (`Download/zalor`,
   `Pictures/zalor`, `Movies/zalor`; Android 10, a save dialog before); "Save as" asks where.
 - Open and share go through an `androidx.core` `FileProvider` that exposes only
   `cacheDir/shared/out` (copies, deleted after a day).
 - Other apps can share text and files to zalor, which asks which chats get them. Only `content:`
-  URIs of other apps are read.
+  URIs of other apps are read. What is shared while nobody is signed in waits five minutes, and
+  signing out drops it.
 - Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
-  composer). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
+  composer; a picture zalor itself copied is read from its own file, until the app's process
+  ends). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.
 - A message's menu and the picture viewer say "Share" where the desktop says "Show in folder".
 
 What the app does for the phone:

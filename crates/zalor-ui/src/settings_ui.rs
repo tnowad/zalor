@@ -441,7 +441,7 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
         ui,
         &tf(
             "applock.row_hint",
-            &[("key", crate::app_lock_ui::cmd_name())],
+            &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
         ),
     );
 }

@@ -77,6 +77,14 @@ pub(crate) fn plain_escape(input: &egui::InputState) -> bool {
 impl UiApp {
     /// What is open, topmost first.
     pub(crate) fn layers(&self, ctx: &egui::Context) -> Vec<Layer> {
+        // Behind the lock nothing moves: Back answers the lock screen's question, or leaves.
+        if self.lock.is_locked() {
+            #[cfg(any(target_os = "android", target_arch = "wasm32", test))]
+            let asking = self.lock.asking_logout();
+            #[cfg(not(any(target_os = "android", target_arch = "wasm32", test)))]
+            let asking = false;
+            return asking.then_some(Layer::Dialog).into_iter().collect();
+        }
         let mut layers = Vec::new();
         let mut add = |open: bool, layer| {
             if open {
@@ -98,8 +106,8 @@ impl UiApp {
 
         let core = self.model.lock();
         let state = core.state();
-        // Nothing below shows behind the lock or the login screen.
-        if !matches!(state.session(), Session::SignedIn(_)) || self.lock.is_locked() {
+        // Nothing below shows behind the login screen.
+        if !matches!(state.session(), Session::SignedIn(_)) {
             return layers;
         }
         let in_messages = matches!(
