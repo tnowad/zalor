@@ -1,11 +1,14 @@
 //! What the signed-in account's tasks share: caches, names and arriving messages.
 
+use std::cell::Cell;
+
 use super::{
     Arc, ClientEvent, ConvId, GroupMsg, HistoryStore, Live, MsgId, MutexGuard, Names, PoisonError,
     Profile, RECENT_MESSAGES, StoredConversation, SyncPhase, SyncStatus, ThreadKind, Timestamp,
     Transport, UserId, WeakUnboundedSender, autodl, blocking, call, emit_to, group_cards, is_self,
     look_up_users, map, resolve_users, social, text_now_for, to_group_msg,
 };
+use zalo_realtime::ChatMessage;
 
 impl<T: Transport + 'static> Live<T> {
     pub(in crate::real) fn emit(&self, event: ClientEvent) {
@@ -339,12 +342,25 @@ impl<T: Transport + 'static> Live<T> {
         }
     }
 
+    /// A realtime message that could not be read: the model keeps it aside as it came and
+    /// tells the user.
+    pub(in crate::real) fn unreadable(&self, m: &ChatMessage) {
+        log::warn!("a realtime message could not be read and is set aside");
+        self.emit(ClientEvent::MessageUnreadable {
+            conv: map::conv_id(m.thread, &m.thread_id),
+            msg: MsgId::new(m.msg_id.as_str()),
+            // The content beside the item: decrypting replaces only the former.
+            raw: serde_json::json!({"item": m.raw, "content": m.content}).to_string(),
+        });
+    }
+
     /// A realtime message: model event, sender name, delivery receipt.
     pub(in crate::real) fn message(
         self: &Arc<Self>,
         thread: ThreadKind,
         thread_id: &str,
         g: GroupMsg,
+        shown: &Cell<bool>,
     ) {
         let conv = map::conv_id(thread, thread_id);
         log::debug!(
@@ -375,6 +391,7 @@ impl<T: Transport + 'static> Live<T> {
                 message,
             });
         }
+        shown.set(true);
         self.resolve_notices(&conv, std::slice::from_ref(&g));
         if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {
             self.remember([&g]);
