@@ -76,6 +76,7 @@ pub(super) fn realtime_events(
                 activity,
                 client_id,
                 at: now,
+                on_pc: t.is_pc,
             };
             match &t.activity {
                 TypingActivity::Typing => vec![started(Activity::Typing, None)],

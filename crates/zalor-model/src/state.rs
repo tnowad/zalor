@@ -1415,7 +1415,8 @@ impl State {
                 activity,
                 client_id,
                 at,
-            } => self.typing_started(&conv, user, activity, client_id, at),
+                on_pc,
+            } => self.typing_started(&conv, user, activity, client_id, at, on_pc),
             ClientEvent::TypingStopped {
                 conv,
                 user,

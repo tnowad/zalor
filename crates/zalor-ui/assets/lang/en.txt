@@ -1916,3 +1916,4 @@ search.clear_history = Delete all
 search.history_paused = Your search history is not being saved.
 banners.group_notify_off = Message notifications from groups are off.
 search.settings = Settings
+typing.on_pc = on computer

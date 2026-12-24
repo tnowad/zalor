@@ -140,6 +140,8 @@ pub enum ClientEvent {
         /// The `clientId` of a file send, to match [`ClientEvent::TypingStopped`].
         client_id: Option<String>,
         at: Timestamp,
+        /// From Zalo on a computer (`isPC`).
+        on_pc: bool,
     },
     /// `user` cancelled the file send `client_id` (any send when `None`) in `conv`.
     TypingStopped {

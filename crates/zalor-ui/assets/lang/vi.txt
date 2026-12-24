@@ -1916,3 +1916,4 @@ search.clear_history = Xóa tất cả
 search.history_paused = Lịch sử tìm kiếm đang không được lưu.
 banners.group_notify_off = Đang tắt thông báo tin nhắn nhóm.
 search.settings = Cài đặt
+typing.on_pc = trên máy tính
