@@ -66,8 +66,11 @@ Notes on the calls:
   reject 2. `src`: chat bar 1, group board 2, board "+" 3, mention 4, message footer 5. All **B**.
 - **`pinAct`.** On create: 0 = do not pin, 1 = pin. On update: 2 = leave as is (the default),
   1 = pin, 0 = unpin. **B**.
-- **Not sent by zalor.** `repeatRule` and `onlyMe` are sent only behind a remote flag (**I**:
-  `reminder.enabled`), so zalor never sends them and offers no "Only me" or custom repeat.
+- **`repeatRule` and `onlyMe`.** PC's `ReminderExtra` flag (module `RQ3F`) is on in the release
+  build's default config, so zalor sends both with every reminder as PC does: `repeatRule` is
+  `""` or `["RRULE:FREQ=...;INTERVAL=1;[BYDAY=MO,..;]"]` as a string, `onlyMe` 0/1 (also
+  `params.onlyMe: 1` when set). Yearly is `repeat` 4, weekly on chosen days `repeat` 2 with
+  `BYDAY`. Read back from `repeatRule` or `repeatData`. **B**, not tried on the wire.
 - **Empty reminder list.** `listReminder` with no reminders answers `error_code -1`, `data "[]"`
   (**V**, capture). `api::group_tools::is_empty_list` maps that to an empty list.
 
@@ -193,13 +196,14 @@ itself is rendered by the message-types work.
 The title is "Create reminder" / "Tạo nhắc hẹn", or "Edit reminder" / "Chỉnh sửa nhắc hẹn".
 The fields are:
 - **Content:** "Content" / "Nội dung", up to 3000 characters.
-- **Reminder type:** "Everyone" or "Only me", shown behind a remote flag. zalor omits it.
+- **Reminder type:** "Everyone" or "Only me" (`only_me.enabled`, on by default). zalor offers
+  it in groups.
 - **Time chips:** "In 15 minutes", "In 30 minutes" (the default), "9:00 tomorrow" and "Other".
   "Other" opens a date-time picker.
 - **Repeat:** none, daily, weekly, weekly on chosen days, monthly or yearly.
 
-PC has **no emoji or colour picker**: every reminder gets "⏰" and colour -16245706. zalor keeps
-the emoji of a reminder it edits. "Other" is typed as `dd/mm/yyyy` and `HH:MM` in local time.
+PC has **no emoji or colour picker**: every reminder gets "⏰" and colour -16245706. Android has
+an icon picker; zalor offers a few icons and keeps the emoji of a reminder it edits. "Other" is typed as `dd/mm/yyyy` and `HH:MM` in local time.
 
 ### 3.4 Repeat computation (`zalor_model::group_tools::next_occurrence`)
 
@@ -209,8 +213,10 @@ This function returns the first occurrence at or after a given time (**I**: the 
   no DST.
 - **Monthly:** the same day of month and the same local wall time. When a month is shorter, the
   occurrence falls on its last day.
+- **Weekly on chosen days:** the first chosen weekday at the start's time, not before the start.
+- **Yearly:** like monthly, twelve months at a time (29 February falls on the 28th).
 - **None:** the start, if it has not passed yet.
-- **Custom:** not computed.
+- **Custom** (a rule zalor does not understand): not computed, and an edit must pick another.
 
 ### 3.5 Answers (**B**)
 

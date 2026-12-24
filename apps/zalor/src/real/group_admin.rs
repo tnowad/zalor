@@ -334,6 +334,19 @@ async fn group_command<T: Transport + 'static>(
             api_.call_api(&LeaveGroup { grid, silent }, codec).await?;
             AdminEvent::Left { conv: conv.clone() }
         }
+        AdminCommand::HandOverAndLeave { user, silent, .. } => {
+            let call = ChangeGroupOwner {
+                grid: grid.clone(),
+                new_owner: user.as_str().to_owned(),
+            };
+            api_.call_api(&call, codec).await?;
+            live.emit(ClientEvent::GroupAdmin(AdminEvent::OwnerChanged {
+                conv: conv.clone(),
+                owner: user,
+            }));
+            api_.call_api(&LeaveGroup { grid, silent }, codec).await?;
+            AdminEvent::Left { conv: conv.clone() }
+        }
         AdminCommand::Disband { .. } => {
             api_.call_api(&DisperseGroup { grid }, codec).await?;
             AdminEvent::Left { conv: conv.clone() }

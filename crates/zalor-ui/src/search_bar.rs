@@ -253,6 +253,9 @@ impl SearchBar {
                 state.display_name(id).to_owned()
             })
         });
+        if state.community_restricted(conv) {
+            senders.retain(|(id, _)| Some(id) == me.as_ref() || state.role_of(conv, id).is_admin());
+        }
         if own_chat {
             self.filter.sender = None;
             self.filter.mention = None;

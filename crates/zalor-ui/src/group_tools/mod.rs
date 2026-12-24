@@ -11,6 +11,7 @@
 //! [`ToolKind::Note`]. Polls and notes are refused outside groups, as Zalo PC only offers them
 //! there.
 
+pub mod board;
 pub mod cards;
 pub mod forms;
 mod poll_form;
@@ -38,6 +39,10 @@ pub enum ToolKind {
 /// An open tool dialog.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToolDialog {
+    Board {
+        conv: ConvId,
+        view: board::BoardView,
+    },
     CreatePoll {
         conv: ConvId,
         form: PollForm,
@@ -90,6 +95,7 @@ impl ToolDialog {
                 emoji: r.emoji.clone(),
                 time: TimeInput::at(r.start, Quick::Other),
                 repeat: r.repeat,
+                only_me: r.only_me,
                 error: None,
             },
         }
@@ -166,12 +172,20 @@ pub enum Intent {
         conv: ConvId,
         poll: PollId,
     },
+    Share {
+        conv: ConvId,
+        poll: PollId,
+    },
     Respond {
         conv: ConvId,
         id: String,
         accept: bool,
     },
     RemoveReminder {
+        conv: ConvId,
+        id: String,
+    },
+    AddToCalendar {
         conv: ConvId,
         id: String,
     },
@@ -265,6 +279,11 @@ impl GroupToolsUi {
                     ),
                     _ => None,
                 };
+                // Who has not voted needs the member list.
+                if let ToolDialog::Poll { conv, .. } = &dialog {
+                    let command = core.state_mut().request_group_members(conv);
+                    core.dispatch_all(command);
+                }
                 self.dialog = Some(dialog);
                 follow
             }
@@ -294,6 +313,12 @@ impl GroupToolsUi {
                     poll,
                 }))
             }
+            Intent::Share { conv, poll } => {
+                Some(zalor_model::Command::GroupTools(ToolCommand::SharePoll {
+                    conv,
+                    poll,
+                }))
+            }
             Intent::Respond { conv, id, accept } => core
                 .state_mut()
                 .group_tools_mut()
@@ -302,6 +327,10 @@ impl GroupToolsUi {
                 .state_mut()
                 .group_tools_mut()
                 .remove_reminder(&conv, &id),
+            Intent::AddToCalendar { conv, id } => {
+                add_to_calendar(core, &conv, &id, now);
+                None
+            }
             Intent::Reload { conv } => core.state_mut().group_tools_mut().load(&conv, true),
             Intent::DismissDue(i) => {
                 core.state_mut().group_tools_mut().dismiss_due(i);
@@ -323,7 +352,7 @@ impl GroupToolsUi {
             self.loaded_for = active;
         }
         if let Some(dialog) = &mut self.dialog {
-            let keep_open = matches!(dialog, ToolDialog::Poll { .. });
+            let keep_open = matches!(dialog, ToolDialog::Poll { .. } | ToolDialog::Board { .. });
             let outcome = forms::show(ctx, dialog, core.state(), time_fmt::now());
             if let ToolDialog::CreatePoll { form, .. } = dialog {
                 self.poll_settings_open = form.settings_open;
@@ -348,6 +377,21 @@ impl GroupToolsUi {
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+fn add_to_calendar(core: &ModelCore, conv: &ConvId, id: &str, now: Timestamp) {
+    let board = core.state().group_tools().board(conv);
+    let Some(r) = board.and_then(|b| b.reminder(id)) else {
+        return;
+    };
+    let ics = r.to_ics(time::utc_offset_s(), now);
+    if let Err(e) = crate::files::open_calendar_file(&ics) {
+        log::warn!("could not write the calendar file: {e}");
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn add_to_calendar(_: &ModelCore, _: &ConvId, _: &str, _: Timestamp) {}
 
 /// Cards for due reminders, bottom right, until dismissed.
 fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {

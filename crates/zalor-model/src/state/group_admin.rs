@@ -40,6 +40,12 @@ impl State {
         self.group_admin.info(conv).is_some_and(|i| i.community)
     }
 
+    /// A community that hides its member list from the account: it may not call the group, and
+    /// its search picks only the owner's, the deputies' and the account's own messages.
+    pub fn community_restricted(&self, conv: &ConvId) -> bool {
+        self.is_community(conv) && !self.may(conv, Action::ViewMembers)
+    }
+
     /// Whether the account may `action` in `conv` under its settings.
     pub fn may(&self, conv: &ConvId, action: Action) -> bool {
         self.my_role(conv).may(action, &self.group_settings(conv))
@@ -94,6 +100,10 @@ impl State {
                 me.may_manage(what, self.role_of(conv, user))
             }
             AdminCommand::TransferOwner { conv, user } => {
+                Some(user) != self.account().map(|a| &a.user_id)
+                    && me.may_manage(Manage::TransferOwner, self.role_of(conv, user))
+            }
+            AdminCommand::HandOverAndLeave { conv, user, .. } => {
                 Some(user) != self.account().map(|a| &a.user_id)
                     && me.may_manage(Manage::TransferOwner, self.role_of(conv, user))
             }

@@ -106,9 +106,9 @@ pub(super) fn command(shared: &Arc<Shared>, command: AdminCommand) {
             link,
             outcome: JoinOutcome::Waiting,
         },
-        AdminCommand::Leave { conv, .. } | AdminCommand::Disband { conv } => {
-            AdminEvent::Left { conv }
-        }
+        AdminCommand::Leave { conv, .. }
+        | AdminCommand::Disband { conv }
+        | AdminCommand::HandOverAndLeave { conv, .. } => AdminEvent::Left { conv },
     };
     shared.emit(ClientEvent::GroupAdmin(event));
 }

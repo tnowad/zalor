@@ -279,6 +279,12 @@ impl InfoPanel {
         }
         let mut open = std::mem::take(&mut self.boards);
         self.section(ui, t("info.group_board"), |ui| {
+            if info_row(ui, icons::FILE, t("info.open_board"), None) {
+                intents.push(Intent::Open(group_tools::ToolDialog::Board {
+                    conv: conv.clone(),
+                    view: group_tools::board::BoardView::default(),
+                }));
+            }
             for (key, icon, label) in [
                 ("reminders", icons::ALARM, t("info.reminder_board")),
                 ("notes", icons::FILE, t("info.note_pin_poll")),

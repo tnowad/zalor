@@ -11,6 +11,7 @@ use zalor_model::group_tools::{
 };
 use zalor_model::{ConvId, State, Timestamp};
 
+use super::forms::{WEEKDAY_KEYS, repeat_label};
 use super::time::{utc_offset_s, when};
 use super::{Intent, ToolDialog, ToolKind};
 use crate::{icons, theme};
@@ -457,13 +458,22 @@ pub enum ReminderAction {
     Delete,
     /// Who joined / declined.
     Details,
+    /// Open it in the system's calendar app.
+    Calendar,
 }
 
 /// `"Weekly · next 09:00 08/12/2026"`.
 pub fn schedule_text(r: &Reminder, now: Timestamp) -> String {
     let mut text = when(r.start);
     if r.repeat != Repeat::None {
-        text = format!("{text} · {}", r.repeat.label());
+        text = format!("{text} · {}", repeat_label(r.repeat));
+        if let Repeat::WeeklyOn(days) = r.repeat {
+            let days: Vec<&str> = (0..7)
+                .filter(|i| days & (1 << i) != 0)
+                .map(|i| t(WEEKDAY_KEYS[i]))
+                .collect();
+            text = format!("{text} ({})", days.join(", "));
+        }
         if let Some(next) = r.next(now, utc_offset_s())
             && next != r.start
         {
@@ -495,8 +505,15 @@ pub fn reminder_card(
             .size(12.0)
             .color(p.text_secondary),
     );
+    if group && r.only_me {
+        ui.label(
+            RichText::new(t("tools.only_me"))
+                .size(12.0)
+                .color(p.text_secondary),
+        );
+    }
     ui.horizontal_wrapped(|ui| {
-        if group {
+        if group && !r.only_me {
             let joined = r.my_response == ReminderResponse::Accepted;
             let declined = r.my_response == ReminderResponse::Declined;
             if ui
@@ -521,6 +538,16 @@ pub fn reminder_card(
                 action = Some(ReminderAction::Details);
             }
         }
+        // A rule zalor does not understand would be lost.
+        if cfg!(not(target_arch = "wasm32"))
+            && r.repeat != Repeat::Custom
+            && ui
+                .small_button(t("tools.to_calendar"))
+                .on_hover_text(t("tools.to_calendar_hint"))
+                .clicked()
+        {
+            action = Some(ReminderAction::Calendar);
+        }
         if ui
             .small_button(format!("{} {}", icons::PENCIL_SIMPLE, t("tools.edit")))
             .clicked()
@@ -533,44 +560,8 @@ pub fn reminder_card(
         {
             action = Some(ReminderAction::Delete);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if ui
-            .small_button(format!(
-                "{} {}",
-                icons::CALENDAR_BLANK,
-                t("tools.export_ics")
-            ))
-            .on_hover_text(t("tools.export_ics_hint"))
-            .clicked()
-        {
-            export_ics(ui.ctx(), r);
-        }
     });
     action
-}
-
-/// Asks where to put the reminder's calendar file and writes it, on a thread of its own.
-#[cfg(not(target_arch = "wasm32"))]
-fn export_ics(ctx: &egui::Context, r: &Reminder) {
-    let content = zalor_model::ics::reminder_ics(r);
-    let ctx = ctx.clone();
-    let spawned = std::thread::Builder::new()
-        .name("zalor-ics-dialog".into())
-        .spawn(move || {
-            let picked = rfd::FileDialog::new()
-                .set_file_name("reminder.ics")
-                .add_filter("iCalendar", &["ics"])
-                .save_file();
-            if let Some(path) = picked
-                && let Err(e) = std::fs::write(&path, content)
-            {
-                log::warn!("cannot write the calendar file: {e}");
-            }
-            ctx.request_repaint();
-        });
-    if let Err(e) = spawned {
-        log::warn!("cannot open the file dialog: {e}");
-    }
 }
 
 /// A note row: pin mark, up to three lines of text, who edited it. Returns `true` when clicked
@@ -733,6 +724,7 @@ pub fn reminder_intent(conv: &ConvId, r: &Reminder, action: ReminderAction) -> I
         },
         ReminderAction::Edit => Intent::Open(ToolDialog::edit_reminder(&conv, r)),
         ReminderAction::Delete => Intent::Open(ToolDialog::ConfirmDelete { conv, id }),
+        ReminderAction::Calendar => Intent::AddToCalendar { conv, id },
         ReminderAction::Details => Intent::Open(ToolDialog::ReminderInfo { conv, id }),
     }
 }

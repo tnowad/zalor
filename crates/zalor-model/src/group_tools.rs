@@ -87,6 +87,19 @@ pub struct PollResults {
 }
 
 impl Poll {
+    /// Who of `members` has not voted. `None` when the voters are not known (anonymous polls,
+    /// results still hidden, or a poll listing fewer voters than the server counts).
+    pub fn not_voted<'a>(&self, members: &'a [UserId]) -> Option<Vec<&'a UserId>> {
+        if self.anonymous || !self.results().visible {
+            return None;
+        }
+        let voted: HashSet<&UserId> = self.options.iter().flat_map(|o| &o.voters).collect();
+        if voted.len() < usize::try_from(self.voter_count).unwrap_or(usize::MAX) {
+            return None;
+        }
+        Some(members.iter().filter(|m| !voted.contains(m)).collect())
+    }
+
     /// Open for votes at `now`: not locked and before the deadline.
     pub fn is_open(&self, now: Timestamp) -> bool {
         !self.closed && self.deadline.is_none_or(|d| now < d)
@@ -295,28 +308,75 @@ impl PollDraft {
 
 // ---- reminders ---------------------------------------------------------------------------------
 
-/// How a reminder repeats (Zalo `repeat`).
+/// How a reminder repeats (Zalo `repeat` and `repeatRule`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Repeat {
     #[default]
     None,
     Daily,
     Weekly,
+    /// Weekly on the chosen days (bit 0 = Monday .. bit 6 = Sunday).
+    WeeklyOn(u8),
     Monthly,
-    /// `repeat` 4 with a `repeatRule` (PC's yearly and "weekly on days"). Shown, not computed.
+    Yearly,
+    /// A rule zalor does not understand. Shown, not computed, and not sent back.
     Custom,
 }
 
-impl Repeat {
-    pub const ALL: [Self; 4] = [Self::None, Self::Daily, Self::Weekly, Self::Monthly];
+/// The `BYDAY` names, Monday first.
+const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 
+impl Repeat {
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Daily,
+        Self::Weekly,
+        Self::WeeklyOn(0),
+        Self::Monthly,
+        Self::Yearly,
+    ];
+
+    /// The `repeat` number alone; 4 is yearly, as Zalo PC reads it.
     pub fn from_wire(v: i64) -> Self {
         match v {
             1 => Self::Daily,
             2 => Self::Weekly,
             3 => Self::Monthly,
-            4 => Self::Custom,
+            4 => Self::Yearly,
             _ => Self::None,
+        }
+    }
+
+    /// `repeat` and the first rule of `repeatRule` / `repeatData` (`RRULE:FREQ=...;BYDAY=...;`,
+    /// empty when there is none). `start_weekday` (0 = Monday) tells plain weekly from a choice
+    /// of days.
+    pub fn from_rule(repeat: i64, rule: &str, start_weekday: u8) -> Self {
+        let Some(body) = rule.strip_prefix("RRULE:") else {
+            return Self::from_wire(repeat);
+        };
+        let (mut freq, mut days) = ("", 0_u8);
+        for part in body.split(';') {
+            match part.split_once('=') {
+                Some(("FREQ", v)) => freq = v,
+                Some(("INTERVAL", v)) if v != "1" => return Self::Custom,
+                Some(("BYDAY", v)) => {
+                    for d in v.split(',') {
+                        match WEEKDAYS.iter().position(|w| *w == d.trim()) {
+                            Some(i) => days |= 1 << i,
+                            None => return Self::Custom,
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        match freq {
+            "DAILY" => Self::Daily,
+            "WEEKLY" if days == 0 || days == 1 << (start_weekday % 7) => Self::Weekly,
+            "WEEKLY" => Self::WeeklyOn(days),
+            "MONTHLY" => Self::Monthly,
+            "YEARLY" => Self::Yearly,
+            _ => Self::Custom,
         }
     }
 
@@ -324,20 +384,33 @@ impl Repeat {
         match self {
             Self::None => 0,
             Self::Daily => 1,
-            Self::Weekly => 2,
+            Self::Weekly | Self::WeeklyOn(_) => 2,
             Self::Monthly => 3,
-            Self::Custom => 4,
+            Self::Yearly | Self::Custom => 4,
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::None => "Does not repeat",
-            Self::Daily => "Daily",
-            Self::Weekly => "Weekly",
-            Self::Monthly => "Monthly",
-            Self::Custom => "Custom repeat",
+    /// The rule of `repeatRule`, empty for none (and for [`Repeat::Custom`]).
+    pub fn rule(self) -> String {
+        let (freq, days) = match self {
+            Self::None | Self::Custom => return String::new(),
+            Self::Daily => ("DAILY", 0),
+            Self::Weekly => ("WEEKLY", 0),
+            Self::WeeklyOn(days) => ("WEEKLY", days),
+            Self::Monthly => ("MONTHLY", 0),
+            Self::Yearly => ("YEARLY", 0),
+        };
+        let mut rule = format!("RRULE:FREQ={freq};INTERVAL=1;");
+        let chosen: Vec<&str> = (0..7)
+            .filter(|i| days & (1 << i) != 0)
+            .map(|i| WEEKDAYS[i])
+            .collect();
+        if !chosen.is_empty() {
+            rule.push_str("BYDAY=");
+            rule.push_str(&chosen.join(","));
+            rule.push(';');
         }
+        rule
     }
 }
 
@@ -376,21 +449,6 @@ fn days_in_month(y: i64, m: i64) -> i64 {
     next - days_from_civil(y, m, 1)
 }
 
-/// The `n`th monthly occurrence of `start_local` (ms in local wall time): same day of month and
-/// time, on the month's last day when the month is shorter.
-/// `at` as `yyyymmddThhmmssZ`.
-pub(crate) fn utc_stamp(at: Timestamp) -> String {
-    let ms = at.millis();
-    let (y, m, d) = civil_from_days(ms.div_euclid(DAY_MS));
-    let s = ms.rem_euclid(DAY_MS) / 1000;
-    format!(
-        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
-        s / 3600,
-        s / 60 % 60,
-        s % 60
-    )
-}
-
 fn add_months(start_local: i64, n: i64) -> i64 {
     let days = start_local.div_euclid(DAY_MS);
     let time = start_local.rem_euclid(DAY_MS);
@@ -399,6 +457,13 @@ fn add_months(start_local: i64, n: i64) -> i64 {
     let (ny, nm) = (months.div_euclid(12), months.rem_euclid(12) + 1);
     let nd = d.min(days_in_month(ny, nm));
     days_from_civil(ny, nm, nd) * DAY_MS + time
+}
+
+/// The weekday (0 = Monday) of an instant in the zone `utc_offset_s`.
+pub fn weekday(at: Timestamp, utc_offset_s: i32) -> u8 {
+    let days = (at.millis() + i64::from(utc_offset_s) * 1000).div_euclid(DAY_MS);
+    // 1970-01-01 was a Thursday.
+    u8::try_from((days + 3).rem_euclid(7)).unwrap_or(0)
 }
 
 /// The first occurrence of a reminder at or after `after`.
@@ -414,20 +479,33 @@ pub fn next_occurrence(
     utc_offset_s: i32,
 ) -> Option<Timestamp> {
     let (s, a) = (start.millis(), after.millis());
+    if let Repeat::WeeklyOn(days) = repeat {
+        // The first chosen day at the start's time that is not before the start or `after`.
+        let mut t = s + (a - s).max(0).div_euclid(DAY_MS) * DAY_MS;
+        for _ in 0..16 {
+            if t >= a && days & (1 << weekday(Timestamp(t), utc_offset_s)) != 0 {
+                return Some(Timestamp(t));
+            }
+            t += DAY_MS;
+        }
+        return None;
+    }
     if s >= a {
         return Some(start);
     }
     let step = match repeat {
-        Repeat::None | Repeat::Custom => return None,
+        Repeat::None | Repeat::Custom | Repeat::WeeklyOn(_) => return None,
         Repeat::Daily => DAY_MS,
         Repeat::Weekly => 7 * DAY_MS,
-        Repeat::Monthly => {
+        Repeat::Monthly | Repeat::Yearly => {
+            // 29 February falls on the 28th in other years.
+            let months = if repeat == Repeat::Yearly { 12 } else { 1 };
             let off = i64::from(utc_offset_s) * 1000;
             let local = s + off;
-            // A month is at least 28 days: start from a guess that is not past the answer.
-            let mut n = (a - s) / (31 * DAY_MS);
+            // A step is at most 31 days a month: start from a guess that is not past the answer.
+            let mut n = (a - s) / (months * 31 * DAY_MS);
             loop {
-                let t = add_months(local, n) - off;
+                let t = add_months(local, n * months) - off;
                 if t >= a {
                     return Some(Timestamp(t));
                 }
@@ -437,6 +515,37 @@ pub fn next_occurrence(
     };
     let k = (a - s + step - 1) / step;
     Some(Timestamp(s + k * step))
+}
+
+/// A TEXT value of iCalendar (RFC 5545 3.3.11).
+fn ics_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c != '\r')
+        .map(|c| match c {
+            '\\' => "\\\\".to_owned(),
+            ';' => "\\;".to_owned(),
+            ',' => "\\,".to_owned(),
+            '\n' => "\\n".to_owned(),
+            c if c.is_control() => " ".to_owned(),
+            c => c.to_string(),
+        })
+        .collect()
+}
+
+/// A content line ending in CRLF, folded so no part is longer than 75 bytes.
+fn ics_fold(line: &str) -> String {
+    let mut out = String::new();
+    let mut len = 0;
+    for c in line.chars() {
+        if len + c.len_utf8() > 75 {
+            out.push_str("\r\n ");
+            len = 1;
+        }
+        out.push(c);
+        len += c.len_utf8();
+    }
+    out.push_str("\r\n");
+    out
 }
 
 /// The account's answer to a group reminder.
@@ -471,6 +580,8 @@ pub struct Reminder {
     /// The first occurrence.
     pub start: Timestamp,
     pub repeat: Repeat,
+    /// Only the creator is reminded (`onlyMe`).
+    pub only_me: bool,
     /// Groups only: people who joined / declined, and the account's answer.
     pub accepted: u32,
     pub declined: u32,
@@ -478,6 +589,57 @@ pub struct Reminder {
 }
 
 impl Reminder {
+    /// An iCalendar file of this reminder, with local ("floating") times so weekly days stay
+    /// the days that were picked.
+    pub fn to_ics(&self, utc_offset_s: i32, stamp: Timestamp) -> String {
+        let id: String = self
+            .id
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let local = |t: Timestamp| {
+            let ms = t.millis() + i64::from(utc_offset_s) * 1000;
+            let (y, m, d) = civil_from_days(ms.div_euclid(DAY_MS));
+            let s = ms.rem_euclid(DAY_MS) / 1000;
+            format!(
+                "{y:04}{m:02}{d:02}T{:02}{:02}{:02}",
+                s / 3600,
+                s / 60 % 60,
+                s % 60
+            )
+        };
+        let mut lines = vec![
+            "BEGIN:VCALENDAR".to_owned(),
+            "VERSION:2.0".to_owned(),
+            "PRODID:-//zalor//reminder//EN".to_owned(),
+            "BEGIN:VEVENT".to_owned(),
+            format!("UID:{id}@zalor"),
+            format!(
+                "DTSTAMP:{}Z",
+                local(Timestamp(stamp.millis() - i64::from(utc_offset_s) * 1000))
+            ),
+            format!("DTSTART:{}", local(self.start)),
+            format!("SUMMARY:{}", ics_text(&self.title)),
+        ];
+        let rule = self.repeat.rule();
+        if let Some(rule) = rule.strip_prefix("RRULE:") {
+            lines.push(format!("RRULE:{}", rule.trim_end_matches(';')));
+        }
+        lines.extend(
+            [
+                "BEGIN:VALARM",
+                "ACTION:DISPLAY",
+                "DESCRIPTION:Reminder",
+                "TRIGGER:PT0S",
+                "END:VALARM",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ]
+            .map(str::to_owned),
+        );
+        lines.iter().map(|l| ics_fold(l)).collect()
+    }
+
     pub fn next(&self, after: Timestamp, utc_offset_s: i32) -> Option<Timestamp> {
         next_occurrence(self.start, self.repeat, after, utc_offset_s)
     }
@@ -505,6 +667,7 @@ pub struct ReminderDraft {
     pub emoji: String,
     pub at: Timestamp,
     pub repeat: Repeat,
+    pub only_me: bool,
 }
 
 impl ReminderDraft {
@@ -586,6 +749,11 @@ pub enum ToolCommand {
         poll: PollId,
     },
     LockPoll {
+        conv: ConvId,
+        poll: PollId,
+    },
+    /// Post the poll into its group's chat again.
+    SharePoll {
         conv: ConvId,
         poll: PollId,
     },
@@ -1301,5 +1469,113 @@ mod tests {
         });
         assert!(tools.load(&conv, false).is_none());
         assert!(tools.load(&conv, true).is_some());
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+
+    // 2026-12-07 09:00 UTC was a Monday.
+    const MONDAY_9: i64 = 1_796_634_000_000;
+
+    #[test]
+    fn rules_round_trip() {
+        for r in [
+            Repeat::Daily,
+            Repeat::Weekly,
+            Repeat::WeeklyOn(0b10001),
+            Repeat::Monthly,
+            Repeat::Yearly,
+        ] {
+            assert_eq!(Repeat::from_rule(r.to_wire(), &r.rule(), 1), r);
+        }
+        assert_eq!(Repeat::None.rule(), "");
+        // Weekly on the start's own day is plain weekly.
+        assert_eq!(
+            Repeat::from_rule(2, "RRULE:FREQ=WEEKLY;BYDAY=TU;", 1),
+            Repeat::Weekly
+        );
+        assert_eq!(Repeat::from_rule(4, "", 0), Repeat::Yearly);
+        assert_eq!(
+            Repeat::from_rule(4, "RRULE:FREQ=DAILY;INTERVAL=3;", 0),
+            Repeat::Custom
+        );
+    }
+
+    #[test]
+    fn chosen_days_and_years_come_round() {
+        let start = Timestamp(MONDAY_9);
+        assert_eq!(weekday(start, 0), 0);
+        let mon_fri = Repeat::WeeklyOn(0b10001);
+        let after = |d: i64| Timestamp(MONDAY_9 + d * DAY_MS);
+        assert_eq!(next_occurrence(start, mon_fri, after(1), 0), Some(after(4)));
+        assert_eq!(next_occurrence(start, mon_fri, after(5), 0), Some(after(7)));
+        // Not before the start, and only on a chosen day.
+        let wed = Repeat::WeeklyOn(0b100);
+        assert_eq!(next_occurrence(start, wed, after(-30), 0), Some(after(2)));
+        assert_eq!(
+            next_occurrence(start, Repeat::Yearly, after(1), 0),
+            Some(after(365))
+        );
+    }
+}
+
+#[cfg(test)]
+mod not_voted_tests {
+    use super::*;
+
+    #[test]
+    fn lists_members_without_a_vote_only_when_voters_are_known() {
+        let members = [UserId::new("a"), UserId::new("b")];
+        let mut poll = Poll {
+            options: vec![PollOption {
+                votes: 1,
+                voters: vec![UserId::new("a")],
+                ..PollOption::default()
+            }],
+            voter_count: 1,
+            ..Poll::default()
+        };
+        assert_eq!(poll.not_voted(&members), Some(vec![&members[1]]));
+        poll.voter_count = 2;
+        assert_eq!(poll.not_voted(&members), None);
+        poll.voter_count = 1;
+        poll.anonymous = true;
+        assert_eq!(poll.not_voted(&members), None);
+    }
+}
+
+#[cfg(test)]
+mod ics_tests {
+    use super::*;
+
+    #[test]
+    fn a_reminder_becomes_a_calendar_event() {
+        let r = Reminder {
+            id: "../7".into(),
+            title: "Họp, nhóm;\nphòng \\2".into(),
+            // 2026-12-07 09:00 UTC.
+            start: Timestamp(1_796_634_000_000),
+            repeat: Repeat::WeeklyOn(0b10001),
+            ..Reminder::default()
+        };
+        let ics = r.to_ics(7 * 3600, Timestamp(1_796_634_000_000));
+        assert!(ics.contains("UID:7@zalor\r\n"), "{ics}");
+        assert!(ics.contains("DTSTAMP:20261207T090000Z\r\n"), "{ics}");
+        assert!(ics.contains("DTSTART:20261207T160000\r\n"), "{ics}");
+        assert!(
+            ics.contains("SUMMARY:Họp\\, nhóm\\;\\nphòng \\\\2\r\n"),
+            "{ics}"
+        );
+        assert!(
+            ics.contains("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR\r\n"),
+            "{ics}"
+        );
+        assert!(
+            ics_fold(&"á".repeat(80))
+                .split("\r\n")
+                .all(|l| l.len() <= 75)
+        );
     }
 }

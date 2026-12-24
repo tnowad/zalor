@@ -78,6 +78,14 @@ impl NewGroupDialog {
         }
     }
 
+    /// The dialog with `user` picked already.
+    pub fn with_member(user: UserId, name: String) -> Self {
+        Self {
+            picked: vec![(user, name)],
+            ..Self::default()
+        }
+    }
+
     /// Phone numbers to look up.
     pub fn take_lookup(&mut self) -> Option<Vec<String>> {
         self.phones.take()

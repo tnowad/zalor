@@ -141,6 +141,8 @@ pub enum ContactsAction {
     MarkSeen,
     AcceptInvite(String),
     DeclineInvite(String),
+    /// Decline and stop invitations from that group.
+    BlockInvite(String),
     /// Ask why, then report the chat (the chat list's dialog).
     Report(ConvId),
     /// Ask, then delete the chat (the chat list's dialog).
@@ -552,6 +554,7 @@ impl ContactsView {
                 ContactsAction::MarkSeen => state.mark_requests_seen(),
                 ContactsAction::AcceptInvite(group) => state.accept_invite(&group),
                 ContactsAction::DeclineInvite(group) => state.decline_invite(&group, false),
+                ContactsAction::BlockInvite(group) => state.decline_invite(&group, true),
                 // Reported from the profile dialog: the chat list's report dialog, here.
                 ContactsAction::Report(chat) => {
                     self.report

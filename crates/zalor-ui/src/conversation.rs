@@ -212,7 +212,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
     }
 
-    actions.extend(header_buttons(ui, state, direct, calls, chrome));
+    let restricted = state.community_restricted(&c.id);
+    actions.extend(header_buttons(ui, state, direct, calls, restricted, chrome));
     actions
 }
 
@@ -255,6 +256,7 @@ fn header_buttons(
     state: &State,
     direct: bool,
     calls: bool,
+    restricted: bool,
     chrome: Chrome,
 ) -> Vec<ConversationAction> {
     use crate::widgets::{paint_panel_toggle, paint_users_plus, thin_glyph, thin_icon_button};
@@ -298,8 +300,9 @@ fn header_buttons(
         // A group call goes to the whole group (`docs/re/calls.md` §10).
         if calls {
             use crate::widgets::icon_button;
-            let idle = state.call().is_none();
+            let idle = state.call().is_none() && !restricted;
             let hint = match (idle, direct) {
+                (false, _) if restricted => t("conv.call_admins_only"),
                 (false, _) => t("conv.call_running"),
                 (true, true) => t("conv.voice_call"),
                 (true, false) => t("group_call.voice_call"),
@@ -308,6 +311,7 @@ fn header_buttons(
                 actions.push(ConversationAction::Call);
             }
             let hint = match (idle, direct) {
+                (false, _) if restricted => t("conv.call_admins_only"),
                 (false, _) => t("conv.call_running"),
                 (true, true) => t("conv.video_call"),
                 (true, false) => t("group_call.video_call"),

@@ -384,6 +384,12 @@ pub enum AdminCommand {
     Disband {
         conv: ConvId,
     },
+    /// The owner makes `user` the owner, then leaves; nothing is left if the handover fails.
+    HandOverAndLeave {
+        conv: ConvId,
+        user: UserId,
+        silent: bool,
+    },
     /// The community analyzer's figures.
     Analyze {
         conv: ConvId,
@@ -409,6 +415,7 @@ impl AdminCommand {
             | Self::DisableLink { conv }
             | Self::Leave { conv, .. }
             | Self::Disband { conv }
+            | Self::HandOverAndLeave { conv, .. }
             | Self::Analyze { conv } => Some(conv),
             Self::PreviewLink { .. } | Self::JoinLink { .. } => None,
         }
@@ -432,7 +439,7 @@ impl AdminCommand {
                 AdminWhat::Link
             }
             Self::JoinLink { .. } => AdminWhat::Join,
-            Self::Leave { .. } => AdminWhat::Leave,
+            Self::Leave { .. } | Self::HandOverAndLeave { .. } => AdminWhat::Leave,
             Self::Disband { .. } => AdminWhat::Disband,
         }
     }

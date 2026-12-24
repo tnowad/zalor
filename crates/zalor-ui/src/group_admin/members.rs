@@ -15,6 +15,8 @@ use crate::{icons, modal, picker, theme};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Members,
+    /// The owner and deputies.
+    Admins,
     Requests,
     Blocked,
 }
@@ -117,6 +119,7 @@ impl MembersDialog {
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             ui.selectable_value(&mut self.tab, Tab::Members, t("gadmin.tab_members"));
+            ui.selectable_value(&mut self.tab, Tab::Admins, t("gadmin.tab_admins"));
             if admin {
                 let label = tf("gadmin.tab_requests", &[("n", &pending.to_string())]);
                 ui.selectable_value(&mut self.tab, Tab::Requests, label);
@@ -127,9 +130,13 @@ impl MembersDialog {
         ui.add_space(4.0);
         ui.separator();
         error_line(ui, error);
-        let tab = if admin { self.tab } else { Tab::Members };
+        let tab = match self.tab {
+            Tab::Admins => Tab::Admins,
+            tab if admin => tab,
+            _ => Tab::Members,
+        };
         match tab {
-            Tab::Members => self.members_tab(ui, state, out),
+            Tab::Members | Tab::Admins => self.members_tab(ui, state, out),
             Tab::Requests => self.requests_tab(ui, state, out),
             Tab::Blocked => self.blocked_tab(ui, state, out),
         }
@@ -141,7 +148,10 @@ impl MembersDialog {
         ui.add_space(6.0);
         picker::search_field(ui, &mut self.search, t("gadmin.search_members"));
         ui.add_space(6.0);
-        let (rows, hidden) = member_rows(state, &self.conv, &self.search);
+        let (mut rows, hidden) = member_rows(state, &self.conv, &self.search);
+        if self.tab == Tab::Admins {
+            rows.retain(|r| r.role.is_admin());
+        }
         if state.composer().members(&self.conv).is_none() {
             ui.add_space(12.0);
             ui.vertical_centered(|ui| ui.weak(t("common.loading")));

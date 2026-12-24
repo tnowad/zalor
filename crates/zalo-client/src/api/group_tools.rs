@@ -407,6 +407,25 @@ pub struct TopicParams {
     pub extra: Map<String, Value>,
 }
 
+/// `repeatRule` on the wire: `["RRULE:..."]` as a string, `""` without a rule.
+fn rule_list(rule: &str) -> String {
+    if rule.is_empty() {
+        String::new()
+    } else {
+        Value::from(vec![rule]).to_string()
+    }
+}
+
+/// `{title}`, plus `onlyMe: 1` for a reminder that is only the creator's.
+fn topic_params(title: &str, reminder: Option<&(String, bool)>) -> Params {
+    let p = Params::new().with("title", title);
+    if reminder.is_some_and(|(_, only_me)| *only_me) {
+        p.with("onlyMe", 1)
+    } else {
+        p
+    }
+}
+
 /// A topic to create or update on a group board: a note (`start_time` -1)
 /// or a reminder (`start_time` set).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,6 +441,8 @@ pub struct TopicDraft {
     pub repeat: i64,
     /// `pinAct`: see [`PIN_NONE`], [`PIN_YES`], [`PIN_KEEP`].
     pub pin_act: i64,
+    /// Reminders only: `(repeatRule, onlyMe)`, sent as PC does.
+    pub reminder: Option<(String, bool)>,
 }
 
 impl TopicDraft {
@@ -436,6 +457,7 @@ impl TopicDraft {
             title: title.into(),
             repeat: REPEAT_NONE,
             pin_act: if pin { PIN_YES } else { PIN_NONE },
+            reminder: None,
         }
     }
 
@@ -455,11 +477,29 @@ impl TopicDraft {
             title: title.into(),
             repeat,
             pin_act: PIN_NONE,
+            reminder: Some((String::new(), false)),
         }
     }
 
+    /// The `repeatRule` (a JSON list, empty for none) and audience of a reminder.
+    #[must_use]
+    pub fn with_rule(mut self, rule: &str, only_me: bool) -> Self {
+        self.reminder = Some((rule_list(rule), only_me));
+        self
+    }
+
     fn params_json(&self) -> String {
-        Params::new().with("title", self.title.as_str()).to_json()
+        topic_params(&self.title, self.reminder.as_ref()).to_json()
+    }
+
+    /// Adds `repeatRule, onlyMe` of a reminder.
+    fn rule_params(&self, p: Params) -> Params {
+        match &self.reminder {
+            Some((rule, only_me)) => p
+                .with("repeatRule", rule.as_str())
+                .with("onlyMe", i64::from(*only_me)),
+            None => p,
+        }
     }
 }
 
@@ -495,18 +535,20 @@ impl ApiCall for CreateTopic {
     fn params(&self, info: &ClientInfo) -> Option<Params> {
         let d = &self.draft;
         Some(
-            Params::new()
-                .with("grid", self.group_id.as_str())
-                .with("type", d.kind)
-                .with("color", d.color)
-                .with("emoji", d.emoji.as_str())
-                .with("startTime", d.start_time)
-                .with("duration", d.duration)
-                .with("params", d.params_json())
-                .with("repeat", d.repeat)
-                .with("src", self.src)
-                .with("imei", info.imei.as_str())
-                .with("pinAct", d.pin_act),
+            d.rule_params(
+                Params::new()
+                    .with("grid", self.group_id.as_str())
+                    .with("type", d.kind)
+                    .with("color", d.color)
+                    .with("emoji", d.emoji.as_str())
+                    .with("startTime", d.start_time)
+                    .with("duration", d.duration)
+                    .with("params", d.params_json())
+                    .with("repeat", d.repeat)
+                    .with("src", self.src)
+                    .with("imei", info.imei.as_str()),
+            )
+            .with("pinAct", d.pin_act),
         )
     }
 }
@@ -533,18 +575,20 @@ impl ApiCall for UpdateTopic {
     fn params(&self, info: &ClientInfo) -> Option<Params> {
         let d = &self.draft;
         Some(
-            Params::new()
-                .with("grid", self.group_id.as_str())
-                .with("type", d.kind)
-                .with("color", d.color)
-                .with("emoji", d.emoji.as_str())
-                .with("startTime", d.start_time)
-                .with("duration", d.duration)
-                .with("params", d.params_json())
-                .with("topicId", self.topic_id.as_str())
-                .with("repeat", d.repeat)
-                .with("imei", info.imei.as_str())
-                .with("pinAct", d.pin_act),
+            d.rule_params(
+                Params::new()
+                    .with("grid", self.group_id.as_str())
+                    .with("type", d.kind)
+                    .with("color", d.color)
+                    .with("emoji", d.emoji.as_str())
+                    .with("startTime", d.start_time)
+                    .with("duration", d.duration)
+                    .with("params", d.params_json())
+                    .with("topicId", self.topic_id.as_str())
+                    .with("repeat", d.repeat)
+                    .with("imei", info.imei.as_str()),
+            )
+            .with("pinAct", d.pin_act),
         )
     }
 }
@@ -874,6 +918,9 @@ pub struct UserReminderDraft {
     pub start_time: i64,
     pub title: String,
     pub repeat: i64,
+    /// `repeatRule`'s one rule, empty for none.
+    pub rule: String,
+    pub only_me: bool,
 }
 
 /// `objectData` of a 1-1 reminder: `{toUid, creatorUid, type, color, emoji,
@@ -888,9 +935,14 @@ fn user_reminder_object(d: &UserReminderDraft, creator_uid: &str, tail: &Params)
         .with("emoji", d.emoji.as_str())
         .with("startTime", d.start_time)
         .with("duration", NO_TIME)
-        .with_ordered("params", &Params::new().with("title", d.title.as_str()))
+        .with_ordered(
+            "params",
+            &topic_params(&d.title, Some(&(String::new(), d.only_me))),
+        )
         .with("needPin", false)
-        .with("repeat", d.repeat);
+        .with("repeat", d.repeat)
+        .with("repeatRule", rule_list(&d.rule))
+        .with("onlyMe", i64::from(d.only_me));
     for key in tail.keys().map(str::to_owned).collect::<Vec<_>>() {
         if let Some(v) = tail.get(&key) {
             p.set(key, v.clone());
@@ -1292,6 +1344,8 @@ mod tests {
                 "topicId",
                 "repeat",
                 "imei",
+                "repeatRule",
+                "onlyMe",
                 "pinAct"
             ]
         );
@@ -1305,6 +1359,22 @@ mod tests {
             }),
             ["grid", "topicId", "imei"]
         );
+    }
+
+    #[test]
+    fn custom_repeats_and_only_me_go_as_pc_sends_them() {
+        let draft = TopicDraft::reminder("Họp", "⏰", 1_700_000_000_000, REPEAT_WEEKLY)
+            .with_rule("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR;", true);
+        let params = CreateTopic::new("9", draft).params(&info()).unwrap();
+        assert_eq!(
+            params.get("params"),
+            Some(&json!(r#"{"title":"Họp","onlyMe":1}"#))
+        );
+        assert_eq!(
+            params.get("repeatRule"),
+            Some(&json!(r#"["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR;"]"#))
+        );
+        assert_eq!(params.get("onlyMe"), Some(&json!(1)));
     }
 
     #[test]
@@ -1339,6 +1409,8 @@ mod tests {
             start_time: 1_700_000_000_000,
             title: "Gọi mẹ".into(),
             repeat: REPEAT_DAILY,
+            rule: String::new(),
+            only_me: false,
         };
         let create = CreateUserReminder {
             draft: draft.clone(),
@@ -1347,7 +1419,7 @@ mod tests {
         };
         assert_eq!(
             json(&create),
-            r#"{"objectData":"{\"toUid\":\"7\",\"creatorUid\":\"1\",\"type\":0,\"color\":-16245706,\"emoji\":\"⏰\",\"startTime\":1700000000000,\"duration\":-1,\"params\":{\"title\":\"Gọi mẹ\"},\"needPin\":false,\"repeat\":1,\"src\":1}","imei":"imei-test"}"#
+            r#"{"objectData":"{\"toUid\":\"7\",\"creatorUid\":\"1\",\"type\":0,\"color\":-16245706,\"emoji\":\"⏰\",\"startTime\":1700000000000,\"duration\":-1,\"params\":{\"title\":\"Gọi mẹ\"},\"needPin\":false,\"repeat\":1,\"repeatRule\":\"\",\"onlyMe\":0,\"src\":1}","imei":"imei-test"}"#
         );
         let update = UpdateUserReminder {
             reminder_id: "r1".into(),
@@ -1357,7 +1429,7 @@ mod tests {
         let object = update.params(&info()).unwrap();
         let object = object.get("objectData").and_then(Value::as_str).unwrap();
         assert!(
-            object.ends_with(r#""repeat":1,"reminderId":"r1"}"#),
+            object.ends_with(r#""repeat":1,"repeatRule":"","onlyMe":0,"reminderId":"r1"}"#),
             "{object}"
         );
         assert_eq!(

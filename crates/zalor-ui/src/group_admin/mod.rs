@@ -120,6 +120,8 @@ pub(crate) struct Out {
     pub older: Option<ConvId>,
     /// Messages (conversation, row) the storage view deletes for the account only.
     pub delete: Vec<(ConvId, u64)>,
+    /// Mute this group instead of leaving it.
+    pub mute: Option<ConvId>,
 }
 
 /// A red error line, when there is one.
@@ -168,6 +170,7 @@ pub struct GroupAdminUi {
     pick: Option<Receiver<Vec<PathBuf>>>,
     /// A file the storage view asked to open.
     open_file: Option<(String, String)>,
+    mutes: Vec<crate::mute::MuteRequest>,
 }
 
 impl GroupAdminUi {
@@ -202,7 +205,14 @@ impl GroupAdminUi {
                 Dialog::Link(link::LinkDialog::new(conv))
             }
             Request::JoinLink(link) => Dialog::Join(link::JoinDialog::new(link)),
-            Request::Leave(conv) => Dialog::Confirm(confirm::Confirm::leave(conv)),
+            Request::Leave(conv) => {
+                // The owner picks who takes over.
+                if core.state().my_role(&conv) == zalor_model::group_admin::Role::Owner {
+                    let roster = core.state_mut().request_group_members(&conv);
+                    core.dispatch_all(roster);
+                }
+                Dialog::Confirm(confirm::Confirm::leave(conv))
+            }
             Request::Disband(conv) => {
                 Dialog::Confirm(confirm::Confirm::Disband { conv, busy: false })
             }
@@ -284,12 +294,24 @@ impl GroupAdminUi {
             let delete = core.state_mut().delete_for_me(&conv, uid);
             core.dispatch_all(delete);
         }
+        if let Some(conv) = out.mute {
+            self.mutes.push(crate::mute::MuteRequest {
+                conv: conv.to_string(),
+                choice: Some(crate::mute::MuteChoice::Forever),
+                exceptions: None,
+            });
+        }
         if let Some(next) = out.open {
             self.dialog = Some(next);
         } else if out.close {
             self.dialog = None;
             self.error = None;
         }
+    }
+
+    /// Mutes asked for in the leave dialog.
+    pub(crate) fn take_mutes(&mut self) -> Vec<crate::mute::MuteRequest> {
+        std::mem::take(&mut self.mutes)
     }
 
     /// A picked photo becomes the group's picture.

@@ -33,7 +33,7 @@ impl State {
     /// Calls group `conv` (voice, or video). `None` when a call runs or `conv` is no group.
     pub fn start_group_call(&mut self, conv: &ConvId, video: bool) -> Option<Command> {
         self.account()?;
-        if self.call.is_some() {
+        if self.call.is_some() || self.community_restricted(conv) {
             return None;
         }
         let c = self.conversations.get(conv)?;
