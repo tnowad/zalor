@@ -4,6 +4,7 @@
 //! ([`State::take_rejected`]). Needs `panic = "unwind"` (the crate refuses to build without it,
 //! except on the web). Aborts, such as a stack overflow or running out of memory, are not caught.
 
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::State;
@@ -11,8 +12,11 @@ use crate::domain::{Conversation, IncomingMessage, Message, MessageBody};
 use crate::ids::{ConvId, MsgId};
 use crate::segments::CloudSegment;
 
-/// The most set-aside messages held until a writer takes them.
-const MAX_REJECTED: usize = 32;
+/// The most set-aside messages held until a writer takes them, by number and by size.
+const MAX_REJECTED: usize = 2048;
+const MAX_REJECTED_BYTES: usize = 16 << 20;
+/// The most messages told apart for the count the user is shown.
+const MAX_SEEN: usize = 4096;
 
 /// What could not be applied.
 #[derive(Clone, PartialEq, Eq)]
@@ -30,6 +34,25 @@ zalo_redact::redacted_debug!(
     }
 );
 
+impl Rejected {
+    /// Roughly what it holds in memory.
+    fn size(&self) -> usize {
+        match self {
+            Self::Live { message, .. } => 512 + message.body.preview_text().len(),
+        }
+    }
+}
+
+/// The messages that could not be shown, as far as the user has not been told.
+#[derive(Clone, Default)]
+pub(super) struct Unshown {
+    /// Each is counted once, however often it comes back.
+    seen: HashSet<(ConvId, MsgId)>,
+    count: u32,
+    /// Set aside and then dropped to stay within the limits.
+    lost: u32,
+}
+
 /// What a message may change, as it was before.
 pub(super) struct Before {
     row: Option<Conversation>,
@@ -46,12 +69,43 @@ impl State {
         std::mem::take(&mut self.rejected)
     }
 
+    /// The messages that could not be shown since this was last dismissed, and how many set
+    /// aside were then dropped. `None` when there is nothing to say.
+    pub fn unshown(&self) -> Option<(u32, u32)> {
+        let Unshown { count, lost, .. } = self.unshown;
+        (count > 0 || lost > 0).then_some((count, lost))
+    }
+
+    pub fn dismiss_unshown(&mut self) {
+        self.unshown.count = 0;
+        self.unshown.lost = 0;
+    }
+
+    /// `dropped` set-aside messages were thrown away to stay within the limits.
+    pub fn note_unkept(&mut self, dropped: u32) {
+        self.unshown.lost = self.unshown.lost.saturating_add(dropped);
+    }
+
+    pub(super) fn note_unshown(&mut self, conv: &ConvId, id: &MsgId) {
+        if self.unshown.seen.len() == MAX_SEEN {
+            self.unshown.seen.clear();
+        }
+        if self.unshown.seen.insert((conv.clone(), id.clone())) {
+            self.unshown.count = self.unshown.count.saturating_add(1);
+        }
+    }
+
     pub(super) fn reject(&mut self, rejected: Rejected) {
         log::warn!("a message could not be applied and was set aside");
-        if self.rejected.len() == MAX_REJECTED {
-            self.rejected.remove(0);
+        match &rejected {
+            Rejected::Live { conv, message } => self.note_unshown(conv, &message.server_id),
         }
         self.rejected.push(rejected);
+        let mut size: usize = self.rejected.iter().map(Rejected::size).sum();
+        while self.rejected.len() > MAX_REJECTED || size > MAX_REJECTED_BYTES {
+            size -= self.rejected.remove(0).size();
+            self.note_unkept(1);
+        }
     }
 
     pub(super) fn before(&self, conv: &ConvId, message: &IncomingMessage) -> Before {
@@ -216,6 +270,32 @@ mod tests {
             has_older: false,
         });
         assert_eq!(state_of_a(&s).1, before.1);
+    }
+
+    #[test]
+    fn the_user_is_told_once_per_message_and_of_what_was_dropped() {
+        let mut s = signed_in();
+        assert_eq!(s.unshown(), None);
+        let page = |s: &mut State| {
+            s.apply(ClientEvent::HistoryLoaded {
+                conv: conv("a"),
+                messages: vec![incoming("8", "alice", 80, PANIC_SEAM)],
+                has_older: false,
+            });
+        };
+        page(&mut s);
+        page(&mut s);
+        assert_eq!(s.unshown(), Some((1, 0)), "the same one again");
+        receive(&mut s, incoming("2", "alice", 200, PANIC_SEAM));
+        assert_eq!(s.unshown(), Some((2, 0)));
+        s.dismiss_unshown();
+        assert_eq!(s.unshown(), None);
+        for i in 0..=MAX_REJECTED {
+            receive(&mut s, incoming(&format!("9{i}"), "alice", 300, PANIC_SEAM));
+        }
+        let count = u32::try_from(MAX_REJECTED).unwrap() + 1;
+        assert_eq!(s.unshown(), Some((count, 2)));
+        assert_eq!(s.take_rejected().len(), MAX_REJECTED);
     }
 
     #[test]

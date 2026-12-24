@@ -399,11 +399,15 @@ impl Disk {
     }
 
     /// Puts away what the model could not apply, into the folder's set-aside files. Each
-    /// leaves `rejected` once it is written.
-    fn set_aside_rejected(&mut self, rejected: &mut Vec<Rejected>) -> io::Result<()> {
+    /// leaves `rejected` once it is written; `dropped` counts the older ones that made room.
+    fn set_aside_rejected(
+        &mut self,
+        rejected: &mut Vec<Rejected>,
+        dropped: &mut u32,
+    ) -> io::Result<()> {
         while let Some(Rejected::Live { conv, message }) = rejected.first() {
             store::private_dir(&self.dir)?;
-            store::keep_aside(&self.dir, conv, message)?;
+            *dropped += store::keep_aside(&self.dir, conv, message)?;
             // A copy that a recall or a deletion has to take away again.
             self.forgotten.remove(conv);
             self.unsynced = true;
@@ -687,10 +691,12 @@ impl Writer {
             (state.changes(), disk.look(state, head))
         };
         // Before the look's files: nothing is acknowledged while one of the two fails.
+        let mut dropped = 0;
         let written = disk
-            .set_aside_rejected(&mut self.rejected)
+            .set_aside_rejected(&mut self.rejected, &mut dropped)
             .and_then(|()| disk.write(look));
         drop(files);
+        model.lock().state_mut().note_unkept(dropped);
         match written {
             Ok(()) => {
                 self.written = Some(changes);

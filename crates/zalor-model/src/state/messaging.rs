@@ -344,7 +344,9 @@ impl State {
             });
             if added.is_none() {
                 self.drop_half_added(conv, &id, before);
+                // Not set aside: the server still has it.
                 log::warn!("a message of a history page could not be applied");
+                self.note_unshown(conv, &id);
             }
         }
         self.prune_window(conv);

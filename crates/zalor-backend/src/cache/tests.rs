@@ -1466,8 +1466,8 @@ fn a_message_that_panics_is_kept_aside_and_does_not_hold_the_queue_back() {
     writer.tick(&model, d.path());
     assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
     let aside = folder(d.path()).join("set-aside");
-    assert_eq!(fs::read_dir(&aside).unwrap().count(), 32, "bounded");
-    assert!(aside.join("39.json").exists() && !aside.join("7.json").exists());
+    assert_eq!(fs::read_dir(&aside).unwrap().count(), 40);
+    assert_eq!(model.lock().state().unshown(), Some((40, 0)));
 
     apply(
         &model,
@@ -1479,6 +1479,22 @@ fn a_message_that_panics_is_kept_aside_and_does_not_hold_the_queue_back() {
     writer.tick(&model, d.path());
     assert_eq!(fs::read_dir(&aside).unwrap().count(), 0);
     assert!(account_paths(d.path(), "me").contains(&folder(d.path())));
+}
+
+/// Beyond the limits the oldest set-aside files go, and are counted.
+#[test]
+fn set_aside_messages_are_limited_by_number_and_size() {
+    let d = dir("aside-limits");
+    let file = |n: u64| d.path().join(format!("{n}.json"));
+    (0..6).for_each(|n| fs::write(file(n), [0; 10]).unwrap());
+    let all: Vec<u64> = (0..6).collect();
+    assert_eq!(store::trim_aside(d.path(), &all, 4, 1_000), 2);
+    assert!(!file(1).exists() && file(2).exists());
+    assert_eq!(store::trim_aside(d.path(), &all[2..], 4, 25), 2);
+    assert!(!file(3).exists() && file(4).exists());
+    // The newest stays, however big.
+    assert_eq!(store::trim_aside(d.path(), &all[4..], 4, 5), 1);
+    assert!(file(5).exists());
 }
 
 /// A cached message that panics while it is restored: it alone is set aside, and the next
