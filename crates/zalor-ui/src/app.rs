@@ -2930,7 +2930,7 @@ mod tests {
         ));
     }
 
-    /// "Log out" on the prompt asks first; Escape (which Back sends) and "No" close the
+    /// "Log out" on the prompt asks first; Back (an Escape) and "No" close the
     /// question only, and "Logout" signs out. With a mouse, and with a finger on a small phone.
     #[test]
     fn expired_session_prompt_logs_out_after_asking() {
@@ -2977,13 +2977,6 @@ mod tests {
                 frame(rig, vec![button(false)]);
                 frame(rig, Vec::new())
             };
-            let escape = egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            };
             rig.signed_in();
             rig.events.send(ClientEvent::SessionExpired);
             rig.pump();
@@ -2995,12 +2988,15 @@ mod tests {
             press(&mut rig, t("applock.logout_no"));
             assert!(!rig.app.expired_logout);
 
+            // The prompt and the question over it take a Back each.
             press(&mut rig, t("account.log_out"));
+            assert_eq!(rig.app.back_depth(&ctx), 2);
             let mut time = 100.0;
-            frame_shapes(&ctx, &mut rig, time, vec![escape]);
+            frame_shapes(&ctx, &mut rig, time, vec![crate::app::escape_key(true)]);
             time += 0.05;
             frame_shapes(&ctx, &mut rig, time, Vec::new());
-            assert!(!rig.app.expired_logout, "Escape closes the question");
+            assert!(!rig.app.expired_logout, "Back closes the question");
+            assert_eq!(rig.app.back_depth(&ctx), 1);
             assert!(rig.app.model().lock().state().session_expired());
             assert!(rig.commands.try_iter().all(|c| c != Command::Logout));
         }

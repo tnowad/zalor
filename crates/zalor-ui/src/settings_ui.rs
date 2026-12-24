@@ -1541,6 +1541,26 @@ mod tests {
     }
 
     #[test]
+    fn the_offer_to_claim_imported_history_fits_a_finger() {
+        let status = BackupStatus {
+            unowned_history: true,
+            ..BackupStatus::default()
+        };
+        for claiming in [false, true] {
+            let mut page = SettingsState {
+                claiming,
+                ..SettingsState::default()
+            };
+            crate::responsive_tests::fits_a_finger("unowned history", |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| backup(ui, &status, &mut page, &mut Vec::new()));
+                });
+            });
+        }
+    }
+
+    #[test]
     fn outcomes_are_worded_in_the_current_language() {
         let mut h = Harness::new(Page::Sync);
         let cases = [

@@ -175,6 +175,14 @@ impl VoiceRecorder {
         }
     }
 
+    /// [`Self::stop`] into an output that plays nothing, and plays the preview.
+    #[cfg(test)]
+    pub(crate) fn play_preview_for_test(&mut self) {
+        let _ = self.stop(Box::new(zalor_audio::FakeOutput::default()));
+        let player = self.preview.as_mut().and_then(|p| p.player.as_mut());
+        player.expect("a preview").play().expect("the fake plays");
+    }
+
     /// Ends the recording and encodes it.
     fn finish(&mut self) -> Outcome {
         let Some(a) = self.active.take() else {

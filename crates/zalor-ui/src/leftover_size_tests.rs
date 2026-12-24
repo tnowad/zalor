@@ -327,6 +327,16 @@ fn the_discard_recording_question_fits_a_finger() {
     });
 }
 
+#[test]
+fn the_expired_session_prompt_and_its_question_fit_a_finger() {
+    fits_a_finger("expired session", |ui| {
+        crate::dialogs::session_expired(ui.ctx());
+    });
+    fits_a_finger("log out question", |ui| {
+        crate::app_lock_ui::confirm_logout(ui.ctx(), "test-logout-confirm");
+    });
+}
+
 fn group(conv: &ConvId) -> Conversation {
     Conversation::new(
         conv.clone(),

@@ -14,6 +14,7 @@
 - Accepting a call from its notification while zalor is locked answers only after unlocking.
 - A reply typed on a desktop notification while zalor is locked now says that it was not sent.
 - Android: a voice recording releases the microphone as soon as the app goes to the background.
+- Locking zalor while its window is in the tray pauses a voice preview that is playing.
 
 ## 0.1.1-nightly.20261224.1
 

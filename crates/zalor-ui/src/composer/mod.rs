@@ -413,6 +413,12 @@ impl Composer {
             .start_with(conv, zalor_audio::Recorder::new(capture, Box::new(())));
     }
 
+    /// Ends the recording and plays its preview, without a speaker.
+    #[cfg(test)]
+    pub(crate) fn play_preview_for_test(&mut self) {
+        self.voice.play_preview_for_test();
+    }
+
     /// Whether a suggestion list or command results show over `conv`'s message box.
     pub fn picker_open(&self, conv: &ConvId) -> bool {
         self.picker.as_ref().is_some_and(|(c, _)| c == conv)

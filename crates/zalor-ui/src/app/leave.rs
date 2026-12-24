@@ -174,11 +174,14 @@ impl UiApp {
     }
 
     /// Releases the microphone while there is no window to show it in: closed to the tray,
-    /// minimized, locked, or (Android) in the background.
+    /// minimized, locked, or (Android) in the background. The lock also pauses a preview that
+    /// is playing: locked from the tray, no frame runs to do it.
     pub(super) fn release_unseen_mic(&mut self) {
         let background = self.model.lock().take_went_to_background();
-        let unseen = background || !self.lifecycle.visible() || self.lock.is_locked();
-        if unseen && self.conversation.composer().mic_live() {
+        let locked = self.lock.is_locked();
+        let unseen = background || !self.lifecycle.visible() || locked;
+        let composer = self.conversation.composer();
+        if unseen && (composer.mic_live() || (locked && composer.recording_needs_bar())) {
             self.conversation.composer_mut().hold_recording();
             self.leaving = None;
         }
@@ -514,6 +517,31 @@ mod tests {
         s.settle();
         assert!(s.rig.commands.try_iter().any(|c| c == Command::AnswerCall));
         assert!(!live(&s) && kept(&s));
+    }
+
+    /// Closed to the tray, a playing preview goes on; locking there pauses it, though no
+    /// frame runs.
+    #[test]
+    fn the_lock_pauses_a_playing_preview_without_a_frame() {
+        let mut s = recording(1000.0);
+        s.rig
+            .app
+            .conversation
+            .composer_mut()
+            .play_preview_for_test();
+        s.rig.app.lifecycle.observe(None, Some(true));
+        let ctx = s.ctx.clone();
+        s.rig.app.shell_logic(&ctx);
+        let playing =
+            |s: &Screen| s.rig.app.conversation.composer().recording_needs_bar() && !live(s);
+        assert!(playing(&s), "hidden alone leaves it playing");
+        let store = Arc::make_mut(&mut s.rig.app.app_prefs.app_lock);
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        let store = store.clone();
+        assert!(s.rig.app.lock.lock_now("me", &store));
+        s.rig.app.shell_logic(&ctx);
+        assert!(!s.rig.app.conversation.composer().recording_needs_bar());
+        assert!(kept(&s));
     }
 
     #[test]
