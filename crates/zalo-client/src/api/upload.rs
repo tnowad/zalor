@@ -27,7 +27,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use md5::{Digest, Md5};
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
@@ -710,14 +709,7 @@ impl SendPhoto {
 }
 
 /// `MD5` of the whole file, lowercase hex (PC: `SparkMD5` over 2 MB slices).
-pub fn md5_hex(data: &[u8]) -> String {
-    let digest = Md5::digest(data);
-    digest.iter().fold(String::with_capacity(32), |mut s, b| {
-        use std::fmt::Write as _;
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
+pub use zalo_proto::md5_hex;
 
 /// `getExtension(name)`: the text after the last dot, or "".
 pub fn extension(file_name: &str) -> &str {

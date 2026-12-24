@@ -18,8 +18,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
+use zalo_proto::md5_hex;
 
 use crate::error::{Error, Result};
 use crate::http::{ClientInfo, DEFAULT_ZPW_VER, native_zpw_type};
@@ -275,10 +275,6 @@ fn uuid_v4() -> Result<String> {
         &h[16..20],
         &h[20..32]
     ))
-}
-
-fn md5_hex(data: &[u8]) -> String {
-    hex(&Md5::digest(data))
 }
 
 fn hex(bytes: &[u8]) -> String {
