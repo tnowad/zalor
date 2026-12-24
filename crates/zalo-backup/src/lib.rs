@@ -45,11 +45,14 @@ pub enum BackupError {
 }
 
 /// One file stored in a backup container.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub data: Vec<u8>,
 }
+
+// The data is the user's message database.
+zalo_redact::redacted_debug!(struct Entry { name });
 
 impl Entry {
     pub fn is_sqlite(&self) -> bool {
@@ -182,14 +185,17 @@ fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
     }
 
     let payload = decompress(&pt[cur.pos..])?;
-    let mut off = 0;
+    let mut off = 0usize;
     toc.into_iter()
         .map(|(name, size)| {
+            let end = off
+                .checked_add(size)
+                .ok_or(BackupError::Truncated("payload"))?;
             let data = payload
-                .get(off..off + size)
+                .get(off..end)
                 .ok_or(BackupError::Truncated("payload"))?
                 .to_vec();
-            off += size;
+            off = end;
             Ok(Entry { name, data })
         })
         .collect()
@@ -338,6 +344,15 @@ mod tests {
             assert!(out[0].is_sqlite());
             assert_eq!(out[1].data, b"hello");
         }
+    }
+
+    #[test]
+    fn debug_of_an_entry_leaves_the_file_out() {
+        let e = Entry {
+            name: "msg.db".into(),
+            data: b"secret".to_vec(),
+        };
+        assert!(!format!("{e:?}").contains("115, 101, 99"));
     }
 
     #[test]
