@@ -1,0 +1,397 @@
+//! A heavy account on generated data, measured without a window, a GPU or a network: 2 000
+//! chats (every third a group of 500), 10 000 people, a cache with the messages of 1 000 chats,
+//! one history of 50 000 messages and many pictures.
+//!
+//! `cargo test -p zalor-backend --release --test perf_heavy -- --ignored --nocapture`
+//! prints the figures. Allocation counts repeat from run to run; wall times do not, so compare
+//! medians of several runs made in one session.
+#![allow(unsafe_code)] // the counting allocator
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+
+use zalor_backend::cache;
+use zalor_model::{
+    Account, Attachment, AttachmentKind, ClientEvent, Command, ConvId, Conversation,
+    ConversationKind, IncomingMessage, ListEvent, MessageBody, MsgId, Preview, Profile, Timestamp,
+    UserId,
+};
+use zalor_ui::{ModelOptions, SharedModel, UiApp};
+
+struct Counting;
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static BYTES: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+
+// SAFETY: forwards to the system allocator; the counters do not touch the memory.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(layout.size() as u64, Relaxed);
+        LIVE.fetch_add(layout.size() as u64, Relaxed);
+        // SAFETY: the caller's contract.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
+        // SAFETY: the caller's contract.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+const CHATS: usize = 2_000;
+const PEOPLE: usize = 10_000;
+const CACHED_CHATS: usize = 1_000;
+const PER_CHAT: usize = 68;
+const HISTORY: usize = 50_000;
+
+/// Runs `f` once and prints its wall time and what it allocated.
+fn measure<R>(label: &str, f: impl FnOnce() -> R) -> R {
+    let (allocs, bytes) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
+    let start = Instant::now();
+    let out = f();
+    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    eprintln!(
+        "PERF {label}: {ms:.3} ms, {} allocations, {} KiB allocated",
+        ALLOCS.load(Relaxed) - allocs,
+        (BYTES.load(Relaxed) - bytes) / 1024
+    );
+    out
+}
+
+fn chat_id(i: usize) -> ConvId {
+    ConvId::new(format!(
+        "{}:{i}",
+        if i.is_multiple_of(3) { "g" } else { "u" }
+    ))
+}
+
+fn message(n: usize, ts: i64) -> IncomingMessage {
+    let body = match n % 20 {
+        7 => MessageBody::Attachment(Attachment {
+            kind: AttachmentKind::Image {
+                width: 1200,
+                height: 900,
+            },
+            name: format!("photo-{n}.jpg"),
+            size: 200_000,
+            url: Some(format!("https://photo.invalid/{n}.jpg")),
+            ..Attachment::default()
+        }),
+        _ => MessageBody::Text(format!(
+            "Tin nhắn số {n}: Tiếng Việt có dấu, một đoạn văn bản đủ dài để xuống dòng."
+        )),
+    };
+    IncomingMessage {
+        server_id: MsgId::new(format!("m{n}")),
+        local_id: None,
+        sender: UserId::new(format!("u{}", n % 7 + 1)),
+        ts: Timestamp(ts),
+        body,
+        reactions: zalor_model::Reactions::default(),
+    }
+}
+
+/// The time of the newest message of chat `i`: chat 0 is the newest.
+fn tip(i: usize) -> i64 {
+    1_700_000_000_000 - i64::try_from(i).unwrap() * 3_600_000
+}
+
+fn model() -> (SharedModel, mpsc::Receiver<Command>) {
+    let (tx, rx) = mpsc::channel();
+    let options = ModelOptions {
+        auto_start_login: false,
+        ..ModelOptions::default()
+    };
+    (SharedModel::new(Box::new(tx), &options), rx)
+}
+
+/// The heavy account, built the way events would build it, and saved as its chat cache.
+fn write_cache(dir: &std::path::Path) -> PathBuf {
+    let (model, _commands) = model();
+    let mut core = model.lock();
+    let state = core.state_mut();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Tôi".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    // As after a finished start: without it the restored chats are withheld.
+    state.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    state.apply(ClientEvent::ProfilesLoaded(
+        (0..PEOPLE)
+            .map(|i| Profile {
+                user_id: UserId::new(format!("u{i}")),
+                display_name: format!("Người dùng số {i} Nguyễn"),
+                avatar_url: Some(format!("https://ava.invalid/{i}.jpg")),
+            })
+            .collect(),
+    ));
+    state.apply(ClientEvent::ConversationsLoaded(
+        (0..CHATS)
+            .map(|i| {
+                let kind = if i.is_multiple_of(3) {
+                    ConversationKind::Group { member_count: 500 }
+                } else {
+                    ConversationKind::Direct {
+                        peer: UserId::new(format!("u{i}")),
+                    }
+                };
+                let mut c =
+                    Conversation::new(chat_id(i), kind, format!("Cuộc trò chuyện {i} Gia Đình"));
+                c.unread = u32::try_from(i % 7).unwrap();
+                c.avatar_url = Some(format!("https://ava.invalid/c{i}.jpg"));
+                c.last_activity = Timestamp(tip(i));
+                c.last_message = Some(Preview {
+                    sender: UserId::new("u1"),
+                    text: format!("tin nhắn cuối cùng {i}"),
+                    ts: Timestamp(tip(i)),
+                });
+                c
+            })
+            .collect(),
+    ));
+    for i in 0..CACHED_CHATS {
+        state.apply(ClientEvent::HistoryLoaded {
+            conv: chat_id(i),
+            messages: (0..PER_CHAT)
+                .map(|n| {
+                    let back = i64::try_from(PER_CHAT - 1 - n).unwrap() * 1_000;
+                    message(i * PER_CHAT + n, tip(i) - back)
+                })
+                .collect(),
+            has_older: true,
+        });
+    }
+    let snapshot = state.snapshot(PER_CHAT).unwrap();
+    let path = cache::path_for(dir, "me").unwrap();
+    cache::save(&path, &snapshot).unwrap();
+    path
+}
+
+/// One write of the background saver after one new message: what it allocates, and the longest
+/// another thread (the UI) waits for the model meanwhile.
+fn saver_write(model: &SharedModel, dir: &std::path::Path) {
+    let saver =
+        cache::CacheSaver::spawn(model.clone(), dir.to_owned(), Some("me".to_owned())).unwrap();
+    // Its first write copies everything, as after a start.
+    std::thread::sleep(Duration::from_secs(3));
+    model.lock().apply(ClientEvent::MessageReceived {
+        conv: chat_id(5),
+        message: message(3_000_000, tip(0) + 100_000),
+    });
+    let stop = Arc::new(AtomicBool::new(false));
+    let probe = {
+        let (model, stop) = (model.clone(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut longest = Duration::ZERO;
+            while !stop.load(Relaxed) {
+                let start = Instant::now();
+                drop(model.lock());
+                longest = longest.max(start.elapsed());
+                std::thread::sleep(Duration::from_micros(50));
+            }
+            longest
+        })
+    };
+    std::thread::sleep(Duration::from_millis(20));
+    // `finish` makes the saver write what changed, then stop.
+    measure("cache saver: one write after one message", || {
+        saver.finish();
+    });
+    stop.store(true, Relaxed);
+    eprintln!(
+        "PERF cache saver: the model was out of reach for {:.3} ms at most",
+        probe.join().unwrap().as_secs_f64() * 1000.0
+    );
+}
+
+struct Frames {
+    ctx: egui::Context,
+    app: UiApp,
+    size: egui::Vec2,
+    time: f64,
+}
+
+impl Frames {
+    fn new(model: SharedModel, size: egui::Vec2) -> Self {
+        let ctx = egui::Context::default();
+        zalor_ui::fonts::install(&ctx);
+        zalor_ui::theme::apply(&ctx);
+        Self {
+            ctx,
+            app: UiApp::new(model),
+            size,
+            time: 0.0,
+        }
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        self.time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let mut output = self.ctx.run_ui(input, |ui| self.app.draw(ui));
+        output.textures_delta.clear();
+    }
+
+    /// The median wall time and allocation count of `n` frames.
+    fn median(&mut self, label: &str, n: usize, events: impl Fn(usize) -> Vec<egui::Event>) {
+        let mut times = Vec::new();
+        let mut allocs = Vec::new();
+        for i in 0..n {
+            let events = events(i);
+            let before = ALLOCS.load(Relaxed);
+            let start = Instant::now();
+            self.frame(events);
+            times.push(start.elapsed());
+            allocs.push(ALLOCS.load(Relaxed) - before);
+        }
+        times.sort_unstable();
+        allocs.sort_unstable();
+        eprintln!(
+            "PERF {label}: {:.3} ms, {} allocations (median of {n} frames)",
+            times[n / 2].as_secs_f64() * 1000.0,
+            allocs[n / 2]
+        );
+    }
+}
+
+fn wheel(delta: f32, at: egui::Pos2) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, delta),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+#[test]
+#[ignore = "a measurement; run with --release --ignored --nocapture"]
+fn perf_heavy_account() {
+    let dir = std::env::temp_dir().join(format!("zalor-perf-heavy-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&dir));
+    let path = write_cache(&dir);
+    eprintln!(
+        "PERF chat cache file: {} KiB",
+        std::fs::metadata(&path).unwrap().len() / 1024
+    );
+
+    // ---- start-up -------------------------------------------------------------------------
+    let live = LIVE.load(Relaxed);
+    let (model, _commands) = model();
+    measure("start-up: restore the cache", || {
+        cache::restore(&model, &dir).unwrap()
+    });
+    eprintln!(
+        "PERF memory: {} KiB held by the restored model",
+        (LIVE.load(Relaxed) - live) / 1024
+    );
+    let size = egui::vec2(1280.0, 800.0);
+    let mut frames = Frames::new(model.clone(), size);
+    measure("start-up: first frame", || frames.frame(Vec::new()));
+    for _ in 0..20 {
+        frames.frame(Vec::new());
+    }
+    frames.median("idle frame, chat list", 31, |_| Vec::new());
+    let list = egui::pos2(150.0, 400.0);
+    frames.median("scrolling frame, chat list", 31, |i| {
+        wheel(if i % 2 == 0 { -400.0 } else { 350.0 }, list)
+    });
+
+    // ---- opening a chat -------------------------------------------------------------------
+    let conv = chat_id(3);
+    measure("open a chat and draw it", || {
+        {
+            let mut core = model.lock();
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+        }
+        frames.frame(Vec::new());
+    });
+    for _ in 0..300 {
+        frames.frame(Vec::new());
+    }
+    frames.median("idle frame, open chat", 31, |_| Vec::new());
+
+    // ---- a burst --------------------------------------------------------------------------
+    measure("burst: apply 1000 messages over 200 chats", || {
+        for n in 0..1_000 {
+            let ts = tip(0) + 1_000 + i64::try_from(n).unwrap();
+            model.lock().apply(ClientEvent::MessageReceived {
+                conv: chat_id(n * 37 % 200),
+                message: message(1_000_000 + n, ts),
+            });
+        }
+    });
+    frames.median("frame after the burst", 5, |_| Vec::new());
+
+    measure("burst: 1000 messages into the model state alone", || {
+        for n in 0..1_000 {
+            let ts = tip(0) + 5_000 + i64::try_from(n).unwrap();
+            model
+                .lock()
+                .state_mut()
+                .apply(ClientEvent::MessageReceived {
+                    conv: chat_id(n * 37 % 200),
+                    message: message(1_100_000 + n, ts),
+                });
+        }
+    });
+
+    measure("status(), which the UI asks for on every frame", || {
+        model.lock().status()
+    });
+
+    // ---- search ---------------------------------------------------------------------------
+    for query in ["nguyen", "so 1234", "khong co gi"] {
+        let core = model.lock();
+        measure(&format!("search {query:?}"), || {
+            zalor_model::search::search(core.state(), query)
+        });
+    }
+
+    // ---- the chat cache -------------------------------------------------------------------
+    let snapshot = measure("cache: snapshot (holds the model lock)", || {
+        model.lock().state().snapshot(PER_CHAT).unwrap()
+    });
+    measure("cache: serialize and write", || {
+        cache::save(&path, &snapshot).unwrap();
+    });
+    eprintln!(
+        "PERF cache: {} KiB per write",
+        std::fs::metadata(&path).unwrap().len() / 1024
+    );
+    drop(snapshot);
+
+    saver_write(&model, &dir);
+
+    // ---- a long history -------------------------------------------------------------------
+    let big = chat_id(1);
+    let history: Vec<IncomingMessage> = (0..HISTORY)
+        .map(|n| message(2_000_000 + n, 1_000_000 + i64::try_from(n).unwrap()))
+        .collect();
+    measure("history: apply 50 000 messages", || {
+        model.lock().apply(ClientEvent::HistoryLoaded {
+            conv: big.clone(),
+            messages: history,
+            has_older: true,
+        });
+    });
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -75,6 +75,8 @@ zalo-realtime = { workspace = true, features = ["testing"] }
 zalo-sync.workspace = true
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 zalor-video = { workspace = true, features = ["testing"] }
+# Headless frames for the heavy-account measurement (tests/perf_heavy.rs).
+egui = { workspace = true }
 
 [lints]
 workspace = true
