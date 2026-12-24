@@ -34,6 +34,30 @@ fn take(ctx: &Context) -> Vec<CardAction> {
     })
 }
 
+/// Whether a link may be handed to the system. Links come from other people (link cards,
+/// attachments, Official Account cards): anything but these would open local files or start
+/// whatever program claims the scheme.
+fn may_open(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto", "tel", "sms"]
+            .iter()
+            .any(|ok| scheme.eq_ignore_ascii_case(ok))
+    })
+}
+
+/// Drops the links of the frame's output that [`may_open`] refuses.
+fn drop_unsafe_links(ctx: &Context) {
+    ctx.output_mut(|o| {
+        o.commands.retain(|c| match c {
+            egui::OutputCommand::OpenUrl(open) if !may_open(&open.url) => {
+                log::warn!("not opening a link that is not a web, mail or phone address");
+                false
+            }
+            _ => true,
+        });
+    });
+}
+
 /// Person and username links a click wanted to open in the browser; they are taken from the
 /// frame's output. Group links belong to `group_admin`.
 fn take_links(ctx: &Context) -> Vec<(String, Link)> {
@@ -146,6 +170,7 @@ impl CardActions {
         for action in take(ctx) {
             nav = self.run(ctx, core, contacts, action).or(nav);
         }
+        drop_unsafe_links(ctx);
         let missed = self.missed_link(core.state());
         if let Some((url, link)) = take_links(ctx).into_iter().next() {
             let who = match link {
@@ -273,6 +298,38 @@ mod tests {
     fn an_sms_body_is_escaped() {
         assert_eq!(sms_url("8", ""), "sms:8");
         assert_eq!(sms_url("8", "a b&c"), "sms:8?body=a%20b%26c");
+    }
+
+    #[test]
+    fn only_web_mail_and_phone_links_reach_the_system() {
+        let ctx = Context::default();
+        for url in [
+            "https://example.com",
+            "HTTP://example.com",
+            "tel:19001000",
+            "file:///etc/passwd",
+            "/usr/bin/xterm",
+            "smb://host/share",
+            "ms-msdt:/id",
+            "zalo://x",
+            "javascript:alert(1)",
+        ] {
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
+        drop_unsafe_links(&ctx);
+        let left: Vec<String> = ctx.output(|o| {
+            o.commands
+                .iter()
+                .filter_map(|c| match c {
+                    egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        assert_eq!(
+            left,
+            ["https://example.com", "HTTP://example.com", "tel:19001000"]
+        );
     }
 
     #[test]

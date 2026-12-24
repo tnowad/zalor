@@ -35,6 +35,8 @@ pub struct ForwardDialog {
 pub fn candidates(state: &State, search: &str) -> Vec<PickRow> {
     let mut chats: Vec<_> = state
         .conversations()
+        // Chats behind the PIN are not offered (nor their names shown).
+        .filter(|c| !state.is_hidden(&c.id))
         .filter(|c| search.trim().is_empty() || matches_search(&c.name, search))
         .collect();
     chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity));
@@ -211,6 +213,17 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].detail, "3 members");
         assert!(candidates(&s, "zzz").is_empty());
+    }
+
+    #[test]
+    fn a_hidden_chat_is_not_offered() {
+        let mut s = state();
+        s.apply(ClientEvent::List(zalor_model::ListEvent::HiddenSet(vec![
+            ConvId::new("g:9"),
+        ])));
+        let names: Vec<String> = candidates(&s, "").into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Bình"]);
+        assert!(candidates(&s, "da nang").is_empty());
     }
 
     #[test]

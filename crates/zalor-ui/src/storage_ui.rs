@@ -558,7 +558,7 @@ impl OpenGate {
             OpenCheck::Confirm { ext } => {
                 self.pending = Some(Pending {
                     url: url.to_owned(),
-                    name: name.to_owned(),
+                    name: zalor_model::storage::disk_name(name),
                     ext,
                     always: false,
                 });

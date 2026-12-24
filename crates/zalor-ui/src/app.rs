@@ -853,8 +853,11 @@ impl UiApp {
         match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
             Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
-                let command = core.state_mut().open_file(&url, &name);
-                core.dispatch_all(command);
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
             }
             None => {}
         }
@@ -1534,6 +1537,12 @@ impl UiApp {
         // reaches them this frame.
         self.qr_scan.show(&ctx);
         self.admin.show(&ctx, core);
+        if let Some((url, name)) = self.admin.take_open_file()
+            && self.open_gate.allows(&self.app_prefs.files, &url, &name)
+        {
+            let command = core.state_mut().open_file(&url, &name);
+            core.dispatch_all(command);
+        }
         self.invite.show(&ctx, core);
         if let Some(conv) = self.invite.take_copy() {
             self.chat_list.open_copy_group(conv);
@@ -2036,7 +2045,13 @@ impl UiApp {
                                     &url,
                                     &name,
                                 );
-                                if let Some(c) = core.state().conversation(conv) {
+                                // Not for a hidden chat: the desktop's media controls
+                                // show the name outside the app.
+                                if let Some(c) = core
+                                    .state()
+                                    .conversation(conv)
+                                    .filter(|_| !core.state().is_hidden(conv))
+                                {
                                     crate::video_viewer::set_artist(&c.name);
                                 }
                                 command

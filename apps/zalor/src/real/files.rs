@@ -117,22 +117,20 @@ pub(super) fn reporter<T: Transport + 'static>(
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
 pub(super) fn safe_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').trim();
-    if cleaned.is_empty() {
-        "download".to_owned()
-    } else {
-        cleaned.chars().take(150).collect()
-    }
+    zalor_model::storage::disk_name(name)
+}
+
+/// Whether the copy downloaded before may be opened or saved for a file now called `name`. The
+/// same link can come again under another name, and only the name was checked before opening
+/// ([`zalor_model::storage::FilePrefs::open_check`]): an `x.exe` must not open as `x.pdf`.
+fn same_type(path: &Path, name: &str) -> bool {
+    let kept = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    zalor_model::storage::extension_of(&kept) == zalor_model::storage::extension_of(name)
+        || zalor_model::storage::FilePrefs::default().open_check(&kept)
+            == zalor_model::storage::OpenCheck::Open
 }
 
 /// `dir/name`, or `dir/stem (n).ext` for the first `n` that does not exist yet.
@@ -216,7 +214,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         // and copies one kept elsewhere.
         let reuse = known
             .clone()
-            .filter(|p| open || p.parent() == Some(dir.as_path()));
+            .filter(|p| (open || p.parent() == Some(dir.as_path())) && same_type(p, &name));
         let bytes = match (&reuse, known) {
             (Some(_), _) => None,
             (None, Some(from)) => {
@@ -471,6 +469,15 @@ mod tests {
         }
         assert!(!stop(&url));
         assert!(path.exists());
+    }
+
+    #[test]
+    fn a_copy_is_not_opened_under_a_name_of_another_type() {
+        let kept = Path::new("/d/invoice.exe");
+        assert!(!same_type(kept, "invoice.pdf"));
+        assert!(same_type(kept, "other.exe"));
+        // A harmless copy may be reused whatever it is now called.
+        assert!(same_type(Path::new("/d/a.jpg"), "photo"));
     }
 
     #[test]

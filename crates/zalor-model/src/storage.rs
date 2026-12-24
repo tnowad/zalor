@@ -24,6 +24,36 @@ pub const AUTO_DOWNLOAD_MAX_BYTES: u64 = 30 * 1024 * 1024;
 /// File types that are never downloaded ahead of time (`new_zrf.blacklist_file_extensions`).
 pub const AUTO_DOWNLOAD_SKIPPED: &[&str] = &["zip"];
 
+/// A character that reorders the text around it, so `fdp.exe` can read as `exe.pdf`.
+fn bidi(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The file name a received file is saved and opened under. A sender picks `name`, so it must
+/// stay one path component and mean the same to the file system as to [`extension_of`]:
+/// separators, reserved and bidirectional-override characters are replaced, leading and
+/// trailing dots and spaces dropped (Windows drops trailing ones, turning `a.exe.` into
+/// `a.exe`), and the length capped.
+pub fn disk_name(name: &str) -> String {
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() || bidi(c) => '_',
+            c => c,
+        })
+        .collect();
+    let capped: String = cleaned.trim_matches(edge).chars().take(150).collect();
+    // The cap can leave a dot or a space at the end again.
+    let capped = capped.trim_end_matches(edge);
+    if capped.is_empty() {
+        "download".to_owned()
+    } else {
+        capped.to_owned()
+    }
+}
+
 /// The lower-case extension of `name` without the dot; empty when there is none.
 pub fn extension_of(name: &str) -> String {
     name.rsplit_once('.')
@@ -97,7 +127,8 @@ impl FilePrefs {
     /// What opening the file `name` should do: no extension, a safe one or a trusted one opens;
     /// anything else asks.
     pub fn open_check(&self, name: &str) -> OpenCheck {
-        let ext = extension_of(name);
+        // Of the name the file gets on disk, not the one the sender wrote.
+        let ext = extension_of(&disk_name(name));
         if ext.is_empty() || file_types::is_safe(&ext) || self.is_trusted(&ext) {
             OpenCheck::Open
         } else {
@@ -315,6 +346,28 @@ mod tests {
         assert_eq!(extension_of("noext"), "");
         assert_eq!(extension_of(".bashrc"), "");
         assert_eq!(extension_of("dir.d/file"), "");
+    }
+
+    #[test]
+    fn a_crafted_name_cannot_slip_past_the_open_question() {
+        let prefs = FilePrefs::default();
+        let long = format!("{}.exe.pdf", "a".repeat(146));
+        for name in [
+            "evil.exe.",
+            "evil.exe . .",
+            long.as_str(),
+            "x.py",
+            "add.xll",
+        ] {
+            assert!(
+                matches!(prefs.open_check(name), OpenCheck::Confirm { .. }),
+                "{name}"
+            );
+        }
+        assert_eq!(disk_name("../../evil.exe."), "_.._evil.exe");
+        assert_eq!(disk_name("fdp\u{202e}.exe"), "fdp_.exe");
+        assert_eq!(disk_name(&long), format!("{}.exe", "a".repeat(146)));
+        assert_eq!(disk_name(" .. "), "download");
     }
 
     #[test]
