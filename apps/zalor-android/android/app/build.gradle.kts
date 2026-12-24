@@ -15,7 +15,8 @@ android {
         minSdk = 26
         // 35, not 36: the edge-to-edge opt-out in the theme stops working at 36.
         targetSdk = 35
-        versionCode = 1
+        // From build-apk.sh: minutes since the epoch of the commit built, so it only goes up.
+        versionCode = providers.gradleProperty("zalorVersionCode").getOrElse("1").toInt()
         versionName = providers.gradleProperty("zalorVersion").getOrElse("dev")
     }
 
@@ -26,4 +27,9 @@ android {
             isDebuggable = false
         }
     }
+}
+
+dependencies {
+    // FileProvider (FileActions.java).
+    implementation("androidx.core:core:1.13.1")
 }

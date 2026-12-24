@@ -711,3 +711,112 @@ fn speaker_layout_gives_the_speaker_the_big_tile() {
         assert!(area.expand(0.5).contains_rect(rects[i]));
     }
 }
+
+// ---- the platform's call controls ---------------------------------------------------------------
+
+thread_local! {
+    static SPEAKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FLIPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+static PLATFORM: crate::CallControls = crate::CallControls {
+    speaker_on: || SPEAKER.get(),
+    set_speaker: |on| SPEAKER.set(on),
+    flip_camera: || FLIPS.set(FLIPS.get() + 1),
+};
+
+/// A finger's tap, so that the sizes stay those of touch mode.
+fn tap(bench: &mut Bench, pos: Pos2) {
+    let finger = |phase| Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![
+        finger(egui::TouchPhase::Start),
+        Event::PointerMoved(pos),
+        button(true),
+    ]);
+    bench.run(vec![
+        finger(egui::TouchPhase::End),
+        button(false),
+        Event::PointerGone,
+    ]);
+    frames(bench, 2);
+}
+
+/// Where the control with the accessible name `name` is, if it is shown.
+fn named(bench: &mut Bench, name: &str) -> Option<egui::Rect> {
+    bench.ctx.enable_accesskit();
+    frames(bench, 1);
+    let update = frames(bench, 1).platform_output.accesskit_update?;
+    update.nodes.iter().find_map(|(_, node)| {
+        let b = node.bounds().filter(|_| node.label() == Some(name))?;
+        #[expect(clippy::cast_possible_truncation, reason = "screen points")]
+        let at = |x: f64, y: f64| egui::pos2(x as f32, y as f32);
+        Some(egui::Rect::from_min_max(at(b.x0, b.y0), at(b.x1, b.y1)))
+    })
+}
+
+#[test]
+fn a_320_wide_video_call_has_the_loudspeaker_in_reach_and_the_camera_switch_in_the_menu() {
+    crate::platform_call::set_test_call_controls(&PLATFORM);
+    let size = vec2(320.0, 568.0);
+    let (mut bench, commands, feed) = setup(size);
+    connected_video_call(&bench);
+    feed.publish(VideoSource::Local, picture(360, 640, [30, 200, 30]));
+    crate::input_mode::set(&bench.ctx, crate::input_mode::InputMode::Touch);
+    frames(&mut bench, 3);
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, size);
+    let speaker = named(&mut bench, "Speaker on").expect("the loudspeaker toggle");
+    assert!(screen.contains_rect(speaker), "{speaker:?}");
+    assert!(speaker.height() >= 43.5, "{speaker:?}");
+    tap(&mut bench, speaker.center());
+    assert!(SPEAKER.get());
+    assert!(named(&mut bench, "Speaker off").is_some());
+    assert_eq!(sent(&commands), []);
+    for label in [icons::DOTS_THREE, "Switch camera"] {
+        let out = frames(&mut bench, 2);
+        let pos = text_at(&out, label).unwrap_or_else(|| panic!("{label}: {:?}", texts(&out)));
+        tap(&mut bench, pos);
+    }
+    assert_eq!(FLIPS.get(), 1);
+}
+
+#[test]
+fn a_320_wide_voice_call_bar_has_the_loudspeaker() {
+    crate::platform_call::set_test_call_controls(&PLATFORM);
+    let size = vec2(320.0, 568.0);
+    let (mut bench, _commands, _feed) = setup(size);
+    for event in [
+        ClientEvent::CallStarted {
+            call_id: 8,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            video: false,
+        },
+        ClientEvent::CallPhase {
+            call_id: 8,
+            phase: CallPhase::Connected,
+            at: Timestamp(time_fmt::now().millis() - 3_000),
+        },
+    ] {
+        apply(&bench, event);
+    }
+    let out = frames(&mut bench, 3);
+    let pos = text_at(&out, "Speaker on").expect("the loudspeaker toggle");
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, size);
+    assert!(screen.contains(pos), "{pos:?}");
+    click(&mut bench, "Speaker on");
+    assert!(SPEAKER.get());
+    click(&mut bench, "Speaker off");
+    assert!(!SPEAKER.get());
+}

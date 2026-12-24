@@ -133,13 +133,24 @@ pub struct CpalIo;
 
 #[cfg(not(feature = "call-audio"))]
 impl AudioIo for CpalIo {
-    /// Lean dev build (`cargo dev`): no audio devices are compiled in.
+    /// Android builds without cpal and still has a side of a call to run (a foreground service).
+    #[cfg(target_os = "android")]
+    fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
+        Some(crate::call_media::CallMedia::start(
+            zalor_model::media_hub::hub().pause_in_calls(),
+        ))
+    }
+
+    /// Lean dev build (`cargo dev`): no cpal; only the platform's own audio, if it has one.
     fn start(
         &mut self,
-        _mic: PcmQueue,
-        _speaker: PcmQueue,
+        mic: PcmQueue,
+        speaker: PcmQueue,
         errors: UnboundedSender<String>,
     ) -> Box<dyn AudioGuard> {
+        if let Some(open) = crate::platform_media::audio() {
+            return open_platform_audio(open, mic, speaker, errors);
+        }
         let _ = errors.send("this build has no audio support (feature call-audio)".to_owned());
         Box::new(())
     }
@@ -166,6 +177,9 @@ impl AudioIo for CpalIo {
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
     ) -> Box<dyn AudioGuard> {
+        if let Some(open) = crate::platform_media::audio() {
+            return open_platform_audio(open, mic, speaker, errors);
+        }
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let spawned = std::thread::Builder::new()
             .name("zalor-audio".into())
@@ -199,6 +213,22 @@ impl AudioIo for CpalIo {
         }
         Box::new(stop_tx)
     }
+}
+
+/// The platform's own capture and playback (`platform_media`), as an [`AudioGuard`].
+fn open_platform_audio(
+    open: crate::platform_media::AudioOpener,
+    mic: PcmQueue,
+    speaker: PcmQueue,
+    errors: UnboundedSender<String>,
+) -> Box<dyn AudioGuard> {
+    Box::new(open(
+        mic,
+        speaker,
+        Box::new(move |e| {
+            let _ = errors.send(e);
+        }),
+    ))
 }
 
 /// How the errors of a sound card or camera that does not open begin; those get a dialog, the

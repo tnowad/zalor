@@ -93,6 +93,8 @@ pub(crate) fn items(
     }
     #[cfg(not(target_arch = "wasm32"))]
     group_avatar_item(ui, state, conv, m, actions);
+    #[cfg(not(target_arch = "wasm32"))]
+    platform_items(ui, state.sharing_blocked(conv), m, actions);
     let Some(text) = text_of(m) else {
         return;
     };
@@ -109,6 +111,61 @@ pub(crate) fn items(
     {
         actions.push(LogAction::Remind(m.uid));
         ui.close();
+    }
+}
+
+/// "Share" and "Save to gallery" on an attachment, where there is a platform (a phone).
+#[cfg(not(target_arch = "wasm32"))]
+fn platform_items(ui: &mut egui::Ui, blocked: bool, m: &Message, actions: &mut Vec<LogAction>) {
+    let MessageBody::Attachment(a) = &m.body else {
+        return;
+    };
+    let Some(url) = a.viewer_url() else {
+        return;
+    };
+    if crate::platform::get().is_none() {
+        return;
+    }
+    // A photo's `name` is its caption: the file is named as in the link.
+    let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
+        url.split(['?', '#'])
+            .next()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|n| n.contains('.'))
+            .unwrap_or("download")
+            .to_owned()
+    } else {
+        a.name.clone()
+    };
+    for &(action, key) in platform_actions(a.kind, blocked) {
+        if ui.button(t(key)).clicked() {
+            actions.push(LogAction::FileAction {
+                url: url.to_owned(),
+                name: name.clone(),
+                action,
+            });
+            ui.close();
+        }
+    }
+}
+
+/// What [`platform_items`] offers; block sharing keeps photos and videos in their chat.
+#[cfg(not(target_arch = "wasm32"))]
+fn platform_actions(
+    kind: zalor_model::AttachmentKind,
+    blocked: bool,
+) -> &'static [(crate::files::FileAction, &'static str)] {
+    use crate::files::FileAction;
+    const ALL: &[(FileAction, &str)] = &[
+        (FileAction::Share, "platform.share"),
+        (FileAction::SaveToGallery, "platform.save_gallery"),
+    ];
+    if !zalor_model::sharing::protected(kind) {
+        &ALL[..1]
+    } else if blocked {
+        &[]
+    } else {
+        ALL
     }
 }
 
@@ -173,6 +230,18 @@ pub(crate) fn reminder_intent(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_sharing_keeps_pictures_off_the_phone_menu() {
+        use zalor_model::AttachmentKind;
+        let photo = AttachmentKind::Image {
+            width: 1,
+            height: 1,
+        };
+        assert_eq!(platform_actions(photo, false).len(), 2);
+        assert!(platform_actions(photo, true).is_empty());
+        assert_eq!(platform_actions(AttachmentKind::File, true).len(), 1);
+    }
     use zalor_model::{
         Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, MsgId, RichText,
         Timestamp,

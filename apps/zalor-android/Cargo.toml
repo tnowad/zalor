@@ -17,11 +17,13 @@ demo = []
 # This crate is Android-only. Its dependencies and code are gated on the target so a desktop
 # `cargo check --workspace` still compiles an empty crate here.
 [target.'cfg(target_os = "android")'.dependencies]
+zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalo-client.workspace = true
 zalo-redact.workspace = true
-# Voice message playback. Calls (`call-audio`, camera, screen share) are not built: they need
-# runtime permissions the app does not ask for.
+# Voice message playback and recording (cpal, AAudio). Calls and the camera do not use the
+# desktop's cpal and nokhwa features: `src/media` gives the backend Android's own.
 zalor-backend = { path = "../../crates/zalor-backend", features = ["voice-audio"] }
+zalor-audio.workspace = true
 zalor-model.workspace = true
 zalor-ui = { workspace = true, features = ["android-native-activity"] }
 zalor-fake.workspace = true
