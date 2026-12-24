@@ -10,6 +10,11 @@ use zalo_call_media::video::I420Frame;
 /// Where a device reports that it failed or stopped (from any thread).
 pub type ErrorSink = Box<dyn Fn(String) + Send + Sync>;
 
+/// The errors a platform's device reports when the system refuses it the permission; the app
+/// says so in its own language. `CallAudio.java` and `CameraFeed.java` send these very words.
+pub const MICROPHONE_DENIED: &str = "microphone permission denied";
+pub const CAMERA_DENIED: &str = "camera permission denied";
+
 /// Opens capture and playback on the call's 16 kHz mono queues; dropping the result closes both.
 pub type AudioOpener = fn(mic: PcmQueue, speaker: PcmQueue, errors: ErrorSink) -> Box<dyn Send>;
 

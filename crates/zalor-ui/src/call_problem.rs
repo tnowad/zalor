@@ -15,6 +15,8 @@ fn text(problem: CallProblem) -> &'static str {
         CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
         CallProblem::NoCamera => "call.no_camera",
         CallProblem::DeviceFailed => "call.device_failed",
+        CallProblem::MicrophoneDenied => "call.mic_denied",
+        CallProblem::CameraDenied => "call.camera_denied",
     })
 }
 

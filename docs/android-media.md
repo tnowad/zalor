@@ -66,8 +66,9 @@ Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
 
 ## To confirm on a device
 
-None of the Java has run on a device or emulator. A permission question dismissed once may make
-zalor say to turn it on in Android Settings until it restarts. To check: a call left in the
+None of the Java has run on a device or emulator. A refused microphone or camera during a call
+shows a translated dialog.
+To check: a call left in the
 background; answering from the notification; both permission questions and their
 refusals; playback and recording; echo on a loudspeaker call; each route and plugging a headset
 in mid-call (Android 12 and older versions differ); the screen at the ear; music resuming after
