@@ -132,6 +132,8 @@ pub fn systemd_quote(arg: &str) -> String {
 
 /// The systemd user unit for `exe`.
 pub fn service_unit(exe: &Path, minimized: bool) -> String {
+    // A path setting, not a command line: only `%` needs escaping.
+    let program = exe.to_string_lossy().replace('%', "%%");
     let mut exec = systemd_quote(&exe.to_string_lossy());
     if minimized {
         exec.push(' ');
@@ -146,6 +148,8 @@ pub fn service_unit(exe: &Path, minimized: bool) -> String {
          Requisite=graphical-session.target\n\
          After=graphical-session.target\n\
          PartOf=graphical-session.target\n\
+         # Skipped, not failed, after zalor is uninstalled.\n\
+         ConditionFileIsExecutable={program}\n\
          \n\
          [Service]\n\
          Type=notify\n\
@@ -176,6 +180,9 @@ pub fn service_unit_path(config_home: &Path) -> PathBuf {
 
 /// The XDG autostart file's contents for `exe`.
 pub fn desktop_entry(exe: &Path, minimized: bool) -> String {
+    // `TryExec`: after zalor is uninstalled the entry is skipped instead of failing at login.
+    // It is a plain path, not a quoted command line.
+    let program = exe.to_string_lossy();
     let mut exec = exec_quote(&exe.to_string_lossy());
     if minimized {
         exec.push(' ');
@@ -187,6 +194,7 @@ pub fn desktop_entry(exe: &Path, minimized: bool) -> String {
          Version=1.0\n\
          Name=zalor\n\
          Comment=Unofficial native Zalo client\n\
+         TryExec={program}\n\
          Exec={exec}\n\
          Icon={APP_ID}\n\
          Terminal=false\n\

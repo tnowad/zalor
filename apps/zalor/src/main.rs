@@ -19,6 +19,7 @@
 mod backup;
 mod desktop;
 mod fake;
+mod global_keys;
 mod launcher_search;
 mod media;
 mod notify;
@@ -27,6 +28,7 @@ mod speech;
 mod startup;
 mod system;
 mod tray;
+mod update;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -183,6 +185,11 @@ fn migrate_account_data(config: Option<&std::path::Path>) {
 
 #[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
+    // Before anything else: these only print.
+    if let Some(text) = startup::usage::answer(std::env::args().skip(1)) {
+        println!("{text}");
+        return ExitCode::SUCCESS;
+    }
     logging::init();
     // What the desktop does for the length of a call (awake, other players paused).
     zalor_backend::call_media::set_hook(|pause_others| {
@@ -382,11 +389,24 @@ fn main() -> ExitCode {
     // Real runs only: the portal and the desktop's Do Not Disturb are read from the live session.
     let system = (!fake).then(|| system::spawn(&waker, &settings));
     let (shell_for_session, settings_for_session) = (shell.clone(), settings.clone());
+    let global_keys = global_keys::system(shell.clone(), waker.clone());
+    let update_notifier = notifier.clone();
+    let updates = update::Updates::spawn(waker.clone(), move |version| {
+        if let Some(notifier) = &update_notifier {
+            notifier.update_available(version);
+        }
+    });
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
     if !fake {
         integration = integration.with_launcher_badge();
+    }
+    if let Some(keys) = global_keys {
+        integration = integration.with_global_keys(keys);
+    }
+    if let Some(updates) = updates {
+        integration = integration.with_updates(updates);
     }
     if let Some(system) = system {
         integration = integration.with_system(system);

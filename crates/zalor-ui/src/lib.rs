@@ -100,8 +100,8 @@ use platform::web_back;
 use platform::{android, android_ime};
 use search::{palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui,
-    desktop_ui, privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, desktop_ui, dialogs, maintenance_ui,
+    muted_callers_ui, privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{

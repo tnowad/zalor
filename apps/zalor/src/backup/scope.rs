@@ -248,6 +248,8 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         screenshot_keys,
         sync_suggest,
         react_button,
+        // Its sounds are the archive's; what runs by itself stays as it is here.
+        desktop,
         // The archive's, within limits.
         quick_reaction,
         files,
@@ -284,6 +286,10 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         extra: _,
     } = restored;
     let mut new = Settings {
+        desktop: zalor_ui::desktop_prefs::DesktopPrefs {
+            sounds: desktop.sounds,
+            ..kept.desktop
+        },
         close_to_tray,
         notifications,
         ui_zoom_percent,

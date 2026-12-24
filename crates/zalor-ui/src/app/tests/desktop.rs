@@ -118,15 +118,14 @@ fn launch_intents_wait_for_sign_in_and_then_run() {
     assert!(rig.app.send_to.is_none(), "it does not outlive the account");
     rig.signed_in();
     let sent: Vec<_> = rig.commands.try_iter().collect();
+    // A link fills the search box in; nothing is looked up until the user presses the button.
     assert!(
-        sent.iter().any(|c| matches!(
+        !sent.iter().any(|c| matches!(
             c,
-            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone })
-                if phone == "0912345678"
+            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { .. })
         )),
         "{sent:?}"
     );
-
     rig.app.section = Section::Contacts;
     rig.app.launches.push(LaunchIntent::NewMessage);
     h.frame(&mut rig, vec![]);
@@ -783,4 +782,21 @@ fn activation_tokens_reach_the_window_with_the_request_that_raises_it() {
     shell.send_activated(Some("bad\ntoken".into()), ShellRequest::Raise);
     rig.app.shell_logic(&h.ctx);
     assert_eq!(got().len(), 2);
+}
+
+/// The window's title carries the unread count, and the mute shortcut does nothing outside a
+/// call.
+#[test]
+fn the_title_counts_unread_and_the_mute_key_needs_a_call() {
+    let mut h = Headless::new();
+    let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    rig.signed_in();
+    let plain = rig.app.title();
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 3)]));
+    assert!(shell.send(ShellRequest::ToggleCallMute));
+    h.frame(&mut rig, vec![]);
+    rig.app.shell_logic(&h.ctx);
+    assert_eq!(rig.app.title(), format!("(3) {plain}"));
+    assert!(rig.app.model.lock().state().call().is_none());
 }

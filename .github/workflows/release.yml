@@ -132,6 +132,12 @@ jobs:
           packaging/linux/install-files.sh target/release "stage/$name"
           cp LICENSE README.md "stage/$name/"
           tar -C stage -czf "dist/$name.tar.gz" "$name"
+      - name: Each package holds what it should
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packaging/check-packages.sh --cli target/release/zalor \
+            dist/*.deb dist/*.rpm dist/*.AppImage dist/*-linux-*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ matrix.arch }}

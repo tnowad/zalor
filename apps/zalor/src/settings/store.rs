@@ -259,6 +259,15 @@ mod tests {
             },
             quick_reaction: "\u{2764}".into(),
             react_button: false,
+            desktop: zalor_ui::desktop_prefs::DesktopPrefs {
+                sounds: zalor_ui::desktop_prefs::KindSounds {
+                    groups: zalor_ui::desktop_prefs::SoundChoice::Off,
+                    mentions: zalor_ui::desktop_prefs::SoundChoice::Knock,
+                    ..zalor_ui::desktop_prefs::KindSounds::default()
+                },
+                global_shortcuts: true,
+                check_updates: true,
+            },
             account: Some("7".into()),
             unowned_declined: "1.0.0.0".into(),
             accounts: [(

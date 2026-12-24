@@ -12,6 +12,7 @@
 
 mod coalesce;
 pub mod dbus;
+pub mod dock;
 mod rules;
 pub mod sound;
 mod toaster;
@@ -22,8 +23,9 @@ use std::thread;
 use std::time::Instant;
 
 use zalor_model::ConvId;
+use zalor_ui::desktop_prefs::{KindSounds, SoundChoice};
 pub use zalor_ui::notify_rules::{Toast, call_content, newly_read};
-use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeSink, ShellStatus};
+use zalor_ui::{CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellStatus};
 
 pub use coalesce::{CoalesceLimits, Coalescer};
 pub use rules::{Clock, notice_allowed, should_notify, silenced_by_system, tone_allowed};
@@ -39,20 +41,27 @@ use crate::settings::{Settings, SharedSettings};
 pub struct ShowOptions {
     /// Put the message text in the notification.
     pub preview: bool,
-    /// The notification sound is on: the server plays it when it can, else zalor does.
-    pub sound: bool,
+    /// The sound of this kind of notification. The server plays [`SoundChoice::Chime`] as its
+    /// own message sound when it can, else zalor does.
+    pub sound: SoundChoice,
 }
 
 /// Shows toasts. The real one uses notify-rust; tests record.
 pub trait Toaster: Send + 'static {
     fn show(&mut self, toast: &Toast, options: ShowOptions);
 
-    /// Plays the notification sound, once for a batch of toasts, unless the server plays it.
-    fn sound(&mut self) {}
+    /// Plays a notification sound, once for a batch of toasts, unless the server plays it.
+    fn sound(&mut self, _sound: SoundChoice) {}
 
     /// These conversations were read (here or on another device): take their notifications
     /// away.
     fn close_read(&mut self, _convs: &[ConvId]) {}
+
+    /// The app lock engaged: take away every message notification on screen.
+    fn close_all(&mut self) {}
+
+    /// A new version is out (the automatic check).
+    fn update_available(&mut self, _version: &str) {}
 
     /// A call rings (with accept and decline) or stopped ringing.
     fn call(&mut self, notice: &CallNotice);
@@ -71,6 +80,10 @@ enum Msg {
     /// The conversations with unread messages, sorted. A conversation that left the list was
     /// read, here or on another device.
     Unread(Arc<[ConvId]>),
+    /// The app lock engaged.
+    Locked,
+    /// A new version, to say so once.
+    Update(String),
 }
 
 /// The UI side's handle to the notifier thread.
@@ -99,6 +112,16 @@ impl Notifier {
 
     pub fn attended(&self) {
         let _ = self.tx.send(Msg::Attended);
+    }
+
+    /// The app lock engaged: nothing shown before it stays readable.
+    pub fn locked(&self) {
+        let _ = self.tx.send(Msg::Locked);
+    }
+
+    /// Says that `version` is out.
+    pub fn update_available(&self, version: String) {
+        let _ = self.tx.send(Msg::Update(version));
     }
 
     /// Reports which conversations have unread messages now.
@@ -167,6 +190,17 @@ fn run(
                 }
                 coalescer.poll(now)
             }
+            Some(Msg::Locked) => {
+                coalescer.clear();
+                toaster.close_all();
+                Vec::new()
+            }
+            Some(Msg::Update(version)) => {
+                if settings.notifications {
+                    toaster.update_available(&version);
+                }
+                coalescer.poll(now)
+            }
             Some(Msg::Call(notice)) => {
                 if call_allowed(&settings, &notice, Clock::now()) {
                     toaster.call(&notice);
@@ -183,16 +217,43 @@ fn run(
             coalescer.clear();
             continue;
         }
-        if !toasts.is_empty() && settings.notify_sound {
-            toaster.sound();
+        let sounds: Vec<SoundChoice> = toasts.iter().map(|t| sound_for(&settings, t)).collect();
+        if let Some(sound) = sounds.iter().copied().find(|s| *s != SoundChoice::Off) {
+            toaster.sound(sound);
         }
-        for toast in &toasts {
+        for (toast, sound) in toasts.iter().zip(sounds) {
             let options = ShowOptions {
                 preview: preview_for(&settings, toast),
-                sound: settings.notify_sound,
+                sound,
             };
             toaster.show(toast, options);
         }
+    }
+}
+
+/// The sound of `toast`: off with the sound switch, else its kind's. A summary of a burst
+/// sounds as a direct message.
+fn sound_for(settings: &Settings, toast: &Toast) -> SoundChoice {
+    if !settings.notify_sound {
+        return SoundChoice::Off;
+    }
+    let KindSounds {
+        direct,
+        groups,
+        mentions,
+        reactions,
+        reminders,
+    } = settings.desktop.sounds;
+    let Toast::Conversation { latest, .. } = toast else {
+        return direct;
+    };
+    match latest.kind {
+        NoticeKind::Reaction => reactions,
+        NoticeKind::Birthday => reminders,
+        NoticeKind::Message if latest.reminder => reminders,
+        NoticeKind::Message if latest.mention => mentions,
+        NoticeKind::Message if latest.group => groups,
+        NoticeKind::Message => direct,
     }
 }
 
@@ -551,7 +612,7 @@ mod tests {
             *self.shown.lock().unwrap() += 1;
         }
 
-        fn sound(&mut self) {
+        fn sound(&mut self, _: SoundChoice) {
             *self.sounds.lock().unwrap() += 1;
         }
 
@@ -624,5 +685,63 @@ mod tests {
         NoticeSink::call(&mut sink, ring, &away);
         wait_for(|| *counter.calls.lock().unwrap() == 2);
         assert_eq!(*counter.calls.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn each_kind_has_its_sound_under_the_main_switch() {
+        let mut settings = Settings {
+            desktop: zalor_ui::desktop_prefs::DesktopPrefs {
+                sounds: KindSounds {
+                    direct: SoundChoice::Chime,
+                    groups: SoundChoice::Off,
+                    mentions: SoundChoice::Knock,
+                    reactions: SoundChoice::Off,
+                    reminders: SoundChoice::Knock,
+                },
+                ..Default::default()
+            },
+            ..Settings::default()
+        };
+        let toast = |f: &dyn Fn(&mut MessageNotice), conv: &str| {
+            let mut latest = notice(conv, "x");
+            f(&mut latest);
+            Toast::Conversation { latest, count: 1 }
+        };
+        let of = |s: &Settings, t: &Toast| sound_for(s, t);
+        assert_eq!(of(&settings, &toast(&|_| {}, "d1")), SoundChoice::Chime);
+        assert_eq!(of(&settings, &toast(&|_| {}, "g1")), SoundChoice::Off);
+        assert_eq!(
+            of(&settings, &toast(&|n| n.mention = true, "g1")),
+            SoundChoice::Knock
+        );
+        assert_eq!(
+            of(&settings, &toast(&|n| n.kind = NoticeKind::Reaction, "d1")),
+            SoundChoice::Off
+        );
+        assert_eq!(
+            of(&settings, &toast(&|n| n.reminder = true, "g1")),
+            SoundChoice::Knock
+        );
+        settings.notify_sound = false;
+        assert_eq!(of(&settings, &toast(&|_| {}, "d1")), SoundChoice::Off);
+    }
+
+    #[test]
+    fn locking_takes_the_notifications_away() {
+        #[derive(Clone, Default)]
+        struct All(Arc<Mutex<usize>>);
+        impl Toaster for All {
+            fn show(&mut self, _: &Toast, _: ShowOptions) {}
+            fn close_all(&mut self) {
+                *self.0.lock().unwrap() += 1;
+            }
+            fn call(&mut self, _: &CallNotice) {}
+        }
+        let all = All::default();
+        let settings = SharedSettings::new(Settings::default(), None);
+        let notifier = Notifier::spawn(settings, limits(), all.clone()).unwrap();
+        notifier.locked();
+        wait_for(|| *all.0.lock().unwrap() == 1);
+        assert_eq!(*all.0.lock().unwrap(), 1);
     }
 }

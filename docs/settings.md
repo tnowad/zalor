@@ -201,6 +201,20 @@ The tray menu lists the five most recently active unread conversations with thei
 rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
 Windows and macOS trays keep the older menu without these.
 
+### Sounds, quiet and the lock
+
+- Each kind of notification has its own sound (Chime, Knock or Off): direct messages, groups,
+  mentions, reactions, and reminders with birthdays (`desktop.sounds`). "Play a sound" still
+  switches all of them off. On Windows and macOS the sound belongs to the notification, so Focus
+  and Do Not Disturb silence both; there Chime and Knock are two of the system's sounds.
+- When the app lock engages, message notifications already on screen are withdrawn (Linux only;
+  Windows and macOS offer no way to take one back through the library used), and a ringing call
+  names nobody.
+- Reply, "Mark as read", replacing per chat and withdrawing need a freedesktop notification
+  server. Windows and macOS show one notification per batch, without actions.
+- macOS shows the unread count on the Dock icon; Windows in the window title; Linux on the
+  launcher icon. The tray icon carries the count (1 to 9, "9+") on all three.
+
 ### Linux desktop integration
 
 On a freedesktop notification server a notification shows "Sender (Group)" and the text (or "New
@@ -327,6 +341,25 @@ changes:
 
 `packaging/flatpak/cargo-sources.json` is not committed; the release flow regenerates it whenever
 `Cargo.lock` changes.
+
+## Global shortcuts
+
+Settings > General, off by default (`desktop.global_shortcuts`): show zalor, and mute or unmute the
+running call, while another application has the keyboard (`apps/zalor/src/global_keys/`).
+
+- Linux: the GlobalShortcuts portal. The desktop asks you and chooses the keys (zalor suggests
+  Ctrl+Alt+Z and Ctrl+Alt+M). Without the portal the card says that it is unavailable.
+- Windows: Ctrl+Alt+Z and Ctrl+Alt+M. macOS: Cmd+Option+Z and Cmd+Option+M. A combination that
+  another program holds is skipped.
+
+## Check for updates
+
+Settings > About (Help). The button asks GitHub for the project's public releases and compares
+versions; pre-releases count only when you run one. "Check automatically" (`desktop.check_updates`,
+off by default) does the same 30 seconds after start and then daily, and shows one notification per
+new version. The request carries `User-Agent: zalor` and nothing about you or your computer.
+Nothing is downloaded or installed; "Open the release page" opens the browser. Code:
+`apps/zalor/src/update/`.
 
 ## Keyboard shortcuts
 

@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use zalor_model::ConvId;
-#[cfg(all(unix, not(target_os = "macos")))]
+use zalor_ui::desktop_prefs::SoundChoice;
 use zalor_ui::i18n::{t, tf};
 use zalor_ui::{CallNotice, ShellSender};
 
@@ -213,14 +213,50 @@ impl Toaster for SystemToaster {
         }
     }
 
-    fn sound(&mut self) {
+    fn sound(&mut self, sound: SoundChoice) {
+        // Windows and macOS: the notification carries the sound, so that Focus and Do Not
+        // Disturb silence it with the notification.
+        if cfg!(any(windows, target_os = "macos")) {
+            return;
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
-        if self.caps().sound {
+        if sound == SoundChoice::Chime && self.caps().sound {
             // The server plays the `sound-name` hint.
             return;
         }
         if let Some(chime) = &self.chime {
-            chime.play();
+            chime.play(sound);
+        }
+    }
+
+    fn close_all(&mut self) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let ids: Vec<u32> = {
+                let mut shown = lock(&self.shown);
+                shown.by_conv.clear();
+                shown.by_id.drain().map(|(id, _)| id).collect()
+            };
+            if let Some(bus) = self.bus() {
+                for id in ids {
+                    bus.close(id);
+                }
+            }
+        }
+    }
+
+    fn update_available(&mut self, version: &str) {
+        let mut n = notify_rust::Notification::new();
+        n.appname("zalor")
+            .summary(&tf("desktop.update_notice_title", &[("v", version)]))
+            .body(t("desktop.update_notice_body"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        n.icon(DESKTOP_ENTRY)
+            .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()));
+        #[cfg(windows)]
+        windows_app_id(&mut n);
+        if let Err(e) = n.show() {
+            log::debug!("cannot show the update notification: {e}");
         }
     }
 
@@ -248,16 +284,26 @@ impl Toaster for SystemToaster {
         } else {
             body
         };
-        #[cfg(not(all(unix, not(target_os = "macos"))))]
-        let _ = options.sound;
         let mut n = notify_rust::Notification::new();
         n.appname("zalor").summary(&summary).body(&body);
+        #[cfg(windows)]
+        windows_app_id(&mut n);
+        #[cfg(any(windows, target_os = "macos"))]
+        match options.sound {
+            SoundChoice::Chime => {
+                n.sound_name(if cfg!(windows) { "IM" } else { "Ping" });
+            }
+            SoundChoice::Knock => {
+                n.sound_name(if cfg!(windows) { "Default" } else { "Tink" });
+            }
+            SoundChoice::Off => {}
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             n.icon(DESKTOP_ENTRY)
                 .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()))
                 .hint(notify_rust::Hint::Category("im.received".into()));
-            if options.sound && caps.sound {
+            if options.sound == SoundChoice::Chime && caps.sound {
                 n.hint(notify_rust::Hint::SoundName("message-new-instant".into()));
             } else {
                 // zalor plays (or withholds) the sound itself.
@@ -321,9 +367,15 @@ impl Toaster for SystemToaster {
     }
 
     fn call(&mut self, notice: &CallNotice) {
-        let (summary, body) = call_content(notice);
+        let (mut summary, body) = call_content(notice);
+        // Behind the app lock the ringing names nobody.
+        if zalor_ui::app_lock_ui::is_locked() {
+            "Zalo".clone_into(&mut summary);
+        }
         let mut n = notify_rust::Notification::new();
         n.appname("zalor").summary(&summary).body(&body);
+        #[cfg(windows)]
+        windows_app_id(&mut n);
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             n.icon("call-start")
@@ -364,6 +416,20 @@ impl Toaster for SystemToaster {
             }
             Err(e) => log::warn!("cannot show the call notification: {e}"),
         }
+    }
+}
+
+/// Posts as zalor when it was installed (the NSIS installer gives its Start menu shortcut this
+/// id). A portable copy has no such shortcut, and Windows drops notifications of an id it does
+/// not know, so it keeps notify-rust's default.
+#[cfg(windows)]
+fn windows_app_id(n: &mut notify_rust::Notification) {
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("uninstall.exe").is_file()))
+        .unwrap_or(false);
+    if installed {
+        n.app_id(DESKTOP_ENTRY);
     }
 }
 
@@ -510,7 +576,7 @@ mod tests {
         let toast = Toast::Conversation { latest, count: 1 };
         let options = ShowOptions {
             preview: true,
-            sound: false,
+            sound: SoundChoice::Off,
         };
         toaster.show(&toast, options);
         thread::sleep(Duration::from_secs(3));

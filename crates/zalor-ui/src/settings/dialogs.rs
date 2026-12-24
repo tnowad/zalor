@@ -522,14 +522,16 @@ fn settings(
                 sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);
             }
-            Page::About => {
-                about(body);
-                if crate::desktop_ui::updates(body, extra.prefs, extra.desktop) {
-                    actions.push(DialogAction::CheckUpdates);
-                }
-            }
+            Page::About => about_page(body, extra, actions),
         });
     finger_scroll(&body, &scrolled);
+}
+
+fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<DialogAction>) {
+    about(ui);
+    if crate::desktop_ui::updates(ui, extra.prefs, extra.desktop) {
+        actions.push(DialogAction::CheckUpdates);
+    }
 }
 
 /// The choice of page: a column of rows beside the page, or a dropdown above it.

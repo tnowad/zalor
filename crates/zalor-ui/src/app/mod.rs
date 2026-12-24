@@ -231,6 +231,7 @@ pub struct UiApp {
     /// The screens' places in physical pixels, to keep a saved window on one of them.
     monitors: Vec<window_state::Monitor>,
     /// The saved placement was checked against the screens.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     placement_checked: bool,
     /// The builder of the open document window, kept unchanged while it is open so egui does not
     /// resize it every pass. `None` while closed.
@@ -387,6 +388,7 @@ impl UiApp {
             document: None,
             titled_unread: 0,
             monitors: Vec::new(),
+            #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
             placement_checked: false,
             window_state: WindowState::default(),
             reported_window_state: WindowState::default(),

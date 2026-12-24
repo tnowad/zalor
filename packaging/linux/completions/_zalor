@@ -1,0 +1,13 @@
+#compdef zalor
+
+case $CURRENT in
+    2) compadd -- login logout whoami me friends contacts rowstate groups labels chats history send typing read react recall sync tail icons backup help --help --version ;;
+    3)
+        case $words[2] in
+            icons) compadd -- extract help ;;
+            backup) compadd -- decrypt help ;;
+            *) _files ;;
+        esac
+        ;;
+    *) _files ;;
+esac

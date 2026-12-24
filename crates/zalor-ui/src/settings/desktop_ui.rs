@@ -31,8 +31,16 @@ pub(crate) fn sounds(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("desktop.sounds"), |ui| {
         ui.add_enabled_ui(on, |ui| {
             for (id, label, value) in [
-                ("zalor-sound-direct", t("desktop.sound_direct"), &mut sounds.direct),
-                ("zalor-sound-groups", t("desktop.sound_groups"), &mut sounds.groups),
+                (
+                    "zalor-sound-direct",
+                    t("desktop.sound_direct"),
+                    &mut sounds.direct,
+                ),
+                (
+                    "zalor-sound-groups",
+                    t("desktop.sound_groups"),
+                    &mut sounds.groups,
+                ),
                 (
                     "zalor-sound-mentions",
                     t("desktop.sound_mentions"),
@@ -111,7 +119,10 @@ pub(crate) fn updates(ui: &mut Ui, prefs: &mut AppPrefs, info: &DesktopInfo) -> 
             UpdateStatus::Failed => note(ui, t("desktop.update_failed")),
             UpdateStatus::Newer { version, url } => {
                 ui.label(tf("desktop.update_newer", &[("v", version)]));
-                if Button::primary(t("desktop.open_release")).show(ui).clicked() {
+                if Button::primary(t("desktop.open_release"))
+                    .show(ui)
+                    .clicked()
+                {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
             }

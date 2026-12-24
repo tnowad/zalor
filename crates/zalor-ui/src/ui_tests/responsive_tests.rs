@@ -759,7 +759,7 @@ fn dialog_fits_a_finger(what: &str, open: Dialog) {
     fits_a_finger(what, |ui| {
         let mut extra = crate::dialogs::DialogContext {
             video: &zalor_model::VideoFeed::new(),
-            desktop: &Default::default(),
+            desktop: &crate::desktop_prefs::DesktopInfo::default(),
             prefs: &mut prefs,
             backup: &backup,
             storage: &storage,
@@ -991,7 +991,7 @@ fn a_phone_with_a_large_font_held_sideways_still_works() {
         fits_a_finger_at(&SIDEWAYS, &what, |ui| {
             let mut extra = crate::dialogs::DialogContext {
                 video: &zalor_model::VideoFeed::new(),
-                desktop: &Default::default(),
+                desktop: &crate::desktop_prefs::DesktopInfo::default(),
                 prefs: &mut prefs,
                 backup: &backup,
                 storage: &storage,

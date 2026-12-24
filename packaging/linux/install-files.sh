@@ -8,6 +8,8 @@
 #   PREFIX/share/krunner/dbusplugins/io.github.tnowad.Zalor.runner.desktop (KDE KRunner)
 #   PREFIX/share/gnome-shell/search-providers/io.github.tnowad.Zalor.search-provider.ini
 #   PREFIX/share/icons/hicolor/{NxN,scalable}/apps/io.github.tnowad.Zalor.{png,svg}
+#   PREFIX/share/man/man1/zalor-desktop.1 (and zalor.1)
+#   PREFIX/share/{bash-completion,zsh,fish}/... completions of both
 #
 # usage: install-files.sh [--no-cli] BIN_DIR PREFIX
 #   BIN_DIR  directory holding the built binaries, e.g. target/release
@@ -21,7 +23,7 @@ if [[ ${1:-} == --no-cli ]]; then
     shift
 fi
 if [[ $# -ne 2 ]]; then
-    sed -n '2,15p' "$0" >&2
+    sed -n '2,19p' "$0" >&2
     exit 2
 fi
 bin_dir=$1
@@ -44,3 +46,16 @@ for size in 16 24 32 48 64 128 256 512; do
         "$prefix/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
 install -Dm644 "$pkg/icons/$app_id.svg" "$prefix/share/icons/hicolor/scalable/apps/$app_id.svg"
+
+programs=(zalor-desktop)
+if [[ $with_cli == 1 ]]; then
+    programs+=(zalor)
+fi
+for program in "${programs[@]}"; do
+    install -Dm644 "$pkg/linux/man/$program.1" "$prefix/share/man/man1/$program.1"
+    install -Dm644 "$pkg/linux/completions/$program.bash" \
+        "$prefix/share/bash-completion/completions/$program"
+    install -Dm644 "$pkg/linux/completions/_$program" "$prefix/share/zsh/site-functions/_$program"
+    install -Dm644 "$pkg/linux/completions/$program.fish" \
+        "$prefix/share/fish/vendor_completions.d/$program.fish"
+done

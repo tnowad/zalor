@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Desktop
+- A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
+  window title; the app lock takes notifications off the screen (Linux).
+- Global shortcuts to show zalor and to mute in a call (Settings > General, off by default).
+- Check for updates (Settings > About), by hand or daily; nothing is downloaded or installed.
+- The window comes back on a screen after one was removed.
+- A phone number from a `zalo:` link is filled in and looked up only when you press the button.
+- Windows installer: `zalo:` links, "Send to > zalor", and a cleaner uninstall. Linux packages:
+  man pages and shell completions.
+
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.

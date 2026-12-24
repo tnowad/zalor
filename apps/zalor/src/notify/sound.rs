@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use zalor_ui::desktop_prefs::SoundChoice;
+
 pub(crate) const SAMPLE_RATE: u32 = 44_100;
 
 /// Two notes, each this long, the second starting as the first fades.
@@ -26,13 +28,25 @@ const NOTES_HZ: [f32; 2] = [660.0, 880.0];
 /// At most one chime per this long: a burst of messages is one sound.
 const MIN_GAP: Duration = Duration::from_millis(1500);
 
+/// The "knock": the same shape, two low notes of one pitch.
+const KNOCK_HZ: [f32; 2] = [330.0, 330.0];
+
 /// The chime as a 16-bit mono WAV file.
 pub fn chime_wav() -> Vec<u8> {
+    notes_wav(NOTES_HZ)
+}
+
+/// The other notification sound.
+pub fn knock_wav() -> Vec<u8> {
+    notes_wav(KNOCK_HZ)
+}
+
+fn notes_wav(notes: [f32; 2]) -> Vec<u8> {
     let note_len = (SAMPLE_RATE * NOTE_MS / 1000) as usize;
     // The second note starts when the first is at half length, so they overlap a little.
     let total = note_len + note_len / 2 + note_len / 2;
     let mut samples = vec![0.0f32; total];
-    for (n, hz) in NOTES_HZ.iter().enumerate() {
+    for (n, hz) in notes.iter().enumerate() {
         let start = n * (note_len / 2);
         for i in 0..note_len {
             #[expect(clippy::cast_precision_loss, reason = "a few thousand samples")]
@@ -103,30 +117,39 @@ pub fn player_commands(file: &Path) -> Vec<(String, Vec<String>)> {
     }
 }
 
-/// Plays the chime on the platform's player. Never blocks.
+/// Plays the notification sounds on the platform's player. Never blocks.
 pub struct Chime {
-    file: PathBuf,
+    first: PathBuf,
+    knock: PathBuf,
     last: Mutex<Option<Instant>>,
 }
 
 impl Chime {
-    /// Writes the WAV into `dir` (once; an existing file of the right size is reused).
+    /// Writes the WAVs into `dir` (once; an existing file of the right size is reused).
     pub fn new(dir: &Path) -> std::io::Result<Self> {
-        let wav = chime_wav();
-        let file = dir.join("zalor-chime.wav");
-        let current = std::fs::metadata(&file).map(|m| m.len());
-        if current.ok() != Some(wav.len() as u64) {
-            std::fs::create_dir_all(dir)?;
-            std::fs::write(&file, &wav)?;
-        }
+        let write = |name: &str, wav: Vec<u8>| -> std::io::Result<PathBuf> {
+            let file = dir.join(name);
+            let current = std::fs::metadata(&file).map(|m| m.len());
+            if current.ok() != Some(wav.len() as u64) || std::fs::read(&file)? != wav {
+                std::fs::create_dir_all(dir)?;
+                std::fs::write(&file, &wav)?;
+            }
+            Ok(file)
+        };
         Ok(Self {
-            file,
+            first: write("zalor-chime.wav", chime_wav())?,
+            knock: write("zalor-knock.wav", knock_wav())?,
             last: Mutex::new(None),
         })
     }
 
-    /// Plays the chime unless one played a moment ago.
-    pub fn play(&self) {
+    /// Plays `sound` unless one played a moment ago.
+    pub fn play(&self, sound: SoundChoice) {
+        let file = match sound {
+            SoundChoice::Chime => &self.first,
+            SoundChoice::Knock => &self.knock,
+            SoundChoice::Off => return,
+        };
         {
             let mut last = self
                 .last
@@ -138,7 +161,7 @@ impl Chime {
             }
             *last = Some(now);
         }
-        let commands = player_commands(&self.file);
+        let commands = player_commands(file);
         let spawned = std::thread::Builder::new()
             .name("zalor-chime".into())
             .spawn(move || {
@@ -411,7 +434,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let chime = Chime::new(&dir).unwrap();
         assert_eq!(
-            std::fs::metadata(&chime.file).unwrap().len() as usize,
+            std::fs::metadata(&chime.first).unwrap().len() as usize,
             chime_wav().len()
         );
         assert!(Chime::new(&dir).is_ok());
