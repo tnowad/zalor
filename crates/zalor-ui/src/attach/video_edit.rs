@@ -412,9 +412,28 @@ impl Preview {
     fn ui(&mut self, ui: &mut Ui, width: f32, room: f32) {
         self.upload(ui.ctx());
         let target = input_mode::target(ui.ctx(), 32.0);
-        // Under the picture: the bar, two lines of buttons and two of text.
-        let height = (room - 3.0 * target - 100.0).clamp(80.0, 480.0);
-        let (area, tap) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+        if modal::is_low(room, width) {
+            // On a phone held sideways the picture goes beside the controls.
+            ui.horizontal_top(|ui| {
+                let side = modal::side_column(width);
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    self.controls(ui, side, target);
+                });
+                let rest = ui.available_width();
+                self.picture(ui, vec2(rest, (room - space::XL).max(80.0)));
+            });
+        } else {
+            // Under the picture: the bar, two lines of buttons and two of text.
+            let height = (room - 3.0 * target - 100.0).clamp(80.0, 480.0);
+            self.picture(ui, vec2(width, height));
+            ui.add_space(space::S);
+            self.controls(ui, width, target);
+        }
+    }
+
+    fn picture(&mut self, ui: &mut Ui, size: Vec2) {
+        let (area, tap) = ui.allocate_exact_size(size, Sense::click());
         if let Some(texture) = &self.texture {
             let size = texture.size_vec2();
             let scale = (area.width() / size.x).min(area.height() / size.y);
@@ -424,7 +443,15 @@ impl Preview {
         if tap.clicked() {
             self.toggle();
         }
-        ui.add_space(space::S);
+    }
+
+    fn controls(&mut self, ui: &mut Ui, width: f32, target: f32) {
+        // The play button names the key.
+        if ui.memory(egui::Memory::focused).is_none()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space))
+        {
+            self.toggle();
+        }
         self.bar(ui, width, target);
         ui.label(tf(
             "video_edit.kept",
@@ -712,5 +739,30 @@ mod tests {
             assert_ne!(file, source.path());
             remove_copy(&file);
         }
+    }
+
+    #[test]
+    fn space_plays_and_pauses_as_the_button_says() {
+        let source = TempClip::new(&sample_clip(20, 10, 5, false));
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        let mut edit = VideoEdit::new(&ConvId::new("u:1"), vec![source.path().to_path_buf()]);
+        for press in [false, false, true] {
+            let mut input = egui::RawInput::default();
+            if press {
+                input.events.push(egui::Event::Key {
+                    key: Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut out = ctx.run_ui(input, |ui| {
+                edit.show(ui.ctx());
+            });
+            out.textures_delta.clear();
+        }
+        assert!(edit.preview.as_ref().unwrap().player.is_playing());
     }
 }

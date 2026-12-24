@@ -357,6 +357,26 @@ impl ScanDialog {
     }
 
     fn corners_step(&mut self, ui: &mut Ui, width: f32, room: f32) {
+        if modal::is_low(room, width) {
+            // On a phone held sideways the tools would leave the photo a stamp, and its
+            // corners on top of each other: they go beside it.
+            ui.horizontal_top(|ui| {
+                let side = modal::side_column(width);
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    self.corner_tools(ui);
+                });
+                let rest = ui.available_width();
+                self.photo(ui, vec2(rest, (room - space::XL).max(160.0)));
+            });
+        } else {
+            self.corner_tools(ui);
+            let used = 90.0 + crate::input_mode::target(ui.ctx(), 28.0);
+            self.photo(ui, vec2(width, (room - used).max(160.0)));
+        }
+    }
+
+    fn corner_tools(&mut self, ui: &mut Ui) {
         let Some(shot) = &mut self.shot else {
             return;
         };
@@ -392,14 +412,18 @@ impl ScanDialog {
                 shot.corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
             }
         });
+    }
+
+    fn photo(&mut self, ui: &mut Ui, max: egui::Vec2) {
+        let Some(shot) = &mut self.shot else {
+            return;
+        };
         if shot.texture.is_none() {
             shot.texture = texture(ui.ctx(), "zalor-scan-photo", &shot.image, 1600);
         }
         let Some(tex) = &shot.texture else {
             return;
         };
-        let used = 90.0 + crate::input_mode::target(ui.ctx(), 28.0);
-        let max = vec2(width, (room - used).max(160.0));
         corners::show(ui, tex, max, &mut shot.corners);
     }
 
