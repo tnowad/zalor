@@ -1,0 +1,130 @@
+//! The history as one document, for the app's backup archives: a JSON record a line. Restoring
+//! goes through [`History::apply`], so what was recalled or deleted here since stays so.
+
+use std::io;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use zalor_model::{ConvId, HistoryOp, IncomingMessage};
+
+use super::segment::Line;
+use super::{History, vanish};
+
+/// Records applied under one hold of the files' lock.
+const BATCH: usize = 2_000;
+
+#[derive(Serialize)]
+struct Written<'a> {
+    c: &'a ConvId,
+    m: &'a IncomingMessage,
+    ttl: i64,
+}
+
+#[derive(Deserialize)]
+struct Read {
+    c: ConvId,
+    m: IncomingMessage,
+    #[serde(default)]
+    ttl: i64,
+}
+
+/// A history written out.
+pub struct Exported {
+    pub data: Vec<u8>,
+    /// Older messages did not fit and were left out.
+    pub cut: bool,
+}
+
+/// Calls `f` with the record of every stored message of the account.
+fn each_record(history: &History, now: i64, mut f: impl FnMut(i64, &[u8])) -> io::Result<()> {
+    let mut record = Vec::new();
+    history.each_conv(|mut open| {
+        for at in 0..open.segments.len() {
+            let conv = open.meta.conv.clone();
+            for line in open.lines(at)?.iter() {
+                if let Line::M { m, ttl } = line
+                    && !vanish::expired(*ttl, m.ts, now)
+                {
+                    record.clear();
+                    let written = Written {
+                        c: &conv,
+                        m,
+                        ttl: *ttl,
+                    };
+                    serde_json::to_writer(&mut record, &written)?;
+                    record.push(b'\n');
+                    f(m.ts.millis(), &record);
+                }
+            }
+            open.segments[at].unload();
+        }
+        Ok(())
+    })
+}
+
+/// The newest messages of `uid`, at most about `budget` bytes of them. `None` when there are none.
+pub fn export(data_dir: &Path, uid: &str, budget: usize) -> io::Result<Option<Exported>> {
+    let Some(history) = History::open(data_dir, uid) else {
+        return Ok(None);
+    };
+    let _files = crate::cache::files();
+    let now = crate::cache::now_ms();
+    let mut sizes: Vec<(i64, usize)> = Vec::new();
+    each_record(&history, now, |ts, record| sizes.push((ts, record.len())))?;
+    sizes.sort_unstable_by_key(|&(ts, _)| std::cmp::Reverse(ts));
+    let mut total = 0;
+    let fits = sizes
+        .iter()
+        .take_while(|&&(_, len)| {
+            total += len;
+            total <= budget
+        })
+        .count();
+    let cut = fits < sizes.len();
+    let Some(&(oldest, _)) = sizes[..fits].last() else {
+        return Ok(None);
+    };
+    let mut data = Vec::new();
+    each_record(&history, now, |ts, record| {
+        if ts >= oldest {
+            data.extend_from_slice(record);
+        }
+    })?;
+    Ok(Some(Exported { data, cut }))
+}
+
+/// Adds the records of `data` to the history of `uid`; lines that cannot be read are skipped.
+/// Returns how many were read.
+pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
+    let (Some(history), Some(folder)) = (
+        History::open(data_dir, uid),
+        crate::cache::path_for(data_dir, uid),
+    ) else {
+        return Ok(0);
+    };
+    let mut records: Vec<Read> = data
+        .split(|b| *b == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
+        .collect();
+    records.sort_by_key(|r| r.m.ts);
+    let count = records.len();
+    let mut records = records.into_iter().peekable();
+    while records.peek().is_some() {
+        let ops: Vec<HistoryOp> = records
+            .by_ref()
+            .take(BATCH)
+            .map(|r| HistoryOp::Put {
+                conv: r.c,
+                message: Box::new(r.m),
+                ttl: r.ttl,
+            })
+            .collect();
+        let files = crate::cache::files();
+        // The account is being removed.
+        if files.contains(&folder) {
+            break;
+        }
+        history.apply(&ops)?;
+    }
+    Ok(count)
+}

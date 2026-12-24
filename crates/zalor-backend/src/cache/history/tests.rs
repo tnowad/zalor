@@ -398,3 +398,56 @@ fn files_are_private() {
         assert_eq!(mode & 0o777, 0o700);
     }
 }
+
+#[test]
+fn an_exported_history_is_restored_without_what_was_removed_since() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let history = History::open(from.path(), "me").unwrap();
+    history
+        .apply(&[put(1, "one"), put(2, "two"), put(3, "three")])
+        .unwrap();
+    let all = export(from.path(), "me", usize::MAX).unwrap().unwrap();
+    assert!(!all.cut);
+    // Only the newest fit.
+    let newest = export(from.path(), "me", all.data.len() * 2 / 3)
+        .unwrap()
+        .unwrap();
+    assert!(newest.cut);
+    let text = String::from_utf8(newest.data).unwrap();
+    assert!(
+        text.contains("three") && !text.contains("\"one\""),
+        "{text}"
+    );
+    assert!(export(from.path(), "other", usize::MAX).unwrap().is_none());
+
+    let there = History::open(to.path(), "me").unwrap();
+    there
+        .apply(&[HistoryOp::Delete {
+            conv: conv(),
+            msg: MsgId::new("2"),
+        }])
+        .unwrap();
+    let mut data = b"not a record\n".to_vec();
+    data.extend_from_slice(&all.data);
+    assert_eq!(import(to.path(), "me", &data).unwrap(), 3);
+    let back = there.page(&conv(), None, 10, 0).unwrap().messages;
+    let ids: Vec<&str> = back.iter().map(|m| m.server_id.as_str()).collect();
+    assert_eq!(ids, ["1", "3"]);
+}
+
+#[test]
+fn a_later_change_finds_its_message_after_another_was_appended() {
+    let d = tempfile::tempdir().unwrap();
+    open(d.path()).apply(&[put(5, "older words")]).unwrap();
+    open(d.path())
+        .apply(&[
+            put(900, "newer"),
+            HistoryOp::Recall {
+                conv: conv(),
+                msg: id(5),
+            },
+        ])
+        .unwrap();
+    assert!(!on_disk(d.path(), "older words"));
+    assert_eq!(all(&open(d.path())).len(), 2);
+}

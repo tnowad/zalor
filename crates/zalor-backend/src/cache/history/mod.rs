@@ -11,9 +11,12 @@
 //! expiry) rewrites its segment, so that removed text leaves the disk. Whoever writes, removes
 //! or reads holds [`super::files`] (a read repairs what it finds damaged).
 
+mod archive;
 mod segment;
 #[cfg(test)]
 mod tests;
+
+pub use archive::{Exported, export, import};
 
 use std::collections::HashSet;
 use std::fs;
@@ -199,15 +202,18 @@ impl Conv {
         Ok(())
     }
 
-    fn append(&mut self, line: Line) {
+    fn append(&mut self, line: Line) -> io::Result<()> {
         if self.segments.last().is_none_or(Seg::full) {
             let number = self.segments.last().map_or(1, |s| s.info.number + 1);
             self.segments.push(Seg::new(number, &self.meta.conv));
             self.changed = true;
         }
-        if let Some(last) = self.segments.last_mut() {
-            last.push(line);
+        // Read first: a new line beside an unread segment would stand for all of it.
+        if let Some(at) = self.segments.len().checked_sub(1) {
+            self.lines(at)?;
+            self.segments[at].push(line);
         }
+        Ok(())
     }
 
     fn set(&mut self, at: usize, line: usize, new: Line) -> io::Result<()> {
@@ -251,7 +257,7 @@ impl Conv {
             }
             HistoryOp::Recall { msg, .. } => {
                 let Some((at, line)) = self.find(msg)? else {
-                    self.append(Line::G(msg.clone()));
+                    self.append(Line::G(msg.clone()))?;
                     return Ok(());
                 };
                 let Line::M { m, ttl } = &self.lines(at)?[line] else {
@@ -267,7 +273,7 @@ impl Conv {
             }
             HistoryOp::Delete { msg, .. } => {
                 let Some((at, line)) = self.find(msg)? else {
-                    self.append(Line::G(msg.clone()));
+                    self.append(Line::G(msg.clone()))?;
                     return Ok(());
                 };
                 match self.lines(at)?[line] {
@@ -290,8 +296,7 @@ impl Conv {
         }
         let line = |m: IncomingMessage| Line::M { m, ttl };
         let Some((at, i)) = self.find(&new.server_id)? else {
-            self.append(line(new.clone()));
-            return Ok(());
+            return self.append(line(new.clone()));
         };
         match &self.lines(at)?[i] {
             Line::M { m: old, ttl: had } => {
