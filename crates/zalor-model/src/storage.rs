@@ -29,6 +29,20 @@ fn bidi(c: char) -> bool {
     matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// Whether Windows takes `name` for a device rather than a file, extension or not.
+fn windows_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let numbered = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            let mut n = n.chars();
+            matches!(n.next(), Some('0'..='9' | '¹' | '²' | '³')) && n.next().is_none()
+        });
+    numbered || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
+}
+
 /// The file name a received file is saved and opened under. A sender picks `name`, so it must
 /// stay one path component and mean the same to the file system as to [`extension_of`]:
 /// separators, reserved and bidirectional-override characters are replaced, leading and
@@ -49,6 +63,8 @@ pub fn disk_name(name: &str) -> String {
     let capped = capped.trim_end_matches(edge);
     if capped.is_empty() {
         "download".to_owned()
+    } else if windows_device(capped) {
+        format!("_{capped}")
     } else {
         capped.to_owned()
     }
@@ -504,6 +520,16 @@ mod tests {
         assert_eq!(extension_of("noext"), "");
         assert_eq!(extension_of(".bashrc"), "");
         assert_eq!(extension_of("dir.d/file"), "");
+    }
+
+    #[test]
+    fn windows_device_names_are_not_used_as_file_names() {
+        for name in ["CON", "nul.txt", "Com1.pdf", "lpt9 .a.b", "aux", "COM¹"] {
+            assert_eq!(disk_name(name), format!("_{name}"));
+        }
+        for name in ["console.txt", "com.pdf", "COM10", "a.con", "null"] {
+            assert_eq!(disk_name(name), name);
+        }
     }
 
     #[test]
