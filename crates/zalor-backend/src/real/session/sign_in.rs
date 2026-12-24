@@ -84,6 +84,8 @@ impl<P: Platform> Runner<P> {
             self.platform.clone(),
             self.events.clone(),
             self.logged_in_tx.clone(),
+            // Set while the account is known: not after a sign-out.
+            self.account.clone(),
         )));
     }
 

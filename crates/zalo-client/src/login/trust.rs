@@ -191,6 +191,16 @@ impl TrustStore {
         self.with(|r| r.iter().max_by_key(|x| x.linking_timestamp).cloned())
     }
 
+    /// The newest link of `uid`.
+    pub fn latest_of(&self, uid: &str) -> Option<TrustRecord> {
+        self.with(|r| {
+            r.iter()
+                .filter(|x| x.uid == uid)
+                .max_by_key(|x| x.linking_timestamp)
+                .cloned()
+        })
+    }
+
     pub fn by_master(&self, master_id: &str) -> Option<TrustRecord> {
         self.with(|r| r.iter().find(|x| x.master_id == master_id).cloned())
     }
@@ -291,12 +301,14 @@ impl fmt::Debug for LinkingState {
 }
 
 impl LinkingState {
-    /// `createLinkingState(masterId)`: a re-link state from the stored link of `master_id` (the
-    /// newest link when `None`), else a new key and secret.
-    pub fn create(store: &TrustStore, master_id: Option<&str>) -> Self {
+    /// `createLinkingState(masterId)`: a re-link state from the stored link of `master_id`, else
+    /// a new key and secret. When the server names no master id the official client takes the
+    /// newest link; here that is only done for `expected_uid`, the account known to be signing
+    /// in, so that one account's link is never put in another's QR code.
+    pub fn create(store: &TrustStore, master_id: Option<&str>, expected_uid: Option<&str>) -> Self {
         let record = match master_id {
             Some(m) => store.by_master(m),
-            None => store.latest(),
+            None => expected_uid.and_then(|uid| store.latest_of(uid)),
         };
         if let Some(r) = record {
             match Self::from_record(&r) {
@@ -650,7 +662,7 @@ mod tests {
     #[test]
     fn first_link_round_trip_stores_a_link_that_relinks() {
         let store = TrustStore::in_memory();
-        let mut state = LinkingState::create(&store, None);
+        let mut state = LinkingState::create(&store, None, None);
         assert!(!state.is_relink());
         let qr_text = state.generate_qr("zaloqr:v2_TOKEN", 1_700_000_000_000);
         assert!(qr_text.starts_with("Z1@"));
@@ -671,7 +683,7 @@ mod tests {
         assert_eq!((saved.uid.as_str(), saved.link_id), ("555", 77));
 
         // The next state is a re-link: no secret in the QR, a relink id instead.
-        let again = LinkingState::create(&store, Some("8412345678"));
+        let again = LinkingState::create(&store, Some("8412345678"), None);
         assert!(again.is_relink());
         assert_eq!(again.link_uid(), Some("555"));
         let qr2 = LinkingQr::parse(&again.generate_qr("T2", 1)).unwrap();
@@ -679,13 +691,13 @@ mod tests {
         assert_eq!(qr2.relink_id.unwrap().len(), 32);
         assert_eq!(qr2.identity_key, qr.identity_key);
         // An unknown master id starts a new link.
-        assert!(!LinkingState::create(&store, Some("nobody")).is_relink());
+        assert!(!LinkingState::create(&store, Some("nobody"), None).is_relink());
     }
 
     #[test]
     fn a_tampered_proof_or_list_is_refused() {
         let store = TrustStore::in_memory();
-        let mut state = LinkingState::create(&store, None);
+        let mut state = LinkingState::create(&store, None, None);
         let qr = LinkingQr::parse(&state.generate_qr("T", 1)).unwrap();
         let primary = Primary::new();
         let (data, mac) = primary.link_data(&qr, 5);
@@ -711,7 +723,7 @@ mod tests {
     #[test]
     fn complete_needs_a_proof() {
         let store = TrustStore::in_memory();
-        let state = LinkingState::create(&store, None);
+        let state = LinkingState::create(&store, None, None);
         assert!(state.complete(&store, "1", &serde_json::json!({})).is_err());
     }
 
@@ -734,7 +746,7 @@ mod tests {
         let dir = crate::testing::TempDir::new("trust");
         let path = dir.path().join("trust.json");
         let store = TrustStore::open(&path);
-        let mut state = LinkingState::create(&store, None);
+        let mut state = LinkingState::create(&store, None, None);
         let qr = LinkingQr::parse(&state.generate_qr("T", 1)).unwrap();
         let primary = Primary::new();
         let (data, mac) = primary.link_data(&qr, 9);
@@ -776,7 +788,7 @@ mod tests {
                 dormant: false,
             })
             .unwrap();
-        assert!(!LinkingState::create(&store, None).is_relink());
+        assert!(!LinkingState::create(&store, None, Some("9")).is_relink());
         assert!(store.latest().is_none());
     }
 }

@@ -5,6 +5,7 @@ use crate::real::{
     LoginResult, ParamCodec, Platform, QrEvent, QrLogin, QrOutcome, SignedPlainCodec,
     UnboundedSender, blocking, emit_to, map,
 };
+use zalo_client::login::qr::QrOptions;
 
 pub(in crate::real) fn on_qr_event(event: &QrEvent, events: &EventSink) {
     let e = match event {
@@ -40,6 +41,7 @@ pub(in crate::real) async fn qr_flow<P: Platform>(
     platform: Arc<P>,
     events: EventSink,
     done: UnboundedSender<LoggedIn>,
+    expected_uid: Option<String>,
 ) {
     let fail = |reason: String| emit_to(&events, ClientEvent::LoginFailed { reason });
     let p = platform.clone();
@@ -57,7 +59,11 @@ pub(in crate::real) async fn qr_flow<P: Platform>(
         pre_login: &pre_login,
         signed_plain: &SignedPlainCodec,
     };
-    let outcome = QrLogin::new(&client, codecs, platform.qr_options(&device))
+    let opts = QrOptions {
+        expected_uid,
+        ..platform.qr_options(&device)
+    };
+    let outcome = QrLogin::new(&client, codecs, opts)
         .run(|e| on_qr_event(e, &events))
         .await;
     let result = match outcome {

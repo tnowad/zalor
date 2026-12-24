@@ -9,7 +9,7 @@ use zalo_client::http::{HttpRequest, HttpResponse, Method, TransportError};
 use zalo_client::imei::{DeviceStatus, default_user_agent, host_name};
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOptions, QrOutcome};
 use zalo_client::login::trust::TrustStore;
-use zalo_client::session::default_store;
+use zalo_client::session::{FileSessionStore, default_store};
 use zalo_client::{
     ApiClient, ClientInfo, CookieJar, DeviceId, EncodedParams, HostMap, LoginCodecs, ParamCodec,
     Params, ReqwestTransport, SignedPlainCodec, Transport,
@@ -37,6 +37,8 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
         self_g: u8::from(args.qr_payload),
         server_hints: device.server_hints,
         trust_store,
+        // Signing in again over a stored session.
+        expected_uid: default_session_uid(args.dry_run),
         ..QrOptions::default()
     };
     if args.dry_run {
@@ -82,6 +84,14 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     .context("saving the session")?;
     println!("Logged in as uid {uid}. Session saved.");
     Ok(())
+}
+
+/// The account of the stored session, if any.
+fn default_session_uid(dry_run: bool) -> Option<String> {
+    if dry_run {
+        return None;
+    }
+    FileSessionStore::at_default_path().ok()?.stored_uid()
 }
 
 fn on_event(event: &QrEvent, light_terminal: bool) {

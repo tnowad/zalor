@@ -12,6 +12,8 @@
   are kept per account. One account's mutes are no longer shown to, or written to the server for,
   another account. With one account on the computer they move to it; otherwise quick contacts and
   call exceptions wait under Settings > Notifications to be claimed, and translation asks again.
+- The sign-in QR code carries a stored trusted-device link only when its account is the one
+  signing in again. After signing out, the next QR code links the device anew.
 
 ## 0.1.1-nightly.20261224
 

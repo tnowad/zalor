@@ -438,6 +438,12 @@ falls through to a **new** state (`generateIdentityKeyPairAndLinkingSecret`). `g
 passes the linking secret only for a new link and `relinkId` only for a re-link
 (`PC@LS:812`).
 
+zalor differs in one point (`LinkingState::create`): without a `masterId` it takes the newest
+link of the account known to be signing in only (its session expired, or is still stored), and
+makes a new state when no account is known, such as after a sign-out. `trust.json` is kept for
+every account of the computer, and a re-link QR names its link. What the server answers to a
+new-link QR for an account it still has a link for is not verified.
+
 ### Scan poll (`gr`, `PC@LS:2160`; `chk_wait_scan` + `&lang=`) **[B]**
 
 | Answer | Action |

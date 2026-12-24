@@ -121,6 +121,11 @@ The new files are written before the old ones are changed, so a move cut short i
 next start. An earlier version run again does not touch the new files; what it stores for every
 account together is moved by the same rules at the next start of a newer one.
 
+Trusted-device links (`trust.json`) carry their account's id and are not moved. The newest one
+is used for a QR code only when that account is known to be signing in again (its session
+expired); after a sign-out the next QR code links anew, so that whoever scans it is not offered
+another account's link.
+
 | Data | Now | Taken at |
 |---|---|---|
 | Saved bank accounts | `attachments/<uid>.json` (0600); set aside in `attachments/unowned-data.json`. "HD photos" and "capture without zalor" stay in `attachments.json`, for the device | The bank account dialog of a chat |

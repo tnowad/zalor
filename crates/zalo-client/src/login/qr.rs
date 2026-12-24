@@ -127,6 +127,9 @@ pub struct QrOptions {
     /// Where trusted-device links are remembered between logins. `None` keeps them for this
     /// login only (no re-link next time).
     pub trust_store: Option<Arc<TrustStore>>,
+    /// The account known to be signing in (its session expired, or is still stored). Without
+    /// it the first QR links anew, as a stored link may be another account's.
+    pub expected_uid: Option<String>,
 }
 
 impl Default for QrOptions {
@@ -138,6 +141,7 @@ impl Default for QrOptions {
             logged_uids: "[]".into(),
             server_hints: ServerHints::default(),
             trust_store: None,
+            expected_uid: None,
         }
     }
 }
