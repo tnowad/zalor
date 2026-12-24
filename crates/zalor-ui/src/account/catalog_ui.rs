@@ -516,7 +516,7 @@ mod tests {
             ..CatalogUi::default()
         };
         let ctx = context();
-        let mut click_rename = |catalogs: &mut CatalogUi, core: &mut ModelCore| {
+        let click_rename = |catalogs: &mut CatalogUi, core: &mut ModelCore| {
             let mut texts = Vec::new();
             for _ in 0..3 {
                 texts = painted(&ctx, Vec::new(), &mut |ui| catalogs.show(ui.ctx(), core));

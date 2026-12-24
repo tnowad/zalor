@@ -183,6 +183,14 @@ fn rows_draw_headless() {
     out.textures_delta.clear();
 }
 
+fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
+}
+
 #[test]
 fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
     use zalor_model::{ClientEvent, ConversationKind, State, UserId};
@@ -222,13 +230,6 @@ fn delete_all_of_a_folder_leaves_what_a_filter_hides() {
         folder::Folder::MediaBox,
         folder::FolderAction::DeleteAll,
     );
-    fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
-        match shape {
-            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
-            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
-            _ => {}
-        }
-    }
     let mut shown = Vec::new();
     for _ in 0..3 {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

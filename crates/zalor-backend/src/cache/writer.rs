@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
+use zalor_model::organizer::Organizer;
 use zalor_model::{
     CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Rejected, Snapshot,
     State, UserId,
@@ -420,6 +421,25 @@ impl Disk {
         Ok(())
     }
 
+    fn write_organizer(&mut self, organizer: &Organizer) -> io::Result<()> {
+        if !organizer.is_empty() {
+            let bytes = encode(organizer)?;
+            Self::part(
+                &self.dir,
+                ORGANIZER,
+                &mut self.organizer,
+                &mut self.unsynced,
+                &bytes,
+            )?;
+        } else if self.organizer.is_some() {
+            // Emptied by the user. What was never written or could not be read stays.
+            store::remove_path(&self.dir.join(ORGANIZER));
+            self.organizer = None;
+            self.unsynced = true;
+        }
+        Ok(())
+    }
+
     /// Writes what differs, in an order in which every step leaves a readable folder.
     fn write(&mut self, look: Look) -> io::Result<()> {
         let Look {
@@ -436,25 +456,7 @@ impl Disk {
         if !self.moving {
             self.write_stub(&hidden)?;
         }
-        let organizer = (!head.organizer.is_empty())
-            .then(|| encode(&head.organizer))
-            .transpose()?;
-        match organizer {
-            Some(bytes) => Self::part(
-                &self.dir,
-                ORGANIZER,
-                &mut self.organizer,
-                &mut self.unsynced,
-                &bytes,
-            )?,
-            // Emptied by the user. What was never written or could not be read stays.
-            None if self.organizer.is_some() => {
-                store::remove_path(&self.dir.join(ORGANIZER));
-                self.organizer = None;
-                self.unsynced = true;
-            }
-            None => {}
-        }
+        self.write_organizer(&head.organizer)?;
         let index = encode(&Index::of(head, &self.salt))?;
         Self::part(
             &self.dir,
