@@ -2,7 +2,7 @@
 //! "discard the recording?" comes first; wherever the recording bar is no longer on screen the
 //! microphone is released and the recording is kept in its chat.
 
-use zalor_model::{ConvId, MsgId, Session};
+use zalor_model::{AccountsCommand, ConvId, MsgId, Session};
 
 use super::UiApp;
 use crate::model::ModelCore;
@@ -25,6 +25,8 @@ pub(super) enum Leave {
     },
     Section(Section),
     Shortcut(Action),
+    /// Another account takes the window.
+    Account(AccountsCommand),
 }
 
 impl Leave {
@@ -56,7 +58,7 @@ impl UiApp {
             return;
         }
         let takes_chat_away = match &to {
-            Leave::CloseChat | Leave::Shortcut(_) => true,
+            Leave::CloseChat | Leave::Shortcut(_) | Leave::Account(_) => true,
             Leave::Chat { conv, .. } => core.state().active() != Some(conv),
             // The other sections keep the conversation on screen.
             Leave::Section(s) => matches!(s, Section::Contacts | Section::Cloud),
@@ -133,6 +135,7 @@ impl UiApp {
                 self.noti_open = false;
             }
             Leave::Shortcut(action) => self.run_shortcut(&egui::Context::default(), core, action),
+            Leave::Account(command) => self.change_account(core, command),
         }
     }
 

@@ -61,7 +61,8 @@ pub use style::zalo_icons;
 
 // Every module is also named at the crate root (`crate::chat_list`), wherever its folder is.
 use account::{
-    account_security_ui, catalog_ui, login, my_profile_ui, ownerless, password_ui, profile_media_ui,
+    account_security_ui, catalog_ui, login, my_profile_ui, ownerless, password_ui,
+    profile_media_ui, switcher,
 };
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_text, group_call_add, video_view};

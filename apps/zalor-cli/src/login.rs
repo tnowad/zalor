@@ -10,6 +10,7 @@ use zalo_client::http::{HttpRequest, HttpResponse, Method, TransportError};
 use zalo_client::imei::{DeviceStatus, default_user_agent, host_name};
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOptions, QrOutcome};
 use zalo_client::login::trust::TrustStore;
+use zalo_client::roster::Roster;
 use zalo_client::session::{FileSessionStore, data_dir, default_store};
 use zalo_client::{
     ApiClient, ClientInfo, CookieJar, DeviceId, EncodedParams, HostMap, LoginCodecs, ParamCodec,
@@ -41,7 +42,9 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
         FileSessionStore::at_default_path().ok()
     };
     let previous = previous.and_then(|store| store.stored_uid());
-    let opts = options(args, &device, trust_store, previous.clone());
+    // Adding is for another account: the stored one's trusted-device link is not for it.
+    let expected = previous.clone().filter(|_| !args.add);
+    let opts = options(args, &device, trust_store, expected);
     if args.dry_run {
         print!("{}", dry_run_report(info, &device.user_agent, opts).await?);
         return Ok(());
@@ -80,8 +83,16 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     if let Err(e) = data_dir().and_then(|root| note_accounts(&root, previous.as_deref(), &uid)) {
         eprintln!("warning: could not note the account: {e}");
     }
+    let add = args.add;
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let roster = Roster::new(data_dir()?);
+        // Kept with the others, when asked or when there are others already.
+        let keep = add || !roster.list().is_empty();
+        if keep {
+            roster.park(None)?;
+        }
         default_store()?.save(&session)?;
+        roster.unpark(&session.uid)?;
         Ok(())
     })
     .await
@@ -326,6 +337,7 @@ mod tests {
     )]
     fn a_stored_session_says_who_is_expected_and_both_accounts_are_noted() {
         let args = LoginArgs {
+            add: false,
             zpw_type: 25,
             user_agent: None,
             qr_payload: false,

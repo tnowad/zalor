@@ -1,15 +1,58 @@
-//! `zalor whoami` and `zalor logout`: local session store only.
+//! `zalor whoami`, `zalor accounts` and `zalor logout`: local session store only.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use zalo_client::realtime::FileQueueStore;
-use zalo_client::session::{data_dir, default_store, note_signed_out};
+use zalo_client::roster::Roster;
+use zalo_client::session::{
+    SessionStore, data_dir, default_store, forget_account, note_signed_out, store_for,
+};
 use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
 
+/// The account of `--account`.
+static SELECTED: OnceLock<String> = OnceLock::new();
+
+pub fn select(uid: Option<String>) {
+    if let Some(uid) = uid {
+        let _ = SELECTED.set(uid);
+    }
+}
+
+/// The store of the account the command is for.
+pub fn store() -> anyhow::Result<Box<dyn SessionStore>> {
+    match SELECTED.get() {
+        Some(uid) => store_for(uid),
+        None => default_store(),
+    }
+    .context("opening the session store")
+}
+
+pub fn list() -> anyhow::Result<()> {
+    let roster = Roster::new(data_dir()?);
+    let active = roster.active_uid();
+    let others = roster.list();
+    if let Some(uid) = &active {
+        println!("{uid}  (active)");
+    }
+    for other in others.iter().filter(|a| Some(&a.uid) != active.as_ref()) {
+        println!("{}  {}", other.uid, printable(&other.name));
+    }
+    if active.is_none() && others.is_empty() {
+        println!("Not logged in. Run `zalor login`.");
+    }
+    Ok(())
+}
+
+/// A name from the server, fit for a terminal.
+fn printable(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).collect()
+}
+
 pub fn whoami() -> anyhow::Result<()> {
-    let store = default_store().context("opening the session store")?;
+    let store = store()?;
     let Some(session) = store.load().context("loading the session")? else {
         println!("Not logged in. Run `zalor login`.");
         return Ok(());
@@ -23,10 +66,23 @@ pub fn whoami() -> anyhow::Result<()> {
 }
 
 pub fn logout() -> anyhow::Result<()> {
-    let store = default_store().context("opening the session store")?;
-    let uid = store.load().ok().flatten().map(|s| s.uid);
-    let had = uid.is_some();
-    store.clear().context("clearing the session")?;
+    let roster = Roster::new(data_dir()?);
+    let (uid, had) = if let Some(uid) = SELECTED.get() {
+        if roster.active_uid().as_ref() != Some(uid) && !roster.contains(uid) {
+            anyhow::bail!("that account is not remembered on this computer");
+        }
+        forget_account(uid).context("removing the session")?;
+        (Some(uid.clone()), true)
+    } else {
+        let store = default_store().context("opening the session store")?;
+        let uid = store.load().ok().flatten().map(|s| s.uid);
+        if let Some(uid) = &uid {
+            roster.unpark(uid).context("removing the session")?;
+        }
+        store.clear().context("clearing the session")?;
+        let had = uid.is_some();
+        (uid, had)
+    };
     remove_account_files(&data_dir()?, uid.as_deref())?;
     if had {
         println!(

@@ -395,6 +395,21 @@ fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
 }
 
 impl Composer {
+    /// Saves the draft still waiting for a pause in typing: the account is about to change.
+    pub(crate) fn flush_draft(&mut self, core: &mut ModelCore) {
+        let mut out = Vec::new();
+        self.persist.flush_current(&self.drafts, &mut out);
+        for output in out {
+            if let ComposerOutput::Draft { conv, draft } = output
+                && let Some(command) =
+                    core.state_mut()
+                        .save_draft(&conv, draft, crate::time_fmt::now())
+            {
+                core.dispatch(command);
+            }
+        }
+    }
+
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
         self.drafts.entry(conv.clone()).or_default().quote = Some(quote);

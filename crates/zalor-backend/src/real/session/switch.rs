@@ -19,7 +19,8 @@ impl<P: Platform> Runner<P> {
         let mut list = tokio::task::spawn_blocking(move || p.remembered())
             .await
             .unwrap_or_default();
-        let current = self.live.as_ref().map(|l| l.uid.as_str());
+        // An expired session's account is still the current one.
+        let current = self.account.as_deref();
         list.retain(|a| Some(a.uid.as_str()) != current);
         // Nothing to say while there is, and was, only the one.
         if list.is_empty() && !self.has_others {
@@ -39,7 +40,14 @@ impl<P: Platform> Runner<P> {
 
     /// Keeps the signed-in account among the remembered ones, under its name.
     async fn park_current(&mut self) -> Result<(), String> {
-        let Some(label) = self.profile.clone() else {
+        // Without a sign-in that got as far as its name (an expired session), by its id.
+        let Some(label) = self.profile.clone().or_else(|| {
+            self.account.clone().map(|uid| Remembered {
+                uid,
+                name: String::new(),
+                avatar_url: None,
+            })
+        }) else {
             return Ok(());
         };
         let p = self.platform.clone();
@@ -146,6 +154,8 @@ impl<P: Platform> Runner<P> {
             .await
             .unwrap_or_else(|_| DeviceId::for_session(None, &session));
         self.sign_in(session, device, true).await;
+        // Also when that sign-in did not get through.
+        self.announce_accounts().await;
     }
 
     /// The sign-in screen for another account; the current one stays the active session until

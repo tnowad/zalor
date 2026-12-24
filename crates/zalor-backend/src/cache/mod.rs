@@ -547,8 +547,7 @@ impl CacheSaver {
                     #[cfg(test)]
                     counted.fetch_add(1, Ordering::SeqCst);
                     match next {
-                        Next::Write => {}
-                        Next::Leaving(_) => {}
+                        Next::Write | Next::Leaving(_) => {}
                         Next::Answer(done) => drop(done.send(())),
                         Next::Stop => break,
                     }

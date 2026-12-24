@@ -1,7 +1,7 @@
 //! Several accounts on one computer, one of them active (docs/accounts.md).
 
-use crate::ids::UserId;
 use super::{CACHED_MESSAGES, Snapshot, State};
+use crate::ids::UserId;
 use crate::{Account, ClientEvent, Session};
 
 /// An account that can be switched to.

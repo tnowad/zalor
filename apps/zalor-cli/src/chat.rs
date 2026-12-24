@@ -17,7 +17,6 @@ use zalo_client::compose::{
     is_self, retry_cursor, unwrap_json_string,
 };
 use zalo_client::imei::DeviceId;
-use zalo_client::session::default_store;
 use zalo_client::sync2::{HistoryStore, merge_synced_rows, to_group_msg};
 use zalo_client::{ApiClient, CookieJar, ReqwestTransport, Session, SessionCodec};
 
@@ -88,7 +87,7 @@ pub struct Ctx {
 impl Ctx {
     /// Loads the stored session (blocking: file and keyring).
     pub fn open() -> anyhow::Result<Self> {
-        let store = default_store().context("opening the session store")?;
+        let store = crate::account::store()?;
         let Some(session) = store.load().context("loading the session")? else {
             bail!("not logged in; run `zalor login` first");
         };

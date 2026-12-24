@@ -54,6 +54,9 @@ pub trait Toaster: Send + 'static {
     /// away.
     fn close_read(&mut self, _convs: &[ConvId]) {}
 
+    /// Take every message notification away: another account took over.
+    fn close_all(&mut self) {}
+
     /// A call rings (with accept and decline) or stopped ringing.
     fn call(&mut self, notice: &CallNotice);
 
@@ -68,6 +71,8 @@ enum Msg {
     Tone(Option<CallTone>),
     /// The window is attended; drop pending notifications.
     Attended,
+    /// Another account took over.
+    AccountChanged,
     /// The conversations with unread messages, sorted. A conversation that left the list was
     /// read, here or on another device.
     Unread(Arc<[ConvId]>),
@@ -121,6 +126,10 @@ impl NoticeSink for Notifier {
     fn call_tone(&mut self, tone: Option<CallTone>) {
         let _ = self.tx.send(Msg::Tone(tone));
     }
+
+    fn account_changed(&mut self) {
+        let _ = self.tx.send(Msg::AccountChanged);
+    }
 }
 
 fn run(
@@ -156,6 +165,12 @@ fn run(
             }
             Some(Msg::Attended) => {
                 coalescer.clear();
+                Vec::new()
+            }
+            Some(Msg::AccountChanged) => {
+                coalescer.clear();
+                unread = Arc::from([]);
+                toaster.close_all();
                 Vec::new()
             }
             Some(Msg::Unread(convs)) => {

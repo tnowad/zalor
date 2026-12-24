@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- Several accounts: "Add account" in the account dialog keeps the current one; switch without
+  restarting, and remove accounts from the device. Only the active account receives messages and
+  notifications. The app lock covers all of them. CLI: `zalor accounts`, `--account <uid>`,
+  `zalor login --add` ([docs/accounts.md](docs/accounts.md)).
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

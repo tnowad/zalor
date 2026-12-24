@@ -120,6 +120,17 @@ impl Persist {
         }
     }
 
+    /// Hands over the open conversation's draft now, without waiting for the typing to pause.
+    pub(super) fn flush_current(
+        &mut self,
+        drafts: &HashMap<ConvId, Draft>,
+        out: &mut Vec<ComposerOutput>,
+    ) {
+        if let Some((conv, _, _)) = self.current.clone() {
+            self.flush(drafts, &conv, out);
+        }
+    }
+
     /// Hands the model `conv`'s draft if it differs from what was handed over.
     fn flush(
         &mut self,

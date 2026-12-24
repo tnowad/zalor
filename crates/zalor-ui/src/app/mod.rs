@@ -9,6 +9,7 @@ mod desktop;
 #[cfg(test)]
 use desktop::{counted_unread, counted_unread_with, left_out};
 use desktop::{discard_copies, send_snapshot};
+mod accounts;
 mod actions;
 pub(crate) mod frame_stats;
 pub(crate) mod lifecycle;
@@ -263,6 +264,12 @@ pub struct UiApp {
     gated: Option<Leave>,
     /// The last frame showed the recording bar.
     recording_visible: bool,
+    /// The account whose removal from this device is being confirmed.
+    removing_account: Option<zalor_model::UserId>,
+    /// Whoever signs in next has not been asked for the passcode yet ([`accounts`]).
+    lock_due: bool,
+    /// The account "Log out" of the lock screen is on its way for.
+    logging_out: Option<zalor_model::UserId>,
 }
 
 impl UiApp {
@@ -356,6 +363,9 @@ impl UiApp {
             leaving: None,
             gated: None,
             recording_visible: false,
+            removing_account: None,
+            lock_due: true,
+            logging_out: None,
             lifecycle: Lifecycle::new(surface),
             activator: Box::<crate::activation::NativeActivator>::default(),
             window,
@@ -780,13 +790,14 @@ impl UiApp {
             self.expired_logout = false;
             return;
         }
-        match dialogs::session_expired(ctx) {
+        match dialogs::session_expired(ctx, core.state()) {
             Some(dialogs::Expired::LogIn) => {
                 if let Some(command) = core.state_mut().log_in_again() {
                     core.dispatch(command);
                 }
             }
             Some(dialogs::Expired::LogOut) => self.expired_logout = true,
+            Some(dialogs::Expired::Switch(command)) => self.account_command(core, command),
             None => {}
         }
         if self.expired_logout {
@@ -852,6 +863,7 @@ impl UiApp {
         }
         self.attach.set_account(account.as_deref());
         self.follow_account_prefs(account.as_deref());
+        self.cover_accounts(core, account.as_deref());
         self.account = account;
     }
 
@@ -885,6 +897,10 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.hidden_gate = crate::hidden_chats::PinGate::default();
+        self.gated = None;
+        self.pending_accept = None;
+        self.removing_account = None;
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted

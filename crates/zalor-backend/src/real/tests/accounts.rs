@@ -40,7 +40,7 @@ fn me_is(http: &ScriptedTransport, uid: &str) {
     );
 }
 
-fn signed_in_as<'a>(uid: &'a str) -> impl Fn(&State, &[ClientEvent]) -> bool + 'a {
+fn signed_in_as(uid: &str) -> impl Fn(&State, &[ClientEvent]) -> bool + '_ {
     move |s, _| {
         s.account().is_some_and(|a| a.user_id.as_str() == uid) && s.conversations().len() == 2
     }
@@ -60,7 +60,9 @@ fn switching_signs_in_the_other_account_and_keeps_the_first_ones_data() {
     me_is(&h.http, OTHER);
     chat_list_replies(&h.http);
 
-    h.send(Command::Accounts(AccountsCommand::Switch(UserId::new(OTHER))));
+    h.send(Command::Accounts(AccountsCommand::Switch(UserId::new(
+        OTHER,
+    ))));
     h.run_until("the other account", signed_in_as(OTHER));
     h.run_until("the list of the rest", |s, _| others(s) == [UID]);
     assert_eq!(
@@ -89,7 +91,10 @@ fn adding_keeps_the_account_and_a_new_login_leaves_both() {
         s.account().is_none() && others(s) == [UID]
     });
     assert_eq!(h.state.conversations().len(), 0);
-    assert!(h.store.lock().unwrap().is_some(), "still the stored session");
+    assert!(
+        h.store.lock().unwrap().is_some(),
+        "still the stored session"
+    );
 
     qr_login_replies(&h.http, OTHER);
     let command = h.state.start_qr_login();
@@ -127,7 +132,9 @@ fn removing_another_account_takes_its_files_and_only_them() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, b"{}").unwrap();
     }
-    h.send(Command::Accounts(AccountsCommand::Remove(UserId::new(OTHER))));
+    h.send(Command::Accounts(AccountsCommand::Remove(UserId::new(
+        OTHER,
+    ))));
     h.run_until("gone from the list", |_, seen| {
         seen.iter()
             .any(|e| matches!(e, ClientEvent::Accounts(a) if a.is_empty()))

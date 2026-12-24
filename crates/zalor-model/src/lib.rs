@@ -57,7 +57,6 @@ pub use account::my_profile;
 pub use account::password_login;
 pub use account::privacy;
 use account::security as account_security;
-pub use state::{AccountsCommand, RememberedAccount};
 pub use chat::auto_reply;
 pub use chat::drafts;
 pub use chat::list_actions;
@@ -98,6 +97,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
+pub use state::{AccountsCommand, RememberedAccount};
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};

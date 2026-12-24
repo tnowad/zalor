@@ -20,6 +20,10 @@ mod tail;
 #[derive(Parser)]
 #[command(name = "zalor", version, about = "Native Zalo client — CLI tools")]
 struct Cli {
+    /// Run as this remembered account (see `zalor accounts`) instead of the active one, which
+    /// stays the active one
+    #[arg(long, global = true, value_name = "UID")]
+    account: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -32,6 +36,8 @@ enum Command {
     Logout,
     /// Show the stored session's account id and age (no network)
     Whoami,
+    /// List the accounts remembered on this computer (no network)
+    Accounts,
     /// Show your own profile
     Me(chat::OutputArgs),
     /// List your friends
@@ -77,7 +83,12 @@ enum Command {
 }
 
 #[derive(Args)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 pub struct LoginArgs {
+    /// Keep the account that is signed in and add another (docs/accounts.md). Without it, and
+    /// with no other account remembered, the new login replaces the stored one.
+    #[arg(long)]
+    pub add: bool,
     /// `zpw_type` / `type` sent to Zalo (23 macOS, 24 Windows, 25 Linux, 30 web).
     /// Defaults to what Zalo PC sends on this OS.
     #[arg(long, value_name = "N", default_value_t = zalo_client::http::native_zpw_type())]
@@ -143,10 +154,13 @@ fn run() -> anyhow::Result<()> {
     }
     logger.init();
     zalo_client::install_crypto_provider();
-    match Cli::parse().command {
+    let cli = Cli::parse();
+    account::select(cli.account);
+    match cli.command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,
         Command::Logout => account::logout()?,
         Command::Whoami => account::whoami()?,
+        Command::Accounts => account::list()?,
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
         Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
         Command::Contacts(args) => {

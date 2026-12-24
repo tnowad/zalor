@@ -70,6 +70,10 @@ pub trait NoticeSink: Send {
     /// A batch of events has been applied: `status` is the state after it. Runs whether or not
     /// a window draws.
     fn batch_applied(&mut self, _status: &ShellStatus) {}
+
+    /// Another account is taking over: what was shown for the one before is withdrawn, as its
+    /// conversation ids can name the next one's chats.
+    fn account_changed(&mut self) {}
 }
 
 /// What should be heard about the call: a ringtone while one rings us, a ringback tone while
@@ -118,6 +122,8 @@ pub struct ModelCore {
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
+    /// An applied event changed accounts since the model thread last looked.
+    account_changed: bool,
 }
 
 impl ModelCore {
@@ -199,6 +205,10 @@ impl ModelCore {
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
+        if matches!(event, ClientEvent::AccountSwitched { .. }) {
+            self.account_changed = true;
+            self.call_notices.clear();
+        }
         let pending = match &event {
             ClientEvent::MessageReceived { conv, message } => {
                 PendingNotice::check(&self.state, conv, message)
@@ -460,6 +470,24 @@ impl ModelCore {
         sent
     }
 
+    /// [`Self::apply`] in a batch: notices of an account that another takes over from are
+    /// dropped.
+    fn apply_noting(
+        &mut self,
+        event: ClientEvent,
+        notices: &mut Vec<(MessageNotice, ShellStatus)>,
+    ) {
+        if matches!(event, ClientEvent::AccountSwitched { .. }) {
+            notices.clear();
+        }
+        notices.extend(self.apply(event));
+    }
+
+    /// Whether an account change was applied since the last call.
+    pub fn take_account_changed(&mut self) -> bool {
+        std::mem::take(&mut self.account_changed)
+    }
+
     /// Applies `first` and then queued events until the batch cap or an empty queue.
     fn apply_batch(
         &mut self,
@@ -475,7 +503,7 @@ impl ModelCore {
         let cap = self.max_events_per_batch.max(1);
         if let Some(event) = first {
             pump.applied += 1;
-            notices.extend(self.apply(event));
+            self.apply_noting(event, notices);
         }
         // Also bounded in time: a burst of heavy events (history pages during a sync) must not
         // hold the lock the UI draws under for longer than a frame's slice.
@@ -484,7 +512,7 @@ impl ModelCore {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
-                    notices.extend(self.apply(event));
+                    self.apply_noting(event, notices);
                 }
                 Err(TryRecvError::Empty) => return pump,
                 Err(TryRecvError::Disconnected) => {
@@ -517,6 +545,7 @@ impl SharedModel {
             background: false,
             went_to_background: false,
             call_notices: Vec::new(),
+            account_changed: false,
             video: options.video.clone(),
         };
         // No window yet: nobody is reading.
@@ -569,13 +598,23 @@ impl ModelThread {
                         log::debug!("model thread finished");
                         return;
                     };
-                    let (pump, calls, status, now_tone) = {
+                    let (pump, calls, status, now_tone, changed) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(Some(first), &events, &mut batch);
                         let now_tone = CallTone::of(core.state());
-                        (pump, core.take_call_notices(), core.status(), now_tone)
+                        let changed = core.take_account_changed();
+                        (
+                            pump,
+                            core.take_call_notices(),
+                            core.status(),
+                            now_tone,
+                            changed,
+                        )
                     };
                     if let Some(sink) = &mut notices {
+                        if changed {
+                            sink.account_changed();
+                        }
                         for (notice, status) in batch.drain(..) {
                             sink.message_arrived(notice, &status);
                         }

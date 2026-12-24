@@ -187,10 +187,27 @@ impl Platform for TestPlatform {
     }
 
     fn activate_session(&self, uid: &str) -> zalo_client::Result<()> {
+        let current = self.store.lock().unwrap().clone();
+        if current.as_ref().is_some_and(|s| s.uid == uid) {
+            self.parked.lock().unwrap().remove(uid);
+            return Ok(());
+        }
         let next = self.parked.lock().unwrap().remove(uid);
         let Some((session, _)) = next else {
             return Err(zalo_client::Error::Storage("not remembered".into()));
         };
+        if let Some(s) = current {
+            let label = Remembered {
+                uid: s.uid.clone(),
+                name: String::new(),
+                avatar_url: None,
+            };
+            self.parked
+                .lock()
+                .unwrap()
+                .entry(s.uid.clone())
+                .or_insert((s, label));
+        }
         *self.store.lock().unwrap() = Some(session);
         Ok(())
     }

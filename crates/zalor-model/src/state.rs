@@ -26,10 +26,10 @@ mod todo;
 mod todo_tests;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
-pub use switch::{AccountsCommand, RememberedAccount};
 pub use snapshot::{
     CACHED_MESSAGES, CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot,
 };
+pub use switch::{AccountsCommand, RememberedAccount};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;

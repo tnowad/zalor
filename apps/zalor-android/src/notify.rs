@@ -388,6 +388,14 @@ impl NoticeSink for Sink {
         apply_status(status);
         sync_call();
     }
+
+    fn account_changed(&mut self) {
+        hub(|h| {
+            h.board = Board::default();
+            h.open = None;
+        });
+        cancel_all();
+    }
 }
 
 /// Signed in or out, and which conversations are still unread.

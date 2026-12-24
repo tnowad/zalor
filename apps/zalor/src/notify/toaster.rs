@@ -238,6 +238,18 @@ impl Toaster for SystemToaster {
         let _ = convs;
     }
 
+    fn close_all(&mut self) {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let shown = std::mem::take(&mut *lock(&self.shown));
+            if let Some(bus) = self.bus() {
+                for id in shown.by_conv.into_values() {
+                    bus.close(id);
+                }
+            }
+        }
+    }
+
     fn show(&mut self, toast: &Toast, options: ShowOptions) {
         let (summary, body) = toast.content(options.preview);
         #[cfg(all(unix, not(target_os = "macos")))]

@@ -38,6 +38,7 @@ impl<P: Platform> Runner<P> {
                     .await
                     .unwrap_or_else(|_| DeviceId::for_session(None, &session));
                 self.sign_in(session, device, true).await;
+                self.announce_accounts().await;
             }
             Ok(None) => {
                 self.emit(ClientEvent::SessionUnavailable { reason: None });

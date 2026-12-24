@@ -17,6 +17,7 @@ impl UiApp {
             Session::SignedOut => crate::app_lock_ui::Who::Unknown,
         };
         self.lock.sync(who, &self.app_prefs.app_lock, time);
+        self.lock_after_logout(core);
         if !self.lock.is_locked() {
             self.answer_pending(core);
             return false;
@@ -61,6 +62,9 @@ impl UiApp {
             if let Some(user) = &user {
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
+            // The other accounts stay, behind their lock.
+            self.lock_due = true;
+            self.logging_out = user.as_deref().map(zalor_model::UserId::new);
             core.dispatch(Command::Logout);
         }
     }
@@ -158,6 +162,7 @@ impl UiApp {
 
     pub(super) fn login_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         match self.login.show(ui, core.state(), time_fmt::now()) {
+            Some(LoginAction::Account(command)) => self.account_command(core, command),
             Some(LoginAction::StartQr) => {
                 let command = core.state_mut().start_qr_login();
                 core.dispatch(command);
@@ -241,7 +246,9 @@ impl UiApp {
             }
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
-            DialogAction::Backup(_)
+            // Handled by the caller: the window's own state goes with the account.
+            DialogAction::Accounts(_)
+            | DialogAction::Backup(_)
             | DialogAction::Storage(_)
             | DialogAction::EditProfile
             | DialogAction::ChangeAvatar => None,

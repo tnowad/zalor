@@ -128,7 +128,7 @@ impl Roster {
                 file.insert(key.to_owned(), value.clone());
             }
         }
-        if let Some(label) = label.filter(|l| l.uid == uid) {
+        if let Some(label) = label.filter(|l| l.uid == uid && !l.name.is_empty()) {
             file.insert(NAME.to_owned(), label.name.clone().into());
             if let Some(avatar) = &label.avatar_url {
                 file.insert(AVATAR.to_owned(), avatar.clone().into());
@@ -146,9 +146,11 @@ impl Roster {
             .path(uid)
             .ok_or_else(|| Error::Storage("not an account id".into()))?;
         // Its name stays in the file, for a sign-in that never gets as far as asking it again.
-        let next = read(&path)?.filter(|f| uid_of(f) == Some(uid)).ok_or_else(|| {
-            Error::Storage("that account is not remembered on this computer".into())
-        })?;
+        let next = read(&path)?
+            .filter(|f| uid_of(f) == Some(uid))
+            .ok_or_else(|| {
+                Error::Storage("that account is not remembered on this computer".into())
+            })?;
         self.park(None)?;
         // Written before the parked copy goes: stopped in between, both are there.
         write(&self.active(), &next)?;

@@ -45,7 +45,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 | Area | ✅ done | 🟡 partial | ❌ missing | ⛔ not feasible | 🧪 unverified / other | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Login, accounts and devices | 4 | 0 | 2 | 5 | 3 | 14 |
+| 1. Login, accounts and devices | 4 | 0 | 1 | 5 | 4 | 14 |
 | 2. Conversation list | 19 | 1 | 1 | 3 | 0 | 24 |
 | 3. Message types (how they are shown) | 32 | 3 | 2 | 3 | 0 | 40 |
 | 4. Composer and sending | 27 | 4 | 0 | 3 | 0 | 34 |
@@ -60,7 +60,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 | 13. Settings, privacy and security | 19 | 1 | 2 | 2 | 0 | 24 |
 | 14. E2EE, sync and backup | 2 | 4 | 1 | 2 | 2 | 11 |
 | 15. Profile, status, stories and everything else | 4 | 2 | 1 | 3 | 0 | 10 |
-| **Total** | **202** | **31** | **17** | **35** | **5** | **290** |
+| **Total** | **202** | **31** | **16** | **35** | **6** | **290** |
 ## 1. Login, accounts and devices
 
 - [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `account/login.rs`, `media/qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
@@ -70,7 +70,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Phone number + password login (captcha, security question, the server's errors) — 🧪 — "Sign in with phone number" on the login screen: `getCaptcha` (the picture is only shown, the user types it), `loginByPasswv2` with the PC password cipher, the security question (18036), then the same session steps as QR. Built from the bundle, never tried live; SMS/voice activation belongs to password reset and sign-up — — STR_SIGNIN_ERROR_*, STR_LOGIN_PASSWORD_PAGE_*; `login/password.rs`, `zalo-proto/password.rs`, `zalor-ui/password_ui.rs`
 - [x] Forgot password / reset by SMS — 🧪 — "Forgot password?" on the password form: `verifyPhone` with the captcha, `validateActiveCode`, then the new password (with the security question when asked) through `loginByResetPwd`, which signs in. PC's server-side password rules, voice or Zalo delivery of the code and resending are not done. Built from the bundle, never tried live — S — STR_PASSWORD_RECOVERY; `login/reset.rs`, `zalor-ui/password_ui.rs`
 - [x] Trusted-device login (second-layer QR when the account asks for it) — 🧪 — follows Zalo PC 26.12.10: flags from `getServerInfo`, linking QR (`Z1@`), second QR on -20 shown in place of the first, proof on the confirm URL, signed device list verified and kept in `trust.json` for re-link; behind `unverified-api`, built from the bundle only (the servers had the flags off in every capture) — M — `docs/re/trusted_device_protocol.md` "Login flow in the QR login"; `login/trust.rs`, `login/qr.rs`; STR_LOGIN_QR_PAGE_*
-- [ ] Remember several accounts and switch between them — ❌ — one active session; sessions are stored per uid in the keyring, so the storage side is ready; the app, caches and tray assume a single account — L — STR_SETTINGS_REMINDER, STR_RESMGMT_OTHERACCOUNT*, STR_LOGOUT_CONFIRM_TEXT_NEW_*
+- [x] Remember several accounts and switch between them — 🧪 — account dialog (the rail or bottom-bar avatar): add, switch, log out this account, remove from this device; the sign-in screen and the expired-session prompt list them too; `zalor accounts`, `--account`, `login --add`. One account is connected at a time, so only it receives messages and notifications (the dialog says so). Not tried against Zalo — L — `docs/accounts.md`; `zalo-client/roster.rs`, `zalor-backend/real/session/switch.rs`, `zalor-ui/account/switcher.rs`
 - [ ] Linked devices list and "log out other devices" — ⛔ — Zalo PC 26.12.10 has neither: `/api/devices/linked` only feeds the signed trusted-device list, `STR_DEVICE_SETTING` is defined but unused, and there is no log-out-others call — — `docs/re/trusted_device_protocol.md`
 - [ ] Enterprise (zEnterprise) email login — ❌ — niche — L — STR_LOGIN_COMPANY_ACC_TITLE, STR_LOGIN_ZENTERPRISE_*; `/api/enterprise/login/emailPassword` 11177
 - [ ] Facebook login and unlink — ⛔ — needs the official client's Facebook app credentials and an embedded web login, and the path is legacy — — STR_LOGOUT_FB_CONFIRM; `/api/login/loginByFacebook`
