@@ -201,8 +201,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Star a message and the Starred messages tab — ✅ — local only, as on the PC — — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769
 - [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
 - [ ] Translate a message (Zalo AI, with copy / hide translation) — ❌ — — L — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
-- [ ] Create a reminder from a message — ❌ — reminders are created from the board, not from a message — S — PC@12402838 (CreateReminder)
-- [ ] Create a task (to-do) from a message / assign — ❌ — — M — PC@12400001 (AssignTask)
+- [x] Create a reminder from a message — ✅ — menu item on text messages; the time is not read out of the text — — PC@12402838 (CreateReminder)
+- [x] Create a task (to-do) from a message / assign — ✅ — menu item: the message (or selected text) with the mentioned members as assignees; unverified on the wire — — PC@12400001 (AssignTask)
 - [ ] View message details (sender, times, delivered / seen list) — 🟡 — group "Read by" and 1-1 seen dialogs exist; no general message details — S — PC@12415809, Modal MSG_DETAIL @8816518
 - [ ] Select and copy text from a photo (OCR) — ❌ — — L — STR_OCR_COPY_SELECTED_CONTENT @5560777
 - [x] Reaction menu with all icons and "remove my reactions" — ✅ — — — STR_REACTION_BT

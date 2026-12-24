@@ -116,6 +116,13 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// Open the reminder dialog filled in from this message.
+    Remind(u64),
+    /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
+    AssignTask {
+        uid: u64,
+        selected: Option<String>,
+    },
     /// Recall these own messages for everyone, without asking (the context menu's Recall).
     Recall(Vec<u64>),
     /// Selection mode: ask, then recall these rows for everyone.
@@ -3535,6 +3542,7 @@ fn menu_items(
         ui.close();
     }
     attachment_items(ui, m, actions);
+    crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
         // `RecallMessage` (danger) comes before "Delete for me" in the original's menu order
