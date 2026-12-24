@@ -58,9 +58,7 @@ pub fn start_scheduled(dirs: Dirs, model: &zalor_ui::SharedModel, waker: &zalor_
 }
 
 pub use zalor_backend::backup::HISTORY_FILE;
-pub(crate) use zalor_backend::backup::{CACHE_FILE, HISTORY_DIR, MESSAGES_DIR};
-/// The most history an export takes, newest first; the archive is put together in memory.
-pub(crate) const HISTORY_BUDGET: usize = 128 * 1024 * 1024;
+pub(crate) use zalor_backend::backup::{CACHE_FILE, HISTORY_BUDGET, HISTORY_DIR, MESSAGES_DIR};
 
 /// What the backup tests share.
 #[cfg(test)]

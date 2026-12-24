@@ -371,6 +371,9 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
 
 - The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
   (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
+- The message history is left out unless "Include message history" is on; the card shows about
+  how much it adds. As in the manual export only the newest 128 MB of messages go in, and the card
+  says when that cut some off. "Restore" adds what is there to the history on the device.
 - The passphrase is not kept. The key derived from it is, in the system's secret store: the
   keyring the login uses on the desktop (none while "Store login in system keyring" is off), a file
   sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt

@@ -130,6 +130,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.sync_suggest", Page::Sync),
     ("backup.import_title", Page::Sync),
     ("backup.own_title", Page::Sync),
+    ("backup.with_history", Page::Sync),
     ("autobackup.title", Page::Sync),
     ("autobackup.enabled", Page::Sync),
     ("autobackup.wifi_only", Page::Sync),

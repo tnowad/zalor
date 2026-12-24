@@ -5,7 +5,8 @@
 ### Added
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
   with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
-  which use the newest backup that is whole. The key is kept in the keyring or Android's Keystore.
+  which use the newest backup that is whole. They can include the message history (off unless
+  you turn it on, with its size shown). The key is kept in the keyring or Android's Keystore.
   Android can wait for unmetered Wi-Fi or the charger.
 - Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
   recent apps while app lock is on; keep message notifications off the lock screen.
@@ -120,9 +121,9 @@
 - Call history: all, missed or one chat's calls, with call back, from the Tools menu or
   Settings > Calls.
 ### End-to-end encrypted chats
-- Encrypted groups now take photos, files, videos, voice messages, GIFs, links with their card and
-  contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards, links with their
-  card and videos as video messages. Bank cards are still refused. None of this has been checked
+- Encrypted groups now take photos, files, videos, voice messages, GIFs, forwarded links with their
+  card and contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards,
+  forwarded links with their card and videos as video messages. Bank cards are still refused. None of this has been checked
   against Zalo yet.
 - Photos get their own encrypted thumbnail; large files are encrypted and saved without being
   loaded into memory.
@@ -142,6 +143,19 @@
   looked up for a typed link, stickers are suggested only from what is already here, and the
   sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
   yet known whether a chat is encrypted.
+- A message that arrives live without encryption in an encrypted chat or group is marked "Not
+  encrypted", also in replies that quote it, search results and notifications. Older messages
+  loaded from history are not marked.
+- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
+  you confirm. Encryption changing while a file uploads stops the send.
+- A contact the server's list of encrypted chats omits stays encrypted.
+- zalor remembers the security key of each device and says once when a key changes or a new
+  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
+  not show one.
+- Pinning an encrypted photo, video or file no longer sends its key to the server.
+- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
+  reminders, pins, reports, forwards and My Documents.
+
 ### Export
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.
@@ -249,20 +263,6 @@
 - Android: the app lock and notification settings are kept the same way as on the desktop.
 - Android: the app follows the phone's font size, its dark mode while the theme is "System", and
   a change of the phone's language while the language is "System", without a restart.
-
-### End-to-end encrypted chats
-- A message that arrives live without encryption in an encrypted chat or group is marked "Not
-  encrypted", also in replies that quote it, search results and notifications. Older messages
-  loaded from history are not marked.
-- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
-  you confirm. Encryption changing while a file uploads stops the send.
-- A contact the server's list of encrypted chats omits stays encrypted.
-- zalor remembers the security key of each device and says once when a key changes or a new
-  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
-  not show one.
-- Pinning an encrypted photo, video or file no longer sends its key to the server.
-- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
-  reminders, pins, reports, link previews, forwards and My Documents.
 
 ### Language
 - System lines in a chat, its chat-list preview and notifications are in the app's language,

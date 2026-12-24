@@ -56,12 +56,15 @@ pub const KEEP: [u8; 4] = [3, 5, 10, 30];
 /// When a backup is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent choices")]
 pub struct Schedule {
     pub enabled: bool,
     pub every: Every,
     /// Only on an unmetered Wi-Fi network.
     pub wifi_only: bool,
     pub charging_only: bool,
+    /// Also the message history kept on this device.
+    pub history: bool,
     /// How many of zalor's automatic backups stay in the folder.
     pub keep: u8,
 }
@@ -73,6 +76,7 @@ impl Default for Schedule {
             every: Every::Day,
             wifi_only: true,
             charging_only: false,
+            history: false,
             keep: 5,
         }
     }
@@ -156,6 +160,10 @@ pub struct View {
     /// The conditions this system can tell.
     pub knows_wifi: bool,
     pub knows_charging: bool,
+    /// The bytes of message history a backup would add at most; 0 when there is none.
+    pub history_bytes: u64,
+    /// The last saved backup has only the newest messages of the history.
+    pub history_cut: bool,
 }
 
 /// What the card asks for.
@@ -412,6 +420,18 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
             true,
         );
     }
+    let size = view.history_bytes;
+    let estimate = (size > 0).then(|| {
+        let size = zalor_model::human_size(size);
+        tf("autobackup.history_size", &[("size", &size)])
+    });
+    switch::setting(
+        ui,
+        &mut schedule.history,
+        t("backup.with_history"),
+        Some(estimate.as_deref().unwrap_or(t("backup.with_history_hint"))),
+        true,
+    );
     hint(ui, t("autobackup.when_running"));
     if schedule != view.schedule {
         requests.push(Request::Schedule(schedule));
@@ -441,6 +461,9 @@ fn status(ui: &mut Ui, view: &View) {
             &[("when", &when), ("result", result.label())],
         );
         ui.colored_label(if result.failed() { p.error } else { p.text }, line);
+    }
+    if view.history_cut {
+        hint(ui, t("backup.done_exported_recent"));
     }
     if let Some(used) = view.used {
         hint(ui, &tf("autobackup.used", &[("when", &date_time(used.at))]));
@@ -542,6 +565,8 @@ mod tests {
             waiting: Some(Waiting::Wifi),
             knows_wifi: true,
             knows_charging: true,
+            history_bytes: 300 << 20,
+            history_cut: true,
             ..View::default()
         };
         for view in [View::default(), full] {
