@@ -456,6 +456,7 @@ impl UiApp {
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
             let now = time_fmt::now().millis();
             self.sync_mutes(&mut core, now);
+            crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
             let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
             status.unread = unread;
@@ -1005,8 +1006,17 @@ impl UiApp {
             });
     }
 
-    fn banner_action(core: &mut ModelCore, action: BannerAction) {
+    fn banner_action(core: &mut ModelCore, prefs: &mut AppPrefs, action: BannerAction) {
         match action {
+            BannerAction::SyncNow => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+                if let Some(c) = core.state_mut().start_sync() {
+                    core.dispatch(c);
+                }
+            }
+            BannerAction::DismissSyncSuggestion => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+            }
             BannerAction::Reconnect => core.dispatch(Command::Reconnect),
             BannerAction::DismissError => core.state_mut().dismiss_error(),
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
@@ -1388,8 +1398,10 @@ impl UiApp {
             return;
         }
         let gone = core.client_gone();
-        if let Some(action) = banners::show(ui, core.state(), gone) {
-            Self::banner_action(core, action);
+        if let Some(action) = banners::show(ui, core.state(), gone)
+            .or_else(|| crate::sync_suggest::show(ui, core.state(), &self.app_prefs))
+        {
+            Self::banner_action(core, &mut self.app_prefs, action);
         }
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
@@ -1523,13 +1535,19 @@ impl UiApp {
             if self.prefs.sidebar_collapsed {
                 // The banners live in the sidebar; without it they go above the conversation.
                 let gone = core.client_gone();
-                if banners::any(core.state(), gone) {
+                if banners::any(core.state(), gone)
+                    || crate::sync_suggest::due(core.state(), &self.app_prefs)
+                {
                     egui::Panel::top("zalor-collapsed-banners")
                         .show_separator_line(false)
                         .frame(Self::list_frame(ui))
                         .show(ui, |ui| {
-                            if let Some(action) = banners::show(ui, core.state(), gone) {
-                                Self::banner_action(core, action);
+                            if let Some(action) =
+                                banners::show(ui, core.state(), gone).or_else(|| {
+                                    crate::sync_suggest::show(ui, core.state(), &self.app_prefs)
+                                })
+                            {
+                                Self::banner_action(core, &mut self.app_prefs, action);
                             }
                         });
                 }

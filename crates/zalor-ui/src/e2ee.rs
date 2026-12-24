@@ -88,19 +88,21 @@ fn intro(ctx: &egui::Context) -> bool {
         400.0,
         true,
         |ui| {
-            egui::Frame::new().inner_margin(16.0).show(ui, |ui| {
-                for (title, text) in [
-                    ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
-                    ("e2ee.intro_secure", "e2ee.intro_secure_desc"),
-                    ("e2ee.intro_always", "e2ee.intro_always_desc"),
-                ] {
-                    ui.strong(t(title));
-                    ui.label(t(text));
-                    ui.add_space(12.0);
-                }
-                ui.button(t("e2ee.got_it")).clicked()
-            })
-            .inner
+            egui::Frame::new()
+                .inner_margin(16.0)
+                .show(ui, |ui| {
+                    for (title, text) in [
+                        ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
+                        ("e2ee.intro_secure", "e2ee.intro_secure_desc"),
+                        ("e2ee.intro_always", "e2ee.intro_always_desc"),
+                    ] {
+                        ui.strong(t(title));
+                        ui.label(t(text));
+                        ui.add_space(12.0);
+                    }
+                    ui.button(t("e2ee.got_it")).clicked()
+                })
+                .inner
         },
     );
     done || closed

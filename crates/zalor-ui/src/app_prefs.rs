@@ -162,6 +162,10 @@ pub struct AppPrefs {
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
+    /// PC's "Sync suggestion": offer to sync from the phone when this computer never has.
+    pub sync_suggest: bool,
+    /// Accounts that need no suggestion: they synced here, or closed it.
+    pub sync_handled: Arc<std::collections::BTreeSet<String>>,
     /// "Store login in system keyring".
     pub keyring: bool,
     /// Where the login is stored right now (a status line; the app fills it in).
@@ -201,6 +205,8 @@ impl Default for AppPrefs {
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,
+            sync_suggest: true,
+            sync_handled: Arc::default(),
             keyring: false,
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),

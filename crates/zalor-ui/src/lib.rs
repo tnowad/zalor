@@ -95,6 +95,7 @@ mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
+mod sync_suggest;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;
