@@ -38,8 +38,8 @@ impl Photo {
         let Some(path) = paths.first() else {
             return;
         };
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_PHOTO_BYTES);
-        let data = small.then(|| std::fs::read(&path).ok()).flatten();
+        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= MAX_PHOTO_BYTES);
+        let data = small.then(|| std::fs::read(path).ok()).flatten();
         let data = data.filter(|d| image::guess_format(d).is_ok());
         self.refused = data.is_none();
         if let Some(data) = data {

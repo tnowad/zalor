@@ -33,6 +33,7 @@ use crate::layout::{self, HeightClass};
 use crate::tokens::pad;
 use crate::tokens::{size, space, text};
 use egui::{Align2, Id, Pos2, ScrollArea, Sense, Ui, vec2};
+use std::mem::replace;
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{ConvId, Profile, State, UserId, direct_conv_id};
 
@@ -683,11 +684,7 @@ impl ContactsView {
                     continue;
                 }
                 ContactsAction::RemindBefore(days) => {
-                    state.organize(|o| {
-                        let changed = o.birthday_days_before != days;
-                        o.birthday_days_before = days;
-                        changed
-                    });
+                    state.organize(|o| replace(&mut o.birthday_days_before, days) != days);
                     continue;
                 }
                 ContactsAction::Import(cards) => {

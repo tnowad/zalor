@@ -118,6 +118,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
     let row = |ui: &mut Ui, height: f32| {
         let (rect, _) = ui.allocate_exact_size(vec2(available, height), Sense::hover());
         move |column: usize| {
+            #[expect(clippy::cast_precision_loss, reason = "a column of seven")]
             let x = rect.min.x + left + width * column as f32;
             Rect::from_min_size(pos2(x, rect.min.y), vec2(width, height))
         }

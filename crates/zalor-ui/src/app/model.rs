@@ -651,7 +651,7 @@ impl SharedModel {
 
 /// The longest the reminder thread sleeps while a reminder is set: its timer does not run while
 /// the computer sleeps, and the clock can be changed.
-const MAX_REMINDER_SLEEP: Duration = Duration::from_secs(5 * 60);
+const MAX_REMINDER_SLEEP: Duration = Duration::from_mins(5);
 
 type SharedSink = Arc<Mutex<Box<dyn NoticeSink>>>;
 
@@ -992,18 +992,18 @@ mod tests {
     fn the_reminder_thread_gives_a_due_task_without_asking_for_the_board() {
         let (model, commands) = model(64);
         let (tx, rx) = event_channel();
-        let (heard, hears) = mpsc::channel();
+        let (notices, shown) = mpsc::channel();
         let thread = ModelThread::spawn(
             model.clone(),
             rx,
             Waker::default(),
-            Some(Box::new(Heard(heard))),
+            Some(Box::new(Heard(notices))),
         )
         .unwrap();
         signed_in_with(&tx, &[("an", 0)]);
         let now = crate::time_fmt::now().millis();
         tx.send(stored(vec![task_due("t", now + 60_000)]));
-        let said = hears.recv_timeout(Duration::from_secs(20)).unwrap();
+        let said = shown.recv_timeout(Duration::from_secs(20)).unwrap();
         assert!(said.contains("Nộp báo cáo"), "{said}");
         assert!(
             commands.try_iter().all(|c| !matches!(c, Command::Todo(_))),
