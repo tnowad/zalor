@@ -11,7 +11,7 @@
 //! | Command | Zalo call |
 //! |---|---|
 //! | `StartQrLogin` | `getServerInfo` → `reqqr` → scan/confirm polls → `getLoginInfo` (ignored while signed in) |
-//! | `LoadConversations` | `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` + `pinconvers/list` + `hiddenconvers/get-all` + `archivedchat/list` + `conv/getUnreadMark` (+ `getminiprofiles` for non-friends), with the synced store (as `zalor chats`) |
+//! | `LoadConversations` | `hiddenconvers/get-all` first, then `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` + `pinconvers/list` + `archivedchat/list` + `conv/getUnreadMark` (+ `getminiprofiles` for non-friends), with the synced store (as `zalor chats`) |
 //! | `LoadHistory` (group) | `getrecentv2`; an empty newest page falls back to the synced copy, else `HistoryUnavailable` with the reason |
 //! | `LoadHistory` (1-1) | the copy synced from the phone (local store), else `HistoryUnavailable` |
 //! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
@@ -106,7 +106,7 @@ use zalo_client::api::pins::pin_event;
 use zalo_client::api::unverified::SendText;
 use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
 use zalo_client::compose::{
-    ListContext, Names, fetch_chat_list_cached, fetch_group_history, fetch_names, is_self,
+    ListContext, Names, fetch_chat_list_reporting, fetch_group_history, fetch_names, is_self,
 };
 use zalo_client::imei::DeviceId;
 use zalo_client::login::qr::{LoginResult, QrEvent, QrLogin, QrOutcome};
@@ -721,7 +721,10 @@ async fn receipts_loop<T: Transport + 'static>(
 async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let now = u64::try_from(map::now().millis()).unwrap_or(0);
     let prior = live.list_cache().clone();
-    let list = match fetch_chat_list_cached(&live.api, &live.codec, &prior, now).await {
+    let hidden =
+        |keys: Option<&_>, raw: &serde_json::Value| chat_list::report_hidden(&live, keys, raw);
+    let fetched = fetch_chat_list_reporting(&live.api, &live.codec, &prior, now, hidden).await;
+    let list = match fetched {
         Ok((list, cache)) => {
             *live.list_cache() = cache;
             live.save_list_cache();
@@ -801,7 +804,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
-    chat_list::after_load(&live, &list.state.hidden, &list.hidden);
+    chat_list::after_load(&live);
     group_avatars::spawn(&live, &list.groups);
     avatar_renew::spawn(&live);
     group_cache::start_timer(&live);
@@ -1774,6 +1777,8 @@ impl<P: Platform> Runner<P> {
         self.start_calls(&live);
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        // Before any chat data: no chat is shown until the hidden ones are known.
+        self.emit(ClientEvent::List(zalor_model::ListEvent::HiddenPending));
         self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
             session.important_msg_config.as_ref(),
         )));

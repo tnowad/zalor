@@ -40,12 +40,16 @@ fn restored_with(script: impl FnOnce(&ScriptedTransport)) -> (Harness, ServerCon
     let session = stored_session(&device);
     let mut h = Harness::start(Some(session), &device, |http| {
         me_reply(http);
-        chat_list_replies(http);
+        chat_replies_after_hidden(http);
         http.route(&url::<GroupDelivered>(), |_| Ok(reply(ok(&json!("")))));
         http.route(&url::<SubtabSeen>(), |_| {
             Ok(reply(ok(&json!({"status": 0}))))
         });
         script(http);
+        // Unless `script` answers it (the first route wins).
+        http.route(&url::<ListHidden>(), |_| {
+            Ok(reply(encrypted(&json!({"pin": null, "threads": []}))))
+        });
     });
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
     let conn = h.accept();
@@ -271,7 +275,7 @@ fn the_pin_is_set_with_its_hash_and_the_server_copy_follows() {
     h.http.push_ok(&url::<UpdateHiddenPin>(), 200, &empty());
     let command = h.state.set_hidden_pin("1234").unwrap();
     h.send(command);
-    h.run_until("the pin", |s, _| *s.hidden_pin() != HiddenPin::Unknown);
+    h.run_until("the pin", |s, _| s.is_hidden_pin("1234"));
     let sent = h.requests_to(&url::<UpdateHiddenPin>(), 1);
     assert_eq!(params(&sent[0])["new_pin"], pin_hash("1234"));
     assert!(h.state.is_hidden_pin("1234"));
@@ -285,7 +289,7 @@ fn a_refused_pin_reaches_the_error_line() {
     let command = h.state.set_hidden_pin("1234").unwrap();
     h.send(command);
     h.run_until("the error", |s, _| s.last_error().is_some());
-    assert_eq!(*h.state.hidden_pin(), HiddenPin::Unknown);
+    assert_eq!(*h.state.hidden_pin(), HiddenPin::NotSet);
 }
 
 #[test]

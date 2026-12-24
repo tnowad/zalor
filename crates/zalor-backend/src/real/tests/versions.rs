@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use zalo_client::api::chat_actions::{GetLabels, LabelItem, Labels};
-use zalo_client::api::{GetFriends, GetLastMsgs, IntOrStr, JsonString, VerifyFriends};
+use zalo_client::api::{GetFriends, GetLastMsgs, IntOrStr, JsonString, ListHidden, VerifyFriends};
 use zalo_client::versions::VersionCache;
 
 use super::*;
@@ -65,6 +65,11 @@ fn warm(
         &device,
         |http| {
             me_reply(http);
+            http.push_ok(
+                &url::<ListHidden>(),
+                200,
+                &encrypted(&json!({"pin": null, "threads": []})),
+            );
             script(http);
         },
         move |dir| {

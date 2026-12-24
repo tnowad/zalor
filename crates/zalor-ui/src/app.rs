@@ -147,6 +147,11 @@ pub struct UiApp {
     my_profile: crate::my_profile_ui::MyProfileUi,
     /// The app lock (Zalo Lock): the lock screen and the passcode dialogs.
     lock: crate::app_lock_ui::AppLock,
+    /// A call accepted from a notification while the app was locked: answered after an unlock,
+    /// if it still rings.
+    pending_accept: Option<u32>,
+    /// The PIN question of a hidden chat something tried to open.
+    hidden_gate: crate::hidden_chats::PinGate,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -279,6 +284,8 @@ impl UiApp {
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
+            pending_accept: None,
+            hidden_gate: crate::hidden_chats::PinGate::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -690,7 +697,9 @@ impl UiApp {
         }
         if !self.lock.is_locked() {
             let model = self.model.clone();
-            self.open_held(&mut model.lock());
+            let mut core = model.lock();
+            self.answer_pending(&mut core);
+            self.open_held(&mut core);
         }
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
@@ -716,16 +725,13 @@ impl UiApp {
         if now - *since >= OPEN_WAIT_MS || active != was_active.as_ref() {
             return;
         }
-        if !core.state().hidden_known() || core.state().conversation(&held.conv).is_none() {
+        if !core.state().hidden_settled() || core.state().conversation(&held.conv).is_none() {
             self.held_open = Some(held);
             return;
         }
-        // A notification click only shows the window for a hidden chat: opening it would get
-        // past its PIN.
-        if !core.state().is_hidden(&held.conv) {
-            let follow_ups = core.state_mut().open_conversation(&held.conv);
-            core.dispatch_all(follow_ups);
-        }
+        // A hidden chat asks for its PIN first.
+        let follow_ups = core.state_mut().open_conversation(&held.conv);
+        core.dispatch_all(follow_ups);
     }
 
     /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
@@ -752,11 +758,12 @@ impl UiApp {
     fn conversation_request(&self, request: &ShellRequest) {
         // Normally already applied by `ShellSender::send` (no frame needed); this covers a sender
         // without a model attached.
-        crate::shell::apply_conversation_request(&self.model, request);
+        crate::shell::apply_conversation_request(&self.model, request, self.lock.is_locked());
     }
 
-    /// A notification button for a call: answer or decline it, if it still rings.
-    fn call_request(&self, request: &ShellRequest) {
+    /// A notification button for a call: answer or decline it, if it still rings. Behind the app
+    /// lock an answer is only noted ([`Self::answer_pending`]); declining works.
+    fn call_request(&mut self, request: &ShellRequest) {
         let (id, answer) = match request {
             ShellRequest::AnswerCall { call_id } => (*call_id, true),
             ShellRequest::DeclineCall { call_id } => (*call_id, false),
@@ -767,10 +774,29 @@ impl UiApp {
             log::debug!("call {id} no longer rings; ignoring the notification button");
             return;
         }
-        if answer {
-            core.call_intent(State::answer_call);
-        } else {
+        if !answer {
+            self.pending_accept = None;
             core.call_intent(State::decline_call);
+        } else if self.lock.is_locked() {
+            self.pending_accept = Some(id);
+        } else {
+            core.call_intent(State::answer_call);
+        }
+    }
+
+    /// Answers the call accepted behind the lock, now that the app is unlocked, if it still
+    /// rings. Anything else that ended the lock (a sign-out) forgets it.
+    fn answer_pending(&mut self, core: &mut ModelCore) {
+        let Some(id) = self.pending_accept else {
+            return;
+        };
+        if self.lock.is_locked() {
+            return;
+        }
+        self.pending_accept = None;
+        let ringing = core.state().call().is_some_and(|c| c.call_id == Some(id));
+        if ringing && matches!(core.state().session(), Session::SignedIn(_)) {
+            core.call_intent(State::answer_call);
         }
     }
 
@@ -1029,6 +1055,7 @@ impl UiApp {
         };
         self.lock.sync(who, &self.app_prefs.app_lock, time);
         if !self.lock.is_locked() {
+            self.answer_pending(core);
             return false;
         }
         self.dialog = None;
@@ -1049,7 +1076,14 @@ impl UiApp {
             .cloned();
         // A call goes on behind the lock: it can be ended here, without showing with whom.
         if let Some(call) = core.state().call().cloned()
-            && let Some(action) = call_bar::locked(ui, &call, time_fmt::now())
+            && let Some(action) = call_bar::locked(
+                ui,
+                &call,
+                time_fmt::now(),
+                call.phase == zalor_model::CallPhase::Incoming
+                    && call.call_id == self.pending_accept
+                    && self.pending_accept.is_some(),
+            )
         {
             // The camera a shared screen replaced must not take over when the share stops:
             // turning it on needs an unlock.
@@ -1333,7 +1367,8 @@ impl UiApp {
     /// The incoming-call prompt or the in-call bar, while there is a call; without one, the
     /// "group call in progress" banner of the open group.
     fn call_bar(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        let action = match core.state().call().cloned() {
+        let call = core.state().call().cloned();
+        let action = match call.map(|c| call_bar::shown(core.state(), c)) {
             Some(call) => call_bar::show(
                 ui,
                 core.state(),
@@ -1397,6 +1432,7 @@ impl UiApp {
         let Some(call) = call.filter(|c| self.video.takes_window(Some(c))) else {
             return false;
         };
+        let call = call_bar::shown(core.state(), call);
         let action = egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| {
@@ -1625,6 +1661,7 @@ impl UiApp {
                     .state()
                     .conversations()
                     .find(|c| c.special == zalor_model::SpecialChat::MyCloud)
+                    .filter(|c| !core.state().is_hidden(&c.id))
                     .map(|c| c.id.clone());
                 if let Some(conv) = cloud {
                     self.section = Section::Messages;
@@ -1660,7 +1697,7 @@ impl UiApp {
                 .call()
                 .filter(|c| VideoView::staged(c) && c.phase != zalor_model::CallPhase::Incoming)
             {
-                let call = call.clone();
+                let call = call_bar::shown(core.state(), call.clone());
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());
             }
         }
@@ -1744,6 +1781,9 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
+        if self.hidden_gate.show(&ctx, core) {
+            self.section = Section::Messages;
+        }
         self.auto_reply.show(&ctx, core);
         if let Some(conv) = crate::busy_ui::show(&ctx, core) {
             let commands = core.state_mut().open_conversation(&conv);
@@ -1804,6 +1844,9 @@ impl UiApp {
         }
         self.chat_list.favorites = self.app_prefs.favorites.clone();
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
+            if self.chat_list.take_pin_passed() {
+                core.state_mut().allow_hidden(&conv);
+            }
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
         }
@@ -2612,7 +2655,8 @@ fn counted_unread_with(
 ) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
     let mut total = 0u32;
     let mut convs = Vec::new();
-    for c in state.conversations() {
+    // A hidden chat is neither counted nor named.
+    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
         if c.unread == 0 && !c.marked_unread {
             continue;
         }
@@ -2620,8 +2664,7 @@ fn counted_unread_with(
             continue;
         }
         total = total.saturating_add(c.unread);
-        // The tray names no hidden chat.
-        if c.unread > 0 && !state.is_hidden(&c.id) {
+        if c.unread > 0 {
             convs.push((
                 c.last_activity,
                 crate::UnreadConv {
@@ -3391,12 +3434,12 @@ mod tests {
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
-        // A hidden chat still counts, but the tray does not name it.
+        // A hidden chat is neither counted nor named.
         core.state_mut().apply(zalor_model::ClientEvent::List(
             zalor_model::ListEvent::HiddenSet(vec![ConvId::new("f")]),
         ));
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
-        assert_eq!(count, 28 - 2 - 7);
+        assert_eq!(count, 28 - 2 - 7 - 6);
         assert!(top.iter().all(|u| u.conv.as_str() != "f"));
     }
 
@@ -3687,6 +3730,211 @@ mod tests {
                 assert!(!painted.contains_key(gone), "{gone}: {painted:?}");
             }
         }
+    }
+
+    /// An Accept while the app is locked waits for the unlock: the lock screen says a call is
+    /// waiting (not from whom), and the call is answered only if it still rings by then.
+    #[test]
+    fn accept_on_a_locked_app_waits_for_the_unlock() {
+        use crate::i18n::t;
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        // How the wait ends: an unlock, a decline, or the caller giving up.
+        for end in ["unlock", "decline", "over"] {
+            let mut h = Headless::new();
+            let (mut rig, shell, _seen) = with_desktop(Rig::new());
+            rig.signed_in();
+            rig.events.send(ClientEvent::CallIncoming {
+                call_id: 9,
+                conv: ConvId::new("u:lan"),
+                peer: UserId::new("lan"),
+                peer_name: "Quyên".into(),
+                video: true,
+            });
+            rig.pump();
+            rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+            assert!(rig.app.lock.lock_now("me", &store));
+            rig.commands.try_iter().for_each(drop);
+
+            shell.send(ShellRequest::AnswerCall { call_id: 9 });
+            rig.app.shell_logic(&h.ctx);
+            assert!(rig.app.window_open());
+            h.frame(&mut rig, vec![]);
+            h.frame(&mut rig, vec![]);
+            assert_eq!(rig.commands.try_iter().count(), 0, "not behind the lock");
+            let painted = h.painted(&mut rig);
+            assert!(painted.contains_key(t("call.lock_waiting")), "{painted:?}");
+            assert!(
+                !painted.keys().any(|text| text.contains("Quyên")),
+                "no name: {painted:?}"
+            );
+
+            match end {
+                "decline" => h.click(&mut rig, painted[t("call.decline")]),
+                "over" => {
+                    rig.events.send(ClientEvent::CallEnded {
+                        call_id: Some(9),
+                        conv: ConvId::new("u:lan"),
+                        peer: UserId::new("lan"),
+                        outgoing: false,
+                        video: true,
+                        duration_s: 0,
+                        ts: Timestamp(1),
+                        outcome: zalor_model::CallOutcome::Missed,
+                    });
+                    rig.pump();
+                }
+                _ => {}
+            }
+            rig.commands.try_iter().for_each(drop);
+            // Unlocked (here by the passcode going away).
+            rig.app.app_prefs.app_lock = std::sync::Arc::default();
+            h.frame(&mut rig, vec![]);
+            rig.app.shell_logic(&h.ctx);
+            let answered = rig.commands.try_iter().any(|c| c == Command::AnswerCall);
+            assert_eq!(answered, end == "unlock", "{end}");
+        }
+    }
+
+    /// With no set of hidden chats, the list says so instead of showing a chat, and offers to
+    /// ask again.
+    #[test]
+    fn chats_are_not_listed_until_the_hidden_ones_are_known() {
+        use crate::i18n::t;
+        use zalor_model::ListEvent;
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        for event in [
+            ClientEvent::List(ListEvent::HiddenPending),
+            ClientEvent::ConversationsLoaded(vec![conv("Quyên", 3)]),
+        ] {
+            rig.events.send(event);
+        }
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(
+            painted.contains_key(t("chats.hidden_checking")),
+            "{painted:?}"
+        );
+        assert!(!painted.keys().any(|text| text.contains("Quyên")));
+        let (badge, named) = counted_unread(
+            rig.app.model().lock().state(),
+            &crate::mute::MuteList::default(),
+            0,
+        );
+        assert_eq!((badge, named.len()), (0, 0));
+
+        rig.events
+            .send(ClientEvent::List(ListEvent::HiddenUnavailable));
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(
+            painted.contains_key(t("chats.hidden_failed")),
+            "{painted:?}"
+        );
+        assert!(!painted.keys().any(|text| text.contains("Quyên")));
+        rig.commands.try_iter().for_each(drop);
+        h.click(&mut rig, painted[t("common.retry")]);
+        assert!(
+            rig.commands
+                .try_iter()
+                .any(|c| c == Command::LoadConversations)
+        );
+
+        rig.events.send(nothing_hidden());
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.keys().any(|text| text.contains("Quyên")));
+    }
+
+    /// Behind the lock, "Mark as read" and the reply of a notification do nothing.
+    #[test]
+    fn notification_reply_and_mark_read_are_refused_while_locked() {
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events.send(nothing_hidden());
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("a", 2)]));
+        rig.pump();
+        rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+        assert!(rig.app.lock.lock_now("me", &store));
+        rig.commands.try_iter().for_each(drop);
+        let reply = ShellRequest::Reply {
+            conv: ConvId::new("a"),
+            text: "ok".into(),
+        };
+        for request in [ShellRequest::MarkRead(ConvId::new("a")), reply.clone()] {
+            rig.app.conversation_request(&request);
+        }
+        assert_eq!(rig.commands.try_iter().count(), 0);
+        assert_eq!(rig.app.model().lock().state().total_unread(), 2);
+        // The same request works unlocked.
+        rig.app.lock = crate::app_lock_ui::AppLock::new(&LockStore::default());
+        rig.app.conversation_request(&reply);
+        assert!(rig.commands.try_iter().count() > 0);
+        assert_eq!(rig.app.model().lock().state().total_unread(), 0);
+    }
+
+    /// A failed hidden-chat read can be overridden, with a warning; a hidden chat opened from
+    /// elsewhere asks for the PIN.
+    #[test]
+    fn show_anyway_and_the_pin_question() {
+        use crate::i18n::t;
+        use zalor_model::ListEvent;
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        for event in [
+            ClientEvent::List(ListEvent::HiddenPending),
+            ClientEvent::ConversationsLoaded(vec![conv("Quyên", 3)]),
+            ClientEvent::List(ListEvent::HiddenUnavailable),
+        ] {
+            rig.events.send(event);
+        }
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.contains_key(t("common.retry")));
+        assert!(
+            painted.contains_key(t("chats.show_anyway_warning")),
+            "{painted:?}"
+        );
+        h.click(&mut rig, painted[t("chats.show_anyway")]);
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.keys().any(|text| text.contains("Quyên")));
+
+        rig.events
+            .send(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+                "Quyên",
+            )])));
+        rig.events.send(ClientEvent::List(ListEvent::HiddenPin(Some(
+            zalor_model::pin_hash("1234"),
+        ))));
+        rig.pump();
+        rig.app
+            .model()
+            .lock()
+            .state_mut()
+            .open_conversation(&ConvId::new("Quyên"));
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.contains_key(t("hidden.open_intro")), "{painted:?}");
+        assert!(!painted.keys().any(|text| text.contains("Quyên")));
+        h.frame(&mut rig, vec![egui::Event::Text("1234".into())]);
+        h.click(&mut rig, painted[t("common.open")]);
+        let active = rig.app.model().lock().state().active().cloned();
+        assert_eq!(active, Some(ConvId::new("Quyên")));
     }
 
     #[test]

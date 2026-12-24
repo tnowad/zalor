@@ -3,12 +3,17 @@
 //! `docs/re/chat-list-actions.md` §11). Each chat can be opened or unhidden; the PIN can be
 //! changed from here.
 
-use egui::{RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::{ConvId, State};
+use egui::{Context, RichText, ScrollArea, Sense, Ui, vec2};
+use zalor_model::{ConvId, HiddenPin, State};
 
+use crate::components::button::Button;
+use crate::components::dialog;
 use crate::components::scroll::finger_scroll;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
-use crate::{avatar, theme};
+use crate::keyboard::Kind;
+use crate::model::ModelCore;
+use crate::{avatar, modal, theme};
 
 const ROW_HEIGHT: f32 = 56.0;
 
@@ -83,6 +88,79 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
     });
     finger_scroll(ui, &scrolled);
     out
+}
+
+/// The PIN question for a hidden chat opened from anywhere but the viewer above (Contacts, a
+/// link, a notification). It names no chat.
+#[derive(Default)]
+pub(crate) struct PinGate {
+    pin: String,
+    wrong: bool,
+    /// The field has taken the focus once.
+    focused: bool,
+}
+
+impl PinGate {
+    /// Draws the question while one is open. Returns whether the chat was opened.
+    pub(crate) fn show(&mut self, ctx: &Context, core: &mut ModelCore) -> bool {
+        if core.state().pin_request().is_none() {
+            *self = Self::default();
+            return false;
+        }
+        let checkable = matches!(core.state().hidden_pin(), HiddenPin::Set(_));
+        let (submit, closed) = modal::show(
+            ctx,
+            "hidden-pin-gate",
+            t("hidden.title"),
+            380.0,
+            true,
+            |ui| self.body(ui, checkable),
+        );
+        if submit {
+            if let Some((_, commands)) = core.state_mut().answer_pin_request(&self.pin) {
+                core.dispatch_all(commands);
+                return true;
+            }
+            self.wrong = true;
+            self.pin.clear();
+        }
+        if closed {
+            core.state_mut().cancel_pin_request();
+        }
+        false
+    }
+
+    fn body(&mut self, ui: &mut Ui, checkable: bool) -> bool {
+        let p = theme::palette(ui);
+        let mut submit = false;
+        dialog::body(ui, |ui| {
+            let intro = if checkable {
+                "hidden.open_intro"
+            } else {
+                "hidden.open_unavailable"
+            };
+            ui.label(RichText::new(t(intro)).color(p.text_secondary));
+            if !checkable {
+                return;
+            }
+            ui.add_space(8.0);
+            let field = TextField::new("hidden-pin-open", &mut self.pin)
+                .password()
+                .char_limit(4)
+                .kind(Kind::Number)
+                .show(ui);
+            if !std::mem::replace(&mut self.focused, true) {
+                field.request_focus();
+            }
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if self.wrong {
+                ui.label(RichText::new(t("hidden.open_wrong")).color(p.error));
+            }
+            ui.add_space(8.0);
+            submit = Button::primary(t("common.open")).show(ui).clicked() || enter;
+        });
+        submit
+    }
 }
 
 #[cfg(test)]

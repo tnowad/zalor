@@ -6,6 +6,11 @@
 //! watches [`zalor_model::State::changes`], and writes at most once per interval. When the
 //! account signs out, the file is removed.
 //!
+//! The file also holds the ids of the hidden chats ([`zalor_model::Snapshot::hidden`]), so they
+//! stay out from the first frame: private like the rest of it, never logged, removed with it.
+//! A chat hidden on another device since the file was written is shown until the server's
+//! `hiddenconvers/get-all` answers, which is the first call of the chat list.
+//!
 //! One file per account, `<data dir>/chat-cache/<uid>.json`, like the original's per-uid
 //! stores (`Database/_production/<uid>/`; docs/re/cache-system.md): signing in as another
 //! account does not discard this one's chats. The cache of the account of the stored session

@@ -55,7 +55,7 @@ impl PinLimitDialog {
             ui.add_space(space::M);
             let mut pinned: Vec<_> = state
                 .conversations()
-                .filter(|c| c.tab == conv.tab && c.is_pinned())
+                .filter(|c| c.tab == conv.tab && c.is_pinned() && !state.is_hidden(&c.id))
                 .collect();
             pinned.sort_by_key(|c| std::cmp::Reverse(c.pin_ts));
             let height = ui.ctx().content_rect().height();

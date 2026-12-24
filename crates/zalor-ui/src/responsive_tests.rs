@@ -715,7 +715,7 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         group: None,
     };
     fits_a_finger("lock call bar", |ui| {
-        crate::call_bar::locked(ui, &call, Timestamp(65_000));
+        crate::call_bar::locked(ui, &call, Timestamp(65_000), true);
     });
     for sharing in [false, true] {
         let video = zalor_model::Call {
@@ -732,7 +732,7 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
             crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
         assert!(lock.lock_now("me", &store));
         fits_a_finger("lock screen in a video call", |ui| {
-            crate::call_bar::locked(ui, &video, Timestamp(65_000));
+            crate::call_bar::locked(ui, &video, Timestamp(65_000), false);
             lock.screen(ui, &state, Some(&entry));
         });
     }

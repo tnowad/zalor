@@ -93,6 +93,8 @@ pub struct ChatList {
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
     chips_held: bool,
+    /// The conversation just returned was opened from the hidden chats, behind their PIN.
+    pin_passed: bool,
     /// The quick contacts, as the settings have them (set by the window each frame).
     pub(crate) favorites: Arc<std::collections::BTreeSet<String>>,
     /// The conversation to mark or unmark, until the window takes it.
@@ -231,6 +233,10 @@ impl ChatList {
     )]
     fn show_inner(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         self.header_row(ui, HEADER_INSET);
+        if state.hidden_withheld() {
+            self.withheld_notice(ui, state);
+            return None;
+        }
         if state.is_hidden_pin(self.search.trim()) {
             return self.show_hidden(ui, state);
         }
@@ -513,11 +519,33 @@ impl ChatList {
         std::mem::take(&mut self.mute_requests)
     }
 
+    /// In place of the chats while nothing says which of them are hidden.
+    fn withheld_notice(&mut self, ui: &mut Ui, state: &State) {
+        if !state.hidden_check_failed() {
+            EmptyState::new(t("chats.hidden_checking")).show(ui);
+            return;
+        }
+        EmptyState::new(t("chats.hidden_failed")).show(ui);
+        ui.vertical_centered(|ui| {
+            if Button::secondary(t("common.retry")).show(ui).clicked() {
+                self.out.intents.push(ListIntent::RetryHidden);
+            }
+            ui.add_space(16.0);
+            let warning = egui::RichText::new(t("chats.show_anyway_warning"))
+                .color(crate::theme::palette(ui).text_secondary);
+            ui.add(egui::Label::new(warning).wrap());
+            if Button::secondary(t("chats.show_anyway")).show(ui).clicked() {
+                self.out.intents.push(ListIntent::ShowAnyway);
+            }
+        });
+    }
+
     /// The conversations as listed now, top to bottom (the folded strangers line has none).
     fn listed(&self, state: &State) -> Vec<ConvId> {
         if !self.search.is_empty() {
             return state
                 .conversations()
+                .filter(|c| !state.is_hidden(&c.id))
                 .filter(|c| zalor_model::text::matches_search(&c.name, &self.search))
                 .map(|c| c.id.clone())
                 .collect();
@@ -569,6 +597,10 @@ impl ChatList {
 }
 
 impl ChatList {
+    pub(crate) fn take_pin_passed(&mut self) -> bool {
+        std::mem::take(&mut self.pin_passed)
+    }
+
     /// The hidden chats, shown while the search field holds the hidden-chat PIN.
     fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         use crate::hidden_chats::{HiddenAction, show};
@@ -577,6 +609,7 @@ impl ChatList {
             match action {
                 HiddenAction::Open(conv) => {
                     self.search.clear();
+                    self.pin_passed = true;
                     open = Some(conv);
                 }
                 HiddenAction::Unhide(conv) => self.out.intents.push(ListIntent::Hide(conv, false)),

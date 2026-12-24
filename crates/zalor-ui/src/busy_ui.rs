@@ -51,7 +51,9 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                     ui.label(RichText::new(t("busy.desc")).color(p.text_secondary));
                     let scrolled = ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         for (conv, chat) in state.busy_stats().chats() {
-                            let Some(c) = state.conversation(conv) else {
+                            let Some(c) =
+                                state.conversation(conv).filter(|_| !state.is_hidden(conv))
+                            else {
                                 continue;
                             };
                             ui.separator();

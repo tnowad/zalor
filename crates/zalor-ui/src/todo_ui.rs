@@ -456,6 +456,12 @@ impl TodoUi {
         let tasks: Vec<Task> = todo
             .view(self.tab, self.section, &me, now)
             .into_iter()
+            .filter(|task| {
+                !task
+                    .conv
+                    .as_ref()
+                    .is_some_and(|c| core.state().is_hidden(c))
+            })
             .filter(|task| matches(core.state(), task, &self.search))
             .cloned()
             .collect();

@@ -128,7 +128,11 @@ impl StarredList {
                 .color(p.text),
         );
         ui.add_space(space::S);
-        let items = state.starred();
+        // A hidden chat's stars stay with it.
+        let mut items = std::borrow::Cow::Borrowed(state.starred());
+        if items.iter().any(|i| state.is_hidden(&i.conv)) {
+            items.to_mut().retain(|i| !state.is_hidden(&i.conv));
+        }
         if items.is_empty() {
             EmptyState::new(t("star.empty")).icon(icons::STAR).show(ui);
             return out;

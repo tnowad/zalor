@@ -164,6 +164,7 @@ impl ProfileDialog {
                     .map(|d| {
                         d.mutual_groups
                             .iter()
+                            .filter(|g| !state.is_hidden(g))
                             .filter_map(|g| Some((g, state.conversation(g)?.name.as_str())))
                             .collect()
                     })

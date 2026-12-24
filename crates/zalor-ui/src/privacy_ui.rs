@@ -37,9 +37,9 @@ pub(crate) struct PrivacyView {
     /// The block list is open instead of the settings.
     pub(crate) blocked: bool,
     /// The block list's "add" search box, `None` while it is closed.
-    adding: Option<String>,
+    pub(crate) adding: Option<String>,
     /// The number last looked up, so an old answer is not offered for a new search.
-    searched: Option<String>,
+    pub(crate) searched: Option<String>,
 }
 
 /// One choice of a dropdown.
@@ -297,7 +297,7 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
 const ADD_MATCHES: usize = 6;
 
 /// "Add to block list" (Modal `ADD_BLOCK_LIST`): friends by name, or anyone by phone number.
-fn add_blocked(
+pub(crate) fn add_blocked(
     ui: &mut Ui,
     state: &State,
     view: &mut PrivacyView,
@@ -343,7 +343,8 @@ fn add_blocked(
     };
     if !typed.is_empty() {
         let needle = typed.to_lowercase();
-        let friends = state.conversations().filter_map(|c| match &c.kind {
+        let listed = state.conversations().filter(|c| !state.is_hidden(&c.id));
+        let friends = listed.filter_map(|c| match &c.kind {
             ConversationKind::Direct { peer }
                 if !c.stranger
                     && c.special == SpecialChat::None
