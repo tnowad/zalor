@@ -735,6 +735,33 @@ fn a_failed_session_keeps_the_chats_for_the_same_account_only() {
     }
 }
 
+/// A set-aside message still waiting to be written does not follow into the next account.
+#[test]
+fn a_set_aside_message_stays_with_its_account() {
+    let d = dir("aside-switch");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    // In the way of the set-aside folder, so that the message cannot be written yet.
+    fs::write(folder(d.path()).join("set-aside"), "").unwrap();
+    let mut bad = message("bad", 20_000);
+    bad.body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+    apply(
+        &model,
+        ClientEvent::MessageReceived {
+            conv: ConvId::new("g:2"),
+            message: bad,
+        },
+    );
+    assert!(!writer.tick(&model, d.path()));
+    // Both happen between two looks.
+    apply(&model, ClientEvent::SessionUnavailable { reason: None });
+    apply(&model, ClientEvent::LoggedIn(account("other")));
+    receive(&model, "u:9", "1");
+    assert!(writer.tick(&model, d.path()));
+    let other = path_for(d.path(), "other").unwrap();
+    assert!(other.exists() && !other.join("set-aside").exists());
+}
+
 /// The session is gone before the saver ever looked: what is on disk is not written over by
 /// the empty model.
 #[test]

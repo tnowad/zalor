@@ -1,5 +1,10 @@
 //! Realtime events.
 
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use zalo_realtime::ChatMessage;
+
 use crate::real::session::delivery;
 use crate::real::{
     Arc, ClientEvent, Live, MsgId, Platform, RealtimeEvent, Runner, Sync2Control, Transport,
@@ -35,6 +40,41 @@ impl<P: Platform> Runner<P> {
         false
     }
 
+    /// A chat message off the socket: decrypted, parsed and shown. A panic on the way would
+    /// stop the backend, and again at every start when the queue sends the message again: it is
+    /// caught, and a message that was not shown yet is set aside as it came.
+    fn chat_message(&self, live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
+        let shown = Cell::new(false);
+        let handled = catch_unwind(AssertUnwindSafe(|| {
+            if remote_delete::is_delete(&m) {
+                for event in remote_delete::events_for(live, &m) {
+                    self.emit(event);
+                }
+                return;
+            }
+            let Some(plain) = e2ee::incoming(live, &mut m) else {
+                return;
+            };
+            #[cfg(test)]
+            assert!(
+                m.text() != Some(zalor_model::PANIC_SEAM),
+                "the panic a test asked for"
+            );
+            if plain {
+                // Before the message, so that it and its notification show the mark.
+                live.emit(ClientEvent::Unencrypted {
+                    msgs: vec![MsgId::new(m.msg_id.as_str())],
+                });
+            }
+            group_tools::on_message(live, &m);
+            let g = map::group_msg(&m);
+            live.message(m.thread, &m.thread_id, g, &shown);
+        }));
+        if handled.is_err() && !shown.get() {
+            live.unreadable(&m);
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // one flow, step by step
     pub(in crate::real) fn realtime_event(&mut self, event: RealtimeEvent) {
         let Some(live) = self.live.clone() else {
@@ -48,25 +88,7 @@ impl<P: Platform> Runner<P> {
         }
         match event {
             RealtimeEvent::Checkpoint(checkpoint) => delivery::mark(&live, checkpoint),
-            RealtimeEvent::Message(m) if remote_delete::is_delete(&m) => {
-                for event in remote_delete::events_for(&live, &m) {
-                    self.emit(event);
-                }
-            }
-            RealtimeEvent::Message(mut m) => {
-                let Some(plain) = e2ee::incoming(&live, &mut m) else {
-                    return;
-                };
-                if plain {
-                    // Before the message, so that it and its notification show the mark.
-                    live.emit(ClientEvent::Unencrypted {
-                        msgs: vec![MsgId::new(m.msg_id.as_str())],
-                    });
-                }
-                group_tools::on_message(&live, &m);
-                let g = map::group_msg(&m);
-                live.message(m.thread, &m.thread_id, g);
-            }
+            RealtimeEvent::Message(m) => self.chat_message(&live, m),
             e @ (RealtimeEvent::Delivered(_)
             | RealtimeEvent::Seen(_)
             | RealtimeEvent::Typing(_)
