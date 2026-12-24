@@ -52,7 +52,8 @@ and the Telecom API. The camera is closed while the activity is paused, so the s
 keep video going.
 
 "Accept" on the incoming-call notification opens the app and answers once it is in front. With
-the app lock on, it answers only after unlocking: the lock screen has no call controls.
+the app lock on, it answers only after unlocking: the lock screen can end, mute and switch the
+loudspeaker of a call, and decline one, but does not answer it.
 
 ## Controls in the call views
 
