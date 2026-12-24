@@ -276,10 +276,20 @@ fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
         t("rail.hide_sidebar"),
     ];
     let all = nodes(&mut bench);
+    // Settings is in reach before anything is scrolled.
+    let settings = find(&all, t("info.settings")).expect("Settings");
+    assert!(
+        settings.rect.y0 >= 0.0 && settings.rect.y1 <= 360.0,
+        "{:?}",
+        settings.rect
+    );
     let rail: Vec<&Node> = names.iter().filter_map(|n| find(&all, n)).collect();
     assert_eq!(rail.len(), names.len());
-    for (i, a) in rail.iter().enumerate() {
-        for b in &rail[i + 1..] {
+    // The tiles that scroll may be under the fold, where Settings stays; they are apart from
+    // each other.
+    let scrolling: Vec<&&Node> = rail.iter().filter(|n| n.name != settings.name).collect();
+    for (i, a) in scrolling.iter().enumerate() {
+        for b in &scrolling[i + 1..] {
             let apart = a.rect.y1 <= b.rect.y0 || b.rect.y1 <= a.rect.y0;
             assert!(apart, "{} overlaps {}", a.name, b.name);
         }
@@ -298,6 +308,8 @@ fn the_rail_scrolls_in_a_short_window_and_collapses_the_sidebar() {
     bench.settle(60);
     let all = nodes(&mut bench);
     let toggle = find(&all, t("rail.hide_sidebar")).expect("the toggle");
+    let settings = find(&all, t("info.settings")).expect("Settings");
+    assert!(toggle.rect.y1 <= settings.rect.y0, "{:?}", toggle.rect);
     assert!(
         toggle.rect.y0 >= 0.0 && toggle.rect.y1 <= 360.0,
         "{:?}",

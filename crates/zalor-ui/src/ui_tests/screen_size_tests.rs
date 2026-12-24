@@ -294,8 +294,9 @@ fn click(bench: &mut Bench, name: &str) -> egui::FullOutput {
 #[track_caller]
 fn open_details(bench: &mut Bench) -> egui::FullOutput {
     let output = for_mouse(bench);
-    if first_text(&output, icons::SIDEBAR_SIMPLE).is_some() {
-        return click(bench, icons::SIDEBAR_SIMPLE);
+    // The header's, not the rail's toggle of the chat list, which has the same glyph.
+    if let Some(at) = first_text(&output, icons::SIDEBAR_SIMPLE).filter(|at| at.y < 70.0) {
+        return click_at(bench, at);
     }
     let more = buttons(&output)
         .into_iter()

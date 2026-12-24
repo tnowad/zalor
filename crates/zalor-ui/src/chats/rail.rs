@@ -64,8 +64,8 @@ fn is_cloud(c: &zalor_model::Conversation) -> bool {
     c.special == zalor_model::SpecialChat::MyCloud
 }
 
-/// Draws the rail into `ui` (the whole rail panel). In a window too short for all of it, it
-/// scrolls.
+/// Draws the rail into `ui` (the whole rail panel). In a window too short for all of it,
+/// Settings stays at the foot and the rest scrolls, with a caret where more is out of sight.
 pub fn show(
     ui: &mut Ui,
     state: &State,
@@ -77,20 +77,74 @@ pub fn show(
     // settings.
     let top_tiles = if state.todo().is_enabled() { 4.0 } else { 3.0 };
     let needed = TOP + AVATAR + AVATAR_GAP + (top_tiles + 5.0) * STEP + BOTTOM;
+    let short = room < needed;
+    let pinned = if short {
+        TILE.y + space::M + BOTTOM
+    } else {
+        0.0
+    };
     let scrolled = ScrollArea::vertical()
         .id_salt("rail-scroll")
         .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
         .auto_shrink(false)
+        .max_height(room - pinned)
         .show(ui, |ui| {
-            let size = vec2(ui.available_width(), room.max(needed));
+            let height = if short { needed - STEP } else { room };
+            let size = vec2(ui.available_width(), height);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            tiles(ui, rect, state, section, sidebar_collapsed)
+            tiles(ui, rect, state, section, sidebar_collapsed, !short)
         });
     finger_scroll(ui, &scrolled);
-    scrolled.inner
+    let mut action = scrolled.inner;
+    if short {
+        let view = scrolled.inner_rect;
+        let offset = scrolled.state.offset().y;
+        if offset > 0.5 {
+            more_caret(ui, view, icons::CARET_UP, view.min.y);
+        }
+        if offset + view.height() < scrolled.content_size.y - 0.5 {
+            more_caret(ui, view, icons::CARET_DOWN, view.max.y - size::ICON_SMALL);
+        }
+        let p = theme::palette(ui);
+        let line = view.max.y + space::XXS;
+        let inside = view.x_range().shrink(space::L);
+        ui.painter()
+            .hline(inside, line, (1.0, p.rail_icon.gamma_multiply(0.4)));
+        let bottom = view.min.y + room - BOTTOM;
+        let at = Rect::from_min_size(
+            Pos2::new(view.center().x - TILE.x / 2.0, bottom - TILE.y),
+            TILE,
+        );
+        if settings_tile(ui, at) {
+            action = Some(RailAction::Settings);
+        }
+    }
+    action
 }
 
-/// The avatar, the sections from the top and the other tiles from the bottom of `rect`.
+/// A caret over the edge of the scrolling rail, from `top` down. It takes no clicks.
+fn more_caret(ui: &Ui, view: Rect, glyph: &str, top: f32) {
+    let p = theme::palette(ui);
+    // The strip that says the rail goes on, as tall as its caret.
+    let height = size::ICON_SMALL;
+    let strip = Rect::from_min_size(Pos2::new(view.min.x, top), vec2(view.width(), height));
+    ui.painter().rect_filled(strip, 0.0, p.rail_bg);
+    ui.painter().text(
+        strip.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(height),
+        p.rail_icon,
+    );
+}
+
+fn settings_tile(ui: &Ui, at: Rect) -> bool {
+    let icon = Icon::Glyph(icons::GEAR_SIX);
+    tile(ui, at, icon, t("info.settings"), false, 0)
+}
+
+/// The avatar, the sections from the top and the other tiles from the bottom of `rect`;
+/// Settings, the lowest, only `with_settings`.
 #[expect(clippy::too_many_lines, reason = "the avatar and the two tile stacks")]
 fn tiles(
     ui: &Ui,
@@ -98,6 +152,7 @@ fn tiles(
     state: &State,
     section: Section,
     sidebar_collapsed: bool,
+    with_settings: bool,
 ) -> Option<RailAction> {
     let cloud = state
         .active()
@@ -173,21 +228,18 @@ fn tiles(
     // The bottom stack, bottom up: settings, tools, storage, My Cloud (the official rail's
     // order), then the chat list's toggle. Tools opens a menu ([`crate::tools_menu`]).
     let step = vec2(0.0, -STEP);
-    let settings = Rect::from_min_size(
+    let lowest = Rect::from_min_size(
         Pos2::new(x - TILE.x / 2.0, rect.max.y - BOTTOM - TILE.y),
         TILE,
     );
-    if tile(
-        ui,
-        settings,
-        Icon::Glyph(icons::GEAR_SIX),
-        t("info.settings"),
-        false,
-        0,
-    ) {
-        action = Some(RailAction::Settings);
-    }
-    let tools = settings.translate(step);
+    let tools = if with_settings {
+        if settings_tile(ui, lowest) {
+            action = Some(RailAction::Settings);
+        }
+        lowest.translate(step)
+    } else {
+        lowest
+    };
     let response = tile_response(
         ui,
         tools,
