@@ -27,6 +27,18 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
 
+## Damaged files
+
+`settings.json`, `accounts/<uid>.json` and Android's `notify.json` are read value by value
+(`crates/zalor-ui/src/stored.rs`): one that cannot be read takes its default, the rest stay. A
+file that was not read in full is moved aside to `<name>.bad` (`.bad2`, ...) before anything is
+written over it.
+
+The app lock is kept in `app_lock.json` beside them, with a copy in the settings file. If its
+own file is damaged the copy is used; if neither can be read, and nothing says there was no
+passcode, zalor stays locked: no passcode opens it, and "Log out" on the lock screen is the way
+out.
+
 ## Data & storage
 
 Settings > Data & storage holds the "Files" preferences and the data management page; details,

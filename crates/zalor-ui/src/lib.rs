@@ -158,6 +158,7 @@ mod sticker_store_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
+pub mod stored;
 mod swipe;
 mod sync_suggest;
 #[cfg(not(target_arch = "wasm32"))]

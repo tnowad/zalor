@@ -15,6 +15,7 @@ use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
+use zalor_ui::stored;
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, MessageNotice, NoticeSink,
     SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
@@ -178,13 +179,12 @@ pub(crate) fn start(
         .internal_data_path()
         .ok_or("the app has no private directory")?
         .join(FILE_NAME);
-    let mut stored: StoredPrefs = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    if let Some(dir) = file.parent() {
-        (stored.accounts, stored.unowned) = account_prefs::load(dir);
-    }
+    let dir = file.parent().ok_or("the settings have no directory")?;
+    // Before the settings: reading a damaged file replaces it.
+    let app_lock = stored::load_lock(dir, &file);
+    let mut stored: StoredPrefs = stored::load(&file);
+    stored.app_lock = app_lock;
+    (stored.accounts, stored.unowned) = account_prefs::load(dir);
     let mut prefs = stored.to_prefs();
     // The account of the last run's chat list, so its mutes hold before the first frame.
     let cached = model
@@ -407,17 +407,15 @@ fn save_if_changed() {
     let Some((stored, file, signed_in, switched, switched_on)) = change else {
         return;
     };
-    if let Some(dir) = file.parent()
-        && let Err(e) = account_prefs::save(dir, &stored.accounts, stored.unowned.as_ref())
-    {
-        log::warn!("the account's notification settings are not saved: {e}");
+    if let Some(dir) = file.parent() {
+        if let Err(e) = account_prefs::save(dir, &stored.accounts, stored.unowned.as_ref()) {
+            log::warn!("the account's notification settings are not saved: {e}");
+        }
+        if let Err(e) = stored::save_lock(dir, &stored.app_lock) {
+            log::warn!("the app lock is not saved: {e}");
+        }
     }
-    let tmp = file.with_extension("tmp");
-    let written = serde_json::to_vec(&stored)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| std::fs::write(&tmp, bytes))
-        .and_then(|()| std::fs::rename(&tmp, &file));
-    if let Err(e) = written {
+    if let Err(e) = stored::save(&file, &stored) {
         log::warn!("the notification settings are not saved: {e}");
     }
     if switched {

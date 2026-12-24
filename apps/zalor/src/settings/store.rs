@@ -1,12 +1,14 @@
 //! The settings file: where it is, reading and writing it, and the handle the threads share.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use zalor_ui::stored;
+
 use super::{FILE_NAME, Settings};
 
+/// Where the app keeps its files.
 #[derive(Clone, Debug)]
 pub struct AppDirs {
     pub config: PathBuf,
@@ -34,60 +36,31 @@ impl AppDirs {
     }
 }
 
-/// Reads `dir/settings.json` and the accounts' preferences beside it. Never fails; see the
-/// module docs.
+/// Reads `dir/settings.json`, the app lock and the accounts' preferences beside it. Never
+/// fails; see the module docs.
 pub fn load(dir: &Path) -> Settings {
-    let mut settings = load_app(dir);
+    let path = dir.join(FILE_NAME);
+    // Before the settings: reading a damaged file replaces it.
+    let app_lock = stored::load_lock(dir, &path);
+    let mut settings: Settings = stored::load(&path);
+    settings.app_lock = app_lock;
     (settings.accounts, settings.unowned) = zalor_ui::account_prefs::load(dir);
     settings
 }
 
-fn load_app(dir: &Path) -> Settings {
-    let path = dir.join(FILE_NAME);
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Settings::default(),
-        Err(e) => {
-            log::warn!(
-                "cannot read {}: {e}; using default settings",
-                path.display()
-            );
-            return Settings::default();
-        }
-    };
-    match serde_json::from_slice(&bytes) {
-        Ok(settings) => settings,
-        Err(e) => {
-            let aside = path.with_extension("json.bad");
-            log::warn!(
-                "{} is not valid ({}); moving it to {} and using default settings",
-                path.display(),
-                aside.display(),
-                zalo_redact::scrub(&e.to_string())
-            );
-            if let Err(e) = fs::rename(&path, &aside) {
-                log::warn!("cannot move {} aside: {e}", path.display());
-            }
-            Settings::default()
-        }
-    }
-}
-
-/// Writes the accounts' preferences that changed and `dir/settings.json`, each atomically
-/// (temporary file, then rename).
+/// Writes the accounts' preferences and the app lock that changed and `dir/settings.json`, each
+/// atomically (temporary file, then rename) and private to the user.
 pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
-    // The app's own settings are written also when an account's file cannot be.
+    // Each is written also when an earlier one cannot be.
     let accounts = zalor_ui::account_prefs::save(
         dir,
         &settings.app_prefs().all_accounts(),
         settings.unowned.as_ref(),
     );
-    let mut json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
-    json.push(b'\n');
-    // The file can hold the app-lock hash: private to the user from the moment it exists.
-    zalo_client::session::write_private_with(&dir.join(FILE_NAME), &json, false)
-        .map_err(io::Error::other)?;
-    accounts
+    // The lock first: until the settings' copy follows, its own file is what counts.
+    let lock = stored::save_lock(dir, &settings.app_lock);
+    stored::save(&dir.join(FILE_NAME), settings)?;
+    accounts.and(lock)
 }
 
 /// Settings shared between the UI thread, the tray and the notifier. Changes are saved at once;
@@ -142,6 +115,7 @@ impl SharedSettings {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::{Path, PathBuf};
 
     use super::*;
@@ -398,9 +372,86 @@ mod tests {
         let dir = temp_dir("broken");
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join(FILE_NAME), b"{ not json").unwrap();
-        assert_eq!(load(&dir), Settings::default());
+        // Nothing says there was no app lock, so one is assumed.
+        let read = load(&dir);
+        assert!(read.app_lock.get("1").is_some());
+        assert_eq!(
+            Settings {
+                app_lock: zalor_model::app_lock::LockStore::default(),
+                ..read
+            },
+            Settings::default()
+        );
         assert!(dir.join("settings.json.bad").exists());
-        assert!(!dir.join(FILE_NAME).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One value that cannot be read used to reset every setting, the app lock with them.
+    #[test]
+    fn damaged_settings_keep_the_rest_and_the_app_lock() {
+        let dir = temp_dir("damaged-settings");
+        let mut settings = Settings {
+            notifications: false,
+            ui_zoom_percent: 130,
+            ..Settings::default()
+        };
+        let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [1; 16], 2);
+        settings.app_lock.set("1", entry.clone());
+        save(&dir, &settings).unwrap();
+
+        let path = dir.join(FILE_NAME);
+        let text = fs::read_to_string(&path).unwrap();
+        let bad = text.replace(r#""ui_zoom_percent": 130"#, r#""ui_zoom_percent": "big""#);
+        assert_ne!(bad, text);
+        fs::write(&path, &bad).unwrap();
+        let again = load(&dir);
+        assert!(!again.notifications);
+        assert_eq!(again.ui_zoom_percent, 100);
+        assert_eq!(again.app_lock.get("1"), Some(&entry));
+        assert_eq!(
+            fs::read_to_string(dir.join("settings.json.bad")).unwrap(),
+            bad
+        );
+
+        fs::write(&path, b"{ not json").unwrap();
+        assert_eq!(load(&dir).app_lock.get("1"), Some(&entry));
+
+        // Taking the passcode off holds through a later damage too.
+        let mut settings = load(&dir);
+        settings.app_lock.remove("1");
+        save(&dir, &settings).unwrap();
+        fs::write(&path, b"{ not json").unwrap();
+        assert!(load(&dir).app_lock.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Changing a setting must not destroy a file that could not be read.
+    #[test]
+    fn a_save_keeps_a_settings_file_that_does_not_read() {
+        let dir = temp_dir("save-aside");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE_NAME), b"edited by hand, wrongly").unwrap();
+        save(&dir, &Settings::default()).unwrap();
+        assert_eq!(
+            fs::read(dir.join("settings.json.bad")).unwrap(),
+            b"edited by hand, wrongly"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The same for an account's own file: one bad value costs only itself.
+    #[test]
+    fn a_damaged_account_file_keeps_what_reads() {
+        let dir = temp_dir("account-damaged");
+        fs::create_dir_all(dir.join("accounts")).unwrap();
+        let file = dir.join("accounts/1.json");
+        let text = r#"{"favorites":["u:a"],"muted_callers":7}"#;
+        fs::write(&file, text).unwrap();
+        assert!(signed_in(&dir, "1").favorites.contains("u:a"));
+        assert_eq!(
+            fs::read_to_string(dir.join("accounts/1.json.bad")).unwrap(),
+            text
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
