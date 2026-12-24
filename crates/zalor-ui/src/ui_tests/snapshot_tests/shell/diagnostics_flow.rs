@@ -185,3 +185,75 @@ fn the_systems_reason_is_offered_once() {
         "{text}"
     );
 }
+
+/// Writes the picture when `ZALOR_SNAPSHOT_DIR` is set.
+fn save(shell: &Shell, name: &str) {
+    if let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).expect("create the snapshot folder");
+        shell.canvas().save(&dir.join(format!("{name}.png")));
+    }
+}
+
+/// An accent saved before is on the sign-in screen from the start, not only after signing in.
+#[test]
+fn the_sign_in_screen_is_drawn_in_the_saved_accent() {
+    use crate::look::Accent;
+
+    let mut shell = scenes::login();
+    let mut prefs = crate::app_prefs::AppPrefs::default();
+    prefs.look.accent = Accent::Rose;
+    let other = scenes::login().app;
+    shell.app = std::mem::replace(&mut shell.app, other).with_app_prefs(prefs);
+    for dark in [false, true] {
+        shell.set_dark(dark);
+        assert_eq!(
+            shell.ctx.global_style().visuals.text_cursor.stroke.color,
+            crate::theme::palette_with(dark, Accent::Rose).primary
+        );
+        save(
+            &shell,
+            if dark {
+                "signin-rose-dark"
+            } else {
+                "signin-rose"
+            },
+        );
+    }
+}
+
+#[test]
+fn a_call_without_the_microphone_says_so() {
+    use zalor_model::{CallProblem, CallUpdate, ConvId, ListEvent};
+
+    for size in [[320, 568], [1280, 800]] {
+        let conv = ConvId::new("u:1");
+        let mut shell = Shell::build(
+            |core| {
+                core.apply(ClientEvent::LoggedIn(Account {
+                    user_id: UserId::new("me"),
+                    display_name: "Me".into(),
+                    phone: None,
+                    avatar_url: None,
+                }));
+                core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+                core.apply(ClientEvent::CallStarted {
+                    call_id: 7,
+                    conv: conv.clone(),
+                    peer: UserId::new("1"),
+                    video: false,
+                });
+                core.apply(ClientEvent::CallUpdate(CallUpdate::Problem {
+                    problem: CallProblem::MicrophoneDenied,
+                    refused: false,
+                }));
+                core.state_mut().dismiss_call_problem();
+            },
+            &[],
+            size,
+        );
+        shell.frames(6);
+        assert!(shell.text_at(t("call.open_settings")).is_some(), "{size:?}");
+        save(&shell, &format!("call-mic-off-{}", size[0]));
+    }
+}

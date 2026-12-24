@@ -17,6 +17,7 @@ pub trait AudioIo: Send + 'static {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard>;
 
     /// What the desktop does while the call's audio runs (stay awake, pause other players).
@@ -50,10 +51,12 @@ impl AudioIo for CpalIo {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard> {
         if let Some(open) = crate::platform_media::audio() {
-            return open_platform_audio(open, mic, speaker, errors);
+            return open_platform_audio(open, mic, speaker, errors, ask);
         }
+        let _ = ask;
         let _ = errors.send("this build has no audio support (feature call-audio)".to_owned());
         Box::new(())
     }
@@ -79,10 +82,13 @@ impl AudioIo for CpalIo {
         mic: PcmQueue,
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
+        ask: bool,
     ) -> Box<dyn AudioGuard> {
         if let Some(open) = crate::platform_media::audio() {
-            return open_platform_audio(open, mic, speaker, errors);
+            return open_platform_audio(open, mic, speaker, errors, ask);
         }
+        // A desktop asks nobody.
+        let _ = ask;
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
         let spawned = std::thread::Builder::new()
             .name("zalor-audio".into())
@@ -124,6 +130,7 @@ pub(super) fn open_platform_audio(
     mic: PcmQueue,
     speaker: PcmQueue,
     errors: UnboundedSender<String>,
+    ask: bool,
 ) -> Box<dyn AudioGuard> {
     Box::new(open(
         mic,
@@ -131,6 +138,7 @@ pub(super) fn open_platform_audio(
         Box::new(move |e| {
             let _ = errors.send(e);
         }),
+        ask,
     ))
 }
 
@@ -149,6 +157,8 @@ pub(super) struct Devices {
     retry_at: Option<Instant>,
     reopened_at: Option<Instant>,
     tries: u8,
+    /// The system refused the microphone in this call: reopening does not ask again.
+    mic_refused: bool,
 }
 
 fn picked() -> (Option<String>, Option<String>) {
@@ -162,6 +172,15 @@ impl Devices {
             opened: picked(),
             ..Self::default()
         }
+    }
+
+    /// The device says the microphone is refused. Returns whether that is known already.
+    pub(super) fn refuse_microphone(&mut self) -> bool {
+        std::mem::replace(&mut self.mic_refused, true)
+    }
+
+    pub(super) fn allow_microphone(&mut self) {
+        self.mic_refused = false;
     }
 
     /// A device error while the call runs. `true`: it will be opened again, say nothing.
@@ -220,7 +239,12 @@ impl Audio {
             log::info!("call audio: opening the devices again");
             // The old stream first: the new one may be the same device.
             self._device = Box::new(());
-            self._device = io.start(self.mic.clone(), self.speaker.clone(), errors.clone());
+            self._device = io.start(
+                self.mic.clone(),
+                self.speaker.clone(),
+                errors.clone(),
+                !self.devices.mic_refused,
+            );
         }
     }
 }
@@ -274,7 +298,7 @@ pub(super) fn start_audio(
     // 200 ms each way at most.
     let mic = PcmQueue::new(10);
     let speaker = PcmQueue::new(10);
-    let device = io.start(mic.clone(), speaker.clone(), errors.clone());
+    let device = io.start(mic.clone(), speaker.clone(), errors.clone(), true);
     let desktop = io.call_media();
     Ok(Audio {
         sender,
@@ -311,5 +335,43 @@ mod tests {
         assert!(!d.failed(true, now), "gives up and says so");
         // One that ran well for a while starts over.
         assert!(d.failed(false, now + REOPEN_HEALTHY));
+    }
+
+    /// Devices that note whether the user may be asked.
+    #[derive(Default)]
+    struct Asked(Vec<bool>);
+
+    impl AudioIo for Asked {
+        fn start(
+            &mut self,
+            _mic: PcmQueue,
+            _speaker: PcmQueue,
+            _errors: UnboundedSender<String>,
+            ask: bool,
+        ) -> Box<dyn AudioGuard> {
+            self.0.push(ask);
+            Box::new(())
+        }
+    }
+
+    #[test]
+    fn a_refused_microphone_is_not_asked_for_when_the_devices_reopen() {
+        let (errors, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut io = Asked::default();
+        let mut audio =
+            start_audio(ApmConfig::default(), None, false, &mut io, &errors).expect("a codec");
+        let mut now = Instant::now();
+        let mut reopen = |audio: &mut Audio, io: &mut Asked| {
+            now += REOPEN_AFTER;
+            assert!(audio.devices.failed(false, now));
+            now += REOPEN_AFTER;
+            audio.follow_devices(now, io, &errors);
+        };
+        assert!(!audio.devices.refuse_microphone(), "the first time is told");
+        reopen(&mut audio, &mut io);
+        assert!(audio.devices.refuse_microphone(), "and only the first");
+        audio.devices.allow_microphone();
+        reopen(&mut audio, &mut io);
+        assert_eq!(io.0, [true, false, true]);
     }
 }
