@@ -327,6 +327,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.pending_sends.clear();
         self.link_previews.clear();
         self.gifs.clear();
         self.catalogs.clear();

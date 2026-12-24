@@ -199,6 +199,8 @@ pub struct State {
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
+    /// The attachment sends not yet acknowledged, one item each.
+    pending_sends: HashMap<LocalId, crate::attach::AttachCommand>,
     /// The composers' link previews and what a retry of a link message needs.
     link_previews: crate::link_preview::LinkPreviews,
     /// The GIF tab's lists and what a retry of a GIF message needs.

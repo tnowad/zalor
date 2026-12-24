@@ -5,6 +5,7 @@ use super::{HISTORY_PAGE, MAX_WINDOW_MESSAGES, State};
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
 use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
+use crate::attach::Upload;
 use crate::compose::{Quote, RichText, StickerInfo};
 use crate::domain::{DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Sticker};
 use crate::event::Command;
@@ -279,7 +280,7 @@ impl State {
         Some(local_id)
     }
 
-    /// Re-sends a failed text or sticker message with the same local id.
+    /// Re-sends a failed message of our own with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
@@ -333,6 +334,14 @@ impl State {
                     local_id,
                     gif: self.gifs.sent(local_id)?.clone(),
                 })
+            }
+            MessageBody::Attachment(_) | MessageBody::Contact(_) => {
+                let command = self.pending_sends.get(&local_id)?.clone();
+                // The progress chip of an upload comes back with it.
+                if let Some(upload) = Upload::of(conv, &command) {
+                    self.uploads.insert(local_id, upload);
+                }
+                Command::Attach(command)
             }
             _ => return None,
         };
