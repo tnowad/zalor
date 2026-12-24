@@ -59,6 +59,7 @@ fn body(ui: &mut egui::Ui, call: &Call, now: Timestamp, picture: Option<&Texture
     let button = |label: &str, fill| call_bar::filled(label, fill).min_size(vec2(56.0, height));
     egui::Panel::bottom("zalor-call-window-buttons")
         .frame(egui::Frame::new())
+        .show_separator_line(false)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if call.phase != CallPhase::Ending {

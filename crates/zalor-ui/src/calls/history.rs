@@ -11,7 +11,7 @@ use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
 use crate::components::tabs;
 use crate::i18n::t;
-use crate::tokens::{space, status, text};
+use crate::tokens::{pad, space, status, text};
 use crate::{icons, modal, theme, time_fmt};
 
 /// The list is built again this often while open.
@@ -76,7 +76,11 @@ impl CallHistory {
             t("calls.history"),
             480.0,
             true,
-            |ui| self.body(ui, state, &mut action),
+            |ui| {
+                egui::Frame::new()
+                    .inner_margin(pad::XL)
+                    .show(ui, |ui| self.body(ui, state, &mut action));
+            },
         );
         if closed || action.is_some() {
             self.close();

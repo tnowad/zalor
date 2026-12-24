@@ -471,26 +471,14 @@ impl VideoView {
                     m.avatar_url.as_deref(),
                 )
             };
-            match tex {
-                Some(tex) => {
-                    let size = tex.size_vec2();
-                    let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
-                    let r = Rect::from_center_size(rect.center(), size * k);
-                    egui::Image::from_texture(tex)
-                        .corner_radius(CornerRadius::same(radius::CARD))
-                        .paint_at(ui, r);
-                }
-                None => {
-                    let d = (rect.height() * 0.4).clamp(32.0, 96.0);
-                    avatar::Avatar::new(&name, &user).url(url).paint(
-                        ui,
-                        model,
-                        rect.center() - vec2(0.0, 8.0),
-                        d,
-                    );
-                }
-            }
-            let mut label = name;
+            // "Ring again" takes the avatar's place: a tile is too small for both.
+            let again = matches!(state, CallMemberState::Failed(_))
+                && i > 0
+                && members[i - 1]
+                    .user
+                    .as_ref()
+                    .is_some_and(|u| model.can_ring_again(u));
+            let mut label = name.clone();
             if muted {
                 label = format!("{} {label}", icons::MICROPHONE_SLASH);
             }
@@ -507,13 +495,42 @@ impl VideoView {
                 CallMemberState::Failed(why) => label = call_bar::outcome_text(&label, why),
                 _ => {}
             }
-            painter.text(
-                rect.left_bottom() + vec2(10.0, -10.0),
-                egui::Align2::LEFT_BOTTOM,
+            // Kept inside the tile: a reason is long.
+            let mut job = egui::text::LayoutJob::simple(
                 label,
                 theme::semibold(text::SMALL),
                 overlay::FG,
+                (rect.width() - 20.0).max(0.0),
             );
+            job.wrap.max_rows = 3;
+            let galley = painter.layout_job(job);
+            match tex {
+                Some(tex) => {
+                    let size = tex.size_vec2();
+                    let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+                    let r = Rect::from_center_size(rect.center(), size * k);
+                    egui::Image::from_texture(tex)
+                        .corner_radius(CornerRadius::same(radius::CARD))
+                        .paint_at(ui, r);
+                }
+                None if again => {}
+                None => {
+                    let d = (rect.height() * 0.4).clamp(32.0, 96.0);
+                    // A label of several lines pushes the avatar up, or leaves no room.
+                    let room = rect.height() - galley.size().y - 14.0;
+                    let y = (rect.center().y - 8.0).min(rect.top() + room - d.min(room) / 2.0);
+                    if d.min(room) >= 24.0 {
+                        avatar::Avatar::new(&name, &user).url(url).paint(
+                            ui,
+                            model,
+                            pos2(rect.center().x, y),
+                            d.min(room),
+                        );
+                    }
+                }
+            }
+            let at = rect.left_bottom() + vec2(10.0, -10.0 - galley.size().y);
+            painter.galley(at, galley, overlay::FG);
             if speaking {
                 painter.rect_stroke(
                     *rect,
@@ -525,16 +542,16 @@ impl VideoView {
         }
         // Someone who did not make it can be rung again.
         for (m, rect) in members.iter().zip(rects.iter().skip(1)) {
-            let (CallMemberState::Failed(_), Some(user)) = (m.state, &m.user) else {
+            let Some(user) = m.user.as_ref().filter(|u| model.can_ring_again(u)) else {
                 continue;
             };
             let height = input_mode::target(ui.ctx(), 28.0);
             let at = Rect::from_center_size(
-                rect.center_top() + vec2(0.0, height / 2.0 + 8.0),
+                rect.center_top() + vec2(0.0, height / 2.0 + 6.0),
                 vec2((rect.width() - 16.0).min(140.0), height),
             );
             let button = call_bar::filled(t("group_call.ring_again"), overlay::FILL);
-            if model.can_ring_again(user) && ui.put(at, button).clicked() {
+            if ui.put(at, button).clicked() {
                 action = Some(CallAction::RingAgain(user.clone()));
             }
         }

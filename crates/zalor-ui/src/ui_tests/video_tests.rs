@@ -1072,3 +1072,65 @@ fn a_small_window_opened_while_dialing_stays() {
     assert!(bench.app.video_view().popped(), "the window closed");
     sent_now(&commands);
 }
+
+/// A long reason stays inside its tile on the smallest screen, in both languages' worth of room.
+#[test]
+fn a_long_reason_stays_inside_its_tile() {
+    let (mut bench, _commands, _feed) = setup_group(vec2(320.0, 568.0));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 70,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            video: false,
+        }),
+    );
+    let failed = |uid, why| member(uid, "Dung", CallMemberState::Failed(why));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 70,
+            members: vec![
+                member(101, "An", CallMemberState::InCall),
+                failed(102, CallMemberOutcome::Unsupported),
+                failed(103, CallMemberOutcome::Declined),
+            ],
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallPhase {
+            call_id: 70,
+            phase: CallPhase::Connected,
+            at: time_fmt::now(),
+        },
+    );
+    let out = frames(&mut bench, 3);
+    let tiles: Vec<egui::Rect> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.fill == crate::tokens::overlay::TILE => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles.len(), 4, "{tiles:?}");
+    let mut seen = 0;
+    for clipped in &out.shapes {
+        let egui::Shape::Text(t) = &clipped.shape else {
+            continue;
+        };
+        if !t.galley.text().starts_with("Dung ") {
+            continue;
+        }
+        let at = t.galley.rect.translate(t.pos.to_vec2());
+        assert!(
+            tiles.iter().any(|tile| tile.contains_rect(at.shrink(1.0))),
+            "{:?} at {at:?}, tiles {tiles:?}",
+            t.galley.text()
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 2);
+}
