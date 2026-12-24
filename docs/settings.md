@@ -86,7 +86,8 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   It keeps the autostart switches, `store_in_keyring`, the save folder, trusted file types, the
   window's place, running mutes and do-not-disturb timers, the account's chat mutes and its
   consent to translate. It can turn message previews and desktop search off but not on, and
-  screen-lock locking on but not off.
+  screen-lock locking on but not off. A background picture is a path on the machine that made
+  the archive: it is never taken, and one chosen here stays.
 - Export and restore are for the signed-in account (`apps/zalor/src/backup/scope.rs`): its chat
   cache, drafts and imported history, and `settings.json` without other accounts' app-lock
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier

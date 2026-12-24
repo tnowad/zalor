@@ -10,11 +10,12 @@ use super::metrics::BODY_LINE;
 use super::metrics::CAPTION_BOTTOM;
 use super::metrics::CAPTION_PAD_X;
 use super::metrics::CAPTION_TOP;
+use super::metrics::COLLAPSE_OVER;
+use super::metrics::COLLAPSED_LINES;
 use super::metrics::EDGE;
 use super::metrics::MEDIA_TIME;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
-use super::metrics::PAD;
 use super::metrics::REACT_SIZE;
 use super::metrics::REACT_SPACE;
 use super::metrics::SEPARATOR;
@@ -22,13 +23,14 @@ use super::metrics::STATUS_GAP;
 use super::metrics::STATUS_HEIGHT;
 use super::metrics::TIME_GAP;
 use super::metrics::TIME_LINE;
-use super::metrics::TOUCH_REACT_SPACE;
 use super::metrics::WRAPPER_SLACK;
+use super::metrics::touch_react_space;
 use super::notice::MORE_BLOCK;
 use super::notice::POLL_CARD_GAP;
 use super::picture::picture_caption;
 use crate::log_extras as extras;
 use crate::log_geometry::Geometry;
+use crate::look::Density;
 use crate::message_parts as parts;
 use crate::tokens::size;
 use chrono::NaiveDate;
@@ -73,6 +75,10 @@ pub(super) struct HeightKey {
     pub(super) card: bool,
     /// [`RowSpec::touch`].
     pub(super) touch: bool,
+    /// [`RowSpec::density`].
+    pub(super) density: Density,
+    /// [`RowSpec::expanded`].
+    pub(super) expanded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +127,10 @@ pub(super) struct RowSpec {
     /// Laid out for a finger ([`crate::input_mode::is_touch`]): rows with buttons in or under
     /// the bubble keep room for their 44 pt targets ([`taller_under_a_finger`]).
     pub(super) touch: bool,
+    /// The user's message density.
+    pub(super) density: Density,
+    /// A long text the user unfolded ("Show more").
+    pub(super) expanded: bool,
 }
 
 impl RowSpec {
@@ -157,6 +167,8 @@ impl RowSpec {
             more: self.more,
             card: self.card.is_some(),
             touch: self.touch,
+            density: self.density,
+            expanded: self.expanded,
         }
     }
 }
@@ -171,6 +183,7 @@ pub(super) struct Rows {
     /// The group-tools revision the poll bubbles were sized for.
     pub(super) board: u64,
     pub(super) touch: bool,
+    pub(super) density: Density,
     /// The row id the "new messages" divider sits above.
     pub(super) divider: Option<u64>,
     /// Height of the block above the first row ([`HEADER`] or [`INTRO_HEIGHT`]).
@@ -200,6 +213,7 @@ impl Rows {
         board: u64,
         divider: Option<u64>,
         touch: bool,
+        density: Density,
         plain: &dyn Fn(&Message) -> bool,
         expanded: &HashSet<u64>,
         cache: &HashMap<HeightKey, f32>,
@@ -214,6 +228,8 @@ impl Rows {
         // Only rows that are taller under a finger take it, so the others keep their heights.
         for (spec, m) in specs.iter_mut().zip(messages) {
             spec.touch = touch && taller_under_a_finger(m, spec);
+            spec.density = density;
+            spec.expanded = expanded.contains(&m.uid);
         }
         let day_starts = specs
             .iter()
@@ -248,6 +264,7 @@ impl Rows {
             width_bits: width.round().to_bits(),
             board,
             touch,
+            density,
             divider,
             header,
             day_starts,
@@ -271,8 +288,10 @@ impl Rows {
         board: u64,
         divider: Option<u64>,
         touch: bool,
+        density: Density,
     ) -> bool {
-        self.touch == touch
+        self.density == density
+            && self.touch == touch
             && self.divider == divider
             && self.conv == *conv
             && self.rev == window.rev()
@@ -323,11 +342,15 @@ pub(super) fn max_bubble_width(width: f32) -> f32 {
 
 /// Room between a bubble and what is under it, for the react button and the reaction chip that
 /// straddle its bottom edge. In touch mode a row with reactions keeps their whole targets
-/// ([`super::hover::react_target`]) off the next row.
-pub(super) fn react_room(m: &Message, spec: RowSpec) -> f32 {
-    if spec.touch && !m.reactions.is_empty() {
-        TOUCH_REACT_SPACE
-    } else if m.outgoing || spec.time || !m.reactions.is_empty() {
+/// ([`super::hover::react_target`]) off the next row. Compact bubbles keep it only where
+/// something is there all the time: reactions, or the time row of `media`; the button of a
+/// hovered bubble lies over the next row.
+pub(super) fn react_room(m: &Message, spec: RowSpec, media: bool) -> f32 {
+    let reacted = !m.reactions.is_empty();
+    let roomy = spec.density == Density::Comfortable || media;
+    if spec.touch && reacted {
+        touch_react_space(spec.density.pad().y)
+    } else if reacted || (roomy && (m.outgoing || spec.time)) {
         REACT_SPACE
     } else {
         0.0
@@ -341,7 +364,7 @@ pub(super) fn status_top(m: &Message, spec: RowSpec) -> f32 {
         // Pending and failed sends take no reaction, so nothing straddles their edge.
         STATUS_GAP
     } else if spec.touch && !m.reactions.is_empty() {
-        TOUCH_REACT_SPACE
+        touch_react_space(spec.density.pad().y)
     } else {
         // Under the react button, which is taller than the chip.
         REACT_SIZE / 2.0 + STATUS_GAP / 2.0
@@ -363,7 +386,20 @@ pub(super) fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
         return status_top(m, spec) + height;
     }
     let time = if media && spec.time { MEDIA_TIME } else { 0.0 };
-    react_room(m, spec) + time
+    react_room(m, spec, media) + time
+}
+
+/// The lines a text of `lines` takes: folded when it is long, and then with the "Show more" or
+/// "Show less" line.
+#[expect(clippy::cast_precision_loss, reason = "a handful of lines")]
+fn folded_lines(lines: f32, expanded: bool) -> f32 {
+    if lines <= COLLAPSE_OVER as f32 {
+        lines
+    } else if expanded {
+        lines + 1.0
+    } else {
+        COLLAPSED_LINES as f32 + 1.0
+    }
 }
 
 /// A height for a row that has not been laid out yet: close enough that measuring it later
@@ -371,6 +407,7 @@ pub(super) fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
 #[expect(clippy::cast_precision_loss, reason = "character counts are small")]
 pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     let max_bubble = max_bubble_width(width);
+    let pad = spec.density.pad();
     let visual = Visual::of(&m.body, spec, max_bubble);
     let caption = matches!(
         visual,
@@ -396,13 +433,24 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
                 }
                 _ => (32, 0),
             };
-            let per_line = ((max_bubble - 2.0 * PAD.x) / 7.5).max(1.0);
+            let per_line = ((max_bubble - 2.0 * pad.x) / 7.5).max(1.0);
             let lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
-            lines * BODY_LINE + 2.0 * PAD.y
+            folded_lines(lines, spec.expanded) * BODY_LINE + 2.0 * pad.y
         }
         // Cards are sized by their content; a typical link or contact card.
-        Visual::Card { .. } => 72.0 + 2.0 * PAD.y,
-        Visual::File { size } => size.y + 2.0 * PAD.y,
+        Visual::Card { .. } => {
+            let words = match &m.body {
+                MessageBody::Link(l) if !l.text.is_empty() => {
+                    let per_line = ((max_bubble - 2.0 * pad.x) / 7.5).max(1.0);
+                    let lines = (l.text.chars().count() as f32 / per_line).ceil()
+                        + l.text.matches('\n').count() as f32;
+                    folded_lines(lines, spec.expanded) * BODY_LINE + TIME_GAP
+                }
+                _ => 0.0,
+            };
+            words + 72.0 + 2.0 * pad.y
+        }
+        Visual::File { size } => size.y + 2.0 * pad.y,
         Visual::Picture { size, .. } | Visual::Album { size } | Visual::Video { size } => size.y,
     };
     if caption {

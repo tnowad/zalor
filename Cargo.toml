@@ -55,8 +55,13 @@ env_logger = { version = "0.11", default-features = false }
 debug = "line-tables-only"
 split-debuginfo = "unpacked"
 
+# Dependencies are optimized (and carry no debug info). They are built once and cached; the tests
+# then run many times faster, because egui's layout and text, image resizing and the hashes spend
+# their time in dependency code. Workspace crates stay at opt-level 0, so an edit compiles as
+# fast as before. `test` inherits this.
 [profile.dev.package."*"]
 debug = false
+opt-level = 1
 
 # `lto = "thin"` and 16 codegen units parallelise codegen and the LTO link across many cores
 # (a full fat-LTO single-unit build serialises on one core). Cost: a slightly larger binary

@@ -21,6 +21,13 @@ fn dev_err(e: impl std::fmt::Display) -> AudioError {
     AudioError::Device(e.to_string())
 }
 
+/// Whether a stream error ends the stream. Glitches and a route the system moved by itself
+/// leave it running, and must not make the call reopen the devices.
+fn broke(e: &cpal::Error) -> bool {
+    use cpal::ErrorKind as K;
+    !matches!(e.kind(), K::Xrun | K::DeviceChanged | K::RealtimeDenied)
+}
+
 /// Device names, as cpal describes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceChoice {
@@ -134,7 +141,11 @@ fn build_input(
                     scratch.extend(data.iter().map(|s| s.to_sample::<f32>()));
                     conv.process(&scratch, &queue);
                 },
-                move |e| on_error(dev_err(e)),
+                move |e| {
+                    if broke(&e) {
+                        on_error(dev_err(e));
+                    }
+                },
                 Some(OPEN_TIMEOUT),
             )
             .map_err(dev_err)
@@ -176,7 +187,11 @@ fn build_output(
                         *d = T::from_sample(*s);
                     }
                 },
-                move |e| on_error(dev_err(e)),
+                move |e| {
+                    if broke(&e) {
+                        on_error(dev_err(e));
+                    }
+                },
                 Some(OPEN_TIMEOUT),
             )
             .map_err(dev_err)

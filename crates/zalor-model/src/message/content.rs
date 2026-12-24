@@ -29,6 +29,9 @@ pub struct LinkPreview {
     /// A card offering a sticker pack (`recommened.stickerset`): the pack's id.
     #[serde(default)]
     pub sticker_pack: Option<u64>,
+    /// The words sent with the link, shown above the card (the link itself among them).
+    #[serde(default)]
+    pub text: String,
 }
 
 zalo_redact::redacted_debug!(struct LinkPreview { sticker_pack });

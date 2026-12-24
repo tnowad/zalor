@@ -108,6 +108,13 @@ pub struct Settings {
     pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
+    /// Accent, message density and the background of every chat.
+    pub look: zalor_ui::look::LookPrefs,
+    /// Chats with a background of their own.
+    #[serde(skip)]
+    pub chat_backdrops: zalor_ui::look::ChatBackdrops,
+    /// The chosen shortcuts, high contrast and reduced motion.
+    pub access: zalor_ui::AccessPrefs,
     /// The screenshot shortcuts.
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Conversations allowed to be translated by Zalo AI.
@@ -194,6 +201,9 @@ impl Settings {
             suggest_mentions: self.suggest_mentions,
             chat: self.chat,
             avatar_background: self.avatar_background,
+            look: self.look.clone(),
+            chat_backdrops: std::sync::Arc::new(self.chat_backdrops.clone()),
+            access: self.access.clone(),
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             favorites: std::sync::Arc::new(self.favorites.clone()),
@@ -254,6 +264,9 @@ impl Settings {
         self.suggest_mentions = prefs.suggest_mentions;
         self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
+        self.look = prefs.look.clone();
+        self.chat_backdrops.clone_from(&prefs.chat_backdrops);
+        self.access.clone_from(&prefs.access);
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.favorites.clone_from(&prefs.favorites);
@@ -349,6 +362,9 @@ impl Default for Settings {
             chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
+            look: zalor_ui::look::LookPrefs::default(),
+            chat_backdrops: std::collections::BTreeMap::new(),
+            access: zalor_ui::AccessPrefs::default(),
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             translate_allowed: std::collections::BTreeSet::new(),
             favorites: std::collections::BTreeSet::new(),

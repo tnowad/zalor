@@ -67,6 +67,9 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    pub look: crate::look::LookPrefs,
+    /// Keys, contrast and motion.
+    pub access: crate::app_prefs::AccessPrefs,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -85,6 +88,8 @@ impl StoredPrefs {
             accounts: prefs.all_accounts(),
             unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            look: prefs.look.clone(),
+            access: prefs.access.clone(),
             extra: serde_json::Map::new(),
         }
     }
@@ -97,6 +102,8 @@ impl StoredPrefs {
             accounts: Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
+            look: self.look.clone(),
+            access: self.access.clone(),
             ..AppPrefs::default()
         }
     }
@@ -702,6 +709,8 @@ mod tests {
         prefs.notify.preview = false;
         prefs.language = Some(Lang::Vi);
         Arc::make_mut(&mut prefs.mutes).mute("a", i64::MAX);
+        prefs.access.high_contrast = true;
+        prefs.access.reduce_motion = true;
         let stored = StoredPrefs::from_prefs(&prefs, false);
         let json = serde_json::to_string(&stored).unwrap();
         // The account's part is kept in its own file, not here.

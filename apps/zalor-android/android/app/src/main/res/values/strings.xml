@@ -10,4 +10,9 @@
     <string name="widget_description">zalor unread chats</string>
     <string name="shortcut_new_message">New message</string>
     <string name="shortcut_new_group">New group</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_camera_on">Turn camera on</string>
+    <string name="call_camera_off">Turn camera off</string>
+    <string name="call_hang_up">Hang up</string>
 </resources>

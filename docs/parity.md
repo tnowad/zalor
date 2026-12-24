@@ -98,7 +98,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Draft preview ("Draft: ...") in the row — ✅ — the draft text replaces the preview, "Draft" replaces the time — — STR_DRAFT_*
 - [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`conversation/composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
-- [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
+- [x] Open a conversation in its own window (child window) — 🟡 — desktop: row menu, palette, Ctrl/Cmd+Shift+O; no info panel in it, and dialogs of the app's own (translate, poll, task, pictures) open in the main window, which comes forward for them; its place is not remembered — M — STR_ACTIVE_IN_NEW_WINDOW @16405292
 - [ ] Suggested / recent conversations (suggestconvers, recent search list) — 🟡 — recent searches done (section 8); `suggestconvers/list` (the PC's "night chat" suggestions, `getNightChat`) not built: no capture of its answer — S — `/api/suggestconvers/list`; STR_RECENT_SEARCH @13650869
 - [ ] Broadcast a message to many people or a label — ⛔ — a zBusiness package feature: off unless the server turns on `broadcast_msg` and `broadcast.isEnable` (off by default), with its recipient and frequency limits; not offered to a plain account — — STR_BROADCAST_*, Modal BROADCAST_COMPSE, `canBroadcast`
 - [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`chats/noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
@@ -135,7 +135,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Call lines (missed, declined, outgoing, incoming, group call) — ✅ — merged with the client's own line — — `recommened.calltime/misscall/calling/receivecall/groupcall`
 - [x] Poll card, vote and change-vote lines, close line — ✅ — — — `group.poll`
 - [x] Group notices (member added, left, renamed, pins, notes, admins, join approval) — ✅ — folded after two in a row — — `msginfo.actionlist`; STR_MSGINFO_*
-- [ ] Notices not covered: join-request lines, "block sharing on", community upgrade, translation on/off, E2EE on/off — 🟡 — done: "needs approval" lines after Add members, block-sharing on/off (`update_block_sharing`, unverified live), community upgrade; translation is a paid feature zalor has no switch for, and the E2EE upgrade lines are made by the PC from its key exchange — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
+- [ ] Notices not covered: join-request lines, "block sharing on", community upgrade, translation on/off, E2EE on/off — 🟡 — done: "needs approval" lines after Add members, block-sharing on/off (`update_block_sharing`, unverified live), community upgrade; translation is a paid feature zalor has no switch for, the E2EE upgrade lines are made by the PC from its key exchange; the PC adds no chat line for `join_request` (only its pending list); left: the "Membership approval setting was changed" line, which needs the setting from before the event — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
 - [x] Recalled message line — ✅ — "Message recalled" — — `chat.undo`
 - [x] To-do message line — ✅ — a card with the task, its status, due time and assignees; a live line updates the board — — `chat.todo` (actions `todo.create/update/delete/remind/ding`); docs/re/todo.md
 - [x] E-card, Official Account templates (list, header, button), zinstant widget cards — ✅ — `template_card`, `widget_card` — — `chat.ecard`, `chat.list.action`, `chat.webcontent(.v2)`
@@ -233,14 +233,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
 - [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
-- [ ] Pin Media Box to the top / media box for a conversation — ❌ — needs the "Media Box" folder of official accounts in the chat list, which zalor does not have — STR_PIN_MEDIA_BOX
+- [x] Media Box folder of official accounts, pin to top, turn off — 🟡 — Official Account chats fold into one "Media Box" line with mark all read, delete all and pin; Settings > General turns it off; the settings are kept on this device only (the official app's server setting is not read) — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
 - [x] Highlight messages from owner/admins, admin-only sending, admin-only pins — ✅ — — — STR_MARK_ADMIN_MESSAGE, STR_LOCK_SEND_MESSAGE_MESSAGE_FULL
 - [x] Mute participants on entry; "new members can read recent messages" — ✅ — the read-recent switch is in settings; STR_MUTE_PARTICIPANT is a string no PC 26.12.10 code uses, so there is nothing to mirror — — STR_MUTE_PARTICIPANT
 - [x] Mutual groups with a person — ✅ — in the profile dialog — — STR_MUTUAL_GROUP
 - [ ] Upgrade a group to a community (limits, quotas, KYC verification) — ❌ — — L — Modal COMMUNITY_UPGRADE @722462, COMMUNITY_ACCOUNT_VERIFY; `/api/group/upgrade/community`
-- [x] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — ✅ — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. group calls ring the whole group: PC 26.12.10 ships "You can only call owner/admins" but no code reads it, so there is nothing to mirror — S — STR_COMMUNITY_GROUP_PRIVACY_*
+- [x] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — ✅ — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. group calls ring the whole group: PC 26.12.10 ships "You can only call owner/admins" but no code reads it, so there is nothing to mirror — S — STR_COMMUNITY_GROUP_PRIVACY_* A restricted member can ring the owner and deputies.
 - [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
@@ -269,7 +269,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Birthdays page and "today is X's birthday" — ✅ — PC itself has no list; this is a plus — — STR_ECARD_BIRTHDAY_TODAY
 - [ ] Close friends — ⛔ — Zalo PC has the request builders but no screen calls them — — `/api/friend/closefr/update`, `/api/social/friend/getclosedfriends`
 - [x] Friend labels — ✅ — the conversation labels, set from the friend row menu (also before there is a chat) and filtered by — — Modal LABEL_INTRO; STR_LABEL_*
-- [ ] Clean up contacts (remove inactive, duplicate) — ⛔ — on PC this is a business-account limit popup showing a server QR for the phone app, not a cleanup tool — — Modal CLEANUP_CONTACT @2310437
+- [x] Clean up contacts (remove inactive, duplicate) — ✅ — PC only has a business-account limit popup; zalor's Contacts > Clean up is a local tool: friends sharing a phone number (Zalo cannot merge accounts, so each can be unfriended), friends whose newest message on this device is over 180 days old, vCard export (file or clipboard) and import (notes only, never adds anybody); notes about a person are kept on this device and removed at sign-out; birthday reminders 1, 3 or 7 days ahead and a whole-year view — — Modal CLEANUP_CONTACT @2310437; `zalor-model/src/contacts/{tidy,vcard}.rs`
 - [x] Groups and communities list with sort — ✅ — — — STR_MY_GROUP
 - [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — 🟡 — block / unblock and the OA profile (description, website, hotline, address, hours), unverified on the wire; PC has no follow request and bot info is not shown — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
 - [x] Recent updates / online friends strip ("Recent Updates", friends online) — ✅ — above the friends list; unverified on the wire — — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
@@ -291,14 +291,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] 1-1 voice call (relay), mute, hang up, ringing and incoming dialog — ✅ — unverified live — — `/api/voicecall/*`
 - [x] 1-1 video call, camera on/off, voice-only answer — ✅ — — — STR_VIDEO_CALL_*
 - [x] Screen sharing (1-1 and group) — ✅ — — — `/api/voicecall/requestsharescreen`
-- [x] Group voice and video calls, join late, member tiles — ✅ — unverified live — — `/api/voicecall/group/*`
+- [x] Group voice and video calls, join late, member tiles — ✅ — unverified live — — `/api/voicecall/group/*` Says why a member did not join (codes from Android).
 - [x] Call lines in the chat (missed, declined, duration) and call-back — ✅ — — — STR_VIDEO_CALL_CALL_BACK
 - [x] Echo cancellation, noise suppression, gain control — ✅ — — — STR_CALL_*
 - [x] Call notifications, ring in DND, pause media during calls, MPRIS, sleep inhibit — ✅ — plus for zalor — — docs/settings.md
-- [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; the PC page has no test sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
+- [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; zalor's page also checks microphone, speaker and camera before a call, which the PC page does not sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — 🟡 — Hold button in 1-1 calls (not on a narrow video window); the incoming control's name is assumed and it has never been exercised live — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §10.9
 - [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
-- Call history page — ⛔ — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat, as here — — docs/re/calls.md §11
+- Call history page — ⛔ (PC) — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat. zalor adds its own list (all / missed / one chat, call back) from the loaded chats' call lines — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
 - [ ] Meetings (Zalo Meeting / Zavi: meeting id, password, list, invitations) — ⛔ — a separate product with its own service — — STR_MEETING_*, STR_ZAVI_*
@@ -320,7 +320,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Group reminders and 1-1 reminders, due notification — ✅ — — — Modal REMINDER_COMPOSE
 - [x] Notes (board notes) — ✅ — — — Modal NOTICE_COMPOSE
-- [x] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, search, accept / complete / reopen / remind / delete / jump, the creator's edit, unverified calls; no advanced search, comment / progress report or detail view (statistics popups are ⛔ below) — M — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
+- [x] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters (also by due date), a month calendar, search, a local reminder for a task due within the hour or overdue by up to a day (from the board as last read on this computer, so opening the board refreshes it; off with "Remind me when due"), accept / complete / reopen / remind / delete / jump, the creator's edit, unverified calls; no advanced search, comment / progress report or detail view (statistics popups are ⛔ below) — M — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
 - [x] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date, reminder with no / daily / weekly / monthly repeat (offered when `task_setting.enable_repeat` is 1), unverified calls; also from a text message's menu; no weekday picker (a rule set elsewhere is kept on edit: the PC writes day names in the UI language into the rule, which needs a capture) — S — STR_TODO_*, PC@12400001
 - [ ] Task banners in a conversation ("N tasks assigned to you") — ⛔ — PC 26.12.10 has only the STR_TODO_BANNER_* texts, no code draws them — — STR_TODO_BANNER_*
 - [x] Todo notifications (due soon, overdue, accepted, reopened) — ✅ — a `chat.todo` line notifies with who did what (assigned, asked for an update, due, repeat reminder, accepted, completed, reopened, deleted, updated). As on the PC the due reminders are the server's lines (STR_TODO_DUE_TASK and STR_TODO_OVERDUE are unused there); no accept / complete buttons on the notification — — `todo/line.rs`
@@ -351,11 +351,11 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 - [x] Interface language (English, Vietnamese), applies live — ✅ — — — STR_SETTINGS_MENU_LANGUAGE
 - [x] Light, dark, system theme — ✅ — follows portal accent — — STR_SETTINGS_THEME
-- [ ] Chat background and personalised themes ("Set up theme", avatar as background) — 🟡 — "Use avatar as background" is in Settings > General (light theme, off by default, as the PC); the downloadable themes are not done — M — STR_SETTINGS_BACKGROUND @8659385, STR_USER_AVATAR_AS_BACKGROUND, STR_THEME_TRY_NOW
+- [ ] Chat background and personalised themes ("Set up theme", avatar as background) — 🟡 — "Use avatar as background" is in Settings > General (light theme, off by default, as the PC); zalor's own colours, gradients, patterns or a picture for all chats or one, and six accent colours (this device only); Zalo's downloadable themes are not done — M — STR_SETTINGS_BACKGROUND @8659385, STR_USER_AVATAR_AS_BACKGROUND, STR_THEME_TRY_NOW
 - [x] Zoom — ✅ — — — STR_ZOOM_IN
 - [x] Start at login, start minimised, close to tray — ✅ — — — STR_SETTINGS_REMINDER
 - [x] Keyboard shortcuts: view list — ✅ — Ctrl+/ — — STR_MENU_HOTKEYS
-- [x] Customise shortcuts (screenshot shortcut, conflicts) — ✅ — Settings > Shortcuts; only the two screenshot chords, as on Zalo PC — — Modal SHORTCUT @5711190, STR_SHORTCUT_OTHER_KEY
+- [x] Customise shortcuts (screenshot shortcut, conflicts) — ✅ — Settings > Shortcuts: the two screenshot chords, and zalor's own window shortcuts — — Modal SHORTCUT @5711190, STR_SHORTCUT_OTHER_KEY
 - [x] Privacy: show "seen" status (`display_seen_status`) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_SEEN @8722038; `/api/setting/update` 12033 (unverified)
 - [x] Privacy: show online status ("last active") — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_STATUS @8720267
 - [x] Privacy: show birthday (all / day and month / none) — ✅ — Settings > Privacy — — STR_PRIVACY_SHOW_BIRTHDAY @8719757
@@ -393,9 +393,9 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Account dialog (avatar, name, phone, id) — ✅ — edits through "Edit your profile" and the avatar badge — — Modal FRIEND_PROFILE (own)
 - [ ] Zalo diary / stories viewing and posting — ⛔ — the PC client has no feed screen either (only block-from-feed); stories live in the phone app — — Modal BLOCK_STORIES, STR_BLOCK_STORIES_POPUP_DES
 - [ ] Zalo AI assistant (Kiki, AI summary) — ⛔ — external service and plan-gated — — STR_TAB_KIKI_ASSISTANT, STR_KIKI_*
-- [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
+- [ ] zBusiness tools: product catalog, business profile, quick pay — 🟡 — niche, business accounts only; own catalogs and products can be created, edited, moved, copied and deleted (unverified, docs/re/product-catalog.md); no business profile or quick pay — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
 - [ ] Zalo Shop, Zing MP3 tabs — ⛔ — embedded web apps — — STR_TAB_ZALOSHOP, STR_TAB_ZMP3
-- [ ] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); no catalog — S — STR_MENU_TOOLS; rail.tools
+- [x] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); catalogs are under the own profile — S — STR_MENU_TOOLS; rail.tools
 - [x] Help / About Zalo / hotkey list — ✅ — About zalor (version), the Shortcuts page and Ctrl+/; PC's feedback and send-log entries go to Zalo's own support, not for a third-party client — S — STR_MENU_ABOUT_ZALO, STR_MENU_HELP
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md

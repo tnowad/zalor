@@ -19,6 +19,7 @@ mod top_members_tests;
 mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
+mod organizer;
 pub(crate) mod presence;
 mod snapshot;
 mod todo;
@@ -44,6 +45,7 @@ use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
+pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
@@ -145,6 +147,8 @@ pub struct State {
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
+    /// See [`State::set_watched`].
+    watched: Option<ConvId>,
     last_error: Option<String>,
     terminated: Option<String>,
     /// The session expired ([`ClientEvent::SessionExpired`]) and the user has not yet asked to log
@@ -157,6 +161,12 @@ pub struct State {
     call: Option<Call>,
     /// The last call that did not get through ([`State::redial`]).
     pub(crate) redial: Option<crate::call::Redial>,
+    /// Who was rung into which running group call (the limit on ringing again).
+    pub(crate) rung: Vec<(u32, UserId)>,
+    /// The call that is offered a louder speaker ([`State::volume_offer`]).
+    pub(crate) volume_offer: Option<u32>,
+    /// Why nobody joined the last group call we made ([`State::member_outcomes`]).
+    pub(crate) member_outcomes: Option<crate::call::MemberOutcomes>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
@@ -181,6 +191,9 @@ pub struct State {
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
     /// Starred messages ([`crate::starred`]); local only, kept in the chat cache.
     stars: crate::starred::StarStore,
+    /// The Media Box settings, collections and notes ([`crate::organizer`]); local only, kept in
+    /// the chat cache.
+    organizer: crate::organizer::Organizer,
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
@@ -331,9 +344,9 @@ impl State {
         !self.away
     }
 
-    /// `conv` is open and the user is looking at it.
+    /// `conv` is on screen and the user is looking at it.
     fn reading(&self, conv: &ConvId) -> bool {
-        !self.away && self.active.as_ref() == Some(conv)
+        (!self.away && self.active.as_ref() == Some(conv)) || self.watched.as_ref() == Some(conv)
     }
 
     pub fn last_error(&self) -> Option<&str> {

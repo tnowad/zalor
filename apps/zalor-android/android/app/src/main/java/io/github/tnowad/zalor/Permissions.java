@@ -90,6 +90,11 @@ final class Permissions {
         });
     }
 
+    /** A question is on screen or waiting. Main thread only. */
+    static boolean asking() {
+        return !QUEUE.isEmpty();
+    }
+
     private static void show() {
         Ask ask = QUEUE.get(0);
         FragmentManager manager = ask.activity.getFragmentManager();

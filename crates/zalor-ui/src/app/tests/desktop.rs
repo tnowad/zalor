@@ -825,3 +825,48 @@ fn links_from_outside_ask_before_anything_is_sent() {
         "{sent:?}"
     );
 }
+
+/// Picture in picture floats over other apps and the recent ones: a hidden chat's call and a
+/// locked app name nobody there.
+#[test]
+fn picture_in_picture_names_nobody_who_is_hidden_or_behind_the_lock() {
+    use zalor_model::ListEvent;
+    use zalor_model::app_lock::{LockEntry, LockStore};
+    for locked in [false, true] {
+        let h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("Quyên", 1)]));
+        rig.pump();
+        let model = rig.app.model().clone();
+        model
+            .lock()
+            .call_intent(|state| state.start_call(&ConvId::new("Quyên")));
+        let painted = |rig: &mut Rig| {
+            let mut out = h.ctx.run_ui(egui::RawInput::default(), |ui| {
+                rig.app.picture_in_picture(ui, &mut model.lock());
+            });
+            // No renderer here; the fork asserts that texture deltas are consumed.
+            out.textures_delta.clear();
+            format!("{:?}", super::painted_texts(&out.shapes))
+        };
+        assert!(painted(&mut rig).contains("Quyên"));
+        if locked {
+            let mut store = LockStore::default();
+            store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+            assert!(rig.app.lock.lock_now("me", &store));
+        } else {
+            model
+                .lock()
+                .apply(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+                    "Quyên",
+                )])));
+        }
+        let text = painted(&mut rig);
+        assert!(
+            !text.contains("Quyên") && text.contains("Zalo"),
+            "{locked}: {text}"
+        );
+    }
+}

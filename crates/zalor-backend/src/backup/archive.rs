@@ -492,4 +492,36 @@ mod tests {
         assert!(open(&bent, "mật khẩu").is_none());
         assert!(open(&sealed[..20], "mật khẩu").is_none());
     }
+
+    /// Collections, notes about people and the reminder choices are kept on this device only:
+    /// they go into the backup with the account's chat cache.
+    #[test]
+    fn the_organizer_is_part_of_the_accounts_backup() {
+        let dir = temp("organizer");
+        let mut state = zalor_model::State::default();
+        state.apply(zalor_model::ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("123"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state.organize(|o| {
+            o.birthday_days_before = 3;
+            o.set_note(&zalor_model::UserId::new("7"), "likes tea")
+        });
+        let folder = crate::cache::path_for(&dir, "123").expect("a uid");
+        crate::cache::save(&folder, &state.snapshot(10).expect("signed in")).unwrap();
+        let dirs = Dirs {
+            data: Some(dir.clone()),
+            config: None,
+        };
+        let files = collect_files(&dirs, "123").unwrap();
+        let (_, data) = files
+            .iter()
+            .find(|(name, _)| name.starts_with("chat-cache/"))
+            .expect("the cache");
+        let back: zalor_model::Snapshot = serde_json::from_slice(data).unwrap();
+        assert_eq!(back.organizer, *state.organizer());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

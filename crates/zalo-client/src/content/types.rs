@@ -182,6 +182,8 @@ pub struct Link {
     pub site: String,
     /// `recommened.stickerset`: the pack the card offers (`params.id`); 0 for a plain link.
     pub sticker_pack: u64,
+    /// The words the sender typed with the link; empty where they only title the card.
+    pub text: String,
 }
 
 zalo_redact::redacted_debug!(struct Link { sticker_pack });

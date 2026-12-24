@@ -99,6 +99,30 @@ public class ZalorActivity extends NativeActivity {
         return backups;
     }
 
+    /** Home, or another app: a running call goes on in a small floating window. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // A permission question is no leaving; the pickers say so themselves (FileActions).
+        if (!Permissions.asking()) {
+            CallPip.enter(this);
+        }
+    }
+
+    /** Fully in front again, whatever the small window reported on its way out. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        CallPip.nativePictureInPicture(isInPictureInPictureMode());
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean on, Configuration configuration) {
+        super.onPictureInPictureModeChanged(on, configuration);
+        CallPip.nativePictureInPicture(on);
+        report(configuration);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

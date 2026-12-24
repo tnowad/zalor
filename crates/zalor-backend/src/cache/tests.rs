@@ -1567,3 +1567,66 @@ fn a_file_that_panics_the_parser_is_damaged() {
     assert!(store::read_part::<Panics>(d.path(), "part", &mut damaged).is_none());
     assert_eq!(damaged, [d.path().join("part")]);
 }
+
+/// The populated model with a note and one message in a collection.
+fn organized() -> SharedModel {
+    let model = populated();
+    receive(&model, "g:2", "777");
+    let mut core = model.lock();
+    let state = core.state_mut();
+    let conv = ConvId::new("g:2");
+    let uid = state.messages(&conv).unwrap().iter().last().unwrap().uid;
+    assert!(state.organize(|o| {
+        o.collections.create("Trip").is_some() && o.set_note(&UserId::new("an"), "likes tea")
+    }));
+    let id = state.organizer().collections.all()[0].id;
+    assert!(state.collect_message(id, &conv, uid, Timestamp(1)));
+    drop(core);
+    model
+}
+
+/// An older version rewrites `index` without what it does not know, and leaves other files
+/// alone: the collections and notes must be in one of those.
+#[test]
+fn the_organizer_has_a_file_of_its_own() {
+    let d = dir("organizer");
+    let model = organized();
+    let mut writer = save_model(&model, d.path());
+    let file = folder(d.path()).join("organizer");
+    let own = fs::read_to_string(&file).unwrap();
+    assert!(own.contains("Trip") && own.contains("likes tea"), "{own}");
+    let index = fs::read_to_string(folder(d.path()).join("index")).unwrap();
+    assert!(
+        !index.contains("organizer") && !index.contains("likes tea"),
+        "{index}"
+    );
+    let kept = loaded(d.path()).organizer;
+    assert_eq!(kept, model.lock().state().organizer().clone());
+    // Emptied, the file goes.
+    model
+        .lock()
+        .state_mut()
+        .organize(|o| o.collections.delete(1) && o.set_note(&UserId::new("an"), ""));
+    writer.tick(&model, d.path());
+    assert!(!file.exists());
+    assert!(loaded(d.path()).organizer.is_empty());
+}
+
+#[test]
+fn a_message_recalled_under_an_older_version_leaves_its_collection() {
+    let d = dir("organizer-recall");
+    let model = organized();
+    let mut snapshot = snapshot_of(&model);
+    let chat = snapshot
+        .messages
+        .iter_mut()
+        .find(|c| c.conv == ConvId::new("g:2"))
+        .unwrap();
+    for m in &mut chat.messages {
+        m.body = MessageBody::Recalled;
+    }
+    save(&folder(d.path()), &snapshot).unwrap();
+    let kept = loaded(d.path()).organizer;
+    assert!(kept.collections.all()[0].items.is_empty());
+    assert_eq!(kept.note(&UserId::new("an")), Some("likes tea"));
+}

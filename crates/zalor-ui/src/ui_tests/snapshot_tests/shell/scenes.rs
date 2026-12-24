@@ -304,6 +304,7 @@ fn rich_history(core: &mut ModelCore) {
                 thumb_url: None,
                 site: host.into(),
                 sticker_pack: None,
+                text: String::new(),
             }),
         )
     };

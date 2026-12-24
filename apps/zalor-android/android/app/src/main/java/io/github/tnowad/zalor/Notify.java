@@ -542,6 +542,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         syncService();
     }
 
+    /** The running call, for the picture-in-picture window and its buttons. */
+    public void callState(boolean running, boolean muted, boolean video, boolean cameraOn) {
+        CallPip.set(activity, running, muted, video, cameraOn);
+    }
+
     public synchronized void callService(boolean wanted) {
         callWanted = wanted;
         syncCallService();

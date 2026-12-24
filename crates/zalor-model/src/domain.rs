@@ -192,6 +192,13 @@ pub enum ListEntry<'a> {
         unread: u32,
         newest: &'a Conversation,
     },
+    /// The Official Account conversations of the tab folded into one "Media Box" row, placed
+    /// by the newest, or first when it is pinned.
+    MediaBox {
+        count: usize,
+        unread: u32,
+        newest: &'a Conversation,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

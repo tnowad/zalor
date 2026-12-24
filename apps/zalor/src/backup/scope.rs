@@ -2,6 +2,7 @@
 //! signed-in account's only, and a restore writes nothing of anybody else's.
 
 use std::collections::BTreeSet;
+use zalor_ui::look::Backdrop;
 
 use serde_json::Value;
 use zalor_backend::backup::archive::{account_files, prefs_file};
@@ -216,6 +217,8 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         suggest_mentions,
         chat,
         avatar_background,
+        look,
+        access,
         screenshot_keys,
         sync_suggest,
         react_button,
@@ -251,6 +254,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         favorites: _,
         mutes: _,
         mutes_synced: _,
+        chat_backdrops: _,
         extra: _,
     } = restored;
     let mut new = Settings {
@@ -280,6 +284,8 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         suggest_mentions,
         chat,
         avatar_background,
+        look,
+        access,
         screenshot_keys,
         sync_suggest,
         react_button,
@@ -290,6 +296,10 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
         ..kept.clone()
     };
+    // A picture is a path of the device that made the archive: the one chosen here stays.
+    if matches!(new.look.backdrop, Backdrop::Picture { .. }) {
+        new.look.backdrop = kept.look.backdrop.clone();
+    }
     // A reaction is sent to other people: an emoji or a code, not a text.
     if quick_reaction.chars().count() <= MAX_REACTION_CHARS {
         new.quick_reaction = quick_reaction;
@@ -316,10 +326,22 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
 /// archive. The mutes stay those here (they are written to the account on the server, which an
 /// old archive must not change), and so does the consent to translate, which only the user gives.
 pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPrefs {
+    // As for every chat's background: no picture path is taken from the archive, and one
+    // chosen here stays unless the archive has another kind for that chat.
+    let mut backdrops = restored.backdrops;
+    backdrops.retain(|_, b| !matches!(b, Backdrop::Picture { .. }));
+    for (conv, local) in &kept.backdrops {
+        if matches!(local, Backdrop::Picture { .. }) {
+            backdrops
+                .entry(conv.clone())
+                .or_insert_with(|| local.clone());
+        }
+    }
     AccountPrefs {
         mute_exceptions: restored.mute_exceptions,
         muted_callers: restored.muted_callers,
         favorites: restored.favorites,
+        backdrops,
         ..kept
     }
 }
@@ -423,5 +445,48 @@ mod tests {
         assert_eq!(restored.mutes, here.mutes);
         assert!(restored.translate_allowed.is_empty());
         assert!(restored.favorites.contains("u:d"));
+    }
+
+    #[test]
+    fn a_picture_path_from_an_archive_is_never_taken() {
+        let picture = |path: &str| Backdrop::Picture {
+            path: path.into(),
+            dim: 10,
+        };
+        let mut kept = Settings::default();
+        kept.look.backdrop = picture("/here/all.png");
+        let mut from = kept.clone();
+        from.look.backdrop = picture("/there/all.png");
+        from.access.high_contrast = true;
+        let new = restored_settings(&kept, from.clone(), "1");
+        assert_eq!(new.look.backdrop, picture("/here/all.png"));
+        assert!(new.access.high_contrast);
+        from.look.backdrop = Backdrop::Colour(1);
+        let new = restored_settings(&kept, from, "1");
+        assert_eq!(new.look.backdrop, Backdrop::Colour(1));
+
+        let chats = |entries: &[(&str, Backdrop)]| AccountPrefs {
+            backdrops: entries
+                .iter()
+                .map(|(conv, b)| ((*conv).to_owned(), b.clone()))
+                .collect(),
+            ..AccountPrefs::default()
+        };
+        let kept = chats(&[("a", picture("/here/a")), ("b", picture("/here/b"))]);
+        let from = chats(&[
+            ("a", picture("/there/a")),
+            ("b", Backdrop::Colour(2)),
+            ("c", picture("/there/c")),
+            ("d", Backdrop::Pattern(0)),
+        ]);
+        assert_eq!(
+            restored_prefs(kept, from).backdrops,
+            chats(&[
+                ("a", picture("/here/a")),
+                ("b", Backdrop::Colour(2)),
+                ("d", Backdrop::Pattern(0)),
+            ])
+            .backdrops
+        );
     }
 }

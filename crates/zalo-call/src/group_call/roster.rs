@@ -2,7 +2,7 @@
 
 use super::{
     Current, GroupCallConfig, GroupCallEngine, GroupEndReason, GroupEvent, GroupMediaCommand,
-    GroupOutput, GroupPhase, Member, MemberState, Ongoing, Share, State,
+    GroupOutput, GroupPhase, Member, MemberOutcome, MemberState, Ongoing, Share, State,
 };
 use crate::group::{
     GroupControl, GroupInfo, GroupInvite, GroupRequestCallResponse, GroupSignal, MemberStateWire,
@@ -30,6 +30,7 @@ pub(super) fn incoming_current(
             },
             muted: m.muted,
             camera_on: m.camera_on,
+            rung_at: None,
         })
         .collect();
     Current {
@@ -58,6 +59,7 @@ pub(super) fn incoming_current(
             .map_or(config.ping_interval, Duration::from_millis),
         next_ping: None,
         ring_deadline: Some(now + config.incoming_timeout),
+        moved_at: None,
         greet: Vec::new(),
         greeted: Vec::new(),
         media_since: None,
@@ -152,12 +154,19 @@ impl GroupCallEngine {
                     state: MemberState::Ringing,
                     muted: false,
                     camera_on: false,
+                    rung_at: None,
                 });
                 c.members.len() - 1
             }
         };
         let was = c.members[idx].clone();
         f(&mut c.members[idx]);
+        if !matches!(
+            c.members[idx].state,
+            MemberState::Calling | MemberState::Ringing
+        ) {
+            c.members[idx].rung_at = None;
+        }
         let now_in = c.members[idx].state == MemberState::InCall;
         if now_in && !c.answered {
             c.answered = true;
@@ -190,10 +199,11 @@ impl GroupCallEngine {
         let Some(m) = c.members.iter_mut().find(|m| m.uid == Some(uid)) else {
             return;
         };
-        if m.state == MemberState::Left {
+        if m.state.is_gone() {
             return;
         }
         m.state = MemberState::Left;
+        m.rung_at = None;
         self.emit_members();
         self.check_empty(now);
     }
@@ -204,9 +214,79 @@ impl GroupCallEngine {
         if c.state != State::Connected {
             return;
         }
-        let others = c.members.iter().any(|m| m.state != MemberState::Left);
+        let others = c.members.iter().any(|m| !m.state.is_gone());
         if !others {
-            self.leave(GroupEndReason::Alone, now);
+            let reason = if c.caller && !c.answered {
+                GroupEndReason::NoAnswer
+            } else {
+                GroupEndReason::Alone
+            };
+            self.leave(reason, now);
+        }
+    }
+
+    /// The member `uid` is gone for `outcome` (one already in the call only loses the
+    /// connection).
+    pub(super) fn member_failed(&mut self, uid: u32, outcome: MemberOutcome, now: Instant) {
+        let Some(c) = &mut self.current else { return };
+        if uid == c.local_uid {
+            return;
+        }
+        let Some(m) = c.members.iter_mut().find(|m| m.uid == Some(uid)) else {
+            return;
+        };
+        let was_in = m.state == MemberState::InCall;
+        if m.state.is_gone() || (was_in && outcome != MemberOutcome::LostConnection) {
+            return;
+        }
+        m.state = MemberState::Failed(outcome);
+        m.rung_at = None;
+        self.emit_members();
+        self.check_empty(now);
+    }
+
+    /// The people 12433 / 12434 / 12435 could not ring.
+    pub(super) fn fail_invitees(&mut self, failed: &[(String, i64)], now: Instant) {
+        let Some(c) = &mut self.current else { return };
+        let mut changed = false;
+        for (zid, code) in failed {
+            let member = c
+                .members
+                .iter_mut()
+                .find(|m| m.zalo_id.as_ref() == Some(zid) && !m.state.is_gone());
+            if let Some(m) = member.filter(|m| m.state != MemberState::InCall) {
+                m.state = MemberState::Failed(MemberOutcome::from_failed_code(*code));
+                m.rung_at = None;
+                changed = true;
+            }
+        }
+        if changed {
+            self.emit_members();
+            self.check_empty(now);
+        }
+    }
+
+    /// Members who rang for the whole ring time without answering.
+    pub(super) fn expire_ringing(&mut self, now: Instant) {
+        let limit = self.config.ring_timeout;
+        let Some(c) = &mut self.current else { return };
+        let mut changed = false;
+        for m in &mut c.members {
+            if m.rung_at.is_none_or(|t| now < t + limit) {
+                continue;
+            }
+            m.rung_at = None;
+            let outcome = match m.state {
+                MemberState::Ringing => MemberOutcome::NoAnswer,
+                MemberState::Calling => MemberOutcome::Unreachable,
+                _ => continue,
+            };
+            m.state = MemberState::Failed(outcome);
+            changed = true;
+        }
+        if changed {
+            self.emit_members();
+            self.check_empty(now);
         }
     }
 
@@ -251,6 +331,9 @@ impl GroupCallEngine {
                     state: MemberState::Calling,
                     muted: false,
                     camera_on: false,
+                    rung_at: c
+                        .ring_deadline
+                        .and_then(|d| d.checked_sub(self.config.ring_timeout)),
                 });
             }
             changed = true;

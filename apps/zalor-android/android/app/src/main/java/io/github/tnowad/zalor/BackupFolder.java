@@ -43,8 +43,11 @@ public final class BackupFolder {
     public void choose() {
         activity.runOnUiThread(() -> {
             try {
+                // Picking a folder is part of using zalor: a running call stays full screen.
                 activity.startActivityForResult(
-                        new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_TREE);
+                        new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                                .addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+                        REQUEST_TREE);
             } catch (ActivityNotFoundException e) {
                 // No folder picker on this phone: the card keeps saying "No folder chosen".
             }

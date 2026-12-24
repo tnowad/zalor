@@ -92,6 +92,7 @@ fn connected(t0: Instant) -> GroupCallEngine {
         GroupControl::Answer {
             call_id: Some(1_500_000_000),
             who: 222,
+            status: 0,
         },
         false,
         t0,

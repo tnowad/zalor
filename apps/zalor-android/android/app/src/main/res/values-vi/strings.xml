@@ -8,4 +8,9 @@
     <string name="widget_description">Trò chuyện chưa đọc của zalor</string>
     <string name="shortcut_new_message">Tin nhắn mới</string>
     <string name="shortcut_new_group">Nhóm mới</string>
+    <string name="call_mute">Tắt mic</string>
+    <string name="call_unmute">Bật mic</string>
+    <string name="call_camera_on">Bật camera</string>
+    <string name="call_camera_off">Tắt camera</string>
+    <string name="call_hang_up">Kết thúc</string>
 </resources>

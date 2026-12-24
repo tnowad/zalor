@@ -60,11 +60,35 @@ fn configuration_changes_do_not_recreate_the_activity() {
     }
 }
 
-/// Only the launcher activity, which also takes shares, is open to other apps.
+/// Every component the manifest declares, with whether other apps can reach it: only the
+/// launcher activity, which also takes shares and Zalo links.
 #[test]
 fn only_the_activity_is_exported() {
-    assert_eq!(MANIFEST.matches(r#"android:exported="true""#).count(), 1);
-    assert_eq!(MANIFEST.matches(r#"android:exported="false""#).count(), 6);
+    let mut components = Vec::new();
+    for kind in ["activity", "receiver", "provider", "service"] {
+        for element in MANIFEST.split(&format!("<{kind}\n")).skip(1) {
+            let tag = element.split_once('>').expect("an element").0;
+            let attribute = |name: &str| {
+                let start = format!("android:{name}=\"");
+                let (_, rest) = tag.split_once(&start).expect(name);
+                rest.split_once('"').expect(name).0
+            };
+            components.push((kind, attribute("name"), attribute("exported") == "true"));
+        }
+    }
+    components.sort_unstable();
+    assert_eq!(
+        components,
+        [
+            ("activity", ".BubbleActivity", false),
+            ("activity", ".ZalorActivity", true),
+            ("provider", "androidx.core.content.FileProvider", false),
+            ("receiver", ".ChatsWidget", false),
+            ("receiver", ".NotificationActionReceiver", false),
+            ("service", ".CallService", false),
+            ("service", ".DeliveryService", false),
+        ]
+    );
     // What a service falls back to when it has nothing to hold (Services.java).
     assert_eq!(MANIFEST.matches("|shortService\"").count(), 2);
 }
