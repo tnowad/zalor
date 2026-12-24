@@ -142,6 +142,9 @@ pub(super) const CAMERA_OPEN_FAILED: &str = "cannot open the camera";
 
 /// The dialog for an audio error, if it gets one.
 pub(super) fn audio_problem(error: &str) -> Option<CallProblem> {
+    if error == crate::platform_media::MICROPHONE_DENIED {
+        return Some(CallProblem::MicrophoneDenied);
+    }
     let why = error.strip_prefix(AUDIO_OPEN_FAILED)?;
     Some(if why.contains("no input device") {
         CallProblem::NoMicrophone

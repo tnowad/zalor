@@ -95,8 +95,8 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
             if (granted) {
                 handler.post(this::open);
             } else {
-                handler.post(() -> fail("the camera is off for zalor. Allow it in Android "
-                        + "Settings > Apps > zalor > Permissions."));
+                // zalor_backend::platform_media::CAMERA_DENIED: the app says it.
+                handler.post(() -> fail("camera permission denied"));
             }
         });
     }

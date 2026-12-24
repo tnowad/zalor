@@ -60,7 +60,13 @@ pub struct ListRow<'a> {
     badge: Option<Badge>,
     tint: Option<Color32>,
     selected: bool,
+    passive: bool,
+    stack: bool,
 }
+
+/// With [`ListRow::stack_trailing`], the least the text keeps before the trailing widgets move
+/// to a line of their own.
+const MIN_TEXT: f32 = 140.0;
 
 impl<'a> ListRow<'a> {
     /// `id` must be stable and unique on screen (built from a user or conversation id).
@@ -74,6 +80,8 @@ impl<'a> ListRow<'a> {
             badge: None,
             tint: None,
             selected: false,
+            passive: false,
+            stack: false,
         }
     }
 
@@ -121,6 +129,20 @@ impl<'a> ListRow<'a> {
         self
     }
 
+    /// Only shows: no click, hover fill or button role for the row itself (its trailing
+    /// widgets still act).
+    pub fn passive(mut self) -> Self {
+        self.passive = true;
+        self
+    }
+
+    /// Puts the trailing widgets under the text where beside it they would leave it less than
+    /// a readable width (two buttons on a phone).
+    pub fn stack_trailing(mut self) -> Self {
+        self.stack = true;
+        self
+    }
+
     /// 72 with an avatar or a second line, else 48; both are already finger-sized.
     fn height(&self) -> f32 {
         match self.leading {
@@ -137,38 +159,59 @@ impl<'a> ListRow<'a> {
 
     /// [`Self::show`] with widgets at the right edge, laid out right to left. They take their
     /// own clicks; the text gets the room they leave.
+    #[expect(clippy::too_many_lines, reason = "one row, laid out top to bottom")]
     pub fn show_with(self, ui: &mut Ui, trailing: impl FnOnce(&mut Ui)) -> Response {
         let p = theme::palette(ui);
-        let height = self.height();
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let response = ui
-            .interact(rect, self.id, Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        response.widget_info(|| {
-            let name = match self.subtitle {
-                Some(subtitle) => format!("{}, {subtitle}", self.title),
-                None => self.title.to_owned(),
-            };
-            let mut info = WidgetInfo::labeled(Role::Button, true, name);
-            info.selected = self.selected.then_some(true);
-            info
-        });
+        let base = self.height();
+        let key = self.id.with("stacked");
+        let stacked = self.stack && ui.data(|d| d.get_temp(key)).unwrap_or(false);
+        let strip = if stacked {
+            crate::input_mode::target(ui.ctx(), size::BUTTON) + space::M
+        } else {
+            0.0
+        };
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), base + strip), Sense::hover());
+        let sense = if self.passive {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let mut response = ui.interact(rect, self.id, sense);
+        if !self.passive {
+            response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| {
+                let name = match self.subtitle {
+                    Some(subtitle) => format!("{}, {subtitle}", self.title),
+                    None => self.title.to_owned(),
+                };
+                let mut info = WidgetInfo::labeled(Role::Button, true, name);
+                info.selected = self.selected.then_some(true);
+                info
+            });
+        }
         if !ui.is_rect_visible(rect) {
             return response;
         }
+        // The line the text is on; the whole row unless the trailing widgets are under it.
+        let whole = rect;
+        let rect = Rect::from_min_size(rect.min, vec2(rect.width(), base));
         let g = geometry(rect);
+        let fill_rect = geometry(whole).fill;
         let fill = if self.selected {
             Some(p.row_selected)
+        } else if self.passive {
+            None
         } else {
             // Not `hovered`: that is lost while the pointer is over a trailing button.
             response.contains_pointer().then_some(p.row_hover)
         };
         if let Some(fill) = fill {
             ui.painter()
-                .rect_filled(g.fill, CornerRadius::same(radius::CARD), fill);
+                .rect_filled(fill_rect, CornerRadius::same(radius::CARD), fill);
         }
         let corner = CornerRadius::same(radius::CARD);
-        crate::components::focus_ring(ui, &response, g.fill, corner, p.primary);
+        crate::components::focus_ring(ui, &response, fill_rect, corner, p.primary);
         let color = self.tint.unwrap_or(p.text);
         let mid = rect.center().y;
         let left = match self.leading {
@@ -190,10 +233,17 @@ impl<'a> ListRow<'a> {
             }
         };
 
-        let slot = Rect::from_min_max(
-            Pos2::new(left, g.fill.min.y),
-            Pos2::new(g.right, g.fill.max.y),
-        );
+        let slot = if stacked {
+            Rect::from_min_max(
+                Pos2::new(left, rect.max.y - space::M),
+                Pos2::new(g.right, fill_rect.max.y),
+            )
+        } else {
+            Rect::from_min_max(
+                Pos2::new(left, g.fill.min.y),
+                Pos2::new(g.right, g.fill.max.y),
+            )
+        };
         let mut child = ui.new_child(
             UiBuilder::new()
                 .id_salt(self.id)
@@ -202,7 +252,14 @@ impl<'a> ListRow<'a> {
         );
         trailing(&mut child);
         let used = child.min_rect();
-        let mut right = if used.width() > 0.0 {
+        if self.stack {
+            let needed = used.width() > 0.0 && g.right - left - used.width() - space::M < MIN_TEXT;
+            if needed != stacked {
+                ui.data_mut(|d| d.insert_temp(key, needed));
+                ui.ctx().request_discard("list row stacking changed");
+            }
+        }
+        let mut right = if used.width() > 0.0 && !stacked {
             used.min.x - space::M
         } else {
             g.right

@@ -1,10 +1,9 @@
 //! Small shared widgets.
 
-use egui::{Align2, FontId, Response, Sense, Ui, Vec2};
+use egui::{Align2, FontId, Response, Ui, Vec2};
 use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
 use crate::components::icon_button::IconButton;
-use crate::theme;
 
 /// The glyph size of an icon button of `size`: the official client's 24 px icons in a 32 px or
 /// larger button, three quarters of the button in a smaller one.
@@ -82,36 +81,6 @@ pub fn icon_button_colored(
 
 /// How an icon is drawn into a button: centre, colour.
 pub type IconPaint<'a> = &'a dyn Fn(&egui::Painter, egui::Pos2, egui::Color32);
-
-/// A square, frameless button like [`icon_button`] whose icon is drawn by `paint` in a single,
-/// light stroke (the header and the quick actions of the official client use thin icons).
-pub fn thin_icon_button(
-    ui: &mut Ui,
-    size: f32,
-    hint: &str,
-    active: bool,
-    paint: IconPaint<'_>,
-) -> Response {
-    let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
-    let response = response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(hint);
-    if ui.is_rect_visible(rect) {
-        let painter = ui.painter();
-        if active {
-            painter.rect_filled(rect, 6.0, p.row_selected);
-        } else if response.hovered() {
-            painter.rect_filled(rect, 6.0, p.row_hover);
-        }
-        paint(
-            painter,
-            rect.center(),
-            if active { p.primary } else { p.text },
-        );
-    }
-    response
-}
 
 /// A single-stroke glyph centred at `center`, `size` points tall.
 pub fn thin_glyph(

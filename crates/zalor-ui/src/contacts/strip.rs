@@ -6,9 +6,12 @@ use egui::{RichText, Ui};
 use zalor_model::{Conversation, ConversationKind, SpecialChat, State, UserId};
 
 use super::ContactsAction;
-use super::pages::{button as action_button, today};
+use super::pages::today;
+use crate::components::button::{Button, ButtonKind};
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::theme;
+use crate::tokens::{size, space, text};
 
 /// What the strip shows for `c`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,26 +58,45 @@ pub(crate) fn show(ui: &mut Ui, state: &State, c: &Conversation) -> Vec<Contacts
         .frame(
             egui::Frame::new()
                 .fill(p.notice_bg)
-                .inner_margin(egui::Margin::symmetric(16, 6)),
+                .inner_margin(egui::Margin::symmetric(space::XL as i8, space::S as i8)),
         )
         .show(ui, |ui| {
-            if let Some(text) = &lines.birthday {
-                ui.label(RichText::new(text).color(p.text));
-            }
-            if lines.stranger {
-                stranger(ui, state, c, &lines.peer, &mut actions);
-            }
-            if lines.blocked {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(t("contacts.you_blocked")).color(p.text));
-                    let busy = state.contacts().is_busy(&lines.peer);
-                    if action_button(ui, t("contacts.unblock"), false, !busy).clicked() {
-                        actions.push(ContactsAction::Unblock(lines.peer.clone()));
+            // In a short window the warning scrolls, so the log and the input keep their room.
+            let room = (ui.ctx().content_rect().height() * 0.3).max(size::ROW_TWO_LINE);
+            let scrolled = egui::ScrollArea::vertical()
+                .id_salt("zalor-contact-strip-scroll")
+                .max_height(room)
+                // A panel offers only its last height: without this it stays at the least.
+                .min_scrolled_height(room)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if let Some(text) = &lines.birthday {
+                        ui.label(RichText::new(text).color(p.text));
+                    }
+                    if lines.stranger {
+                        stranger(ui, state, c, &lines.peer, &mut actions);
+                    }
+                    if lines.blocked {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(t("contacts.you_blocked")).color(p.text));
+                            let busy = state.contacts().is_busy(&lines.peer);
+                            if action(ui, "contacts.unblock", ButtonKind::Secondary, !busy) {
+                                actions.push(ContactsAction::Unblock(lines.peer.clone()));
+                            }
+                        });
                     }
                 });
-            }
+            finger_scroll(ui, &scrolled);
         });
     actions
+}
+
+/// One of the strip's buttons; whether it was clicked.
+fn action(ui: &mut Ui, key: &'static str, kind: ButtonKind, enabled: bool) -> bool {
+    Button::new(kind, t(key))
+        .enabled(enabled)
+        .show(ui)
+        .clicked()
 }
 
 /// The warning above a chat with a stranger.
@@ -90,31 +112,31 @@ fn stranger(
     let busy = contacts.is_busy(peer);
     ui.label(
         RichText::new(t("contacts.stranger_title"))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
     );
     ui.label(RichText::new(t("contacts.stranger_warning")).color(p.text_secondary));
     ui.horizontal_wrapped(|ui| {
         if contacts.is_received(peer) {
-            if action_button(ui, t("contacts.accept"), true, !busy).clicked() {
+            if action(ui, "contacts.accept", ButtonKind::Primary, !busy) {
                 actions.push(ContactsAction::Accept(peer.clone()));
             }
         } else if contacts.is_sent(peer) {
-            if action_button(ui, t("contacts.cancel_request"), false, !busy).clicked() {
+            if action(ui, "contacts.cancel_request", ButtonKind::Secondary, !busy) {
                 actions.push(ContactsAction::Undo(peer.clone()));
             }
-        } else if action_button(ui, t("contacts.add_friend"), true, !busy).clicked() {
+        } else if action(ui, "contacts.add_friend", ButtonKind::Primary, !busy) {
             // The profile dialog has the greeting to edit before anything is sent.
             actions.push(ContactsAction::Profile(peer.clone()));
         }
-        if action_button(ui, t("contacts.stranger_block"), false, !busy).clicked() {
+        if action(ui, "contacts.stranger_block", ButtonKind::Secondary, !busy) {
             actions.push(ContactsAction::Block(peer.clone()));
         }
-        if action_button(ui, t("contacts.stranger_report"), false, true).clicked() {
+        if action(ui, "contacts.stranger_report", ButtonKind::Secondary, true) {
             actions.push(ContactsAction::Report(c.id.clone()));
         }
         if c.last_message.is_some()
-            && action_button(ui, t("contacts.stranger_delete"), false, true).clicked()
+            && action(ui, "contacts.stranger_delete", ButtonKind::Secondary, true)
         {
             actions.push(ContactsAction::DeleteChat(c.id.clone()));
         }

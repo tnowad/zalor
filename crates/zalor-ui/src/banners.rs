@@ -10,7 +10,10 @@ use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{ConnectionState, State, SyncPhase, Timestamp};
 
-use crate::{icons, theme};
+use crate::components::button::Button;
+use crate::components::icon_button::IconButton;
+use crate::tokens::{radius, size, space, text};
+use crate::{icons, input_mode, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerAction {
@@ -279,44 +282,21 @@ fn now() -> Timestamp {
     Timestamp::from_millis(i64::try_from(ms).unwrap_or(i64::MAX))
 }
 
-/// A text button at the right end of `rect` (left of `right` px reserved for the close button).
-/// Returns the clicked action and the width it took.
-fn draw_button(
-    ui: &Ui,
-    rect: Rect,
-    right: f32,
-    (action, label): (BannerAction, &'static str),
-) -> (Option<BannerAction>, f32) {
-    let p = theme::palette(ui);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), theme::semibold(13.0), p.primary);
-    let size = galley.size() + vec2(12.0, 8.0);
-    let button = Rect::from_center_size(
-        Pos2::new(rect.max.x - right - size.x / 2.0, rect.center().y),
-        size,
-    );
-    let response = ui
-        .interact(
-            button,
-            ui.scope_id()
-                .with(("banner-button", label, rect.min.y.to_bits())),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
-        ui.painter().rect_filled(
-            button,
-            CornerRadius::same(4),
-            p.primary.gamma_multiply(0.12),
-        );
-    }
-    ui.painter().galley(
-        button.center() - galley.size() / 2.0,
-        galley,
+/// Room left of the text for the icon, and the least the text keeps beside a button before the
+/// button goes under it.
+const TEXT_LEFT: f32 = 30.0;
+const MIN_TEXT: f32 = 120.0;
+/// The close button with a mouse.
+const CLOSE: f32 = 22.0;
+
+/// The width [`Button::text`] takes for `label`.
+fn button_width(ui: &Ui, label: &str) -> f32 {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::semibold(text::SMALL),
         Color32::PLACEHOLDER,
     );
-    (response.clicked().then_some(action), size.x + 4.0)
+    (galley.size().x + 2.0 * ui.spacing().button_padding.x).max(input_mode::target(ui.ctx(), 0.0))
 }
 
 fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
@@ -326,9 +306,37 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
         Tone::Warn => (p.warn.gamma_multiply(0.15), p.text),
         Tone::Error => (p.error.gamma_multiply(0.15), p.error),
     };
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    let icon_center = Pos2::new(rect.min.x + 16.0, rect.center().y);
+    let width = ui.available_width();
+    let row = input_mode::target(ui.ctx(), size::CONTROL);
+    let close_room = if banner.close.is_some() {
+        input_mode::target(ui.ctx(), CLOSE) + space::XS
+    } else {
+        space::M
+    };
+    let button_room = banner
+        .button
+        .map_or(0.0, |(_, label)| button_width(ui, label) + space::XS);
+    let below = width - TEXT_LEFT - close_room - button_room < MIN_TEXT;
+    let beside = if below { 0.0 } else { button_room };
+    let mut job = egui::text::LayoutJob::simple(
+        banner.text.clone(),
+        theme::regular(text::SMALL),
+        fg,
+        (width - TEXT_LEFT - close_room - beside).max(20.0),
+    );
+    job.wrap.max_rows = 3;
+    let galley = ui.painter().layout_job(job);
+    let line = row.max(galley.size().y + space::L);
+    let extra = if below && banner.button.is_some() {
+        row
+    } else {
+        0.0
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, line + extra), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius::CONTROL), fill);
+    let top = Rect::from_min_size(rect.min, vec2(width, line));
+    let icon_center = Pos2::new(rect.min.x + 16.0, top.center().y);
     if let Some(icon) = banner.icon {
         ui.painter().text(
             icon_center,
@@ -344,51 +352,52 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             .color(fg)
             .paint_at(ui, spinner);
     }
-    let mut right = if banner.close.is_some() { 30.0 } else { 8.0 };
-    let mut clicked_button = None;
-    if let Some(button) = banner.button {
-        let (clicked, width) = draw_button(ui, rect, right, button);
-        clicked_button = clicked;
-        right += width;
-    }
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(banner.text.clone(), theme::regular(13.0), fg);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 32.0 - right).max(0.0));
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
-        Pos2::new(rect.min.x + 30.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        Color32::PLACEHOLDER,
+    let text_at = Pos2::new(
+        rect.min.x + TEXT_LEFT,
+        top.center().y - galley.size().y / 2.0,
     );
+    ui.painter().galley(text_at, galley, fg);
     if let Some(hover) = &banner.hover {
         response.on_hover_text(hover);
     }
-    if clicked_button.is_some() {
-        return clicked_button;
+    let mut clicked = None;
+    if let Some((action, label)) = banner.button {
+        let area = if below {
+            Rect::from_min_max(Pos2::new(rect.min.x, top.max.y), rect.max)
+        } else {
+            top.with_max_x(rect.max.x - close_room)
+        };
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("banner-button", label, rect.min.y.to_bits()))
+                .max_rect(area)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        if Button::text(label).show(&mut child).clicked() {
+            clicked = Some(action);
+        }
     }
-    let (close, hint) = banner.close?;
-    let x = Rect::from_center_size(
-        Pos2::new(rect.max.x - 16.0, rect.center().y),
-        vec2(22.0, 22.0),
-    );
-    let clicked = ui
-        .interact(
-            x,
-            ui.scope_id()
-                .with(("banner-close", hint, rect.min.y.to_bits())),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(hint)
-        .clicked();
-    ui.painter().text(
-        x.center(),
-        Align2::CENTER_CENTER,
-        icons::X,
-        FontId::proportional(13.0),
-        p.text_secondary,
-    );
-    clicked.then_some(close)
+    if let Some((action, hint)) = banner.close {
+        let side = input_mode::target(ui.ctx(), CLOSE);
+        let x = Rect::from_center_size(
+            Pos2::new(rect.max.x - side / 2.0 - space::XS, top.center().y),
+            vec2(side, side),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("banner-close", hint, rect.min.y.to_bits()))
+                .max_rect(x),
+        );
+        if IconButton::new(icons::X, hint)
+            .size(CLOSE)
+            .color(Some(p.text_secondary))
+            .show(&mut child)
+            .clicked()
+        {
+            clicked = clicked.or(Some(action));
+        }
+    }
+    clicked
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@
 use egui::{Context, Id, ScrollArea, Ui};
 use zalor_model::{Fetched, Product, State};
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::t;
 use crate::model::ModelCore;
 use crate::{icons, media, modal, theme};
@@ -108,25 +109,27 @@ impl CatalogUi {
                         let items = selected
                             .as_deref()
                             .and_then(|id| state.catalogs().products(id));
-                        ScrollArea::vertical()
-                            .max_height(360.0)
-                            .show(ui, |ui| match items {
-                                None | Some(Fetched::Loading) => {
-                                    ui.spinner();
-                                }
-                                Some(Fetched::Failed) => {
-                                    ui.label(t("catalog.failed"));
-                                }
-                                Some(Fetched::Ready(items)) if items.is_empty() => {
-                                    ui.label(t("catalog.no_products"));
-                                }
-                                Some(Fetched::Ready(items)) => {
-                                    for item in items {
-                                        product(ui, state, item);
-                                        ui.add_space(8.0);
+                        let scrolled =
+                            ScrollArea::vertical()
+                                .max_height(360.0)
+                                .show(ui, |ui| match items {
+                                    None | Some(Fetched::Loading) => {
+                                        ui.spinner();
                                     }
-                                }
-                            });
+                                    Some(Fetched::Failed) => {
+                                        ui.label(t("catalog.failed"));
+                                    }
+                                    Some(Fetched::Ready(items)) if items.is_empty() => {
+                                        ui.label(t("catalog.no_products"));
+                                    }
+                                    Some(Fetched::Ready(items)) => {
+                                        for item in items {
+                                            product(ui, state, item);
+                                            ui.add_space(8.0);
+                                        }
+                                    }
+                                });
+                        finger_scroll(ui, &scrolled);
                     }
                 });
         });

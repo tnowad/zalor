@@ -162,48 +162,6 @@ fn note(ui: &mut Ui, note: &str) {
     );
 }
 
-/// A dropdown that looks like the official one: a white field with a 1 px border and a 4 px
-/// radius, the chosen text on the left and a caret at the right.
-pub(crate) fn dropdown(ui: &mut Ui, id: &str, shown: &str, items: impl FnOnce(&mut Ui)) {
-    let p = theme::palette(ui);
-    let border = if ui.visuals().dark_mode {
-        p.divider
-    } else {
-        egui::Color32::from_rgb(0xe5, 0xe5, 0xe5)
-    };
-    ui.scope(|ui| {
-        let visuals = ui.visuals_mut();
-        for w in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-            &mut visuals.widgets.open,
-        ] {
-            w.weak_bg_fill = p.surface;
-            w.bg_stroke = egui::Stroke::new(1.0, border);
-            w.corner_radius = egui::CornerRadius::same(4);
-            w.expansion = 0.0;
-        }
-        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.text_secondary);
-        ui.spacing_mut().button_padding = egui::vec2(12.0, 11.0);
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(RichText::new(shown).color(p.text))
-            .width(DROPDOWN_WIDTH)
-            .icon(move |ui, rect, _visuals, _open| {
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    crate::icons::CARET_DOWN,
-                    egui::FontId::proportional(12.0),
-                    p.text_secondary,
-                );
-            })
-            .show_ui(ui, items);
-    });
-}
-
-/// The least width of a [`dropdown`] field.
-const DROPDOWN_WIDTH: f32 = 127.0;
 /// About what the language dropdown takes.
 const LANGUAGE_WIDTH: f32 = 160.0;
 
@@ -483,7 +441,7 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
         ui,
         &tf(
             "applock.row_hint",
-            &[("key", crate::app_lock_ui::cmd_name())],
+            &[("key", crate::app_lock_ui::cmd_name(ui.ctx()))],
         ),
     );
 }
@@ -776,7 +734,8 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
         ] {
             ui.label(label);
             ui.horizontal_wrapped(|ui| {
-                let command = if cfg!(target_os = "macos") {
+                // The context's system, not the build's: tests draw the macOS names anywhere.
+                let command = if ui.ctx().os().is_mac() {
                     "⌘"
                 } else {
                     "Ctrl"

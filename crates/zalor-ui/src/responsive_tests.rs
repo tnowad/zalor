@@ -242,7 +242,10 @@ fn narrow_single_pane_navigation() {
     let output = click(&mut bench, icons::ADDRESS_BOOK);
     assert_eq!(bench.app.section(), Section::Contacts);
     assert!(painted(&output, "Nguyễn Lan"));
-    assert!(!painted(&output, "Groups and communities"));
+    // The switcher: each name under its icon, not beside it as in the column.
+    let name = text_at(&output, "Groups and communities").expect("the switcher's label");
+    let icon = text_at(&output, icons::USERS_THREE).expect("the switcher's icon");
+    assert!(name.y > icon.y + 8.0, "{name:?} {icon:?}");
     // The bar's settings tile opens the settings modal, which fits the window.
     let output = click(&mut bench, icons::GEAR_SIX);
     assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));
@@ -552,11 +555,14 @@ const SIZES: [(f32, f32); 5] = [
 ];
 
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
-/// each way, and none of them past a side of the window.
+/// each way, and none of them past a side of the window. Once with the modifier keys named as on
+/// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::Role;
-    for (width, height) in SIZES {
+    use egui::os::OperatingSystem::{Mac, Nix};
+    for (os, (width, height)) in [Nix, Mac].into_iter().flat_map(|os| SIZES.map(|s| (os, s))) {
         let ctx = egui::Context::default();
+        ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         ctx.enable_accesskit();
@@ -589,7 +595,10 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
             };
             let name = node.label().unwrap_or_default();
             seen += 1;
-            let place = format!("{what} {width}x{height}: {:?} {name:?} {at:?}", node.role());
+            let place = format!(
+                "{what} {width}x{height} {os:?}: {:?} {name:?} {at:?}",
+                node.role()
+            );
             assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
@@ -685,6 +694,48 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         lock.screen(ui, &state, Some(&entry));
     });
     fits_a_finger("welcome", crate::welcome::show);
+    // The longest bar of a call behind the lock: a voice call with every button.
+    let call = zalor_model::Call {
+        call_id: Some(1),
+        conv: zalor_model::ConvId::new("u:1"),
+        peer: zalor_model::UserId::new("1"),
+        peer_name: "Lan".into(),
+        outgoing: true,
+        video: false,
+        phase: zalor_model::CallPhase::Connected,
+        connected_at: Some(Timestamp(0)),
+        muted: true,
+        peer_muted: false,
+        camera_on: false,
+        peer_camera_on: false,
+        held: false,
+        peer_held: false,
+        link: zalor_model::CallLink::default(),
+        sharing: false,
+        group: None,
+    };
+    fits_a_finger("lock call bar", |ui| {
+        crate::call_bar::locked(ui, &call, Timestamp(65_000));
+    });
+    for sharing in [false, true] {
+        let video = zalor_model::Call {
+            video: true,
+            camera_on: true,
+            sharing,
+            ..call.clone()
+        };
+        let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20);
+        let mut store = zalor_model::app_lock::LockStore::default();
+        store.set("me", entry.clone());
+        // The bar and the passcode under it, as the lock screen stacks them.
+        let mut lock =
+            crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        assert!(lock.lock_now("me", &store));
+        fits_a_finger("lock screen in a video call", |ui| {
+            crate::call_bar::locked(ui, &video, Timestamp(65_000));
+            lock.screen(ui, &state, Some(&entry));
+        });
+    }
 }
 
 #[test]
@@ -710,4 +761,104 @@ fn the_profile_editor_works_under_a_finger_at_every_size() {
         // Each size has its own context.
         asked = ui.ctx().cumulative_frame_nr() < 5;
     });
+}
+
+/// Conversation details: a page on a phone, a drawer on a tablet, docked on a desktop. It
+/// stays open across the first two, and Back counts it as one level.
+#[test]
+fn details_follow_the_window_width() {
+    let (model, _commands) = model(0, 3);
+    let mut bench = Bench::new(model, vec2(360.0, 740.0));
+    open(&bench, "g:1");
+    let output = frames(&mut bench, 2);
+    let closed = bench.app.back_depth(&bench.ctx);
+    let pos = last_text_at(&output, icons::SIDEBAR_SIMPLE).expect("header toggle");
+    let output = click_at(&mut bench, pos);
+    assert!(painted(&output, "Group Info"), "{:?}", texts(&output));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed + 1);
+    for width in [719.0, 720.0, 1179.0, 700.0] {
+        bench.size = vec2(width, 740.0);
+        let output = frames(&mut bench, 3);
+        let title = text_at(&output, "Group Info").expect("still open");
+        let page = width < 720.0;
+        assert_eq!(painted(&output, icons::CARET_LEFT), page, "{width}");
+        assert!(
+            page || title.x > width - crate::info_panel::WIDTH,
+            "{width}"
+        );
+    }
+    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Escape);
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![escape]);
+    let output = frames(&mut bench, 4);
+    assert!(!painted(&output, "Group Info"));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed);
+}
+
+/// Whether the header's title, the one painted text equal to `name` right of the chat list, is
+/// whole.
+fn header_title_is_whole(output: &egui::FullOutput, name: &str) -> bool {
+    fn walk(shape: &egui::Shape, name: &str, out: &mut Vec<(f32, f32, bool)>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == name => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                out.push((rect.center().y, rect.min.x, t.galley.elided));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, name, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for s in &output.shapes {
+        walk(&s.shape, name, &mut found);
+    }
+    let header = found
+        .into_iter()
+        .filter(|(y, ..)| *y < crate::conversation::HEADER_HEIGHT)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or_else(|| panic!("no header title: {:?}", texts(output)));
+    !header.2
+}
+
+/// With the chat list beside it, the header gives the name its room first; the buttons that do
+/// not fit are in "More".
+#[test]
+fn a_header_beside_the_chat_list_keeps_a_whole_vietnamese_name() {
+    const NAME: &str = "Nguyễn Thị Minh Khai";
+    for width in [720.0, 768.0, 1024.0] {
+        for touch in [false, true] {
+            for group in [false, true] {
+                let (model, _commands) = model(0, 0);
+                let (id, kind) = if group {
+                    ("g:2", ConversationKind::Group { member_count: 7 })
+                } else {
+                    let peer = UserId::new("khai");
+                    ("u:khai", ConversationKind::Direct { peer })
+                };
+                model
+                    .lock()
+                    .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                        ConvId::new(id),
+                        kind,
+                        NAME,
+                    )]));
+                let mut bench = Bench::new(model, vec2(width, 800.0));
+                if touch {
+                    crate::input_mode::set(&bench.ctx, crate::input_mode::InputMode::Touch);
+                }
+                open(&bench, id);
+                let output = frames(&mut bench, 4);
+                assert!(
+                    header_title_is_whole(&output, NAME),
+                    "{width} touch {touch} group {group}"
+                );
+            }
+        }
+    }
 }

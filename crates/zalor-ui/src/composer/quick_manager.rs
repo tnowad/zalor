@@ -14,8 +14,15 @@ use zalor_model::quick::{self, MAX_CONTENT, MAX_ITEMS, MAX_KEYWORD, WARN_REMAINI
 use zalor_model::{QuickError, QuickMessage, QuickOp, State};
 
 use super::{ComposerOutput, Request};
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::loading;
+use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
-use crate::{icons, modal, theme};
+use crate::tokens::size;
+use crate::{icons, input_mode, modal, theme};
 
 /// What the dialog asks the model for.
 #[derive(Clone, PartialEq, Eq)]
@@ -64,6 +71,9 @@ pub(crate) struct Manager {
 }
 
 /// Whether the editor may save: a shortcut, and text unless the item has a picture.
+/// A keyword's column in the list, at most.
+const KEYWORD_WIDTH: f32 = 96.0;
+
 pub(crate) fn can_save(keyword: &str, content: &str, media: bool) -> bool {
     !keyword.is_empty() && (media || !content.trim().is_empty())
 }
@@ -117,11 +127,11 @@ impl Manager {
                             ui.label(RichText::new(text).small().color(color));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let create = egui::Button::new(
-                                RichText::new(t("qm.create")).color(p.on_primary),
-                            )
-                            .fill(p.primary);
-                            if ui.add_enabled(loaded && !busy, create).clicked() {
+                            if Button::primary(t("qm.create"))
+                                .enabled(loaded && !busy)
+                                .show(ui)
+                                .clicked()
+                            {
                                 if list.len() >= MAX_ITEMS {
                                     self.flash = Some((
                                         tf("qm.limit", &[("max", &MAX_ITEMS.to_string())]),
@@ -135,20 +145,17 @@ impl Manager {
                     });
                     ui.add_space(8.0);
                     if !loaded {
-                        ui.spinner();
+                        loading::show(ui, None);
                     } else if list.is_empty() {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(24.0);
-                            ui.label(RichText::new(t("qm.empty_title")).strong());
-                            ui.label(RichText::new(t("qm.empty_hint")).color(p.text_secondary));
-                            ui.add_space(24.0);
-                        });
+                        EmptyState::new(t("qm.empty_title"))
+                            .detail(t("qm.empty_hint"))
+                            .show(ui);
                     }
                     for m in &list {
                         ui.horizontal(|ui| {
-                            ui.set_min_height(32.0);
+                            ui.set_min_height(input_mode::target(ui.ctx(), size::CONTROL));
                             ui.add_sized(
-                                [96.0, 20.0],
+                                [KEYWORD_WIDTH.min(ui.available_width() * 0.3), 20.0],
                                 egui::Label::new(RichText::new(format!("/{}", m.keyword)).strong())
                                     .truncate(),
                             );
@@ -160,26 +167,22 @@ impl Manager {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    let del = ui
-                                        .add_enabled(
-                                            !busy,
-                                            egui::Button::new(
-                                                RichText::new(t("common.delete")).color(p.error),
-                                            )
-                                            .frame(false),
-                                        )
-                                        .clicked();
-                                    if del {
+                                    if IconButton::new(
+                                        crate::log_extras::icons::TRASH,
+                                        t("common.delete"),
+                                    )
+                                    .enabled(!busy)
+                                    .color(Some(p.error))
+                                    .show(ui)
+                                    .clicked()
+                                    {
                                         delete = Some(m.id);
                                     }
-                                    let edit = ui
-                                        .add_enabled(
-                                            !busy,
-                                            egui::Button::new(icons::PENCIL_SIMPLE).frame(false),
-                                        )
-                                        .on_hover_text(t("qm.edit"))
-                                        .clicked();
-                                    if edit {
+                                    if IconButton::new(icons::PENCIL_SIMPLE, t("qm.edit"))
+                                        .enabled(!busy)
+                                        .show(ui)
+                                        .clicked()
+                                    {
                                         start = Some(Some(m.clone()));
                                     }
                                     ui.add(
@@ -286,24 +289,19 @@ impl Manager {
                 .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     let mut raw = form.keyword.clone();
-                    ui.horizontal(|ui| {
-                        let edit = egui::TextEdit::singleline(&mut raw)
-                            .hint_text(t("qm.keyword_hint"))
-                            .desired_width(ui.available_width() - 48.0);
-                        let response = ui.add_enabled(!busy, edit);
-                        if form.focus {
-                            response.request_focus();
-                            form.focus = false;
-                        }
-                        ui.label(
-                            RichText::new(format!(
-                                "{}/{MAX_KEYWORD}",
-                                form.keyword.chars().count()
-                            ))
+                    let response = TextField::new("zalor-quick-keyword", &mut raw)
+                        .hint(t("qm.keyword_hint"))
+                        .enabled(!busy)
+                        .show(ui);
+                    if form.focus {
+                        response.request_focus();
+                        form.focus = false;
+                    }
+                    ui.label(
+                        RichText::new(format!("{}/{MAX_KEYWORD}", form.keyword.chars().count()))
                             .small()
                             .color(p.text_secondary),
-                        );
-                    });
+                    );
                     if raw != form.keyword {
                         let cleaned = quick::clean_keyword(&raw);
                         form.tip = cleaned != raw.trim();
@@ -355,9 +353,7 @@ impl Manager {
                             t("qm.create")
                         };
                         let ok = can_save(&form.keyword, &form.content, form.media) && !busy;
-                        let button = egui::Button::new(RichText::new(label).color(p.on_primary))
-                            .fill(p.primary);
-                        if ui.add_enabled(ok, button).clicked() {
+                        if Button::primary(label).enabled(ok).show(ui).clicked() {
                             save = true;
                         }
                     });
@@ -379,28 +375,18 @@ impl Manager {
         let Some(id) = self.confirm else {
             return;
         };
-        let mut yes = false;
-        let ((), closed) = modal::show(
-            ctx,
+        let (choice, ()) = ConfirmDialog::new(
             "zalor-quick-delete",
             t("qm.delete_title"),
-            380.0,
-            true,
-            |ui| {
-                let red = theme::palette(ui).error;
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.label(t("qm.delete_body"));
-                        ui.add_space(8.0);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            yes = ui
-                                .button(RichText::new(t("common.delete")).color(red))
-                                .clicked();
-                        });
-                    });
-            },
-        );
+            t("common.delete"),
+        )
+        .width(380.0)
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t("qm.delete_body"));
+        });
+        let yes = choice == Some(Choice::Confirm);
+        let closed = choice == Some(Choice::Cancel);
         if yes {
             self.waiting = true;
             out.push(ComposerOutput::Quick(QuickAction::Delete(id)));

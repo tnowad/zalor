@@ -444,7 +444,9 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::VideoError(Some(e)) => {
                     log::warn!("call video: {e}");
-                    if e.starts_with(CAMERA_OPEN_FAILED) {
+                    if e == crate::platform_media::CAMERA_DENIED {
+                        self.problem(CallProblem::CameraDenied, false);
+                    } else if e.starts_with(CAMERA_OPEN_FAILED) {
                         // Listing the cameras tells "none" from "busy".
                         let problem = if zalor_audio::devices::cameras().is_empty() {
                             CallProblem::NoCamera

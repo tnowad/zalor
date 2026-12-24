@@ -787,21 +787,24 @@ pub(in crate::real) fn after_load<T: Transport + 'static>(
     hidden_raw: &serde_json::Value,
 ) {
     row_sync::after_load(live, hidden_raw);
-    live.emit(ClientEvent::List(ListEvent::HiddenSet(
-        hidden
-            .iter()
-            .map(|(g, id)| {
-                map::conv_id(
-                    if *g {
-                        ThreadKind::Group
-                    } else {
-                        ThreadKind::User
-                    },
-                    id,
-                )
-            })
-            .collect(),
-    )));
+    // `Null`: the call failed, so the model keeps not knowing (or what it knew).
+    if !hidden_raw.is_null() {
+        live.emit(ClientEvent::List(ListEvent::HiddenSet(
+            hidden
+                .iter()
+                .map(|(g, id)| {
+                    map::conv_id(
+                        if *g {
+                            ThreadKind::Group
+                        } else {
+                            ThreadKind::User
+                        },
+                        id,
+                    )
+                })
+                .collect(),
+        )));
+    }
     let live = live.clone();
     tokio::spawn(async move { load_labels(&live).await });
 }

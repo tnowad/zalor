@@ -9,7 +9,7 @@ use zalor_model::ConvId;
 
 use crate::i18n::t;
 use crate::log_geometry::{Anchor, Geometry};
-use crate::theme;
+use crate::{input_mode, theme};
 
 /// How long a place is remembered (`jump_last_pos_keep_for`, 9e5 ms).
 pub(crate) const KEEP_SECS: f64 = 900.0;
@@ -95,9 +95,15 @@ pub(crate) fn button(ui: &Ui, area: Rect) -> bool {
         Pos2::new(area.center().x, area.min.y + 8.0 + HEIGHT / 2.0),
         vec2(galley.size().x + 28.0, HEIGHT),
     );
+    let hit = Rect::from_center_size(
+        rect.center(),
+        vec2(rect.width(), input_mode::target(ui.ctx(), HEIGHT)),
+    );
     let response = ui
-        .interact(rect, ui.scope_id().with("zalor-last-pos"), Sense::click())
+        .interact(hit, ui.scope_id().with("zalor-last-pos"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("chat.last_pos")));
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -112,6 +118,7 @@ pub(crate) fn button(ui: &Ui, area: Rect) -> bool {
     );
     let at = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), rect);
     painter.galley(at.min, galley, p.primary);
+    crate::components::focus_ring(ui, &response, rect, u8::MAX, p.primary);
     response.clicked()
 }
 

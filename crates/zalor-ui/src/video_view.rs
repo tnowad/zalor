@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use egui::{
     Color32, ColorImage, CornerRadius, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui,
@@ -132,7 +133,7 @@ fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<C
     egui::Popup::menu(&more)
         .align(egui::RectAlign::TOP_END)
         .show(|ui| {
-            egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .max_height(above.max(height))
                 .show(ui, |ui| {
                     for &(control, label) in rest {
@@ -142,6 +143,7 @@ fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<C
                         }
                     }
                 });
+            finger_scroll(ui, &scrolled);
         });
     clicked
 }

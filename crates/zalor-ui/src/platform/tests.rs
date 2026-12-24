@@ -197,3 +197,59 @@ fn sent_copies_are_released_when_their_uploads_end() {
     fail(&mut state, &b, ids[1]);
     assert_eq!(sent.take_done(&state), [file]);
 }
+
+#[test]
+fn a_share_waits_only_so_long_for_a_sign_in() {
+    let share = |name: &str| Share {
+        files: vec![PathBuf::from(name)],
+        text: None,
+    };
+    let names = |shares: &[Share]| shares.len();
+    // Arrived while signed in (and perhaps locked): it does not expire.
+    let mut shares = Shares::default();
+    shares.push(share("a"), 1_000);
+    let (taken, gone) = shares.take(1_000 + 10 * SIGNED_OUT_SHARE_MS);
+    assert_eq!((names(&taken), gone.len()), (1, 0));
+
+    // Signed out: kept for the time, then dropped with its files.
+    shares.push(share("b"), 1_000);
+    let (gone, next) = shares.wait_signed_out(2_000);
+    assert!(gone.is_empty());
+    assert_eq!(next, Some(SIGNED_OUT_SHARE_MS - 1_000));
+    shares.push(share("c"), 60_000);
+    let (gone, _) = shares.wait_signed_out(1_000 + SIGNED_OUT_SHARE_MS);
+    assert_eq!(gone, [PathBuf::from("b")]);
+    let (taken, gone) = shares.take(60_000 + SIGNED_OUT_SHARE_MS);
+    assert_eq!((names(&taken), gone), (0, vec![PathBuf::from("c")]));
+
+    // A clock set back keeps nothing, and signing out forgets all.
+    shares.push(share("d"), 500_000);
+    assert_eq!(shares.wait_signed_out(1_000).0, [PathBuf::from("d")]);
+    shares.push(share("e"), 1_000);
+    assert_eq!(shares.clear(), [PathBuf::from("e")]);
+}
+
+#[test]
+fn native_methods_do_not_use_the_logging_policies_of_the_jni_crate() {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>, needles: &[String]) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, found, needles);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                if needles.iter().any(|n| source.contains(n)) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+    // Put together here, so that this file does not match itself.
+    let needles = ["Log", "LogContext"].map(|prefix| format!("{prefix}ErrorAndDefault"));
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for dir in [ui.join("src"), ui.join("../../apps/zalor-android/src")] {
+        walk(&dir, &mut found, &needles);
+    }
+    assert!(found.is_empty(), "{found:?}");
+}

@@ -1,0 +1,336 @@
+//! The chat list: listing, opening and reading conversations, and keeping it in order.
+
+use super::{HISTORY_PAGE, State};
+use crate::domain::{
+    ChatTab, Conversation, ConversationKind, ListEntry, Message, Preview, TopMember,
+};
+use crate::event::Command;
+use crate::group_create::NewGroup;
+use crate::ids::{ConvId, UserId};
+use crate::window::MessageWindow;
+
+impl State {
+    /// The chat list of `tab`, in order: pinned first (highest pin first), then by last
+    /// activity, newest first. The unpinned stranger conversations of the tab are folded into
+    /// one [`ListEntry::Strangers`] line where the newest of them would be.
+    pub fn chat_list(&self, tab: ChatTab) -> Vec<ListEntry<'_>> {
+        let mut out = Vec::new();
+        let mut folded: Option<usize> = None;
+        for c in self
+            .conversations()
+            .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id))
+        {
+            if !c.stranger || c.is_pinned() {
+                out.push(ListEntry::Conversation(c));
+                continue;
+            }
+            match folded {
+                None => {
+                    folded = Some(out.len());
+                    out.push(ListEntry::Strangers {
+                        count: 1,
+                        unread: c.unread,
+                        newest: c,
+                    });
+                }
+                Some(i) => {
+                    if let ListEntry::Strangers { count, unread, .. } = &mut out[i] {
+                        *count += 1;
+                        *unread += c.unread;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The unpinned stranger conversations of `tab` (behind its [`ListEntry::Strangers`]
+    /// line), newest first.
+    pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
+        self.conversations().filter(move |c| {
+            self.in_tab(c, tab) && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id)
+        })
+    }
+
+    /// Whether `c` is listed under `tab`. With the tabs switched off, "Focused" is the whole
+    /// list and "Other" is empty.
+    pub(super) fn in_tab(&self, c: &Conversation, tab: ChatTab) -> bool {
+        if self.privacy.separate_tabs() {
+            c.tab == tab
+        } else {
+            tab == ChatTab::Focused
+        }
+    }
+
+    /// Conversations of `tab` with something unread (for the tab's dot).
+    pub fn unread_in(&self, tab: ChatTab) -> usize {
+        self.conversations
+            .values()
+            .filter(|c| self.in_tab(c, tab) && c.has_unread())
+            .count()
+    }
+
+    pub fn total_unread(&self) -> u32 {
+        self.conversations.values().map(|c| c.unread).sum()
+    }
+
+    /// The conversations with unread messages (or marked unread), sorted by id.
+    pub fn unread_conversations(&self) -> std::sync::Arc<[ConvId]> {
+        let mut convs: Vec<ConvId> = self
+            .conversations
+            .values()
+            .filter(|c| c.has_unread())
+            .map(|c| c.id.clone())
+            .collect();
+        convs.sort();
+        convs.into()
+    }
+
+    /// Marks `conv` read without opening it (a notification's "Mark as read"): clears its unread
+    /// count and mention marker and returns the read receipt for the newest loaded message.
+    pub fn mark_conversation_read(&mut self, conv: &ConvId) -> Vec<Command> {
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return Vec::new();
+        };
+        if !c.has_unread() {
+            return Vec::new();
+        }
+        c.unread = 0;
+        c.marked_unread = false;
+        c.rev += 1;
+        self.list.mentions.remove(conv);
+        self.busy.remove(conv);
+        self.windows
+            .get(conv)
+            .and_then(MessageWindow::newest_server_id)
+            .map(|up_to| Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Asks the client to create `group`, or says why it cannot be created.
+    pub fn create_group(&mut self, group: NewGroup) -> Result<Command, &'static str> {
+        match group.problem() {
+            Some(problem) => Err(problem),
+            None => Ok(Command::CreateGroup(group)),
+        }
+    }
+
+    /// Opens `conv`: clears its unread count and asks for history and a read receipt as needed.
+    pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return commands;
+        };
+        self.active = Some(conv.clone());
+        if self.notices.read_conv(conv) {
+            self.changes += 1;
+        }
+        self.list.mentions.remove(conv);
+        let unread_now = c.unread;
+        let had_unread = unread_now > 0;
+        if c.has_unread() {
+            c.unread = 0;
+            c.marked_unread = false;
+            c.rev += 1;
+        }
+        if had_unread {
+            self.note_unread_on_open(conv, unread_now);
+        } else if self.unread_marks.keys().any(|k| k != conv) {
+            self.unread_marks.clear();
+        }
+        let window = self.windows.entry(conv.clone()).or_default();
+        if !window.requested {
+            window.requested = true;
+            window.loading_older = true;
+            commands.push(Command::LoadHistory {
+                conv: conv.clone(),
+                before: None,
+                limit: HISTORY_PAGE,
+            });
+        } else if had_unread && let Some(up_to) = window.newest_server_id() {
+            commands.push(Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            });
+        }
+        commands.extend(self.request_pins(conv));
+        commands
+    }
+
+    pub fn close_conversation(&mut self) {
+        self.active = None;
+        self.unread_marks.clear();
+    }
+
+    /// The window became attended (shown and focused) or stopped being so. Coming back clears the
+    /// open conversation's unread count and returns the read receipt for it, if one is due.
+    pub fn set_attended(&mut self, attended: bool) -> Vec<Command> {
+        let was = !self.away;
+        self.away = !attended;
+        if was || !attended {
+            return Vec::new();
+        }
+        let Some(conv) = self.active.clone() else {
+            return Vec::new();
+        };
+        let Some(c) = self.conversations.get_mut(&conv) else {
+            return Vec::new();
+        };
+        if c.unread == 0 {
+            return Vec::new();
+        }
+        c.unread = 0;
+        c.rev += 1;
+        self.list.mentions.remove(&conv);
+        self.windows
+            .get(&conv)
+            .and_then(MessageWindow::newest_server_id)
+            .map(|up_to| Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            })
+            .into_iter()
+            .collect()
+    }
+
+    pub(super) fn discover_conversations(&mut self, list: Vec<Conversation>) {
+        let new: Vec<Conversation> = list
+            .into_iter()
+            .filter(|c| !self.conversations.contains_key(&c.id))
+            .collect();
+        if !new.is_empty() {
+            self.merge_conversations(new);
+        }
+    }
+
+    pub(super) fn unread_cleared(&mut self, conv: &ConvId) {
+        self.busy.remove(conv);
+        self.list.mentions.remove(conv);
+        if let Some(c) = self.conversations.get_mut(conv)
+            && c.has_unread()
+        {
+            c.unread = 0;
+            c.marked_unread = false;
+            c.rev += 1;
+        }
+    }
+
+    pub(crate) fn resort(&mut self) {
+        let convs = &self.conversations;
+        let drafts_at = &self.drafts;
+        let drafts = &self.contacts.drafts;
+        let lines = &self.list.reaction_lines;
+        self.order = convs
+            .iter()
+            .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
+            .map(|(id, _)| id.clone())
+            .collect();
+        self.order.sort_by(|a, b| {
+            let (a, b) = (&convs[a], &convs[b]);
+            // A draft counts like a message from when it was started (the original sorts by
+            // `max(messageTime, draftTime)`).
+            let key = |c: &Conversation| {
+                let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
+                c.last_activity.max(drafts_at.sort_time(&c.id)).max(reacted)
+            };
+            b.pin_ts
+                .cmp(&a.pin_ts)
+                .then(key(b).cmp(&key(a)))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
+    pub(super) fn merge_conversations(&mut self, list: Vec<Conversation>) {
+        for incoming in list {
+            let reading = self.reading(&incoming.id);
+            if let Some(existing) = self.conversations.get_mut(&incoming.id) {
+                existing.kind = incoming.kind;
+                existing.name = incoming.name;
+                existing.avatar_url = incoming.avatar_url;
+                existing.pin_ts = incoming.pin_ts;
+                existing.tab = incoming.tab;
+                existing.stranger = incoming.stranger;
+                existing.special = incoming.special;
+                if !incoming.top_members.is_empty() {
+                    existing.top_members = incoming.top_members;
+                }
+                if !reading {
+                    // Nothing unread any more (read on another device): no "@" marker either.
+                    if incoming.unread == 0 {
+                        self.list.mentions.remove(&incoming.id);
+                    }
+                    existing.unread = incoming.unread;
+                    existing.marked_unread = incoming.marked_unread;
+                }
+                if incoming.last_activity >= existing.last_activity {
+                    existing.last_activity = incoming.last_activity;
+                    existing.last_message = incoming.last_message;
+                }
+                existing.rev += 1;
+            } else {
+                let mut c = incoming;
+                c.rev = 1;
+                self.conversations.insert(c.id.clone(), c);
+            }
+        }
+        self.reapply_nicknames();
+        self.resort();
+    }
+
+    /// Records the member avatars of groups ([`ClientEvent::GroupTopMembers`]).
+    pub(super) fn set_top_members(&mut self, groups: Vec<(ConvId, Vec<TopMember>)>) {
+        for (id, members) in groups {
+            if let Some(c) = self.conversations.get_mut(&id)
+                && c.top_members != members
+            {
+                c.top_members = members;
+                c.rev += 1;
+            }
+        }
+    }
+
+    pub(super) fn insert_placeholder(&mut self, conv: &ConvId, sender: &UserId) {
+        // A group's first message (a new group): a group row until the client names it.
+        let mut c = if let Some(group) = conv.as_str().strip_prefix("g:") {
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 0 },
+                group,
+            )
+        } else {
+            let name = self.display_name(sender).to_owned();
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Direct {
+                    peer: sender.clone(),
+                },
+                name,
+            )
+        };
+        c.rev = 1;
+        self.conversations.insert(conv.clone(), c);
+        self.resort();
+    }
+
+    /// Moves the conversation's preview forward if `message` is its newest.
+    pub(super) fn touch_preview(&mut self, conv: &ConvId, message: &Message) {
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return;
+        };
+        if message.ts < c.last_activity {
+            return;
+        }
+        c.last_activity = message.ts;
+        c.last_message = Some(Preview {
+            sender: message.sender.clone(),
+            text: message.body.preview_text(),
+            ts: message.ts,
+        });
+        c.rev += 1;
+        self.resort();
+    }
+}

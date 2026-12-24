@@ -11,9 +11,13 @@ use super::draft::{
     COLORS, Draft, ListKind, SIZE_DEFAULT, SIZE_LARGE, SIZE_SMALL, SIZE_XLARGE, Toggle,
 };
 use super::icons;
-use crate::widgets::icon_button;
+use crate::components::icon_button::IconButton;
+use crate::components::menu_body;
+use crate::components::radio::Radio;
+use crate::input_mode;
 
 const BUTTON: f32 = 28.0;
+const SWATCH: f32 = 24.0;
 
 /// The official sizes, largest first, as the size menu lists them.
 pub const SIZES: [(u8, &str); 4] = [
@@ -25,11 +29,28 @@ pub const SIZES: [(u8, &str); 4] = [
 
 /// Draws the bar for `sel` (characters) of `draft`. Returns whether the draft changed (the
 /// composer then gives the input its focus back).
-#[allow(clippy::too_many_lines)] // the bar, button by button, in the official order
 pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+    // Under a finger the buttons are 44 points: one row that scrolls, so the bar does not take
+    // the message log's room.
+    if input_mode::is_touch(ui.ctx()) {
+        let scrolled = egui::ScrollArea::horizontal()
+            .id_salt("zalor-format-bar")
+            .show(ui, |ui| {
+                ui.horizontal(|ui| changed = buttons(ui, draft, sel));
+            });
+        crate::components::scroll::finger_scroll(ui, &scrolled);
+    } else {
+        ui.horizontal_wrapped(|ui| changed = buttons(ui, draft, sel));
+    }
+    changed
+}
+
+#[allow(clippy::too_many_lines)] // the bar, button by button, in the official order
+fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
+    let mut changed = false;
+    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+    {
         for (what, icon, hint) in [
             (Toggle::Bold, icons::TEXT_B, t("composer.fmt_bold")),
             (Toggle::Italic, icons::TEXT_ITALIC, t("composer.fmt_italic")),
@@ -45,25 +66,30 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ),
         ] {
             let on = draft.is_on(sel.clone(), what);
-            if icon_button(ui, icon, BUTTON, hint, true, on).clicked() {
+            if IconButton::new(icon, hint)
+                .size(BUTTON)
+                .active(on)
+                .show(ui)
+                .clicked()
+            {
                 draft.toggle(sel.clone(), what);
                 changed = true;
             }
         }
         separator(ui);
         let current = draft.style_at(sel);
-        let color_button = icon_button(
-            ui,
-            icons::TEXT_A_UNDERLINE,
-            BUTTON,
-            t("composer.fmt_colour"),
-            true,
-            current.color.is_some(),
-        );
+        let color_button = IconButton::new(icons::TEXT_A_UNDERLINE, t("composer.fmt_colour"))
+            .size(BUTTON)
+            .active(current.color.is_some())
+            .show(ui);
         egui::Popup::menu(&color_button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                ui.horizontal(|ui| {
+                // Four swatches a line under a finger: all of them in one would not fit a phone.
+                if input_mode::is_touch(ui.ctx()) {
+                    ui.set_max_width(4.0 * (input_mode::target(ui.ctx(), SWATCH) + 4.0));
+                }
+                ui.horizontal_wrapped(|ui| {
                     for (rgb, name) in COLORS {
                         if swatch(ui, Some(rgb), t(name), current.color == Some(rgb)).clicked() {
                             draft.set_color(sel.clone(), Some(rgb));
@@ -77,35 +103,29 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
                     }
                 });
             });
-        let size_button = icon_button(
-            ui,
-            icons::TEXT_T,
-            BUTTON,
-            t("composer.fmt_size"),
-            true,
-            current.size.is_some(),
-        );
+        let size_button = IconButton::new(icons::TEXT_T, t("composer.fmt_size"))
+            .size(BUTTON)
+            .active(current.size.is_some())
+            .show(ui);
         egui::Popup::menu(&size_button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .show(|ui| {
-                let now = current.size.unwrap_or(SIZE_DEFAULT);
-                for (px, name) in SIZES {
-                    let text = egui::RichText::new(t(name)).size(f32::from(px));
-                    if ui.selectable_label(now == px, text).clicked() {
-                        draft.set_size(sel.clone(), px);
-                        changed = true;
+                menu_body(ui, |ui| {
+                    let now = current.size.unwrap_or(SIZE_DEFAULT);
+                    for (px, name) in SIZES {
+                        let id = egui::Id::unique(("zalor-format-size", px));
+                        let choice = Radio::new(id, now == px, t(name)).text_size(f32::from(px));
+                        if choice.show(ui).clicked() {
+                            draft.set_size(sel.clone(), px);
+                            changed = true;
+                        }
                     }
-                }
+                });
             });
-        if icon_button(
-            ui,
-            icons::ERASER,
-            BUTTON,
-            t("composer.fmt_clear"),
-            true,
-            false,
-        )
-        .clicked()
+        if IconButton::new(icons::ERASER, t("composer.fmt_clear"))
+            .size(BUTTON)
+            .show(ui)
+            .clicked()
         {
             draft.clear_format(sel.clone());
             changed = true;
@@ -124,69 +144,59 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
                 t("composer.fmt_numbers"),
             ),
         ] {
-            if icon_button(ui, icon, BUTTON, hint, true, list == Some(kind)).clicked() {
+            if IconButton::new(icon, hint)
+                .size(BUTTON)
+                .active(list == Some(kind))
+                .show(ui)
+                .clicked()
+            {
                 draft.toggle_list(sel, kind);
                 changed = true;
             }
         }
-        if icon_button(
-            ui,
-            icons::TEXT_INDENT,
-            BUTTON,
-            t("composer.fmt_indent"),
-            true,
-            false,
-        )
-        .clicked()
+        if IconButton::new(icons::TEXT_INDENT, t("composer.fmt_indent"))
+            .size(BUTTON)
+            .show(ui)
+            .clicked()
         {
             draft.indent(sel, 1);
             changed = true;
         }
-        if icon_button(
-            ui,
-            icons::TEXT_OUTDENT,
-            BUTTON,
-            t("composer.fmt_outdent"),
-            true,
-            false,
-        )
-        .clicked()
+        if IconButton::new(icons::TEXT_OUTDENT, t("composer.fmt_outdent"))
+            .size(BUTTON)
+            .show(ui)
+            .clicked()
         {
             draft.indent(sel, -1);
             changed = true;
         }
         separator(ui);
-        if icon_button(
-            ui,
-            icons::ARROW_U_UP_LEFT,
-            BUTTON,
-            t("composer.fmt_undo"),
-            draft.can_undo(),
-            false,
-        )
-        .clicked()
+        if IconButton::new(icons::ARROW_U_UP_LEFT, t("composer.fmt_undo"))
+            .size(BUTTON)
+            .enabled(draft.can_undo())
+            .show(ui)
+            .clicked()
         {
             changed |= draft.undo();
         }
-        if icon_button(
-            ui,
-            icons::ARROW_U_UP_RIGHT,
-            BUTTON,
-            t("composer.fmt_redo"),
-            draft.can_redo(),
-            false,
-        )
-        .clicked()
+        if IconButton::new(icons::ARROW_U_UP_RIGHT, t("composer.fmt_redo"))
+            .size(BUTTON)
+            .enabled(draft.can_redo())
+            .show(ui)
+            .clicked()
         {
             changed |= draft.redo();
         }
-    });
+    }
     changed
 }
 
 fn separator(ui: &mut Ui) {
     let p = crate::theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(9.0, BUTTON), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(9.0, input_mode::target(ui.ctx(), BUTTON)),
+        egui::Sense::hover(),
+    );
     ui.painter().vline(
         rect.center().x,
         rect.y_range().shrink(6.0),
@@ -198,7 +208,9 @@ fn separator(ui: &mut Ui) {
 const BLACK: Color32 = Color32::from_rgb(0x05, 0x0a, 0x19);
 
 fn swatch(ui: &mut Ui, rgb: Option<u32>, name: &str, selected: bool) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(vec2(24.0, 24.0), egui::Sense::click());
+    let side = input_mode::target(ui.ctx(), SWATCH);
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
     let color = rgb.map_or(BLACK, |c| {
         let [_, r, g, b] = c.to_be_bytes();
         Color32::from_rgb(r, g, b)

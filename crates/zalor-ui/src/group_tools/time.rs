@@ -6,7 +6,10 @@ use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Tim
 use egui::{RichText, Ui};
 use zalor_model::Timestamp;
 
-use crate::theme;
+use crate::components::text_field::TextField;
+use crate::keyboard::Kind;
+use crate::tokens::{size, text};
+use crate::{input_mode, theme};
 
 /// One of the time chips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,24 +122,24 @@ impl TimeInput {
             }
         });
         if self.quick == Quick::Other {
-            ui.horizontal(|ui| {
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.date)
-                        .id_salt((id, "date"))
-                        .hint_text("dd/mm/yyyy")
-                        .desired_width(110.0),
-                );
-                crate::keyboard::set(&field, crate::keyboard::Kind::Date);
-                let field = ui.add(
-                    egui::TextEdit::singleline(&mut self.time)
-                        .id_salt((id, "time"))
-                        .hint_text("HH:MM")
-                        .desired_width(64.0),
-                );
-                crate::keyboard::set(&field, crate::keyboard::Kind::Time);
+            ui.horizontal_wrapped(|ui| {
+                let height = input_mode::target(ui.ctx(), size::CONTROL);
+                ui.allocate_ui(egui::vec2(130.0, height), |ui| {
+                    TextField::new(&format!("{id}-date"), &mut self.date)
+                        .hint("dd/mm/yyyy")
+                        .kind(Kind::Date)
+                        .show(ui);
+                });
+                ui.allocate_ui(egui::vec2(80.0, height), |ui| {
+                    TextField::new(&format!("{id}-time"), &mut self.time)
+                        .hint("HH:MM")
+                        .kind(Kind::Time)
+                        .show(ui);
+                });
                 if parse(&self.date, &self.time).is_none() {
                     let p = theme::palette(ui);
-                    ui.label(RichText::new("dd/mm/yyyy HH:MM").size(12.0).color(p.error));
+                    let format = RichText::new("dd/mm/yyyy HH:MM");
+                    ui.label(format.size(text::CAPTION).color(p.error));
                 }
             });
         }

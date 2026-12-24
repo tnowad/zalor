@@ -1,18 +1,29 @@
-//! The conversation info panel on the right (docs/ui-reference.md §2 S3/S4, §5 step 9): title,
+//! The conversation info panel on the right (a full page on a phone; docs/ui-reference.md §2
+//! S3/S4, §5 step 9): title,
 //! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
 //! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use std::collections::{HashMap, HashSet};
 
-use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Role, ScrollArea, Sense, Ui, Vec2,
+    WidgetInfo, vec2,
+};
 use zalor_model::{
     AttachmentKind, ConvId, ConversationKind, Message, MessageBody, MessageWindow, State,
 };
 
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
+use crate::components::{focus_ring, touch_rows};
 use crate::group_tools::{self, Intent, cards};
+use crate::layout::LayoutMode;
 use crate::message_log::{find_links, human_size, link_url};
-use crate::{avatar, icons, media, theme};
+use crate::tokens::{radius, size, space, text};
+use crate::{avatar, icons, input_mode, media, theme};
 
 pub const WIDTH: f32 = 344.0;
 /// Title bar, divider line included: its divider lines up with the conversation header's.
@@ -81,9 +92,9 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
 }
 
 impl InfoPanel {
-    /// The panel as a drawer over the window's right edge, above a scrim (medium and narrow
-    /// layouts). Returns whether the user closed it (its close button, a click on the scrim or
-    /// Escape) and what the user did in the poll, reminder and note sections.
+    /// The panel over the conversation: a drawer on the window's right edge, above a scrim (the
+    /// medium layout), or a page of its own with a back button (the narrow one). Returns whether
+    /// the user closed it (that button, a click on the scrim or Escape) and what the user did in the poll, reminder and note sections.
     pub fn drawer(
         &mut self,
         ctx: &egui::Context,
@@ -91,7 +102,12 @@ impl InfoPanel {
         conv: &ConvId,
     ) -> (bool, Vec<Intent>) {
         let screen = ctx.content_rect();
-        let size = vec2(WIDTH.min(screen.width()), screen.height());
+        let page = LayoutMode::for_width(screen.width()).single_pane();
+        let size = if page {
+            screen.size()
+        } else {
+            vec2(WIDTH, screen.height())
+        };
         let style = ctx.style_of(ctx.theme());
         let p = theme::palette_of(style.visuals.dark_mode);
         let id = egui::Id::unique("zalor-info-drawer");
@@ -101,27 +117,34 @@ impl InfoPanel {
         let response = egui::Modal::new(id)
             .area(area)
             .backdrop_color(p.scrim)
-            .frame(
-                egui::Frame::new()
-                    .fill(p.surface)
-                    .shadow(style.visuals.window_shadow),
-            )
+            .frame(egui::Frame::new().fill(p.surface).shadow(if page {
+                egui::Shadow::NONE
+            } else {
+                style.visuals.window_shadow
+            }))
             .show(ctx, |ui| {
                 ui.set_min_size(size);
                 ui.set_max_size(size);
-                let top = ui.max_rect().right_top();
+                let body = ui.max_rect();
                 intents = self.show(ui, state, conv);
-                let button = Rect::from_min_size(top + vec2(-44.0, 18.0), Vec2::splat(32.0));
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
-                close = crate::widgets::icon_button(
-                    &mut child,
-                    icons::X,
-                    32.0,
-                    t("common.close"),
-                    true,
-                    false,
-                )
-                .clicked();
+                let button = if page {
+                    IconButton::new(icons::CARET_LEFT, t("conv.back"))
+                } else {
+                    IconButton::new(icons::X, t("common.close"))
+                };
+                // Centred on the title bar: back on the left, close on the right.
+                let button_side = input_mode::target(ui.ctx(), size::CONTROL);
+                let x = if page {
+                    body.min.x + space::M
+                } else {
+                    body.max.x - space::L - button_side
+                };
+                let at = Pos2::new(x, body.min.y + (HEADER - 1.0 - button_side) / 2.0);
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(at, Vec2::splat(button_side))),
+                );
+                close = button.show(&mut child).clicked();
             });
         (close || response.should_close(), intents)
     }
@@ -156,13 +179,13 @@ impl InfoPanel {
             } else {
                 t("info.conversation_info")
             },
-            theme::semibold(17.0),
+            theme::semibold(text::HEADLINE),
             p.text,
         );
         ui.painter()
             .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
 
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let muted =
                 crate::mute::is_muted(ui.ctx(), conv.as_str(), crate::time_fmt::now().millis());
@@ -195,7 +218,7 @@ impl InfoPanel {
             if let ConversationKind::Group { member_count } = c.kind {
                 self.section(ui, t("info.group_member"), |ui| {
                     let text = tf("conv.members", &[("n", &member_count.to_string())]);
-                    if info_row(ui, icons::USERS, &text, None) {
+                    if row(ui, icons::USERS, &text) {
                         crate::group_admin::request(
                             &ui.ctx().clone(),
                             crate::group_admin::Request::Members(conv.clone()),
@@ -253,9 +276,10 @@ impl InfoPanel {
                     crate::group_admin::rows(ui, state, conv);
                 });
             }
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             self.shared = Some((conv.clone(), rev, shared));
         });
+        finger_scroll(ui, &scrolled);
         ui.spacing_mut().item_spacing.y = spacing;
         intents
     }
@@ -279,7 +303,7 @@ impl InfoPanel {
         }
         let mut open = std::mem::take(&mut self.boards);
         self.section(ui, t("info.group_board"), |ui| {
-            if info_row(ui, icons::FILE, t("info.open_board"), None) {
+            if row(ui, icons::FILE, t("info.open_board")) {
                 intents.push(Intent::Open(group_tools::ToolDialog::Board {
                     conv: conv.clone(),
                     view: group_tools::board::BoardView::default(),
@@ -290,7 +314,7 @@ impl InfoPanel {
                 ("notes", icons::FILE, t("info.note_pin_poll")),
             ] {
                 let expanded = open.contains(key);
-                if info_row(ui, icon, label, None) && !open.remove(key) {
+                if row(ui, icon, label) && !open.remove(key) {
                     open.insert(key);
                 }
                 if !expanded {
@@ -313,8 +337,11 @@ impl InfoPanel {
         let p = theme::palette(ui);
         let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAND), Sense::hover());
         ui.painter().rect_filled(band, 0.0, p.page_bg);
+        let height = input_mode::target(ui.ctx(), 41.0);
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 41.0), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, title));
+        focus_ring(ui, &response, rect, radius::SMALL, p.primary);
         let collapsed = self.collapsed.entry(title).or_default();
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -323,10 +350,10 @@ impl InfoPanel {
             *collapsed = !*collapsed;
         }
         ui.painter().text(
-            Pos2::new(rect.min.x + 16.0, rect.center().y),
+            Pos2::new(rect.min.x + space::XL, rect.center().y),
             Align2::LEFT_CENTER,
             title,
-            theme::semibold(15.0),
+            theme::semibold(text::SUBTITLE),
             p.text,
         );
         paint_caret(
@@ -355,38 +382,11 @@ fn paint_caret(painter: &egui::Painter, center: Pos2, collapsed: bool, color: Co
     ));
 }
 
-/// A row of a section: a 20 px icon, a label, and for a board row a caret on the right (`Some`:
-/// whether it is open). 48 px tall like the official panel's. Returns whether it was clicked.
-fn info_row(ui: &mut Ui, icon: &str, label: &str, open: Option<bool>) -> bool {
-    let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, p.row_hover);
-    }
-    crate::widgets::thin_glyph(
-        ui.painter(),
-        Pos2::new(rect.min.x + 29.0, rect.center().y),
-        icon,
-        24.0,
-        p.text,
-    );
-    ui.painter().text(
-        Pos2::new(rect.min.x + 49.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        theme::regular(14.0),
-        p.text,
-    );
-    if let Some(open) = open {
-        paint_caret(
-            ui.painter(),
-            Pos2::new(rect.max.x - 24.0, rect.center().y),
-            !open,
-            p.text_secondary,
-        );
-    }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+/// A row of a section: an icon and a label. Returns whether it was clicked.
+fn row(ui: &mut Ui, icon: &str, label: &str) -> bool {
+    ListRow::new(Id::unique(("info-row", label)), label)
+        .icon(icon)
+        .show(ui)
         .clicked()
 }
 
@@ -491,10 +491,15 @@ fn top_block(
             Pos2::new(left + name.size().x + 12.0 + RENAME_BUTTON / 2.0, cy),
             Vec2::splat(RENAME_BUTTON),
         );
+        // The drawn circle is small; what takes the finger is not.
+        let side = input_mode::target(ui.ctx(), RENAME_BUTTON);
+        let hit = Rect::from_center_size(button.center(), Vec2::splat(side));
         let response = ui
-            .interact(button, ui.scope_id().with("rename"), Sense::click())
+            .interact(hit, ui.scope_id().with("rename"), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(t("gadmin.group_name"));
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("gadmin.group_name")));
+        focus_ring(ui, &response, hit, radius::CONTROL, p.primary);
         let painter = ui.painter();
         painter.circle_filled(
             button.center(),
@@ -599,9 +604,10 @@ fn quick_actions(
         .iter()
         .any(|(icon, _)| matches!(icon, QuickIcon::UsersPlus));
     let count = actions.len();
-    let start = block.center().x - CELL * count as f32 / 2.0;
+    let cell = CELL.min(block.width() / count.max(1) as f32);
+    let start = block.center().x - cell * count as f32 / 2.0;
     for (i, ((icon, label), galley)) in actions.into_iter().zip(labels).enumerate() {
-        let x = start + CELL * (i as f32 + 0.5);
+        let x = start + cell * (i as f32 + 0.5);
         let circle = Pos2::new(x, block.min.y + CIRCLES_TOP + CIRCLE / 2.0);
         ui.painter().circle_filled(circle, CIRCLE / 2.0, p.input_bg);
         match icon {
@@ -618,14 +624,16 @@ fn quick_actions(
             Color32::PLACEHOLDER,
         );
         let hit = Rect::from_min_max(
-            Pos2::new(x - CELL / 2.0, block.min.y + CIRCLES_TOP),
-            Pos2::new(x + CELL / 2.0, block.min.y + LABELS_TOP + galley.size().y),
+            Pos2::new(x - cell / 2.0, block.min.y + CIRCLES_TOP),
+            Pos2::new(x + cell / 2.0, block.min.y + LABELS_TOP + galley.size().y),
         );
         if i == 0 {
             // Mute: the same choices as the chat list's row menu.
             let button = ui
                 .interact(hit, ui.scope_id().with(("quick", "mute")), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            button.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+            focus_ring(ui, &button, hit, radius::CONTROL, p.primary);
             if muted {
                 if button.clicked() {
                     request = Some(crate::mute::MuteRequest {
@@ -636,6 +644,7 @@ fn quick_actions(
                 }
             } else {
                 egui::Popup::menu(&button).show(|ui| {
+                    touch_rows(ui);
                     if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
                         request = Some(crate::mute::MuteRequest {
                             conv: conv.as_str().to_owned(),
@@ -649,6 +658,8 @@ fn quick_actions(
             continue;
         }
         let response = ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+        focus_ring(ui, &response, hit, radius::CONTROL, p.primary);
         match icon {
             QuickIcon::UsersPlus => {
                 add_members |= response
@@ -684,7 +695,7 @@ fn media_grid(
 ) {
     let p = theme::palette(ui);
     if media.is_empty() {
-        empty(ui, t("info.no_photos"));
+        EmptyState::new(t("info.no_photos")).compact().show(ui);
         return;
     }
     let gap = 8.0;
@@ -750,6 +761,8 @@ fn media_grid(
         let response = ui
             .interact(tile, ui.scope_id().with(("media", i)), Sense::click())
             .on_hover_text(name.as_str());
+        response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name.as_str()));
+        focus_ring(ui, &response, tile, radius::SMALL, p.primary);
         if let Some(url) = url
             && !blocked
             && response
@@ -770,18 +783,23 @@ fn list<'a>(
     let p = theme::palette(ui);
     let items: Vec<_> = items.collect();
     if items.is_empty() {
-        empty(ui, empty_text);
+        EmptyState::new(empty_text).compact().show(ui);
         return;
     }
+    let height = input_mode::target(ui.ctx(), 36.0);
     for (icon, text, url) in items.iter().take(SHOWN) {
         let (rect, response) = ui.allocate_exact_size(
-            vec2(ui.available_width(), 36.0),
+            vec2(ui.available_width(), height),
             if url.is_some() {
                 Sense::click()
             } else {
                 Sense::hover()
             },
         );
+        if url.is_some() {
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text.as_str()));
+            focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+        }
         if response.hovered() && url.is_some() {
             ui.painter().rect_filled(rect, 0.0, p.row_hover);
         }
@@ -824,30 +842,6 @@ fn more(ui: &mut Ui, total: usize) {
             ))
         });
     }
-}
-
-/// The note of an empty section: centred, secondary, 14 px on 20 px lines.
-fn empty(ui: &mut Ui, text: &str) {
-    let p = theme::palette(ui);
-    let width = ui.available_width();
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_owned(),
-        egui::TextFormat {
-            font_id: theme::regular(14.0),
-            color: p.text_secondary,
-            line_height: Some(20.0),
-            ..egui::TextFormat::default()
-        },
-    );
-    job.wrap.max_width = (width - 112.0).max(80.0);
-    job.halign = egui::Align::Center;
-    let galley = ui.painter().layout_job(job);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 22.0), Sense::hover());
-    ui.painter().galley(
-        Pos2::new(rect.center().x - galley.rect.center().x, rect.min.y + 1.0),
-        galley,
-        Color32::PLACEHOLDER,
-    );
 }
 
 #[cfg(test)]
