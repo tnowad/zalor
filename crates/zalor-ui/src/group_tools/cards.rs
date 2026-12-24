@@ -641,7 +641,7 @@ fn status(
     out: &mut Vec<Intent>,
 ) -> bool {
     let Some(board) = state.group_tools().board(conv) else {
-        loading::show(ui, Some(t("common.loading")));
+        loading::compact(ui, Some(t("common.loading")));
         return false;
     };
     if let Some(e) = &board.error
@@ -654,7 +654,7 @@ fn status(
         return false;
     }
     if board.loading && !board.loaded {
-        loading::show(ui, Some(t("common.loading")));
+        loading::compact(ui, Some(t("common.loading")));
         return false;
     }
     if !has {

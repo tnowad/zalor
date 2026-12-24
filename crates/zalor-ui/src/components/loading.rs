@@ -8,8 +8,17 @@ use crate::tokens::{space, text};
 /// A spinner with an optional line under it. For work a button started, use the dialog footer's
 /// `busy` instead.
 pub fn show(ui: &mut Ui, message: Option<&str>) {
+    spaced(ui, message, space::XXL);
+}
+
+/// [`show`] inside a section of a panel, which has little room.
+pub fn compact(ui: &mut Ui, message: Option<&str>) {
+    spaced(ui, message, space::S);
+}
+
+fn spaced(ui: &mut Ui, message: Option<&str>, around: f32) {
     let p = theme::palette(ui);
-    ui.add_space(space::XXL);
+    ui.add_space(around);
     ui.vertical_centered(|ui| {
         ui.spinner();
         if let Some(message) = message {
@@ -21,5 +30,5 @@ pub fn show(ui: &mut Ui, message: Option<&str>) {
             );
         }
     });
-    ui.add_space(space::XXL);
+    ui.add_space(around);
 }
