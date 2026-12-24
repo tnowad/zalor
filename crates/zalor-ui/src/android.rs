@@ -64,6 +64,7 @@ pub fn launch_android(
             if let Some(platform) = crate::platform::get() {
                 cc.egui_ctx
                     .add_plugin(crate::platform::RouteOutput(platform));
+                crate::platform::set_waker(cc.egui_ctx.clone());
             }
             android_ime::set_context(cc.egui_ctx.clone());
             Ok(Box::new(AndroidShell {

@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Parcelable;
+import android.os.PersistableBundle;
 import android.os.Process;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -67,7 +68,8 @@ public final class FileActions {
     private static final int PICK_BASE = 1000;
     private static final int SAVE_BASE = 20000;
 
-    private static native void nativePicked(int request, String[] paths);
+    /** False when nothing waits for the request any more. */
+    private static native boolean nativePicked(int request, String[] paths);
 
     private static native void nativeShared(String[] paths, String text);
 
@@ -136,14 +138,28 @@ public final class FileActions {
             File source = saving.get(requestCode);
             saving.remove(requestCode);
             Uri target = ok ? data.getData() : null;
-            if (source != null && target != null) {
-                worker.execute(() -> nativeNotice(
-                        foreign(target) && write(source, target) ? NOTICE_SAVED : NOTICE_SAVE_FAILED));
+            if (target == null) {
+                return;
             }
+            if (source == null) {
+                // The process ended while the dialog was open.
+                nativeNotice(NOTICE_SAVE_FAILED);
+                return;
+            }
+            worker.execute(() -> nativeNotice(
+                    foreign(target) && write(source, target) ? NOTICE_SAVED : NOTICE_SAVE_FAILED));
         } else if (requestCode >= PICK_BASE) {
             int request = requestCode - PICK_BASE;
             List<Uri> uris = ok ? uris(data) : new ArrayList<>();
-            worker.execute(() -> nativePicked(request, copyAll(uris)));
+            worker.execute(() -> {
+                String[] paths = copyAll(uris);
+                // A result for an earlier process: nobody will send these.
+                if (!nativePicked(request, paths)) {
+                    for (String path : paths) {
+                        discard(path);
+                    }
+                }
+            });
         }
     }
 
@@ -175,7 +191,12 @@ public final class FileActions {
                 add(uris, intent.getParcelableExtra(Intent.EXTRA_STREAM));
                 CharSequence extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
                 if (extra != null) {
-                    text = extra.subSequence(0, Math.min(extra.length(), MAX_TEXT_CHARS)).toString();
+                    int length = Math.min(extra.length(), MAX_TEXT_CHARS);
+                    // Never half of a surrogate pair.
+                    if (length > 0 && Character.isHighSurrogate(extra.charAt(length - 1))) {
+                        length--;
+                    }
+                    text = extra.subSequence(0, length).toString();
                 }
             }
         } catch (RuntimeException e) {
@@ -218,6 +239,9 @@ public final class FileActions {
             return false;
         }
         String authority = uri.getAuthority();
+        if (authority == null) {
+            return false;
+        }
         authority = authority.substring(authority.lastIndexOf('@') + 1);
         ProviderInfo provider = activity.getPackageManager().resolveContentProvider(authority, 0);
         return provider == null || !activity.getPackageName().equals(provider.packageName);
@@ -321,9 +345,11 @@ public final class FileActions {
         }
     }
 
-    void pasteImage(Uri uri) {
+    /** {@code done} runs after the read: it gives back a grant, which must live until then. */
+    void pasteImage(Uri uri, Runnable done) {
         worker.execute(() -> {
             byte[] image = readImage(uri);
+            done.run();
             if (image == null) {
                 nativeNotice(NOTICE_REFUSED);
             } else {
@@ -412,7 +438,11 @@ public final class FileActions {
             return true;
         } catch (RuntimeException e) {
             if (item != null) {
-                resolver.delete(item, null, null);
+                try {
+                    resolver.delete(item, null, null);
+                } catch (RuntimeException ignored) {
+                    // It stays pending, which MediaStore removes by itself.
+                }
             }
             return false;
         }
@@ -507,7 +537,17 @@ public final class FileActions {
         });
     }
 
+    /** Hides the preview of what was copied: it is from a private chat. */
+    static ClipData sensitive(ClipData clip) {
+        PersistableBundle extras = new PersistableBundle();
+        // ClipDescription.EXTRA_IS_SENSITIVE, which is new in Android 13.
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+        return clip;
+    }
+
     private void setClip(ClipData clip) {
+        sensitive(clip);
         try {
             activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         } catch (RuntimeException e) {

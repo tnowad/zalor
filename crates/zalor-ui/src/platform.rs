@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-#[cfg(test)]
 use egui::Context;
 
 pub use crate::attach::pick::PickKind;
@@ -23,7 +22,6 @@ const MAX_NAME_BYTES: usize = 200;
 /// The largest picture taken from the keyboard, in bytes.
 pub const MAX_PASTED_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 /// The largest side of a pasted picture, in pixels.
-#[cfg(any(target_os = "android", test))]
 const MAX_PASTED_SIDE: u32 = 8192;
 
 /// Where [`Platform::export`] puts a copy of a file.
@@ -113,7 +111,7 @@ pub enum Incoming {
 #[derive(Default)]
 struct Inbox {
     shares: Vec<Share>,
-    images: Vec<Vec<u8>>,
+    images: Vec<Arc<egui::ColorImage>>,
     notices: Vec<Notice>,
 }
 
@@ -127,14 +125,33 @@ fn inbox() -> std::sync::MutexGuard<'static, Inbox> {
     INBOX.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Takes `incoming` for the next frame. Callable from any thread.
-pub fn deliver(incoming: Incoming) {
-    let mut inbox = inbox();
-    match incoming {
-        Incoming::Share(share) => inbox.shares.push(share),
-        Incoming::PastedImage(bytes) => inbox.images.push(bytes),
-        Incoming::Notice(notice) => inbox.notices.push(notice),
+static WAKER: OnceLock<Context> = OnceLock::new();
+
+/// Call once, so that what arrives from other threads is drawn without waiting for input.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_waker(ctx: Context) {
+    let _ = WAKER.set(ctx);
+}
+
+/// Asks for a frame: something arrived. Callable from any thread.
+pub fn wake() {
+    if let Some(ctx) = WAKER.get() {
+        ctx.request_repaint();
     }
+}
+
+/// Takes `incoming` for the next frame. Callable from any thread; a picture is decoded here, so
+/// not from the UI's.
+pub fn deliver(incoming: Incoming) {
+    match incoming {
+        Incoming::Share(share) => inbox().shares.push(share),
+        Incoming::PastedImage(bytes) => match decode_pasted(&bytes) {
+            Some(image) => inbox().images.push(Arc::new(image)),
+            None => inbox().notices.push(Notice::Refused),
+        },
+        Incoming::Notice(notice) => inbox().notices.push(notice),
+    }
+    wake();
 }
 
 /// The shares not looked at yet (they wait here until the account is signed in).
@@ -150,16 +167,13 @@ pub(crate) fn take_notices() -> Vec<Notice> {
 /// The pictures pasted since the last frame, as egui's paste events.
 #[cfg(target_os = "android")]
 pub(crate) fn take_paste_events() -> Vec<egui::Event> {
-    let images = std::mem::take(&mut inbox().images);
-    images
-        .iter()
-        .filter_map(|bytes| decode_pasted(bytes))
-        .map(|image| egui::Event::PasteImage(Arc::new(image)))
+    std::mem::take(&mut inbox().images)
+        .into_iter()
+        .map(egui::Event::PasteImage)
         .collect()
 }
 
 /// A pasted picture, refusing one too large to hold.
-#[cfg(any(target_os = "android", test))]
 fn decode_pasted(bytes: &[u8]) -> Option<egui::ColorImage> {
     if bytes.len() > MAX_PASTED_IMAGE_BYTES {
         return None;

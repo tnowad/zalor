@@ -239,11 +239,20 @@ final class ImeView extends View {
             if (stale() || password) {
                 return false;
             }
-            if ((flags & INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
-                // Given back with the activity: the picture is read on another thread.
-                content.requestPermission();
+            boolean granted = (flags & INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
+            if (granted) {
+                try {
+                    content.requestPermission();
+                } catch (RuntimeException e) {
+                    return false;
+                }
             }
-            files.pasteImage(content.getContentUri());
+            // The callback holds `content`: the grant may end when it is collected.
+            files.pasteImage(content.getContentUri(), () -> {
+                if (granted) {
+                    content.releasePermission();
+                }
+            });
             return true;
         }
 
@@ -263,7 +272,7 @@ final class ImeView extends View {
                 }
                 Uri uri = clip.getItemAt(0).getUri();
                 if (uri != null && clip.getDescription().hasMimeType("image/*")) {
-                    files.pasteImage(uri);
+                    files.pasteImage(uri, () -> { });
                     return true;
                 }
                 CharSequence text = clip.getItemAt(0).getText();
@@ -276,8 +285,8 @@ final class ImeView extends View {
             if ((id == android.R.id.copy || id == android.R.id.cut) && !password && start != end) {
                 int from = Math.min(start, end);
                 int to = Math.max(start, end);
-                clipboard.setPrimaryClip(ClipData.newPlainText(
-                        "zalor", editable.subSequence(from, to).toString()));
+                clipboard.setPrimaryClip(FileActions.sensitive(ClipData.newPlainText(
+                        "zalor", editable.subSequence(from, to).toString())));
                 if (id == android.R.id.cut) {
                     editable.delete(from, to);
                     changed(true);

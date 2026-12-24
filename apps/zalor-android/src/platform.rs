@@ -12,7 +12,7 @@ use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_ui::AndroidApp;
 use zalor_ui::platform::{
     ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
-    safe_file_name, set_platform, shared_text,
+    safe_file_name, set_platform, shared_text, wake,
 };
 
 /// The pickers still open, by request number.
@@ -190,15 +190,15 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativePicked<'local>(
     _class: JClass<'local>,
     request: i32,
     picked: JObjectArray<'local, JString<'local>>,
-) {
+) -> bool {
     env.with_env(|env| {
         let picked = paths(env, &picked)?;
-        if let Some(done) = picks().as_mut().and_then(|p| p.remove(&request)) {
-            let _ = done.send(picked);
-        }
-        Ok::<_, jni::errors::Error>(())
+        let done = picks().as_mut().and_then(|p| p.remove(&request));
+        let taken = done.is_some_and(|done| done.send(picked).is_ok());
+        wake();
+        Ok::<_, jni::errors::Error>(taken)
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
