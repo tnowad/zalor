@@ -280,7 +280,10 @@ final class CallAudio {
         if (!microphoneAllowed()) {
             if (running) {
                 nativeError(session, "the microphone is off for zalor, the other side hears "
-                        + "nothing. Allow it in Android Settings > Apps > zalor > Permissions.");
+                        + "nothing. "
+                        + (Permissions.blocked(activity, Manifest.permission.RECORD_AUDIO)
+                                ? "Allow it in Android Settings > Apps > zalor > Permissions."
+                                : "Allow it when zalor asks on the next call."));
             }
             return;
         }
