@@ -188,8 +188,7 @@ fn error(ui: &mut Ui, error: Option<&String>) {
 
 /// Cancel and the main button, right-aligned. Returns `(cancel, submit)`.
 fn footer(ui: &mut Ui, submit: &str) -> (bool, bool) {
-    ui.add_space(space::M);
-    let choice = Footer::new(submit).flush().show(ui);
+    let choice = Footer::new(submit).show(ui);
     (
         choice == Some(Choice::Cancel),
         choice == Some(Choice::Confirm),
@@ -209,7 +208,9 @@ fn body<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// What a dialog decided this frame.
+#[derive(Default)]
 pub enum Outcome {
+    #[default]
     Open,
     Close,
     /// Send this and close.
@@ -277,13 +278,7 @@ fn repeat_row(ui: &mut Ui, form: &mut ReminderForm, start: Option<Timestamp>) {
     }
 }
 
-fn reminder_form(
-    ui: &mut Ui,
-    form: &mut ReminderForm,
-    conv: &ConvId,
-    group: bool,
-    now: Timestamp,
-) -> Outcome {
+fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, group: bool, now: Timestamp) {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
         TextArea::new("reminder-title", t("tools.content"), &mut form.title)
@@ -316,26 +311,10 @@ fn reminder_form(
             radio::show(ui, "reminder-audience", &audience, &mut form.only_me);
         }
         error(ui, form.error.as_ref());
-        let label = if form.editing.is_some() {
-            t("tools.save_changes")
-        } else {
-            t("tools.create_reminder")
-        };
-        match footer(ui, label) {
-            (true, _) => Outcome::Close,
-            (_, true) => match form.submit(conv, now) {
-                Ok(c) => Outcome::Send(c),
-                Err(e) => {
-                    form.error = Some(e);
-                    Outcome::Open
-                }
-            },
-            _ => Outcome::Open,
-        }
-    })
+    });
 }
 
-fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
+fn note_form(ui: &mut Ui, form: &mut NoteForm) {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
         TextArea::new("note-text", t("tools.content"), &mut form.text)
@@ -351,23 +330,7 @@ fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
             form.pin = !form.pin;
         }
         error(ui, form.error.as_ref());
-        let label = if form.editing.is_some() {
-            t("common.save")
-        } else {
-            t("tools.create_note")
-        };
-        match footer(ui, label) {
-            (true, _) => Outcome::Close,
-            (_, true) => match form.submit(conv) {
-                Ok(c) => Outcome::Send(c),
-                Err(e) => {
-                    form.error = Some(e);
-                    Outcome::Open
-                }
-            },
-            _ => Outcome::Open,
-        }
-    })
+    });
 }
 
 /// "Not voted yet (n)", folded, when the voters are known and the member list may be seen.
@@ -494,7 +457,7 @@ fn poll_details(
     })
 }
 
-fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome {
+fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) {
     body(ui, |ui| {
         let board = state.group_tools().board(conv);
         if let Some(r) = board.and_then(|b| b.reminder(id)) {
@@ -514,12 +477,7 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
                 }
             }
         }
-        if footer(ui, t("common.close")) == (false, false) {
-            Outcome::Open
-        } else {
-            Outcome::Close
-        }
-    })
+    });
 }
 
 fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
@@ -535,6 +493,77 @@ fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
             None => Outcome::Open,
         }
     })
+}
+
+/// The reminder form over its buttons.
+fn reminder_dialog(
+    ctx: &Context,
+    form: &mut ReminderForm,
+    conv: &ConvId,
+    group: bool,
+    now: Timestamp,
+) -> (Outcome, bool) {
+    let (title, label) = if form.editing.is_some() {
+        (t("tools.edit_reminder"), t("tools.save_changes"))
+    } else {
+        (t("tools.create_reminder"), t("tools.create_reminder"))
+    };
+    let (pressed, closed) = modal::show_form(
+        ctx,
+        "zalor-reminder",
+        title,
+        440.0,
+        true,
+        &mut *form,
+        |ui, form| reminder_form(ui, form, group, now),
+        |ui, _| footer(ui, label),
+    );
+    let mut error = form.error.take();
+    let outcome = decide(pressed, &mut error, || form.submit(conv, now));
+    form.error = error;
+    (outcome, closed)
+}
+
+/// The note form over its buttons.
+fn note_dialog(ctx: &Context, form: &mut NoteForm, conv: &ConvId) -> (Outcome, bool) {
+    let (title, label) = if form.editing.is_some() {
+        (t("tools.edit_note"), t("common.save"))
+    } else {
+        (t("tools.create_note"), t("tools.create_note"))
+    };
+    let (pressed, closed) = modal::show_form(
+        ctx,
+        "zalor-note",
+        title,
+        440.0,
+        true,
+        &mut *form,
+        note_form,
+        |ui, _| footer(ui, label),
+    );
+    let mut error = form.error.take();
+    let outcome = decide(pressed, &mut error, || form.submit(conv));
+    form.error = error;
+    (outcome, closed)
+}
+
+/// What a form's `(cancel, submit)` buttons come to; a form that cannot be sent says why.
+fn decide(
+    pressed: (bool, bool),
+    error: &mut Option<String>,
+    submit: impl FnOnce() -> Result<Command, String>,
+) -> Outcome {
+    match pressed {
+        (true, _) => Outcome::Close,
+        (_, true) => submit().map_or_else(
+            |e| {
+                *error = Some(e);
+                Outcome::Open
+            },
+            Outcome::Send,
+        ),
+        _ => Outcome::Open,
+    }
 }
 
 /// Shows `dialog`. Returns what it decided.
@@ -555,13 +584,15 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
                 })
             },
         ),
-        ToolDialog::CreatePoll { conv, form } => modal::show(
+        ToolDialog::CreatePoll { conv, form } => modal::show_form(
             ctx,
             "zalor-create-poll",
             t("tools.poll_dialog"),
             poll_form::width(form.settings_open),
             true,
-            |ui| poll_form::show(ui, form, conv, now),
+            form,
+            |ui, form| poll_form::show(ui, form, now),
+            |ui, form| poll_form::buttons(ui, form, conv, now),
         ),
         ToolDialog::Poll {
             conv,
@@ -571,26 +602,29 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             poll_details(ui, state, conv, *poll, new_option, now)
         }),
         ToolDialog::Reminder { conv, form } => {
-            let title = if form.editing.is_some() {
-                t("tools.edit_reminder")
-            } else {
-                t("tools.create_reminder")
-            };
             let group = state
                 .conversation(conv)
                 .is_some_and(zalor_model::Conversation::is_group);
-            modal::show(ctx, "zalor-reminder", title, 440.0, true, |ui| {
-                reminder_form(ui, form, conv, group, now)
-            })
+            reminder_dialog(ctx, form, conv, group, now)
         }
-        ToolDialog::ReminderInfo { conv, id } => modal::show(
-            ctx,
-            "zalor-reminder-info",
-            t("model.reminder"),
-            380.0,
-            true,
-            |ui| reminder_info(ui, state, conv, id),
-        ),
+        ToolDialog::ReminderInfo { conv, id } => {
+            let (pressed, closed) = modal::show_form(
+                ctx,
+                "zalor-reminder-info",
+                t("model.reminder"),
+                380.0,
+                true,
+                &mut (),
+                |ui, ()| reminder_info(ui, state, conv, id),
+                |ui, ()| Footer::new(t("common.close")).show(ui).is_some(),
+            );
+            let outcome = if pressed {
+                Outcome::Close
+            } else {
+                Outcome::Open
+            };
+            (outcome, closed)
+        }
         ToolDialog::ConfirmDelete { conv, id } => modal::show(
             ctx,
             "zalor-reminder-delete",
@@ -599,16 +633,7 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             true,
             |ui| confirm_delete(ui, conv, id),
         ),
-        ToolDialog::Note { conv, form } => {
-            let title = if form.editing.is_some() {
-                t("tools.edit_note")
-            } else {
-                t("tools.create_note")
-            };
-            modal::show(ctx, "zalor-note", title, 440.0, true, |ui| {
-                note_form(ui, form, conv)
-            })
-        }
+        ToolDialog::Note { conv, form } => note_dialog(ctx, form, conv),
     };
     if closed && matches!(outcome, Outcome::Open) {
         Outcome::Close

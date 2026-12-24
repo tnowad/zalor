@@ -9,7 +9,7 @@
 use crate::components::text_area::TextArea;
 use crate::time_fmt::{Duration, Instant};
 
-use egui::{Align, Context, Layout, RichText, Ui, vec2};
+use egui::{Context, RichText, Ui};
 use zalor_model::text::matches_search;
 use zalor_model::{
     ConvId, ConversationKind, HiddenPin, ReportReason, ReportState, State, UserId, is_valid_pin,
@@ -17,14 +17,15 @@ use zalor_model::{
 };
 
 use crate::components::button::Button;
+use crate::components::dialog::Footer;
 use crate::components::text_field::TextField;
 use crate::components::{dialog, loading, radio};
 use crate::i18n::{t, tf};
 use crate::keyboard::Kind;
 use crate::model::ModelCore;
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::tokens::{size, space};
-use crate::{input_mode, modal, theme};
+use crate::tokens::space;
+use crate::{modal, theme};
 
 /// What a row-menu extra opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,13 +154,16 @@ impl RowDialogs {
                 search,
                 picked,
             } => {
-                let (add, closed) = modal::show(
+                let state = core.state();
+                let (add, closed) = modal::show_form(
                     ctx,
                     "row-add-to-group",
                     t("row.add_to_group"),
                     420.0,
                     true,
-                    |ui| add_to_group_body(ui, core.state(), peer, search, picked),
+                    &mut (search, &mut *picked),
+                    |ui, (search, picked)| add_to_group_body(ui, state, search, picked),
+                    |ui, (_, picked)| add_to_group_footer(ui, state, peer, !picked.is_empty()),
                 );
                 if add {
                     let peer = peer.clone();
@@ -197,9 +201,7 @@ impl RowDialogs {
             }
             Open::Report { conv, reason, text } => {
                 let (send, closed) =
-                    modal::show(ctx, "row-report", t("row.report"), 420.0, true, |ui| {
-                        report_body(ui, core.state(), reason, text)
-                    });
+                    report_dialog(ctx, "row-report", core.state(), reason, text, |_| {});
                 if send {
                     let command = core.state_mut().report_conversation(conv, *reason, text);
                     core.dispatch_all(command);
@@ -259,12 +261,9 @@ impl RowDialogs {
 pub(crate) fn add_to_group_body(
     ui: &mut Ui,
     state: &State,
-    peer: &UserId,
     search: &mut String,
     picked: &mut Vec<String>,
-) -> bool {
-    let p = theme::palette(ui);
-    let mut add = false;
+) {
     ui.add_space(space::L);
     picker::search_field(ui, search, t("row.groups_search"));
     ui.add_space(space::S);
@@ -290,22 +289,17 @@ pub(crate) fn add_to_group_body(
         })
         .collect();
     picker::list(ui, state, &rows, picked, "row-add-to-group-list", 320.0);
+}
+
+fn add_to_group_footer(ui: &mut Ui, state: &State, peer: &UserId, ready: bool) -> bool {
     ui.separator();
-    let height = input_mode::target(ui.ctx(), size::BUTTON) + space::L;
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), height),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.add_space(space::XL);
-            add = Button::primary(t("common.add"))
-                .enabled(!picked.is_empty())
-                .show(ui)
-                .clicked();
-            let who = tf("row.add_person", &[("name", state.display_name(peer))]);
-            ui.add(egui::Label::new(RichText::new(who).color(p.text_secondary)).truncate());
-        },
-    );
-    add
+    let who = tf("row.add_person", &[("name", state.display_name(peer))]);
+    Footer::new(t("common.add"))
+        .without_cancel()
+        .note(&who)
+        .enabled(ready)
+        .show(ui)
+        .is_some()
 }
 
 /// Returns `Some(nickname)` (possibly empty, to remove) when the user decided.
@@ -347,15 +341,34 @@ fn unfriend_body(ui: &mut Ui, state: &State, user: &UserId) -> bool {
     })
 }
 
-pub(crate) fn report_body(
-    ui: &mut Ui,
+/// The report dialog, with `lead` above the reasons: the form scrolls, its button stays.
+/// Returns whether to send, and whether the dialog was closed.
+pub(crate) fn report_dialog(
+    ctx: &Context,
+    id: &str,
     state: &State,
     reason: &mut ReportReason,
     text: &mut String,
-) -> bool {
+    lead: impl FnOnce(&mut Ui),
+) -> (bool, bool) {
+    modal::show_form(
+        ctx,
+        id,
+        t("row.report"),
+        420.0,
+        true,
+        &mut (reason, text),
+        |ui, (reason, text)| {
+            lead(ui);
+            report_body(ui, state, reason, text);
+        },
+        |ui, (reason, text)| report_footer(ui, state, **reason, text),
+    )
+}
+
+fn report_body(ui: &mut Ui, state: &State, reason: &mut ReportReason, text: &mut String) {
     let p = theme::palette(ui);
     let status = state.report_status();
-    let mut send = false;
     dialog::body(ui, |ui| {
         match status {
             Some(ReportState::Sent) => {
@@ -380,14 +393,23 @@ pub(crate) fn report_body(
         if let Some(ReportState::Failed(why)) = status {
             ui.label(RichText::new(why).color(p.error));
         }
-        ui.add_space(space::S);
-        let ready = *reason != ReportReason::Other || !text.trim().is_empty();
-        send = Button::primary(t("row.report"))
-            .enabled(ready)
-            .show(ui)
-            .clicked();
     });
-    send
+}
+
+/// The send button, while there is something to send. Returns whether it was pressed.
+fn report_footer(ui: &mut Ui, state: &State, reason: ReportReason, text: &str) -> bool {
+    if matches!(
+        state.report_status(),
+        Some(ReportState::Sent | ReportState::Sending(_))
+    ) {
+        return false;
+    }
+    let ready = reason != ReportReason::Other || !text.trim().is_empty();
+    Footer::new(t("row.report"))
+        .without_cancel()
+        .enabled(ready)
+        .show(ui)
+        .is_some()
 }
 
 /// Returns the PIN once it was typed twice, equally.

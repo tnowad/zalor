@@ -241,13 +241,16 @@ impl GroupInviteUi {
                 _ => None,
             })
             .collect();
-        let (share, closed) = modal::show(
+        let link = !helped.is_empty() && report.conv.is_some();
+        let (share, closed) = modal::show_form(
             ctx,
             "zalor-invite-report",
             t("ginvite.report_title"),
             420.0,
             true,
-            |ui| report_body(ui, state, &report, !helped.is_empty()),
+            &mut (),
+            |ui, ()| report_body(ui, state, &report),
+            |ui, ()| report_buttons(ui, link),
         );
         if share.0 || share.1 || closed {
             core.state_mut().dismiss_invite_report();
@@ -311,8 +314,7 @@ pub fn reason(problem: InviteProblem) -> String {
     t(key).to_owned()
 }
 
-/// Returns `(send the link, close)`.
-fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) -> (bool, bool) {
+fn report_body(ui: &mut Ui, state: &State, report: &InviteReport) {
     let p = theme::palette(ui);
     ui.add_space(space::L);
     if report.added > 0 {
@@ -343,19 +345,22 @@ fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) ->
             }
         });
     finger_scroll(ui, &scrolled);
+}
+
+/// Returns `(send the link, close)`.
+fn report_buttons(ui: &mut Ui, link: bool) -> (bool, bool) {
     let mut send = false;
     let mut close = false;
     pad(ui, |ui| {
         ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
             ui.horizontal_wrapped(|ui| {
                 close = Button::secondary(t("common.close")).show(ui).clicked();
-                if link && report.conv.is_some() {
+                if link {
                     send = Button::primary(t("ginvite.send_link")).show(ui).clicked();
                 }
             });
         });
     });
-    ui.add_space(space::M);
     (send, close)
 }
 
@@ -364,14 +369,12 @@ fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) ->
 fn footer(ui: &mut Ui, label: &str, count: usize, enabled: bool) -> bool {
     ui.separator();
     let note = tf("newgroup.selected", &[("n", &count.to_string())]);
-    let pressed = Footer::new(label)
+    Footer::new(label)
         .without_cancel()
         .note(&note)
         .enabled(enabled)
         .show(ui)
-        .is_some();
-    ui.add_space(space::M);
-    pressed
+        .is_some()
 }
 
 fn groups_dialog(
@@ -381,13 +384,14 @@ fn groups_dialog(
     search: &mut String,
     picked: &mut Vec<String>,
 ) -> Outcome {
-    let (ok, closed) = modal::show(
+    let (ok, closed) = modal::show_form(
         ctx,
         "zalor-add-to-groups",
         t("ginvite.add_to_group"),
         420.0,
         true,
-        |ui| {
+        &mut (search, picked),
+        |ui, (search, picked)| {
             ui.add_space(space::L);
             picker::search_field(ui, search, t("ginvite.search_groups"));
             ui.add_space(space::S);
@@ -395,8 +399,8 @@ fn groups_dialog(
             let rows = groups_for(state, user, search);
             let height = picker::list_height(ui, 72.0, 320.0);
             picker::list(ui, state, &rows, picked, "zalor-add-to-groups-list", height);
-            footer(ui, t("ginvite.invite"), picked.len(), !picked.is_empty())
         },
+        |ui, (_, picked)| footer(ui, t("ginvite.invite"), picked.len(), !picked.is_empty()),
     );
     match (ok, closed) {
         (true, _) => Outcome::Confirm,
@@ -416,15 +420,16 @@ fn share_dialog(
     let loaded = state.group_admin().info(conv).is_some_and(|i| i.loaded);
     let link = live_link(state, conv).map(str::to_owned);
     let may = state.may(conv, Action::Manage);
-    let (out, closed) = modal::show(
+    let mut enable = false;
+    let (send, closed) = modal::show_form(
         ctx,
         "zalor-share-group-link",
         t("ginvite.share_title"),
         420.0,
         true,
-        |ui| {
+        &mut (search, picked, note),
+        |ui, (search, picked, note)| {
             let p = theme::palette(ui);
-            let mut out = Outcome::Keep;
             ui.add_space(space::L);
             pad(ui, |ui| match &link {
                 Some(url) => {
@@ -444,7 +449,7 @@ fn share_dialog(
                                 .show(ui)
                                 .clicked()
                         {
-                            out = Outcome::EnableLink;
+                            enable = true;
                         }
                     });
                 }
@@ -463,14 +468,21 @@ fn share_dialog(
                     .hint(t("ginvite.note_hint"))
                     .show(ui);
             });
+        },
+        |ui, (_, picked, _)| {
             let ready = link.is_some() && !picked.is_empty();
-            if footer(ui, t("ginvite.send"), picked.len(), ready) {
-                out = Outcome::Confirm;
-            }
-            out
+            footer(ui, t("ginvite.send"), picked.len(), ready)
         },
     );
-    if closed { Outcome::Close } else { out }
+    if closed {
+        Outcome::Close
+    } else if send {
+        Outcome::Confirm
+    } else if enable {
+        Outcome::EnableLink
+    } else {
+        Outcome::Keep
+    }
 }
 
 /// The phone-number part of a member picker: offers to find the numbers typed in the search

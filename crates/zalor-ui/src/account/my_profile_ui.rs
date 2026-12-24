@@ -145,13 +145,15 @@ impl MyProfileUi {
             core.state_mut().my_profile_mut().clear_failure();
         }
         let saving = core.state().my_profile().saving();
-        let (out, closed) = modal::show(
+        let (out, closed) = modal::show_form(
             ctx,
             "zalor-edit-profile",
             t("myprofile.edit_title"),
             400.0,
             true,
-            |ui| dialog.body(ui, saving),
+            &mut *dialog,
+            |ui, dialog| dialog.body(ui),
+            |ui, dialog| dialog.footer(ui, saving),
         );
         let mut close = out.close;
         if closed {
@@ -193,13 +195,15 @@ impl MyProfileUi {
             return None;
         }
         let saving = core.state().my_profile().saving();
-        let (out, closed) = modal::show(
+        let (out, closed) = modal::show_form(
             ctx,
             "zalor-avatar",
             t("myprofile.avatar_title"),
             400.0,
             true,
-            |ui| dialog.body(ui, ctx, saving),
+            &mut *dialog,
+            |ui, dialog| dialog.body(ui),
+            |ui, dialog| dialog.footer(ui, saving),
         );
         if let Some((file, crop)) = out.send {
             let command = core.state_mut().set_my_avatar(file, crop);
@@ -364,9 +368,8 @@ impl EditDialog {
     }
 
     #[allow(clippy::too_many_lines, reason = "one form, top to bottom")]
-    fn body(&mut self, ui: &mut Ui, saving: bool) -> EditOut {
+    fn body(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui);
-        let mut out = EditOut::default();
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
             .show(ui, |ui| {
@@ -377,15 +380,6 @@ impl EditDialog {
                             .size(text::SUBTITLE)
                             .color(p.text),
                     );
-                    ui.add_space(space::M);
-                    let footer = Footer::new(t("myprofile.yes"))
-                        .cancel_label(t("myprofile.no"))
-                        .enabled(!saving);
-                    match footer.show(ui) {
-                        Some(Choice::Confirm) => out.save = true,
-                        Some(Choice::Cancel) => out.close = true,
-                        None => {}
-                    }
                     return;
                 }
                 if let Some(e) = self.general_error() {
@@ -443,17 +437,32 @@ impl EditDialog {
                 if let Some(e) = self.birthday_error() {
                     ui.label(RichText::new(e).size(text::CAPTION).color(p.error));
                 }
-                ui.add_space(space::M);
-                let footer = Footer::new(t("myprofile.update"))
-                    .cancel_label(t("myprofile.cancel"))
-                    .enabled(self.can_save() && !saving);
-                match footer.show(ui) {
-                    Some(Choice::Confirm) => out.save = true,
-                    Some(Choice::Cancel) if self.dirty() => self.confirm = true,
-                    Some(Choice::Cancel) => out.close = true,
-                    None => {}
-                }
             });
+    }
+
+    /// Cancel and Update, or "Do you want to save?"'s two answers.
+    fn footer(&mut self, ui: &mut Ui, saving: bool) -> EditOut {
+        let mut out = EditOut::default();
+        if self.confirm {
+            let footer = Footer::new(t("myprofile.yes"))
+                .cancel_label(t("myprofile.no"))
+                .enabled(!saving);
+            match footer.show(ui) {
+                Some(Choice::Confirm) => out.save = true,
+                Some(Choice::Cancel) => out.close = true,
+                None => {}
+            }
+            return out;
+        }
+        let footer = Footer::new(t("myprofile.update"))
+            .cancel_label(t("myprofile.cancel"))
+            .enabled(self.can_save() && !saving);
+        match footer.show(ui) {
+            Some(Choice::Confirm) => out.save = true,
+            Some(Choice::Cancel) if self.dirty() => self.confirm = true,
+            Some(Choice::Cancel) => out.close = true,
+            None => {}
+        }
         out
     }
 
@@ -679,10 +688,8 @@ impl AvatarDialog {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, _ctx: &Context, saving: bool) -> AvatarOut {
+    fn body(&mut self, ui: &mut Ui) {
         let p = theme::palette(ui);
-        let mut out = AvatarOut::default();
-        let busy_picking = self.pick.is_some() || self.load.is_some();
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
             .show(ui, |ui| {
@@ -721,7 +728,16 @@ impl AvatarDialog {
                         ui.add(egui::Slider::new(&mut self.zoom, 1.0..=MAX_ZOOM).show_value(false));
                     });
                 }
-                ui.add_space(space::XS);
+            });
+    }
+
+    /// Upload, another picture, or leave.
+    fn footer(&mut self, ui: &mut Ui, saving: bool) -> AvatarOut {
+        let mut out = AvatarOut::default();
+        let busy_picking = self.pick.is_some() || self.load.is_some();
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad::XL, 0))
+            .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if let Some((loaded, _)) = &self.picture
                         && Button::primary(t("myprofile.update"))

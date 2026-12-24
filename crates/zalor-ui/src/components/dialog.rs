@@ -29,11 +29,16 @@ pub struct Footer<'a> {
     note: Option<&'a str>,
     more: &'a [&'a str],
     flush: bool,
+    #[cfg(test)]
+    origin: &'static std::panic::Location<'static>,
 }
 
 impl<'a> Footer<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(confirm: &'a str) -> Self {
         Self {
+            #[cfg(test)]
+            origin: std::panic::Location::caller(),
             confirm,
             kind: ButtonKind::Primary,
             enabled: true,
@@ -203,6 +208,10 @@ impl<'a> Footer<'a> {
 
     fn confirm_button(&self, ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {
         let mut button = Button::new(self.kind, self.confirm).enabled(self.enabled && !self.busy);
+        #[cfg(test)]
+        {
+            button.origin = (self.origin, true);
+        }
         if full {
             button = button.full_width();
         }
@@ -244,6 +253,7 @@ pub struct ConfirmDialog<'a> {
 }
 
 impl<'a> ConfirmDialog<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(id: &'a str, title: &'a str, confirm: &'a str) -> Self {
         Self {
             id,
@@ -288,20 +298,28 @@ impl<'a> ConfirmDialog<'a> {
             width,
             footer,
         } = self;
-        let ((choice, inner), closed) = modal::show(ctx, id, title, width, true, |ui| {
-            ui.add_space(space::L);
-            let inner = Frame::new()
-                .inner_margin(Margin::symmetric(pad::XL, 0))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    body(ui)
-                })
-                .inner;
-            ui.add_space(space::XL);
-            let choice = footer.show(ui);
-            ui.add_space(space::L);
-            (choice, inner)
-        });
+        let mut choice = None;
+        let (inner, closed) = modal::show_pinned(
+            ctx,
+            id,
+            title,
+            width,
+            true,
+            |ui, _| {
+                ui.add_space(space::L);
+                let inner = Frame::new()
+                    .inner_margin(Margin::symmetric(pad::XL, 0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        body(ui)
+                    })
+                    .inner;
+                // With the footer's own gap, the room a confirmation has above its buttons.
+                ui.add_space(space::S);
+                inner
+            },
+            |ui| choice = footer.show(ui),
+        );
         (choice.or(closed.then_some(Choice::Cancel)), inner)
     }
 }

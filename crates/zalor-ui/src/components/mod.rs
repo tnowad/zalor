@@ -71,4 +71,6 @@ pub(crate) fn place(
 }
 
 #[cfg(test)]
+pub(crate) mod main_actions;
+#[cfg(test)]
 mod tests;

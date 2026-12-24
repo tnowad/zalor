@@ -46,16 +46,17 @@ impl ContactPicker {
             .filter(|p| Some(&p.user_id) != me.as_ref() && !p.display_name.is_empty())
             .collect();
         people.sort_by_key(|p| p.display_name.to_lowercase());
-        let (send, closed) = modal::show(
+        let (send, closed) = modal::show_form(
             ctx,
             "zalor-share-contact",
             t("attach.share_contact_title"),
             420.0,
             true,
-            |ui| {
+            self,
+            |ui, this| {
                 ui.add_space(space::M);
-                crate::picker::search_field(ui, &mut self.query, t("common.search_friends"));
-                let q = self.query.to_lowercase();
+                crate::picker::search_field(ui, &mut this.query, t("common.search_friends"));
+                let q = this.query.to_lowercase();
                 let scrolled = egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .auto_shrink([false, true])
@@ -64,8 +65,8 @@ impl ContactPicker {
                             .iter()
                             .filter(|p| q.is_empty() || p.display_name.to_lowercase().contains(&q))
                         {
-                            let on = self.selected.contains(&p.user_id);
-                            let full = self.selected.len() >= MAX_PER_SEND && !on;
+                            let on = this.selected.contains(&p.user_id);
+                            let full = this.selected.len() >= MAX_PER_SEND && !on;
                             ui.horizontal(|ui| {
                                 ui.add_space(space::XL);
                                 let id = egui::Id::unique(("share-contact", &p.user_id));
@@ -74,9 +75,9 @@ impl ContactPicker {
                                     .show(ui);
                                 if r.clicked() {
                                     if on {
-                                        self.selected.retain(|u| u != &p.user_id);
+                                        this.selected.retain(|u| u != &p.user_id);
                                     } else {
-                                        self.selected.push(p.user_id.clone());
+                                        this.selected.push(p.user_id.clone());
                                     }
                                 }
                             });
@@ -86,13 +87,14 @@ impl ContactPicker {
                         }
                     });
                 finger_scroll(ui, &scrolled);
-                footer(ui, |ui| {
-                    let label = tf("attach.send_n", &[("n", &self.selected.len().to_string())]);
-                    Button::primary(&label)
-                        .enabled(!self.selected.is_empty())
-                        .show(ui)
-                        .clicked()
-                })
+            },
+            |ui, this| {
+                let label = tf("attach.send_n", &[("n", &this.selected.len().to_string())]);
+                Footer::new(&label)
+                    .without_cancel()
+                    .enabled(!this.selected.is_empty())
+                    .show(ui)
+                    .is_some()
             },
         );
         if send {
@@ -103,25 +105,6 @@ impl ContactPicker {
             ContactOutcome::Open
         }
     }
-}
-
-fn footer<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
-    ui.add_space(space::M);
-    // `with_layout` hands the child the whole remaining height, which stretched every dialog that
-    // has a footer to the bottom of the window; a zero-height child is sized by its content.
-    let out = ui
-        .allocate_ui_with_layout(
-            vec2(ui.available_width(), 0.0),
-            // Wraps: three buttons do not fit beside each other on a phone.
-            egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
-            |ui| {
-                ui.add_space(space::XL);
-                body(ui)
-            },
-        )
-        .inner;
-    ui.add_space(space::L);
-    out
 }
 
 // ---- bank accounts ----------------------------------------------------------------------------
@@ -171,13 +154,14 @@ impl BankDialog {
         if self.chosen.is_none() {
             self.chosen = saved.iter().position(|a| a.is_default);
         }
-        let ((), closed) = modal::show(
+        let (send, closed) = modal::show_form(
             ctx,
             "zalor-bank-card",
             t("attach.send_bank_title"),
             440.0,
             true,
-            |ui| {
+            self,
+            |ui, this| {
                 let p = theme::palette(ui);
                 ui.add_space(space::M);
                 egui::Frame::new()
@@ -186,60 +170,61 @@ impl BankDialog {
                         if saved.is_empty() {
                             ui.label(t("attach.no_accounts"));
                         }
-                        outcome = self.accounts(ui, saved);
+                        outcome = this.accounts(ui, saved);
                         ui.separator();
-                        let title = if self.editing.is_some() {
+                        let title = if this.editing.is_some() {
                             t("attach.edit_account")
                         } else {
                             t("attach.add_account")
                         };
                         ui.label(egui::RichText::new(title).strong());
-                        self.bank_picker(ui, state);
+                        this.bank_picker(ui, state);
                         ui.label(t("attach.account_number"));
-                        TextField::new("bank-account-number", &mut self.form.account_number)
+                        TextField::new("bank-account-number", &mut this.form.account_number)
                             // Letters are allowed (`check_account`).
                             .kind(crate::keyboard::Kind::Code)
                             .show(ui);
                         ui.label(t("attach.account_holder"));
-                        if TextField::new("bank-account-holder", &mut self.form.holder)
+                        if TextField::new("bank-account-holder", &mut this.form.holder)
                             .show(ui)
                             .changed()
                         {
                             // The official form upper-cases as you type.
-                            self.form.holder = self.form.holder.to_uppercase();
+                            this.form.holder = this.form.holder.to_uppercase();
                         }
-                        if let Some(e) = &self.error {
+                        if let Some(e) = &this.error {
                             ui.colored_label(p.error, e);
                         }
                         ui.horizontal(|ui| {
-                            let save = if self.editing.is_some() {
+                            let save = if this.editing.is_some() {
                                 t("attach.save_change")
                             } else {
                                 t("attach.save_account")
                             };
                             if Button::secondary(save).show(ui).clicked() {
-                                outcome = self.submit();
+                                outcome = this.submit();
                             }
-                            if self.editing.is_some()
+                            if this.editing.is_some()
                                 && Button::secondary(t("common.cancel")).show(ui).clicked()
                             {
-                                self.editing = None;
-                                self.form = SavedAccount::default();
-                                self.error = None;
+                                this.editing = None;
+                                this.form = SavedAccount::default();
+                                this.error = None;
                             }
                         });
                     });
-                let send = footer(ui, |ui| {
-                    Button::primary(t("common.send"))
-                        .enabled(self.chosen.is_some_and(|i| i < saved.len()))
-                        .show(ui)
-                        .clicked()
-                });
-                if send && let Some(a) = self.chosen.and_then(|i| saved.get(i)) {
-                    outcome = Some(BankOutcome::Send(a.card()));
-                }
+            },
+            |ui, this| {
+                Footer::new(t("common.send"))
+                    .without_cancel()
+                    .enabled(this.chosen.is_some_and(|i| i < saved.len()))
+                    .show(ui)
+                    .is_some()
             },
         );
+        if send && let Some(a) = self.chosen.and_then(|i| saved.get(i)) {
+            outcome = Some(BankOutcome::Send(a.card()));
+        }
         match outcome {
             Some(o) => o,
             None if closed => BankOutcome::Cancel,

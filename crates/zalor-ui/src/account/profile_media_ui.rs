@@ -4,7 +4,7 @@
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::loading;
-use crate::tokens::{pad, space};
+use crate::tokens::pad;
 use egui::{Context, Rect, Response, Sense, Ui, vec2};
 use zalor_model::{OldAvatar, State, UserId};
 
@@ -83,14 +83,18 @@ impl HistoryDialog {
     pub fn show(&mut self, ctx: &Context, core: &mut ModelCore) -> bool {
         let state = core.state();
         let selected = &mut self.selected;
-        let (action, closed) = modal::show(
+        let mut in_body = None;
+        let (pressed, closed) = modal::show_form(
             ctx,
             "zalor-avatar-history",
             t("myprofile.old_pictures"),
             360.0,
             true,
-            |ui| body(ui, state, selected),
+            selected,
+            |ui, selected| in_body = body(ui, state, selected),
+            |ui, selected| buttons(ui, state, selected.as_deref()),
         );
+        let action = pressed.or(in_body);
         match action {
             Some(Picked::More) => {
                 let command = core.state_mut().load_avatar_history(false);
@@ -168,11 +172,21 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
             {
                 picked = Some(Picked::More);
             }
-            let chosen = history
-                .photos
-                .iter()
-                .find(|o| selected.as_deref() == Some(o.id.as_str()));
-            ui.add_space(space::M);
+        });
+    picked
+}
+
+/// What can be done with the chosen picture.
+fn buttons(ui: &mut Ui, state: &State, selected: Option<&str>) -> Option<Picked> {
+    let history = state.my_profile().avatar_history();
+    let chosen = history
+        .photos
+        .iter()
+        .find(|o| selected == Some(o.id.as_str()));
+    let mut picked = None;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(pad::XL, 0))
+        .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if Button::secondary(t("myprofile.view_picture"))
                     .enabled(chosen.is_some())
@@ -191,4 +205,33 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
             });
         });
     picked
+}
+
+#[cfg(test)]
+mod size_tests {
+    use zalor_model::{ClientEvent, MyProfileEvent, OldAvatar};
+
+    use super::*;
+
+    #[test]
+    fn the_old_pictures_keep_their_buttons_in_view() {
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let photos = (0..24)
+            .map(|i| OldAvatar {
+                id: i.to_string(),
+                url: format!("https://cdn.test/{i}.jpg"),
+                thumb_url: format!("https://cdn.test/{i}-t.jpg"),
+            })
+            .collect();
+        model
+            .lock()
+            .apply(ClientEvent::MyProfile(MyProfileEvent::AvatarHistory {
+                photos,
+                next: None,
+            }));
+        let mut dialog = HistoryDialog::default();
+        crate::responsive_tests::fits_a_finger("old pictures", |ui| {
+            dialog.show(ui.ctx(), &mut model.lock());
+        });
+    }
 }

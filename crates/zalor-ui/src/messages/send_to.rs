@@ -1,11 +1,11 @@
 //! The "Send to..." dialog of "Open with" and `zalor file...` launches: pick the chats that get
 //! the files. The files then go the way dropped files do (`AttachUi::send_paths`).
 
-use crate::components::button::Button;
+use crate::components::dialog::Footer;
 use crate::tokens::{pad, space};
 use std::path::PathBuf;
 
-use egui::{Align, Context, Layout, RichText, Ui, vec2};
+use egui::{Context, RichText, Ui};
 use zalor_model::{ConvId, State};
 
 use crate::forward_dialog::candidates;
@@ -93,10 +93,16 @@ impl SendToDialog {
     }
 
     pub fn show(&mut self, ctx: &Context, state: &State) -> SendToOutcome {
-        let (send, closed) =
-            modal::show(ctx, "zalor-send-to", t("sendto.title"), 420.0, true, |ui| {
-                self.body(ui, state)
-            });
+        let (send, closed) = modal::show_form(
+            ctx,
+            "zalor-send-to",
+            t("sendto.title"),
+            420.0,
+            true,
+            self,
+            |ui, this| this.body(ui, state),
+            |ui, this| this.footer(ui),
+        );
         if send && !self.picked.is_empty() {
             SendToOutcome::Send(self.picked.iter().map(ConvId::new).collect())
         } else if closed {
@@ -133,9 +139,8 @@ impl SendToDialog {
         files.into_iter().chain(text).collect::<Vec<_>>().join("\n")
     }
 
-    fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
+    fn body(&mut self, ui: &mut Ui, state: &State) {
         let p = theme::palette(ui);
-        let mut send = false;
         ui.add_space(space::L);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(pad::XL, 0))
@@ -159,28 +164,19 @@ impl SendToDialog {
             300.0,
         );
         ui.separator();
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 44.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.add_space(space::XL);
-                if Button::primary(t("sendto.send"))
-                    .enabled(!self.picked.is_empty())
-                    .show(ui)
-                    .clicked()
-                {
-                    send = true;
-                }
-                ui.label(
-                    RichText::new(tf(
-                        "newgroup.selected",
-                        &[("n", &self.picked.len().to_string())],
-                    ))
-                    .color(p.text_secondary),
-                );
-            },
+    }
+
+    fn footer(&self, ui: &mut Ui) -> bool {
+        let n = tf(
+            "newgroup.selected",
+            &[("n", &self.picked.len().to_string())],
         );
-        send
+        Footer::new(t("sendto.send"))
+            .without_cancel()
+            .note(&n)
+            .enabled(!self.picked.is_empty())
+            .show(ui)
+            .is_some()
     }
 }
 

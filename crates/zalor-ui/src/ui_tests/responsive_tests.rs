@@ -637,9 +637,16 @@ fn out_of_reach(
     waiting.into_values().collect()
 }
 
+/// Files whose main buttons may be below the fold of their dialog, and why.
+pub(crate) const BELOW_THE_FOLD: &[(&str, &str)] = &[(
+    "settings/settings_ui.rs",
+    "a section's own button, down a settings page that is read by scrolling",
+)];
+
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
 /// each way, none of them past a side of the window, and those above or below it reached by
-/// scrolling. Once with the modifier keys named as on
+/// scrolling, and a dialog's main buttons in view without it
+/// ([`BELOW_THE_FOLD`] apart). Once with the modifier keys named as on
 /// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::os::OperatingSystem::{Mac, Nix};
@@ -657,10 +664,17 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
                 time: Some(f64::from(frame) / 10.0),
                 ..Default::default()
             };
+            crate::components::main_actions::clear();
             let mut output = ctx.run_ui(input, |ui| screen(ui));
             output.textures_delta.clear();
             update = output.platform_output.accesskit_update.or(update);
         }
+        let window = egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        let hidden = crate::components::main_actions::out_of_view(window, BELOW_THE_FOLD);
+        assert!(
+            hidden.is_empty(),
+            "{what} {width}x{height} {os:?}: below the fold {hidden:?}"
+        );
         let update = update.expect("an accessibility tree");
         let mut seen = 0;
         for (_, node, at) in pressables(&update) {
@@ -688,6 +702,17 @@ fn a_button_below_a_window_that_does_not_scroll_is_reported() {
     fits_a_finger("tall column", |ui| {
         ui.add_space(1100.0);
         ui.add_sized(vec2(100.0, 48.0), egui::Button::new("OK"));
+    });
+}
+
+#[test]
+#[should_panic(expected = "below the fold")]
+fn a_dialog_whose_main_button_scrolls_away_is_reported() {
+    fits_a_finger("long dialog", |ui| {
+        crate::modal::show(ui.ctx(), "long", "Long", 400.0, true, |ui| {
+            ui.add_space(1100.0);
+            crate::components::dialog::Footer::new("OK").show(ui)
+        });
     });
 }
 

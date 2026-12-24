@@ -601,9 +601,16 @@ impl AppLock {
         } else {
             (t("applock.title_set"), 404.0)
         };
-        let (out, closed) = modal::show(ctx, "zalor-app-lock", title, width, true, |ui| {
-            dialog.body(ui, locked_secs, busy)
-        });
+        let (out, closed) = modal::show_form(
+            ctx,
+            "zalor-app-lock",
+            title,
+            width,
+            true,
+            &mut *dialog,
+            |ui, dialog| dialog.body(ui, locked_secs),
+            |ui, dialog| dialog.footer(ui, locked_secs, busy),
+        );
         if out.submit {
             self.submit_dialog(user, store);
         }
@@ -669,9 +676,8 @@ struct DialogOut {
 }
 
 impl Dialog {
-    fn body(&mut self, ui: &mut Ui, locked_secs: Option<u64>, busy: bool) -> DialogOut {
+    fn body(&mut self, ui: &mut Ui, locked_secs: Option<u64>) {
         let p = theme::palette(ui);
-        let mut out = DialogOut::default();
         egui::Frame::new()
             .inner_margin(egui::Margin::same(pad::XL))
             .show(ui, |ui| {
@@ -718,30 +724,33 @@ impl Dialog {
                         .color(p.error),
                     );
                 }
-                ui.add_space(space::L);
-                let ready = !busy
-                    && locked_secs.is_none()
-                    && is_well_formed(&self.first)
-                    && (self.remove || is_well_formed(&self.again));
-                let label = if self.remove {
-                    t("applock.btn_remove")
-                } else {
-                    t("applock.btn_set")
-                };
-                let mut footer = Footer::new(label).enabled(ready);
-                if self.remove {
-                    footer = footer.danger();
-                }
-                match footer.show(ui) {
-                    Some(Choice::Confirm) => out.submit = true,
-                    Some(Choice::Cancel) => out.cancel = true,
-                    None => {}
-                }
-                // Enter confirms, as `_onKeyPress` does when the button is enabled.
-                if ready && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    out.submit = true;
-                }
             });
+    }
+
+    fn footer(&mut self, ui: &mut Ui, locked_secs: Option<u64>, busy: bool) -> DialogOut {
+        let mut out = DialogOut::default();
+        let ready = !busy
+            && locked_secs.is_none()
+            && is_well_formed(&self.first)
+            && (self.remove || is_well_formed(&self.again));
+        let label = if self.remove {
+            t("applock.btn_remove")
+        } else {
+            t("applock.btn_set")
+        };
+        let mut footer = Footer::new(label).enabled(ready);
+        if self.remove {
+            footer = footer.danger();
+        }
+        match footer.show(ui) {
+            Some(Choice::Confirm) => out.submit = true,
+            Some(Choice::Cancel) => out.cancel = true,
+            None => {}
+        }
+        // Enter confirms, as `_onKeyPress` does when the button is enabled.
+        if ready && ui.input(|i| i.key_pressed(Key::Enter)) {
+            out.submit = true;
+        }
         out
     }
 

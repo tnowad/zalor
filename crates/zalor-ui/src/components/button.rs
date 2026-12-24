@@ -24,9 +24,13 @@ pub struct Button<'a> {
     enabled: bool,
     full_width: bool,
     one_line: bool,
+    /// Where it was made, and whether it is what its dialog is for: a test keeps those in view.
+    #[cfg(test)]
+    pub(super) origin: (&'static std::panic::Location<'static>, bool),
 }
 
 impl<'a> Button<'a> {
+    #[cfg_attr(test, track_caller)]
     pub fn new(kind: ButtonKind, label: &'a str) -> Self {
         Self {
             label,
@@ -34,21 +38,27 @@ impl<'a> Button<'a> {
             enabled: true,
             full_width: false,
             one_line: false,
+            #[cfg(test)]
+            origin: (std::panic::Location::caller(), kind == ButtonKind::Primary),
         }
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn primary(label: &'a str) -> Self {
         Self::new(ButtonKind::Primary, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn secondary(label: &'a str) -> Self {
         Self::new(ButtonKind::Secondary, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn danger(label: &'a str) -> Self {
         Self::new(ButtonKind::Danger, label)
     }
 
+    #[cfg_attr(test, track_caller)]
     pub fn text(label: &'a str) -> Self {
         Self::new(ButtonKind::Text, label)
     }
@@ -106,7 +116,13 @@ impl Widget for Button<'_> {
         .min_size(vec2(width, height));
         // The accent ring egui draws on focus does not show on a button filled with the accent.
         let ring = (self.kind == ButtonKind::Primary).then_some(p.on_primary);
+        #[cfg(test)]
+        let (origin, label_shown) = (self.origin, self.label);
         let ringed = |ui: &Ui, response: Response| {
+            #[cfg(test)]
+            if origin.1 {
+                crate::components::main_actions::record(ui, origin.0, label_shown, response.rect);
+            }
             if let Some(colour) = ring {
                 let rect = response.rect.shrink(1.0);
                 crate::components::focus_ring(ui, &response, rect, radius::SMALL, colour);

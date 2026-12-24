@@ -1,17 +1,17 @@
 //! The "Forward message" dialog: pick any number of conversations, add an optional note, send.
 
-use egui::{Align, Context, Layout, RichText, Ui, vec2};
+use egui::{Context, RichText, Ui};
 use zalor_model::text::matches_search;
 use zalor_model::{ConvId, ConversationKind, MessageBody, State};
 
-use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog;
+use crate::components::dialog::Footer;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::tokens::{size, space};
-use crate::{input_mode, modal, theme};
+use crate::tokens::space;
+use crate::{modal, theme};
 
 /// What the dialog asks for when Forward is clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,13 +116,15 @@ impl ForwardDialog {
     /// Shows the dialog. Returns the request when Forward was clicked, and whether the dialog
     /// is done.
     pub fn show(&mut self, ctx: &Context, state: &State) -> (Option<ForwardRequest>, bool) {
-        let (send, closed) = modal::show(
+        let (send, closed) = modal::show_form(
             ctx,
             "zalor-forward",
             t("chat.forward_title"),
             420.0,
             true,
-            |ui| self.body(ui, state),
+            self,
+            |ui, this| this.body(ui, state),
+            |ui, this| this.footer(ui),
         );
         if send {
             (Some(self.request()), true)
@@ -131,9 +133,8 @@ impl ForwardDialog {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
+    fn body(&mut self, ui: &mut Ui, state: &State) {
         let p = theme::palette(ui);
-        let mut send = false;
         ui.add_space(space::L);
         if self.uids.len() > 1 {
             ui.horizontal(|ui| {
@@ -148,11 +149,11 @@ impl ForwardDialog {
         } else if let Some(m) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) {
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);
-                ui.label(
-                    RichText::new(crate::call_text::localize(&m.body.preview_text()))
-                        .color(p.text_secondary)
-                        .italics(),
-                );
+                // Cut short: a long line would widen the dialog past the window.
+                let preview = RichText::new(crate::call_text::localize(&m.body.preview_text()))
+                    .color(p.text_secondary)
+                    .italics();
+                ui.add(egui::Label::new(preview).truncate());
             });
             ui.add_space(space::S);
         }
@@ -186,23 +187,19 @@ impl ForwardDialog {
                 .hint(t("chat.forward_note"))
                 .show(ui);
         });
-        let height = input_mode::target(ui.ctx(), size::BUTTON) + space::L;
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), height),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.add_space(space::XL);
-                send = Button::primary(t("chat.forward"))
-                    .enabled(!self.picked.is_empty())
-                    .show(ui)
-                    .clicked();
-                let n = self.picked.len().to_string();
-                ui.label(
-                    RichText::new(tf("newgroup.selected", &[("n", &n)])).color(p.text_secondary),
-                );
-            },
+    }
+
+    fn footer(&self, ui: &mut Ui) -> bool {
+        let n = tf(
+            "newgroup.selected",
+            &[("n", &self.picked.len().to_string())],
         );
-        send
+        Footer::new(t("chat.forward"))
+            .without_cancel()
+            .note(&n)
+            .enabled(!self.picked.is_empty())
+            .show(ui)
+            .is_some()
     }
 }
 

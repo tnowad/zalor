@@ -88,12 +88,12 @@ impl MsgDialog {
             }
             Kind::Report { reason, text } => {
                 let uid = self.uid;
-                let (send, closed) = modal::show(
+                let (send, closed) = crate::row_dialogs::report_dialog(
                     ctx,
                     "zalor-msg-report",
-                    t("row.report"),
-                    420.0,
-                    true,
+                    state,
+                    reason,
+                    text,
                     |ui| {
                         ui.add_space(space::M);
                         ui.horizontal(|ui| {
@@ -104,7 +104,6 @@ impl MsgDialog {
                                 ui.label(excerpt(message));
                             });
                         });
-                        crate::row_dialogs::report_body(ui, state, reason, text)
                     },
                 );
                 let request = if closed {

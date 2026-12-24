@@ -83,6 +83,51 @@ pub fn show_pinned<T>(
     )
 }
 
+/// [`show_pinned`] for a form: `body` and `footer` take turns with `state`, and what `footer`
+/// returns comes back (usually what [`crate::components::dialog::Footer::show`] says).
+#[expect(clippy::too_many_arguments, reason = "a modal's parts")]
+pub fn show_form<S: ?Sized, T: Default>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    closable: bool,
+    state: &mut S,
+    body: impl FnOnce(&mut Ui, &mut S),
+    footer: impl FnOnce(&mut Ui, &mut S) -> T,
+) -> (T, bool) {
+    let header = Header::Bar;
+    show_form_with(ctx, id, title, width, closable, header, state, body, footer)
+}
+
+/// [`show_form`] with a choice of [`Header`].
+#[expect(clippy::too_many_arguments, reason = "a modal's parts")]
+pub fn show_form_with<S: ?Sized, T: Default>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    closable: bool,
+    header: Header,
+    state: &mut S,
+    body: impl FnOnce(&mut Ui, &mut S),
+    footer: impl FnOnce(&mut Ui, &mut S) -> T,
+) -> (T, bool) {
+    let state = std::cell::RefCell::new(state);
+    let mut out = T::default();
+    let ((), closed) = card(
+        ctx,
+        id,
+        title,
+        width,
+        closable,
+        header,
+        |ui, _| body(ui, &mut state.borrow_mut()),
+        Some(|ui: &mut Ui| out = footer(ui, &mut state.borrow_mut())),
+    );
+    (out, closed)
+}
+
 #[expect(clippy::too_many_arguments, reason = "the two entry points' parts")]
 fn card<T>(
     ctx: &Context,

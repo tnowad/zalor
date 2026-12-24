@@ -14,7 +14,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `style/tokens
 | An icon on its own | `IconButton::new(glyph, hint)`, `::painted(hint, paint)` for a drawn icon; `.round()`; `.overlay()` on pictures and video; `.thin(size)` in headers and toolbars |
 | A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons, `.avatar_sized` for a shorter row |
 | "Are you sure?" and other one-action dialogs | `ConfirmDialog::new(id, title, confirm)`, `.danger()`, `.busy()` |
-| The Cancel / OK row of a longer modal | `Footer::new(confirm)` inside `modal::show` |
+| The Cancel / OK row of a longer modal | `Footer::new(confirm)` in the footer of `modal::show_form`, which stays in view while the form scrolls |
 | A titled group on a settings page | `section::card(ui, title, ..)` |
 | The card a page's list fills | `section::page_card` |
 | A title inside a card; a title with actions | `section::title`; `section::header` |
@@ -75,7 +75,10 @@ The composer and message bubbles have no component.
   listed there, a count per file with the reason. A `const` holding a number counts where it
   is given as a font size, gap or radius, in a second list in that file: keep those for the
   geometry of one drawing.
-- A dialog whose buttons must stay on screen uses `modal::show_pinned` and `dialog::Footer`.
+- A dialog's main buttons stay in view: put them in the footer of `modal::show_form` (a form
+  and its `dialog::Footer`) or `modal::show_pinned`; `ConfirmDialog` does. The size tests
+  (`fits_a_finger`) fail on a primary button or a `Footer` that only scrolling reaches, but for
+  the files listed there with a reason.
 
 ## Touch and size
 

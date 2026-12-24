@@ -158,3 +158,13 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
         ui.add_space(space::XS);
     });
 }
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn the_introduction_keeps_its_button_in_view() {
+        crate::responsive_tests::fits_a_finger("encryption introduction", |ui| {
+            super::intro(ui.ctx());
+        });
+    }
+}

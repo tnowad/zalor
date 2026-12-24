@@ -1,8 +1,8 @@
 //! "Add members to the call" (Zalo PC's `GROUP_CALL` picker with `isAddUser`): the group's
 //! members who are not in the running group call, to tick and ring.
 
-use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
+use crate::components::dialog::Footer;
 use crate::components::text_field::TextField;
 use crate::tokens::space;
 use egui::{Context, ScrollArea};
@@ -39,16 +39,17 @@ impl AddPicker {
         let free = free_places(call);
         let candidates = state.group_call_candidates();
         self.picked.retain(|u| candidates.contains(u));
-        let (confirmed, closed) = modal::show(
+        let (confirmed, closed) = modal::show_form(
             ctx,
             "zalor-call-add",
             t("group_call.add_title"),
             360.0,
             true,
-            |ui| {
+            self,
+            |ui, this| {
                 let p = theme::palette(ui);
                 ui.add_space(space::M);
-                TextField::search("call-add-search", &mut self.search)
+                TextField::search("call-add-search", &mut this.search)
                     .hint(t("group_call.add_search"))
                     .show(ui);
                 ui.add_space(space::M);
@@ -58,24 +59,24 @@ impl AddPicker {
                 let scrolled = ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     for user in &candidates {
                         let name = state.display_name(user);
-                        if !self.search.trim().is_empty() && !matches_search(name, &self.search) {
+                        if !this.search.trim().is_empty() && !matches_search(name, &this.search) {
                             continue;
                         }
-                        let on = self.picked.contains(user);
-                        let room = on || self.picked.len() < free;
+                        let on = this.picked.contains(user);
+                        let room = on || this.picked.len() < free;
                         let id = egui::Id::unique(("call-add", user));
                         let row = Checkbox::new(id, on, name).enabled(room);
                         if row.show_row(ui, None).clicked() {
                             if on {
-                                self.picked.retain(|u| u != user);
+                                this.picked.retain(|u| u != user);
                             } else {
-                                self.picked.push(user.clone());
+                                this.picked.push(user.clone());
                             }
                         }
                     }
                 });
                 finger_scroll(ui, &scrolled);
-                if self.picked.len() >= free {
+                if this.picked.len() >= free {
                     ui.colored_label(
                         p.text_secondary,
                         tf(
@@ -84,11 +85,13 @@ impl AddPicker {
                         ),
                     );
                 }
-                ui.add_space(space::M);
-                Button::primary(t("group_call.add_confirm"))
-                    .enabled(!self.picked.is_empty())
+            },
+            |ui, this| {
+                Footer::new(t("group_call.add_confirm"))
+                    .without_cancel()
+                    .enabled(!this.picked.is_empty())
                     .show(ui)
-                    .clicked()
+                    .is_some()
             },
         );
         if confirmed || closed {

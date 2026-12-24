@@ -1,6 +1,8 @@
 //! Headless tests that drive whole screens. A module's own tests stay beside it.
 
 #[cfg(test)]
+pub(crate) mod dialog_size_tests;
+#[cfg(test)]
 pub(crate) mod hidden_filter_tests;
 #[cfg(test)]
 pub(crate) mod leftover_size_tests;

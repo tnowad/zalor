@@ -697,7 +697,7 @@ impl TodoUi {
         let state = core.state();
         let mut submit = false;
         let mut cancel = false;
-        let ((), closed) = modal::show(
+        let (choice, closed) = modal::show_form(
             ctx,
             "zalor-todo-editor",
             if ed.editing.is_some() {
@@ -707,7 +707,8 @@ impl TodoUi {
             },
             460.0,
             true,
-            |ui| {
+            &mut ed,
+            |ui, ed| {
                 dialog::body(ui, |ui| {
                     let p = theme::palette(ui);
                     // An existing task stays in its chat.
@@ -783,22 +784,23 @@ impl TodoUi {
                         ui.label(RichText::new(problem_text(problem)).small().color(p.error));
                     }
                 });
+            },
+            |ui, ed| {
                 let label = if ed.editing.is_some() {
                     t("common.save")
                 } else {
                     t("todo.assign")
                 };
-                let choice = Footer::new(label)
+                Footer::new(label)
                     .enabled(!state.todo().is_creating())
-                    .show(ui);
-                match choice {
-                    Some(Choice::Confirm) => submit = true,
-                    Some(Choice::Cancel) => cancel = true,
-                    None => {}
-                }
-                ui.add_space(space::L);
+                    .show(ui)
             },
         );
+        match choice {
+            Some(Choice::Confirm) => submit = true,
+            Some(Choice::Cancel) => cancel = true,
+            None => {}
+        }
         if closed || cancel {
             return;
         }

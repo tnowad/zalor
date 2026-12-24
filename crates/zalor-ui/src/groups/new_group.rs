@@ -154,13 +154,15 @@ impl NewGroupDialog {
             }
         }
         self.seed(state);
-        let (create, closed) = modal::show(
+        let (create, closed) = modal::show_form(
             ctx,
             "zalor-new-group",
             t("chats.create_group"),
             420.0,
             true,
-            |ui| self.body(ui, state),
+            self,
+            |ui, this| this.body(ui, state),
+            |ui, this| this.footer(ui),
         );
         if !create {
             return (None, closed);
@@ -178,8 +180,7 @@ impl NewGroupDialog {
         (Some(group), true)
     }
 
-    fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
-        let p = theme::palette(ui);
+    fn body(&mut self, ui: &mut Ui, state: &State) {
         ui.add_space(space::L);
         pad(ui, |ui| {
             ui.horizontal(|ui| {
@@ -221,6 +222,10 @@ impl NewGroupDialog {
         ui.add_space(space::S);
         ui.separator();
         self.people(ui, state);
+    }
+
+    fn footer(&self, ui: &mut Ui) -> bool {
+        let p = theme::palette(ui);
         ui.separator();
         let problem = self.request().problem();
         if let Some(e) = self
@@ -239,14 +244,12 @@ impl NewGroupDialog {
             "newgroup.selected",
             &[("n", &self.picked.len().to_string())],
         );
-        let create = Footer::new(t("chats.create_group"))
+        Footer::new(t("chats.create_group"))
             .without_cancel()
             .note(&note)
             .enabled(problem.is_none())
             .show(ui)
-            .is_some();
-        ui.add_space(space::M);
-        create
+            .is_some()
     }
 
     /// The picked people, each removable.

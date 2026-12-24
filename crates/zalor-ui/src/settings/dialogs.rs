@@ -2,6 +2,7 @@
 //! [`modal`] frame.
 
 use crate::components::button::Button;
+use crate::components::dialog::{Choice, Footer};
 use crate::components::dropdown::Dropdown;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
@@ -100,18 +101,21 @@ pub fn show(
     match *dialog {
         None => {}
         Some(Dialog::Account) => {
-            let mut settings = false;
-            let ((), closed) = modal::show_with(
+            let (pressed, closed) = modal::show_form_with(
                 ctx,
                 "zalor-account",
                 t("account.title"),
                 400.0,
                 true,
                 modal::Header::BarPlain,
-                |ui| {
-                    account(ui, state, &mut actions, &mut settings);
-                },
+                &mut actions,
+                |ui, actions| account(ui, state, actions),
+                |ui, _| account_buttons(ui, state),
             );
+            let settings = pressed == Some(Choice::Cancel);
+            if pressed == Some(Choice::Confirm) {
+                actions.push(DialogAction::Logout);
+            }
             if closed || !actions.is_empty() {
                 *dialog = None;
             }
@@ -203,7 +207,7 @@ pub fn session_expired(ctx: &Context) -> Option<Expired> {
     choice
 }
 
-fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings: &mut bool) {
+fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
     let p = theme::palette(ui);
     let Some(account) = state.account() else {
         ui.label(t("account.not_signed_in"));
@@ -276,22 +280,22 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
             field(ui, t("account.user_id"), account.user_id.as_str());
             profile_fields(ui, state, actions);
         });
+}
+
+/// Settings and Log out, under the account's fields. Log out confirms; the other button is
+/// Settings.
+fn account_buttons(ui: &mut Ui, state: &State) -> Option<Choice> {
+    state.account()?;
+    let p = theme::palette(ui);
+    let settings = format!("{} {}", icons::GEAR_SIX, t("rail.settings"));
+    let log_out = format!("{} {}", icons::SIGN_OUT, t("account.log_out"));
     ui.painter()
         .hline(ui.max_rect().x_range(), ui.cursor().min.y, (1.0, p.divider));
-    egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(pad::XL, pad::M))
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let label = format!("{} {}", icons::GEAR_SIX, t("rail.settings"));
-                if Button::secondary(&label).show(ui).clicked() {
-                    *settings = true;
-                }
-                let label = format!("{} {}", icons::SIGN_OUT, t("account.log_out"));
-                if Button::danger(&label).show(ui).clicked() {
-                    actions.push(DialogAction::Logout);
-                }
-            });
-        });
+    ui.add_space(space::M);
+    Footer::new(&log_out)
+        .danger()
+        .cancel_label(&settings)
+        .show(ui)
 }
 
 /// The cover's height, and the avatar's diameter, in the account modal.

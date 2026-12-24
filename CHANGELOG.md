@@ -53,6 +53,10 @@
   one line.
 - The note on a pinned message that is not loaded, the reactions title, "You" in search results
   and the screen capture's errors are in the app's language.
+- The main buttons of dialogs (Create Poll, Log out in Account, Forward, Save and the like) stay
+  in view while the form above them scrolls, also on a phone held sideways. A contact's profile has
+  Message (or Accept, or Send request) at its foot.
+- Forwarding a long message no longer pushes the dialog's buttons off the window.
 
 ## 0.1.1-nightly.20261224.1
 

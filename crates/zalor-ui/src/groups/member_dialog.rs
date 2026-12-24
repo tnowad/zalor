@@ -62,13 +62,15 @@ impl AddMemberDialog {
     /// Shows the dialog. Returns the people to add when Add was clicked, and whether the dialog
     /// is done.
     pub fn show(&mut self, ctx: &Context, state: &State) -> (Option<Vec<UserId>>, bool) {
-        let (add, closed) = modal::show(
+        let (add, closed) = modal::show_form(
             ctx,
             "zalor-add-members",
             t("info.add_members"),
             420.0,
             true,
-            |ui| self.body(ui, state),
+            self,
+            |ui, this| this.body(ui, state),
+            |ui, this| this.footer(ui),
         );
         if add {
             (Some(self.picked()), true)
@@ -77,7 +79,7 @@ impl AddMemberDialog {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
+    fn body(&mut self, ui: &mut Ui, state: &State) {
         ui.add_space(space::L);
         picker::search_field(ui, &mut self.search, t("chat.add_members_search"));
         if let Some(found) = self.phones.answer(state) {
@@ -103,19 +105,20 @@ impl AddMemberDialog {
             "zalor-add-members-list",
             picker::list_height(ui, 72.0, 320.0),
         );
+    }
+
+    fn footer(&self, ui: &mut Ui) -> bool {
         ui.separator();
         let note = tf(
             "newgroup.selected",
             &[("n", &self.picked.len().to_string())],
         );
-        let add = Footer::new(t("common.add"))
+        Footer::new(t("common.add"))
             .without_cancel()
             .note(&note)
             .enabled(!self.picked.is_empty())
             .show(ui)
-            .is_some();
-        ui.add_space(space::M);
-        add
+            .is_some()
     }
 }
 

@@ -174,8 +174,7 @@ fn people_and_group_pickers() {
     only_shown(
         "add to group (row menu)",
         &painted(|ui| {
-            let peer = UserId::new("x");
-            crate::row_dialogs::add_to_group_body(ui, &s, &peer, &mut search, &mut picked);
+            crate::row_dialogs::add_to_group_body(ui, &s, &mut search, &mut picked);
         }),
     );
     let mut view = crate::privacy_ui::PrivacyView {

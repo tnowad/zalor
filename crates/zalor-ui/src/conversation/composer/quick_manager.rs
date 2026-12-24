@@ -16,7 +16,7 @@ use zalor_model::{QuickError, QuickMessage, QuickOp, State};
 
 use super::{ComposerOutput, Request};
 use crate::components::button::Button;
-use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::loading;
@@ -283,8 +283,7 @@ impl Manager {
         } else {
             t("qm.form_create")
         };
-        let mut save = false;
-        let ((), closed) = modal::show(ctx, "zalor-quick-form", title, 380.0, !busy, |ui| {
+        let form_body = |ui: &mut egui::Ui, form: &mut Form| {
             let p = theme::palette(ui);
             egui::Frame::new()
                 .inner_margin(egui::Margin::same(pad::XL))
@@ -346,20 +345,30 @@ impl Manager {
                         ui.add_space(space::XS);
                         ui.label(RichText::new(error).small().color(p.error));
                     }
-                    ui.add_space(space::M);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if form.id.is_some() {
-                            t("common.save")
-                        } else {
-                            t("qm.create")
-                        };
-                        let ok = can_save(&form.keyword, &form.content, form.media) && !busy;
-                        if Button::primary(label).enabled(ok).show(ui).clicked() {
-                            save = true;
-                        }
-                    });
                 });
-        });
+        };
+        let (save, closed) = modal::show_form(
+            ctx,
+            "zalor-quick-form",
+            title,
+            380.0,
+            !busy,
+            &mut *form,
+            form_body,
+            |ui, form| {
+                let label = if form.id.is_some() {
+                    t("common.save")
+                } else {
+                    t("qm.create")
+                };
+                let ok = can_save(&form.keyword, &form.content, form.media) && !busy;
+                Footer::new(label)
+                    .without_cancel()
+                    .enabled(ok)
+                    .show(ui)
+                    .is_some()
+            },
+        );
         if save {
             self.waiting = true;
             out.push(ComposerOutput::Quick(QuickAction::Save {
@@ -414,5 +423,26 @@ mod tests {
         assert!(can_save("hi", "", true));
         assert_eq!(first_line("a\nb"), "a");
         assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn the_form_keeps_its_button_in_view() {
+        let state = crate::responsive_tests::signed_in_state();
+        let mut manager = Manager {
+            open: true,
+            form: Some(Form {
+                id: None,
+                keyword: "hi".into(),
+                content: "A greeting that goes on. ".repeat(40),
+                media: false,
+                tip: true,
+                error: None,
+                focus: false,
+            }),
+            ..Manager::default()
+        };
+        crate::responsive_tests::fits_a_finger("quick message form", |ui| {
+            manager.show(ui, &state, &mut Vec::new());
+        });
     }
 }

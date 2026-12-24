@@ -24,7 +24,7 @@ use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::touch_rows;
 use crate::keyboard::Kind;
-use crate::tokens::{pad, radius};
+use crate::tokens::radius;
 use crate::tokens::{size, space, text};
 use chrono::{Datelike, Local, NaiveDate};
 use egui::{
@@ -563,8 +563,9 @@ fn footer(ui: &mut Ui, form: &PollForm, enabled: bool) -> (bool, bool, bool) {
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(line, 0.0, p.divider);
     let mut clicked = (false, false, false);
+    ui.add_space(space::L);
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(SIDE as i8, pad::L))
+        .inner_margin(egui::Margin::symmetric(SIDE as i8, 0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 clicked.0 = IconButton::new(icons::GEAR_SIX, t("tools.settings"))
@@ -584,8 +585,8 @@ fn footer(ui: &mut Ui, form: &PollForm, enabled: bool) -> (bool, bool, bool) {
     clicked
 }
 
-/// Draws the dialog body. Returns what it decided.
-pub(super) fn show(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) -> Outcome {
+/// Draws the dialog's scrolling body.
+pub(super) fn show(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(SIDE as i8, 0))
@@ -610,6 +611,11 @@ pub(super) fn show(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timesta
                 }
             }
         });
+}
+
+/// Draws the dialog's footer. Returns what it decided.
+pub(super) fn buttons(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) -> Outcome {
+    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
     let (gear, cancel, create) = footer(ui, form, ready(form));
     if gear {
         form.settings_open = !form.settings_open;

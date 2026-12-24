@@ -120,13 +120,14 @@ impl AutoReplyUi {
         if !self.open {
             return;
         }
-        let ((), closed) = modal::show(
+        let ((), closed) = modal::show_form(
             ctx,
             "zalor-auto-reply",
             t("autoreply.title"),
             460.0,
             true,
-            |ui| {
+            &mut (&mut *self, &mut *core),
+            |ui, (this, core)| {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::same(pad::XL))
                     .show(ui, |ui| {
@@ -134,12 +135,19 @@ impl AutoReplyUi {
                             let p = theme::palette(ui);
                             ui.label(RichText::new(why).small().color(p.error));
                         }
-                        if self.editor.is_some() {
-                            self.editor_page(ui, core);
+                        if this.editor.is_some() {
+                            this.editor_page(ui, core);
                         } else {
-                            self.list_page(ui, core);
+                            this.list_page(ui, core);
                         }
                     });
+            },
+            |ui, (this, core)| {
+                if this.editor.is_some() {
+                    this.editor_buttons(ui, core);
+                } else {
+                    this.list_button(ui, core);
+                }
             },
         );
         if closed {
@@ -210,20 +218,31 @@ impl AutoReplyUi {
             }
         });
         finger_scroll(ui, &scrolled);
-        ui.add_space(space::M);
-        if Button::primary(t("autoreply.create")).show(ui).clicked() {
-            // `createNewRule`: ten minutes from now to an hour from now.
-            let now = time_fmt::now().millis();
-            self.editor = Some(editor_of(ReplyRule {
-                enable: true,
-                start: now + 600_000,
-                end: now + 3_600_000,
-                ..ReplyRule::default()
-            }));
-        }
         if let Some(command) = command {
             send(core, command);
         }
+    }
+
+    /// The list page's button: a new rule.
+    fn list_button(&mut self, ui: &mut Ui, core: &ModelCore) {
+        let replies = core.state().auto_replies();
+        if replies.failed() || !replies.is_loaded() {
+            return;
+        }
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(pad::XL, 0))
+            .show(ui, |ui| {
+                if Button::primary(t("autoreply.create")).show(ui).clicked() {
+                    // `createNewRule`: ten minutes from now to an hour from now.
+                    let now = time_fmt::now().millis();
+                    self.editor = Some(editor_of(ReplyRule {
+                        enable: true,
+                        start: now + 600_000,
+                        end: now + 3_600_000,
+                        ..ReplyRule::default()
+                    }));
+                }
+            });
     }
 
     fn editor_page(&mut self, ui: &mut Ui, core: &mut ModelCore) {
@@ -267,7 +286,14 @@ impl AutoReplyUi {
         if let Some(problem) = ed.problem {
             ui.label(RichText::new(problem).small().color(p.error));
         }
-        ui.add_space(space::M);
+        self.editor = Some(ed);
+    }
+
+    /// Cancel and Save under the editor.
+    fn editor_buttons(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let Some(mut ed) = self.editor.take() else {
+            return;
+        };
         let busy = core.state().auto_replies().is_busy();
         let choice = Footer::new(t("common.save")).enabled(!busy).show(ui);
         if choice == Some(Choice::Cancel) {

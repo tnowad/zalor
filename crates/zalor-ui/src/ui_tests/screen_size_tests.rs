@@ -167,10 +167,15 @@ fn alone(size: Vec2, mut draw: impl FnMut(&Context)) -> egui::FullOutput {
             time: Some(f64::from(frame) / 30.0),
             ..Default::default()
         };
+        crate::components::main_actions::clear();
         let mut output = ctx.run_ui(input, |ui| draw(ui.ctx()));
         output.textures_delta.clear();
         last = Some(output);
     }
+    let window = Rect::from_min_size(Pos2::ZERO, size);
+    let below = crate::responsive_tests::BELOW_THE_FOLD;
+    let hidden = crate::components::main_actions::out_of_view(window, below);
+    assert!(hidden.is_empty(), "{size:?}: below the fold {hidden:?}");
     last.unwrap()
 }
 

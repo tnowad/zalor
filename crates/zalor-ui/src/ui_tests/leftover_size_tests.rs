@@ -209,9 +209,8 @@ fn the_report_and_task_dialogs_fit_a_finger() {
     let mut reason = zalor_model::ReportReason::Other;
     let mut text = "What happened, at some length. ".repeat(8);
     fits_a_finger("report", |ui| {
-        crate::modal::show(ui.ctx(), "report-size", "Report", 380.0, true, |ui| {
-            crate::row_dialogs::report_body(ui, &state, &mut reason, &mut text)
-        });
+        let (ctx, id) = (ui.ctx(), "report-size");
+        crate::row_dialogs::report_dialog(ctx, id, &state, &mut reason, &mut text, |_| {});
     });
 
     let (model, _commands) = crate::responsive_tests::signed_in_model();
