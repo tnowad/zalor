@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 use zalo_client::Transport;
 use zalor_model::ClientEvent;
 
+use super::map::now_ms;
 use super::platform::Platform;
 use super::{Live, download_index};
 
@@ -261,10 +262,6 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             ClientEvent::FileFailed { url, reason }
         }
     });
-}
-
-fn now_ms() -> u64 {
-    u64::try_from(super::map::now().millis()).unwrap_or(0)
 }
 
 /// Tells the UI which downloads of earlier sessions are still there.

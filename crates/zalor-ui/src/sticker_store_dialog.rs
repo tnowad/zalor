@@ -93,11 +93,12 @@ impl StickerStoreDialog {
         if self.page == Page::Store {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
-                ui.add(
+                let field = ui.add(
                     egui::TextEdit::singleline(&mut self.filter)
                         .hint_text(t("sticker.store_search"))
                         .desired_width(380.0),
                 );
+                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
             });
         }
         let Some(packs) = packs else {

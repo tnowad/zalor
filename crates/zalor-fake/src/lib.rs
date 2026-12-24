@@ -6,21 +6,17 @@
 //! app drives it with tokio, the web build with `wasm_bindgen_futures::spawn_local`; [`rt`] hides
 //! the difference (spawn, sleep and the wall clock all behave differently on `wasm32`).
 
-mod account_security;
+mod account;
 mod attach;
-mod auto_reply;
 pub mod backend;
-mod catalog;
+mod business;
+mod chat_extras;
 mod contacts;
 mod fake;
 mod group_admin;
-mod group_invite;
 mod password;
-mod privacy;
 pub mod rt;
 mod todo;
-mod translate;
-mod vanish;
 
 pub use backend::Backend;
 pub use fake::{FakeBackend, FakeScript};

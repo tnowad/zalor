@@ -12,6 +12,7 @@ use crate::components::text_field::TextField;
 use crate::tokens::space;
 use crate::group_invite as invite;
 use crate::i18n::{t, tf};
+use crate::keyboard::Kind;
 use crate::{modal, theme};
 
 pub struct LinkDialog {
@@ -77,7 +78,8 @@ impl LinkDialog {
             pad(ui, |ui| {
                 let mut shown = url.to_owned();
                 let label = format!("{} {}", glyphs::COPY, t("gadmin.copy_link"));
-                let copy = field_and_button(ui, "group-link-url", &mut shown, "", &label, true);
+                let field = TextField::new("group-link-url", &mut shown).kind(Kind::Code);
+                let copy = field_and_button(ui, field, &label, true);
                 if copy.1 {
                     ui.ctx().copy_text(url.to_owned());
                     self.copied = true;
@@ -244,14 +246,11 @@ impl JoinDialog {
         }
         ui.add_space(12.0);
         pad(ui, |ui| {
-            let (field, pressed) = field_and_button(
-                ui,
-                "group-join-link",
-                &mut self.input,
-                t("gadmin.join_hint"),
-                t("gadmin.join_lookup"),
-                link.is_some(),
-            );
+            let input = TextField::new("group-join-link", &mut self.input)
+                .hint(t("gadmin.join_hint"))
+                .kind(Kind::Code);
+            let (field, pressed) =
+                field_and_button(ui, input, t("gadmin.join_lookup"), link.is_some());
             let go = pressed
                 || (field.lost_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -323,22 +322,19 @@ impl JoinDialog {
 /// field's response and whether the button was pressed.
 fn field_and_button(
     ui: &mut Ui,
-    id: &str,
-    value: &mut String,
-    hint: &str,
+    field: TextField<'_>,
     label: &str,
     enabled: bool,
 ) -> (egui::Response, bool) {
-    let field = |ui: &mut Ui, value: &mut String| TextField::new(id, value).hint(hint).show(ui);
     let button = |ui: &mut Ui| Button::secondary(label).enabled(enabled).show(ui).clicked();
     if ui.available_width() < 340.0 {
-        let response = field(ui, value);
+        let response = field.show(ui);
         (response, button(ui))
     } else {
         ui.horizontal(|ui| {
             let width = ui.available_width() - 130.0;
             let response = ui
-                .allocate_ui(egui::vec2(width, 0.0), |ui| field(ui, value))
+                .allocate_ui(egui::vec2(width, 0.0), |ui| field.show(ui))
                 .inner;
             (response, button(ui))
         })

@@ -16,6 +16,7 @@ use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::text_field::TextField;
 use crate::components::{loading, section};
+use crate::keyboard::Kind;
 use crate::tokens::{size, space, text};
 use crate::i18n::{t, tf};
 use crate::{avatar, icons, theme};
@@ -635,6 +636,7 @@ fn find_body(
             let field = |ui: &mut Ui, phone: &mut String| {
                 TextField::new("zalor-find-phone", phone)
                     .hint(t("contacts.phone_number"))
+                    .kind(Kind::Phone)
                     .show(ui)
             };
             let search = |ui: &mut Ui, phone: &str| {

@@ -1,6 +1,6 @@
 # Android requests behind the gap-list items (Zalo Android 26.12.01)
 
-Traces for the items in `docs/android/*.md` marked "not traced" or "shape not read". Static reading of the decompiled app only: nothing was run, no request was sent, no code or asset was copied. [C] = read directly in the code, [I] = inferred. File and line numbers are jadx output and only hold for this build.
+Traces for the items in `docs/android/open-items.md` marked "not traced" or "shape not read". Static reading of the decompiled app only: nothing was run, no request was sent, no code or asset was copied. [C] = read directly in the code, [I] = inferred. File and line numbers are jadx output and only hold for this build.
 
 ## Read this first
 
