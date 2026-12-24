@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.1.1-nightly.20261224.1
+
+Android and touch screens have not been tried on a real phone, and most of this has not been
+tried against live Zalo. No Android APK is attached: there is no release signing key yet.
+
+### Phone, tablet and desktop sizes
+- Narrow and short windows are usable throughout: chat list, conversation, composer, contacts,
+  groups, polls and reminders, settings, sign-in, search, My Documents and calls.
+- On phones, dialogs open as full-screen sheets, conversation details are a page with a back
+  button, and buttons that do not fit move into "More" menus.
+
+### Touch screens
+- Scroll lists, dialogs and messages with a finger; buttons and rows grow to finger size once you
+  touch the screen, and stay as before with a mouse.
+- Messages: swipe towards the middle to reply, long-press for the menu, "Select text" to copy part
+  of a message.
+- Pictures and videos: pinch or double-tap to zoom, swipe between pictures, swipe down to close,
+  double-tap a video to seek.
+
+### One shared look
+- Switches, checkboxes, radio buttons, dropdowns, text fields, buttons, list rows and empty states
+  now look and behave the same on every screen.
+- Better keyboard use: visible focus, Tab stops and accessible names on more controls.
+
+### Android
+- The app now signs in to your real account instead of showing made-up data. Signing in is likely
+  to end your desktop or web session.
+- Vietnamese typing (Telex, VNI), autocorrect and swipe typing, with a fitting keyboard for
+  search, phone numbers, dates and codes.
+- Background delivery (can be turned off in Settings) and notifications with reply, mark as read,
+  and accept or decline for calls.
+- Pick, save, open and share files, receive shares from other apps, copy and paste pictures.
+- Voice messages, call audio and the front or back camera. No screen sharing in calls.
+
+### Web build on phones
+- Fits phone screens and safe areas without page zoom or pull-to-refresh; the browser's Back goes
+  one level at a time. The web build is still a demo with made-up data.
+
+### App lock
+- A call can be ended, and a camera or screen being shared can be turned off, from the lock screen.
+- Keyboard and Back on the lock screen no longer act on what is behind it, and it scrolls in small
+  windows.
+
+### Downloads
+- A file gets its name only once it is complete, two files of the same name no longer overwrite or
+  open each other, and expiry or clean-up deletes only its own file.
+- Opening or playing a file that is still downloading waits for it instead of fetching a copy.
+- Windows device names (such as `CON`) are no longer used as file names.
+- Playback pauses when the sound device goes away.
+
+### Code
+- The large source files were split into feature folders, with no intended change in behaviour.
+
+### Known issues
+- On the desktop, "Accept" on a call notification answers the call while the app is locked.
+- A hidden chat can appear for a moment at startup.
+- Leaving a chat while recording a voice message can leave the microphone recording in the
+  background until you return to the chat or the recording is dropped. Send or discard the
+  recording before leaving. (Older than this release; a fix is in review.)
+
 ## 0.1.1-nightly.20261224
 
 Most of this has not been tried against live Zalo yet.
