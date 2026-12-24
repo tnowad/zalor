@@ -1,12 +1,18 @@
 //! The group's settings: name, description and photo, who may do what, membership approval,
 //! highlighted admin messages, history for new members and the join link.
 
-use egui::{Context, RichText, Ui, vec2};
+use egui::{Context, Id, RichText, Ui};
 use zalor_model::group_admin::{Action, GroupSettings};
 use zalor_model::{AdminCommand, ConvId, State};
 
-use super::{Out, Request, error_line, request};
+use super::{Out, Request, error_line, pad, request};
+use crate::components::button::Button;
+use crate::components::section;
+use crate::components::switch::Switch;
+use crate::components::text_area::TextArea;
+use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
+use crate::tokens::space;
 use crate::{modal, theme};
 
 pub struct SettingsDialog {
@@ -132,7 +138,6 @@ impl SettingsDialog {
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State, error: Option<&str>, out: &mut Out) {
-        let p = theme::palette(ui);
         let conv = self.conv.clone();
         let admin = state.may(&conv, Action::Manage);
         let may_info = state.may(&conv, Action::ChangeInfo);
@@ -142,155 +147,140 @@ impl SettingsDialog {
             .group_admin()
             .info(&conv)
             .map_or("", |i| i.description.as_str());
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         error_line(ui, error);
-        section_title(ui, t("gadmin.group_name"));
+        title(ui, t("gadmin.group_name"));
         pad(ui, |ui| {
-            ui.add_enabled(
-                may_info,
-                egui::TextEdit::singleline(&mut self.name).desired_width(ui.available_width()),
-            );
+            TextField::new("group-settings-name", &mut self.name)
+                .enabled(may_info)
+                .show(ui);
         });
-        section_title(ui, t("gadmin.group_description"));
+        title(ui, t("gadmin.group_description"));
         pad(ui, |ui| {
-            ui.add_enabled(
-                may_info,
-                egui::TextEdit::multiline(&mut self.description)
-                    .desired_rows(3)
-                    .desired_width(ui.available_width()),
-            );
+            let name = t("gadmin.group_description");
+            TextArea::new("group-settings-description", name, &mut self.description)
+                .enabled(may_info)
+                .show(ui);
         });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         pad(ui, |ui| {
-            let name_changed = self.name.trim() != current_name && !self.name.trim().is_empty();
-            let desc_changed = self.description != current_desc;
-            if ui
-                .add_enabled(
-                    may_info && (name_changed || desc_changed),
-                    egui::Button::new(RichText::new(t("common.save")).color(p.on_primary))
-                        .fill(p.primary),
-                )
-                .clicked()
-            {
-                if name_changed {
-                    out.admin.push(AdminCommand::Rename {
-                        conv: conv.clone(),
-                        name: self.name.trim().to_owned(),
-                    });
+            ui.horizontal_wrapped(|ui| {
+                let name_changed = self.name.trim() != current_name && !self.name.trim().is_empty();
+                let desc_changed = self.description != current_desc;
+                if Button::primary(t("common.save"))
+                    .enabled(may_info && (name_changed || desc_changed))
+                    .show(ui)
+                    .clicked()
+                {
+                    if name_changed {
+                        out.admin.push(AdminCommand::Rename {
+                            conv: conv.clone(),
+                            name: self.name.trim().to_owned(),
+                        });
+                    }
+                    if desc_changed {
+                        out.admin.push(AdminCommand::SetDescription {
+                            conv: conv.clone(),
+                            description: self.description.clone(),
+                        });
+                    }
                 }
-                if desc_changed {
-                    out.admin.push(AdminCommand::SetDescription {
-                        conv: conv.clone(),
-                        description: self.description.clone(),
-                    });
+                if Button::secondary(t("gadmin.change_photo"))
+                    .enabled(may_info)
+                    .show(ui)
+                    .clicked()
+                {
+                    out.pick_photo = true;
                 }
-            }
-            if ui
-                .add_enabled(may_info, egui::Button::new(t("gadmin.change_photo")))
-                .clicked()
-            {
-                out.pick_photo = true;
-            }
+            });
         });
         if !may_info {
             note(ui, t("gadmin.info_locked"));
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.separator();
-        section_title(ui, t("gadmin.members_may"));
+        title(ui, t("gadmin.members_may"));
         for toggle in Toggle::MEMBERS {
-            switch(ui, state, &conv, toggle, &settings, admin, out);
+            switch(ui, &conv, toggle, &settings, admin, out);
         }
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         ui.separator();
         for toggle in Toggle::OTHER {
-            switch(ui, state, &conv, toggle, &settings, admin, out);
+            switch(ui, &conv, toggle, &settings, admin, out);
         }
         self.link_row(ui, state, admin, out);
         if !admin {
             note(ui, t("gadmin.settings_locked"));
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 
     fn link_row(&self, ui: &mut Ui, state: &State, admin: bool, out: &mut Out) {
-        let link = state
+        let on = state
             .group_admin()
             .info(&self.conv)
-            .and_then(|i| i.link.clone());
-        let mut on = link.as_ref().is_some_and(|l| l.enabled);
-        let was = on;
+            .and_then(|i| i.link.as_ref())
+            .is_some_and(|l| l.enabled);
         pad(ui, |ui| {
-            if ui
-                .add_enabled(admin, egui::Checkbox::new(&mut on, t("gadmin.set_link")))
-                .changed()
-                && on != was
+            let id = Id::unique("gadmin-link-switch");
+            if Switch::new(id, on)
+                .enabled(admin)
+                .show_row(ui, t("gadmin.set_link"), None)
+                .clicked()
             {
                 out.admin.push(if on {
-                    AdminCommand::EnableLink {
+                    AdminCommand::DisableLink {
                         conv: self.conv.clone(),
                     }
                 } else {
-                    AdminCommand::DisableLink {
+                    AdminCommand::EnableLink {
                         conv: self.conv.clone(),
                     }
                 });
             }
-            if ui.link(t("gadmin.open_link_page")).clicked() {
+            if Button::text(t("gadmin.open_link_page")).show(ui).clicked() {
                 request(&ui.ctx().clone(), Request::Link(self.conv.clone()));
             }
-        });
-        let pending = state
-            .group_admin()
-            .info(&self.conv)
-            .map_or(0, |i| i.pending.len());
-        if admin && pending > 0 {
-            pad(ui, |ui| {
+            let pending = state
+                .group_admin()
+                .info(&self.conv)
+                .map_or(0, |i| i.pending.len());
+            if admin && pending > 0 {
                 let text = tf("gadmin.requests_waiting", &[("n", &pending.to_string())]);
-                if ui.link(text).clicked() {
+                if Button::text(&text).show(ui).clicked() {
                     request(&ui.ctx().clone(), Request::Requests(self.conv.clone()));
                 }
-            });
-        }
+            }
+        });
     }
 }
 
 fn switch(
     ui: &mut Ui,
-    _state: &State,
     conv: &ConvId,
     toggle: Toggle,
     settings: &GroupSettings,
     enabled: bool,
     out: &mut Out,
 ) {
-    let mut value = toggle_value(settings, toggle);
+    let value = toggle_value(settings, toggle);
     pad(ui, |ui| {
-        if ui
-            .add_enabled(enabled, egui::Checkbox::new(&mut value, toggle.label()))
-            .changed()
+        let id = Id::unique(("gadmin-toggle", toggle.label()));
+        if Switch::new(id, value)
+            .enabled(enabled)
+            .show_row(ui, toggle.label(), None)
+            .clicked()
         {
             out.admin.push(AdminCommand::UpdateSettings {
                 conv: conv.clone(),
-                settings: with_toggle(settings, toggle, value),
+                settings: with_toggle(settings, toggle, !value),
             });
         }
     });
 }
 
-fn pad(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-        body(ui);
-    });
-}
-
-fn section_title(ui: &mut Ui, text: &str) {
-    ui.add_space(6.0);
-    pad(ui, |ui| {
-        ui.label(RichText::new(text).font(theme::semibold(14.0)));
-    });
+fn title(ui: &mut Ui, text: &str) {
+    pad(ui, |ui| section::title(ui, text));
 }
 
 fn note(ui: &mut Ui, text: &str) {

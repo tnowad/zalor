@@ -348,7 +348,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 ## 6. Rules zalor now follows, and deliberate deviations
 
 Implemented (this change; tests in `crates/zalor-backend/src/real/tests/list_cache.rs`,
-`crates/zalo-client/src/list_cache.rs`, `crates/zalor-model/src/tests.rs`):
+`crates/zalo-client/src/list_cache.rs`, `crates/zalor-model/src/tests.rs` and `tests/`):
 
 1. Group list from the cache for 7 days; `getmg-v2` only for groups whose `gridVerMap` version
    differs from the one stored with their info (`ListCache::groups_to_fetch`).
@@ -367,7 +367,7 @@ Implemented (this change; tests in `crates/zalor-backend/src/real/tests/list_cac
    20000 profiles).
 4. A restored conversation whose cached newest message is the chat list's last message **and**
    whose cached messages lie in one verified cloud segment is not fetched on open.
-5. Cloud segment log (`zalor_model::segments`, tests in that file and `crates/zalor-model/src/tests.rs`):
+5. Cloud segment log (`zalor_model::segments`, tests in that file and `crates/zalor-model/src/tests.rs` and `tests/`):
    `checkVerifyId` for scroll-top (nothing older when `hasMore == 0` and the cursor is at or below
    `cloudFirstSmsLocalId`; no cloud call within 5 minutes of learning the newest id when the cursor
    is newer than it), `reset_cloud_old` re-opens it, persisted per account.

@@ -5,7 +5,7 @@ What Zalo PC 26.12.10 does, read from its unpacked bundle, and how zalor maps it
 `lang-vi.*.js`. The code is minified, so each finding gives a search string; byte offsets change
 with the build and are given only to locate it (CA of 26.12.10). No network call was made and
 nothing was copied from the bundle: the Rust is written from the behaviour below. The only data
-taken over is the list of safe extensions (`crates/zalor-model/src/file_types.rs`).
+taken over is the list of safe extensions (`crates/zalor-model/src/media/file_types.rs`).
 
 Tags: **[B]** read in the bundle; **[Z]** a zalor decision.
 

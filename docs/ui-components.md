@@ -11,7 +11,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | Any other text action | `Button::secondary(label)` |
 | Remove, block, delete | `Button::danger(label)` |
 | A minor action in a header or line of text | `Button::text(label)` |
-| An icon on its own | `IconButton::new(glyph, hint)`, `::painted(hint, paint)` for a drawn icon; `.round()`; `.overlay()` on pictures and video |
+| An icon on its own | `IconButton::new(glyph, hint)`, `::painted(hint, paint)` for a drawn icon; `.round()`; `.overlay()` on pictures and video; `.thin(size)` in headers and toolbars |
 | A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons, `.avatar_sized` for a shorter row |
 | "Are you sure?" and other one-action dialogs | `ConfirmDialog::new(id, title, confirm)`, `.danger()`, `.busy()` |
 | The Cancel / OK row of a longer modal | `Footer::new(confirm)` inside `modal::show` |
@@ -20,6 +20,8 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | A title inside a card; a title with actions | `section::title`; `section::header` |
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
 | Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
+| Text of more than one line | `TextArea::new(id, name, &mut s)`; `.hint()`, `.rows(n)`, `.char_limit(n)`, `.counter()`, `.enabled(bool)`, `.width(w)` |
+| Switching between many views on a narrow screen | `tabs::show_scrolling(ui, id, &[(tab, icon, label, waiting)], &mut current)`: one line that scrolls sideways |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
 | Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
@@ -50,7 +52,8 @@ them. `ListRow`'s title and subtitle are cut to one line each: for a two-button 
 Every component has an accessible name and shows keyboard focus; a hand-painted control needs
 `response.widget_info` and `components::focus_ring`.
 
-Multi-line editors, the composer and message bubbles have no component.
+The `name` of a `TextArea` is read aloud, not painted: draw a heading above it where one is needed.
+The composer and message bubbles have no component.
 
 ## Touch and size
 

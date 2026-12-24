@@ -6,6 +6,7 @@
 use egui::{RichText, ScrollArea, Sense, Ui, vec2};
 use zalor_model::{ConvId, State};
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::t;
 use crate::{avatar, theme};
 
@@ -47,7 +48,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
         ui.vertical_centered(|ui| ui.weak(t("hidden.none")));
         return out;
     }
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for c in chats {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
@@ -80,6 +81,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
             }
         }
     });
+    finger_scroll(ui, &scrolled);
     out
 }
 

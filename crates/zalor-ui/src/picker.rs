@@ -50,6 +50,12 @@ pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str) {
         });
 }
 
+/// The height of a dialog's list: what the body has beyond the `below` it keeps for what
+/// follows the list, within a few rows and `most`.
+pub fn list_height(ui: &Ui, below: f32, most: f32) -> f32 {
+    (ui.available_height() - below).clamp(3.0 * size::ROW, most)
+}
+
 /// Toggles `key` in `picked`.
 pub fn toggle(picked: &mut Vec<String>, key: &str) {
     if let Some(at) = picked.iter().position(|k| k == key) {

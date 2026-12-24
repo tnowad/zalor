@@ -55,7 +55,7 @@ Nothing here was captured live: every request shape is read from the bundle (**u
 
 ## What zalor does
 
-- `crates/zalor-model/src/link_preview.rs`: URL detection port, per-conversation state, the commands and events.
+- `crates/zalor-model/src/message/link_preview.rs`: URL detection port, per-conversation state, the commands and events.
 - `crates/zalo-client/src/api/link.rs`: `ParseLink`, `SendUserLink`, `SendGroupLink` (unverified-api).
 - `crates/zalor-backend/src/real/link.rs`: the backend.
 - `crates/zalor-ui/src/composer/link_preview.rs`: the card.

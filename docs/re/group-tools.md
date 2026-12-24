@@ -283,7 +283,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
   log draws the live `poll_widget` in the bubble (votes go through the group tools), otherwise
   the static poll card.
 - **Log.** The official log draws polls in three ways (screenshot of the English client), and
-  zalor matches them in `message_log.rs`:
+  zalor matches them in `message_log/`:
   - A created poll is a white card, 373 px wide, centred in the log and without the creator's
     avatar or name or a time. Inside, 12 px of padding: the question (semibold 16, at most two
     lines), "Finish at HH:MM dd/mm/yyyy", a blue "N members voted" link with a small triangle,
@@ -301,7 +301,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
 
 ## 6. zalor wiring
 
-- **Model** (`crates/zalor-model/src/group_tools.rs`): `GroupTools` keeps a `Board` per
+- **Model** (`crates/zalor-model/src/group/tools.rs`): `GroupTools` keeps a `Board` per
   conversation (polls, reminders, notes, reminder answers) and the due cards. Commands travel as
   `Command::GroupTools(ToolCommand)` and events as `ClientEvent::GroupTools(ToolEvent)`.
 - **Backend** (`crates/zalor-backend/src/real/group_tools.rs`): the command-to-call table is in the module

@@ -15,6 +15,7 @@ use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, Footer};
 use crate::components::empty_state::EmptyState;
+use crate::components::scroll::finger_scroll;
 use crate::components::switch::Switch;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{loading, radio};
@@ -172,7 +173,7 @@ impl AutoReplyUi {
             ui.add_space(space::M);
         }
         let height = (ui.ctx().content_rect().height() / 2.0).min(320.0);
-        ScrollArea::vertical().max_height(height).show(ui, |ui| {
+        let scrolled = ScrollArea::vertical().max_height(height).show(ui, |ui| {
             for rule in &rules {
                 ui.separator();
                 let line = format!("{} · {}", range_text(rule), scope_text(rule.scope));
@@ -206,6 +207,7 @@ impl AutoReplyUi {
                 });
             }
         });
+        finger_scroll(ui, &scrolled);
         ui.add_space(space::M);
         if Button::primary(t("autoreply.create")).show(ui).clicked() {
             // `createNewRule`: ten minutes from now to an hour from now.
@@ -303,7 +305,7 @@ const TIME_WIDTH: f32 = 72.0;
 
 /// The friends of the 1-1 chats, with a tick each.
 fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
-    ScrollArea::vertical()
+    let scrolled = ScrollArea::vertical()
         .id_salt("auto-reply-people")
         .max_height(PICKER_HEIGHT)
         .show(ui, |ui| {
@@ -328,6 +330,7 @@ fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
                 }
             }
         });
+    finger_scroll(ui, &scrolled);
 }
 
 fn send(core: &mut ModelCore, command: AutoReplyCommand) {

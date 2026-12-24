@@ -29,7 +29,7 @@ pub(super) fn show(
     state: &State,
 ) -> Picked {
     let mut result = Picked::default();
-    ui.set_width(emoji_picker::PANEL_WIDTH);
+    ui.set_width(emoji_picker::panel_width(ui.ctx()));
     let on_emoji = picker.tab == Tab::Emoji;
     emoji_picker::tabs(
         ui,

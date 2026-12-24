@@ -64,6 +64,7 @@ impl<'a> Checkbox<'a> {
             enabled: self.enabled,
             hide_label: self.hide_label,
             round: false,
+            text_size: text::BODY,
         }
     }
 }
@@ -81,6 +82,7 @@ pub(super) struct Mark<'a> {
     pub hide_label: bool,
     /// A radio button.
     pub round: bool,
+    pub text_size: f32,
 }
 
 impl Mark<'_> {
@@ -97,7 +99,7 @@ impl Mark<'_> {
             ui.painter()
                 .layout(value.to_owned(), theme::regular(size), color, room)
         };
-        let title = (!self.hide_label).then(|| galley(self.label, text::BODY, color));
+        let title = (!self.hide_label).then(|| galley(self.label, self.text_size, color));
         let hint = hint.map(|h| galley(h, text::CAPTION, p.text_secondary));
         let title_size = title.as_ref().map_or(Vec2::ZERO, |g| g.size());
         let text_height = title_size.y + hint.as_ref().map_or(0.0, |h| h.size().y + 2.0);
@@ -105,7 +107,8 @@ impl Mark<'_> {
         let width = if row {
             ui.available_width()
         } else if title.is_some() {
-            MARK + gap + title_size.x
+            // A one-letter label is narrower than a finger.
+            (MARK + gap + title_size.x).max(input_mode::target(ui.ctx(), 0.0))
         } else {
             input_mode::target(ui.ctx(), MARK)
         };

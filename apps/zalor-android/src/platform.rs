@@ -198,7 +198,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativePicked<'local>(
         wake();
         Ok::<_, jni::errors::Error>(taken)
     })
-    .resolve::<jni::errors::LogErrorAndDefault>()
+    .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -219,7 +219,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
         deliver(Incoming::Share(Share { files, text }));
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -233,6 +233,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeNotice<'local>(
         0 => Notice::Saved,
         1 => Notice::SaveFailed,
         2 => Notice::Refused,
+        4 => Notice::TooLarge,
         _ => Notice::NoApp,
     }));
 }
@@ -248,7 +249,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativePastedImage<'lo
         deliver(Incoming::PastedImage(env.convert_byte_array(&image)?));
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -263,7 +264,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeSafeName<'local
         let name = safe_file_name(&name.try_to_string(env)?, &extension.try_to_string(env)?);
         env.new_string(name)
     })
-    .resolve::<jni::errors::LogErrorAndDefault>()
+    .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -280,5 +281,5 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local
             &own.try_to_string(env)?,
         ))
     })
-    .resolve::<jni::errors::LogErrorAndDefault>()
+    .resolve::<zalor_ui::jni_policy::Quiet>()
 }

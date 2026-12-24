@@ -9,67 +9,95 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`crates/zalor-backend/src/real`).
 
-mod account_security;
-pub mod app_lock;
-pub mod attach;
-pub mod auto_reply;
-pub mod busy;
+mod account;
 pub mod call;
-pub mod compose;
+mod chat;
 pub mod contacts;
-mod content;
 mod domain;
-pub mod drafts;
-pub mod e2ee;
-pub mod emoji;
-pub mod emoji_set;
 mod event;
-mod file_types;
-pub mod gif;
-pub mod group_admin;
-pub mod group_create;
-pub mod group_invite;
-pub mod group_stats;
-pub mod group_tools;
+mod group;
 mod ids;
-pub mod link_preview;
-pub mod list_actions;
-pub mod maintenance;
-pub mod media_hub;
-pub mod my_docs;
-pub mod my_profile;
-pub mod notices;
-pub mod password_login;
-mod pins;
-pub mod privacy;
-pub mod quick;
-mod reactions;
-pub mod recall;
-pub mod recent_search;
-#[cfg(test)]
-mod redaction_tests;
-pub mod retention;
-pub mod search;
-pub mod search_filter;
-pub mod segments;
-pub mod sharing;
-pub mod starred;
+mod media;
+mod message;
 mod state;
-pub mod sticker;
 pub mod storage;
-pub mod template;
 pub mod text;
 pub mod todo;
-pub mod transfer;
-pub mod translate;
-pub mod urgency;
-pub mod vanish;
-pub mod video;
-pub mod viewer;
-pub mod voice_text;
 mod window;
-pub mod zalo_icons;
 
+// The modules live in feature folders; each keeps its path at the crate root.
+//
+// Some small modules were folded into a neighbour. Their old paths stay, with only what they
+// used to hold.
+/// Working-time statistics, from [`auto_reply`].
+pub mod busy {
+    pub use crate::chat::auto_reply::{BusyChat, BusyStats};
+}
+/// The buttons of an action card, from [`template`].
+pub mod card_action {
+    pub use crate::message::template::{CardAction, QuickReply};
+}
+/// What creating a group allows, from [`group_admin`].
+pub mod group_create {
+    pub use crate::group::admin::{INVALID_NAME_CHARS, MAX_NAME_CHARS, MIN_MEMBERS, NewGroup};
+}
+/// What disappearing messages keep from leaving a chat, from [`vanish`].
+pub mod sharing {
+    pub use crate::chat::vanish::{SharingEvent, protected};
+}
+/// The text of a voice message, from [`translate`].
+pub mod voice_text {
+    pub use crate::message::translate::VoiceText;
+}
+pub use account::app_lock;
+pub use account::catalog;
+pub use account::e2ee;
+pub use account::maintenance;
+pub use account::my_profile;
+pub use account::password_login;
+pub use account::privacy;
+use account::security as account_security;
+pub use chat::auto_reply;
+pub use chat::drafts;
+pub use chat::list_actions;
+pub use chat::my_docs;
+pub use chat::notices;
+pub use chat::recent_search;
+pub use chat::search;
+pub use chat::search_filter;
+pub use chat::segments;
+pub use chat::starred;
+pub use chat::vanish;
+pub use group::admin as group_admin;
+pub use group::invite as group_invite;
+pub use group::stats as group_stats;
+pub use group::tools as group_tools;
+pub use media::attach;
+pub use media::emoji;
+pub use media::emoji_set;
+use media::file_types;
+pub use media::gif;
+pub use media::hub as media_hub;
+pub use media::retention;
+pub use media::sticker;
+pub use media::transfer;
+pub use media::video;
+pub use media::viewer;
+pub use media::zalo_icons;
+pub use message::compose;
+use message::content;
+pub use message::link_preview;
+pub use message::links;
+pub use message::partial_quote;
+use message::pins;
+pub use message::quick;
+use message::reactions;
+pub use message::recall;
+pub use message::template;
+pub use message::translate;
+pub use message::urgency;
+
+pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
 pub use auto_reply::{
     AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
@@ -78,6 +106,8 @@ pub use call::{
     CallCommand, CallLink, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
     MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
 };
+pub use card_action::{CardAction, QuickReply};
+pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
     StickerInfo, StickerPack, StyleKind, TextStyle,
@@ -87,8 +117,6 @@ pub use contacts::{
     FriendRequest, Gender, GroupInvitation, Lookup, OfficialInfo, PersonCard, Relation,
     RequestSource, Resolution, Suggestion,
 };
-pub mod partial_quote;
-pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
@@ -125,6 +153,7 @@ pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use reactions::Reactions;
 pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
+pub use sharing::SharingEvent;
 pub use state::ReactionLine;
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
@@ -138,12 +167,6 @@ pub use state::{
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
-pub mod card_action;
-pub mod catalog;
-pub mod links;
-pub use card_action::{CardAction, QuickReply};
-pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
-pub use sharing::SharingEvent;
 pub use todo::{
     Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
     TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,
@@ -153,25 +176,10 @@ pub use urgency::{Urgency, UrgencyConfig, UrgencyRefused};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use viewer::ViewerPicture;
+pub use voice_text::VoiceText;
 pub use window::MessageWindow;
 
 #[cfg(test)]
-mod group_admin_tests;
-#[cfg(test)]
-mod link_preview_tests;
-#[cfg(test)]
-mod list_tests;
-#[cfg(test)]
-mod msg_actions_tests;
-#[cfg(test)]
-mod recall_tests;
-#[cfg(test)]
-mod row_extras_tests;
+mod redaction_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod top_members_tests;
-
-#[cfg(test)]
-mod contacts_tests;
-pub use voice_text::VoiceText;

@@ -145,7 +145,7 @@ fn sync_call() {
 }
 
 /// Answers the call accepted from its notification, once the app is in front (Android gives the
-/// microphone only then) and unlocked (the lock screen has no call controls).
+/// microphone only then) and unlocked (the lock screen cannot answer a call).
 fn answer_if_ready() {
     if !FOREGROUND.load(Ordering::SeqCst) || zalor_ui::app_lock_ui::is_locked() {
         return;
@@ -601,7 +601,7 @@ fn with_string<R: Default>(
     f: impl FnOnce(String) -> R,
 ) -> R {
     env.with_env(|env| Ok::<_, jni::errors::Error>(f(string.try_to_string(env)?)))
-        .resolve::<jni::errors::LogErrorAndDefault>()
+        .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
 /// The conversation, if a notification button may still act on it.
@@ -646,7 +646,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeAttach<'local>(
         hub(|h| h.java = Some(java));
         Ok::<_, jni::errors::Error>(())
     })
-    .resolve::<jni::errors::LogErrorAndDefault>();
+    .resolve::<zalor_ui::jni_policy::Quiet>();
     // Attached after `start`: the labels and the state it could not deliver.
     if model().is_some() {
         publish_labels();
@@ -715,7 +715,7 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeReply<'local>(
         };
         Ok::<_, jni::errors::Error>(!text.trim().is_empty() && conversation_request(&conv, request))
     })
-    .resolve::<jni::errors::LogErrorAndDefault>()
+    .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

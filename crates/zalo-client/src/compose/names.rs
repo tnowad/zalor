@@ -1,0 +1,231 @@
+//! Names and profiles of the chats in the list.
+
+use crate::api::{GetGroupInfo, GetMiniProfiles, GroupInfo, MiniProfile, Profile};
+use crate::codec::SessionCodec;
+use crate::error::Result;
+use crate::http::{ApiClient, Transport};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+// ---- names -----------------------------------------------------------------------------------
+
+/// User and group names seen so far, with the ids already looked up (found
+/// or not) so each is asked for at most once.
+#[derive(Clone, Default)]
+pub struct Names {
+    users: HashMap<String, String>,
+    groups: HashMap<String, String>,
+    asked_users: HashSet<String>,
+    asked_groups: HashSet<String>,
+    /// Users whose mini profile was asked for ([`Names::take_unprofiled`]).
+    profiled: HashSet<String>,
+    /// Official accounts (mini profile `type` >= 1).
+    official: HashSet<String>,
+    /// The verified ones among them ([`oa_verified`]).
+    verified: HashSet<String>,
+}
+
+zalo_redact::redacted_debug!(
+    struct Names {}
+);
+
+impl Names {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn user(&self, uid: &str) -> Option<&str> {
+        self.users.get(uid).map(String::as_str)
+    }
+
+    pub fn group(&self, id: &str) -> Option<&str> {
+        self.groups.get(id).map(String::as_str)
+    }
+
+    /// Whether `uid` is known to be an official account.
+    pub fn is_official(&self, uid: &str) -> bool {
+        self.official.contains(uid)
+    }
+
+    /// Whether `uid` is known to be a verified official account.
+    pub fn is_verified(&self, uid: &str) -> bool {
+        self.verified.contains(uid)
+    }
+
+    /// The ids among `users` whose mini profile (name and account type) was not asked for
+    /// yet, marked as asked. Unlike [`Names::take_missing`] a known name does not count: the
+    /// chat list needs the account type of every non-friend. Feed them to [`fetch_names`].
+    pub fn take_unprofiled<'a>(&mut self, users: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut out = Vec::new();
+        for id in users {
+            if !id.is_empty() && id != "0" && self.profiled.insert(id.to_owned()) {
+                self.asked_users.insert(id.to_owned());
+                out.push(id.to_owned());
+            }
+        }
+        out
+    }
+
+    /// Records a mini profile read earlier (the persisted list cache): the name, the account
+    /// type, and that the user was already asked for, so the chat list does not ask again.
+    pub fn seed_profiled(&mut self, uid: &str, name: &str, official: bool, verified: bool) {
+        self.insert_user(uid, name);
+        self.asked_users.insert(uid.to_owned());
+        self.profiled.insert(uid.to_owned());
+        if official {
+            self.official.insert(uid.to_owned());
+        }
+        if verified {
+            self.verified.insert(uid.to_owned());
+        }
+    }
+
+    /// Records a name. Empty names are ignored. Returns whether it was new
+    /// or changed.
+    pub fn insert_user(&mut self, uid: &str, name: &str) -> bool {
+        if uid.is_empty() || name.is_empty() || self.user(uid) == Some(name) {
+            return false;
+        }
+        self.users.insert(uid.to_owned(), name.to_owned());
+        true
+    }
+
+    pub fn insert_group(&mut self, id: &str, name: &str) -> bool {
+        if id.is_empty() || name.is_empty() || self.group(id) == Some(name) {
+            return false;
+        }
+        self.groups.insert(id.to_owned(), name.to_owned());
+        true
+    }
+
+    pub fn learn_profiles(&mut self, profiles: &[Profile]) {
+        for p in profiles {
+            self.insert_user(p.user_id.as_str(), p.name());
+        }
+    }
+
+    pub fn learn_groups(&mut self, groups: &BTreeMap<String, GroupInfo>) {
+        for (id, g) in groups {
+            self.insert_group(id, &g.name);
+        }
+    }
+
+    /// The ids among `users` / `groups` with no name that were not asked
+    /// for yet, marked as asked. Feed them to [`fetch_names`].
+    pub fn take_missing<'a>(
+        &mut self,
+        users: impl IntoIterator<Item = &'a str>,
+        groups: impl IntoIterator<Item = &'a str>,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut u = Vec::new();
+        for id in users {
+            if !id.is_empty()
+                && id != "0"
+                && !self.users.contains_key(id)
+                && self.asked_users.insert(id.to_owned())
+            {
+                u.push(id.to_owned());
+            }
+        }
+        let mut g = Vec::new();
+        for id in groups {
+            if !id.is_empty()
+                && !self.groups.contains_key(id)
+                && self.asked_groups.insert(id.to_owned())
+            {
+                g.push(id.to_owned());
+            }
+        }
+        (u, g)
+    }
+
+    /// Records the result of [`fetch_names`].
+    pub fn insert_fetched(&mut self, fetched: &FetchedNames) {
+        for (id, name) in &fetched.users {
+            self.insert_user(id, name);
+        }
+        for (id, name) in &fetched.groups {
+            self.insert_group(id, name);
+        }
+        self.profiled.extend(fetched.users.keys().cloned());
+        self.official.extend(fetched.official.iter().cloned());
+        self.verified.extend(fetched.verified.iter().cloned());
+    }
+
+    /// Forgets that lookups failed, so the ids are asked for again.
+    pub fn retry_unknown(&mut self) {
+        self.asked_users.clear();
+        self.asked_groups.clear();
+        self.profiled.clear();
+    }
+}
+
+/// Names fetched by [`fetch_names`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct FetchedNames {
+    pub users: HashMap<String, String>,
+    pub groups: HashMap<String, String>,
+    /// The users among those looked up that are official accounts (mini profile `type` >= 1,
+    /// the PC client's `isOATypeAsync`).
+    pub official: HashSet<String>,
+    /// The verified official accounts among them ([`oa_verified`]).
+    pub verified: HashSet<String>,
+}
+
+zalo_redact::redacted_debug!(
+    struct FetchedNames {}
+);
+
+/// Whether an official account of profile `type` `kind` is verified: the third binary digit
+/// from the left is 1 (the PC client's `isOAVerifiedByInfo`, docs/re/oa-templates.md §4).
+pub fn oa_verified(kind: i64) -> bool {
+    let bits = format!("{kind:b}");
+    kind > 0 && bits.len() >= 3 && bits.as_bytes()[2] == b'1'
+}
+
+/// The name of a `getminiprofiles` entry: `displayName` if the server sent
+/// one, else `zaloName`.
+pub fn mini_profile_name(p: &MiniProfile) -> &str {
+    p.extra
+        .get("displayName")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&p.zalo_name)
+}
+
+/// Looks up user names (`getminiprofiles`) and group names (`getmg-v2`).
+/// Ids the server does not know are left out.
+pub async fn fetch_names<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    users: &[String],
+    groups: &[String],
+) -> Result<FetchedNames> {
+    let mut out = FetchedNames::default();
+    if !users.is_empty() {
+        let profiles = client
+            .call_api(&GetMiniProfiles::new(users.to_vec()), codec)
+            .await?;
+        for (uid, p) in &profiles {
+            if p.kind >= 1 {
+                out.official.insert(uid.clone());
+                if oa_verified(p.kind) {
+                    out.verified.insert(uid.clone());
+                }
+            }
+            let name = mini_profile_name(p);
+            if !name.is_empty() {
+                out.users.insert(uid.clone(), name.to_owned());
+            }
+        }
+    }
+    if !groups.is_empty() {
+        let info = client.call_api(&GetGroupInfo::all(groups), codec).await?;
+        for (id, g) in &info.grid_info_map {
+            if !g.name.is_empty() {
+                out.groups.insert(id.clone(), g.name.clone());
+            }
+        }
+    }
+    Ok(out)
+}

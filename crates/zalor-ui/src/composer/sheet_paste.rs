@@ -10,7 +10,10 @@ use zalor_model::ConvId;
 
 use super::{Draft, PastedImage};
 use crate::app_prefs::SheetPaste;
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
 use crate::i18n::t;
+use crate::tokens::space;
 
 /// The clipboard's picture, if it holds one.
 pub(super) type PictureSource = fn() -> Option<Arc<ColorImage>>;
@@ -136,22 +139,31 @@ impl State {
             360.0,
             true,
             |ui| {
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.checkbox(&mut pending.remember, t("composer.sheet_remember"));
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    if ui.button(t("composer.sheet_photo")).clicked() {
-                        choice = Some(SheetPaste::Photo);
-                    }
-                    if ui.button(t("composer.sheet_text")).clicked() {
-                        choice = Some(SheetPaste::Text);
-                    }
-                });
-                ui.add_space(12.0);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 8))
+                    .show(ui, |ui| {
+                        let id = egui::Id::unique("zalor-sheet-remember");
+                        let label = t("composer.sheet_remember");
+                        if Checkbox::new(id, pending.remember, label)
+                            .show(ui)
+                            .clicked()
+                        {
+                            pending.remember = !pending.remember;
+                        }
+                        ui.add_space(space::M);
+                        ui.horizontal_wrapped(|ui| {
+                            if Button::secondary(t("composer.sheet_photo"))
+                                .show(ui)
+                                .clicked()
+                            {
+                                choice = Some(SheetPaste::Photo);
+                            }
+                            if Button::primary(t("composer.sheet_text")).show(ui).clicked() {
+                                choice = Some(SheetPaste::Text);
+                            }
+                        });
+                    });
+                ui.add_space(space::S);
             },
         );
         let Some(choice) = choice else {

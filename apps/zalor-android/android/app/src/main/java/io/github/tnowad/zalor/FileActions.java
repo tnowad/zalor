@@ -57,9 +57,12 @@ public final class FileActions {
     private static final int NOTICE_SAVE_FAILED = 1;
     private static final int NOTICE_REFUSED = 2;
     private static final int NOTICE_NO_APP = 3;
+    private static final int NOTICE_TOO_LARGE = 4;
 
     private static final int MAX_FILES = 50;
     private static final long MAX_FILE_BYTES = 1024L * 1024 * 1024;
+    /** All the files of one share or pick together (the message of NOTICE_TOO_LARGE). */
+    private static final long MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024;
     private static final long FREE_MARGIN_BYTES = 200L * 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 25 * 1024 * 1024;
     private static final int MAX_TEXT_CHARS = 20000;
@@ -82,6 +85,13 @@ public final class FileActions {
     private static native boolean nativeAllowUri(String uri, String ownPackage);
 
     private static boolean purged;
+
+    /**
+     * The picture this process last put on the clipboard: its URI there, and the file behind it.
+     * Written and read on the worker thread.
+     */
+    private static volatile Uri copiedUri;
+    private static volatile File copiedImage;
 
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -152,7 +162,9 @@ public final class FileActions {
             int request = requestCode - PICK_BASE;
             List<Uri> uris = ok ? uris(data) : new ArrayList<>();
             worker.execute(() -> {
-                String[] paths = copyAll(uris);
+                String[] copies = copyAll(uris);
+                // Too much was picked: the request is still answered.
+                String[] paths = copies == null ? new String[0] : copies;
                 // A result for an earlier process: nobody will send these.
                 if (!nativePicked(request, paths)) {
                     for (String path : paths) {
@@ -206,7 +218,8 @@ public final class FileActions {
         String shared = text;
         worker.execute(() -> {
             String[] paths = copyAll(uris);
-            if (paths.length > 0 || shared != null) {
+            // A share that is too large is dropped whole: its text alone would mislead.
+            if (paths != null && (paths.length > 0 || shared != null)) {
                 nativeShared(paths, shared);
             }
         });
@@ -268,14 +281,26 @@ public final class FileActions {
         return file;
     }
 
+    /** The private copies; null when together they are too large, and then none is left. */
     private String[] copyAll(List<Uri> uris) {
         List<String> paths = new ArrayList<>();
         boolean refused = false;
+        long room = MAX_TOTAL_BYTES;
         for (Uri uri : uris) {
-            File copy = copy(uri);
+            File copy;
+            try {
+                copy = copy(uri, room);
+            } catch (TooLarge e) {
+                for (String path : paths) {
+                    discard(path);
+                }
+                nativeNotice(NOTICE_TOO_LARGE);
+                return null;
+            }
             if (copy == null) {
                 refused = true;
             } else {
+                room -= copy.length();
                 paths.add(copy.getAbsolutePath());
             }
         }
@@ -285,8 +310,14 @@ public final class FileActions {
         return paths.toArray(new String[0]);
     }
 
-    /** A private copy in a directory of its own, so that it keeps its name. */
-    private File copy(Uri uri) {
+    /** The files together go past {@link #MAX_TOTAL_BYTES}. */
+    private static final class TooLarge extends Exception {}
+
+    /**
+     * A private copy in a directory of its own, so that it keeps its name. Null when it cannot
+     * be taken; {@code room} is what the share may still take.
+     */
+    private File copy(Uri uri, long room) throws TooLarge {
         File directory = null;
         try (AssetFileDescriptor source = open(uri);
                 InputStream in = source.createInputStream()) {
@@ -307,7 +338,11 @@ public final class FileActions {
                 // The declared size is not trusted: the copy itself is capped.
                 long limit = Math.min(MAX_FILE_BYTES,
                         activity.getCacheDir().getUsableSpace() - FREE_MARGIN_BYTES);
-                if (!pump(in, out, limit)) {
+                if (!pump(in, out, Math.min(limit, room))) {
+                    if (room < limit) {
+                        delete(directory);
+                        throw new TooLarge();
+                    }
                     throw new IOException("too large");
                 }
             }
@@ -350,12 +385,33 @@ public final class FileActions {
         worker.execute(() -> {
             byte[] image = readImage(uri);
             done.run();
-            if (image == null) {
-                nativeNotice(NOTICE_REFUSED);
-            } else {
-                nativePastedImage(image);
-            }
+            deliver(image);
         });
+    }
+
+    /**
+     * Pastes the clipboard's picture. Our own provider stays refused: for the picture we copied
+     * ourselves, the file we wrote is read instead, and nothing is opened through the URI.
+     */
+    void pasteClipboardImage(Uri uri) {
+        worker.execute(() -> deliver(uri.equals(copiedUri) ? readCopied() : readImage(uri)));
+    }
+
+    private byte[] readCopied() {
+        try (InputStream in = new FileInputStream(copiedImage)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            return pump(in, out, MAX_IMAGE_BYTES) ? out.toByteArray() : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void deliver(byte[] image) {
+        if (image == null) {
+            nativeNotice(NOTICE_REFUSED);
+        } else {
+            nativePastedImage(image);
+        }
     }
 
     // ---- Out of the app ----
@@ -529,6 +585,8 @@ public final class FileActions {
                 }
                 Uri uri = FileProvider.getUriForFile(
                         activity, activity.getPackageName() + ".files", image);
+                copiedUri = uri;
+                copiedImage = image;
                 activity.runOnUiThread(() -> setClip(
                         ClipData.newUri(activity.getContentResolver(), "zalor", uri)));
             } catch (IOException | RuntimeException e) {
