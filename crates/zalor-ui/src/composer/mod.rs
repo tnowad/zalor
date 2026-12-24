@@ -29,6 +29,7 @@ mod sticker_suggest;
 mod stickers;
 pub mod styled;
 mod suggest;
+mod urgency;
 
 use crate::i18n::{t, tf};
 use std::collections::HashMap;
@@ -109,6 +110,8 @@ pub enum ComposerOutput {
     },
     /// The link card's X.
     CloseLink,
+    /// Mark the next message important or urgent (`None`: take the mark off).
+    Urgency(Option<zalor_model::Urgency>),
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
 }
@@ -124,10 +127,18 @@ pub fn apply(
 ) -> Option<String> {
     let command = match out {
         ComposerOutput::Send { text, quote } => {
-            // A ready link card turns the send into a link message.
-            let commands = core.state_mut().send_with_link(conv, text, quote, now);
-            core.dispatch_all(commands);
-            return None;
+            // A marked message goes as text, without a link card.
+            let (marked, notice) = urgency::send(core, conv, &text, quote.as_ref(), now);
+            if !marked {
+                // A ready link card turns the send into a link message.
+                let commands = core.state_mut().send_with_link(conv, text, quote, now);
+                core.dispatch_all(commands);
+            }
+            return notice;
+        }
+        ComposerOutput::Urgency(mark) => {
+            core.state_mut().toggle_urgency(conv, mark);
+            None
         }
         ComposerOutput::LinkText {
             text,
@@ -447,6 +458,7 @@ impl Composer {
 
         let p = crate::theme::palette(ui);
         quote_chip(ui, state, draft);
+        urgency::chip(ui, state, conv, &mut out);
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
@@ -1088,6 +1100,7 @@ fn toolbar(
                     if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
                         actions.push(ComposerAction::CreateNote);
                     }
+                    urgency::menu(ui, state, conv, out);
                 });
         },
     );

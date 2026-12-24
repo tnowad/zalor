@@ -365,6 +365,8 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The server's settings for important and urgent messages.
+    UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
     /// The To-do board ([`crate::todo`]).
@@ -456,6 +458,14 @@ pub enum Command {
         local_id: LocalId,
         text: RichText,
         quote: Option<Quote>,
+    },
+    /// Send a text marked important or urgent ([`crate::urgency`]).
+    SendUrgent {
+        conv: ConvId,
+        local_id: LocalId,
+        text: RichText,
+        quote: Option<Quote>,
+        urgency: crate::urgency::Urgency,
     },
     /// Send a catalogue sticker.
     SendSticker {

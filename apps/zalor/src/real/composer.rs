@@ -7,6 +7,7 @@
 //! | `SendRich` (group, mentions) | `group/mention` with `mentionInfo` (+ `textProperties`) |
 //! | `SendRich` (group, styles only) | `group/sendmsg` with `textProperties` |
 //! | `SendRich` (1-1) | `message/sms` with `textProperties` |
+//! | `SendUrgent` | as `SendRich`, plus `metaData: {urgency}` |
 //! | `SendRich` with a quote | `group/quote` / `message/quote` (`qmsg*`, styles, mentions) |
 //! | `SendSticker` | `group/sticker` / `message/sticker` |
 //! | `LoadGroupMembers` | `getmg-v2` (`memVerList`, admins, creator) + `social/group/members` |
@@ -20,6 +21,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use zalo_client::Transport;
+use zalo_client::api::composer::WithUrgency;
 use zalo_client::api::composer::{
     GetMyStickerPacks, GetPackStickers, GetQuickMessages, GetStickerDetail, GetStickerPackInfo,
     GetStickerSuggestKeywords, MentionWire, QuoteWire, RichExtras, SearchStickers,
@@ -35,7 +37,7 @@ use zalo_realtime::ThreadKind;
 use zalor_model::{
     AdminEvent, ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention,
     MentionKind, MsgId, Profile, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
-    StickerSource, StyleKind, TextStyle, UserId,
+    StickerSource, StyleKind, TextStyle, Urgency, UrgencyConfig, UserId,
 };
 
 use super::{Live, map, sticker_store};
@@ -233,6 +235,20 @@ pub(super) fn e2ee_ack<T: Transport + 'static>(
     });
 }
 
+/// `important_msg_config` of the sign-in over the PC client's defaults (marking off).
+pub(super) fn urgency_config(setting: Option<&serde_json::Value>) -> UrgencyConfig {
+    let default = UrgencyConfig::default();
+    let number = |key: &str| {
+        let value = setting?.get(key)?;
+        value.as_i64().or_else(|| value.as_str()?.parse().ok())
+    };
+    UrgencyConfig {
+        enabled: number("enable_mark_urgency") == Some(1),
+        per_day: number("limit_send_11").unwrap_or(default.per_day),
+        gap_ms: number("gap_send_11").unwrap_or(default.gap_ms),
+    }
+}
+
 pub(super) fn client_id(local_id: LocalId) -> i64 {
     // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
@@ -291,6 +307,7 @@ async fn send_rich<T: Transport + 'static>(
     local_id: LocalId,
     text: RichText,
     quote: Option<Quote>,
+    urgency: Option<Urgency>,
 ) {
     let Some((kind, id)) = map::parse_conv(&conv).map(|(k, i)| (k, i.to_owned())) else {
         return;
@@ -305,6 +322,7 @@ async fn send_rich<T: Transport + 'static>(
         return e2ee_ack(&live, conv, local_id, result);
     }
     let ttl = live.ttl_of(kind, &id);
+    let mark = urgency.map(Urgency::code);
     let result = match (kind, quote) {
         (ThreadKind::Group, Some(q)) => {
             let call = SendGroupQuote {
@@ -317,7 +335,8 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: wire_mentions(&text.mentions),
                 },
             };
-            api.call_api(&WithTtl(call, ttl), codec).await
+            api.call_api(&WithTtl(WithUrgency(call, mark), ttl), codec)
+                .await
         }
         (ThreadKind::User, Some(q)) => {
             let call = SendUserQuote {
@@ -330,7 +349,8 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: Vec::new(),
                 },
             };
-            api.call_api(&WithTtl(call, ttl), codec).await
+            api.call_api(&WithTtl(WithUrgency(call, mark), ttl), codec)
+                .await
         }
         (ThreadKind::Group, None) if !text.mentions.is_empty() => {
             let call = SendGroupMention {
@@ -342,7 +362,8 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: wire_mentions(&text.mentions),
                 },
             };
-            api.call_api(&WithTtl(call, ttl), codec).await
+            api.call_api(&WithTtl(WithUrgency(call, mark), ttl), codec)
+                .await
         }
         (ThreadKind::Group, None) => {
             let call = SendGroupStyled {
@@ -351,7 +372,8 @@ async fn send_rich<T: Transport + 'static>(
                 client_id,
                 styles,
             };
-            api.call_api(&WithTtl(call, ttl), codec).await
+            api.call_api(&WithTtl(WithUrgency(call, mark), ttl), codec)
+                .await
         }
         (ThreadKind::User, None) => {
             let call = SendUserStyled {
@@ -360,7 +382,8 @@ async fn send_rich<T: Transport + 'static>(
                 client_id,
                 styles,
             };
-            api.call_api(&WithTtl(call, ttl), codec).await
+            api.call_api(&WithTtl(WithUrgency(call, mark), ttl), codec)
+                .await
         }
     };
     ack(&live, conv, local_id, result);
@@ -877,6 +900,7 @@ pub fn command<T: Transport + 'static>(
     let Some(live) = live else {
         match command {
             Command::SendRich { conv, local_id, .. }
+            | Command::SendUrgent { conv, local_id, .. }
             | Command::SendSticker { conv, local_id, .. } => {
                 emit(ClientEvent::SendFailed {
                     conv,
@@ -916,7 +940,16 @@ pub fn command<T: Transport + 'static>(
             text,
             quote,
         } => {
-            tokio::spawn(send_rich(live, conv, local_id, text, quote));
+            tokio::spawn(send_rich(live, conv, local_id, text, quote, None));
+        }
+        Command::SendUrgent {
+            conv,
+            local_id,
+            text,
+            quote,
+            urgency,
+        } => {
+            tokio::spawn(send_rich(live, conv, local_id, text, quote, Some(urgency)));
         }
         Command::SendSticker {
             conv,
@@ -1050,5 +1083,50 @@ mod tests {
         }]);
         assert_eq!(w[0].kind, 1);
         assert_eq!(w[0].uid, "-1");
+    }
+}
+
+#[cfg(test)]
+mod urgency_tests {
+    use zalo_client::api::ApiCall;
+    use zalo_client::api::composer::{SendUserStyled, WithUrgency};
+
+    use super::*;
+
+    #[test]
+    fn the_server_setting_turns_marking_on() {
+        assert_eq!(urgency_config(None), UrgencyConfig::default());
+        let on = serde_json::json!({"enable_mark_urgency": 1, "limit_send_11": "5", "gap_send_11": 60000});
+        assert_eq!(
+            urgency_config(Some(&on)),
+            UrgencyConfig {
+                enabled: true,
+                per_day: 5,
+                gap_ms: 60_000
+            }
+        );
+    }
+
+    #[test]
+    fn a_mark_goes_as_meta_data() {
+        let info = zalo_client::ClientInfo::new("imei-1", "box");
+        let call = |mark| {
+            WithUrgency(
+                SendUserStyled {
+                    toid: "1".into(),
+                    message: "x".into(),
+                    client_id: 2,
+                    styles: Vec::new(),
+                },
+                mark,
+            )
+            .params(&info)
+            .unwrap()
+        };
+        assert_eq!(
+            call(Some(2)).get("metaData"),
+            Some(&serde_json::json!({"urgency": 2}))
+        );
+        assert_eq!(call(None).get("metaData"), None);
     }
 }

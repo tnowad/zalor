@@ -260,6 +260,7 @@ impl Backend for FakeBackend {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, text));
                 }
                 c @ (Command::SendRich { .. }
+                | Command::SendUrgent { .. }
                 | Command::SendSticker { .. }
                 | Command::LoadGroupMembers { .. }
                 | Command::LoadStickerPacks
@@ -505,9 +506,16 @@ fn demo_sticker(cate_id: u64, id: u64) -> zalor_model::StickerInfo {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one arm per command
 fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
     match command {
         Command::SendRich {
+            conv,
+            local_id,
+            text,
+            ..
+        }
+        | Command::SendUrgent {
             conv,
             local_id,
             text,
@@ -692,6 +700,11 @@ async fn login_flow(shared: Arc<Shared>) {
         display_name: "Bạn Demo".into(),
         phone: None,
         avatar_url: None,
+    }));
+    // The demo account has important and urgent marks turned on.
+    shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
+        enabled: true,
+        ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
     rt::sleep(Duration::from_millis(300)).await;
