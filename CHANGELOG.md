@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Reliability
+- A very small picture file that claims to be enormous can no longer crash zalor. Received
+  GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
+  too large to show is now a warning tile with its size.
+- A message with very many styles, mentions, links or emoticons no longer freezes the window.
+
 ## 0.1.1-nightly.20261224.2
 
 This nightly is mostly about not losing messages, keeping each account's data its own and being

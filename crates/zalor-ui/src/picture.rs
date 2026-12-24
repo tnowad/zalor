@@ -99,7 +99,7 @@ pub(crate) mod tests {
         })
     }
 
-    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
         out.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
         let mut body = kind.to_vec();
         body.extend_from_slice(data);
@@ -124,12 +124,12 @@ pub(crate) mod tests {
         let mut p = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut header = [side.to_be_bytes(), side.to_be_bytes()].concat();
         header.extend_from_slice(&[8, 6, 0, 0, 0]);
-        chunk(&mut p, b"IHDR", &header);
+        chunk(&mut p, *b"IHDR", &header);
         if animated {
-            chunk(&mut p, b"acTL", &[0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
+            chunk(&mut p, *b"acTL", &[0xff, 0xff, 0xff, 0, 0, 0, 0, 0]);
         }
-        chunk(&mut p, b"IDAT", &[0x78, 0x9c, 3, 0, 0, 0, 0, 1]);
-        chunk(&mut p, b"IEND", &[]);
+        chunk(&mut p, *b"IDAT", &[0x78, 0x9c, 3, 0, 0, 0, 0, 1]);
+        chunk(&mut p, *b"IEND", &[]);
         p
     }
 

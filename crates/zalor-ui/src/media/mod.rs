@@ -270,12 +270,12 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
 pub fn oversized(ctx: &Context, url: &str) -> Option<(u32, u32)> {
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full].iter().find_map(|s| {
-        match cache.entries.get(&(url.to_owned(), *s)) {
+    [Size::Inline, Size::Full]
+        .iter()
+        .find_map(|s| match cache.entries.get(&(url.to_owned(), *s)) {
             Some(Entry::TooLarge(w, h)) => Some((*w, *h)),
             _ => None,
-        }
-    })
+        })
 }
 
 fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<TextureHandle> {
