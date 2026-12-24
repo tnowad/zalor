@@ -50,6 +50,7 @@ pub mod template;
 pub mod text;
 pub mod todo;
 pub mod transfer;
+pub mod translate;
 pub mod vanish;
 pub mod video;
 pub mod viewer;

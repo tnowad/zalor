@@ -176,7 +176,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ❌ — — M — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE
 - [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
-- [ ] Translate while typing (suggestion bar) — ❌ — Zalo AI translation, plan-gated (zCloud) — L — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
+- [ ] Translate while typing (suggestion bar) — ⛔ — needs a paid zCloud plan — — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
 - [x] Reply bar with cancel — ✅ — — — STR_QUOTE_*
 - [ ] Reply to a selected part of a message ("quote selected content") — ❌ — only whole-message replies — S — PC@12409180 (QuoteSelectedContent)
 - [ ] Double-click a message to reply (setting) — ❌ — — S — STR_DOUBLE_CLICK_REPLY @8641961
@@ -200,13 +200,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Save media / Save as / Show in folder / Open with — ✅ — — — PC@708891 (SaveMedia), PC@12413129
 - [ ] Star a message and the Starred messages tab — ❌ — — M — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769, STR_STAR_EMPTY_LIST
 - [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
-- [ ] Translate a message (Zalo AI, with copy / hide translation) — ❌ — — L — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
+- [ ] Translate a message (Zalo AI, with copy / hide translation) — 🟡 — free "Translate" in the message menu with consent per chat, target language and copy; shown in a dialog, not under the bubble; source language guessed from the script; not for encrypted chats; unverified on the wire — M — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
 - [ ] Create a reminder from a message — ❌ — reminders are created from the board, not from a message — S — PC@12402838 (CreateReminder)
 - [ ] Create a task (to-do) from a message / assign — ❌ — — M — PC@12400001 (AssignTask)
 - [ ] View message details (sender, times, delivered / seen list) — 🟡 — group "Read by" and 1-1 seen dialogs exist; no general message details — S — PC@12415809, Modal MSG_DETAIL @8816518
 - [ ] Select and copy text from a photo (OCR) — ❌ — — L — STR_OCR_COPY_SELECTED_CONTENT @5560777
 - [x] Reaction menu with all icons and "remove my reactions" — ✅ — — — STR_REACTION_BT
-- [ ] Auto-translate whole conversation (language pair, "translate received messages") — ❌ — plan-gated — L — STR_AI_TRANS_SETTINGS_TITLE, STR_AI_TRANS_PROMOTE_AUTO_DESC
+- [ ] Auto-translate whole conversation (language pair, "translate received messages") — ⛔ — needs a paid zCloud plan (the PC refuses without one, error 835) — — STR_AI_TRANS_SETTINGS_TITLE, STR_AI_TRANS_PROMOTE_AUTO_DESC
 
 ## 6. Groups and communities
 

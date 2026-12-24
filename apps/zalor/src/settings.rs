@@ -63,6 +63,8 @@ pub struct Settings {
     pub lock_with_screen: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
+    /// Conversations allowed to be translated by Zalo AI.
+    pub translate_allowed: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -116,6 +118,7 @@ impl Settings {
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
+            translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -148,6 +151,7 @@ impl Settings {
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.sticker_suggest = prefs.sticker_suggest;
+        self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -217,6 +221,7 @@ impl Default for Settings {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            translate_allowed: std::collections::BTreeSet::new(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -393,6 +398,7 @@ mod tests {
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,
+            translate_allowed: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

@@ -78,6 +78,7 @@ mod sticker_store;
 mod tests;
 mod todo;
 mod todo_store;
+mod translate;
 mod vanish;
 mod versions_live;
 mod versions_store;
@@ -2061,6 +2062,12 @@ impl<P: Platform> Runner<P> {
             },
             Command::AutoReply(c) => match live {
                 Some(live) => auto_reply::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Translate(c) => match live {
+                Some(live) => translate::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),

@@ -369,6 +369,8 @@ pub enum ClientEvent {
     Privacy(crate::privacy::PrivacyEvent),
     /// Auto reply rules ([`crate::auto_reply`]).
     AutoReply(crate::auto_reply::AutoReplyEvent),
+    /// A message was translated ([`crate::translate`]).
+    Translate(crate::translate::TranslateEvent),
     /// The To-do board ([`crate::todo`]).
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
@@ -628,6 +630,8 @@ pub enum Command {
     Privacy(crate::privacy::PrivacyCommand),
     /// List or change the auto reply rules; send it through [`crate::State::auto_reply`].
     AutoReply(crate::auto_reply::AutoReplyCommand),
+    /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
+    Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
     /// (`request_todos`, `create_task`, `set_task_status`, ...).
     Todo(crate::todo::TodoCommand),

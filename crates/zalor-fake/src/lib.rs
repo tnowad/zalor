@@ -15,6 +15,7 @@ mod group_admin;
 mod privacy;
 pub mod rt;
 mod todo;
+mod translate;
 mod vanish;
 
 pub use backend::Backend;

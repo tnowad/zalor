@@ -25,6 +25,7 @@ mod todo;
 #[cfg(test)]
 mod todo_tests;
 mod transfer;
+mod translate;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
@@ -184,6 +185,7 @@ pub struct State {
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
     auto_replies: crate::auto_reply::AutoReplies,
+    translator: crate::translate::Translator,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
@@ -1412,6 +1414,7 @@ impl State {
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
+            ClientEvent::Translate(event) => self.translator.apply(event),
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
@@ -1833,6 +1836,7 @@ impl State {
         self.contacts.clear();
         self.privacy.clear();
         self.auto_replies.clear();
+        self.translator.clear();
         self.todo.clear();
         self.vanish.clear();
         self.my_profile.clear();
@@ -1868,6 +1872,7 @@ impl State {
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
                 | ClientEvent::AutoReply(_)
+                | ClientEvent::Translate(_)
                 | ClientEvent::Todo(_)
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }

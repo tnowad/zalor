@@ -107,6 +107,7 @@ mod tools_menu;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;
+mod translate_ui;
 mod vanish_ui;
 #[cfg(test)]
 mod video_player_tests;

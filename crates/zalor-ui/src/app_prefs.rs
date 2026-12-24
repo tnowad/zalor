@@ -158,6 +158,8 @@ pub struct AppPrefs {
     pub lock_with_screen: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
+    /// Conversations whose messages the user let Zalo AI translate.
+    pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -198,6 +200,7 @@ impl Default for AppPrefs {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,

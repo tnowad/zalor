@@ -114,6 +114,8 @@ pub struct UiApp {
     todo: crate::todo_ui::TodoUi,
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::tools_menu::ToolsUi,
+    /// The translation dialog ([`crate::translate_ui`]).
+    translate_ui: crate::translate_ui::TranslateUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -228,6 +230,7 @@ impl UiApp {
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
             tools_ui: crate::tools_menu::ToolsUi::default(),
+            translate_ui: crate::translate_ui::TranslateUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -967,6 +970,16 @@ impl UiApp {
     }
 
     #[cfg(test)]
+    pub(crate) fn settings_prefs(&self) -> &AppPrefs {
+        &self.app_prefs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn translate_ui(&mut self) -> &mut crate::translate_ui::TranslateUi {
+        &mut self.translate_ui
+    }
+
+    #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
         self.dialog
     }
@@ -1369,6 +1382,7 @@ impl UiApp {
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
         self.tools_ui.show(&ctx, core);
+        self.translate_ui.show(&ctx, core, &mut self.app_prefs);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -1663,6 +1677,10 @@ impl UiApp {
                         ConversationAction::Log(LogAction::SetStarred { uid, star }) => {
                             core.state_mut()
                                 .set_starred(conv, uid, star, time_fmt::now());
+                            None
+                        }
+                        ConversationAction::Log(LogAction::Translate(uid)) => {
+                            self.translate_ui.open(core, conv, uid, &self.app_prefs);
                             None
                         }
                         // The conversation view handles these itself (the "who reacted"
