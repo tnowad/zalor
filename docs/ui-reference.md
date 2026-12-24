@@ -63,7 +63,7 @@ mentions those, it says so and falls back to the commonly known pattern.
 
 | Token | Approx hex | Used for |
 |---|---|---|
-| `primary` | `#0068ff` | Active tab underline, links, primary buttons, selected nav tile fill (darker variant) |
+| `primary` | `#0068ff` | Active tab underline, links, primary buttons, selected nav tile fill (darker variant). zalor draws accent text and outlines a step darker (`#0061ec`) for 4.5:1 and keeps this value for fills |
 | `rail_bg` | `#0a5fe8` (flat) | Nav rail background |
 | `rail_active` | `#0046b8` | Selected nav tile (rounded 8 px square, ~54×46) |
 | `rail_icon` | `#ffffff` | Rail icons (outline, 24 px) |

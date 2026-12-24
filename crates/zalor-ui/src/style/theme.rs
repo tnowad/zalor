@@ -87,10 +87,11 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    // --button-primary-normal / --link is #0068ff; a step darker so that it reads at 4.5:1
-    // on the grey pages, rows and own bubbles too.
-    primary: rgb(0x00_5fe0),
-    primary_fill: rgb(0x00_5fe0),
+    // --button-primary-normal / --link. As text it is a step darker than the official #0068ff,
+    // which reaches only 4.0:1 on the grey pages and 4.2:1 on own bubbles; under white text
+    // the official colour reads.
+    primary: rgb(0x00_61ec),
+    primary_fill: rgb(0x00_68ff),
     on_primary: Color32::WHITE,
     teal: rgb(0x0d_9488),
     // --layer-background-leftmenu, and its selected tile (rgba(0,0,0,.25) over it).
@@ -151,7 +152,7 @@ pub const DARK: Palette = Palette {
     // Lighter than the dark theme's --B60, so that links read at 4.5:1 on dark bubbles; fills
     // under white text stay dark.
     primary: rgb(0x66_a6ff),
-    primary_fill: rgb(0x00_5fe0),
+    primary_fill: rgb(0x00_68ff),
     on_primary: Color32::WHITE,
     teal: rgb(0x2d_d4bf),
     // --layer-background-navbar-normal and its selected tile (white .05 over it).
@@ -358,6 +359,14 @@ mod tests {
                     ("primary", p.primary, ground),
                     ("error", p.error, ground),
                 ]);
+                // Selected text, on the tint the visuals lay under it.
+                let selected = ground.blend(p.primary.gamma_multiply(0.35));
+                pairs.push(("selection", p.text, selected));
+                // Focus rings and outlines need 3:1.
+                let ring = contrast(p.primary, ground);
+                if ring < 3.0 {
+                    low.push(format!("{theme} focus ring on {ground:?}: {ring:.2}"));
+                }
             }
             pairs.extend([
                 ("on_primary", p.on_primary, p.primary_fill),

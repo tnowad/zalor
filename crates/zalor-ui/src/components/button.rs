@@ -104,20 +104,30 @@ impl Widget for Button<'_> {
         .fill(fill)
         .corner_radius(radius::SMALL)
         .min_size(vec2(width, height));
+        // The accent ring egui draws on focus does not show on a button filled with the accent.
+        let ring = (self.kind == ButtonKind::Primary).then_some(p.on_primary);
+        let ringed = |ui: &Ui, response: Response| {
+            if let Some(colour) = ring {
+                let rect = response.rect.shrink(1.0);
+                crate::components::focus_ring(ui, &response, rect, radius::SMALL, colour);
+            }
+            response
+        };
         if !self.full_width {
-            return ui.add_enabled(self.enabled, button);
+            let response = ui.add_enabled(self.enabled, button);
+            return ringed(ui, response);
         }
         let (label, one_line) = (self.label, self.one_line);
         // Across a column the label stays in the middle.
         let centred = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
-        ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
+        let response = ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
             if one_line {
                 ui.add_enabled(self.enabled, button.truncate())
                     .on_hover_text(label)
             } else {
                 ui.add_enabled(self.enabled, button.wrap())
             }
-        })
-        .inner
+        });
+        ringed(ui, response.inner)
     }
 }

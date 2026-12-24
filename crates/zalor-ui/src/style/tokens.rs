@@ -142,7 +142,4 @@ pub mod overlay {
     pub const FILL_HOVER: Color32 = Color32::from_rgba_premultiplied(60, 60, 60, 60);
     /// An outline that must show over video.
     pub const OUTLINE: Color32 = Color32::from_rgba_premultiplied(120, 120, 120, 120);
-    // White at alpha 40, premultiplied.
-    /// Added under a hovered control.
-    pub const HOVER: Color32 = Color32::from_rgba_premultiplied(40, 40, 40, 40);
 }

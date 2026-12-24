@@ -129,7 +129,7 @@ impl Widget for IconButton<'_> {
             if self.overlay {
                 painter.rect_filled(rect, corner, overlay::CONTROL_BG);
                 if hovered || self.active {
-                    painter.rect_filled(rect, corner, overlay::HOVER);
+                    painter.rect_filled(rect, corner, overlay::FILL_STRONG);
                 }
             } else if self.active {
                 painter.rect_filled(rect, corner, p.row_selected);

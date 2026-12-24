@@ -1,6 +1,6 @@
 //! Small shared widgets.
 
-use crate::tokens::radius;
+use crate::tokens::{pad, radius};
 use egui::{Align2, FontId, Vec2};
 use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 
@@ -8,9 +8,9 @@ use zalor_model::zalo_icons::{PANEL_TOGGLE, USERS_PLUS};
 /// composer panel has no margin of its own, so they sit 12 px in from its sides.
 pub fn chip_inset() -> egui::Frame {
     egui::Frame::new().inner_margin(egui::Margin {
-        left: 12,
-        right: 12,
-        top: 6,
+        left: pad::L,
+        right: pad::L,
+        top: pad::S,
         bottom: 0,
     })
 }
@@ -121,8 +121,8 @@ pub fn paint_panel_toggle(painter: &egui::Painter, center: egui::Pos2, color: eg
         egui::CornerRadius {
             nw: 0,
             sw: 0,
-            ne: 2,
-            se: 2,
+            ne: radius::HAIR,
+            se: radius::HAIR,
         },
         color,
     );
