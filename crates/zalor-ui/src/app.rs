@@ -826,24 +826,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.main_screen(ui, &mut core);
         } else {
-            self.dialog = None;
-            // Its chats are the account that left.
-            if let Some(dialog) = self.send_to.take()
-                && let Some(platform) = crate::platform::get()
-            {
-                platform.discard(dialog.files());
-            }
-            Self::signed_out_banners(ui, &mut core);
-            let fill = if ui.visuals().dark_mode {
-                theme::DARK.chat_bg
-            } else {
-                LOGIN_BG
-            };
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| {
-                    self.login_screen(ui, &mut core);
-                });
+            self.signed_out_screen(ui, &mut core);
         }
         if core.state().session_expired()
             && dialogs::session_expired(ui.ctx())
@@ -877,12 +860,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
-        let uploaded = self.attach.sent.take_done(core.state());
-        if !uploaded.is_empty()
-            && let Some(platform) = crate::platform::get()
-        {
-            platform.discard(&uploaded);
-        }
+        discard_copies(&self.attach.sent.take_done(core.state()));
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
@@ -920,6 +898,24 @@ impl UiApp {
         }
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What is drawn without an account.
+    fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        self.dialog = None;
+        // Its chats are the account that left.
+        self.drop_send_to();
+        Self::signed_out_banners(ui, core);
+        let fill = if ui.visuals().dark_mode {
+            theme::DARK.chat_bg
+        } else {
+            LOGIN_BG
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(fill))
+            .show(ui, |ui| {
+                self.login_screen(ui, core);
+            });
     }
 
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
@@ -978,6 +974,13 @@ impl UiApp {
         self.stats.show(ui.ctx());
     }
 
+    /// Closes the "Send to..." picker without sending.
+    fn drop_send_to(&mut self) {
+        if let Some(dialog) = self.send_to.take() {
+            discard_copies(dialog.files());
+        }
+    }
+
     /// Carries out what other launches asked for (links, files, desktop actions) now that the
     /// account is signed in, and draws the "Send to..." picker.
     fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -1020,12 +1023,7 @@ impl UiApp {
         };
         match dialog.show(ctx, core.state()) {
             SendToOutcome::Open => {}
-            SendToOutcome::Cancelled => {
-                if let Some(platform) = crate::platform::get() {
-                    platform.discard(dialog.files());
-                }
-                self.send_to = None;
-            }
+            SendToOutcome::Cancelled => self.drop_send_to(),
             SendToOutcome::Send(targets) => {
                 let files = dialog.files().to_vec();
                 let text = dialog.text().map(str::to_owned);
@@ -2407,6 +2405,15 @@ impl UiApp {
             desktop.hooks.exiting();
         }
         self.model.lock().dispatch(Command::Shutdown);
+    }
+}
+
+/// Deletes the private copies among `files`, where the platform makes any.
+fn discard_copies(files: &[std::path::PathBuf]) {
+    if !files.is_empty()
+        && let Some(platform) = crate::platform::get()
+    {
+        platform.discard(files);
     }
 }
 
