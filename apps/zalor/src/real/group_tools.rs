@@ -38,7 +38,7 @@ use zalo_client::api::group_tools::{
 use zalo_client::api::{ApiCall, NumStr};
 use zalo_realtime::{ChatMessage, ControlEvent, ThreadKind};
 use zalor_model::group_tools::{
-    Note, Poll, PollId, PollOption, Reminder, ReminderDraft, ReminderResponse, Repeat,
+    Note, Poll, PollId, PollOption, Reminder, ReminderDraft, ReminderResponse, Repeat, weekday,
 };
 use zalor_model::{ClientEvent, ConvId, Timestamp, ToolCommand, ToolEvent, UserId};
 
@@ -183,6 +183,45 @@ fn poll(p: &PollDetail, conv: &ConvId, me: &str) -> Poll {
     }
 }
 
+/// The first rule of `repeatRule` or `repeatData`: a list, a JSON list in a string, or one rule.
+fn first_rule(extra: &serde_json::Map<String, Value>) -> String {
+    fn rule(v: &Value) -> Option<String> {
+        match v {
+            Value::Array(a) => a.iter().find_map(rule),
+            Value::String(s) if s.starts_with("RRULE:") => Some(s.clone()),
+            Value::String(s) => serde_json::from_str::<Vec<String>>(s)
+                .ok()?
+                .into_iter()
+                .find(|r| r.starts_with("RRULE:")),
+            _ => None,
+        }
+    }
+    ["repeatRule", "repeatData"]
+        .iter()
+        .find_map(|k| rule(extra.get(*k)?))
+        .unwrap_or_default()
+}
+
+/// How a reminder repeats, from its number and rule.
+fn repeat_of(repeat: i64, start: i64, extra: &serde_json::Map<String, Value>) -> Repeat {
+    Repeat::from_rule(
+        repeat,
+        &first_rule(extra),
+        weekday(ts(start), utc_offset_s()),
+    )
+}
+
+/// `onlyMe` in the topic's params or beside them.
+fn only_me(
+    params: &serde_json::Map<String, Value>,
+    extra: &serde_json::Map<String, Value>,
+) -> bool {
+    [params, extra].iter().any(|m| {
+        m.get("onlyMe")
+            .is_some_and(|v| v.as_i64() == Some(1) || v.as_bool() == Some(true))
+    })
+}
+
 fn group_reminder(t: &Topic, conv: &ConvId, me: &str) -> Reminder {
     let resp = t.response_mem.clone().unwrap_or_default();
     Reminder {
@@ -193,7 +232,8 @@ fn group_reminder(t: &Topic, conv: &ConvId, me: &str) -> Reminder {
         emoji: t.emoji.clone(),
         color: t.color,
         start: ts(t.start_time),
-        repeat: Repeat::from_wire(t.repeat),
+        repeat: repeat_of(t.repeat, t.start_time, &t.extra),
+        only_me: only_me(&t.params.extra, &t.extra),
         accepted: u32::try_from(resp.accept_member.max(0)).unwrap_or(0),
         declined: u32::try_from(resp.reject_member.max(0)).unwrap_or(0),
         my_response: ReminderResponse::from_wire(resp.my_resp),
@@ -209,7 +249,8 @@ fn user_reminder(r: &UserReminder, conv: &ConvId, me: &str) -> Reminder {
         emoji: r.emoji.clone(),
         color: r.color,
         start: ts(r.start_time),
-        repeat: Repeat::from_wire(r.repeat),
+        repeat: repeat_of(r.repeat, r.start_time, &r.extra),
+        only_me: only_me(&r.params.extra, &r.extra),
         ..Reminder::default()
     }
 }
@@ -230,6 +271,7 @@ fn note(t: &Topic, conv: &ConvId, me: &str, pinned: bool) -> Note {
 fn reminder_draft_topic(d: &ReminderDraft) -> TopicDraft {
     let emoji = if d.emoji.is_empty() { "⏰" } else { &d.emoji };
     TopicDraft::reminder(&d.title, emoji, d.at.millis(), d.repeat.to_wire())
+        .with_rule(&d.repeat.rule(), d.only_me)
 }
 
 fn user_draft(uid: &str, d: &ReminderDraft) -> UserReminderDraft {
@@ -244,6 +286,8 @@ fn user_draft(uid: &str, d: &ReminderDraft) -> UserReminderDraft {
         start_time: d.at.millis(),
         title: d.title.clone(),
         repeat: d.repeat.to_wire(),
+        rule: d.repeat.rule(),
+        only_me: d.only_me,
     }
 }
 

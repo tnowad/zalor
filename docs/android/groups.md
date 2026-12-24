@@ -71,11 +71,11 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 
 - [ ] One pin list holding notes, polls and reminders as well as messages — 🟡 — zalor's banner (`PinBoard` of `PinnedMessage`) holds messages only; notes show "pinned" in their own section — M — yes — `str_pin_this_poll`, `str_pin_this_time_reminder`, `str_pinned_message_and_poll`
 - [x] Reorder pins (drag and drop) — ✅ — adapted as the PC does it: "Pin to top" in a group pin's menu (`board/pin/update`, not tried live); no drag and drop, and 1-1 pins cannot be reordered — `str_edit_pin_board_title`, `str_btn_done_reorder_pin_board`; layout `edit_pin_board_layout`
-- [ ] Quick "Remind" on a message: in 1 hour, later today, tomorrow; for me or everyone — 🟡 — zalor opens the reminder form from a message, with its own time chips — S — yes — `str_remind_chat_msg_item_hour_later`, `str_btn_remind_pin_msg_group`
-- [ ] Reminder audience "Only me" in a group — ❌ — zalor's group reminders are for everyone — S/M — yes — `str_reminder_notify_for_only_me`
-- [ ] Create yearly and weekly-on-chosen-days reminders — 🟡 — `group_tools.rs` `Repeat` offers none/daily/weekly/monthly; rule 4 is only displayed — S — yes — `str_repeat_type_yearly`, `str_repeat_type_weekly_custom`
+- [x] Quick "Remind" on a message: in 1 hour, later today, tomorrow; for me or everyone — ✅ — "In 1 hour", "Later today" and "9:00 tomorrow" chips in the form the message's Remind opens; "Everyone" / "Only me" picks who — S — yes — `str_remind_chat_msg_item_hour_later`, `str_btn_remind_pin_msg_group`
+- [x] Reminder audience "Only me" in a group — ✅ — "Only me" in the group reminder form, sent as PC's `onlyMe` (not tried live) — S/M — yes — `str_reminder_notify_for_only_me`
+- [x] Create yearly and weekly-on-chosen-days reminders — ✅ — both, sent with PC's `repeatRule` (not tried live) — S — yes — `str_repeat_type_yearly`, `str_repeat_type_weekly_custom`
 - [ ] Lunar-calendar reminders — ❌ — repeats by lunisolar date — M — yes — `str_title_lunisolar`, `str_lunisolar_calendar_postfix`
-- [ ] Reminder icon picker and timezone conversion note — 🟡 — zalor keeps the emoji, new ones get the clock — S — yes — `str_group_reminder_emoji_picker_title`, `str_timezone_info_msg_convert`
+- [x] Reminder icon picker and timezone conversion note — ✅ — eight icons in the reminder form; a time-zone note when the computer is not on UTC+7 — S — yes — `str_group_reminder_emoji_picker_title`, `str_timezone_info_msg_convert`
 - [ ] "Remind to vote" / "Remind to respond" — ❌ — nudges members who have not answered — S — yes — `str_remind_vote_poll_btn`, `str_remind_response_event_btn`
 - [ ] Send an existing poll or reminder into the chat again — ❌ — "shared the poll" line — S — yes — `str_poll_send_to_group_v2`, `str_msg_info_share_poll`, `str_msg_sb_share_time_reminder`
 - [ ] Poll: list of who has not voted — 🟡 — zalor shows voters and counts — S — yes — `str_poll_num_not_yet_vote_text`, `str_poll_option_not_yet_vote`

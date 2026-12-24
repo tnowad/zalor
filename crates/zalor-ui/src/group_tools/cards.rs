@@ -11,6 +11,7 @@ use zalor_model::group_tools::{
 };
 use zalor_model::{ConvId, State, Timestamp};
 
+use super::forms::{WEEKDAY_KEYS, repeat_label};
 use super::time::{utc_offset_s, when};
 use super::{Intent, ToolDialog, ToolKind};
 use crate::{icons, theme};
@@ -463,7 +464,14 @@ pub enum ReminderAction {
 pub fn schedule_text(r: &Reminder, now: Timestamp) -> String {
     let mut text = when(r.start);
     if r.repeat != Repeat::None {
-        text = format!("{text} · {}", r.repeat.label());
+        text = format!("{text} · {}", repeat_label(r.repeat));
+        if let Repeat::WeeklyOn(days) = r.repeat {
+            let days: Vec<&str> = (0..7)
+                .filter(|i| days & (1 << i) != 0)
+                .map(|i| t(WEEKDAY_KEYS[i]))
+                .collect();
+            text = format!("{text} ({})", days.join(", "));
+        }
         if let Some(next) = r.next(now, utc_offset_s())
             && next != r.start
         {
@@ -495,8 +503,15 @@ pub fn reminder_card(
             .size(12.0)
             .color(p.text_secondary),
     );
+    if group && r.only_me {
+        ui.label(
+            RichText::new(t("tools.only_me"))
+                .size(12.0)
+                .color(p.text_secondary),
+        );
+    }
     ui.horizontal_wrapped(|ui| {
-        if group {
+        if group && !r.only_me {
             let joined = r.my_response == ReminderResponse::Accepted;
             let declined = r.my_response == ReminderResponse::Declined;
             if ui

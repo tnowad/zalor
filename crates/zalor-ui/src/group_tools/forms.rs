@@ -8,7 +8,9 @@
 
 use crate::i18n::t;
 use egui::{Context, RichText, Ui};
-use zalor_model::group_tools::{PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note};
+use zalor_model::group_tools::{
+    PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note, weekday,
+};
 use zalor_model::{Command, ConvId, State, Timestamp, ToolCommand, UserId};
 
 use super::cards::{PollAction, poll_widget};
@@ -74,6 +76,8 @@ pub struct ReminderForm {
     pub emoji: String,
     pub time: TimeInput,
     pub repeat: Repeat,
+    /// Groups only: nobody else is reminded.
+    pub only_me: bool,
     pub error: Option<String>,
 }
 
@@ -85,6 +89,7 @@ impl Default for ReminderForm {
             emoji: "⏰".to_owned(),
             time: TimeInput::default(),
             repeat: Repeat::None,
+            only_me: false,
             error: None,
         }
     }
@@ -93,11 +98,18 @@ impl Default for ReminderForm {
 impl ReminderForm {
     pub fn submit(&self, conv: &ConvId, now: Timestamp) -> Result<Command, String> {
         let at = self.time.resolve(now).ok_or(t("tools.err_time"))?;
+        match self.repeat {
+            Repeat::WeeklyOn(0) => return Err(t("tools.err_days").to_owned()),
+            // Its rule is not known, so saving would change it.
+            Repeat::Custom => return Err(t("tools.err_custom").to_owned()),
+            _ => {}
+        }
         let draft = ReminderDraft {
             title: self.title.clone(),
             emoji: self.emoji.clone(),
             at,
             repeat: self.repeat,
+            only_me: self.only_me,
         }
         .cleaned(now)
         .map_err(|e| e.text())?;
@@ -195,7 +207,68 @@ pub enum Outcome {
     Then(Intent),
 }
 
-fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Timestamp) -> Outcome {
+/// What a repeat is called.
+pub fn repeat_label(r: Repeat) -> &'static str {
+    t(match r {
+        Repeat::None => "tools.rep_none",
+        Repeat::Daily => "tools.rep_daily",
+        Repeat::Weekly => "tools.rep_weekly",
+        Repeat::WeeklyOn(_) => "tools.rep_weekly_days",
+        Repeat::Monthly => "tools.rep_monthly",
+        Repeat::Yearly => "tools.rep_yearly",
+        Repeat::Custom => "tools.rep_custom",
+    })
+}
+
+/// The short weekday names, Monday first.
+pub const WEEKDAY_KEYS: [&str; 7] = [
+    "tools.wd_mon",
+    "tools.wd_tue",
+    "tools.wd_wed",
+    "tools.wd_thu",
+    "tools.wd_fri",
+    "tools.wd_sat",
+    "tools.wd_sun",
+];
+
+/// The icons a reminder can have; the first is Zalo PC's.
+const EMOJI: [&str; 8] = ["⏰", "🎂", "🎉", "📅", "💼", "🍜", "⚽", "💊"];
+
+fn repeat_row(ui: &mut Ui, form: &mut ReminderForm, start: Option<Timestamp>) {
+    egui::ComboBox::from_id_salt("reminder-repeat")
+        .selected_text(repeat_label(form.repeat))
+        .show_ui(ui, |ui| {
+            for r in Repeat::ALL {
+                let on = std::mem::discriminant(&form.repeat) == std::mem::discriminant(&r);
+                if ui.selectable_label(on, repeat_label(r)).clicked() && !on {
+                    form.repeat = match (r, start) {
+                        // The start's own day is picked already.
+                        (Repeat::WeeklyOn(_), Some(at)) => {
+                            Repeat::WeeklyOn(1 << weekday(at, super::time::utc_offset_s()))
+                        }
+                        _ => r,
+                    };
+                }
+            }
+        });
+    if let Repeat::WeeklyOn(days) = form.repeat {
+        ui.horizontal_wrapped(|ui| {
+            for (i, key) in WEEKDAY_KEYS.iter().enumerate() {
+                if ui.selectable_label(days & (1 << i) != 0, t(key)).clicked() {
+                    form.repeat = Repeat::WeeklyOn(days ^ (1 << i));
+                }
+            }
+        });
+    }
+}
+
+fn reminder_form(
+    ui: &mut Ui,
+    form: &mut ReminderForm,
+    conv: &ConvId,
+    group: bool,
+    now: Timestamp,
+) -> Outcome {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
         ui.add(
@@ -208,17 +281,30 @@ fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Times
         );
         heading(ui, t("tools.select_time"));
         form.time.show(ui, "reminder-time");
-        if let Some(at) = form.time.resolve(now) {
+        let at = form.time.resolve(now);
+        if let Some(at) = at {
             ui.weak(super::time::when(at));
         }
+        if let Some(note) = super::time::zone_note(super::time::utc_offset_s()) {
+            ui.weak(note);
+        }
         heading(ui, t("tools.repeat"));
-        egui::ComboBox::from_id_salt("reminder-repeat")
-            .selected_text(form.repeat.label())
-            .show_ui(ui, |ui| {
-                for r in Repeat::ALL {
-                    ui.selectable_value(&mut form.repeat, r, r.label());
+        repeat_row(ui, form, at);
+        heading(ui, t("tools.icon"));
+        ui.horizontal_wrapped(|ui| {
+            for e in EMOJI {
+                if ui.selectable_label(form.emoji == e, e).clicked() {
+                    e.clone_into(&mut form.emoji);
                 }
+            }
+        });
+        if group {
+            heading(ui, t("tools.audience"));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut form.only_me, false, t("tools.everyone"));
+                ui.selectable_value(&mut form.only_me, true, t("tools.only_me"));
             });
+        }
         error(ui, form.error.as_ref());
         let label = if form.editing.is_some() {
             t("tools.save_changes")
@@ -429,8 +515,11 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             } else {
                 t("tools.create_reminder")
             };
+            let group = state
+                .conversation(conv)
+                .is_some_and(zalor_model::Conversation::is_group);
             modal::show(ctx, "zalor-reminder", title, 440.0, true, |ui| {
-                reminder_form(ui, form, conv, now)
+                reminder_form(ui, form, conv, group, now)
             })
         }
         ToolDialog::ReminderInfo { conv, id } => modal::show(

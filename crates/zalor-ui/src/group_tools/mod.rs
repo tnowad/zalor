@@ -90,6 +90,7 @@ impl ToolDialog {
                 emoji: r.emoji.clone(),
                 time: TimeInput::at(r.start, Quick::Other),
                 repeat: r.repeat,
+                only_me: r.only_me,
                 error: None,
             },
         }
