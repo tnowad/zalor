@@ -5,8 +5,9 @@ use egui::{Align2, Pos2, ScrollArea, Sense, Stroke, Ui, vec2};
 use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
-use crate::{icons, theme};
+use crate::theme;
 
 /// Who a row draws the avatar of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,14 +34,11 @@ const ROW_HEIGHT: f32 = 48.0;
 
 /// The search field above a list.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .hint_text(format!("{} {hint}", icons::MAGNIFYING_GLASS))
-                .desired_width(ui.available_width() - 16.0),
-        );
-    });
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            TextField::search(hint, text).hint(hint).show(ui);
+        });
 }
 
 /// Toggles `key` in `picked`.

@@ -5,7 +5,11 @@ use zalor_model::group_admin::{Action, JoinOutcome, parse_group_link};
 use zalor_model::{AdminCommand, ConvId, State};
 
 use super::glyphs;
-use super::{Out, error_line};
+use super::{Out, error_line, pad};
+use crate::components::button::Button;
+use crate::components::loading;
+use crate::components::text_field::TextField;
+use crate::tokens::space;
 use crate::group_invite as invite;
 use crate::i18n::{t, tf};
 use crate::{modal, theme};
@@ -56,9 +60,7 @@ impl LinkDialog {
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(16, 0))
             .show(ui, |ui| match (info.is_some_and(|i| i.loaded), link) {
-                (false, None) => {
-                    ui.weak(t("common.loading"));
-                }
+                (false, None) => loading::show(ui, Some(t("common.loading"))),
                 (_, Some(l)) if l.enabled && l.url.is_some() => {
                     ui.label(t(if approval {
                         "gadmin.link_on_approval"
@@ -74,21 +76,16 @@ impl LinkDialog {
         if let Some(url) = link.filter(|l| l.enabled).and_then(|l| l.url.as_deref()) {
             pad(ui, |ui| {
                 let mut shown = url.to_owned();
-                ui.add(
-                    egui::TextEdit::singleline(&mut shown)
-                        .desired_width(ui.available_width() - 120.0)
-                        .interactive(true),
-                );
-                if ui
-                    .button(format!("{} {}", glyphs::COPY, t("gadmin.copy_link")))
-                    .clicked()
-                {
+                let label = format!("{} {}", glyphs::COPY, t("gadmin.copy_link"));
+                let copy = field_and_button(ui, "group-link-url", &mut shown, "", &label, true);
+                if copy.1 {
                     ui.ctx().copy_text(url.to_owned());
                     self.copied = true;
                 }
             });
+            ui.add_space(space::S);
             pad(ui, |ui| {
-                if ui.button(t("ginvite.share_title")).clicked() {
+                if Button::secondary(t("ginvite.share_title")).show(ui).clicked() {
                     invite::request(
                         ui.ctx(),
                         invite::Request::ShareLink {
@@ -99,6 +96,7 @@ impl LinkDialog {
                     out.close = true;
                 }
             });
+            ui.add_space(space::S);
             self.qr_section(ui, url);
             if self.copied {
                 pad(ui, |ui| {
@@ -109,25 +107,26 @@ impl LinkDialog {
         }
         if admin {
             pad(ui, |ui| {
-                let enabled = link.is_some_and(|l| l.enabled);
-                if enabled {
-                    if ui.button(t("gadmin.new_link")).clicked() {
-                        self.copied = false;
-                        out.admin
-                            .push(AdminCommand::EnableLink { conv: conv.clone() });
-                    }
-                    let red = theme::palette(ui).error;
-                    if ui
-                        .button(RichText::new(t("gadmin.turn_off_link")).color(red))
+                ui.horizontal_wrapped(|ui| {
+                    let enabled = link.is_some_and(|l| l.enabled);
+                    if enabled {
+                        if Button::secondary(t("gadmin.new_link")).show(ui).clicked() {
+                            self.copied = false;
+                            out.admin
+                                .push(AdminCommand::EnableLink { conv: conv.clone() });
+                        }
+                        if Button::danger(t("gadmin.turn_off_link")).show(ui).clicked() {
+                            out.admin
+                                .push(AdminCommand::DisableLink { conv: conv.clone() });
+                        }
+                    } else if Button::secondary(t("gadmin.turn_on_link"))
+                        .show(ui)
                         .clicked()
                     {
                         out.admin
-                            .push(AdminCommand::DisableLink { conv: conv.clone() });
+                            .push(AdminCommand::EnableLink { conv: conv.clone() });
                     }
-                } else if ui.button(t("gadmin.turn_on_link")).clicked() {
-                    out.admin
-                        .push(AdminCommand::EnableLink { conv: conv.clone() });
-                }
+                });
             });
             if link.is_some_and(|l| l.enabled) {
                 pad(ui, |ui| {
@@ -152,7 +151,7 @@ impl LinkDialog {
             } else {
                 "gadmin.show_qr"
             };
-            if ui.button(t(toggle)).clicked() {
+            if Button::secondary(t(toggle)).show(ui).clicked() {
                 self.show_qr = !self.show_qr;
             }
         });
@@ -177,8 +176,8 @@ impl LinkDialog {
             return;
         };
         ui.vertical_centered(|ui| {
-            ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(220.0, 220.0)));
-            if ui.button(t("gadmin.copy_qr")).clicked() {
+            ui.add(egui::Image::new(texture).fit_to_exact_size(egui::Vec2::splat(ui.available_width().min(220.0))));
+            if Button::secondary(t("gadmin.copy_qr")).show(ui).clicked() {
                 ui.ctx().copy_image(image.clone());
                 self.copied = true;
             }
@@ -245,14 +244,15 @@ impl JoinDialog {
         }
         ui.add_space(12.0);
         pad(ui, |ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.input)
-                    .hint_text(t("gadmin.join_hint"))
-                    .desired_width(ui.available_width() - 110.0),
+            let (field, pressed) = field_and_button(
+                ui,
+                "group-join-link",
+                &mut self.input,
+                t("gadmin.join_hint"),
+                t("gadmin.join_lookup"),
+                link.is_some(),
             );
-            let go = ui
-                .add_enabled(link.is_some(), egui::Button::new(t("gadmin.join_lookup")))
-                .clicked()
+            let go = pressed
                 || (field.lost_focus()
                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                     && link.is_some());
@@ -289,10 +289,11 @@ impl JoinDialog {
             });
             ui.add_space(6.0);
             pad(ui, |ui| {
-                let join =
-                    egui::Button::new(RichText::new(t("gadmin.join_confirm")).color(p.on_primary))
-                        .fill(p.primary);
-                if ui.add_enabled(!self.sent, join).clicked() {
+                if Button::primary(t("gadmin.join_confirm"))
+                    .enabled(!self.sent)
+                    .show(ui)
+                    .clicked()
+                {
                     self.sent = true;
                     out.admin.push(AdminCommand::JoinLink {
                         link: pv.link.clone(),
@@ -318,11 +319,31 @@ impl JoinDialog {
     }
 }
 
-fn pad(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        body(ui);
-    });
+/// A one-line field with its button: beside it, or under it on a narrow sheet. Returns the
+/// field's response and whether the button was pressed.
+fn field_and_button(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut String,
+    hint: &str,
+    label: &str,
+    enabled: bool,
+) -> (egui::Response, bool) {
+    let field = |ui: &mut Ui, value: &mut String| TextField::new(id, value).hint(hint).show(ui);
+    let button = |ui: &mut Ui| Button::secondary(label).enabled(enabled).show(ui).clicked();
+    if ui.available_width() < 340.0 {
+        let response = field(ui, value);
+        (response, button(ui))
+    } else {
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - 130.0;
+            let response = ui
+                .allocate_ui(egui::vec2(width, 0.0), |ui| field(ui, value))
+                .inner;
+            (response, button(ui))
+        })
+        .inner
+    }
 }
 
 #[cfg(test)]

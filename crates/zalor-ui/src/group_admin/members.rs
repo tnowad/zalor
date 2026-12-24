@@ -1,13 +1,19 @@
 //! The member list: owner, deputies and members with badges, the join requests and the blocked
 //! people, and what an owner or deputy may do to each.
 
-use egui::{Align, Align2, Layout, Pos2, RichText, Sense, Ui, vec2};
+use egui::{Id, Pos2, RichText, Ui};
 use zalor_model::group_admin::{Action, Manage, Role};
 use zalor_model::{AdminCommand, ConvId, State, UserId};
 
 use super::confirm::Confirm;
 use super::glyphs;
-use super::{Dialog, Out, error_line};
+use super::{Dialog, Out, error_line, pad};
+use crate::components::button::Button;
+use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
+use crate::components::list_row::ListRow;
+use crate::components::{finger_sized, loading, tabs};
+use crate::tokens::{size, space};
 use crate::avatar::{Avatar, Badge};
 use crate::i18n::{t, tf};
 use crate::{icons, modal, picker, theme};
@@ -115,20 +121,20 @@ impl MembersDialog {
         let pending = info.map_or(0, |i| i.pending.len());
         let blocked = info.map_or(0, |i| i.blocked.len());
         let admin = state.may(&self.conv, Action::Manage);
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.selectable_value(&mut self.tab, Tab::Members, t("gadmin.tab_members"));
-            ui.selectable_value(&mut self.tab, Tab::Admins, t("gadmin.tab_admins"));
-            if admin {
-                let label = tf("gadmin.tab_requests", &[("n", &pending.to_string())]);
-                ui.selectable_value(&mut self.tab, Tab::Requests, label);
-                let label = tf("gadmin.tab_blocked", &[("n", &blocked.to_string())]);
-                ui.selectable_value(&mut self.tab, Tab::Blocked, label);
-            }
+        ui.add_space(space::M);
+        let requests = tf("gadmin.tab_requests", &[("n", &pending.to_string())]);
+        let blocked = tf("gadmin.tab_blocked", &[("n", &blocked.to_string())]);
+        let mut entries = vec![
+            (Tab::Members, t("gadmin.tab_members")),
+            (Tab::Admins, t("gadmin.tab_admins")),
+        ];
+        if admin {
+            entries.push((Tab::Requests, requests.as_str()));
+            entries.push((Tab::Blocked, blocked.as_str()));
+        }
+        pad(ui, |ui| {
+            tabs::show(ui, "group-admin-members-tabs", &entries, &mut self.tab);
         });
-        ui.add_space(4.0);
-        ui.separator();
         error_line(ui, error);
         let tab = match self.tab {
             Tab::Admins => Tab::Admins,
@@ -145,7 +151,7 @@ impl MembersDialog {
 
     fn members_tab(&mut self, ui: &mut Ui, state: &State, out: &mut Out) {
         let p = theme::palette(ui);
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         picker::search_field(ui, &mut self.search, t("gadmin.search_members"));
         ui.add_space(6.0);
         let (mut rows, hidden) = member_rows(state, &self.conv, &self.search);
@@ -153,18 +159,16 @@ impl MembersDialog {
             rows.retain(|r| r.role.is_admin());
         }
         if state.composer().members(&self.conv).is_none() {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.weak(t("common.loading")));
+            loading::show(ui, Some(t("common.loading")));
             return;
         }
         if hidden {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
+            pad(ui, |ui| {
                 ui.label(RichText::new(t("gadmin.members_hidden")).color(p.text_secondary));
             });
         }
         if rows.is_empty() {
-            ui.vertical_centered(|ui| ui.weak(t("common.no_matches")));
+            EmptyState::new(t("common.no_matches")).show(ui);
             return;
         }
         let me = state.my_role(&self.conv);
@@ -189,16 +193,6 @@ impl MembersDialog {
         actions: &[Manage],
         out: &mut Out,
     ) {
-        let p = theme::palette(ui);
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-        if response.hovered() {
-            ui.painter().rect_filled(rect, 0.0, p.row_hover);
-        }
-        let center = Pos2::new(rect.min.x + 16.0 + 18.0, rect.center().y);
-        Avatar::user(state, &row.user)
-            .badge(badge_of(row.role))
-            .paint(ui, state, center, 36.0);
         let name = state.display_name(&row.user);
         let name = if is_me {
             format!("{name} ({})", t("gadmin.you"))
@@ -210,64 +204,41 @@ impl MembersDialog {
             Role::Deputy => Some(t("gadmin.role_admin")),
             Role::Member => None,
         };
-        let text_x = rect.min.x + 64.0;
-        let name_y = if role.is_some() {
-            rect.center().y - 8.0
-        } else {
-            rect.center().y
+        let paint = |ui: &Ui, center: Pos2| {
+            Avatar::user(state, &row.user)
+                .badge(badge_of(row.role))
+                .paint(ui, state, center, size::AVATAR);
         };
-        crate::emoji_art::text(
-            ui.painter(),
-            Pos2::new(text_x, name_y),
-            Align2::LEFT_CENTER,
-            &name,
-            theme::regular(14.0),
-            p.text,
-        );
+        let id = Id::unique(("gadmin-member", row.user.as_str()));
+        let mut line = ListRow::new(id, &name).avatar(&paint).passive();
         if let Some(role) = role {
-            ui.painter().text(
-                Pos2::new(text_x, rect.center().y + 9.0),
-                Align2::LEFT_CENTER,
-                role,
-                theme::regular(12.0),
-                p.text_secondary,
-            );
+            line = line.subtitle(role);
         }
-        if actions.is_empty() {
-            return;
-        }
-        let button = egui::Rect::from_center_size(
-            Pos2::new(rect.max.x - 28.0, rect.center().y),
-            vec2(32.0, 32.0),
-        );
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
-        let more = crate::widgets::icon_button(
-            &mut child,
-            icons::DOTS_THREE,
-            32.0,
-            t("common.more"),
-            true,
-            false,
-        );
-        egui::Popup::menu(&more).show(|ui| {
-            ui.set_min_width(200.0);
-            for action in actions {
-                if menu_item(ui, *action, row, &self.conv, out) {
-                    ui.close();
-                }
+        line.show_with(ui, |ui| {
+            if actions.is_empty() {
+                return;
             }
+            let more = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
+            egui::Popup::menu(&more).show(|ui| {
+                ui.set_min_width(200.0);
+                finger_sized(ui);
+                for action in actions {
+                    if menu_item(ui, *action, row, &self.conv, out) {
+                        ui.close();
+                    }
+                }
+            });
         });
     }
 
     fn requests_tab(&self, ui: &mut Ui, state: &State, out: &mut Out) {
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         let Some(info) = state.group_admin().info(&self.conv) else {
-            ui.vertical_centered(|ui| ui.weak(t("common.loading")));
+            loading::show(ui, Some(t("common.loading")));
             return;
         };
         if info.pending.is_empty() {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.weak(t("gadmin.no_requests")));
+            EmptyState::new(t("gadmin.no_requests")).show(ui);
             return;
         }
         for r in &info.pending {
@@ -276,24 +247,19 @@ impl MembersDialog {
             } else {
                 r.name.as_str()
             };
-            person_row(ui, state, &r.user, name, |ui| {
-                if ui.button(t("gadmin.reject")).clicked() {
-                    out.admin.push(AdminCommand::Review {
-                        conv: self.conv.clone(),
-                        users: vec![r.user.clone()],
-                        approve: false,
-                    });
+            let mut review = |approve| {
+                out.admin.push(AdminCommand::Review {
+                    conv: self.conv.clone(),
+                    users: vec![r.user.clone()],
+                    approve,
+                });
+            };
+            person_row(ui, state, "request", &r.user, name, |ui| {
+                if Button::secondary(t("gadmin.reject")).show(ui).clicked() {
+                    review(false);
                 }
-                let p = theme::palette(ui);
-                let approve =
-                    egui::Button::new(RichText::new(t("gadmin.approve")).color(p.on_primary))
-                        .fill(p.primary);
-                if ui.add(approve).clicked() {
-                    out.admin.push(AdminCommand::Review {
-                        conv: self.conv.clone(),
-                        users: vec![r.user.clone()],
-                        approve: true,
-                    });
+                if Button::primary(t("gadmin.approve")).show(ui).clicked() {
+                    review(true);
                 }
             });
         }
@@ -301,19 +267,16 @@ impl MembersDialog {
 
     fn blocked_tab(&self, ui: &mut Ui, state: &State, out: &mut Out) {
         let p = theme::palette(ui);
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.set_max_width(ui.available_width() - 16.0);
+        ui.add_space(space::S);
+        pad(ui, |ui| {
             ui.label(RichText::new(t("gadmin.blocked_note")).color(p.text_secondary));
         });
         let Some(info) = state.group_admin().info(&self.conv) else {
-            ui.vertical_centered(|ui| ui.weak(t("common.loading")));
+            loading::show(ui, Some(t("common.loading")));
             return;
         };
         if info.blocked.is_empty() {
-            ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.weak(t("gadmin.no_blocked")));
+            EmptyState::new(t("gadmin.no_blocked")).show(ui);
             return;
         }
         for b in &info.blocked {
@@ -322,8 +285,8 @@ impl MembersDialog {
             } else {
                 b.name.as_str()
             };
-            person_row(ui, state, &b.user, name, |ui| {
-                if ui.button(t("gadmin.unblock")).clicked() {
+            person_row(ui, state, "blocked", &b.user, name, |ui| {
+                if Button::secondary(t("gadmin.unblock")).show(ui).clicked() {
                     out.admin.push(AdminCommand::Unblock {
                         conv: self.conv.clone(),
                         users: vec![b.user.clone()],
@@ -334,31 +297,24 @@ impl MembersDialog {
     }
 }
 
-/// A person with buttons on the right (join requests, blocked people).
+/// A person with buttons on the right (join requests, blocked people); on a narrow sheet the
+/// buttons are under the name.
 fn person_row(
     ui: &mut Ui,
     state: &State,
+    list: &str,
     user: &UserId,
     name: &str,
     buttons: impl FnOnce(&mut Ui),
 ) {
-    let p = theme::palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-    let center = Pos2::new(rect.min.x + 34.0, rect.center().y);
-    Avatar::user(state, user).paint(ui, state, center, 36.0);
-    ui.painter().text(
-        Pos2::new(rect.min.x + 64.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        name,
-        theme::regular(14.0),
-        p.text,
-    );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(16.0, 10.0)))
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    buttons(&mut child);
+    let paint = |ui: &Ui, center: Pos2| {
+        Avatar::user(state, user).paint(ui, state, center, size::AVATAR);
+    };
+    ListRow::new(Id::unique(("gadmin-person", list, user.as_str())), name)
+        .avatar(&paint)
+        .passive()
+        .stack_trailing()
+        .show_with(ui, buttons);
 }
 
 /// One entry of a member's menu. Returns whether it was clicked.

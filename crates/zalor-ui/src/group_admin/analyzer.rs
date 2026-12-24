@@ -5,6 +5,8 @@ use zalor_model::group_stats::{DayStats, Figure, summarize};
 use zalor_model::{ConvId, State};
 
 use super::{Out, error_line};
+use crate::components::empty_state::EmptyState;
+use crate::components::loading;
 use crate::i18n::t;
 use crate::{modal, theme};
 
@@ -40,13 +42,13 @@ impl AnalyzerDialog {
             .and_then(|i| i.stats.as_deref());
         let Some(days) = days else {
             if error.is_none() {
-                ui.vertical_centered(|ui| ui.weak(t("common.loading")));
+                loading::show(ui, Some(t("common.loading")));
             }
             ui.add_space(12.0);
             return;
         };
         if days.is_empty() {
-            ui.vertical_centered(|ui| ui.weak(t("gadmin.stats_none")));
+            EmptyState::new(t("gadmin.stats_none")).show(ui);
             ui.add_space(12.0);
             return;
         }

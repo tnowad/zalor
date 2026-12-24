@@ -7,14 +7,20 @@
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
-use egui::{Align2, Context, CornerRadius, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
+use egui::{Align2, Context, CornerRadius, Id, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
 use zalor_model::group_admin::Action;
 use zalor_model::{
     AttachmentKind, Command, ConvId, Message, MessageBody, MessageWindow, State, Timestamp, UserId,
 };
 
-use super::Out;
 use super::glyphs;
+use super::{Out, pad};
+use crate::components::button::Button;
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::list_row::ListRow;
+use crate::components::{finger_sized, tabs};
+use crate::tokens::{space, text};
 use crate::i18n::{t, tf};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::{avatar, icons, media, modal, theme, time_fmt};
@@ -31,7 +37,7 @@ pub enum Tab {
 impl Tab {
     pub const ALL: [Self; 4] = [Self::Media, Self::Files, Self::Links, Self::Voices];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Media => t("info.photos_videos"),
             Self::Files => t("info.files"),
@@ -280,67 +286,52 @@ impl StorageView {
 
     fn body(&mut self, ui: &mut Ui, state: &State, out: &mut Out) {
         let p = theme::palette(ui);
-        let (tab, range) = (self.tab, self.range);
+        let tab = self.tab;
         let items = self.items(state).to_vec();
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            for t in Tab::ALL {
-                let n = items.iter().filter(|i| i.tab == t).count();
-                let label = format!("{} ({n})", t.label());
-                if ui.selectable_label(self.tab == t, label).clicked() {
-                    self.tab = t;
-                    // The sender may not have sent anything of this kind.
-                    self.sender = None;
-                }
+        ui.add_space(space::M);
+        let labels = Tab::ALL.map(|tab| {
+            let n = items.iter().filter(|i| i.tab == tab).count();
+            (tab, format!("{} ({n})", tab.label()))
+        });
+        let entries: Vec<(Tab, &str)> = labels.iter().map(|(t, l)| (*t, l.as_str())).collect();
+        pad(ui, |ui| {
+            if tabs::show(ui, "group-admin-storage-tabs", &entries, &mut self.tab) {
+                // The sender may not have sent anything of this kind.
+                self.sender = None;
             }
         });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(RichText::new(glyphs::FUNNEL).color(p.text_secondary));
-            let who = self.sender.as_ref().map_or_else(
-                || t("gadmin.all_senders").to_owned(),
-                |u| state.display_name(u).to_owned(),
-            );
-            egui::ComboBox::from_id_salt("group-admin-storage-sender")
-                .selected_text(who)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.sender, None, t("gadmin.all_senders"));
-                    let all = state.may(&self.conv, Action::ViewMembers);
-                    for u in senders(&items, tab)
-                        .into_iter()
-                        .filter(|u| all || state.role_of(&self.conv, u).is_admin())
-                    {
-                        let name = state.display_name(&u).to_owned();
-                        ui.selectable_value(&mut self.sender, Some(u), name);
-                    }
-                });
-            egui::ComboBox::from_id_salt("group-admin-storage-range")
-                .selected_text(range.label())
-                .show_ui(ui, |ui| {
-                    for r in Range::ALL {
-                        ui.selectable_value(&mut self.range, r, r.label());
-                    }
-                });
+        ui.add_space(space::XS);
+        let all = state.may(&self.conv, Action::ViewMembers);
+        let mut people = vec![(None, t("gadmin.all_senders").to_owned())];
+        people.extend(
+            senders(&items, tab)
+                .into_iter()
+                .filter(|u| all || state.role_of(&self.conv, u).is_admin())
+                .map(|u| {
+                    let name = state.display_name(&u).to_owned();
+                    (Some(u), name)
+                }),
+        );
+        let ranges = Range::ALL.map(|r| (r, r.label()));
+        pad(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(glyphs::FUNNEL).color(p.text_secondary));
+                Dropdown::new("group-admin-storage-sender", t("gadmin.all_senders"))
+                    .show(ui, &people, &mut self.sender);
+                Dropdown::new("group-admin-storage-range", t("gadmin.range_any"))
+                    .show(ui, &ranges, &mut self.range);
+            });
         });
         let now = time_fmt::now();
         let shown = filtered(&items, self.tab, self.sender.as_ref(), self.range, now);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(
-                RichText::new(tf(
-                    "gadmin.storage_count",
-                    &[("n", &shown.len().to_string())],
-                ))
-                .color(p.text_secondary),
-            );
+        ui.add_space(space::XS);
+        pad(ui, |ui| {
+            let count = tf("gadmin.storage_count", &[("n", &shown.len().to_string())]);
+            ui.label(RichText::new(count).color(p.text_secondary));
         });
         ui.separator();
         if shown.is_empty() {
-            ui.add_space(24.0);
-            ui.vertical_centered(|ui| ui.weak(self.tab.empty()));
+            EmptyState::new(self.tab.empty()).show(ui);
             self.older(ui, state, out);
             ui.add_space(24.0);
             return;
@@ -351,12 +342,11 @@ impl StorageView {
                 (Some(d), Some(t)) => time_fmt::day_label(d, t),
                 _ => String::new(),
             };
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
+            ui.add_space(space::M);
+            pad(ui, |ui| {
                 ui.label(
                     RichText::new(label)
-                        .font(theme::semibold(13.0))
+                        .font(theme::semibold(text::SMALL))
                         .color(p.text_secondary),
                 );
             });
@@ -390,7 +380,7 @@ impl StorageView {
         ui.vertical_centered(|ui| {
             if window.is_loading_older() {
                 ui.spinner();
-            } else if ui.button(t("gadmin.load_older")).clicked() {
+            } else if Button::secondary(t("gadmin.load_older")).show(ui).clicked() {
                 out.older = Some(self.conv.clone());
             }
         });
@@ -399,6 +389,7 @@ impl StorageView {
 
 /// "Delete for me", as the PC's storage view deletes the message behind an item.
 fn delete_entry(ui: &mut Ui, conv: &ConvId, item: &Item, out: &mut Out) {
+    finger_sized(ui);
     if ui.button(t("gadmin.delete_for_me")).clicked() {
         out.delete.push((conv.clone(), item.uid));
         ui.close();
@@ -471,6 +462,7 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
                 response.context_menu(|ui| {
+                    finger_sized(ui);
                     if ui.button(t("gadmin.open")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                         ui.close();
@@ -506,99 +498,50 @@ fn file_name(item: &Item) -> String {
 }
 
 fn file_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Out) {
-    let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    response.context_menu(|ui| delete_entry(ui, conv, item, out));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, p.row_hover);
-    }
-    ui.painter().text(
-        Pos2::new(rect.min.x + 30.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        icons::FILE,
-        egui::FontId::proportional(22.0),
-        p.text_secondary,
-    );
-    let mut name =
-        egui::text::LayoutJob::simple_singleline(file_name(item), theme::regular(14.0), p.text);
-    name.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 230.0);
-    let galley = ui.painter().layout_job(name);
-    ui.painter().galley(
-        Pos2::new(rect.min.x + 52.0, rect.center().y - 15.0),
-        galley,
-        egui::Color32::PLACEHOLDER,
-    );
+    let name = file_name(item);
     let detail = format!(
         "{} · {}",
         human_size(item.size),
         state.display_name(&item.sender)
     );
-    ui.painter().text(
-        Pos2::new(rect.min.x + 52.0, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        detail,
-        theme::regular(12.0),
-        p.text_secondary,
-    );
-    let Some(url) = &item.url else {
-        return;
-    };
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(16.0, 8.0)))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
-    if child.button(t("gadmin.save")).clicked() {
-        out.raw.push(Command::SaveFile {
-            url: url.clone(),
-            name: file_name(item),
+    let id = Id::unique(("storage-file", item.uid, &item.name));
+    let response = ListRow::new(id, &name)
+        .icon(icons::FILE)
+        .subtitle(&detail)
+        .stack_trailing()
+        .show_with(ui, |ui| {
+            let Some(url) = &item.url else {
+                return;
+            };
+            if Button::secondary(t("gadmin.save")).show(ui).clicked() {
+                out.raw.push(Command::SaveFile {
+                    url: url.clone(),
+                    name: file_name(item),
+                });
+            }
+            if Button::secondary(t("gadmin.open")).show(ui).clicked() {
+                out.open_file = Some((url.clone(), file_name(item)));
+            }
         });
-    }
-    if child.button(t("gadmin.open")).clicked() {
-        out.open_file = Some((url.clone(), file_name(item)));
-    }
+    response.context_menu(|ui| delete_entry(ui, conv, item, out));
 }
 
 fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Out) {
     let p = theme::palette(ui);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(rect, 0.0, p.row_hover);
-    }
-    ui.painter().text(
-        Pos2::new(rect.min.x + 30.0, rect.center().y),
-        Align2::CENTER_CENTER,
-        icons::LINK,
-        egui::FontId::proportional(20.0),
-        p.text_secondary,
-    );
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        item.name.clone(),
-        theme::regular(14.0),
-        p.primary,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 120.0);
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
-        Pos2::new(rect.min.x + 52.0, rect.center().y - 15.0),
-        galley,
-        egui::Color32::PLACEHOLDER,
-    );
-    ui.painter().text(
-        Pos2::new(rect.min.x + 52.0, rect.center().y + 10.0),
-        Align2::LEFT_CENTER,
-        state.display_name(&item.sender),
-        theme::regular(12.0),
-        p.text_secondary,
-    );
+    let id = Id::unique(("storage-link", item.uid, &item.name));
+    let response = ListRow::new(id, &item.name)
+        .icon(icons::LINK)
+        .subtitle(state.display_name(&item.sender))
+        .tint(Some(p.primary))
+        .show(ui);
     let Some(url) = &item.url else {
         return;
     };
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     response.context_menu(|ui| {
+        finger_sized(ui);
         if ui.button(t("gadmin.open")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();

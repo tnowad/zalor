@@ -124,14 +124,22 @@ pub(crate) struct Out {
     pub mute: Option<ConvId>,
 }
 
+/// The side margin of a dialog's body, around whatever `body` adds (long text wraps).
+pub(crate) fn pad<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui)
+        })
+        .inner
+}
+
 /// A red error line, when there is one.
 pub(crate) fn error_line(ui: &mut Ui, error: Option<&str>) {
     if let Some(error) = error {
         let red = theme::palette(ui).error;
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(RichText::new(error).color(red));
-        });
+        pad(ui, |ui| ui.label(RichText::new(error).color(red)));
     }
 }
 
