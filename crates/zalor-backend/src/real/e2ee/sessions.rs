@@ -102,6 +102,10 @@ pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, b
         let mut store = live.e2ee.store();
         let was = store.disable_peer(peer);
         if was {
+            // Under the same lock: no send may find the chat plain and not held.
+            if !by_user {
+                store.trust.set_off(conv(peer).as_str());
+            }
             live.e2ee.save(&store);
         }
         was
@@ -113,7 +117,7 @@ pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, b
             status: None,
         });
         if !by_user {
-            trust::turned_off(live, &conv(peer));
+            trust::announce_off(live, &conv(peer));
         }
     }
 }

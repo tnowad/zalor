@@ -600,6 +600,22 @@ mod shell {
             }
         }
 
+        /// The commands the window has given the client so far.
+        pub(super) fn commands(&mut self) -> Vec<Command> {
+            std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+        }
+
+        pub(super) fn security_notice(
+            &self,
+            conv: &str,
+        ) -> Option<zalor_model::e2ee::SecurityNotice> {
+            self.model
+                .lock()
+                .state()
+                .security_notice(&ConvId::new(conv))
+                .cloned()
+        }
+
         pub(super) fn dialog(&self) -> Option<Dialog> {
             self.app.dialog()
         }
@@ -2420,6 +2436,41 @@ fn snapshot_new_screens() {
             continue;
         }
         shell().canvas().save(&dir.join(format!("{name}.png")));
+    }
+}
+
+/// The notice's button says what was closed: agreeing to send without encryption only when
+/// the notice said it was off.
+#[test]
+fn the_security_notice_buttons_close_it() {
+    for (conv, label, make) in [
+        (
+            "u:1",
+            "e2ee.off_confirm",
+            shell::trust_off as fn([usize; 2]) -> shell::Shell,
+        ),
+        ("g:0", "e2ee.dismiss", shell::trust_key),
+    ] {
+        let mut shell = make([1200, 900]);
+        shell.frames(4);
+        shell.commands();
+        assert!(shell.security_notice(conv).is_some());
+        shell.click_text(crate::i18n::t(label));
+        shell.frames(4);
+        let closed: Vec<bool> = shell
+            .commands()
+            .into_iter()
+            .filter_map(|c| match c {
+                zalor_model::Command::AcknowledgeSecurity { conv: id, off }
+                    if id.as_str() == conv =>
+                {
+                    Some(off)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [label == "e2ee.off_confirm"]);
+        assert!(shell.security_notice(conv).is_none());
     }
 }
 

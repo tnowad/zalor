@@ -86,6 +86,9 @@ pub(super) async fn send_rich<T: Transport + 'static>(
         .await;
         return e2ee_ack(&live, conv, local_id, result);
     }
+    if super::super::e2ee::trust::refused_plain(&live, &conv, local_id) {
+        return;
+    }
     let ttl = live.ttl_of(kind, &id);
     let mark = urgency.map(Urgency::code);
     let result = match (kind, quote) {
@@ -191,6 +194,9 @@ pub(super) async fn send_sticker<T: Transport + 'static>(
         let numbers = (sticker_ref.id, sticker_ref.cate_id, sticker_ref.kind);
         let result = super::super::e2ee::group::send_sticker(&live, &id, client_id, numbers).await;
         return e2ee_ack(&live, conv, local_id, result);
+    }
+    if super::super::e2ee::trust::refused_plain(&live, &conv, local_id) {
+        return;
     }
     let ttl = live.ttl_of(kind, &id);
     let result = match kind {

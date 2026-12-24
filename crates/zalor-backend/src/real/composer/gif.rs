@@ -140,6 +140,9 @@ async fn send<T: Transport + 'static>(
             reason: "GIFs cannot be sent in an end-to-end encrypted chat yet".into(),
         });
     }
+    if super::e2ee::trust::refused_plain(&live, &conv, local_id) {
+        return;
+    }
     let ttl = live.ttl_of(kind, &id);
     let call = SendGif {
         to: id,

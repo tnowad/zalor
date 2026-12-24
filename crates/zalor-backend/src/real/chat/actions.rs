@@ -224,7 +224,15 @@ async fn forward_one<T: Transport + 'static>(
     };
     let base = map::now().millis();
     for kind in [ThreadKind::User, ThreadKind::Group] {
-        let group: Vec<(ConvId, String)> = ids_of(&targets, kind);
+        let mut group: Vec<(ConvId, String)> = ids_of(&targets, kind);
+        // The encrypted sends above took a while: a target may have changed since.
+        group.retain(|(c, _)| match super::e2ee::trust::plain_refusal(live, c) {
+            Some(why) => {
+                failed.push((c.clone(), why.to_owned()));
+                false
+            }
+            None => true,
+        });
         if group.is_empty() {
             continue;
         }
@@ -270,6 +278,10 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
         if let Err(e) = super::e2ee::send_text_to(live, conv, note).await {
             log::warn!("the note of a forward to {conv} failed: {e}");
         }
+        return;
+    }
+    if let Some(why) = super::e2ee::trust::held(live, conv) {
+        log::warn!("the note of a forward to {conv} was held: {why}");
         return;
     }
     let result = match map::parse_conv(conv) {

@@ -215,9 +215,9 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
-            Command::AcknowledgeSecurity(conv) => {
+            Command::AcknowledgeSecurity { conv, off } => {
                 if let Some(live) = live {
-                    e2ee::trust::acknowledge(&live, &conv);
+                    e2ee::trust::acknowledge(&live, &conv, off);
                 }
             }
             Command::DisableE2ee(conv) => {

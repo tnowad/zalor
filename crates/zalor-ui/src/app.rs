@@ -2437,8 +2437,8 @@ impl UiApp {
                             core.dispatch_all(command);
                             None
                         }
-                        ConversationAction::CloseSecurityNotice => {
-                            let command = core.state_mut().acknowledge_security(conv);
+                        ConversationAction::CloseSecurityNotice(off) => {
+                            let command = core.state_mut().acknowledge_security(conv, off);
                             core.dispatch_all(command);
                             None
                         }

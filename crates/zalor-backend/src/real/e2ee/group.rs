@@ -216,6 +216,9 @@ pub(in crate::real) async fn send_text<T: Transport + 'static>(
     text: String,
 ) {
     if !live.e2ee.store().is_group(&group) {
+        if super::trust::refused_plain(&live, &conv, local_id) {
+            return;
+        }
         return crate::real::send_group_text(live, conv, group, local_id, text).await;
     }
     let client_id = i64::try_from(local_id.0).unwrap_or(i64::MAX);
@@ -483,13 +486,15 @@ pub(super) fn downgraded<T: Transport + 'static>(live: &Live<T>, group: &str) {
             return;
         }
         store.forget_group(group);
+        // Under the same lock: no send may find the group plain and not held.
+        store.trust.set_off(group_conv(group).as_str());
         live.e2ee.save(&store);
     }
     live.emit(ClientEvent::E2eeStatus {
         conv: group_conv(group),
         status: None,
     });
-    super::trust::turned_off(live, &group_conv(group));
+    super::trust::announce_off(live, &group_conv(group));
 }
 
 /// A device changed its keys (548): the sender keys it gave us are void.

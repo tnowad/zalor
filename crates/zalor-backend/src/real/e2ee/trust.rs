@@ -28,7 +28,7 @@ fn event<T: Transport + 'static>(live: &Live<T>, chat: &str) {
 }
 
 /// Every stored notice, for a new connection (they outlive restarts until closed).
-pub(super) fn announce_all<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) fn announce_all<T: Transport + 'static>(live: &Live<T>) {
     let chats: Vec<String> = live
         .e2ee
         .store()
@@ -85,28 +85,28 @@ pub(super) fn turned_on<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
     }
 }
 
-/// `chat` stopped being encrypted, and not because the user asked for it: say so, and hold
-/// sends until they have seen it.
-pub(super) fn turned_off<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
-    let news = {
-        let mut store = live.e2ee.store();
-        let news = store.trust.set_off(chat.as_str());
-        if news {
-            live.e2ee.save(&store);
-        }
-        news
-    };
-    if news {
-        log::info!("e2ee: a chat is no longer encrypted; sends wait for the user");
-        event(live, chat.as_str());
-    }
+/// Tells that `chat` stopped being encrypted, and not because the user asked for it. The
+/// caller has set it off in the store, in the same lock as it forgot the chat's keys.
+pub(super) fn announce_off<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
+    log::info!("e2ee: a chat is no longer encrypted; sends wait for the user");
+    event(live, chat.as_str());
 }
 
-/// The user closed `chat`'s notice.
-pub(in crate::real) fn acknowledge<T: Transport + 'static>(live: &Live<T>, chat: &ConvId) {
-    let mut store = live.e2ee.store();
-    store.trust.acknowledge(chat.as_str());
-    live.e2ee.save(&store);
+/// The user closed `chat`'s notice; `saw_off`: it said encryption was off.
+pub(in crate::real) fn acknowledge<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+    saw_off: bool,
+) {
+    let still = {
+        let mut store = live.e2ee.store();
+        store.trust.acknowledge(chat.as_str(), saw_off);
+        live.e2ee.save(&store);
+        store.trust.is_off(chat.as_str())
+    };
+    if still {
+        event(live, chat.as_str());
+    }
 }
 
 /// Why nothing may be sent to `chat` for now.
@@ -119,6 +119,35 @@ pub(in crate::real) fn held<T: Transport + 'static>(
     }
     (matches!(live.e2ee.vault, Vault::Locked) && !live.e2ee.listed.load(Ordering::Relaxed))
         .then_some(NOT_LISTED_YET)
+}
+
+/// Why `chat` may not be written to without encryption now. Asked right before every such
+/// send: the chat may have changed since the command was given.
+pub(in crate::real) fn plain_refusal<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+) -> Option<&'static str> {
+    if super::is_e2ee_chat(live, chat) {
+        return Some(super::attach::TURNED_ON);
+    }
+    held(live, chat)
+}
+
+/// [`plain_refusal`] for a message row: fails it and returns whether it did.
+pub(in crate::real) fn refused_plain<T: Transport + 'static>(
+    live: &Live<T>,
+    chat: &ConvId,
+    local_id: LocalId,
+) -> bool {
+    let Some(reason) = plain_refusal(live, chat) else {
+        return false;
+    };
+    live.emit(ClientEvent::SendFailed {
+        conv: chat.clone(),
+        local_id,
+        reason: reason.to_owned(),
+    });
+    true
 }
 
 /// The chat a send command writes to, and the rows that show it.

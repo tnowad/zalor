@@ -72,9 +72,11 @@ pub(crate) fn dialogs(
     {
         actions.push(ConversationAction::E2eeOffer(accept));
     }
-    if ctx.data(|d| d.get_temp::<ConvId>(closed_id())).as_ref() == Some(conv) {
-        ctx.data_mut(|d| d.remove::<ConvId>(closed_id()));
-        actions.push(ConversationAction::CloseSecurityNotice);
+    if let Some((closed, off)) = ctx.data(|d| d.get_temp::<(ConvId, bool)>(closed_id()))
+        && closed == *conv
+    {
+        ctx.data_mut(|d| d.remove::<(ConvId, bool)>(closed_id()));
+        actions.push(ConversationAction::CloseSecurityNotice(off));
     }
     if add_members.is_some() && state.e2ee_group_full(conv) {
         let (create, closed) = group_full(ctx);
@@ -169,7 +171,7 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
             };
             ui.weak(t(explain));
             if Button::text(t(button)).show(ui).clicked() {
-                ui.data_mut(|d| d.insert_temp(closed_id(), conv.clone()));
+                ui.data_mut(|d| d.insert_temp(closed_id(), (conv.clone(), notice.off)));
             }
         });
     });

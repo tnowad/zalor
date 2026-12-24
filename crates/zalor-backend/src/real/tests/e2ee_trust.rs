@@ -207,23 +207,18 @@ fn empty_list() -> Value {
 }
 
 #[test]
-fn a_chat_missing_from_the_servers_list_holds_sends_until_seen() {
+fn a_chat_the_servers_list_omits_stays_encrypted() {
     let (phone, mut mine) = devices();
     pair(&mut mine, &phone);
     let (mut h, mut conn) = restored_with(Some(&mine));
     answer(&h, &mut conn, 563, &empty_list());
-    h.run_until("the notice", |s, _| s.security_notice(&u3()).is_some());
-    assert!(notice(&h, &u3()).off);
-    let id = say(&mut h, &u3(), "secret");
-    assert_eq!(failure(&mut h, id), OFF_UNCONFIRMED);
-    no_clear_text(&h);
-
-    let command = h.state.acknowledge_security(&u3()).unwrap();
-    h.send(command);
+    h.run_until("the lock", |s, _| s.e2ee(&u3()).is_some());
     h.http
-        .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "5"})));
-    say(&mut h, &u3(), "fine then");
-    h.requests_to(&url::<SendText>(), 1);
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "5"})));
+    say(&mut h, &u3(), "secret");
+    acked(&mut h, "5");
+    assert!(notice(&h, &u3()).is_empty());
+    no_clear_text(&h);
 }
 
 #[test]
@@ -522,7 +517,7 @@ fn a_reinstalled_phone_is_told_once() {
     // Told, not blocked: that message was sent.
     assert!(!notice(&h, &u3()).off);
 
-    let command = h.state.acknowledge_security(&u3()).unwrap();
+    let command = h.state.acknowledge_security(&u3(), true).unwrap();
     h.send(command);
     keys_changed(&h, &mut conn, PEER, "3");
     send_to_phone(&mut h, &mut conn, &[&new_phone], "903");
@@ -606,4 +601,158 @@ fn a_downgraded_group_holds_sends() {
     let id = say(&mut h, &g1(), "secret");
     assert_eq!(failure(&mut h, id), OFF_UNCONFIRMED);
     no_clear_text(&h);
+}
+
+// ---- the other ways out -------------------------------------------------------------------
+
+/// A contact who is not on end-to-end encryption.
+fn plain_chat() -> ConvId {
+    ConvId::new("u:u2")
+}
+
+fn switch(conn: &mut ServerConn, cmd: u16, id: &str, uid: &str) {
+    let extra = if cmd == 580 {
+        json!({"threadId": uid})
+    } else {
+        json!({"data": uid})
+    };
+    conn.push(cmd, 0, &session_push(cmd, id, uid, 0, &extra));
+}
+
+fn task(conv: ConvId, n: u64) -> Command {
+    Command::Todo(zalor_model::TodoCommand::Create(
+        zalor_model::todo::NewTask {
+            conv,
+            local_id: LocalId(n),
+            text: "what was said in private".into(),
+            description: String::new(),
+            assignees: vec![UserId::new(PEER)],
+            watchers: Vec::new(),
+            due: None,
+            schedule: None,
+            self_only: false,
+        },
+    ))
+}
+
+fn gif(conv: ConvId, n: u64) -> Command {
+    Command::Gif(zalor_model::GifCommand::Send {
+        conv,
+        local_id: LocalId(n),
+        gif: zalor_model::GifItem {
+            id: "g".into(),
+            preview_url: "https://g/p.jpg".into(),
+            normal_url: "https://g/n.gif".into(),
+            original_url: "https://g/o.gif".into(),
+            width: 10,
+            height: 10,
+        },
+    })
+}
+
+fn link(conv: ConvId, n: u64) -> Command {
+    Command::Link(zalor_model::link_preview::LinkCommand::Send {
+        conv,
+        local_id: LocalId(n),
+        text: Box::new(zalor_model::RichText::plain("see https://a.vn")),
+        link: Box::new(zalor_model::link_preview::OutLink {
+            href: "https://a.vn".into(),
+            title: "A".into(),
+            desc: String::new(),
+            thumb: String::new(),
+            src: "a.vn".into(),
+            media: "{}".into(),
+            kind: 0,
+        }),
+    })
+}
+
+#[test]
+fn tasks_gifs_and_links_to_a_chat_turned_off_send_nothing() {
+    let (mut h, mut conn, _mine, _phone) = paired();
+    switch(&mut conn, 580, "3", PEER);
+    h.run_until("the notice", |s, _| s.security_notice(&u3()).is_some());
+    let before = h.http.requests().len();
+    h.send(task(u3(), 1));
+    assert_eq!(failure(&mut h, LocalId(1)), OFF_UNCONFIRMED);
+    h.send(gif(u3(), 2));
+    assert_eq!(failure(&mut h, LocalId(2)), OFF_UNCONFIRMED);
+    h.send(link(u3(), 3));
+    assert_eq!(failure(&mut h, LocalId(3)), OFF_UNCONFIRMED);
+    assert_eq!(
+        h.http.requests().len(),
+        before,
+        "nothing left this computer"
+    );
+}
+
+#[test]
+fn gifs_are_refused_and_links_go_encrypted_in_an_encrypted_chat() {
+    let (mut h, _conn, _mine, _phone) = paired();
+    h.send(gif(u3(), 1));
+    failure(&mut h, LocalId(1));
+    h.http
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "50"})));
+    h.send(link(u3(), 2));
+    acked(&mut h, "50");
+    assert!(h.http.requests().iter().all(|r| {
+        let path = r.url.path();
+        !path.ends_with("/api/message/link") && !path.ends_with("/api/message/gif")
+    }));
+}
+
+/// Sends a file to the plain chat, changes its encryption while the upload is waiting for
+/// `file_done`, and returns why the message failed.
+fn change_during_upload(commands: &[u16]) -> String {
+    let (mut h, mut conn, _mine, _phone) = paired();
+    let upload = format!(
+        "{}/api/message/asyncfile/upload",
+        host(DomainType::File)
+    );
+    h.http.route(&upload, |_| {
+        Ok(reply(ok(&json!({"finished": 1, "fileId": "77"}))))
+    });
+    let local_id = LocalId(1_800_000_000_950);
+    h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
+        conv: plain_chat(),
+        items: vec![zalor_model::OutgoingItem {
+            local_id,
+            source: zalor_model::MediaSource::Bytes {
+                name: "a.txt".into(),
+                data: b"bytes".to_vec().into(),
+            },
+            size: 5,
+        }],
+    }));
+    h.requests_to(&upload, 1);
+    for (n, cmd) in commands.iter().enumerate() {
+        switch(&mut conn, *cmd, &format!("{n}"), "u2");
+    }
+    h.run_until("the switch", |s, _| {
+        if commands.last() == Some(&580) {
+            s.security_notice(&plain_chat()).is_some_and(|n| n.off)
+        } else {
+            s.e2ee(&plain_chat()).is_some()
+        }
+    });
+    conn.push(
+        601,
+        0,
+        &json!({"lastActionId": "1", "controls": [{"actionId": "1", "controlId": "1",
+            "content": {"act_type": "file_done", "fileId": "77", "data": {"url": "https://f/a"}}}]}),
+    );
+    let reason = failure(&mut h, local_id);
+    assert!(
+        h.http
+            .requests()
+            .iter()
+            .all(|r| !r.url.path().ends_with("/asyncfile/msg"))
+    );
+    reason
+}
+
+#[test]
+fn encryption_changing_during_a_plain_upload_stops_the_send() {
+    assert_eq!(change_during_upload(&[581]), "e2ee.turned_on");
+    assert_eq!(change_during_upload(&[581, 580]), OFF_UNCONFIRMED);
 }

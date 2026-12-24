@@ -18,6 +18,9 @@ pub(in crate::real) async fn send_user_text<T: Transport + 'static>(
     text: String,
 ) {
     if !live.e2ee.is_peer(&peer) {
+        if super::trust::refused_plain(&live, &conv, local_id) {
+            return;
+        }
         return super::super::send_user_text(live, conv, peer, local_id, text).await;
     }
     let event = match send_encrypted(&live, &peer, local_id, &text).await {

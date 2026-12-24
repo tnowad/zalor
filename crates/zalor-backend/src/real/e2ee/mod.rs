@@ -308,8 +308,9 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
         let _work = live.e2ee.work.lock().await;
         register(&live, &rt).await;
     }
-    // The E2EE groups matter only to a registered computer (group E2EE is off by default).
-    if registered(&live) {
+    // The E2EE groups matter to a registered computer (group E2EE is off by default), and to
+    // one that cannot open its store and so knows none.
+    if registered(&live) || matches!(live.e2ee.vault, Vault::Locked) {
         fetch_groups(&live).await;
     }
     emit_statuses(&live);
@@ -338,39 +339,32 @@ async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
     }
 }
 
-/// The 563 list replaces the known peers (and their devices). A contact it no longer has is
-/// not silently sent to in the clear: their chat says encryption is off and holds sends.
+/// The 563 list is merged into the known peers, as PC does (`mergeMetaListFromServer`): every
+/// contact listed, waiting ones included, is on E2EE with the devices listed. A contact it no
+/// longer has stays: PC does not turn encryption off for that, so only a 580 does.
 fn apply_list<T: Transport + 'static>(live: &Live<T>, list: protocol::E2eeList) {
-    let (listed, gone): (Vec<String>, Vec<String>) = {
+    let listed: Vec<String> = {
         let mut store = live.e2ee.store();
-        let mut old = std::mem::take(&mut store.peers);
+        let mut listed = std::collections::BTreeSet::new();
         for (uid, devices) in list.threads {
+            listed.insert(uid.clone());
             store.peers.entry(uid).or_default().devices = devices.into_iter().collect();
         }
-        for uid in list.uids {
+        for uid in list.uids.into_iter().chain(list.wait_uids) {
+            listed.insert(uid.clone());
             store.peers.entry(uid).or_default();
         }
-        // Waiting for the other side is not turned off.
-        for uid in list.wait_uids {
-            if let Some(peer) = old.remove(&uid) {
-                store.peers.entry(uid).or_insert(peer);
-            }
-        }
+        listed.remove(&live.uid);
         store.peers.remove(&live.uid);
         live.e2ee.save(&store);
-        let listed = store.peers.keys().cloned().collect();
-        old.retain(|uid, _| !store.peers.contains_key(uid) && *uid != live.uid);
-        (listed, old.into_keys().collect())
+        let omitted = store.peers.keys().filter(|p| !listed.contains(*p)).count();
+        if omitted > 0 {
+            log::info!("e2ee: the list omits {omitted} encrypted chat(s); they stay encrypted");
+        }
+        listed.into_iter().collect()
     };
     for peer in listed {
         trust::turned_on(live, &conv(&peer));
-    }
-    for peer in gone {
-        live.emit(ClientEvent::E2eeStatus {
-            conv: conv(&peer),
-            status: None,
-        });
-        trust::turned_off(live, &conv(&peer));
     }
     live.e2ee
         .listed

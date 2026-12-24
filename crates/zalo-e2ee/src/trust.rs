@@ -263,9 +263,14 @@ impl Trust {
         was
     }
 
-    /// The user read the chat's notice (and accepts sending without encryption).
-    pub fn acknowledge(&mut self, chat: &str) {
+    /// The user read the chat's notice. `saw_off`: it said encryption was off, and they accept
+    /// sending without it; a notice they closed before that arrived keeps holding sends.
+    pub fn acknowledge(&mut self, chat: &str, saw_off: bool) {
+        let off = !saw_off && self.is_off(chat);
         self.notices.remove(chat);
+        if off {
+            self.set_off(chat);
+        }
     }
 }
 
@@ -297,7 +302,7 @@ mod tests {
         );
         assert_eq!(t.notice("u:p").changed, BTreeSet::from(["p".to_owned()]));
         assert!(t.deliver("me", None, &[], one).is_empty());
-        t.acknowledge("u:p");
+        t.acknowledge("u:p", false);
         assert!(t.notice("u:p").is_empty());
     }
 
@@ -338,7 +343,9 @@ mod tests {
         assert!(t.clear_off("u:p"));
         assert!(!t.is_off("u:p"));
         t.set_off("u:p");
-        t.acknowledge("u:p");
+        t.acknowledge("u:p", false);
+        assert!(t.is_off("u:p"), "what was not shown is not agreed to");
+        t.acknowledge("u:p", true);
         assert!(!t.is_off("u:p"));
     }
 

@@ -121,11 +121,25 @@ impl crate::State {
         }
     }
 
-    /// The user closed the notice (and, when encryption was turned off, accepts sending
-    /// without it): the command to send.
-    pub fn acknowledge_security(&mut self, conv: &crate::ConvId) -> Option<crate::Command> {
-        self.e2ee_notices.remove(conv)?;
-        Some(crate::Command::AcknowledgeSecurity(conv.clone()))
+    /// The user closed the notice: the command to send. `saw_off`: what they closed said
+    /// encryption was off, so they accept sending without it; else that part stays.
+    pub fn acknowledge_security(
+        &mut self,
+        conv: &crate::ConvId,
+        saw_off: bool,
+    ) -> Option<crate::Command> {
+        let notice = self.e2ee_notices.remove(conv)?;
+        if notice.off && !saw_off {
+            let kept = SecurityNotice {
+                off: true,
+                ..SecurityNotice::default()
+            };
+            self.e2ee_notices.insert(conv.clone(), kept);
+        }
+        Some(crate::Command::AcknowledgeSecurity {
+            conv: conv.clone(),
+            off: saw_off,
+        })
     }
 
     /// Whether adding members to `conv` is refused because it is a full encrypted group.
@@ -200,11 +214,17 @@ mod tests {
             },
         });
         assert!(s.security_notice(&conv).is_some_and(|n| n.off));
+        // Closed before "off" was shown: it keeps standing.
+        assert!(s.acknowledge_security(&conv, false).is_some());
+        assert!(s.security_notice(&conv).is_some_and(|n| n.off));
         assert_eq!(
-            s.acknowledge_security(&conv),
-            Some(crate::Command::AcknowledgeSecurity(conv.clone()))
+            s.acknowledge_security(&conv, true),
+            Some(crate::Command::AcknowledgeSecurity {
+                conv: conv.clone(),
+                off: true
+            })
         );
-        assert_eq!(s.acknowledge_security(&conv), None);
+        assert_eq!(s.acknowledge_security(&conv, true), None);
     }
 
     #[test]

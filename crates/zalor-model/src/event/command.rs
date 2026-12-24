@@ -245,8 +245,11 @@ pub enum Command {
     /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
     /// Close the encryption notice of a chat ([`ClientEvent::E2eeNotice`](crate::ClientEvent::E2eeNotice)):
-    /// when encryption was turned off, sends go without it from now on.
-    AcknowledgeSecurity(ConvId),
+    /// with `off` (it said encryption was turned off), sends go without it from now on.
+    AcknowledgeSecurity {
+        conv: ConvId,
+        off: bool,
+    },
     /// Sign in with a phone number and password ([`crate::password_login`]).
     Password(crate::password_login::PasswordCommand),
     /// Convert the voice message at `url` to text; send it through

@@ -444,7 +444,7 @@ impl Backend for FakeBackend {
                     shared.emit(ClientEvent::E2eeStatus { conv, status: None });
                 }
                 // The fake keeps no notices.
-                Command::AcknowledgeSecurity(_) => {}
+                Command::AcknowledgeSecurity { .. } => {}
                 Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
                     url,
                     state: zalor_model::VoiceText::Done {

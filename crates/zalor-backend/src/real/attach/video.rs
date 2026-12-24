@@ -112,7 +112,7 @@ async fn send_one<T: Transport + 'static>(
         thumb_url: thumb_url.clone(),
         full_url: String::new(),
     }));
-    super::super::e2ee::attach::still_plain(live, &dest)?;
+    super::super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
     let send = SendVideo {
         dest,

@@ -381,7 +381,7 @@ async fn send_one_photo<T: Transport + 'static>(
             msg_id: Some(id.as_str().to_owned()),
         });
     }
-    super::e2ee::attach::still_plain(live, dest)?;
+    super::e2ee::attach::still_plain(live, conv)?;
     // The optimistic row shows the picture from now on.
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: conv.clone(),
@@ -442,6 +442,7 @@ async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, it
             );
         }
         let data = read_source(&item.source).await?;
+        super::e2ee::attach::still_plain(&live, &conv)?;
         let send = zalo_client::api::voice::SendVoice {
             dest,
             client_id: client_id(item.local_id),
@@ -571,7 +572,7 @@ async fn send_one_file<T: Transport + 'static>(
             msg_id: Some(id.as_str().to_owned()),
         });
     }
-    super::e2ee::attach::still_plain(live, &dest)?;
+    super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
     let send = SendFile {
         dest,
@@ -620,6 +621,7 @@ async fn send_contact<T: Transport + 'static>(
             .await
             .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
         let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
+        super::e2ee::attach::still_plain(&live, &conv)?;
         let ttl = live.ttl_of_dest(&dest);
         let send = SendContactCard {
             dest,
@@ -654,6 +656,7 @@ async fn send_bank<T: Transport + 'static>(
         if super::e2ee::attach::encrypted(&live, &dest) {
             return Err("bank cards cannot be sent in an end-to-end encrypted chat yet".into());
         }
+        super::e2ee::attach::still_plain(&live, &conv)?;
         let send = SendBankCard {
             dest,
             bin: card.bin,
