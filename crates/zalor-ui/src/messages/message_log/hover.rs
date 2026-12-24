@@ -1,6 +1,7 @@
 //! The react button and the buttons beside a hovered bubble.
 
 use super::LogAction;
+use super::blocks::stands_alone;
 use super::menu::menu_items;
 use super::metrics::MENU_BUTTON;
 use super::metrics::MENU_OFFSET;
@@ -121,7 +122,7 @@ pub(super) fn last_incoming(state: &State, conv: &ConvId) -> Option<u64> {
         .messages(conv)?
         .iter()
         .rev()
-        .find(|m| !m.outgoing && !m.body.is_notice())
+        .find(|m| !m.outgoing && !stands_alone(&m.body))
         .map(|m| m.uid)
 }
 

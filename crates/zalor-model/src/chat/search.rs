@@ -190,7 +190,10 @@ fn searchable(body: &MessageBody) -> Option<Cow<'_, str>> {
             AttachmentKind::File if !a.name.trim().is_empty() => Some(a.name.as_str().into()),
             _ => a.caption().map(Cow::from),
         },
-        MessageBody::Link(l) => Some(format!("{} {} {}", l.title, l.description, l.url).into()),
+        // The words sent with the link stand above its card.
+        MessageBody::Link(l) => {
+            Some(format!("{} {} {} {}", l.text, l.title, l.description, l.url).into())
+        }
         MessageBody::Contact(c) => Some(format!("{} {}", c.name, c.detail).into()),
         MessageBody::Location(l) => Some(l.label.as_str().into()),
         MessageBody::Poll(p) => Some(p.question.as_str().into()),
@@ -465,6 +468,16 @@ pub fn snippet(text: &str, q: &Query) -> (String, Vec<Range<usize>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_sent_with_a_link_are_searched() {
+        let link = MessageBody::Link(crate::LinkPreview {
+            text: "xem nha".into(),
+            url: "https://a.vn/".into(),
+            ..crate::LinkPreview::default()
+        });
+        assert!(searchable_text(&link).is_some_and(|t| t.contains("xem nha")));
+    }
 
     #[test]
     fn matches_ignore_case_and_accents_and_report_byte_ranges() {

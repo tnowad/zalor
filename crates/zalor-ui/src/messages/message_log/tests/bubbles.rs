@@ -527,3 +527,24 @@ fn a_theme_change_is_a_line_and_the_words_of_a_link_stand_above_its_card() {
     });
     out.textures_delta.clear();
 }
+
+#[test]
+fn the_words_of_a_link_are_counted_before_the_row_is_measured() {
+    let link = |text: String| {
+        let mut m = msg(1, "lan", 0, false);
+        m.body = MessageBody::Link(zalor_model::LinkPreview {
+            url: "https://a.vn/".into(),
+            text,
+            ..zalor_model::LinkPreview::default()
+        });
+        m
+    };
+    let (bare, long) = (link(String::new()), link("line\n".repeat(40)));
+    let spec = specs(std::slice::from_ref(&bare), false)[0];
+    let added = estimate_height(&long, spec, 600.0) - estimate_height(&bare, spec, 600.0);
+    let folded = (COLLAPSED_LINES + 1) as f32 * BODY_LINE;
+    assert!(
+        (folded..folded + 2.0 * BODY_LINE).contains(&added),
+        "{added}"
+    );
+}

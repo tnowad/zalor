@@ -389,6 +389,19 @@ pub(super) fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
     react_room(m, spec, media) + time
 }
 
+/// The lines a text of `lines` takes: folded when it is long, and then with the "Show more" or
+/// "Show less" line.
+#[expect(clippy::cast_precision_loss, reason = "a handful of lines")]
+fn folded_lines(lines: f32, expanded: bool) -> f32 {
+    if lines <= COLLAPSE_OVER as f32 {
+        lines
+    } else if expanded {
+        lines + 1.0
+    } else {
+        COLLAPSED_LINES as f32 + 1.0
+    }
+}
+
 /// A height for a row that has not been laid out yet: close enough that measuring it later
 /// moves things little. Pictures and files have their exact size already.
 #[expect(clippy::cast_precision_loss, reason = "character counts are small")]
@@ -421,19 +434,22 @@ pub(super) fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
                 _ => (32, 0),
             };
             let per_line = ((max_bubble - 2.0 * pad.x) / 7.5).max(1.0);
-            let mut lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
-            if lines > COLLAPSE_OVER as f32 {
-                // With the "Show more" or "Show less" line.
-                lines = if spec.expanded {
-                    lines + 1.0
-                } else {
-                    COLLAPSED_LINES as f32 + 1.0
-                };
-            }
-            lines * BODY_LINE + 2.0 * pad.y
+            let lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
+            folded_lines(lines, spec.expanded) * BODY_LINE + 2.0 * pad.y
         }
         // Cards are sized by their content; a typical link or contact card.
-        Visual::Card { .. } => 72.0 + 2.0 * pad.y,
+        Visual::Card { .. } => {
+            let words = match &m.body {
+                MessageBody::Link(l) if !l.text.is_empty() => {
+                    let per_line = ((max_bubble - 2.0 * pad.x) / 7.5).max(1.0);
+                    let lines = (l.text.chars().count() as f32 / per_line).ceil()
+                        + l.text.matches('\n').count() as f32;
+                    folded_lines(lines, spec.expanded) * BODY_LINE + TIME_GAP
+                }
+                _ => 0.0,
+            };
+            words + 72.0 + 2.0 * pad.y
+        }
         Visual::File { size } => size.y + 2.0 * pad.y,
         Visual::Picture { size, .. } | Visual::Album { size } | Visual::Video { size } => size.y,
     };
