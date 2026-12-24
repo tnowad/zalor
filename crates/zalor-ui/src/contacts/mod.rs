@@ -88,13 +88,13 @@ impl ContactsTab {
         match self {
             Self::Friends => icons::USER,
             Self::Groups => icons::USERS_THREE,
+            Self::Tidy => icons::LIST_CHECKS,
             Self::Requests => icons::USER_PLUS,
             Self::Invitations => icons::IDENTIFICATION_CARD,
             Self::Birthdays => icons::BELL,
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
             Self::Official => icons::CHECK,
-            Self::Tidy => icons::USERS_THREE,
         }
     }
 }
@@ -210,6 +210,7 @@ zalo_redact::redacted_debug!(
 );
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)] // independent page switches
 pub struct ContactsView {
     tab: ContactsTab,
     search: String,

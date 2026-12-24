@@ -15,6 +15,7 @@ use collections::Collections;
 /// Everything of [`crate::State::organizer`].
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[allow(clippy::struct_excessive_bools)] // independent switches
 pub struct Organizer {
     /// Official accounts are listed as ordinary chats instead of in the Media Box folder.
     pub media_box_off: bool,

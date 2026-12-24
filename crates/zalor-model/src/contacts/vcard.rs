@@ -113,13 +113,12 @@ fn quoted_printable(value: &str) -> String {
 
 fn birthday(value: &str) -> Option<Birthday> {
     let value = value.split('T').next()?;
-    let (year, rest) = match value.strip_prefix("--") {
-        Some(rest) => (None, rest.replace('-', "")),
-        None => {
-            let digits = value.replace('-', "");
-            let year = digits.get(..4)?.parse::<u16>().ok()?;
-            (Some(year), digits.get(4..)?.to_owned())
-        }
+    let (year, rest) = if let Some(rest) = value.strip_prefix("--") {
+        (None, rest.replace('-', ""))
+    } else {
+        let digits = value.replace('-', "");
+        let year = digits.get(..4)?.parse::<u16>().ok()?;
+        (Some(year), digits.get(4..)?.to_owned())
     };
     let month = rest.get(..2)?.parse().ok()?;
     let day = rest.get(2..4)?.parse().ok()?;
