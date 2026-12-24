@@ -773,12 +773,12 @@ fn attachment_chips(ui: &mut Ui, conv: &ConvId, draft: &mut Draft) -> Option<Com
                         let side = egui::vec2(THUMBNAIL, THUMBNAIL);
                         ui.add(egui::Image::new(picture).fit_to_exact_size(side));
                     }
-                    if ui
+                    let text = ui
                         .add(egui::Label::new(label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(t("editor.edit"))
-                        .clicked()
-                    {
+                        .on_hover_text(t("editor.edit"));
+                    crate::components::named(&text, || t("editor.edit").to_owned());
+                    if text.clicked() {
                         edit = Some(ComposerAction::EditPasted(a.clone()));
                     }
                     if close_button(ui, t("common.remove")) {

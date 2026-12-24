@@ -241,6 +241,7 @@ pub(super) fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egu
         ui.scope_id().with(("gif-tile", &gif.id)),
         Sense::click(),
     );
+    crate::components::named(&response, || crate::i18n::t("preview.gif").to_owned());
     let p = crate::theme::palette(ui);
     let radius = CornerRadius::same(radius::HAIR);
     ui.painter().rect_filled(rect, radius, p.divider);

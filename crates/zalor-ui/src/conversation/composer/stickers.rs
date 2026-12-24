@@ -522,6 +522,9 @@ impl StickerPanel {
                 ui.scope_id().with(("sticker-bar-arrow", left)),
                 Sense::click(),
             );
+            crate::components::named(&r, || {
+                crate::i18n::t(if left { "live.previous" } else { "live.next" }).to_owned()
+            });
             let color = if enabled {
                 p.text_secondary
             } else {
@@ -557,6 +560,7 @@ impl StickerPanel {
                 )
                 .on_hover_text(&section.title)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            crate::components::named_choice(&r, active, || section.title.to_string());
             if active {
                 clip.rect_filled(cell, 0.0, p.row_selected);
                 clip.rect_filled(

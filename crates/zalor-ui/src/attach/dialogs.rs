@@ -428,7 +428,7 @@ impl CropDialog {
 
     /// The capture at `size`, with what is drawn on it and the selection.
     fn crop_preview(&mut self, ui: &mut Ui, texture_id: egui::TextureId, size: Vec2) {
-        let (rect, response) = ui.allocate_exact_size(size, Sense::drag());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::DRAG);
         ui.painter().image(
             texture_id,
             rect,

@@ -822,6 +822,8 @@ impl UiApp {
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            // Nothing said before the lock is left to be read behind it.
+            self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
             {
                 hold_videos(ui.ctx(), &mut core);
@@ -840,7 +842,9 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.main_screen(ui, &mut core);
             let now = time_fmt::now().millis();
-            self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
+            let on_screen = self.chat_on_screen(ui.ctx(), &core);
+            self.announcer
+                .show(ui, &core, &self.app_prefs.mutes, on_screen.as_ref(), now);
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);

@@ -147,16 +147,18 @@ pub(super) fn paint_row(
         );
         // One the server has nothing for only says so.
         let clicked = layout.hole != Some(true) && {
-            ui.interact(
-                pill.expand2(vec2(
-                    0.0,
-                    (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
-                )),
-                ui.scope_id().with(("more", m.uid)),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
+            let button = ui
+                .interact(
+                    pill.expand2(vec2(
+                        0.0,
+                        (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
+                    )),
+                    ui.scope_id().with(("more", m.uid)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            crate::components::named(&button, || more.text().to_owned());
+            button.clicked()
         };
         if clicked {
             let clicked = if layout.hole.is_some() {
@@ -233,6 +235,7 @@ pub(super) fn paint_row(
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                crate::components::named(&click, || link.text().to_owned());
                 if click.clicked() {
                     crate::vanish_ui::request(ui.ctx(), conv);
                 }
@@ -253,6 +256,7 @@ pub(super) fn paint_row(
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                crate::components::named(&click, || link.text().to_owned());
                 if click.clicked() {
                     actions.push(LogAction::Poll {
                         poll: *poll,
@@ -361,15 +365,23 @@ pub(super) fn paint_row(
     } else {
         rect
     };
+    // For the pointer only: the keyboard has the bubble.
     let beside = ui.interact(
         below_pill,
         ui.scope_id().with(("beside", m.uid)),
-        Sense::click(),
+        Sense::CLICK,
     );
     if beside.clicked() {
         set_tapped(ui.ctx(), None);
     }
     let response = ui.interact(bubble, ui.scope_id().with(("bubble", m.uid)), sense);
+    response.widget_info(|| {
+        let words = crate::describe::message(state, conv, m, group.len());
+        egui::WidgetInfo::labeled(egui::Role::ListItem, true, words)
+    });
+    if response.gained_focus() && crate::focus_keys::in_use(ui.ctx()) {
+        response.scroll_to_me(None);
+    }
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
     if msg_select::multi_active(ui.ctx()) {
@@ -492,6 +504,9 @@ pub(super) fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction
         .interact(rect, ui.scope_id().with(("retry", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tf("msg.not_sent_tip", &[("reason", t_dyn(reason))]));
+    crate::components::named(&retry, || {
+        tf("msg.not_sent_tip", &[("reason", t_dyn(reason))])
+    });
     retry.clicked().then_some(LogAction::Retry(local_id))
 }
 
@@ -575,6 +590,10 @@ pub(super) fn paint_below(
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            crate::components::named(&click, || {
+                let status = layout.status.as_ref().map(|s| s.text().to_owned());
+                status.unwrap_or_else(|| crate::i18n::t("receipt.seen_by").to_owned())
+            });
             if click.clicked() {
                 actions.push(LogAction::ShowSeen(m.uid));
             }

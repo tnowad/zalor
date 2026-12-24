@@ -70,6 +70,8 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     CloseDialog,
+    /// The menu of what has the keyboard (`style/keyboard.rs`; the Menu key too).
+    ContextMenu,
     Bold,
     Italic,
     Underline,
@@ -105,6 +107,7 @@ impl Action {
             Self::ZoomOut => "shortcuts.zoom_out",
             Self::ZoomReset => "shortcuts.zoom_reset",
             Self::CloseDialog => "shortcuts.close",
+            Self::ContextMenu => "shortcuts.context_menu",
             Self::Bold => "shortcuts.bold",
             Self::Italic => "shortcuts.italic",
             Self::Underline => "shortcuts.underline",
@@ -129,6 +132,7 @@ impl Action {
                 | Self::ZoomOut
                 | Self::ZoomReset
                 | Self::CloseDialog
+                | Self::ContextMenu
                 | Self::Bold
                 | Self::Italic
                 | Self::Underline
@@ -209,6 +213,12 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::ZoomOut, CMD, Key::Minus, Scope::Global),
     bind(Action::ZoomReset, CMD, Key::Num0, Scope::Global),
     bind(Action::CloseDialog, NONE, Key::Escape, Scope::Global),
+    bind(
+        Action::ContextMenu,
+        Modifiers::SHIFT,
+        Key::F10,
+        Scope::Global,
+    ),
     bind(Action::Bold, CMD, Key::B, Scope::Composer),
     bind(Action::Italic, CMD, Key::I, Scope::Composer),
     bind(Action::Underline, CMD, Key::U, Scope::Composer),

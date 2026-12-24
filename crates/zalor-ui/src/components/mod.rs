@@ -21,6 +21,26 @@ pub mod text_area;
 pub mod text_field;
 pub mod toast;
 
+/// Names a hand-painted button for screen readers. `name` is only asked for when one listens.
+pub(crate) fn named(response: &egui::Response, name: impl Fn() -> String) {
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), name()));
+}
+
+/// [`named`] for one of several that can be chosen or ticked.
+pub(crate) fn named_choice(response: &egui::Response, chosen: bool, name: impl Fn() -> String) {
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, response.enabled(), chosen, name())
+    });
+}
+
+/// Puts words that are painted by hand into the accessibility tree, at `rect`. Not a stop for
+/// the keyboard.
+pub(crate) fn say(ui: &egui::Ui, id: egui::Id, rect: egui::Rect, words: impl Fn() -> String) {
+    let response = ui.interact(rect, id, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, words()));
+}
+
 /// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
 pub(crate) fn focus_ring(
     ui: &egui::Ui,
@@ -29,6 +49,10 @@ pub(crate) fn focus_ring(
     corner: impl Into<egui::CornerRadius>,
     color: egui::Color32,
 ) {
+    // Reached from the keyboard below or above what is in view: brought into it.
+    if response.gained_focus() && crate::focus_keys::in_use(ui.ctx()) {
+        response.scroll_to_me(None);
+    }
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect,

@@ -144,11 +144,9 @@ impl CallHistory {
                             let name = egui::Label::new(name)
                                 .truncate()
                                 .sense(egui::Sense::click());
-                            if ui
-                                .add(name)
-                                .on_hover_text(t("calls.history_person"))
-                                .clicked()
-                            {
+                            let name = ui.add(name).on_hover_text(t("calls.history_person"));
+                            crate::components::named(&name, || name_of(state, &entry.conv));
+                            if name.clicked() {
                                 only = Some(entry.conv.clone());
                             }
                             let line = format!(
@@ -159,15 +157,15 @@ impl CallHistory {
                             let line = RichText::new(line)
                                 .size(text::CAPTION)
                                 .color(p.text_secondary);
-                            if ui
+                            let line = ui
                                 .add(
                                     egui::Label::new(line)
                                         .truncate()
                                         .sense(egui::Sense::click()),
                                 )
-                                .on_hover_text(t("calls.history_open"))
-                                .clicked()
-                            {
+                                .on_hover_text(t("calls.history_open"));
+                            crate::components::named(&line, || t("calls.history_open").to_owned());
+                            if line.clicked() {
                                 *action = Some(HistoryAction::Open(entry.conv.clone()));
                             }
                         });

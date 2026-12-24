@@ -131,6 +131,7 @@ impl InfoPanel {
             .show(ctx, |ui| {
                 ui.set_min_size(size);
                 ui.set_max_size(size);
+                crate::modal::name_dialog(ui, t("conv.show_info"));
                 let body = ui.max_rect();
                 intents = self.show(ui, state, conv);
                 let button = if page {

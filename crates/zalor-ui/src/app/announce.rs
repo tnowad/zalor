@@ -7,10 +7,23 @@ use egui::{Id, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use crate::i18n::tf;
 use crate::model::ModelCore;
 use crate::mute::MuteList;
+use crate::rail::Section;
 use zalor_model::ConvId;
 
 /// New messages are spoken of this far apart at least: a busy group must not talk without end.
 const GAP_MS: i64 = 10_000;
+/// In the chat on screen they are read out, so closer together.
+const OPEN_GAP_MS: i64 = 3_000;
+
+/// The chat on screen, as it was last looked at.
+struct Open {
+    conv: ConvId,
+    /// The newest message's row id.
+    newest: u64,
+    /// New ones not said yet.
+    waiting: u64,
+    said_ms: Option<i64>,
+}
 
 #[derive(Default)]
 pub(crate) struct Announcer {
@@ -23,12 +36,19 @@ pub(crate) struct Announcer {
     said: Option<(i64, ConvId)>,
     message: String,
     error: String,
+    open: Option<Open>,
 }
 
 impl Announcer {
     /// What changed since the last pass. Returns the milliseconds until a new message that
     /// was held back is due.
-    fn look(&mut self, core: &ModelCore, mutes: &MuteList, now_ms: i64) -> Option<i64> {
+    fn look(
+        &mut self,
+        core: &ModelCore,
+        mutes: &MuteList,
+        on_screen: Option<&ConvId>,
+        now_ms: i64,
+    ) -> Option<i64> {
         // Neither a hidden chat nor a muted one speaks up.
         let speaks =
             |conv: &ConvId| !core.state().is_hidden(conv) && !mutes.is_muted(conv.as_str(), now_ms);
@@ -36,6 +56,8 @@ impl Announcer {
         if self.seen.replace(count).is_some_and(|seen| seen != count)
             && let Some(conv) = last
             && speaks(conv)
+            // The chat on screen reads its own messages out.
+            && on_screen != Some(conv)
         {
             self.waiting = Some(conv.clone());
         }
@@ -65,11 +87,82 @@ impl Announcer {
             Some(error) => self.error = crate::system_line::message(error),
             None => self.error.clear(),
         }
-        self.waiting.is_some().then_some(due.max(0))
+        let open_due = self.look_open(core, on_screen.filter(|c| speaks(c)), now_ms);
+        let due = self.waiting.is_some().then_some(due.max(0));
+        [due, open_due].into_iter().flatten().min()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, core: &ModelCore, mutes: &MuteList, now_ms: i64) {
-        if let Some(wait) = self.look(core, mutes, now_ms) {
+    /// New messages of the chat on screen: the first at once, what follows soon after in one
+    /// go. Its words are said only while they can be seen.
+    fn look_open(&mut self, core: &ModelCore, conv: Option<&ConvId>, now_ms: i64) -> Option<i64> {
+        let newest = conv.and_then(|c| {
+            let window = core.state().messages(c)?;
+            Some((c, window.iter().next_back()?.uid, window))
+        });
+        let Some((conv, newest, window)) = newest else {
+            // Gone from the screen, so gone from the tree.
+            if self.open.take().is_some_and(|o| o.said_ms.is_some()) {
+                self.message.clear();
+            }
+            return None;
+        };
+        if self.open.as_ref().is_none_or(|o| o.conv != *conv) {
+            // Opening a chat says nothing: what is there is there to be read.
+            if self.open.is_some() {
+                self.message.clear();
+            }
+            self.open = Some(Open {
+                conv: conv.clone(),
+                newest,
+                waiting: 0,
+                said_ms: None,
+            });
+            return None;
+        }
+        let open = self.open.as_mut()?;
+        let new = |m: &&zalor_model::Message| !m.outgoing && !m.body.is_notice();
+        if open.newest != newest {
+            let after = window.iter().rev().take_while(|m| m.uid != open.newest);
+            let count = after.filter(new).count();
+            // A window that was replaced (a jump to older messages) has nothing new in it.
+            if window.by_uid(open.newest).is_some() {
+                open.waiting += count as u64;
+            }
+            open.newest = newest;
+        }
+        if open.waiting == 0 {
+            return None;
+        }
+        let due = open.said_ms.map_or(0, |at| at + OPEN_GAP_MS - now_ms);
+        if due > 0 {
+            return Some(due);
+        }
+        if let Some(last) = window.iter().rev().find(new) {
+            let name = core.state().display_name(&last.sender);
+            let text = crate::describe::body(&last.body);
+            self.message = if open.waiting > 1 {
+                let count = open.waiting.to_string();
+                let args = [("count", &*count), ("name", name), ("text", &text)];
+                tf("a11y.open_messages", &args)
+            } else {
+                tf("a11y.open_message", &[("name", name), ("text", &text)])
+            };
+            open.said_ms = Some(now_ms);
+        }
+        open.waiting = 0;
+        None
+    }
+
+    /// `on_screen` is the chat whose messages can be seen right now.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        core: &ModelCore,
+        mutes: &MuteList,
+        on_screen: Option<&ConvId>,
+        now_ms: i64,
+    ) {
+        if let Some(wait) = self.look(core, mutes, on_screen, now_ms) {
             let wait = u64::try_from(wait).unwrap_or(0);
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(wait));
@@ -81,6 +174,26 @@ impl Announcer {
     /// Forgets what was said (the app locked, the account changed).
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+impl crate::app::UiApp {
+    /// The chat whose messages can be seen: none with a dialog, a viewer or a call over it,
+    /// and none while another page is up.
+    pub(super) fn chat_on_screen(&self, ctx: &egui::Context, core: &ModelCore) -> Option<ConvId> {
+        let messages = matches!(
+            self.section,
+            Section::Messages | Section::Starred | Section::Todo
+        );
+        let covered = self.dialog.is_some()
+            || !crate::modal::drawn(ctx).is_empty()
+            || crate::image_viewer::is_open(ctx)
+            || self.video.takes_window(core.state().call());
+        #[cfg(not(target_arch = "wasm32"))]
+        let covered = covered || crate::video_viewer::is_open();
+        (messages && !covered)
+            .then(|| core.state().active().cloned())
+            .flatten()
     }
 }
 
@@ -113,7 +226,7 @@ mod tests {
         core.state_mut().close_conversation();
         let mut announcer = Announcer::default();
         let mutes = MuteList::default();
-        announcer.look(&core, &mutes, 0);
+        announcer.look(&core, &mutes, None, 0);
         assert!(announcer.message.is_empty(), "nothing on the first look");
         let arrive = |core: &mut ModelCore, n: i64| {
             core.apply(ClientEvent::MessageReceived {
@@ -129,7 +242,7 @@ mod tests {
             });
         };
         arrive(&mut core, 1);
-        with_lang(Lang::En, || announcer.look(&core, &mutes, 0));
+        with_lang(Lang::En, || announcer.look(&core, &mutes, None, 0));
         assert!(
             announcer.message.contains("Cuộc trò chuyện 0"),
             "{}",
@@ -139,9 +252,9 @@ mod tests {
         // A hidden chat says nothing.
         core.apply(ClientEvent::List(ListEvent::HiddenSet(vec![big_conv()])));
         announcer.clear();
-        announcer.look(&core, &mutes, 0);
+        announcer.look(&core, &mutes, None, 0);
         arrive(&mut core, 2);
-        announcer.look(&core, &mutes, 0);
+        announcer.look(&core, &mutes, None, 0);
         assert!(announcer.message.is_empty());
     }
 
@@ -153,7 +266,7 @@ mod tests {
         core.state_mut().close_conversation();
         let mut announcer = Announcer::default();
         let mutes = MuteList::default();
-        announcer.look(&core, &mutes, 0);
+        announcer.look(&core, &mutes, None, 0);
         let mut said = Vec::new();
         for n in 0..50 {
             core.apply(ClientEvent::MessageReceived {
@@ -167,15 +280,15 @@ mod tests {
                     reactions: zalor_model::Reactions::default(),
                 },
             });
-            announcer.look(&core, &mutes, n * 100);
+            announcer.look(&core, &mutes, None, n * 100);
             if said.last() != Some(&announcer.message) {
                 said.push(announcer.message.clone());
             }
         }
         assert_eq!(said.len(), 1, "{said:?}");
         // What was held back is said when its time comes, without another message.
-        assert_eq!(announcer.look(&core, &mutes, 4_900), Some(5_100));
-        assert_eq!(announcer.look(&core, &mutes, 10_000), None);
+        assert_eq!(announcer.look(&core, &mutes, None, 4_900), Some(5_100));
+        assert_eq!(announcer.look(&core, &mutes, None, 10_000), None);
         assert_ne!(announcer.message, said[0]);
     }
 }

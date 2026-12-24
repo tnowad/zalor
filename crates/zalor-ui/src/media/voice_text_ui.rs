@@ -120,6 +120,7 @@ pub(crate) fn paint(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(t("voice_text.convert"));
+    crate::components::named(&response, || t("voice_text.convert").to_owned());
     if response.hovered() {
         ui.painter()
             .rect_filled(button, CornerRadius::same(radius::CONTROL), p.row_hover);

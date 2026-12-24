@@ -300,6 +300,9 @@ pub(crate) fn paint_album(ui: &Ui, state: &State, group: &[&Message], rect: Rect
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        crate::components::named(&response, || {
+            format!("{} {}", crate::i18n::t("common.photo"), i + 1)
+        });
         if response.clicked() {
             open_viewer(ui, state, a);
         }

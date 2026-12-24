@@ -130,7 +130,7 @@ fn carousel(ui: &mut Ui, area: Rect) {
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs_f64(TURN_AFTER));
     // Under the buttons, so they keep their clicks.
-    let swipe = ui.interact(area, id.with("swipe"), Sense::drag());
+    let swipe = ui.interact(area, id.with("swipe"), Sense::DRAG);
     let mut next = swiped(ui, &swipe, id).map(|step| (turn.page + step) % PAGES.len());
 
     // The title and the intro.

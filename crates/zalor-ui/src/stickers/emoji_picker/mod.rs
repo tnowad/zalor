@@ -319,6 +319,9 @@ fn cell(ui: &mut Ui, key: &str, name: &str, side: f32) -> Response {
         crate::emoji_art::sprite(ui, key, &fallback_of(key), rect, PICTURE);
     }
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::components::named(&response, || {
+        if name.is_empty() { key } else { name }.to_owned()
+    });
     if name.is_empty() {
         response
     } else {
@@ -458,6 +461,9 @@ fn bar_buttons(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> 
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(section_title(*section));
+        crate::components::named_choice(&response, *section == active, || {
+            section_title(*section).to_string()
+        });
         if response.clicked() {
             clicked = Some(*section);
         }

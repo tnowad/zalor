@@ -1,0 +1,231 @@
+//! What the keyboard needs in every window, in one egui plugin, so that no screen has to do it:
+//! a ring around whatever has the keyboard, context menus from the keyboard, the keyboard kept
+//! in the dialog or menu on top and given back when a menu closes.
+//!
+//! The ring shows only while the keyboard is in use: from a Tab or arrow press until the next
+//! press of the mouse or a finger. A dialog's opener gets the keyboard back in
+//! [`crate::modal::restore_focus`].
+
+use std::collections::HashMap;
+
+use egui::{
+    Context, CornerRadius, Event, Id, Key, LayerId, Modifiers, Order, Plugin, PointerButton, Popup,
+    RawInput, Stroke, StrokeKind, Ui, ViewportId,
+};
+
+use crate::shortcuts::Action;
+use crate::tokens::radius;
+
+#[derive(Clone, Copy, Default)]
+struct Window {
+    /// The keyboard is what is being used.
+    keys: bool,
+    /// What had the keyboard when the menu that is open was opened; `Some(None)`: nothing.
+    menu: Option<Option<Id>>,
+    /// The menu is to get the keyboard once it has something to give it to.
+    enter_menu: bool,
+    /// Last pass's.
+    focus: Option<Id>,
+}
+
+#[derive(Default)]
+struct Keyboard {
+    windows: HashMap<ViewportId, Window>,
+}
+
+pub(crate) fn install(ctx: &Context) {
+    ctx.add_plugin(Keyboard::default());
+}
+
+/// Whether the keyboard is in use in the window being drawn.
+pub(crate) fn in_use(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(Id::unique(("zalor-keys", ctx.viewport_id()))))
+        .unwrap_or(false)
+}
+
+/// Whether `id` is a text field (as of the last pass).
+fn is_text(ctx: &Context, id: Id) -> bool {
+    ctx.memory(|m| m.focus_candidates().iter().any(|c| c.id == id && c.text))
+}
+
+/// A press and release of the other mouse button on what has the keyboard, which is what
+/// opens a context menu.
+fn right_click(ctx: &Context, id: Id) -> Option<[Event; 3]> {
+    let response = ctx.read_response(id)?;
+    let pos = response.interact_rect.center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    Some([Event::PointerMoved(pos), button(true), button(false)])
+}
+
+impl Plugin for Keyboard {
+    fn debug_name(&self) -> &'static str {
+        "zalor-keyboard"
+    }
+
+    fn input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        let window = self.windows.entry(input.viewport_id).or_default();
+        let focus = ctx.memory(egui::Memory::focused);
+        let menu_keys: Vec<_> = crate::keymap::live(ctx)
+            .into_iter()
+            .filter(|b| b.action == Action::ContextMenu)
+            .map(|b| b.shortcut)
+            .collect();
+        let mut open_menu = false;
+        for event in &input.events {
+            match event {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    let arrow = matches!(
+                        key,
+                        Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+                    );
+                    // Arrows in a text field move its caret, not the keyboard.
+                    if *key == Key::Tab && !modifiers.ctrl && !modifiers.command
+                        || arrow && focus.is_some_and(|f| !is_text(ctx, f))
+                    {
+                        window.keys = true;
+                    }
+                    open_menu |= *key == Key::Menu
+                        || menu_keys
+                            .iter()
+                            .any(|s| s.logical_key == *key && modifiers.matches_exact(s.modifiers));
+                }
+                Event::PointerButton { pressed: true, .. } | Event::Touch { .. } => {
+                    window.keys = false;
+                }
+                _ => {}
+            }
+        }
+        if open_menu
+            && let Some(id) = focus
+            && let Some(click) = right_click(ctx, id)
+        {
+            window.keys = true;
+            input.events.extend(click);
+        }
+    }
+
+    fn on_end_pass(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx();
+        let viewport = ctx.viewport_id();
+        let window = self.windows.entry(viewport).or_default();
+        keep_in_the_dialog(ctx, window.keys);
+        follow_the_menu(ctx, window);
+        let focus = ctx.memory(egui::Memory::focused);
+        if window.keys && window.focus != focus {
+            // Drawn where it now is: the ring of the widget it left goes.
+            ctx.request_repaint();
+        }
+        window.focus = focus;
+        let keys = window.keys;
+        ctx.data_mut(|d| d.insert_temp(Id::unique(("zalor-keys", viewport)), keys));
+        if keys && let Some(id) = focus {
+            ring(ctx, id);
+        }
+    }
+}
+
+/// A dialog that opens takes the keyboard from what is behind it; with the keyboard in use its
+/// first control gets it.
+fn keep_in_the_dialog(ctx: &Context, keys: bool) {
+    let Some(top) = ctx.memory(egui::Memory::top_modal_layer) else {
+        return;
+    };
+    if crate::modal::gave_focus_back(ctx) {
+        return;
+    }
+    let focus = ctx.memory(egui::Memory::focused);
+    let behind = |id: Id| {
+        ctx.read_response(id)
+            .is_some_and(|r| !ctx.memory(|m| m.allows_interaction(r.layer_id)))
+    };
+    if let Some(focus) = focus {
+        if !behind(focus) {
+            return;
+        }
+        ctx.memory_mut(|m| m.surrender_focus(focus));
+    }
+    if keys {
+        focus_first(ctx, |layer| layer == top);
+    }
+}
+
+fn focus_first(ctx: &Context, wanted: impl Fn(LayerId) -> bool) -> bool {
+    let first = ctx.memory(|m| {
+        m.focus_candidates()
+            .iter()
+            .find(|c| wanted(c.layer))
+            .map(|c| c.id)
+    });
+    if let Some(first) = first {
+        ctx.memory_mut(|m| m.request_focus(first));
+        ctx.request_repaint();
+    }
+    first.is_some()
+}
+
+/// A menu opened with the keyboard takes it, and gives it back when it closes.
+fn follow_the_menu(ctx: &Context, window: &mut Window) {
+    let open = Popup::is_any_open(ctx);
+    match (open, window.menu) {
+        (true, None) => {
+            window.menu = Some(window.focus);
+            // Not from a text field: the lists that open while typing leave the keyboard there.
+            window.enter_menu = window.keys && !window.focus.is_some_and(|f| is_text(ctx, f));
+        }
+        (false, Some(opener)) => {
+            window.menu = None;
+            window.enter_menu = false;
+            let lost = ctx.memory(egui::Memory::focused).is_none();
+            if window.keys
+                && lost
+                && let Some(opener) = opener
+            {
+                ctx.memory_mut(|m| m.request_focus(opener));
+                ctx.request_repaint();
+            }
+        }
+        _ => {}
+    }
+    if open && window.enter_menu {
+        let modal = ctx.memory(egui::Memory::top_modal_layer);
+        // A menu lies over the dialog it opened from, or over the window.
+        let inside = |layer: LayerId| layer.order == Order::Foreground && Some(layer) != modal;
+        let focus = ctx.memory(egui::Memory::focused);
+        let there = focus
+            .and_then(|f| ctx.read_response(f))
+            .is_some_and(|r| inside(r.layer_id));
+        if there || focus_first(ctx, inside) {
+            window.enter_menu = false;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Two strokes, so that it shows on the accent colour too.
+fn ring(ctx: &Context, id: Id) {
+    let Some(response) = ctx.read_response(id) else {
+        return;
+    };
+    let rect = response.interact_rect;
+    if !rect.is_positive() || !ctx.memory(|m| m.allows_interaction(response.layer_id)) {
+        return;
+    }
+    let p = crate::theme::palette_in(ctx, ctx.global_style().visuals.dark_mode);
+    let painter = ctx.layer_painter(response.layer_id);
+    let corner = CornerRadius::same(radius::CONTROL);
+    let inner = Stroke::new(2.0, p.primary);
+    painter.rect_stroke(rect, corner, inner, StrokeKind::Inside);
+    let outer = Stroke::new(1.0, p.surface);
+    painter.rect_stroke(rect, corner, outer, StrokeKind::Outside);
+}

@@ -423,6 +423,7 @@ fn visuals_with(theme: Theme, accent: Accent) -> Visuals {
 /// [`fonts::install`].
 pub fn apply(ctx: &egui::Context) {
     crate::input_mode::install(ctx);
+    crate::focus_keys::install(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(Theme::Light));
     ctx.set_visuals_of(Theme::Dark, visuals(Theme::Dark));
 }

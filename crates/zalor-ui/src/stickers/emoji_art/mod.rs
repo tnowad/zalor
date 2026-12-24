@@ -606,6 +606,7 @@ pub fn reaction_button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Respon
 
 fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
+    crate::components::named(&response, || emoji.to_owned());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             let p = crate::theme::palette(ui);

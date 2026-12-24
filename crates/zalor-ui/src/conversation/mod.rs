@@ -277,15 +277,18 @@ fn avatar_click(
         return None;
     }
     let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
-    ui.interact(
-        hit,
-        ui.scope_id().with("header-avatar"),
-        egui::Sense::click(),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(t("chat.view_profile"))
-    .clicked()
-    .then(|| ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone())))
+    let avatar = ui
+        .interact(
+            hit,
+            ui.scope_id().with("header-avatar"),
+            egui::Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("chat.view_profile"));
+    crate::components::named(&avatar, || t("chat.view_profile").to_owned());
+    avatar.clicked().then(|| {
+        ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone()))
+    })
 }
 
 /// Whether the header offers voice and video calls: in 1-1 chats and groups (a group call goes

@@ -564,10 +564,11 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
+            // Not stops for the keyboard: it has the player's keys.
             let sense = if touch {
-                Sense::click_and_drag()
+                Sense::CLICK | Sense::DRAG
             } else {
-                Sense::click()
+                Sense::CLICK
             };
             let backdrop = ui.interact(screen, id().with("video-backdrop"), sense);
             ui.painter()
@@ -650,7 +651,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 egui::Image::new(texture).paint_at(ui, rect);
                 // A finger's taps are the backdrop's.
                 if !touch {
-                    let picture = ui.interact(rect, id().with("video-picture"), Sense::click());
+                    let picture = ui.interact(rect, id().with("video-picture"), Sense::CLICK);
                     if picture.double_clicked() {
                         s.fullscreen = !s.fullscreen;
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
@@ -827,6 +828,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     .interact(lay.seek, id().with("video-seek"), Sense::click_and_drag())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(t("video.seek"));
+                seek.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Slider, true, t("video.seek"))
+                });
                 if let Some(pos) = seek.interact_pointer_pos()
                     && (seek.clicked() || seek.dragged() || seek.drag_started())
                 {
@@ -875,6 +879,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         Sense::click_and_drag(),
                     )
                     .on_hover_text(t("video.volume"));
+                vol.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Slider, true, t("video.volume"))
+                });
                 if let Some(pos) = vol.interact_pointer_pos()
                     && (vol.clicked() || vol.dragged() || vol.drag_started())
                 {
@@ -961,6 +968,7 @@ fn text_button(ui: &egui::Ui, rect: Rect, label: &str, salt: &str) -> bool {
     let response = ui
         .interact(rect, id().with(salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::components::named(&response, || label.to_owned());
     let fill = if response.hovered() {
         overlay::FILL_HOVER
     } else {

@@ -151,6 +151,7 @@ fn pin_row(
     let mut actions = Vec::new();
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+    crate::components::named(&response, || t("pin.go_to").to_owned());
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(t("pin.go_to"));

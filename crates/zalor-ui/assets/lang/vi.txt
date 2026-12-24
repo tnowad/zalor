@@ -589,6 +589,7 @@ shortcuts.zoom_in = Phóng to
 shortcuts.zoom_out = Thu nhỏ
 shortcuts.zoom_reset = Đặt lại mức thu phóng
 shortcuts.close = Đóng hộp thoại hoặc ảnh
+shortcuts.context_menu = Mở menu của mục đang chọn
 shortcuts.bold = In đậm
 shortcuts.italic = In nghiêng
 shortcuts.underline = Gạch chân
@@ -2887,6 +2888,24 @@ settings.reduce_motion = Giảm chuyển động
 settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũng bật khi hệ điều hành yêu cầu.
 
 a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
+a11y.open_message = {name}: {text}
+a11y.open_messages = {count} tin nhắn mới. Mới nhất từ {name}: {text}
+a11y.unread = {n} chưa đọc
+a11y.marked_unread = chưa đọc
+a11y.mentioned = bạn được nhắc đến
+a11y.draft = bản nháp: {text}
+a11y.group = nhóm
+a11y.pinned = đã ghim
+a11y.muted = đã tắt thông báo
+a11y.label = thẻ {name}
+a11y.full_player = Mở trình phát đầy đủ
+a11y.mic_off = đã tắt mic
+a11y.speaking = đang nói
+a11y.silenced = bạn đã tắt tiếng
+a11y.link = Liên kết
+a11y.photos = {n} ảnh
+a11y.reply_to = trả lời: {text}
+a11y.reactions = {n} cảm xúc
 
 settings.accessibility = Trợ năng
 

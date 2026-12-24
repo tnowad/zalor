@@ -224,6 +224,14 @@ pub(super) fn pointed_at(response: &egui::Response) -> Option<Pos2> {
 
 /// Links in a text body: pointer cursor on hover, open on click.
 pub(super) fn open_links(ui: &Ui, layout: &RowLayout, body_pos: Pos2, response: &egui::Response) {
+    // Enter on a message with one link opens it; with more there is no telling which.
+    if let [(_, url)] = layout.links.as_slice()
+        && response.has_focus()
+        && response.clicked()
+        && response.interact_pointer_pos().is_none()
+    {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
     if !layout.links.is_empty()
         && let Some(pointer) = pointed_at(response)
         && Rect::from_min_size(body_pos, layout.body.size()).contains(pointer)

@@ -241,6 +241,7 @@ pub(crate) fn draw_cell(
     let r = ui
         .interact(cell, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::components::named(&r, || crate::i18n::t("preview.sticker").to_owned());
     let over = r.hovered() || focused;
     if over {
         ui.painter().rect_filled(
