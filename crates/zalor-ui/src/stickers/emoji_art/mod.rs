@@ -215,6 +215,10 @@ fn is_modifier(c: char) -> bool {
     matches!(u32::from(c), 0xFE0E | 0xFE0F | 0x1F3FB..=0x1F3FF | 0x20E3 | 0xE0020..=0xE007F)
 }
 
+/// The most characters of one emoji. The longest real sequences have about ten; a text can join
+/// thousands, which would be one "emoji" as long as the message.
+const MAX_CLUSTER_CHARS: usize = 16;
+
 /// The byte ranges of the emoji clusters in `text`, in order.
 pub fn clusters(text: &str) -> Vec<Range<usize>> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
@@ -236,7 +240,7 @@ pub fn clusters(text: &str) -> Vec<Range<usize>> {
         if is_regional(c) && chars.get(i).is_some_and(|x| is_regional(x.1)) {
             i += 1;
         }
-        loop {
+        while i - start < MAX_CLUSTER_CHARS {
             match chars.get(i).map(|x| x.1) {
                 Some(m) if is_modifier(m) => i += 1,
                 Some('\u{200D}')

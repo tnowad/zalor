@@ -521,3 +521,14 @@ fn reactions_use_their_zalo_emoticon_cell() {
     assert_eq!(reaction_key(sheet.as_deref(), "❤"), "❤");
     assert_eq!(reaction_key(None, "👍"), "👍");
 }
+
+#[test]
+fn an_endless_joined_sequence_is_cut_into_pieces() {
+    let text = format!("\u{1F468}{}", "\u{200D}\u{1F469}".repeat(5000));
+    let found = clusters(&text);
+    assert!(found.len() > 500);
+    assert!(found.iter().all(|r| text[r.clone()].chars().count() <= MAX_CLUSTER_CHARS + 1));
+    // A family with skin tones, among the longest real ones, stays one.
+    let family = "\u{1F468}\u{1F3FD}\u{200D}\u{1F469}\u{1F3FD}\u{200D}\u{1F467}\u{1F3FD}\u{200D}\u{1F466}\u{1F3FD}";
+    assert_eq!(clusters(family), [0..family.len()]);
+}
