@@ -38,9 +38,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           components: rustfmt
       - run: cargo fmt --all --check
 
@@ -54,9 +53,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           components: clippy
       - name: Install Linux build dependencies
         run: .github/scripts/apt-install.sh --build-deps
@@ -81,9 +79,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - name: Install Linux build dependencies
         run: .github/scripts/apt-install.sh --build-deps
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -105,9 +101,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
+      - uses: ./.github/actions/rust
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: .github/scripts/apt-install.sh --build-deps
@@ -120,6 +114,13 @@ jobs:
       # --workspace --all-targets as above, so that nothing is built a second time (`-p zalor-ui`
       # selects other features and rebuilds).
       - run: cargo test --workspace --all-targets --locked perf_ -- --ignored
+      # The D-Bus tests of apps/zalor are #[ignore]d: they need a session bus of their own. One
+      # thread, because they take well-known names on it.
+      - name: D-Bus tests
+        if: runner.os == 'Linux'
+        run: |
+          command -v dbus-run-session >/dev/null || .github/scripts/apt-install.sh dbus
+          dbus-run-session -- cargo test -p zalor --locked -- --ignored --test-threads=1
 
   # Builds on the workspace `rust-version` (root Cargo.toml, currently 1.95, required by the
   # storytold egui/winit fork). The version is read from Cargo.toml, so bumping it there is enough.
@@ -164,9 +165,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -185,9 +185,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - uses: ./.github/actions/rust
         with:
-          toolchain: stable
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

@@ -287,6 +287,14 @@ in System Settings > Privacy & Security > Microphone.
 Without a signing identity the app is ad-hoc signed: it runs, but users must approve it once in
 System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/zalor.app`.
 
+## Rust version
+
+The CI checks and the release builds use the version named in `.github/actions/rust/action.yml`;
+change it there, in a commit of its own. The "Newest Rust" workflow (`rust-next.yml`, weekly or
+by hand) runs clippy and rustdoc with the newest stable and reports without failing. Not pinned
+there: `msrv` follows `rust-version` in `Cargo.toml`, the Flatpak build takes the SDK extension's
+Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` has as default.
+
 ## Releasing
 
 1. Bump `version` in `[workspace.package]` (root `Cargo.toml`), `pkgver` in the PKGBUILD and add
