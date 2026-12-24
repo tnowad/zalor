@@ -4,6 +4,7 @@ use super::LogAction;
 use crate::i18n::t;
 use crate::i18n::tf;
 use crate::icons;
+use crate::input_mode;
 use crate::log_extras as extras;
 use crate::message_parts as parts;
 use crate::theme;
@@ -243,8 +244,11 @@ pub(super) fn paint_file_card(
     let button = Rect::from_min_max(rect.max - Vec2::splat(24.0), rect.max);
     // While the file downloads the button cancels it, as on the PC.
     let running = !voice && state.is_downloading(url);
+    // For a finger, 44 pt from the same corner: up and left, clear of what hangs under the bubble.
+    let side = input_mode::target(ui.ctx(), button.width());
+    let target = Rect::from_min_max(rect.max - Vec2::splat(side), rect.max);
     let save = ui
-        .interact(button, ui.scope_id().with(("save", m.uid)), Sense::click())
+        .interact(target, ui.scope_id().with(("save", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if running {
             t("transfer.cancel")
@@ -283,7 +287,7 @@ pub(super) fn paint_file_card(
     } else if !voice
         && response.hovered()
         && ui.rect_contains_pointer(rect)
-        && !ui.rect_contains_pointer(button)
+        && !ui.rect_contains_pointer(target)
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {

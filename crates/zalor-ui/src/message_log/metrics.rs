@@ -90,6 +90,9 @@ pub(super) const SEPARATOR: f32 = SEPARATOR_MARGIN + PILL_HEIGHT + SEPARATOR_MAR
 /// its right side; this much room under the bubble keeps them off the next row.
 pub(super) const REACT_SPACE: f32 = 12.0;
 
+/// [`REACT_SPACE`] in touch mode under a row with reactions: a 44 pt target that starts where the
+/// bubble's padding ends goes this far under the bubble.
+pub(super) const TOUCH_REACT_SPACE: f32 = size::TOUCH_TARGET - PAD.y;
 /// A reply quote is at least this wide.
 pub(super) const MIN_QUOTE_WIDTH: f32 = 120.0;
 

@@ -21,6 +21,7 @@ use super::metrics::STATUS_GAP;
 use super::metrics::STATUS_HEIGHT;
 use super::metrics::TIME_GAP;
 use super::metrics::TIME_LINE;
+use super::metrics::TOUCH_REACT_SPACE;
 use super::metrics::WRAPPER_SLACK;
 use super::notice::MORE_BLOCK;
 use super::notice::POLL_CARD_GAP;
@@ -28,11 +29,13 @@ use super::picture::picture_caption;
 use crate::log_extras as extras;
 use crate::log_geometry::Geometry;
 use crate::message_parts as parts;
+use crate::tokens::size;
 use chrono::NaiveDate;
 use chrono::NaiveDateTime;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use zalor_model::ConvId;
+use zalor_model::DeliveryStatus;
 use zalor_model::Message;
 use zalor_model::MessageBody;
 use zalor_model::MessageWindow;
@@ -67,6 +70,8 @@ pub(super) struct HeightKey {
     pub(super) more: bool,
     /// The poll card under a notice ([`RowSpec::card`]).
     pub(super) card: bool,
+    /// [`RowSpec::touch`].
+    pub(super) touch: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +117,9 @@ pub(super) struct RowSpec {
     /// The newest message of this poll: the poll's card is drawn under its notice
     /// ([`latest_poll_messages`]).
     pub(super) card: Option<PollId>,
+    /// Laid out for a finger ([`crate::input_mode::is_touch`]): rows with buttons under the
+    /// bubble keep room for their 44 pt targets.
+    pub(super) touch: bool,
 }
 
 impl RowSpec {
@@ -147,6 +155,7 @@ impl RowSpec {
             album_caption: self.album_caption,
             more: self.more,
             card: self.card.is_some(),
+            touch: self.touch,
         }
     }
 }
@@ -160,6 +169,7 @@ pub(super) struct Rows {
     pub(super) width_bits: u32,
     /// The group-tools revision the poll bubbles were sized for.
     pub(super) board: u64,
+    pub(super) touch: bool,
     /// The row id the "new messages" divider sits above.
     pub(super) divider: Option<u64>,
     /// Height of the block above the first row ([`HEADER`] or [`INTRO_HEIGHT`]).
@@ -188,10 +198,16 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
+        touch: bool,
         expanded: &HashSet<u64>,
         cache: &HashMap<HeightKey, f32>,
     ) -> Self {
-        let specs = row_specs_with(messages, group, divider, expanded);
+        let mut specs = row_specs_with(messages, group, divider, expanded);
+        // Only rows that are taller under a finger take it, so the others keep their heights.
+        for (spec, m) in specs.iter_mut().zip(messages) {
+            spec.touch = touch
+                && (!m.reactions.is_empty() || matches!(m.status, DeliveryStatus::Failed { .. }));
+        }
         let day_starts = specs
             .iter()
             .enumerate()
@@ -224,6 +240,7 @@ impl Rows {
             group,
             width_bits: width.round().to_bits(),
             board,
+            touch,
             divider,
             header,
             day_starts,
@@ -237,6 +254,7 @@ impl Rows {
         }
     }
 
+    #[expect(clippy::too_many_arguments, reason = "what a row list is built from")]
     pub(super) fn is_for(
         &self,
         conv: &ConvId,
@@ -245,8 +263,10 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
+        touch: bool,
     ) -> bool {
-        self.divider == divider
+        self.touch == touch
+            && self.divider == divider
             && self.conv == *conv
             && self.rev == window.rev()
             && self.group == group
@@ -281,20 +301,44 @@ pub(super) fn max_bubble_width(width: f32) -> f32 {
     (room - WRAPPER_SLACK).max(room * 0.75).max(120.0)
 }
 
+/// Room between a bubble and what is under it, for the react button and the reaction chip that
+/// straddle its bottom edge. In touch mode a row with reactions keeps their whole targets
+/// ([`super::hover::react_target`]) off the next row.
+pub(super) fn react_room(m: &Message, spec: RowSpec) -> f32 {
+    if spec.touch && !m.reactions.is_empty() {
+        TOUCH_REACT_SPACE
+    } else if m.outgoing || spec.time || !m.reactions.is_empty() {
+        REACT_SPACE
+    } else {
+        0.0
+    }
+}
+
+/// From a bubble's bottom edge to its status pill: under the react targets in touch mode.
+pub(super) fn status_top(m: &Message, spec: RowSpec) -> f32 {
+    if spec.touch && !m.reactions.is_empty() {
+        TOUCH_REACT_SPACE
+    } else {
+        STATUS_GAP
+    }
+}
+
 /// Room under a bubble: the status pill under the newest own message; else room for the react
 /// button (own messages, rows without a time, rows with reactions) and, for media, the row with
 /// the send time or failure line.
 pub(super) fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
     if spec.status {
-        return STATUS_GAP + STATUS_HEIGHT;
+        // A finger taps a failed message's pill to send it again.
+        let failed = spec.touch && matches!(m.status, DeliveryStatus::Failed { .. });
+        let height = if failed {
+            size::TOUCH_TARGET
+        } else {
+            STATUS_HEIGHT
+        };
+        return status_top(m, spec) + height;
     }
-    let react = if m.outgoing || spec.time || !m.reactions.is_empty() {
-        REACT_SPACE
-    } else {
-        0.0
-    };
     let time = if media && spec.time { MEDIA_TIME } else { 0.0 };
-    react + time
+    react_room(m, spec) + time
 }
 
 /// A height for a row that has not been laid out yet: close enough that measuring it later

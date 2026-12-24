@@ -73,6 +73,7 @@ pub(super) fn row_specs_with(
             album_caption: 0,
             more: false,
             card: None,
+            touch: false,
         });
         prev = Some((m, date));
     }
@@ -258,6 +259,7 @@ pub(super) fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     album_caption: 0,
                     more: false,
                     card: None,
+                    touch: false,
                 };
             }
         }

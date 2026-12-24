@@ -25,6 +25,7 @@ use super::scroll::measure_bottom;
 use super::scroll::measure_some;
 use super::scroll::paint_sticky_day;
 use crate::group_tools::cards::PollAction;
+use crate::input_mode;
 use crate::log_extras as extras;
 use crate::log_geometry::Anchor;
 use crate::log_geometry::Geometry;
@@ -83,10 +84,19 @@ impl MessageLog {
             .wrapping_add(self.expanded_rev << 52)
             .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
+        // A switch of the input mode waits for a fling to end, as measuring does.
+        let touch = match &self.rows {
+            Some(rows)
+                if finger_scrolls(ui.ctx(), self.views.get(conv).and_then(|v| v.scroll_id)) =>
+            {
+                rows.touch
+            }
+            _ => input_mode::is_touch(ui.ctx()),
+        };
         if !self
             .rows
             .as_ref()
-            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider))
+            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, touch))
         {
             self.rows = Some(Rows::build(
                 conv,
@@ -96,6 +106,7 @@ impl MessageLog {
                 width,
                 board,
                 divider,
+                touch,
                 &self.expanded,
                 &self.heights,
             ));

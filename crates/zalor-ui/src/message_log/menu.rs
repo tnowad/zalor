@@ -3,10 +3,12 @@
 use super::LogAction;
 use crate::i18n::t;
 use crate::icons;
+use crate::input_mode;
 use crate::log_extras as extras;
 use crate::msg_select;
 use crate::reactions;
 use crate::time_fmt;
+use crate::tokens::space;
 use egui::Ui;
 use zalor_model::AttachmentKind;
 use zalor_model::ConvId;
@@ -44,10 +46,31 @@ pub(super) fn star_item(
     }
 }
 
-/// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open / Copy link
+/// The bubble's menu. It scrolls when the window is too short for it, and its rows are 44 pt
+/// under a finger.
+pub(super) fn menu_items(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    has_mine: bool,
+    right_click: bool,
+    actions: &mut Vec<LogAction>,
+) {
+    let room = ui.ctx().content_rect().height() - 2.0 * space::XL;
+    egui::ScrollArea::vertical()
+        .max_height(room)
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.y =
+                input_mode::target(ui.ctx(), ui.spacing().interact_size.y);
+            menu_list(ui, state, conv, m, has_mine, right_click, actions);
+        });
+}
+
+/// The menu's items: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open / Copy link
 /// for attachments.
 #[allow(clippy::too_many_lines)]
-pub(super) fn menu_items(
+fn menu_list(
     ui: &mut Ui,
     state: &State,
     conv: &ConvId,

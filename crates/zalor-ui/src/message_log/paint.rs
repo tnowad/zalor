@@ -8,6 +8,7 @@ use super::header::paint_pill;
 use super::hover::ReactButton;
 use super::hover::hover_actions;
 use super::hover::react_rect;
+use super::hover::react_target;
 use super::layout::RowLayout;
 use super::layout::Visual;
 use super::metrics::AVATAR;
@@ -20,10 +21,8 @@ use super::metrics::NAME_LINE;
 use super::metrics::PILL_HEIGHT;
 use super::metrics::PILL_MIN_WIDTH;
 use super::metrics::RADIUS;
-use super::metrics::REACT_SPACE;
 use super::metrics::SEPARATOR;
 use super::metrics::SEPARATOR_MARGIN;
-use super::metrics::STATUS_GAP;
 use super::metrics::STATUS_HEIGHT;
 use super::metrics::TIME_LINE;
 use super::notice::MORE_BLOCK;
@@ -38,16 +37,20 @@ use super::notice::notice_avatar;
 use super::notice::notice_avatar_url;
 use super::notice::paint_poll_icon;
 use super::rows::RowSpec;
+use super::rows::react_room;
+use super::rows::status_top;
 use crate::avatar;
 use crate::group_tools::cards;
 use crate::group_tools::cards::PollAction;
 use crate::i18n::tf;
+use crate::input_mode;
 use crate::log_extras as extras;
 use crate::message_parts::QUOTE_GAP;
 use crate::message_parts::QUOTE_HEIGHT;
 use crate::msg_select;
 use crate::reactions;
 use crate::theme;
+use crate::tokens::size;
 use egui::Color32;
 use egui::CornerRadius;
 use egui::Pos2;
@@ -139,7 +142,14 @@ pub(super) fn paint_row(
             Color32::PLACEHOLDER,
         );
         let click = ui
-            .interact(pill, ui.scope_id().with(("more", m.uid)), Sense::click())
+            .interact(
+                pill.expand2(vec2(
+                    0.0,
+                    (input_mode::target(ui.ctx(), MORE_HEIGHT) - MORE_HEIGHT) / 2.0,
+                )),
+                ui.scope_id().with(("more", m.uid)),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if click.clicked() {
             ui.data_mut(|d| {
@@ -206,7 +216,7 @@ pub(super) fn paint_row(
                 painter.galley(at.min, link.clone(), Color32::PLACEHOLDER);
                 let click = ui
                     .interact(
-                        at.expand(4.0),
+                        link_target(ui.ctx(), at),
                         ui.scope_id().with(("ttl-change", m.uid)),
                         Sense::click(),
                     )
@@ -226,7 +236,7 @@ pub(super) fn paint_row(
                 painter.galley(at.min, link.clone(), Color32::PLACEHOLDER);
                 let click = ui
                     .interact(
-                        at.expand(4.0),
+                        link_target(ui.ctx(), at),
                         ui.scope_id().with(("poll-view", m.uid)),
                         Sense::click(),
                     )
@@ -367,6 +377,16 @@ pub(super) fn paint_row(
     actions
 }
 
+/// What takes the clicks of a notice's "View" or "Change" link.
+fn link_target(ctx: &egui::Context, link: Rect) -> Rect {
+    if input_mode::is_touch(ctx) {
+        let side = Vec2::splat(size::TOUCH_TARGET);
+        Rect::from_center_size(link.center(), link.size().max(side))
+    } else {
+        link.expand(4.0)
+    }
+}
+
 pub(super) fn tapped_id() -> egui::Id {
     egui::Id::unique("zalor-tapped-bubble")
 }
@@ -471,7 +491,11 @@ pub(super) fn paint_below(
             state,
             ui.scope_id().with(("reactions", m.uid)),
             &m.reactions,
-            react_rect(bubble).min.x - 4.0,
+            if spec.touch {
+                react_target(ui.ctx(), bubble).min.x - 2.0
+            } else {
+                react_rect(bubble).min.x - 4.0
+            },
             bubble.max.y,
             CHIP_HEIGHT,
         )
@@ -484,7 +508,7 @@ pub(super) fn paint_below(
         // The right edge of the bubble: the pill (6 px left and 8 px right of the label), or
         // for a read message the readers' avatars alone.
         let row = Rect::from_min_size(
-            Pos2::new(bubble.min.x, bubble.max.y + STATUS_GAP),
+            Pos2::new(bubble.min.x, bubble.max.y + status_top(m, spec)),
             vec2(bubble.width(), STATUS_HEIGHT),
         );
         let hit = if let Some(status) = &layout.status {
@@ -504,6 +528,15 @@ pub(super) fn paint_below(
             pill
         } else {
             crate::presence::paint_seen_avatars(ui, state, m, row)
+        };
+        // For a finger, 44 pt from the pill down (the newest row has the room under it).
+        let hit = if spec.touch && hit.width() > 0.0 {
+            Rect::from_min_max(
+                Pos2::new(hit.min.x.min(hit.max.x - size::TOUCH_TARGET), hit.min.y),
+                Pos2::new(hit.max.x, hit.min.y + size::TOUCH_TARGET),
+            )
+        } else {
+            hit
         };
         if label == ReceiptLabel::Failed {
             actions.extend(retry_target(ui, m, hit));
@@ -527,10 +560,7 @@ pub(super) fn paint_below(
         return actions;
     }
     if let Some(meta) = media_meta {
-        let mut top = bubble.max.y;
-        if m.outgoing || spec.time || !m.reactions.is_empty() {
-            top += REACT_SPACE;
-        }
+        let top = bubble.max.y + react_room(m, spec);
         let x = if m.outgoing {
             bubble.max.x - meta.size().x
         } else {

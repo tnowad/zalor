@@ -5,14 +5,18 @@ use super::menu::menu_items;
 use super::metrics::MENU_BUTTON;
 use super::metrics::MENU_OFFSET;
 use super::metrics::MENU_SPACING;
+use super::metrics::PAD;
 use super::metrics::REACT_INSET;
 use super::metrics::REACT_SIZE;
+use super::metrics::TOUCH_REACT_SPACE;
 use super::paint::tapped;
 use crate::i18n::t;
 use crate::icons;
+use crate::input_mode;
 use crate::msg_select;
 use crate::reactions;
 use crate::theme;
+use crate::tokens::size;
 use egui::Align2;
 use egui::FontId;
 use egui::Pos2;
@@ -30,6 +34,22 @@ pub(super) fn react_rect(bubble: Rect) -> Rect {
     Rect::from_center_size(
         Pos2::new(bubble.max.x - REACT_INSET - REACT_SIZE / 2.0, bubble.max.y),
         Vec2::splat(REACT_SIZE),
+    )
+}
+
+/// What takes the react button's clicks: the button itself, or for a finger 44 pt around it that
+/// start at the bubble's bottom padding, so they stay off the file card's button.
+pub(super) fn react_target(ctx: &egui::Context, bubble: Rect) -> Rect {
+    let button = react_rect(bubble);
+    if !input_mode::is_touch(ctx) {
+        return button;
+    }
+    Rect::from_center_size(
+        Pos2::new(
+            button.center().x,
+            bubble.max.y + TOUCH_REACT_SPACE / 2.0 - PAD.y / 2.0,
+        ),
+        Vec2::splat(size::TOUCH_TARGET),
     )
 }
 
@@ -102,15 +122,21 @@ pub(super) fn last_incoming(state: &State, conv: &ConvId) -> Option<u64> {
 pub(super) struct ReactButton {
     pub(super) uid: u64,
     pub(super) rect: Rect,
+    pub(super) target: Rect,
     pub(super) current: Option<String>,
     pub(super) has_mine: bool,
 }
 
 pub(super) fn paint_react_buttons(ui: &Ui, buttons: &[ReactButton], actions: &mut Vec<LogAction>) {
     for b in buttons {
-        if let Some(pick) =
-            reactions::react_button(ui, b.uid, b.rect, b.current.as_deref(), b.has_mine)
-        {
+        if let Some(pick) = reactions::react_button(
+            ui,
+            b.uid,
+            b.rect,
+            b.target,
+            b.current.as_deref(),
+            b.has_mine,
+        ) {
             actions.push(LogAction::React {
                 uid: b.uid,
                 emoji: pick.icon().map(str::to_owned),
@@ -161,6 +187,7 @@ pub(super) fn hover_actions(
         react_buttons.push(ReactButton {
             uid: m.uid,
             rect: like,
+            target: react_target(ui.ctx(), bubble),
             current: current.map(str::to_owned),
             has_mine,
         });

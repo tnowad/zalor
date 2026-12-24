@@ -76,6 +76,11 @@ struct Rig {
 }
 
 fn state_of(bodies: Vec<MessageBody>) -> State {
+    state_from("lan", bodies)
+}
+
+/// A group chat of `bodies`, all from `sender` ("me" is the account).
+fn state_from(sender: &str, bodies: Vec<MessageBody>) -> State {
     let mut state = State::new();
     state.apply(ClientEvent::LoggedIn(Account {
         user_id: UserId::new("me"),
@@ -98,7 +103,7 @@ fn state_of(bodies: Vec<MessageBody>) -> State {
             .map(|(i, body)| IncomingMessage {
                 server_id: MsgId::new(format!("m{i}")),
                 local_id: None,
-                sender: UserId::new("lan"),
+                sender: UserId::new(sender),
                 ts: Timestamp(1_700_000_000_000 + i * 60_000),
                 body,
                 reactions: zalor_model::Reactions::default(),
@@ -600,4 +605,24 @@ fn select_text_ends_when_its_message_is_deleted() {
     rig.idle(3);
     assert!(rig.find("Done").is_none());
     assert_eq!(msg_select::text_mode(&rig.ctx), None);
+}
+
+/// The targets under a bubble are 44 pt under a finger and do not overlap each other.
+#[test]
+fn reaction_targets_are_apart_for_a_finger() {
+    let mut state = one("hello there");
+    let conv = ConvId::new("a");
+    state.apply(ClientEvent::ReactionChanged {
+        conv: conv.clone(),
+        msg: MsgId::new("m0"),
+        user: UserId::new("lan"),
+        emoji: Some("👍".into()),
+    });
+    let mut rig = Rig::new(Platform::Winit, state);
+    rig.tap(Pos2::new(350.0, 100.0));
+    let bubble = Rect::from_min_size(Pos2::new(66.0, 100.0), vec2(120.0, 60.0));
+    let react = super::hover::react_target(&rig.ctx, bubble);
+    assert!(react.width() >= 44.0 && react.height() >= 44.0);
+    assert!(react.min.y >= bubble.max.y - 13.0);
+    assert!(react.max.y <= bubble.max.y + super::metrics::TOUCH_REACT_SPACE);
 }

@@ -17,8 +17,8 @@ use egui::{
 };
 use zalor_model::{ConvId, Reactions, State, UserId};
 
-use crate::tokens::{radius, text};
-use crate::{avatar, icons, modal, theme};
+use crate::tokens::{self, radius, text};
+use crate::{avatar, icons, input_mode, modal, theme};
 
 /// The palette, in Zalo's order: haha, angry, cry, like, wow, heart.
 pub const PALETTE: [&str; 6] = ["😆", "😡", "😢", "👍", "😮", "❤"];
@@ -29,6 +29,8 @@ const CHIP_ICONS: usize = 3;
 /// Icons shown per person in the dialog.
 const ROW_ICONS: usize = 6;
 const CELL: f32 = 34.0;
+/// A tab of the dialog with a mouse.
+const TAB_HEIGHT: f32 = 28.0;
 
 /// What the user picked on the button or the palette.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,7 +96,8 @@ pub fn chip_hover(state: &State, r: &Reactions) -> String {
 }
 
 fn emoji_cell(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
-    crate::emoji_art::reaction_button(ui, text, 22.0, CELL).on_hover_text(hint)
+    let side = cell(ui.ctx());
+    crate::emoji_art::reaction_button(ui, text, 22.0, side).on_hover_text(hint)
 }
 
 /// Columns of the extended picker.
@@ -156,56 +159,51 @@ fn grid(ui: &mut Ui) -> Option<Pick> {
     pick
 }
 
-/// The palette row: the six icons, then × when the account has reactions to take back.
+/// The palette row: the six icons, then × when the account has reactions to take back. In a
+/// narrow window the cells wrap.
 pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
     row(ui, has_mine, None)
+}
+
+/// The palette's cell: 44 pt under a finger.
+fn cell(ctx: &egui::Context) -> f32 {
+    input_mode::target(ctx, CELL)
 }
 
 /// [`palette`]; `more` adds the button that opens the extended picker below.
 fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
     let mut pick = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for emoji in PALETTE {
-            if emoji_cell(ui, emoji, t("react.react")).clicked() {
-                pick = Some(Pick::Icon(emoji.to_owned()));
+    let side = cell(ui.ctx());
+    let cells: Vec<Option<&str>> = PALETTE
+        .iter()
+        .map(|e| Some(*e))
+        .chain(has_mine.then_some(None))
+        .collect();
+    // As many cells a line as the window has room for, inside the menu's margins.
+    let room = ui.ctx().content_rect().width() - 40.0;
+    let mut per_line = 1;
+    let mut used = side;
+    while per_line < cells.len() && used + 2.0 + side <= room {
+        used += 2.0 + side;
+        per_line += 1;
+    }
+    for line in cells.chunks(per_line) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for entry in line {
+                if let Some(emoji) = entry {
+                    if emoji_cell(ui, emoji, t("react.react")).clicked() {
+                        pick = Some(Pick::Icon((*emoji).to_owned()));
+                    }
+                } else if remove_cell(ui, side).clicked() {
+                    pick = Some(Pick::Remove);
+                }
             }
-        }
-        if has_mine {
-            let p = theme::palette(ui);
-            let x = ui
-                .add_sized(
-                    [CELL, CELL],
-                    egui::Button::new(
-                        RichText::new(icons::X)
-                            .font(FontId::proportional(16.0))
-                            .color(p.text_secondary),
-                    )
-                    .frame_when_inactive(false),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(t("react.remove_mine"));
-            if x.clicked() {
-                pick = Some(Pick::Remove);
+            if let Some(id) = more {
+                more_cell(ui, side, id);
             }
-        }
-        if let Some(id) = more {
-            let plus = ui
-                .add_sized(
-                    [CELL, CELL],
-                    egui::Button::new(RichText::new(icons::PLUS).size(16.0))
-                        .frame_when_inactive(false),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(t("react.more"));
-            if plus.clicked() {
-                ui.data_mut(|d| {
-                    let open = d.get_temp::<bool>(id).unwrap_or(false);
-                    d.insert_temp(id, !open);
-                });
-            }
-        }
-    });
+        });
+    }
     if let Some(id) = more
         && ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false)
         && let Some(p) = grid(ui)
@@ -215,6 +213,39 @@ fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
     pick
 }
 
+/// The × that takes all the own reactions back.
+fn remove_cell(ui: &mut Ui, side: f32) -> egui::Response {
+    let p = theme::palette(ui);
+    ui.add_sized(
+        [side, side],
+        egui::Button::new(
+            RichText::new(icons::X)
+                .font(FontId::proportional(16.0))
+                .color(p.text_secondary),
+        )
+        .frame_when_inactive(false),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(t("react.remove_mine"))
+}
+
+/// The + that shows or hides the extended picker.
+fn more_cell(ui: &mut Ui, side: f32, id: Id) {
+    let plus = ui
+        .add_sized(
+            [side, side],
+            egui::Button::new(RichText::new(icons::PLUS).size(16.0)).frame_when_inactive(false),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("react.more"));
+    if plus.clicked() {
+        ui.data_mut(|d| {
+            let open = d.get_temp::<bool>(id).unwrap_or(false);
+            d.insert_temp(id, !open);
+        });
+    }
+}
+
 /// The react button at `rect` for the message with row id `uid`: a click reacts with `current`
 /// (the account's latest icon) or a like; hovering opens the palette above it, which stays open
 /// while the pointer is on the button or the palette.
@@ -222,13 +253,14 @@ pub fn react_button(
     ui: &Ui,
     uid: u64,
     rect: Rect,
+    target: Rect,
     current: Option<&str>,
     has_mine: bool,
 ) -> Option<Pick> {
     let p = theme::palette(ui);
     let id = ui.scope_id().with(("react", uid));
     let button = ui
-        .interact(rect, id, Sense::click())
+        .interact(target, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let palette_id = id.with("palette");
     let open_rect: Option<Rect> = ui.data(|d| d.get_temp(palette_id));
@@ -252,6 +284,9 @@ pub fn react_button(
     painter.circle_filled(rect.center() + egui::vec2(0.0, 1.0), r, p.bubble_shadow);
     painter.circle_filled(rect.center(), r, p.reaction_bg);
     crate::emoji_art::reaction(ui, current.unwrap_or(&quick), rect, 17.0);
+
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("react.react")));
+    crate::components::focus_ring(ui, &button, rect, CornerRadius::same(u8::MAX), p.primary);
 
     let mut pick = None;
     if button.clicked() {
@@ -281,7 +316,7 @@ pub fn react_button(
                     .inner
             });
         // The gap between the button and the palette counts as the palette.
-        let keep = shown.response.rect.union(rect);
+        let keep = shown.response.rect.union(target);
         ui.data_mut(|d| d.insert_temp(palette_id, keep));
         if let Some(p) = shown.inner {
             pick = Some(p);
@@ -351,6 +386,7 @@ impl WhoReacted {
         ui.horizontal_wrapped(|ui| {
             ui.add_space(12.0);
             let all = tf("react.all", &[("n", &count_text(r.total()))]);
+            ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), TAB_HEIGHT);
             if ui.selectable_label(self.tab.is_none(), all).clicked() {
                 self.tab = None;
             }
@@ -481,7 +517,9 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
         FontId::proportional(text::BODY),
         if selected { p.primary } else { p.text },
     );
-    let size = vec2(20.0 + 6.0 + text.size().x + 12.0, 28.0);
+    let height = input_mode::target(ui.ctx(), TAB_HEIGHT);
+    let width = 20.0 + 6.0 + text.size().x + 12.0;
+    let size = vec2(input_mode::target(ui.ctx(), width), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if selected || response.hovered() {
         let fill = if selected {
@@ -491,6 +529,10 @@ fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
         };
         ui.painter().rect_filled(rect, radius::CONTROL, fill);
     }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{emoji} {count}"))
+    });
+    crate::components::focus_ring(ui, &response, rect, radius::CONTROL, p.primary);
     let icon = Rect::from_center_size(
         Pos2::new(rect.min.x + 6.0 + 10.0, rect.center().y),
         vec2(20.0, 20.0),
@@ -523,8 +565,23 @@ pub fn paint_chip(
     let painter = ui.painter();
     let size = Vec2::new(content_width(&icons, &count) + 2.0 * CHIP_PAD, height);
     let chip = Rect::from_min_size(Pos2::new(right - size.x, y - height / 2.0), size);
+    // For a finger, 44 pt ending at the chip's right edge, under the bubble's padding.
+    let target = if input_mode::is_touch(ui.ctx()) {
+        Rect::from_min_size(
+            Pos2::new(
+                right - size.x.max(tokens::size::TOUCH_TARGET),
+                y - (tokens::size::TOUCH_TARGET - TOUCH_REACH),
+            ),
+            vec2(
+                size.x.max(tokens::size::TOUCH_TARGET),
+                tokens::size::TOUCH_TARGET,
+            ),
+        )
+    } else {
+        chip
+    };
     let response = ui
-        .interact(chip, id, Sense::click())
+        .interact(target, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let radius = CornerRadius::from(height / 2.0);
     painter.rect_filled(
@@ -558,6 +615,9 @@ pub fn paint_chip(
     );
     Some(response.on_hover_text(chip_hover(state, r)))
 }
+
+/// How far under the bubble's edge the chip's target reaches for a finger.
+const TOUCH_REACH: f32 = 31.0;
 
 /// Space left and right of the chip's content.
 const CHIP_PAD: f32 = 6.0;
@@ -683,7 +743,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 assert_eq!(palette(ui, true), None);
                 let rect = Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::splat(24.0));
-                assert_eq!(react_button(ui, 1, rect, Some("😆"), true), None);
+                assert_eq!(react_button(ui, 1, rect, rect, Some("😆"), true), None);
                 assert!(!palette_open(ui, 1));
                 let chip =
                     paint_chip(ui, &s, ui.scope_id().with("chip"), &r, 400.0, 200.0, 20.0).unwrap();
