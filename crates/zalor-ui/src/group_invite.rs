@@ -5,13 +5,19 @@
 //! Like [`crate::group_admin`], other parts of the UI ask with [`request`] on the egui context;
 //! the app calls [`GroupInviteUi::show`] once per frame.
 
-use egui::{Align, Context, Id, Layout, RichText, ScrollArea, Ui, vec2};
+use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::group_admin::{Action, GroupLink};
 use zalor_model::group_invite::{InviteProblem, InviteReport, ReportLine, parse_phones};
 use zalor_model::text::matches_search;
 use zalor_model::{AdminCommand, ConvId, ConversationKind, State, UserId};
 
+use crate::components::button::Button;
+use crate::components::dialog::Footer;
+use crate::components::loading;
+use crate::components::text_field::TextField;
+use crate::group_admin::pad;
 use crate::i18n::{t, tf};
+use crate::tokens::{space, text};
 use crate::model::ModelCore;
 use crate::picker::{self, PickAvatar, PickRow};
 use crate::{modal, theme, time_fmt};
@@ -307,13 +313,12 @@ pub fn reason(problem: InviteProblem) -> String {
 /// Returns `(send the link, close)`.
 fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) -> (bool, bool) {
     let p = theme::palette(ui);
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     if report.added > 0 {
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
+        pad(ui, |ui| {
             ui.label(tf("ginvite.added_n", &[("n", &report.added.to_string())]));
         });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
     }
     ScrollArea::vertical()
         .id_salt("zalor-invite-report-list")
@@ -329,51 +334,42 @@ fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) ->
                         *why,
                     ),
                 };
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(name).color(p.text));
-                        ui.label(RichText::new(reason(why)).color(p.text_secondary));
-                        ui.add_space(6.0);
-                    });
+                pad(ui, |ui| {
+                    ui.label(RichText::new(name).color(p.text));
+                    ui.label(RichText::new(reason(why)).color(p.text_secondary));
+                    ui.add_space(space::S);
                 });
             }
         });
     let mut send = false;
     let mut close = false;
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 44.0),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.add_space(16.0);
-            close = ui.button(t("common.close")).clicked();
-            if link && report.conv.is_some() {
-                send = ui.button(t("ginvite.send_link")).clicked();
-            }
-        },
-    );
+    pad(ui, |ui| {
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                close = Button::secondary(t("common.close")).show(ui).clicked();
+                if link && report.conv.is_some() {
+                    send = Button::primary(t("ginvite.send_link")).show(ui).clicked();
+                }
+            });
+        });
+    });
+    ui.add_space(space::M);
     (send, close)
 }
 
+/// The divider, the count of the picked and the button that acts on them. Returns whether it
+/// was pressed.
 fn footer(ui: &mut Ui, label: &str, count: usize, enabled: bool) -> bool {
-    let p = theme::palette(ui);
-    let mut clicked = false;
     ui.separator();
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 44.0),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.add_space(16.0);
-            let button =
-                egui::Button::new(RichText::new(label).color(p.on_primary)).fill(p.primary);
-            clicked = ui.add_enabled(enabled, button).clicked();
-            ui.label(
-                RichText::new(tf("newgroup.selected", &[("n", &count.to_string())]))
-                    .color(p.text_secondary),
-            );
-        },
-    );
-    clicked
+    let note = tf("newgroup.selected", &[("n", &count.to_string())]);
+    let pressed = Footer::new(label)
+        .without_cancel()
+        .note(&note)
+        .enabled(enabled)
+        .show(ui)
+        .is_some();
+    ui.add_space(space::M);
+    pressed
 }
 
 fn groups_dialog(
@@ -395,7 +391,8 @@ fn groups_dialog(
             ui.add_space(6.0);
             ui.separator();
             let rows = groups_for(state, user, search);
-            picker::list(ui, state, &rows, picked, "zalor-add-to-groups-list", 320.0);
+            let height = picker::list_height(ui, 72.0, 320.0);
+            picker::list(ui, state, &rows, picked, "zalor-add-to-groups-list", height);
             footer(ui, t("ginvite.invite"), picked.len(), !picked.is_empty())
         },
     );
@@ -426,22 +423,24 @@ fn share_dialog(
         |ui| {
             let p = theme::palette(ui);
             let mut out = Outcome::Keep;
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                match &link {
-                    Some(url) => {
-                        ui.label(RichText::new(url).color(p.text_secondary));
-                    }
-                    None if !loaded => {
-                        ui.weak(t("common.loading"));
-                    }
-                    None => {
-                        ui.label(RichText::new(t("gadmin.link_off")).color(p.text_secondary));
-                        if may && ui.button(t("gadmin.turn_on_link")).clicked() {
+            ui.add_space(space::L);
+            pad(ui, |ui| match &link {
+                Some(url) => {
+                    let url = RichText::new(url).color(p.text_secondary);
+                    ui.add(egui::Label::new(url).wrap());
+                }
+                None if !loaded => loading::show(ui, Some(t("common.loading"))),
+                None => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(t("gadmin.link_off"))
+                                .font(theme::regular(text::BODY))
+                                .color(p.text_secondary),
+                        );
+                        if may && Button::secondary(t("gadmin.turn_on_link")).show(ui).clicked() {
                             out = Outcome::EnableLink;
                         }
-                    }
+                    });
                 }
             });
             ui.add_space(6.0);
@@ -450,15 +449,13 @@ fn share_dialog(
             ui.separator();
             let mut rows = crate::forward_dialog::candidates(state, search);
             rows.retain(|r| r.key != conv.as_str());
-            picker::list(ui, state, &rows, picked, "zalor-share-link-list", 280.0);
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.add(
-                    egui::TextEdit::singleline(note)
-                        .hint_text(t("ginvite.note_hint"))
-                        .desired_width(ui.available_width() - 16.0),
-                );
+            let height = picker::list_height(ui, 120.0, 280.0);
+            picker::list(ui, state, &rows, picked, "zalor-share-link-list", height);
+            ui.add_space(space::S);
+            pad(ui, |ui| {
+                TextField::new("zalor-share-note", note)
+                    .hint(t("ginvite.note_hint"))
+                    .show(ui);
             });
             let ready = link.is_some() && !picked.is_empty();
             if footer(ui, t("ginvite.send"), picked.len(), ready) {
@@ -487,23 +484,24 @@ impl PhoneFind {
     pub fn ui(&mut self, ui: &mut Ui, search: &str) {
         let phones = parse_phones(search);
         if !phones.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                let label = tf("ginvite.find_phones", &[("n", &phones.len().to_string())]);
-                let idle = self.asked.is_none();
-                if ui.add_enabled(idle, egui::Button::new(label)).clicked() {
-                    self.note = None;
-                    self.send = Some(phones.clone());
-                    self.asked = Some(phones);
-                }
-                if !idle {
-                    ui.spinner();
-                }
+            ui.add_space(space::S);
+            pad(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let label = tf("ginvite.find_phones", &[("n", &phones.len().to_string())]);
+                    let idle = self.asked.is_none();
+                    if Button::secondary(&label).enabled(idle).show(ui).clicked() {
+                        self.note = None;
+                        self.send = Some(phones.clone());
+                        self.asked = Some(phones);
+                    }
+                    if !idle {
+                        ui.spinner();
+                    }
+                });
             });
         }
         if let Some(note) = &self.note {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
+            pad(ui, |ui| {
                 ui.weak(note);
             });
         }

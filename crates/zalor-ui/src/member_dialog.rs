@@ -1,12 +1,14 @@
 //! The "Add members" dialog of a group: pick friends who are not in it yet.
 
-use egui::{Align, Context, Layout, RichText, Ui, vec2};
+use egui::{Context, Ui};
 use zalor_model::{ConvId, State, UserId};
 
+use crate::components::dialog::Footer;
 use crate::group_invite::PhoneFind;
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::{modal, theme};
+use crate::modal;
+use crate::tokens::space;
 
 /// The dialog's state while it is open.
 pub struct AddMemberDialog {
@@ -76,9 +78,7 @@ impl AddMemberDialog {
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
-        let p = theme::palette(ui);
-        let mut add = false;
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         picker::search_field(ui, &mut self.search, t("chat.add_members_search"));
         if let Some(found) = self.phones.answer(state) {
             let members = state.composer().members(&self.conv);
@@ -101,28 +101,17 @@ impl AddMemberDialog {
             &rows,
             &mut self.picked,
             "zalor-add-members-list",
-            320.0,
+            picker::list_height(ui, 72.0, 320.0),
         );
         ui.separator();
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 44.0),
-            Layout::right_to_left(Align::Center),
-            |ui| {
-                ui.add_space(16.0);
-                let button = egui::Button::new(RichText::new(t("common.add")).color(p.on_primary))
-                    .fill(p.primary);
-                if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
-                    add = true;
-                }
-                ui.label(
-                    RichText::new(tf(
-                        "newgroup.selected",
-                        &[("n", &self.picked.len().to_string())],
-                    ))
-                    .color(p.text_secondary),
-                );
-            },
-        );
+        let note = tf("newgroup.selected", &[("n", &self.picked.len().to_string())]);
+        let add = Footer::new(t("common.add"))
+            .without_cancel()
+            .note(&note)
+            .enabled(!self.picked.is_empty())
+            .show(ui)
+            .is_some();
+        ui.add_space(space::M);
         add
     }
 }
