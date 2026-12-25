@@ -383,6 +383,8 @@ impl State {
 
     /// Conversations in chat-list order: pinned first, then by last activity, newest first.
     pub fn conversations(&self) -> impl ExactSizeIterator<Item = &Conversation> {
+        #[cfg(any(test, feature = "order-check"))]
+        self.check_order();
         self.order.iter().map(|id| &self.conversations[id])
     }
 

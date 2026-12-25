@@ -414,7 +414,7 @@ impl State {
         self.drop_stars_of(conv);
         let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);
-        self.order.retain(|id| id != conv);
+        self.reposition(conv);
         self.list.mentions.remove(conv);
         let was_active = self.active.as_ref() == Some(conv);
         if was_active {
