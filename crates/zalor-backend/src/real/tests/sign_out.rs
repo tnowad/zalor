@@ -707,6 +707,7 @@ fn signing_out_removes_the_key_and_every_sealed_file() {
             chat_list_replies(http);
         },
         |dir| {
+            zalo_client::at_rest::account::turn_sealing_on(dir);
             std::fs::write(dir.join(KEYRING_FILE), b"").unwrap();
             std::fs::create_dir_all(dir.join("drafts")).unwrap();
             std::fs::write(dir.join(format!("drafts/{UID}.json")), draft).unwrap();
@@ -724,4 +725,98 @@ fn signing_out_removes_the_key_and_every_sealed_file() {
     assert!(h.keyring.get(&account).unwrap().is_none());
     assert!(!sealed.exists());
     assert!(zalo_client::at_rest::key(&root, UID).is_none());
+}
+
+fn files_under(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().is_dir() {
+            files_under(&entry.path(), found);
+        } else {
+            found.push(entry.path());
+        }
+    }
+}
+
+/// Nothing under `h`'s data folder is sealed and the secret store has no key for it.
+fn assert_plain(h: &Harness) {
+    use zalo_client::session::SecretBackend as _;
+
+    let mut files = Vec::new();
+    files_under(h.dir.path(), &mut files);
+    for file in files {
+        let name = file.to_string_lossy();
+        assert!(!name.ends_with(".s") && !name.ends_with(".sseg"), "{name}");
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        assert!(!zalo_client::at_rest::is_sealed(&bytes), "{name}");
+    }
+    assert!(h.keyring.get(&format!("data:{UID}")).unwrap().is_none());
+    assert!(zalo_client::at_rest::key(h.dir.path(), UID).is_none());
+}
+
+fn quit(h: &mut Harness) {
+    h.send(Command::Shutdown);
+    h.client.take().unwrap().join(WAIT);
+}
+
+/// Sealing is off by default: with a secret store there, a plain account stays plain through
+/// start, sending, quitting and the next start, and what waited is still sent.
+#[test]
+fn a_plain_account_stays_plain_through_start_send_quit_and_restart() {
+    use super::outbox::{acks, offline, online, say, sent};
+
+    let draft =
+        r#"{"g:g1":{"text":{"text":"nháp","styles":[],"mentions":[]},"quote":null,"time":1}}"#;
+    let mut h = offline(
+        |dir| {
+            std::fs::write(dir.join(KEYRING_FILE), b"").unwrap();
+            std::fs::create_dir_all(dir.join("drafts")).unwrap();
+            std::fs::write(dir.join(format!("drafts/{UID}.json")), draft).unwrap();
+        },
+        acks,
+    );
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    say(&mut h, &u3(), "chờ");
+    h.run_until("queued", |s, _| s.outbox_queued() == 1);
+    let queue = h.dir.path().join(format!("outbox/{UID}.json"));
+    super::outbox::wait_until("the queue is written", || queue.exists());
+    assert_plain(&h);
+    super::list_cache::wait_for_cache(h.dir.path());
+    quit(&mut h);
+    assert_plain(&h);
+
+    let before = h.dir.path().to_owned();
+    let device = device();
+    let mut next = Harness::start_with(
+        Some(stored_session(&device)),
+        &device,
+        // A warm start: the group list comes from what the first run cached.
+        |http| {
+            me_reply(http);
+            http.push_ok(
+                &url::<ListHidden>(),
+                200,
+                &encrypted(&json!({"pin": null, "threads": []})),
+            );
+            super::list_cache::last_msgs_reply(http);
+            acks(http);
+        },
+        |dir| {
+            let mut files = Vec::new();
+            files_under(&before, &mut files);
+            for file in files {
+                let to = dir.join(file.strip_prefix(&before).unwrap());
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                std::fs::copy(&file, to).unwrap();
+            }
+        },
+    );
+    next.run_until("the queue again", |s, _| s.outbox().len() == 1);
+    let _conn = online(&mut next);
+    next.run_until("sent", |s, _| s.outbox().is_empty());
+    assert_eq!(sent(&next), ["chờ"]);
+    let said = |e: &ClientEvent| matches!(e, ClientEvent::AtRest(zalor_model::AtRest::Off));
+    assert!(next.seen.iter().any(said), "Settings is not told");
+    assert_plain(&next);
+    quit(&mut next);
+    assert_plain(&next);
 }

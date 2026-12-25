@@ -50,6 +50,8 @@ zalo_redact::redacted_debug!(
 /// Whether what is kept on this device is encrypted (docs/history.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtRest {
+    /// Encryption is not turned on: kept readable to this user only.
+    Off,
     Encrypted,
     /// There is a key; what was plain is being sealed.
     ChangingOver,

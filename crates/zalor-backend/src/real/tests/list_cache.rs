@@ -16,7 +16,7 @@ pub(super) fn cache_file(dir: &Path) -> std::path::PathBuf {
 }
 
 /// The cache is written in the background after the list loads.
-fn wait_for_cache(dir: &Path) -> Value {
+pub(super) fn wait_for_cache(dir: &Path) -> Value {
     let deadline = Instant::now() + WAIT;
     loop {
         if let Ok(bytes) = fs::read(cache_file(dir))

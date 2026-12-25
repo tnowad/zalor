@@ -3279,6 +3279,7 @@ leaves.reports_desc = zalor sends no reports or usage figures. A diagnostics rep
 hub.at_rest_on = Messages kept on this device are encrypted.
 hub.at_rest_changing = Messages kept on this device are being encrypted.
 hub.at_rest_no_store = Messages kept on this device are not encrypted: there is no secret store here.
+hub.at_rest_off = Messages kept on this device are not encrypted.
 hub.at_rest_locked = The encryption key is not available now: what is new is kept unencrypted, what is encrypted stays closed.
 hub.data = Data on this device
 hub.data_history = Message history

@@ -1,6 +1,6 @@
 //! The key of a signed-in account: had from the system's secret store, gone with the account.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -10,6 +10,21 @@ use crate::session::SecretBackend;
 
 /// Counts the sign-outs of each account: a key fetched before one is not registered after it.
 static SIGNED_OUT: LazyLock<Mutex<HashMap<(PathBuf, String), u64>>> = LazyLock::new(Mutex::default);
+/// Sealing is off by default: an account with nothing sealed keeps its plain files, gets no key
+/// and is not changed over. These data folders have it turned on; only tests do.
+static SEALING: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
+
+/// Turns sealing on under `root`.
+pub fn turn_sealing_on(root: &Path) {
+    let mut on = SEALING.lock().unwrap_or_else(PoisonError::into_inner);
+    on.insert(root.to_owned());
+}
+
+fn sealing(root: &Path) -> bool {
+    let on = SEALING.lock().unwrap_or_else(PoisonError::into_inner);
+    on.contains(root)
+}
+
 /// One fetch at a time, so that two do not both make a first key.
 static FETCHING: Mutex<()> = Mutex::new(());
 
@@ -39,6 +54,11 @@ pub fn open(root: &Path, uid: &str, store: Option<&dyn SecretBackend>) -> Result
     let _one = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
     let _processes = between_processes(root);
     let sealed = has_sealed(root, uid);
+    // The one place that decides. What is sealed already opens as ever.
+    if !sealed && !sealing(root) {
+        set_key(root, uid, None);
+        return Err(NoKey::Off);
+    }
     let key = match store {
         Some(store) => fetch(store, uid, sealed),
         None if sealed => Err(NoKey::Locked),
@@ -132,6 +152,7 @@ mod tests {
     #[test]
     fn a_key_is_made_once_and_never_again_over_sealed_files() {
         let d = tempfile::tempdir().unwrap();
+        turn_sealing_on(d.path());
         let store = MemorySecrets::default();
         assert_eq!(open(d.path(), "7", None), Err(NoKey::NoStore));
         assert_eq!(open(d.path(), "7", Some(&store)), Ok(()));
@@ -174,6 +195,7 @@ mod tests {
     #[test]
     fn a_key_made_after_the_sign_out_does_not_stay() {
         let d = tempfile::tempdir().unwrap();
+        turn_sealing_on(d.path());
         let store = SignsOut {
             store: MemorySecrets::default(),
             root: d.path().to_owned(),
@@ -211,6 +233,7 @@ mod tests {
     #[test]
     fn two_processes_make_one_key() {
         let run = |root: &Path| {
+            turn_sealing_on(root);
             assert_eq!(open(root, "7", Some(&InFiles(root.to_owned()))), Ok(()));
             crate::at_rest::seal_blob(root, "7", "t", b"words").unwrap()
         };
@@ -220,6 +243,7 @@ mod tests {
             return;
         }
         let d = tempfile::tempdir().unwrap();
+        turn_sealing_on(d.path());
         let test = "at_rest::account::tests::two_processes_make_one_key";
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test])
@@ -235,5 +259,14 @@ mod tests {
             opened,
             crate::at_rest::Blob::Bytes { sealed: true, .. }
         ));
+    }
+
+    #[test]
+    fn nothing_is_asked_of_the_store_while_sealing_is_off() {
+        let d = tempfile::tempdir().unwrap();
+        let store = MemorySecrets::default();
+        assert_eq!(open(d.path(), "7", Some(&store)), Err(NoKey::Off));
+        assert!(store.get(&key_account("7")).unwrap().is_none());
+        assert!(crate::at_rest::key(d.path(), "7").is_none());
     }
 }

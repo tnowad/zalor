@@ -181,6 +181,9 @@ impl DataKey {
 /// Why an account's files stay plain for now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoKey {
+    /// Nothing of the account is sealed and sealing is not turned on ([`account::open`]): the
+    /// secret store is not asked.
+    Off,
     /// There is no secret store, or it refuses to keep a key.
     NoStore,
     /// Files are sealed already and their key cannot be had now: the store is locked or does

@@ -261,6 +261,7 @@ pub(crate) fn data(
         if let Some(at_rest) = state.at_rest() {
             let words = match at_rest {
                 zalor_model::AtRest::Encrypted => "hub.at_rest_on",
+                zalor_model::AtRest::Off => "hub.at_rest_off",
                 zalor_model::AtRest::ChangingOver => "hub.at_rest_changing",
                 zalor_model::AtRest::NoStore => "hub.at_rest_no_store",
                 zalor_model::AtRest::Locked => "hub.at_rest_locked",

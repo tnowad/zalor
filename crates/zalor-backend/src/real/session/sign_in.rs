@@ -452,6 +452,7 @@ impl<P: Platform> Runner<P> {
             tokio::task::spawn_blocking(move || data_key::open(&root, &uid, keyring.as_deref()));
         let at_rest = match tokio::time::timeout(KEY_WAIT, &mut fetch).await {
             Ok(Ok(Ok(()))) => AtRest::ChangingOver,
+            Ok(Ok(Err(NoKey::Off))) => AtRest::Off,
             Ok(Ok(Err(NoKey::NoStore))) => {
                 log::info!("no secret store: the message history is not encrypted");
                 AtRest::NoStore

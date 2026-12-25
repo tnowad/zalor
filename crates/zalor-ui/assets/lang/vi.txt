@@ -3279,6 +3279,7 @@ leaves.reports_desc = zalor không gửi báo cáo hay số liệu sử dụng n
 hub.at_rest_on = Tin nhắn lưu trên thiết bị này được mã hóa.
 hub.at_rest_changing = Tin nhắn lưu trên thiết bị này đang được mã hóa.
 hub.at_rest_no_store = Tin nhắn lưu trên thiết bị này không được mã hóa: ở đây không có kho bí mật.
+hub.at_rest_off = Tin nhắn lưu trên thiết bị này không được mã hóa.
 hub.at_rest_locked = Hiện không lấy được khóa mã hóa: dữ liệu mới được lưu không mã hóa, phần đã mã hóa vẫn đóng.
 hub.data = Dữ liệu trên máy
 hub.data_history = Lịch sử tin nhắn
