@@ -89,7 +89,11 @@ pub(in crate::real) fn choices_path(root: &Path, uid: &str) -> Option<PathBuf> {
 /// The kept choices; none when the file is missing or cannot be read (the user is asked again).
 pub(in crate::real) fn read_choices(root: &Path, uid: &str) -> Choices {
     let kept: Option<Vec<(String, i64, i64)>> = choices_path(root, uid)
-        .and_then(|p| fs::read(p).ok())
+        .and_then(|p| kept::load(root, uid, TIMES_CONTEXT, &p).ok())
+        .and_then(|kept| match (kept.plain, kept.sealed) {
+            (Some(bytes), _) | (None, Sealed::Content(bytes)) => Some(bytes),
+            (None, _) => None,
+        })
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     kept.into_iter()
         .flatten()
@@ -106,16 +110,12 @@ pub(in crate::real) fn save_choices(root: &Path, uid: &str, choices: &Choices) {
         .map(|(conv, (ttl, at))| (conv.as_str(), *ttl, *at))
         .collect();
     let written = if kept.is_empty() {
-        match fs::remove_file(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        }
+        kept::remove(root, uid, TIMES_CONTEXT, &path).map_err(|e| e.to_string())
     } else {
         serde_json::to_vec(&kept)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
-                zalo_client::session::write_private_with(&path, &bytes, true)
-                    .map_err(|e| e.to_string())
+                kept::save(root, uid, TIMES_CONTEXT, &path, &bytes, true).map_err(|e| e.to_string())
             })
     };
     if let Err(e) = written {
@@ -298,6 +298,8 @@ pub(in crate::real) fn load(root: &Path, uid: &str) -> Vec<Item> {
     read(root, uid).unwrap_or_default()
 }
 
+const TIMES_CONTEXT: &str = "outbox-times";
+
 /// What the sealed queue is bound to.
 const CONTEXT: &str = "outbox";
 
@@ -445,6 +447,11 @@ pub(in crate::real) fn open_copy(
 
 /// Copies made before there was a key are sealed, each removed once its sealed copy reads back.
 pub(in crate::real) fn seal_copies(root: &Path, uid: &str, items: &[Item]) {
+    if zalo_client::at_rest::key(root, uid).is_some()
+        && choices_path(root, uid).is_some_and(|p| p.exists())
+    {
+        save_choices(root, uid, &read_choices(root, uid));
+    }
     let Some(dir) = files_dir(root, uid) else {
         return;
     };
