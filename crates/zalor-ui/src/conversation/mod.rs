@@ -668,6 +668,14 @@ impl ConversationView {
         }
         self.log.set_highlight(self.search.highlight());
         crate::e2ee::notice(ui, state, conv);
+        {
+            use crate::diagnostics::hints::{self, Hint};
+            if hints::armed(ui.ctx(), Hint::Message) {
+                egui::Panel::top("zalor-message-hint")
+                    .show_separator_line(false)
+                    .show(ui, |ui| hints::show(ui, Hint::Message));
+            }
+        }
         if let Some(uid) = self.away.show(ui, state, conv) {
             self.log.jump_to(uid);
         }

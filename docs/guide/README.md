@@ -25,6 +25,8 @@ ghi rõ ở chỗ cần thiết.
 | [Backup and export](en/backup.md) | [Sao lưu và xuất dữ liệu](vi/backup.md) |
 | [Keyboard shortcuts](en/shortcuts.md) | [Phím tắt](vi/shortcuts.md) |
 | [On a computer](en/desktop.md) | [Trên máy tính](vi/desktop.md) |
+| [Contacts, to-dos and extras](en/tools.md) | [Danh bạ, công việc và tiện ích](vi/tools.md) |
+| [Finding your way](en/help.md) | [Làm quen với zalor](vi/help.md) |
 | [Problems](en/problems.md) | [Khi gặp trục trặc](vi/problems.md) |
 
 ## For whoever edits these pages

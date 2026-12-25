@@ -79,7 +79,7 @@ const SECTIONS: &[(Section, &str)] = &[
     (Section::Starred, "rail.starred"),
 ];
 
-const PAGES: &[(Page, &str)] = &[
+pub(crate) const PAGES: &[(Page, &str)] = &[
     (Page::General, "settings.page_general"),
     (Page::Notifications, "settings.page_notifications"),
     (Page::Privacy, "settings.page_privacy"),
@@ -87,6 +87,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Calls, "settings.page_calls"),
     (Page::Storage, "settings.page_storage"),
     (Page::Sync, "settings.page_sync"),
+    (Page::Help, "settings.page_help"),
     (Page::About, "settings.page_about"),
 ];
 

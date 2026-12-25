@@ -97,6 +97,18 @@
   to be running, and the agenda says so.
 - Import and export as .ics files; nothing is sent anywhere.
 
+### Words and first steps
+- Texts in both languages were gone through: one word for one thing
+  ([docs/glossary.md](docs/glossary.md)), shorter and plainer lines, no technical words; a test
+  keeps them out.
+- Settings > Help > "What can zalor do?" lists the features, searched in either language, and
+  opens them.
+- A tip over the chat list and one over the messages, each shown once. An empty chat list now says
+  when the chats are still loading or there is no connection.
+- The warning before the first sign-in is shorter and plainer.
+- File sizes and month names follow the language ("3,19 MB" in Vietnamese, "December 2026").
+- The guide has pages for contacts, to-dos and extras, and for finding your way; a test checks
+  every path to a setting that it gives.
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 ### Calls on a weak network (tested on a made-up network, never on a live call)

@@ -283,7 +283,7 @@ fn birthday_year(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) 
         }
         if month != e.birthday.month {
             month = e.birthday.month;
-            section::title(ui, &tf("contacts.month", &[("n", &month.to_string())]));
+            section::title(ui, crate::group_admin::storage::month_name(month.into()));
         }
         let name = state.display_name(e.user).to_owned();
         let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());

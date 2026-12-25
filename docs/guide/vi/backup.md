@@ -22,7 +22,7 @@ Trên máy tính và trên Android, mở **Cài đặt** > **Đồng bộ & sao 
 **Sao lưu tự động**.
 
 1. Bấm **Chọn thư mục**.
-2. Bấm **Đặt cụm mật khẩu**. Quên thì không mở được các bản sao lưu.
+2. Bấm **Đặt mật khẩu**. Quên thì không mở được các bản sao lưu.
 3. Bật **Tự động sao lưu**.
 
 Thỉnh thoảng hãy bấm **Thử khôi phục**. **Khôi phục** đưa trò chuyện và tin chưa gửi của bản sao

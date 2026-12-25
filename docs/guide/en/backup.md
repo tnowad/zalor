@@ -22,7 +22,7 @@ On a computer and on Android, open **Settings** > **Sync & backup** and find
 **Automatic backup**.
 
 1. Press **Choose folder**.
-2. Press **Set passphrase**. If you forget it, the backups cannot be opened.
+2. Press **Set password**. If you forget it, the backups cannot be opened.
 3. Turn on **Back up automatically**.
 
 Use **Test restore** now and then. **Restore** brings back the chats and drafts of the newest good

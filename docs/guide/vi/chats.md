@@ -70,7 +70,7 @@ Bấm chuột phải vào tin. Trên màn hình cảm ứng, nhấn giữ tin, h
 | giữ tin ở đầu cuộc trò chuyện | **Ghim tin nhắn** |
 | sao chép một phần | **Chọn chữ** |
 
-Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh Dấu** trên thanh bên.
+Zalo có thể không cho thu hồi tin đã cũ. Tin đã đánh dấu nằm ở mục **Đánh dấu** trên thanh bên.
 
 ## Làm việc với cả cuộc trò chuyện
 
@@ -86,7 +86,7 @@ Khi **Hoàn tác xóa trò chuyện** đang bật (**Cài đặt** > **Cài đ�
 Mọi thứ ở đây chỉ nằm trên máy này: Zalo và điện thoại của bạn không thấy.
 
 - **Phân loại** phía trên danh sách còn dùng để lọc: **Chưa đọc**, **Nhắc đến tôi**, **Nhóm**,
-  **Cá nhân**, **Tin cuối là của họ**, **Đang chờ gửi**.
+  **Cá nhân**, **Họ nhắn sau cùng**, **Đang chờ gửi**.
 - Thư mục: mở **Thư mục…** trong **Thêm** (nút ba chấm phía trên danh sách). Mỗi thư mục là một
   thẻ riêng, gồm các trò chuyện theo quy tắc của nó hoặc được thêm bằng **Thêm vào thư mục** trong
   menu của trò chuyện.
@@ -104,7 +104,7 @@ khi bạn bật trong "Tùy chọn". "Đang chờ" hiện các câu hỏi chưa 
 "Tùy chọn" cũng có tóm tắt hằng ngày (chỉ số lượng) và trò chuyện gợi ý, có thể xóa hoặc tắt.
 
 Trò chuyện có nhiều tin mới hiện thanh "Trong lúc bạn vắng" với nút đến tin chưa đọc đầu tiên,
-lượt nhắc tên, trả lời, bình chọn, tệp, và tóm tắt ai đã nhắn, có liên kết nào.
+lượt nhắc tên, trả lời, bình chọn, file, và tóm tắt ai đã nhắn, có link nào.
 
 ## Chỉnh cho dễ dùng
 

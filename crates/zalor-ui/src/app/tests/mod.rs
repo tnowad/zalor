@@ -1,4 +1,5 @@
 mod desktop;
+mod first_steps;
 mod gallery;
 mod mutes;
 mod places;
@@ -360,7 +361,7 @@ fn expired_session_prompt_confirmed_sends_logout() {
     frame_shapes(&ctx, &mut rig, time, Vec::new());
     click(&ctx, &mut rig, &mut time, t("account.log_out"));
     frame_shapes(&ctx, &mut rig, time, Vec::new());
-    click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+    confirm(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
     assert!(rig.commands.try_iter().any(|c| c == Command::Logout));
     assert!(!rig.app.expired_logout);
 }
@@ -389,7 +390,7 @@ fn signing_out_keeps_the_imported_messages_unless_ticked() {
         if tick {
             click(&ctx, &mut rig, &mut time, t("applock.logout_imported"));
         }
-        click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+        confirm(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
         let sent: Vec<Command> = rig
             .commands
             .try_iter()
@@ -764,6 +765,17 @@ fn click(
     let pos = text_center(&shapes, label)
         .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", painted_texts(&shapes)));
     click_at(ctx, rig, time, pos)
+}
+
+/// [`click`] on the last `label` painted: a question's button, which its title may repeat.
+fn confirm(ctx: &egui::Context, rig: &mut Rig, time: &mut f64, label: &str) {
+    let shapes = frame_shapes(ctx, rig, *time, Vec::new());
+    let pos = shapes
+        .iter()
+        .rev()
+        .find_map(|s| text_center(std::slice::from_ref(s), label))
+        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", painted_texts(&shapes)));
+    click_at(ctx, rig, time, pos);
 }
 
 fn click_at(

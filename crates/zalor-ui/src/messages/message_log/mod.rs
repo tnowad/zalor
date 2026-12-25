@@ -66,11 +66,11 @@ use zalor_model::ConvId;
 use zalor_model::LocalId;
 use zalor_model::group_tools::PollId;
 
+pub(crate) use crate::time_fmt::human_size;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use menu::file_icon;
 pub(crate) use metrics::FILE_CARD_WIDTH;
 pub(crate) use text::{find_links, link_url};
-pub(crate) use zalor_model::human_size;
 
 /// What the user asked for while the log was shown.
 #[derive(Clone, PartialEq, Eq)]

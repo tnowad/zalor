@@ -91,9 +91,8 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 .checked_sub_months(Months::new(1))
                 .unwrap_or(*selected);
         }
-        let month = tf("contacts.month", &[("n", &selected.month().to_string())]);
         ui.label(
-            egui::RichText::new(format!("{month} {}", selected.year()))
+            egui::RichText::new(crate::group_admin::storage::month_label(*selected))
                 .font(theme::semibold(text::BODY))
                 .color(p.text),
         );
