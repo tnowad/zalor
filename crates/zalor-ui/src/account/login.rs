@@ -230,13 +230,7 @@ impl LoginScreen {
             Session::QrLogin(login) => {
                 action = self.qr(ui, login, now);
                 ui.add_space(space::M);
-                let mut password = Button::text(t("password.title"));
-                // A phone's large text needs the whole row; a desktop keeps the small button.
-                let narrow = ui.ctx().content_rect().width() < 600.0;
-                if narrow || crate::input_mode::is_touch(ui.ctx()) {
-                    password = password.full_width();
-                }
-                if password.show(ui).clicked() {
+                if Button::text(t("password.title")).show(ui).clicked() {
                     // A forgotten password is not kept from last time.
                     self.password = crate::password_ui::PasswordInput::default();
                     action = Some(LoginAction::OpenPassword);
