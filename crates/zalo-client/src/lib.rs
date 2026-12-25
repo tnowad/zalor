@@ -26,6 +26,7 @@
 
 pub mod accounts;
 pub mod api;
+pub mod at_rest;
 pub mod call;
 pub mod codec;
 pub mod compose;
