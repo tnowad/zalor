@@ -27,6 +27,14 @@ pub(super) fn key(secret: &[u8]) -> [u8; 32] {
     hash.finalize().into()
 }
 
+/// What binds the connecting side to its value before it shows it.
+pub(super) fn commitment(value: &[u8; 32]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"zalor-move commit");
+    hash.update(value);
+    hash.finalize().into()
+}
+
 /// Why a connection ended.
 #[derive(Debug)]
 pub(super) enum Broken {
@@ -110,8 +118,8 @@ fn builder(psk: &[u8; 32]) -> Result<Builder<'_>, Broken> {
 pub(super) struct Channel {
     stream: TcpStream,
     noise: TransportState,
-    /// Six digits from the handshake: the same on both ends only when nobody sits between.
-    pub number: String,
+    /// The handshake's hash, which both ends have.
+    hash: [u8; 32],
 }
 
 impl Channel {
@@ -124,11 +132,13 @@ impl Channel {
     }
 
     fn done(stream: TcpStream, state: HandshakeState) -> Result<Self, Broken> {
-        let hash = state.get_handshake_hash();
-        let number = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]) % 1_000_000;
+        let hash = state
+            .get_handshake_hash()
+            .try_into()
+            .map_err(|_| Broken::Bad)?;
         Ok(Self {
             stream,
-            number: format!("{number:06}"),
+            hash,
             noise: state.into_transport_mode()?,
         })
     }
@@ -166,6 +176,22 @@ impl Channel {
         let n = state.write_message(&[], &mut out)?;
         write_frame(&mut stream, &out[..n])?;
         Self::done(stream, state)
+    }
+
+    /// Six digits, the same on both ends only when nobody sits between. The handshake alone
+    /// would not do: who answers it can try keys until two handshakes show the same digits. So
+    /// each end also draws a value, and neither can choose its own after seeing the other's:
+    /// the connecting side commits to its value before the listening side shows its own, and
+    /// shows it only after.
+    pub(super) fn number(&self, connecting: &[u8; 32], listening: &[u8; 32]) -> String {
+        let mut digest = Sha256::new();
+        digest.update(b"zalor-move sas");
+        digest.update(self.hash);
+        digest.update(connecting);
+        digest.update(listening);
+        let digest = digest.finalize();
+        let n = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
+        format!("{n:06}")
     }
 
     pub(super) fn send(&mut self, plain: &[u8]) -> Result<(), Broken> {

@@ -234,7 +234,11 @@ fn history_lines(lines: &[u8], hidden: &Hidden, seen: &mut HashSet<String>) -> V
     clippy::default_trait_access,
     reason = "emptying fields whose types are not all exported"
 )]
-fn snapshot(model: &SharedModel, what: What) -> Result<(Snapshot, Vec<String>), Failure> {
+fn snapshot(
+    model: &SharedModel,
+    what: What,
+    hidden_chats: bool,
+) -> Result<(Snapshot, Vec<String>), Failure> {
     let core = model.lock();
     let state = core.state();
     if state.hidden_withheld() {
@@ -242,6 +246,11 @@ fn snapshot(model: &SharedModel, what: What) -> Result<(Snapshot, Vec<String>), 
     }
     let messages = if what == What::Settings { 0 } else { 68 };
     let mut snapshot = state.snapshot(messages).ok_or(Failure::NotSignedIn)?;
+    // "Show chats anyway" shows them without knowing which are hidden: nothing can be left out
+    // then, so nothing goes unless hidden chats were asked for.
+    if snapshot.hidden.is_none() && !hidden_chats {
+        return Err(Failure::HiddenUnknown);
+    }
     let hidden: Vec<String> = snapshot
         .hidden
         .iter()
@@ -284,7 +293,9 @@ fn downloads(
         let there = fs::metadata(&path)
             .is_ok_and(|m| m.is_file() && m.len() == entry.size && entry.size <= MAX_FILE);
         let name = path.file_name().and_then(|n| n.to_str());
-        if let Some(name) = name.filter(|_| there) {
+        // What would be more than the other side takes stays behind.
+        let fits = items.iter().map(|i| i.size).sum::<u64>() + entry.size <= MAX_TOTAL;
+        if let Some(name) = name.filter(|_| there && fits) {
             items.push(Item {
                 kind: Kind::File,
                 size: entry.size,
@@ -306,7 +317,7 @@ pub(super) fn collect(
     options: &SendOptions,
     alive: &dyn Fn() -> Result<(), Failure>,
 ) -> Result<Payload, Failure> {
-    let (snapshot, hidden_ids) = snapshot(model, options.what)?;
+    let (snapshot, hidden_ids) = snapshot(model, options.what, options.hidden_chats)?;
     if snapshot.account.user_id.as_str() != uid {
         return Err(Failure::NotSignedIn);
     }

@@ -32,7 +32,7 @@ Code: `crates/zalor-backend/src/transfer/`, the card in `crates/zalor-ui/src/set
 
 Hidden chats are left out unless the user switches them on and types their PIN. Their ids still
 go, so that they stay hidden on the other side. Nothing can be sent while it is not known which
-chats are hidden.
+chats are hidden, also after "Show chats anyway", unless hidden chats are switched on.
 
 Never moved: the sign-in session, the keys of end-to-end encrypted chats, the app lock code,
 cached secrets, messages waiting to be sent, pictures pasted into drafts, custom background
@@ -52,9 +52,12 @@ a restore sets it where no lock is set.
   device goes quiet, and after 30 minutes in any case.
 - The code holds the address, the port and 64 random bits, one time only.
 - Noise `Noise_NNpsk0_25519_ChaChaPoly_SHA256` (the `snow` crate), the code's secret hashed as the
-  pre-shared key. The six digits come from the handshake hash. After the user's yes the sending
+  pre-shared key. The six digits come from the handshake hash and a random value from each side:
+  the receiving side commits to its value, then sees the sending side's, then shows its own, so
+  that somebody in the middle who has the code cannot try keys until both screens match. After the user's yes the sending
   side hands out a new key for reconnecting, and the code's secret is worth nothing.
-- One device at a time. Twenty connections that do not prove the secret close the port.
+- One device at a time. An address with twenty connections that do not prove the secret is not
+  listened to any more; ten connections with the secret that go away before the yes end the move.
 - The receiving side connects to local addresses only and treats the other side as hostile:
   limits on the list (16 MiB, 20 000 files), on each part and on the total, no more bytes than
   asked for, file names cleaned, no paths taken, free space checked first.
@@ -68,3 +71,5 @@ a restore sets it where no lock is set.
 - A firewall that blocks incoming connections stops the sending side; send from the other device
   instead.
 - Not tried between two real devices: tests run two instances over the loopback address.
+- A move that stops while adding (disk full, sign-out, lock) says what it had added; chats and
+  drafts are added last.

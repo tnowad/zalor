@@ -9,9 +9,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use rand_core::{OsRng, RngCore as _};
+
 use zalor_ui::move_api::{Failure, Stage};
 
-use super::channel::{Broken, Channel, key};
+use super::channel::{Broken, Channel, commitment, key};
 use super::code::Code;
 use super::payload::{Kind, MAX_MANIFEST, Manifest};
 use super::send::seconds_left;
@@ -51,7 +53,11 @@ struct Guest<'a> {
     watch: &'a Watch,
     code: &'a Code,
     staging: Staging,
+    /// The key from the code.
     psk: [u8; 32],
+    /// The key the sending side gave for coming back, and whether to use it.
+    resume: Option<[u8; 32]>,
+    try_resume: bool,
     /// The sending side has said yes.
     paired: bool,
     manifest: Option<Manifest>,
@@ -91,6 +97,8 @@ pub(super) fn run(watch: &Watch, code: &Code) -> Result<(), Failure> {
         code,
         staging: Staging::new(&watch.transfer.data, &watch.uid)?,
         psk: key(&code.secret),
+        resume: None,
+        try_resume: false,
         paired: false,
         manifest: None,
         done: 0,
@@ -184,12 +192,34 @@ impl Guest<'_> {
         let stream =
             TcpStream::connect_timeout(&self.code.address, CONNECT).map_err(Broken::from)?;
         let handshake = watch.transfer.limits.handshake;
-        let mut channel = Channel::connect(stream, &self.psk, handshake, &alive)?;
+        let psk = self.resume.filter(|_| self.try_resume).unwrap_or(self.psk);
+        let mut channel = Channel::connect(stream, &psk, handshake, &alive).inspect_err(|_| {
+            // The sending side may not have had the request that would have made it change
+            // keys: the other one next time.
+            if self.manifest.is_none() {
+                self.try_resume = !self.try_resume;
+            }
+        })?;
+        let mut value = [0; 32];
+        OsRng.try_fill_bytes(&mut value).map_err(|_| Broken::Lost)?;
         let hello = Ask::Hello {
             version: VERSION,
             uid: watch.uid.clone(),
+            commit: wire::hex(&commitment(&value)),
         };
         wire::ask(&mut channel, &hello)?;
+        let theirs = match wire::read_answer(&mut channel, ANSWER, &alive)? {
+            Answer::Reply(Reply::Value { value }) => wire::unhex(&value).ok_or(Broken::Bad)?,
+            Answer::Reply(Reply::Refused(why)) => return Err(Broken::Stop(refused(&why)).into()),
+            _ => return Err(Broken::Bad.into()),
+        };
+        wire::ask(
+            &mut channel,
+            &Ask::Reveal {
+                value: wire::hex(&value),
+            },
+        )?;
+        let number = channel.number(&value, &theirs);
         // A side that only ever says "wait" is given up on.
         let answered = Instant::now() + watch.transfer.limits.confirm + handshake;
         let (size, resume) = loop {
@@ -198,22 +228,22 @@ impl Guest<'_> {
             }
             match wire::read_answer(&mut channel, ANSWER, &alive)? {
                 Answer::Reply(Reply::Wait) => {
-                    if !self.paired {
-                        watch.shared.set(Stage::Compare {
-                            number: channel.number.clone(),
-                        });
-                    }
+                    watch.shared.set(Stage::Compare {
+                        number: number.clone(),
+                    });
                 }
                 Answer::Reply(Reply::Welcome { manifest, resume }) => break (manifest, resume),
                 Answer::Reply(Reply::Refused(why)) => {
                     return Err(Broken::Stop(refused(&why)).into());
                 }
-                Answer::Data(_) => return Err(Broken::Bad.into()),
+                Answer::Reply(Reply::Value { .. }) | Answer::Data(_) => {
+                    return Err(Broken::Bad.into());
+                }
             }
         };
-        let resume = wire::unhex(&resume).ok_or(Broken::Bad)?;
+        self.resume = Some(wire::unhex(&resume).ok_or(Broken::Bad)?);
         self.heard = Instant::now();
-        let got = self.take(&mut channel, size, resume);
+        let got = self.take(&mut channel, size);
         if let Err(End::Broken(Broken::Stop(Failure::Cancelled))) = &got
             && watch.shared.stopped()
         {
@@ -239,6 +269,9 @@ impl Guest<'_> {
             (Instant::now() < end).then_some(()).ok_or(Failure::Expired)
         };
         wire::ask(channel, &Ask::Get { item, offset, len })?;
+        // The sending side changes keys at the first request it gets.
+        self.try_resume = true;
+        self.paired = true;
         let mut left = len;
         while left > 0 {
             match wire::read_answer(channel, ANSWER, &alive)? {
@@ -260,7 +293,7 @@ impl Guest<'_> {
         Ok(())
     }
 
-    fn take(&mut self, channel: &mut Channel, size: u64, resume: [u8; 32]) -> Result<(), End> {
+    fn take(&mut self, channel: &mut Channel, size: u64) -> Result<(), End> {
         if self.manifest.is_none() {
             if size == 0 || size > MAX_MANIFEST {
                 return Err(Broken::Bad.into());
@@ -272,9 +305,6 @@ impl Guest<'_> {
                     bytes.extend_from_slice(b);
                     Ok(())
                 })?;
-                // From the first request on the sending side knows only the new key.
-                self.psk = resume;
-                self.paired = true;
             }
             let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| Broken::Bad)?;
             if !manifest.sound(&self.watch.uid) {
@@ -286,8 +316,6 @@ impl Guest<'_> {
             }
             self.manifest = Some(manifest);
         }
-        self.psk = resume;
-        self.paired = true;
         let sizes: Vec<u64> = self
             .manifest
             .iter()

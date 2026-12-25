@@ -60,6 +60,17 @@ pub enum Failure {
     Disk,
     /// Which chats are hidden is not known yet.
     HiddenUnknown,
+    /// It stopped while adding: this much was added already, chats and drafts were not.
+    Partly(Added),
+}
+
+/// What of a move is on the device although it stopped. Adding it again changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Added {
+    pub history: bool,
+    pub imported: bool,
+    pub stickers: bool,
+    pub files: u32,
 }
 
 /// Where a move stands.

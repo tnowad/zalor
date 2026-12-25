@@ -18,8 +18,20 @@ const DATA: u8 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Ask {
-    Hello { version: u32, uid: String },
-    Get { item: u32, offset: u64, len: u64 },
+    Hello {
+        version: u32,
+        uid: String,
+        /// The commitment to the value [`Ask::Reveal`] shows, as hex.
+        commit: String,
+    },
+    Reveal {
+        value: String,
+    },
+    Get {
+        item: u32,
+        offset: u64,
+        len: u64,
+    },
     Done,
     Cancel,
 }
@@ -35,6 +47,10 @@ pub(super) enum Refusal {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Reply {
+    /// The sending side's value, once it has the commitment.
+    Value {
+        value: String,
+    },
     /// The user has not answered yet.
     Wait,
     Welcome {

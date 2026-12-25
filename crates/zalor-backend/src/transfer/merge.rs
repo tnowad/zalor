@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use zalor_model::{ClientEvent, Command, ConvId, Snapshot, StoredDraft};
-use zalor_ui::move_api::Failure;
+use zalor_ui::move_api::{Added, Failure};
 
 use super::Watch;
 use super::payload::{Item, Kind, Manifest};
@@ -33,53 +33,74 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
     let mut unsent = None;
     for (i, part) in manifest.items.iter().enumerate() {
         match part.kind {
-            Kind::Snapshot => chats = Some(read_snapshot(watch, read(i)?, has_history)?),
+            Kind::Snapshot => chats = Some(snapshot_of(read(i)?, uid, has_history)?),
             Kind::Drafts => unsent = Some(read_drafts(&read(i)?)?),
             Kind::Imported => {
                 serde_json::from_slice::<Value>(&read(i)?).map_err(|_| Failure::Damaged)?;
+                // As is the one here that theirs are added to.
+                let here = data.join(HISTORY_DIR).join(format!("{uid}.json"));
+                if let Ok(bytes) = fs::read(here) {
+                    serde_json::from_slice::<Value>(&bytes).map_err(|_| Failure::Damaged)?;
+                }
             }
             _ => {}
         }
     }
-    for (i, part) in manifest.items.iter().enumerate() {
-        watch.check()?;
-        match part.kind {
-            Kind::History => {
-                crate::cache::history::import(data, uid, watch.session, &read(i)?)
-                    .map_err(|_| Failure::Disk)?;
-                // What was removed here since does not come back through another copy.
-                crate::real::scrub_restored(data, uid);
+    let mut added = Added::default();
+    let mut adding = || -> Result<(), Failure> {
+        for (i, part) in manifest.items.iter().enumerate() {
+            watch.check()?;
+            match part.kind {
+                Kind::History => {
+                    crate::cache::history::import(data, uid, watch.session, &read(i)?)
+                        .map_err(|_| Failure::Disk)?;
+                    // What was removed here since does not come back through another copy.
+                    crate::real::scrub_restored(data, uid);
+                    added.history = true;
+                }
+                Kind::Imported => {
+                    let path = data.join(HISTORY_DIR).join(format!("{uid}.json"));
+                    let new = read(i)?;
+                    write(&|| imported(&path, &new))?;
+                    added.imported = true;
+                }
+                Kind::OwnStickers | Kind::MyStickers => {
+                    let own = part.kind == Kind::OwnStickers;
+                    let dir = if own {
+                        OWN_STICKERS_DIR
+                    } else {
+                        MY_STICKERS_DIR
+                    };
+                    let path = data.join(dir).join(format!("{uid}.json"));
+                    let new = read(i)?;
+                    write(&|| {
+                        fs::create_dir_all(data.join(dir)).map_err(|_| Failure::Disk)?;
+                        // What is here stays as it is when theirs cannot be read.
+                        if let Err(e) = crate::real::restore_stickers(&path, own, &new) {
+                            log::warn!("the stickers are not added: {}", e.kind());
+                        }
+                        Ok(())
+                    })?;
+                    added.stickers = true;
+                }
+                // The settings are the user's to decide: the window merges them. The chats and
+                // drafts go into the running app, below.
+                Kind::Prefs | Kind::Snapshot | Kind::Drafts => {}
+                Kind::File => {
+                    write(&|| file(data, uid, &item(i), part))?;
+                    added.files += 1;
+                }
             }
-            Kind::Imported => {
-                let path = data.join(HISTORY_DIR).join(format!("{uid}.json"));
-                let new = read(i)?;
-                write(&|| imported(&path, &new))?;
-            }
-            Kind::OwnStickers | Kind::MyStickers => {
-                let own = part.kind == Kind::OwnStickers;
-                let dir = if own {
-                    OWN_STICKERS_DIR
-                } else {
-                    MY_STICKERS_DIR
-                };
-                let path = data.join(dir).join(format!("{uid}.json"));
-                let new = read(i)?;
-                write(&|| {
-                    fs::create_dir_all(data.join(dir)).map_err(|_| Failure::Disk)?;
-                    // What is here stays as it is when theirs cannot be read.
-                    if let Err(e) = crate::real::restore_stickers(&path, own, &new) {
-                        log::warn!("the stickers are not added: {}", e.kind());
-                    }
-                    Ok(())
-                })?;
-            }
-            // The settings are the user's to decide: the window merges them. The chats and
-            // drafts go into the running app, below.
-            Kind::Prefs | Kind::Snapshot | Kind::Drafts => {}
-            Kind::File => write(&|| file(data, uid, &item(i), part))?,
         }
+        watch.check()
+    };
+    if let Err(failure) = adding() {
+        return Err(if added == Added::default() {
+            failure
+        } else {
+            Failure::Partly(added)
+        });
     }
-    watch.check()?;
     if let Some(snapshot) = chats {
         add_snapshot(watch, snapshot);
     }
@@ -92,11 +113,14 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
     Ok(())
 }
 
-fn read_snapshot(
-    watch: &Watch,
-    mut bytes: Vec<u8>,
-    has_history: bool,
-) -> Result<Snapshot, Failure> {
+fn snapshot_of(mut bytes: Vec<u8>, uid: &str, has_history: bool) -> Result<Snapshot, Failure> {
+    // One of another shape would be dropped without a word by the running app.
+    let version = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|v| v.get("version")?.as_u64());
+    if version != Some(u64::from(zalor_model::SNAPSHOT_VERSION)) {
+        return Err(Failure::Version);
+    }
     let now = zalor_model::Timestamp(chrono::Utc::now().timestamp_millis());
     without_old_snoozes(&mut bytes, now);
     let mut snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|e| {
@@ -107,7 +131,7 @@ fn read_snapshot(
         );
         Failure::Damaged
     })?;
-    if snapshot.account.user_id.as_str() != watch.uid {
+    if snapshot.account.user_id.as_str() != uid {
         return Err(Failure::Damaged);
     }
     // The history has the messages, and knows which ones were removed here.
@@ -225,6 +249,13 @@ fn free_name(dir: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_of_another_version_is_said_so_and_not_dropped() {
+        let other = zalor_model::SNAPSHOT_VERSION + 1;
+        let bytes = format!(r#"{{"version":{other}}}"#).into_bytes();
+        assert_eq!(snapshot_of(bytes, "1", false).err(), Some(Failure::Version));
+    }
 
     #[test]
     fn no_name_from_outside_leaves_the_folder() {
