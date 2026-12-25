@@ -642,6 +642,94 @@ fn check(ui: &mut Ui, id: &str, on: &mut bool, label: &str) {
     }
 }
 
+/// How long a guess at a password takes, roughly. A zip's key derivation is weak (PBKDF2
+/// with 1000 rounds), so the marks are high.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Strength {
+    Weak,
+    Fair,
+    Strong,
+}
+
+impl Strength {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Weak => "sec_zip.weak",
+            Self::Fair => "sec_zip.fair",
+            Self::Strong => "sec_zip.strong",
+        }
+    }
+}
+
+fn strength(password: &str) -> Strength {
+    let has = |f: fn(char) -> bool| password.chars().any(f);
+    let pool: u32 = [
+        (has(|c| c.is_ascii_lowercase()), 26),
+        (has(|c| c.is_ascii_uppercase()), 26),
+        (has(|c| c.is_ascii_digit()), 10),
+        (has(|c| !c.is_ascii_alphanumeric()), 33),
+    ]
+    .into_iter()
+    .filter_map(|(used, size)| used.then_some(size))
+    .sum();
+    let length = password.chars().count();
+    let distinct = password.chars().collect::<HashSet<_>>().len();
+    // Repeating a few characters adds little.
+    let counted = u32::try_from(length.min(distinct * 2)).unwrap_or(u32::MAX);
+    let bits = f64::from(counted) * f64::from(pool.max(1)).log2();
+    if bits < 60.0 || length < 12 {
+        Strength::Weak
+    } else if bits < 80.0 {
+        Strength::Fair
+    } else {
+        Strength::Strong
+    }
+}
+
+#[cfg(test)]
+mod strength_tests {
+    use super::*;
+
+    #[test]
+    fn the_dialog_shows_the_strength_of_a_zip_password() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let state = State::default();
+        let mut form = Form::new(None);
+        form.zip = true;
+        form.password = "short".into();
+        let mut shown = String::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 2000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| form_ui(ui, &state, &mut form));
+        output.textures_delta.clear();
+        for clipped in &output.shapes {
+            if let egui::Shape::Text(text) = &clipped.shape {
+                shown.push_str(&text.galley.job.text);
+                shown.push('\n');
+            }
+        }
+        assert!(shown.contains("Password strength: weak"), "{shown}");
+    }
+
+    #[test]
+    fn short_and_repeated_passwords_are_weak() {
+        for weak in ["a", "12345678", "Tr0ub4dor&3", "aaaaaaaaaaaaaaaaaaaaaaaa"] {
+            assert_eq!(strength(weak), Strength::Weak, "{weak}");
+        }
+        assert_eq!(strength("lanhuongbien"), Strength::Weak);
+        assert_eq!(strength("lanhuongbienxanh"), Strength::Fair);
+        assert_eq!(strength("four unrelated common words"), Strength::Strong);
+    }
+}
+
 /// The chats to pick from; hidden ones only once their PIN is typed.
 fn chat_list(ui: &mut Ui, state: &State, form: &mut Form) {
     let unlocked = state.is_hidden_pin(&form.pin);
@@ -764,6 +852,7 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
             .password()
             .show(ui);
         if !form.password.is_empty() {
+            caption(ui, t(strength(&form.password).key()));
             caption(ui, t("export.password_note"));
         }
     }
