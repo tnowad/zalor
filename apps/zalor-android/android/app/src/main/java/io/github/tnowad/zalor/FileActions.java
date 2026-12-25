@@ -9,6 +9,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
@@ -80,7 +81,7 @@ public final class FileActions {
     /** False when nothing waits for the request any more. */
     private static native boolean nativePicked(int request, String[] paths);
 
-    private static native void nativeShared(String[] paths, String text, String target);
+    private static native void nativeShared(String[] paths, String text, String target, String from);
 
     private static native void nativeDropped(String[] paths, String text);
 
@@ -234,13 +235,45 @@ public final class FileActions {
             target = null;
         }
         String chosen = target;
+        String from = sharer(intent);
         worker.execute(() -> {
             String[] paths = copyAll(uris);
             // A share that is too large is dropped whole: its text alone would mislead.
             if (paths != null && (paths.length > 0 || shared != null)) {
-                nativeShared(paths, shared, chosen);
+                nativeShared(paths, shared, chosen, from);
             }
         });
+    }
+
+    /**
+     * The app the system says this share comes from, as "Name (package)", or null. An app can put
+     * a referrer of its own in the intent: then the system's word is not to be had.
+     */
+    private String sharer(Intent intent) {
+        try {
+            if (intent.hasExtra(Intent.EXTRA_REFERRER)
+                    || intent.hasExtra(Intent.EXTRA_REFERRER_NAME)) {
+                return null;
+            }
+            Uri referrer = activity.getReferrer();
+            if (referrer == null || !"android-app".equals(referrer.getScheme())) {
+                return null;
+            }
+            String name = referrer.getHost();
+            if (name == null || name.equals(activity.getPackageName())) {
+                return null;
+            }
+            PackageManager packages = activity.getPackageManager();
+            try {
+                CharSequence label =
+                        packages.getApplicationLabel(packages.getApplicationInfo(name, 0));
+                return label + " (" + name + ")";
+            } catch (PackageManager.NameNotFoundException e) {
+                return name;
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** For a hardware keyboard's paste; the soft keyboard pastes by itself. */
