@@ -86,9 +86,33 @@ pub struct E2eeStore {
     /// Remembered identity keys and unread notices.
     #[serde(default = "Trust::before")]
     pub trust: Trust,
+    /// Setting this computer up: what has to survive a restart.
+    #[serde(default)]
+    pub setup: SetupRecord,
     /// Plaintexts by [`crate::journal::envelope_id`], with their order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) journal: BTreeMap<String, (u64, String)>,
+}
+
+/// How far registering this device has come.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SetupRecord {
+    /// Keys sent to the server whose answer has not been seen: the server may or may not
+    /// have them.
+    #[serde(default)]
+    pub pending: Option<LocalIdentity>,
+    /// When keys were sent (ms), for the limit on repeated registration.
+    #[serde(default)]
+    pub attempts: Vec<i64>,
+    /// When the server took this device's keys (ms); 0 when not known.
+    #[serde(default)]
+    pub registered_at: i64,
+    /// Registered, and the account's phone has not answered yet.
+    #[serde(default)]
+    pub awaiting_phone: bool,
+    /// Another device registered keys in this device's slot since.
+    #[serde(default)]
+    pub replaced: bool,
 }
 
 impl std::fmt::Debug for E2eeStore {
@@ -119,6 +143,9 @@ impl E2eeStore {
         let old = std::mem::replace(self, Self::with_identity(local));
         self.peers = old.peers;
         self.trust = old.trust;
+        self.setup.attempts = old.setup.attempts;
+        // Envelopes decrypted whose messages are not saved yet: they come again.
+        self.journal = old.journal;
         for group in old.groups.keys() {
             self.learn_group(group);
         }

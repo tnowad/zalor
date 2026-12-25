@@ -265,6 +265,9 @@ pub enum Command {
     Vanish(crate::vanish::VanishCommand),
     /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
+    /// Set this device up for encrypted chats, or ask the phone again; send it through
+    /// [`crate::State::start_e2ee_setup`], only after the user confirmed.
+    E2eeSetup(crate::e2ee::SetupCommand),
     /// Close the encryption notice of a chat ([`ClientEvent::E2eeNotice`](crate::ClientEvent::E2eeNotice)):
     /// with `off` (it said encryption was turned off), sends go without it from now on.
     AcknowledgeSecurity {
@@ -396,6 +399,7 @@ zalo_redact::redacted_debug!(
         Vanish,
         DisableE2ee,
         AcknowledgeSecurity,
+        E2eeSetup,
         VoiceToText,
         Forward,
         ForwardMany,

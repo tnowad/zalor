@@ -441,7 +441,7 @@ fn the_shortcut_help_dialog_draws() {
         h.frame(Vec::new())
     });
     assert!(painted(&shapes, "Phím tắt"), "{:?}", texts(&shapes));
-    assert!(painted(&shapes, "Tìm kiếm hội thoại"));
+    assert!(painted(&shapes, "Tìm kiếm trò chuyện"));
 }
 
 #[test]

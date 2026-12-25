@@ -380,7 +380,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 ## 14. E2EE, sync and backup
 
-- [ ] End-to-end encrypted 1-1 and group chats (text, photos, files, stickers, replies, mentions) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
+- [ ] End-to-end encrypted 1-1 and group chats (text, photos, files, stickers, replies, mentions) — 🟡 — complete in code, shapes from the bundle only; a device is set up from Settings > Privacy or a chat's notice after a confirmation, never tried live — M — STR_E2EE_*; docs/re/e2ee.md
 - [ ] E2EE: voice, video, GIFs, cards, links, location, forward — 🟡 — sent and received encrypted, forwarding included; unverified on the wire, new videos, voice messages and cards composed as PC forwards them; bank cards are refused (PC has no encrypted form) — M — docs/re/e2ee.md §5.6
 - [x] E2EE "End to end encryption" intro and turning encryption off — 🧪 — the header lock opens the intro; a 550 (the contact's device cannot take encrypted messages) asks once, and accepting sends 580; shapes from the bundle only. The upgrade onboarding (E2EE_ONBOARDING/SETUP) belongs to the non-default rollout and is not built; `STR_TURN_OFF_E2EE_SESSION` is unused in PC — — Modal E2EE_BY_DEFAULT_INTRO, E2EE_DOWNGRADE; `real/e2ee/off.rs`, `zalor-ui/e2ee.rs`
 - [x] E2EE file size limit warnings, group-add warnings — 🧪 — adding people to an encrypted group of 10 or more is refused with "Create new group". The size warnings are Zalo Web's (no wasm); PC's limit for encrypted chats is the normal 1 GB, so there is nothing to add — — Modal E2EE_GROUP_ADD_MEM_WARN

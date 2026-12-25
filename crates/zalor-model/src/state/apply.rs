@@ -271,6 +271,7 @@ impl State {
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
+            ClientEvent::E2eeSetup(setup) => self.e2ee_setup = setup,
             ClientEvent::Unencrypted { msgs } => self.mark_unencrypted(msgs),
             ClientEvent::E2eeNotice { conv, notice } => self.set_security_notice(conv, notice),
             ClientEvent::Password(event) => self.apply_password(event),
@@ -335,6 +336,7 @@ impl State {
     pub(super) fn clear_account_data(&mut self) {
         self.data_epoch += 1;
         self.expired_in.clear();
+        self.forget_e2ee();
         self.withdrawn.clear();
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
@@ -441,6 +443,7 @@ impl State {
                 | ClientEvent::E2eeListed { .. }
                 | ClientEvent::E2eeDowngradeOffer { .. }
                 | ClientEvent::E2eeNotice { .. }
+                | ClientEvent::E2eeSetup(_)
                 | ClientEvent::Password(_)
                 | ClientEvent::CallUpdate(_)
         )

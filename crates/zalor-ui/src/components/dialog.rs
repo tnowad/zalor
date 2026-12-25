@@ -266,10 +266,6 @@ impl<'a> ConfirmDialog<'a> {
     }
 
     /// A line kept in view right above the buttons: why the confirm button is off.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(dead_code, reason = "the export dialog, its user, is not on the web")
-    )]
     pub fn note(mut self, note: Option<&'a str>) -> Self {
         self.note = note;
         self
