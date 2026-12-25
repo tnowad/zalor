@@ -1055,15 +1055,6 @@ fn with_string<R: Default>(
         .resolve::<zalor_ui::jni_policy::Quiet>()
 }
 
-/// The conversation, if a notification button may still act on it.
-fn actionable(state: &State, conv: &ConvId) -> bool {
-    state.account().is_some()
-        && !state.switching_accounts()
-        && state.conversation(conv).is_some()
-        && !state.is_hidden(conv)
-        && !zalor_ui::app_lock_ui::is_locked()
-}
-
 /// A notification button that acts on the model. Returns whether it did.
 fn conversation_request(conv: &ConvId, request: ShellRequest) -> bool {
     let Some((model, sender, _)) = model() else {

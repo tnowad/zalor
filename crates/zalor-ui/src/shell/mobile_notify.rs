@@ -392,6 +392,7 @@ impl Board {
 #[must_use]
 pub fn actionable(state: &State, conv: &ConvId, locked: bool) -> bool {
     state.account().is_some()
+        && !state.switching_accounts()
         && state.conversation(conv).is_some()
         && !state.is_hidden(conv)
         && !locked
