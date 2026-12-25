@@ -364,3 +364,54 @@ fn folder_counts_agree_with_what_the_folders_list() {
     assert_eq!(s.folder_unread(), listed);
     assert_eq!(listed, [(1, 1), (2, 2), (3, 0)]);
 }
+
+/// Places and stickers are messages like any other to the archive and a snooze; the end of a
+/// live location is not one, and brings nothing back or into a count.
+#[test]
+fn a_live_end_leaves_an_archived_or_snoozed_chat_where_it_is() {
+    use crate::content::{Live, Location};
+
+    let place = |id: &str, ts: i64, update_of: Option<&str>| IncomingMessage {
+        server_id: MsgId::new(id),
+        local_id: None,
+        sender: UserId::new("x"),
+        ts: Timestamp(ts),
+        body: MessageBody::Location(Location {
+            lat: "21".into(),
+            lng: "105.8".into(),
+            live: Some(Live {
+                ended_at: None,
+                update_of: update_of.map(MsgId::new),
+            }),
+            ..Location::default()
+        }),
+        reactions: crate::reactions::Reactions::default(),
+    };
+    let mut s = signed_in();
+    let (a, b) = (ConvId::new("u:a"), ConvId::new("g:b"));
+    for (conv, id, ts) in [(&a, "start-a", 40), (&b, "start-b", 41)] {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: place(id, ts, None),
+        });
+    }
+    assert!(s.set_archived(&a, true));
+    assert!(s.snooze_chat(&b, Timestamp(1_000)));
+    let counted = s.total_unread();
+    for (conv, id, target) in [(&a, "end-a", "start-a"), (&b, "end-b", "start-b")] {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: place(id, 50, Some(target)),
+        });
+    }
+    assert!(s.is_archived(&a) && s.is_snoozed(&b));
+    assert_eq!(s.total_unread(), counted);
+    assert_eq!(listed(&s), ["u:c"]);
+    // A new place does bring the archived chat back, and it counts again.
+    s.apply(ClientEvent::MessageReceived {
+        conv: a.clone(),
+        message: place("next", 60, None),
+    });
+    assert!(!s.is_archived(&a));
+    assert!(s.total_unread() > counted);
+}
