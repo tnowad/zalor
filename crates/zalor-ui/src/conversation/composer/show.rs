@@ -48,6 +48,9 @@ impl Composer {
         let ctx = ui.ctx().clone();
         self.persist
             .fill(&mut self.drafts, state, conv, &mut self.next_image);
+        if !self.drafts.contains_key(conv) {
+            self.drop_blank_drafts();
+        }
         let draft = self.drafts.entry(conv.clone()).or_default();
         if state.drafts_loaded() {
             apply_prefill(&ctx, conv, draft);

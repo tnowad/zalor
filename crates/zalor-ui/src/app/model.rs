@@ -115,6 +115,7 @@ pub struct ModelCore {
     /// The day whose birthdays were announced.
     /// When chats nobody opened were last let go of their old messages, in ms.
     trimmed_at: Option<i64>,
+    accounts: crate::app::account_watch::AccountWatch,
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
     /// Tells the reminder thread when to look next; `None` where there is none.
@@ -265,8 +266,19 @@ impl ModelCore {
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
-        self.apply_event(event)
-            .map(|notice| (notice, self.status()))
+        let notice = self.apply_event(event);
+        self.look_at_account();
+        notice.map(|notice| (notice, self.status()))
+    }
+
+    /// A signal for every sign-in and sign-out from now on.
+    pub fn account_changes(&mut self) -> Receiver<()> {
+        self.accounts.add()
+    }
+
+    fn look_at_account(&mut self) {
+        let account = self.state.account().map(|a| a.user_id.as_str());
+        self.accounts.look(account);
     }
 
     /// [`Self::apply`] without the status: a batch builds one for all its notices.
@@ -720,6 +732,7 @@ impl ModelCore {
             }
         }
         pump.more_pending = !drained;
+        self.look_at_account();
         if !arrived.is_empty() {
             let status = self.status();
             notices.extend(arrived.into_iter().map(|notice| (notice, status.clone())));
@@ -740,6 +753,7 @@ impl SharedModel {
             commands,
             max_events_per_batch: options.max_events_per_batch,
             trimmed_at: None,
+            accounts: crate::app::account_watch::AccountWatch::default(),
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),

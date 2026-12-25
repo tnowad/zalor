@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -43,10 +44,9 @@ pub const DIR: &str = "auto-backup";
 const RETRY_MS: i64 = 60 * 60 * 1000;
 /// The most backups "Test" and "Restore" try, newest first.
 const MAX_TRIES: usize = 5;
-/// How often the signed-in account is looked at, and every how many looks what is due. Seldom:
-/// on a phone the thread wakes for this as long as the app is delivering messages.
-const LOOK: Duration = Duration::from_secs(5);
-const LOOKS_PER_CHECK: u32 = 12;
+/// How often what is due is looked at. Seldom: on a phone the thread wakes for this as long as
+/// the app is delivering messages.
+const CHECK: Duration = Duration::from_secs(60);
 
 /// The drafts of an archive, by conversation.
 pub type Drafts = BTreeMap<String, StoredDraft>;
@@ -57,6 +57,8 @@ type Restore = Box<dyn Fn(&str, Option<Snapshot>, Drafts) + Send + Sync>;
 pub struct App {
     /// The signed-in account.
     pub account: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    /// A signal for every sign-in and sign-out, for [`AutoBackup::follow`].
+    pub changes: Mutex<Option<Receiver<()>>>,
     /// Puts a restored chat cache and drafts into the running app. Only adds: what the app has
     /// now is newer than any backup.
     pub restore: Restore,
@@ -67,7 +69,9 @@ pub struct App {
 impl App {
     pub fn of(model: SharedModel, waker: Waker) -> Self {
         let account_of = model.clone();
+        let changes = Mutex::new(Some(model.lock().account_changes()));
         Self {
+            changes,
             account: Box::new(move || {
                 let core = account_of.lock();
                 core.state()
@@ -222,16 +226,28 @@ impl AutoBackup {
             .name("zalor-autobackup".into())
             .spawn(move || {
                 backups.upgrade();
-                let mut looks = 0u32;
+                let changes = backups.0.app.changes.lock();
+                let changes = changes.unwrap_or_else(PoisonError::into_inner).take();
+                let check = || backups.check(chrono::Utc::now().timestamp_millis());
+                // Signed in before anybody listened.
+                if backups.follow_account() {
+                    check();
+                }
+                let mut due = Instant::now() + CHECK;
                 loop {
-                    std::thread::sleep(LOOK);
-                    let changed = backups.follow_account();
-                    looks += 1;
-                    // Soon after a sign-in too: a missed backup is made then.
-                    if changed || looks >= LOOKS_PER_CHECK {
-                        looks = 0;
-                        backups.check(chrono::Utc::now().timestamp_millis());
+                    let wait = due.saturating_duration_since(Instant::now());
+                    let told = changes.as_ref().map(|c| c.recv_timeout(wait));
+                    match told {
+                        // Soon after a sign-in too: a missed backup is made then.
+                        Some(Ok(())) if !backups.follow_account() => continue,
+                        Some(Ok(()) | Err(RecvTimeoutError::Timeout)) => {}
+                        None | Some(Err(RecvTimeoutError::Disconnected)) => {
+                            std::thread::sleep(wait);
+                        }
                     }
+                    backups.follow_account();
+                    check();
+                    due = Instant::now() + CHECK;
                 }
             });
         if let Err(e) = spawned {
