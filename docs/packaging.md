@@ -167,10 +167,37 @@ The build is offline: `generate-sources.sh` runs `flatpak-cargo-generator.py` fr
 flatpak-builder-tools (in a venv under `~/.cache/zalor-packaging/`) to vendor every crate and the
 storytold egui/winit git checkouts. Re-run it whenever `Cargo.lock` changes.
 
-Sandbox permissions (`finish-args`): network, Wayland with X11 fallback, DRI, the PulseAudio
-socket for call audio, the notification server, the StatusNotifierItem tray (`org.kde.StatusNotifierWatcher`, and the
-`org.kde.StatusNotifierItem-2-1` name ksni owns: pid 2 inside the sandbox, first tray), and the
-Secret Service for the keyring.
+Sandbox permissions (`finish-args`), each with what needs it:
+
+| Permission | Needed for |
+| --- | --- |
+| `--share=network` | Zalo's servers, calls, what messages carry |
+| `--share=ipc` | drawing through X11 |
+| `--socket=wayland` | the window |
+| `--socket=fallback-x11` | the window without Wayland |
+| `--device=dri` | the GPU |
+| `--socket=pulseaudio` | call audio, voice messages, microphone |
+| `--filesystem=xdg-download` | "Save to Downloads" |
+| `--talk-name=org.freedesktop.Notifications` | notifications with buttons and reply |
+| `--talk-name=org.kde.StatusNotifierWatcher` | tray |
+| `--own-name=org.kde.StatusNotifierItem-2-1` | tray |
+| `--talk-name=org.mpris.MediaPlayer2.*` | pausing other players during calls |
+| `--talk-name=org.freedesktop.secrets` | the keyring with the sign-in and keys |
+
+zalor's settings, session, history and cache are in `~/.var/app/io.github.tnowad.Zalor`, which
+needs no permission, so changing permissions does not move or lose them. The home folder is not
+shared: files to send, export folders and backups are picked in the file chooser portal. Screen
+sharing, screenshots, opening files, global shortcuts and start at login go through portals.
+
+Not granted, so these do not work in the Flatpak:
+
+- **Camera.** Capture reads `/dev/video*`, which only `--device=all` opens; that would open every
+  device. Video calls send no picture.
+- **Lock zalor with the screen**, reconnecting at once after sleep and saving before shutdown:
+  logind on the system bus and the screen saver services.
+- Network state from NetworkManager (the portal is used) and the power profile (UPower).
+- "Show in folder" through the file manager (the folder is opened instead).
+- Files dropped on the window from folders the app cannot see.
 
 Call audio: cpal uses ALSA, and the Freedesktop runtime's alsa-lib routes the `default` device to
 PulseAudio (on PipeWire hosts, `pipewire-pulse`), so `--socket=pulseaudio` is all ALSA needs;
