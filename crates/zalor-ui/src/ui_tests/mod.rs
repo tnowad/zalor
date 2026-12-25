@@ -17,13 +17,15 @@ pub(crate) mod leftover_size_tests;
 #[cfg(test)]
 pub(crate) mod media_touch_tests;
 #[cfg(test)]
+#[cfg(test)]
+pub(crate) mod menu_check;
+#[cfg(test)]
 pub(crate) mod painted_checks;
 pub(crate) mod perf_tests;
 #[cfg(test)]
 pub(crate) mod privacy_ui_tests;
 #[cfg(test)]
 pub(crate) mod responsive_tests;
-#[cfg(test)]
 pub(crate) mod screen_list;
 #[cfg(test)]
 pub(crate) mod screen_size_tests;

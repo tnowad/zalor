@@ -124,7 +124,7 @@ use style::system_font;
 use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
 use ui_tests::{
-    painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
+    menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
     support as test_support,
 };
 

@@ -500,7 +500,7 @@ const SIZES: [(f32, f32); 7] = [
 ];
 
 /// The pressable things of an accessibility tree.
-fn pressables(
+pub(crate) fn pressables(
     update: &egui::accesskit::TreeUpdate,
 ) -> impl Iterator<
     Item = (
@@ -527,9 +527,17 @@ fn pressables(
     })
 }
 
+/// The widget's own box, cut off or not.
+pub(crate) fn whole_rect(ctx: &egui::Context, node: egui::accesskit::NodeId) -> Option<egui::Rect> {
+    // SAFETY: a node id is the value of the `egui::Id` it was made from.
+    #[allow(unsafe_code, reason = "no memory safety involved: the id's entropy")]
+    let id = (node.0 != 0).then(|| unsafe { egui::Id::from_high_entropy_bits(node.0) })?;
+    Some(ctx.read_response(id)?.rect)
+}
+
 /// Where the widget behind an accessibility node can be pressed: its box less what the scroll
 /// area or panel around it cuts away. `None` for a node that is no widget's, or out of view.
-fn shown_rect(
+pub(crate) fn shown_rect(
     ctx: &egui::Context,
     node: egui::accesskit::NodeId,
 ) -> Option<(egui::LayerId, egui::Rect)> {
