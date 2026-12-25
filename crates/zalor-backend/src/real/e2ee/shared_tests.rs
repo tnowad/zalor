@@ -11,6 +11,8 @@ use super::*;
 
 /// Set for the other process: the data directory to work in.
 const ROOT: &str = "ZALOR_TEST_E2EE_ROOT";
+/// Set for it too when the store is another account's and plain, as the harness's is.
+const PLAIN_UID: &str = "ZALOR_TEST_E2EE_PLAIN_UID";
 /// What it says, apart from what the test harness prints.
 const MARK: &str = "@@";
 const UID: &str = "7";
@@ -61,7 +63,10 @@ fn other_process() {
     let Some(root) = std::env::var_os(ROOT) else {
         return;
     };
-    let e2ee = open(Path::new(&root));
+    let e2ee = match std::env::var(PLAIN_UID) {
+        Ok(uid) => E2ee::open(Some(Path::new(&root)), &uid, None),
+        Err(_) => open(Path::new(&root)),
+    };
     say("ready");
     let mut lines = std::io::stdin().lines();
     while let Some(Ok(line)) = lines.next() {
@@ -86,6 +91,16 @@ fn other_process() {
                     say(&format!("{arg}{i}"));
                 }
             }
+            // Turns a chat encrypted, or off, and keeps the lock: no one else has read it.
+            "encrypt-and-hold" => {
+                let mut store = e2ee.store();
+                store.peers.insert(arg.to_owned(), Peer::default());
+                assert!(e2ee.save(&store));
+                say("held");
+                lines.next();
+                drop(store);
+                say("released");
+            }
             // Stops in the middle of a write: the lock held, the stamp new, half a file.
             "hold" => {
                 let store = e2ee.store();
@@ -103,7 +118,7 @@ fn other_process() {
     }
 }
 
-struct Other {
+pub(in crate::real) struct Other {
     child: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
@@ -111,11 +126,21 @@ struct Other {
 
 impl Other {
     fn start(root: &Path) -> Self {
+        Self::spawn(root, None)
+    }
+
+    /// On the plain store of `uid`.
+    pub(in crate::real) fn on_plain(root: &Path, uid: &str) -> Self {
+        Self::spawn(root, Some(uid))
+    }
+
+    fn spawn(root: &Path, plain_uid: Option<&str>) -> Self {
         let name = format!("{}::other_process", module_path!());
         let (_, name) = name.split_once("::").unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([name, "--exact", "--ignored", "--nocapture"])
             .env(ROOT, root)
+            .envs(plain_uid.map(|uid| (PLAIN_UID, uid)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -148,7 +173,7 @@ impl Other {
         }
     }
 
-    fn ask(&mut self, line: &str) -> String {
+    pub(in crate::real) fn ask(&mut self, line: &str) -> String {
         self.tell(line);
         self.hear()
     }

@@ -28,6 +28,9 @@ const WAIT_AGAIN: Duration = Duration::from_millis(5);
 /// one writing without pause cannot keep another out; a waiting one looks more often.
 const GAP: Duration = Duration::from_millis(3);
 const LOOK: Duration = Duration::from_millis(1);
+/// Reads of the file without the lock before it counts as unreadable, and between two.
+const READS: u32 = 5;
+const READ_AGAIN: Duration = Duration::from_millis(10);
 /// The wait when the store is opened: the other process may be asking the keyring.
 pub(super) const WAIT_OPEN: Duration = Duration::from_secs(10);
 
@@ -215,7 +218,8 @@ impl E2ee {
             current: false,
         };
         let Some(path) = self.shared_path() else {
-            guard.current = true;
+            // Never opened for another process's lock: what is here is not the file.
+            guard.current = !self.busy;
             return guard;
         };
         guard.locked = guard.kept.gate.lock(path, WAIT);
@@ -223,6 +227,30 @@ impl E2ee {
             guard.current = self.catch_up(&mut guard.kept, path);
         }
         guard
+    }
+
+    /// Whether the file itself says what `forbids` looks for, or cannot be read: for a copy
+    /// that may be behind it. Without the lock: the file is replaced by a rename, so a read
+    /// finds one whole write. A read refused while it is replaced (Windows) is tried again.
+    pub(super) fn file_forbids(&self, forbids: impl Fn(&E2eeStore) -> bool) -> bool {
+        let Some(path) = &self.path else {
+            return false;
+        };
+        let key = match &self.vault {
+            Vault::Sealed(k) => Some(&k.0),
+            _ => None,
+        };
+        for tries in 1.. {
+            match E2eeStore::load_with(path, key) {
+                Ok(store) => return forbids(&store),
+                Err(_) if tries < READS => std::thread::sleep(READ_AGAIN),
+                Err(e) => {
+                    log::warn!("e2ee: cannot look into the key store: {e}");
+                    break;
+                }
+            }
+        }
+        true
     }
 
     /// Takes the file's content when it is newer than the copy. `false`: it is newer and
@@ -322,4 +350,4 @@ impl E2ee {
 
 #[cfg(test)]
 #[path = "shared_tests.rs"]
-mod tests;
+pub(in crate::real) mod tests;

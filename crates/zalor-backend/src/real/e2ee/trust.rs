@@ -2,6 +2,7 @@
 //! that came in the clear, changed keys and new devices, and encryption turned off, which
 //! holds sends until the user has seen it. Nothing here sends anything to Zalo.
 
+use zalo_e2ee::E2eeStore;
 use std::sync::atomic::Ordering;
 
 use zalor_model::e2ee::SecurityNotice;
@@ -14,6 +15,9 @@ pub(in crate::real) const OFF_UNCONFIRMED: &str = "e2ee.off_unconfirmed";
 /// Why a send waits: the key store cannot be opened, so which chats are encrypted is only
 /// known once the server's list has arrived.
 pub(in crate::real) const NOT_LISTED_YET: &str = "e2ee.not_listed_yet";
+/// Another process holds the key store, and its file says the chat is encrypted, or cannot
+/// be read.
+pub(in crate::real) const STATE_UNKNOWN: &str = "e2ee.state_unknown";
 
 fn event<T: Transport + 'static>(live: &Live<T>, chat: &str) {
     let notice = live.e2ee.store().trust.notice(chat);
@@ -144,13 +148,34 @@ pub(in crate::real) fn held<T: Transport + 'static>(
 }
 
 /// Why `chat` may not be written to without encryption now. Asked right before every such
-/// send: the chat may have changed since the command was given.
+/// send or upload: the chat may have changed since the command was given.
 pub(in crate::real) fn plain_refusal<T: Transport + 'static>(
     live: &Live<T>,
     chat: &ConvId,
 ) -> Option<&'static str> {
-    if super::is_e2ee_chat(live, chat) {
-        return Some(super::attach::TURNED_ON);
+    let parsed = map::parse_conv(chat);
+    let encrypted = |store: &E2eeStore| {
+        parsed.is_some_and(|(kind, id)| match kind {
+            ThreadKind::User => store.is_peer(id),
+            ThreadKind::Group => store.is_group(id),
+        })
+    };
+    {
+        // One look: a second one could take a newer file in between.
+        let store = live.e2ee.store();
+        if encrypted(&store) {
+            return Some(super::attach::TURNED_ON);
+        }
+        if store.trust.is_off(chat.as_str()) {
+            return Some(OFF_UNCONFIRMED);
+        }
+        if !store.is_current()
+            && live
+                .e2ee
+                .file_forbids(|file| encrypted(file) || file.trust.is_off(chat.as_str()))
+        {
+            return Some(STATE_UNKNOWN);
+        }
     }
     held(live, chat)
 }

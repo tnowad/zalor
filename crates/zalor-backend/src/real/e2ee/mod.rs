@@ -35,7 +35,7 @@ mod send;
 mod sent;
 mod sessions;
 pub(super) mod setup;
-mod shared;
+pub(in crate::real) mod shared;
 pub(super) mod trust;
 mod vault;
 

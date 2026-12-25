@@ -397,6 +397,10 @@ async fn send_one_photo<T: Transport + 'static>(
     } else {
         None
     };
+    if !encrypted {
+        // Before the upload: that already takes the picture out in clear.
+        super::e2ee::attach::still_plain(live, conv)?;
+    }
     let (data, key) = if encrypted {
         let (c, k) = super::e2ee::attach::encrypt_bytes(&p.data);
         (c, Some(k))
@@ -729,6 +733,7 @@ async fn send_one_file<T: Transport + 'static>(
         let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
         (e.data, Some(e.key), e.md5, e.size)
     } else {
+        super::e2ee::attach::still_plain(live, conv)?;
         let (data, checksum) = match plain {
             Plain::Bytes(data) => tokio::task::spawn_blocking(move || {
                 let checksum = upload::md5_hex(&data);

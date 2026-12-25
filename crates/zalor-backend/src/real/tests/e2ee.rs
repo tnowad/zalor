@@ -230,6 +230,85 @@ fn nothing_encrypted_is_sent_while_the_key_store_cannot_be_written() {
     assert!(h.http.requests_to(&url::<SendText>()).is_empty());
 }
 
+fn send_now(h: &mut Harness, conv: &ConvId, text: &str) -> zalor_model::LocalId {
+    let command = h
+        .state
+        .send_text(conv, text, Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.send(command);
+    local_id
+}
+
+fn refused(h: &mut Harness, conv: &ConvId, id: zalor_model::LocalId) -> String {
+    h.run_until("the refusal", |s, _| {
+        s.messages(conv)
+            .and_then(|w| w.by_local_id(id))
+            .is_some_and(|m| matches!(&m.status, DeliveryStatus::Failed { .. }))
+    });
+    match &h.state.messages(conv).unwrap().by_local_id(id).unwrap().status {
+        DeliveryStatus::Failed { reason } => reason.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Another process turns a chat encrypted and then keeps the store: this one's copy still has
+/// the chat as ordinary, and nothing of it may go out in clear. Another ordinary chat sends.
+#[test]
+fn a_chat_another_process_encrypted_never_goes_out_in_clear() {
+    use crate::real::e2ee::shared::tests::Other;
+    use crate::real::e2ee::trust::STATE_UNKNOWN;
+    let (mut h, _conn) = restored_with(Some(&E2eeStore::default()));
+    h.http
+        .push_ok(&url::<SendGroupText>(), 200, &ok(&json!({"msgId": "903"})));
+    let mut other = Other::on_plain(h.dir.path(), UID);
+    assert_eq!(other.ask(&format!("encrypt-and-hold {PEER}")), "held");
+
+    let id = send_now(&mut h, &u3(), "bí mật");
+    assert_eq!(refused(&mut h, &u3(), id), STATE_UNKNOWN);
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
+    assert!(h.http.requests_to(&url::<SendE2eeText>()).is_empty());
+
+    let ordinary = send_now(&mut h, &g1(), "chào nhóm");
+    h.run_until("the ordinary chat's ack", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_local_id(ordinary))
+            .is_some_and(|m| m.server_id == Some(MsgId::new("903")))
+    });
+
+    // Nor a file: the upload alone would take it out in clear.
+    let file_id = zalor_model::LocalId(1_800_000_000_900);
+    h.send(Command::Attach(zalor_model::AttachCommand::SendFiles {
+        conv: u3(),
+        items: vec![zalor_model::OutgoingItem {
+            local_id: file_id,
+            source: zalor_model::MediaSource::Bytes {
+                name: "note.txt".into(),
+                data: b"secret".to_vec().into(),
+            },
+            size: 6,
+        }],
+    }));
+    h.run_until("the file's refusal", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::SendFailed { local_id, reason, .. }
+                if *local_id == file_id && reason == STATE_UNKNOWN)
+        })
+    });
+
+    // A file that cannot be read says nothing: nothing goes in clear.
+    let path = store_path(h.dir.path(), UID);
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    let id = send_now(&mut h, &g1(), "nữa");
+    assert_eq!(refused(&mut h, &g1(), id), STATE_UNKNOWN);
+    assert_eq!(h.http.requests_to(&url::<SendGroupText>()).len(), 1);
+    std::fs::write(&path, kept).unwrap();
+    assert_eq!(other.ask(""), "released");
+}
+
 #[test]
 fn recall_and_delete_in_an_e2ee_chat_use_the_e2ee_endpoints() {
     let (phone, mut mine) = devices();
