@@ -363,7 +363,6 @@ banners.reconnecting_in = Reconnecting in {s}s…
 banners.disconnected = Disconnected: {reason}
 banners.connection_lost = Connection lost. Retry {attempt}.
 attach.err_screenshot = Cannot take a screenshot: {e}
-attach.err_paste = Cannot paste the image: {e}
 attach.err_screenshot_failed = Screenshot failed: {e}
 attach.err_capture_empty = the capture is empty (the screenshot was cancelled or the compositor gave no image)
 attach.err_no_capture = this build cannot capture the screen

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Pasting
+- Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
+  pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
+
 ### Privacy
 - With notification previews off, a snoozed message's notification no longer shows its words.
 
