@@ -31,6 +31,8 @@ pub struct Organizer {
     pub task_reminders_off: bool,
     /// Tasks already reminded of, as `id:due`.
     pub tasks_reminded: BTreeSet<String>,
+    /// The account's own dated reminders and what is known of the chats'.
+    pub planner: crate::planner::Planner,
 }
 
 /// Most characters of a note about a person.
@@ -61,6 +63,7 @@ impl Organizer {
             self.notes.entry(user).or_insert(note);
         }
         self.tasks_reminded.extend(cached.tasks_reminded);
+        self.planner.merge(cached.planner);
     }
 
     /// The note about `user`, if any.

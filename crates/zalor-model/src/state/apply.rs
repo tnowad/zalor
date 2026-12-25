@@ -264,7 +264,10 @@ impl State {
             ClientEvent::Link(event) => self.apply_link(event),
             ClientEvent::Gif(event) => self.gifs.apply(event),
             ClientEvent::Catalog(event) => self.catalogs.apply(event),
-            ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::GroupTools(event) => {
+                self.planner_observe(&event);
+                self.group_tools.apply(event);
+            }
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),

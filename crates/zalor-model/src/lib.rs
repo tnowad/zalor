@@ -174,6 +174,7 @@ pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
 pub use sharing::SharingEvent;
 pub use state::DueSnooze;
+pub use state::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub use state::ReactionLine;
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{

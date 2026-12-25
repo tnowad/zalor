@@ -1,7 +1,287 @@
 //! Everything with a date: the account's own reminders (also by the lunar calendar), what is
 //! known of the chats' reminders and polls, the words a date is written in, and calendar files.
-//! All of it stays on this device.
+//! All of it stays on this device: it is kept with the account's chat cache, goes at sign-out and
+//! is never sent to Zalo.
 
 pub mod civil;
+pub mod ics;
 pub mod lunar;
 pub mod phrase;
+
+use serde::{Deserialize, Serialize};
+
+use crate::group_tools::Repeat;
+use crate::ids::{ConvId, MsgId};
+
+use civil::{DAY_MS, Local, Zone, date_of, to_local, to_utc};
+use lunar::LunarDate;
+
+/// Most reminders of the account's own, and most chat reminders and polls remembered.
+pub const MAX_OWN: usize = 2000;
+/// Most characters of a title.
+pub const MAX_TITLE: usize = 500;
+
+/// How a reminder of the account's own repeats.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Every {
+    #[default]
+    Once,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+    /// On the same day of every lunar month (the month's last day where it is shorter).
+    LunarMonthly,
+    /// On the same lunar day every lunar year.
+    LunarYearly,
+}
+
+impl Every {
+    pub const ALL: [Self; 7] = [
+        Self::Once,
+        Self::Daily,
+        Self::Weekly,
+        Self::Monthly,
+        Self::Yearly,
+        Self::LunarMonthly,
+        Self::LunarYearly,
+    ];
+}
+
+/// A reminder of the account's own, on this device.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub id: u64,
+    pub title: String,
+    /// The first time, in Unix milliseconds.
+    pub at: i64,
+    /// The time zone it was set in, in seconds: a repeat keeps that clock time wherever it is.
+    pub offset: i32,
+    pub every: Every,
+    pub conv: Option<ConvId>,
+    /// The message it was made from.
+    pub msg: Option<MsgId>,
+    /// Times up to this one have been said.
+    pub told: i64,
+    /// Times up to this one were done or put off.
+    pub after: i64,
+    /// A one-off that was done.
+    pub done: bool,
+    /// The `UID` of the calendar file it was read from.
+    pub uid: Option<String>,
+}
+
+zalo_redact::redacted_debug!(struct Own { id, at, every, done });
+
+impl Own {
+    /// The first time after `after` (Unix milliseconds).
+    pub fn next_after(&self, after: i64, zone: Zone<'_>) -> Option<i64> {
+        if self.every == Every::Once {
+            return (self.at > after).then_some(self.at);
+        }
+        let start = Local {
+            ms: self.at.saturating_add(i64::from(self.offset) * 1000),
+        };
+        // Look from a day earlier: the zone may have moved since it was set.
+        let mut from = to_local(after.max(self.at - 1), zone).ms - DAY_MS;
+        for _ in 0..8 {
+            let local = next_local(self.every, start, from)?;
+            let at = to_utc(local, zone);
+            if at > after {
+                return Some(at);
+            }
+            from = local.ms + 1;
+        }
+        None
+    }
+
+    /// The next time that is still to be said.
+    pub fn pending(&self, zone: Zone<'_>) -> Option<i64> {
+        if self.done {
+            return None;
+        }
+        self.next_after(self.told.max(self.after), zone)
+    }
+}
+
+/// The first local time at or after `from` of the repeat `every` that starts at `start`.
+fn next_local(every: Every, start: Local, from: i64) -> Option<Local> {
+    let from = from.max(start.ms);
+    let repeat = match every {
+        Every::Once => return (start.ms >= from).then_some(start),
+        Every::Daily => Repeat::Daily,
+        Every::Weekly => Repeat::Weekly,
+        Every::Monthly => Repeat::Monthly,
+        Every::Yearly => Repeat::Yearly,
+        Every::LunarMonthly | Every::LunarYearly => return next_lunar(every, start, from),
+    };
+    crate::group_tools::next_occurrence(
+        crate::ids::Timestamp(start.ms),
+        repeat,
+        crate::ids::Timestamp(from),
+        0,
+    )
+    .map(|t| Local { ms: t.millis() })
+}
+
+fn next_lunar(every: Every, start: Local, from: i64) -> Option<Local> {
+    let first = lunar::to_lunar(start.date())?;
+    let time = start.ms.rem_euclid(DAY_MS);
+    let at = |day: i64| Local {
+        ms: day * DAY_MS + time,
+    };
+    let begin = Local { ms: from }.day();
+    if every == Every::LunarMonthly {
+        return (begin..begin + 75)
+            .find(|day| {
+                let Some(l) = lunar::to_lunar(date_of(*day)) else {
+                    return false;
+                };
+                // The 30th of a short month is its 29th.
+                let last = first.day == 30
+                    && l.day == 29
+                    && lunar::to_lunar(date_of(day + 1)).is_some_and(|n| n.day == 1);
+                (l.day == first.day || last) && at(*day).ms >= from
+            })
+            .map(at);
+    }
+    let year = lunar::to_lunar(date_of(begin))?.year;
+    (year - 1..year + 4).find_map(|year| {
+        let wanted = LunarDate {
+            year,
+            leap: false,
+            ..first
+        };
+        let date = lunar::to_solar(wanted).or_else(|| {
+            lunar::to_solar(LunarDate {
+                day: first.day.min(29),
+                ..wanted
+            })
+        })?;
+        let t = at(civil::day_number(date));
+        (t.ms >= from).then_some(t)
+    })
+}
+
+/// A chat's reminder or a poll's end, as last seen on this device.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seen {
+    pub conv: ConvId,
+    pub id: String,
+    pub poll: bool,
+    pub title: String,
+    /// The first time, or the poll's end.
+    pub at: i64,
+    pub repeat: Repeat,
+    /// It is for this account (not declined, not only its creator's).
+    pub mine: bool,
+    /// Times up to this one have been said; 0 until the next look.
+    pub told: i64,
+    /// Times up to this one were done or put off here.
+    pub after: i64,
+}
+
+zalo_redact::redacted_debug!(struct Seen { conv, poll, at, mine });
+
+impl Seen {
+    pub fn next_after(&self, after: i64, zone: Zone<'_>) -> Option<i64> {
+        crate::group_tools::next_occurrence(
+            crate::ids::Timestamp(self.at),
+            self.repeat,
+            crate::ids::Timestamp(after.saturating_add(1)),
+            zone(after),
+        )
+        .map(crate::ids::Timestamp::millis)
+    }
+
+    /// The next time zalor is to say it; polls are only listed.
+    pub fn pending(&self, zone: Zone<'_>) -> Option<i64> {
+        if self.poll || !self.mine || self.told == 0 {
+            return None;
+        }
+        self.next_after(self.told.max(self.after), zone)
+    }
+}
+
+/// The dated things of [`crate::organizer::Organizer`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Planner {
+    pub own: Vec<Own>,
+    pub seen: Vec<Seen>,
+    pub last_id: u64,
+}
+
+impl Planner {
+    pub fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.seen.is_empty()
+    }
+
+    pub fn own(&self, id: u64) -> Option<&Own> {
+        self.own.iter().find(|o| o.id == id)
+    }
+
+    pub fn own_mut(&mut self, id: u64) -> Option<&mut Own> {
+        self.own.iter_mut().find(|o| o.id == id)
+    }
+
+    /// Keeps `own` under a new id, its title cut; `None` when there are too many.
+    pub fn add(&mut self, mut own: Own) -> Option<u64> {
+        if self.own.len() >= MAX_OWN {
+            return None;
+        }
+        self.last_id += 1;
+        own.id = self.last_id;
+        own.title = clean_title(&own.title);
+        self.own.push(own);
+        Some(self.last_id)
+    }
+
+    /// Puts back `own` as it was (undo).
+    pub fn restore(&mut self, own: Own) {
+        match self.own_mut(own.id) {
+            Some(o) => *o = own,
+            None => self.own.push(own),
+        }
+    }
+
+    /// Takes in what a cache holds, keeping what is here already.
+    pub(crate) fn merge(&mut self, cached: Self) {
+        for own in cached.own {
+            if self.own(own.id).is_none() {
+                self.own.push(own);
+            }
+        }
+        for seen in cached.seen {
+            match self
+                .seen
+                .iter_mut()
+                .find(|s| s.conv == seen.conv && s.id == seen.id && s.poll == seen.poll)
+            {
+                // What just arrived is newer; what was said stays said.
+                Some(s) => {
+                    s.told = s.told.max(seen.told);
+                    s.after = s.after.max(seen.after);
+                }
+                None => self.seen.push(seen),
+            }
+        }
+        self.last_id = self.last_id.max(cached.last_id);
+    }
+}
+
+/// A title as kept: one line, at most [`MAX_TITLE`] characters.
+pub fn clean_title(text: &str) -> String {
+    text.split_whitespace()
+        .flat_map(|w| w.chars().chain([' ']))
+        .filter(|c| !c.is_control())
+        .take(MAX_TITLE)
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests;
