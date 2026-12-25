@@ -427,7 +427,7 @@ pub enum NoticeKind {
     Birthday,
     /// A snooze the user set is over: a muted chat does not hold it back.
     Snooze,
-    /// The daily summary of "Catch up" ([`catch_up_notice`]).
+    /// The daily summary of "Catch up" (`catch_up_notice`).
     CatchUp,
 }
 
@@ -493,7 +493,7 @@ pub trait DesktopHooks {
 
     /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
     /// thread and report through [`Self::backup_status`].
-    fn backup_request(&mut self, _request: crate::BackupRequest) {}
+    fn backup_request(&mut self, _request: crate::BackupRequest, _account: Option<String>) {}
 
     /// How the backup job is doing.
     fn backup_status(&mut self) -> crate::BackupStatus {

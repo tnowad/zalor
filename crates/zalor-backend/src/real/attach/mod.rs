@@ -108,6 +108,11 @@ impl Attachments {
         Ok(())
     }
 
+    /// Whether the sending request of `id` is made.
+    pub(super) fn is_out(&self, id: LocalId) -> bool {
+        self.lock().out.contains(&id)
+    }
+
     /// The server did not take the sending request of `id`.
     fn not_out(&self, id: LocalId) {
         self.lock().out.remove(&id);
@@ -327,7 +332,10 @@ fn report<T: Transport + 'static>(
             return;
         }
         Err(reason) => {
-            live.outbox.gave_up(local_id.0, &reason);
+            // Failed before anything was asked, or turned away: nothing of it arrives.
+            if !live.outbox.gave_up(local_id.0, &reason) {
+                live.attachments.not_out(local_id);
+            }
             ClientEvent::SendFailed {
                 conv: conv.clone(),
                 local_id,

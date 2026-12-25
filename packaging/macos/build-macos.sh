@@ -24,6 +24,18 @@ out=$(cd "$out" && pwd) # cargo-packager needs an absolute path
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
 universal=$root/target/universal-apple-darwin/release
 
+# retry CMD...: up to five tries with a growing pause, for steps that fail by chance (a busy disk
+# image service, Apple's timestamp and notary servers).
+retry() {
+    local attempt
+    for attempt in 1 2 3 4; do
+        "$@" && return
+        echo "attempt $attempt failed, trying again in $((attempt * 15)) s: $1 ${2:-}" >&2
+        sleep $((attempt * 15))
+    done
+    "$@"
+}
+
 cd "$root"
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
     for target in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -43,7 +55,7 @@ cargo packager -p zalor --release --target universal-apple-darwin --formats app 
 app=$out/zalor.app
 
 if [[ -n ${MACOS_SIGNING_IDENTITY:-} ]]; then
-    codesign --force --deep --options runtime --timestamp \
+    retry codesign --force --deep --options runtime --timestamp \
         --entitlements "$root/packaging/macos/entitlements.plist" \
         --sign "$MACOS_SIGNING_IDENTITY" "$app"
 else
@@ -58,14 +70,14 @@ trap 'rm -rf "$stage"' EXIT
 cp -R "$app" "$stage/"
 ln -s /Applications "$stage/Applications"
 rm -f "$dmg"
-hdiutil create -volname "zalor $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+retry hdiutil create -volname "zalor $version" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
 
 if [[ -n ${MACOS_SIGNING_IDENTITY:-} ]]; then
-    codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$dmg"
+    retry codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$dmg"
     if [[ -n ${APPLE_ID:-} && -n ${APPLE_PASSWORD:-} && -n ${APPLE_TEAM_ID:-} ]]; then
-        xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+        retry xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" --wait
-        xcrun stapler staple "$dmg"
+        retry xcrun stapler staple "$dmg"
     fi
 fi
 

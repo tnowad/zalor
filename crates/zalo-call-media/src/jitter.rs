@@ -2,12 +2,18 @@
 //!
 //! Packets are keyed by the extended RTP sequence number (`roc << 16 | seq`,
 //! `zalo_call::relay::AudioPacket::index`). The playout clock (the sound
-//! card) calls [`JitterBuffer::pull`] every 20 ms. The target depth follows the
-//! measured arrival jitter (RFC 3550 §6.4.1 estimator) between
-//! [`JitterConfig::min_delay`] and [`JitterConfig::max_delay`]; the native
-//! engine uses the server's `minAudioDelayMs` (80-100 ms) as the floor.
+//! card) calls [`JitterBuffer::pull`] every 20 ms. The target depth follows how
+//! late packets have been over the last seconds (nearly the latest of them must
+//! still be in time), between [`JitterConfig::min_delay`] and
+//! [`JitterConfig::max_delay`]; the native engine uses the server's
+//! `minAudioDelayMs` (80-100 ms) as the floor.
+//!
+//! When nothing is there to play, the buffer waits for the packet that is due
+//! (the delay grows) instead of counting it lost; once newer packets are here it
+//! moves on. A backlog far beyond the target (held back by the network and then
+//! delivered at once) is skipped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::codec::FRAME_MS;
@@ -28,7 +34,8 @@ impl Default for JitterConfig {
     fn default() -> Self {
         Self {
             min_delay: Duration::from_millis(100),
-            max_delay: Duration::from_millis(200),
+            // Only a network that needs it gets this deep.
+            max_delay: Duration::from_millis(440),
             max_conceal: 5,
             reset_gap: 250,
         }
@@ -72,14 +79,26 @@ pub struct JitterBuffer {
     playing: bool,
     concealed_run: u32,
     since_drop: u32,
-    /// Interarrival jitter estimate, ms.
-    jitter_ms: f64,
-    last_arrival: Option<(u32, Instant)>,
+    /// The first arrival, which delays are measured from.
+    origin: Option<(u32, Instant)>,
+    /// How much later than the earliest each recent packet could be, ms
+    /// (before the earliest is taken off): arrival minus the time its sequence
+    /// number stands for.
+    delays: VecDeque<i64>,
+    since_target: u32,
+    last_arrival: Option<Instant>,
     target: u32,
     stats: JitterStats,
 }
 
-const FRAME_MS_F: f64 = FRAME_MS as f64;
+/// Arrivals the target is measured over: ten seconds of speech.
+const HISTORY: usize = 500;
+/// The target is worked out again after this many arrivals.
+const RETARGET: u32 = 10;
+/// A silence this long (nothing at all arrived) starts the measuring over.
+const FORGET_AFTER: Duration = Duration::from_secs(2);
+/// Frames over the target that are skipped at once instead of one by one.
+const BACKLOG: u32 = 15;
 
 fn frames(d: Duration) -> u32 {
     u32::try_from(d.as_millis().div_ceil(u128::from(FRAME_MS))).unwrap_or(u32::MAX)
@@ -100,7 +119,9 @@ impl JitterBuffer {
             playing: false,
             concealed_run: 0,
             since_drop: 0,
-            jitter_ms: 0.0,
+            origin: None,
+            delays: VecDeque::with_capacity(HISTORY),
+            since_target: 0,
             last_arrival: None,
             target: min,
             stats: JitterStats::default(),
@@ -135,6 +156,8 @@ impl JitterBuffer {
                 self.reset();
             } else if d < 0 {
                 self.stats.late += 1;
+                // Too late to play, but it says the buffer was too shallow.
+                self.note_arrival(index, now);
                 return;
             }
         }
@@ -158,16 +181,27 @@ impl JitterBuffer {
         let Some(n) = self.next else {
             return Playout::Silence;
         };
-        // Too deep: skip one frame, at most every 10 pulls.
+        let depth = self.depth_frames();
+        // Far too deep: the network held packets back and delivered them at once.
+        if depth > self.target + BACKLOG {
+            let to = self
+                .packets
+                .last_key_value()
+                .map_or(n, |(&last, _)| last.wrapping_sub(self.target - 1));
+            let before = self.packets.len();
+            self.packets.retain(|&i, _| dist(i, to) >= 0);
+            self.stats.dropped += (before - self.packets.len()) as u64;
+            self.next = Some(to);
+            self.concealed_run = 0;
+            self.since_drop = 0;
+            return self.pull_due();
+        }
+        // A little too deep: skip one frame, at most every 10 pulls.
         self.since_drop = self.since_drop.saturating_add(1);
-        if self.depth_frames() > self.target + 2
-            && self.since_drop >= 10
-            && self.packets.remove(&n).is_some()
-        {
+        if depth > self.target + 2 && self.since_drop >= 10 && self.packets.remove(&n).is_some() {
             self.stats.dropped += 1;
             self.since_drop = 0;
             self.next = Some(n.wrapping_add(1));
-            return self.pull_due();
         }
         self.pull_due()
     }
@@ -182,17 +216,25 @@ impl JitterBuffer {
             self.stats.played += 1;
             return Playout::Packet(p);
         }
+        self.concealed_run += 1;
         if self.packets.is_empty() {
             self.stats.underruns += 1;
-            if self.concealed_run >= self.cfg.max_conceal {
+            if self.concealed_run > self.cfg.max_conceal {
                 // The stream stopped (mute, DTX, network): go quiet and
                 // rebuffer from whatever comes next.
                 self.playing = false;
                 self.next = None;
                 return Playout::Silence;
             }
+            // Nothing newer either: it may just be late, so wait for it.
+            self.stats.concealed += 1;
+            return Playout::Conceal;
         }
-        self.concealed_run += 1;
+        // The buffer is shallower than the network needs: give it a moment more.
+        if self.depth_frames() + 1 < self.target && self.concealed_run <= self.cfg.max_conceal {
+            self.stats.concealed += 1;
+            return Playout::Conceal;
+        }
         self.next = Some(n.wrapping_add(1));
         if let Some(next) = self.packets.get(&n.wrapping_add(1)) {
             self.stats.fec += 1;
@@ -208,28 +250,49 @@ impl JitterBuffer {
         self.next = None;
         self.playing = false;
         self.concealed_run = 0;
-        self.last_arrival = None;
+        self.forget();
         self.stats.resets += 1;
     }
 
+    /// Forgets the measured delays; the target stays until new ones are in.
+    fn forget(&mut self) {
+        self.origin = None;
+        self.delays.clear();
+        self.since_target = 0;
+        self.last_arrival = None;
+    }
+
     fn note_arrival(&mut self, index: u32, now: Instant) {
-        if let Some((li, lt)) = self.last_arrival {
-            let di = dist(index, li);
-            if di <= 0 {
-                return;
-            }
-            #[allow(clippy::cast_precision_loss)]
-            let expected = di as f64 * FRAME_MS_F;
-            let got = now.saturating_duration_since(lt).as_secs_f64() * 1000.0;
-            self.jitter_ms += ((got - expected).abs() - self.jitter_ms) / 16.0;
-            let min = frames(self.cfg.min_delay).max(1);
-            let max = frames(self.cfg.max_delay).max(min);
-            // One frame plus four times the jitter.
-            #[allow(clippy::cast_sign_loss)]
-            let want = ((FRAME_MS_F + 4.0 * self.jitter_ms) / FRAME_MS_F).ceil() as u32;
-            self.target = want.clamp(min, max);
+        if self
+            .last_arrival
+            .is_some_and(|t| now.saturating_duration_since(t) >= FORGET_AFTER)
+        {
+            self.forget();
         }
-        self.last_arrival = Some((index, now));
+        self.last_arrival = Some(now);
+        let &mut (first, at) = self.origin.get_or_insert((index, now));
+        let got = i64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(i64::MAX);
+        let delay = got.saturating_sub(dist(index, first) * i64::from(FRAME_MS));
+        if self.delays.len() == HISTORY {
+            self.delays.pop_front();
+        }
+        self.delays.push_back(delay);
+        self.since_target += 1;
+        // The first packets say little; after them, every few.
+        if self.delays.len() < RETARGET as usize || self.since_target < RETARGET {
+            return;
+        }
+        self.since_target = 0;
+        let mut sorted: Vec<i64> = self.delays.iter().copied().collect();
+        sorted.sort_unstable();
+        // All but the latest 2 % are to be in time.
+        let late = sorted[(sorted.len() - 1) * 98 / 100] - sorted[0];
+        let min = frames(self.cfg.min_delay).max(1);
+        let max = frames(self.cfg.max_delay).max(min);
+        let late = u64::try_from(late).unwrap_or(0);
+        self.target = u32::try_from(late.div_ceil(u64::from(FRAME_MS)) + 1)
+            .unwrap_or(max)
+            .clamp(min, max);
     }
 }
 

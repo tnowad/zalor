@@ -193,3 +193,32 @@ fn summary(ctx: &Context, state: &State, digest: &AwayDigest) -> (Option<u64>, b
     });
     (picked, closed)
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_away_summary_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let core = model.lock();
+        let long = || crate::test_support::LONG.to_owned();
+        let digest = AwayDigest {
+            first: 1,
+            count: 1234,
+            since: zalor_model::Timestamp(1_000),
+            mentions: vec![1],
+            replies: vec![1],
+            polls: vec![1],
+            files: vec![(1, long())],
+            links: vec![(1, format!("https://example.com/{}", long()))],
+            writers: vec![(zalor_model::UserId::new("2"), 1234)],
+            tally: zalor_model::Tally::default(),
+            long: true,
+        };
+        fits_a_finger("zalor-away-summary", |ui| {
+            summary(ui.ctx(), core.state(), &digest);
+        });
+    }
+}

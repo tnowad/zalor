@@ -251,6 +251,11 @@ fn replies_reactions_media_and_what_is_missing() {
             encrypted: 0,
         }
     );
+    // What somebody sent is marked as from the internet; what zalor wrote is not.
+    assert!(zalor_model::origin::probe::marked(
+        &out.join("media/00001.jpg")
+    ));
+    assert!(!zalor_model::origin::probe::marked(&out.join("index.html")));
     let page = read(&out, "index.html");
     assert!(page.contains("src=\"media/00001.jpg\""));
     assert!(page.contains("A caption"));
@@ -411,6 +416,31 @@ fn a_folder_with_files_is_not_written_into() {
     );
     assert!(result.is_err());
     assert_eq!(read(dir.path(), "mine"), "keep");
+}
+
+/// A zip hands its mark on to what is taken out of it, so one with media in it is marked.
+#[test]
+fn a_zip_with_media_is_marked_as_from_the_internet() {
+    let dir = tempfile::tempdir().unwrap();
+    let cached = dir.path().join("cached");
+    fs::write(&cached, b"data").unwrap();
+    let mut source = Fake::default();
+    source.files.insert("https://f/a".into(), cached);
+    let zip = |source: &Fake, name: &str| {
+        let path = dir.path().join(name);
+        let target = Target::Zip {
+            path: path.clone(),
+            password: None,
+        };
+        export(source, &[chat("c")], &options(), &target);
+        path
+    };
+    source.messages = vec![text(1, "2", "words")];
+    let words = zip(&source, "words.zip");
+    source.messages = vec![attachment(1, AttachmentKind::File, "a.exe", "https://f/a")];
+    let media = zip(&source, "media.zip");
+    assert!(zalor_model::origin::probe::marked(&media));
+    assert!(!zalor_model::origin::probe::marked(&words));
 }
 
 #[test]

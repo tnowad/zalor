@@ -46,7 +46,7 @@ fi
 
 # An extracted but unpatched app logs in, then stalls in the DB migration
 # forever, because the Linux sqlite3 / db-cross-v4 natives are missing
-# (docs/re/zalo-for-linux-post-login-stall.md). Refuse to start on such a tree.
+# (the start-up never finishes without SQLite). Refuse to start on such a tree.
 case "$(uname -m)" in
   x86_64|amd64) arch=x64 ;;
   aarch64|arm64) arch=arm64 ;;

@@ -8,7 +8,7 @@
 #[cfg(any(target_os = "android", test))]
 mod resume;
 mod desktop;
-#[cfg(test)]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
@@ -168,6 +168,10 @@ pub struct UiApp {
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
     call_history: crate::calls::history::CallHistory,
+    call_tools: crate::calls::call_tools::CallTools,
+    open_call_tools: bool,
+    /// We asked the system to keep our window out of screen pictures.
+    content_protected: bool,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
@@ -358,6 +362,9 @@ impl UiApp {
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
             call_history: crate::calls::history::CallHistory::default(),
+            call_tools: crate::calls::call_tools::CallTools::default(),
+            open_call_tools: false,
+            content_protected: false,
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
@@ -626,13 +633,28 @@ impl UiApp {
         }
     }
 
+    /// Whether an account is signed in, and the unread count its badge shows.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_status(&self) -> (bool, u32) {
+        let core = self.model.lock();
+        let state = core.state();
+        let now = time_fmt::now().millis();
+        (
+            state.account().is_some(),
+            counted_unread(state, &self.app_prefs.mutes, now).0,
+        )
+    }
+
     /// Puts the app preferences into effect: the theme and the language of the whole process.
     fn apply_app_prefs(&mut self, ctx: &egui::Context) {
         let system = self
             .desktop
             .as_mut()
-            .and_then(|d| d.hooks.system_appearance())
-            .unwrap_or_default();
+            .and_then(|d| d.hooks.system_appearance());
+        // The web has no desktop side: the page tells the browser's preferences.
+        #[cfg(target_arch = "wasm32")]
+        let system = system.or_else(crate::platform::web_bridge::system_appearance);
+        let system = system.unwrap_or_default();
         let theme = (self.app_prefs.theme, system.dark);
         if self.applied_theme != Some(theme) {
             self.applied_theme = Some(theme);
@@ -658,9 +680,12 @@ impl UiApp {
     }
 
     /// Hands changed preferences to the app, and takes changes the app made (the tray menu).
-    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults.
+    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults. The
+    /// web has none either, but what is set there, or by the browser, holds for the visit.
     fn sync_app_prefs(&mut self, ctx: &egui::Context) {
         let Some(desktop) = &mut self.desktop else {
+            #[cfg(target_arch = "wasm32")]
+            self.apply_app_prefs(ctx);
             return;
         };
         if self.app_prefs != self.reported_app_prefs {
@@ -734,6 +759,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
+                self.model
+                    .lock()
+                    .call_intent(|state| state.set_talking(false));
                 return;
             }
         }
@@ -780,7 +808,15 @@ impl UiApp {
 
     /// What every screen needs, whichever is drawn.
     fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        let before = self.account.clone();
         self.follow_account(core);
+        // A voice message of the account that left does not play on.
+        if before.is_some() && before != self.account {
+            crate::voice::with_deck(ctx, |deck| {
+                deck.pause();
+                deck.control(zalor_model::media_hub::MediaControl::Stop);
+            });
+        }
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
         crate::diagnostics::report::observe(core.state());
@@ -838,12 +874,14 @@ impl UiApp {
             self.app_prefs.notify.muted_mentions,
         );
         if crate::calls::picture_in_picture() {
+            core.call_intent(|state| state.set_talking(false));
             self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            self.call_tools_locked(ui.ctx(), &mut core);
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
@@ -876,6 +914,8 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
             self.main_notices(ui.ctx(), &core);
+            // After every dialog and viewer, so that a password field in one is seen at once.
+            self.call_tools(ui.ctx(), &mut core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
@@ -998,7 +1038,7 @@ impl UiApp {
         {
             desktop
                 .hooks
-                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory, None);
         }
     }
 
@@ -1057,6 +1097,7 @@ impl UiApp {
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
         self.call_history.close();
+        self.call_tools.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -1097,9 +1138,13 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            crate::leaving::left();
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
             discard_copies(&crate::platform::drop_shares());
+            if let Some(platform) = crate::platform::get() {
+                platform.forget_handed_out();
+            }
             self.drop_send_to();
             self.drop_send_files();
             self.held_open = None;
@@ -1109,6 +1154,17 @@ impl UiApp {
             self.gated = None;
             // Its report and check notes are removed from the disk with the sign-out.
             self.settings_page.help = crate::diagnostics::page::HelpState::default();
+        }
+        // Signed out, not just expired: the same account signing in again starts fresh too.
+        if self.account.is_some()
+            && self.account != account
+            && core
+                .state()
+                .signed_out_by_user()
+                .map(zalor_model::UserId::as_str)
+                == self.account.as_deref()
+        {
+            self.forget_previous_account();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)
@@ -1159,6 +1215,7 @@ impl UiApp {
         self.dialog = None;
         self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
+        self.call_tools.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
@@ -1300,5 +1357,7 @@ mod a11y_walk_more_tests;
 mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
+#[cfg(test)]
+mod paste_tests;
 #[cfg(test)]
 mod tests;

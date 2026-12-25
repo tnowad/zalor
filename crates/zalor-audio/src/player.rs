@@ -33,8 +33,12 @@ pub struct Feed {
     volume: AtomicU32,
     /// The device playing this went away: it has to be opened again.
     lost: AtomicBool,
-    /// Keeps the device open while paused: a [`crate::Remote`] has to be able to go on.
-    kept: AtomicBool,
+    /// A [`crate::Remote`] has an output of its own on this: the player opens none beside it.
+    pub(crate) borrowed: AtomicBool,
+    /// How often a device asked for samples: a feed that is not asked has no device.
+    pub(crate) pulls: AtomicUsize,
+    /// How many devices were lost.
+    pub(crate) losses: AtomicUsize,
 }
 
 impl Feed {
@@ -52,7 +56,9 @@ impl Feed {
             stream,
             volume: AtomicU32::new(1.0_f32.to_bits()),
             lost: AtomicBool::new(false),
-            kept: AtomicBool::new(false),
+            borrowed: AtomicBool::new(false),
+            pulls: AtomicUsize::new(0),
+            losses: AtomicUsize::new(0),
         }
     }
 
@@ -60,22 +66,13 @@ impl Feed {
     /// where it is, and the next [`Player::play`] opens the output again.
     pub fn lose_output(&self) {
         self.lost.store(true, Ordering::SeqCst);
+        self.losses.fetch_add(1, Ordering::SeqCst);
         self.lock().playing = false;
     }
 
     /// Whether the output was lost and not opened again since.
     pub fn output_lost(&self) -> bool {
         self.lost.load(Ordering::SeqCst)
-    }
-
-    pub(crate) fn keep(&self, on: bool) {
-        self.kept.store(on, Ordering::SeqCst);
-    }
-
-    /// Whether the device has to stay open: it plays, or somebody may make it play.
-    #[cfg(any(feature = "cpal", test))]
-    pub(crate) fn wanted(&self) -> bool {
-        self.kept.load(Ordering::SeqCst) || self.playing()
     }
 
     /// The output volume, 0.0..=1.0.
@@ -88,7 +85,6 @@ impl Feed {
             .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
 
-    #[cfg(any(feature = "cpal", test))]
     pub(crate) fn playing(&self) -> bool {
         self.lock().playing
     }
@@ -102,6 +98,7 @@ impl Feed {
     /// resampled linearly and mixed to the output's channels; silence while paused. At the end
     /// of the audio playback stops and goes back to the start.
     pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
+        self.pulls.fetch_add(1, Ordering::Relaxed);
         out.fill(0.0);
         if let Some(stream) = &self.stream {
             stream.fill(self, out, out_rate, out_channels);
@@ -213,7 +210,7 @@ impl<S> DeviceSlot<S> {
     /// slot's lock, so [`Player::play`] either keeps the stream or sees it gone.
     pub(crate) fn release_if_idle(&self, feed: &Feed) -> bool {
         let mut stream = self.lock();
-        let idle = !feed.wanted();
+        let idle = !feed.playing();
         if idle {
             *stream = None;
         }
@@ -340,10 +337,18 @@ impl Player {
         }
     }
 
-    /// Makes `pcm` the audio to play, stopped at the start.
-    pub fn load(&mut self, pcm: Pcm) {
+    /// Lets go of what is loaded: whoever else pulls it hears nothing more.
+    fn leave(&mut self) {
+        if let Some(feed) = &self.feed {
+            feed.lock().playing = false;
+        }
         self.out.close();
         self.open = false;
+    }
+
+    /// Makes `pcm` the audio to play, stopped at the start.
+    pub fn load(&mut self, pcm: Pcm) {
+        self.leave();
         let feed = Arc::new(Feed::new(pcm));
         feed.set_volume(self.volume);
         self.feed = Some(feed);
@@ -352,8 +357,7 @@ impl Player {
     /// Makes an empty audio stream the audio to play (a video's soundtrack, pushed by the
     /// caller with [`Feed::push`]), stopped. The feed is the audio clock too.
     pub fn load_stream(&mut self, rate: u32, channels: u16) -> Arc<Feed> {
-        self.out.close();
-        self.open = false;
+        self.leave();
         let feed = Arc::new(Feed::with(
             Pcm {
                 rate,
@@ -373,6 +377,11 @@ impl Player {
         if let Some(feed) = &self.feed {
             feed.set_volume(self.volume);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn feed(&self) -> Option<Arc<Feed>> {
+        self.feed.clone()
     }
 
     /// A handle to the loaded audio for another thread.
@@ -400,6 +409,9 @@ impl Player {
         // Playing first: an output idle until now keeps its device, or has let it go by the
         // time it is asked.
         feed.lock().playing = true;
+        if feed.borrowed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         if !self.open || !self.out.holds_device() {
             if let Err(e) = self.out.open(feed.clone()) {
                 feed.lock().playing = false;

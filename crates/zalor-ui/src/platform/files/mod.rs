@@ -20,18 +20,29 @@ pub fn calendar_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from)
 }
 
-/// Writes `ics` to a new file of this user's and opens it in the calendar app.
-pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
+/// Writes a new file that only this user can read: without a runtime folder, a reminder goes
+/// into the shared temporary folder.
+fn write_own(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
-    let dir = calendar_dir();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(data)
+}
+
+/// The calendar file of a reminder, written into `dir`.
+fn write_calendar(dir: &std::path::Path, ics: &str) -> std::io::Result<PathBuf> {
     let path = dir.join(format!("zalor-reminder-{}.ics", std::process::id()));
     // `create_new` does not follow a link somebody else put there.
     let _ = std::fs::remove_file(&path);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?
-        .write_all(ics.as_bytes())?;
+    write_own(&path, ics.as_bytes())?;
+    Ok(path)
+}
+
+/// Writes `ics` to a new file of this user's and opens it in the calendar app.
+pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
+    let path = write_calendar(&calendar_dir(), ics)?;
     match crate::platform::get() {
         Some(platform) => platform.open_file(&path),
         None => portal::open(&path),
@@ -365,13 +376,14 @@ fn save_as(from: &Path, to: &Path, fresh: bool) -> Result<(), String> {
     if from == to {
         return Ok(());
     }
-    if fresh && std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    if !(fresh && std::fs::rename(from, to).is_ok()) {
+        std::fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+        if fresh {
+            let _ = std::fs::remove_file(from);
+        }
     }
-    std::fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
-    if fresh {
-        let _ = std::fs::remove_file(from);
-    }
+    // Not left to the copy: the download may be from before files were marked.
+    zalor_model::origin::mark_received(to);
     Ok(())
 }
 
@@ -465,6 +477,7 @@ mod tests {
         jobs.poll(&ctx, &mut state);
         assert_eq!(std::fs::read(&dest).unwrap(), b"data");
         assert!(!src.exists(), "a fresh download is moved, not left behind");
+        assert!(zalor_model::origin::probe::marked(&dest));
         assert!(state.info().is_some_and(|i| i.contains("chosen.bin")));
         assert!(jobs.pending.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
@@ -492,6 +505,7 @@ mod tests {
         jobs.poll(&ctx, &mut state);
         assert_eq!(std::fs::read(&dest).unwrap(), b"data");
         assert!(src.exists(), "the earlier download is kept");
+        assert!(zalor_model::origin::probe::marked(&dest));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -568,5 +582,23 @@ mod tests {
         assert_eq!(img.pixels[0], egui::Color32::from_rgb(10, 20, 30));
         assert!(read_image(&dir.join("missing.png")).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod rights_tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_reminder_file_is_this_users_only() {
+        let dir = std::env::temp_dir().join(format!("zalor-ics-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = super::write_calendar(&dir, "made up").expect("written");
+        let mode = std::fs::metadata(&path)
+            .expect("it exists")
+            .permissions()
+            .mode();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
     }
 }

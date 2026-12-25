@@ -117,7 +117,11 @@ impl UiApp {
                 self.export.open(None);
             } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
-                    desktop.hooks.backup_request(request);
+                    let account = core
+                        .state()
+                        .account()
+                        .map(|a| a.user_id.as_str().to_owned());
+                    desktop.hooks.backup_request(request, account);
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
                 }
@@ -164,7 +168,10 @@ impl UiApp {
             None => {}
         }
         self.ask_ownerless(ui.ctx(), core.state());
-        if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
+        if let Some((url, name)) =
+            self.open_gate
+                .show(ui.ctx(), &mut self.app_prefs.files, core.state())
+        {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }

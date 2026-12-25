@@ -1075,3 +1075,27 @@ fn the_history_limits_warning_is_not_cut_off() {
         });
     }
 }
+
+/// Signed out (not expired) and in again as the same account: the views start fresh.
+#[test]
+fn a_sign_out_resets_the_views_even_for_the_same_account() {
+    let mut rig = Rig::new();
+    let mut ui = Headless::new();
+    for (expired, reset) in [(true, false), (false, true)] {
+        rig.signed_in();
+        rig.pump();
+        ui.frame(&mut rig, Vec::new());
+        rig.app.noti_open = true;
+        rig.events.send(if expired {
+            ClientEvent::SessionExpired
+        } else {
+            ClientEvent::LoggedOut { reason: None }
+        });
+        rig.pump();
+        ui.frame(&mut rig, Vec::new());
+        rig.signed_in();
+        rig.pump();
+        ui.frame(&mut rig, Vec::new());
+        assert_eq!(!rig.app.noti_open, reset);
+    }
+}

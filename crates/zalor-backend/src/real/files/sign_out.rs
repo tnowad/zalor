@@ -300,9 +300,20 @@ pub(in crate::real) fn remove_temporary<P: Platform>(platform: &P) {
         empty(platform, &dir, true);
     }
     platform.sweep_temp();
+    // An export to Android's picker is written here first.
+    if let Ok(root) = platform.sync_root() {
+        empty(platform, &root.join("export-tmp"), true);
+    }
     if let Some(dir) = platform.reminder_dir() {
         remove_reminders(&dir);
     }
+}
+
+/// Whether the files of `uid` are noted to be removed ([`owe`], `zalor logout`). Blocks.
+pub(in crate::real) fn noted<P: Platform>(platform: &P, uid: &str) -> bool {
+    platform
+        .sync_root()
+        .is_ok_and(|root| plain(uid) && crate::cache::files(&root).noted(&root, uid))
 }
 
 /// Notes that the files of `uid` are to be removed, until [`run`] has removed them all. Blocks.
@@ -373,14 +384,19 @@ pub(in crate::real) fn retry<P: Platform>(platform: &P, signed_in: Option<&str>)
     }
 }
 
-/// `uid` is signed in again: its files are wanted. Blocks.
-pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
-    if let Ok(root) = platform.sync_root()
-        && plain(uid)
-    {
-        remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
-        crate::cache::signed_in(&root, uid);
+/// `uid` is signed in again: its files are wanted. Returns false if the note of an earlier
+/// sign-out cannot be removed; it is then told apart from a later one. Blocks.
+#[must_use]
+pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) -> bool {
+    let Ok(root) = platform.sync_root() else {
+        return true;
+    };
+    if !plain(uid) {
+        return true;
     }
+    remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
+    crate::cache::signed_in(&root, uid);
+    crate::cache::files(&root).outlive_note(&root, uid)
 }
 
 #[cfg(test)]

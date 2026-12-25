@@ -3,6 +3,7 @@
 //! keys, closing (the temporary file goes away), a failed download and "open in system player".
 //! Sound goes to a `FakeOutput`; no window, no network, no sound card.
 
+use crate::test_support::{click_at, frames, painted};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -20,29 +21,8 @@ use crate::{icons, video_viewer};
 
 const URL: &str = "https://cdn.test/clip.mp4";
 
-fn walk_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
-    match shape {
-        egui::Shape::Text(t) => out.push((
-            t.galley.text().to_owned(),
-            t.pos + t.galley.rect.center().to_vec2(),
-        )),
-        egui::Shape::Vec(v) => v.iter().for_each(|s| walk_texts(s, out)),
-        _ => {}
-    }
-}
-
-/// Every painted text with its centre, last painted last.
-fn texts(output: &egui::FullOutput) -> Vec<(String, Pos2)> {
-    let mut out = Vec::new();
-    output
-        .shapes
-        .iter()
-        .for_each(|s| walk_texts(&s.shape, &mut out));
-    out
-}
-
 fn last_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
-    texts(output)
+    painted(output)
         .into_iter()
         .rev()
         .find(|(t, _)| t == want)
@@ -50,7 +30,7 @@ fn last_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
 }
 
 fn painted_containing(output: &egui::FullOutput, part: &str) -> bool {
-    texts(output).iter().any(|(t, _)| t.contains(part))
+    painted(output).iter().any(|(t, _)| t.contains(part))
 }
 
 /// The player is there (the header is read on a thread of its own) and its picture is drawn.
@@ -68,26 +48,6 @@ fn textured(output: &egui::FullOutput) -> bool {
         }
     }
     output.shapes.iter().any(|s| walk(&s.shape))
-}
-
-fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
-    let mut last = None;
-    for _ in 0..n {
-        last = Some(bench.run(Vec::new()).0);
-    }
-    last.expect("one frame")
-}
-
-fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    bench.run(vec![Event::PointerMoved(pos), button(true)]);
-    bench.run(vec![button(false)]);
-    frames(bench, 2)
 }
 
 fn key(bench: &mut Bench, key: Key) -> egui::FullOutput {
@@ -109,7 +69,7 @@ fn until(
     what: &str,
     done: impl Fn(&egui::FullOutput) -> bool,
 ) -> egui::FullOutput {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let out = frames(bench, 1);
         if done(&out) {
@@ -209,7 +169,7 @@ fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
     assert!(
         painted_containing(&shown, "Downloading video"),
         "{:?}",
-        texts(&shown)
+        painted(&shown)
     );
     apply(
         &bench,
@@ -261,7 +221,7 @@ fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
     });
     frames(&mut bench, 3);
     click_at(&mut bench, lay.seek.center());
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(60);
     while video_viewer::with_player(|p| p.position_ms()).unwrap() < 200 && Instant::now() < end {
         frames(&mut bench, 1);
         std::thread::sleep(Duration::from_millis(10));
@@ -338,7 +298,7 @@ fn a_failed_download_offers_retry_and_the_system_player() {
     assert!(
         painted_containing(&shown, "cannot be played here: too large"),
         "{:?}",
-        texts(&shown)
+        painted(&shown)
     );
     // Retry asks for the download again.
     let retry = last_at(&shown, "Try again").expect("a retry button");

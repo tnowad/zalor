@@ -8,7 +8,7 @@
 //!
 //! The process outlives the window: with close-to-tray on, closing the window destroys it (or, on
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
-//! `launch` returns only when the app quits (docs/stage2-ui.md §5).
+//! `launch` returns only when the app quits (docs/architecture.md).
 //!
 //! Window placement is saved in Settings and restored at startup; a start that never reaches its
 //! window leaves a marker behind, so the next one runs in safe mode ([`startup`]).
@@ -286,6 +286,10 @@ fn main() -> ExitCode {
         .as_deref()
         .map(settings::load)
         .unwrap_or_default();
+    // Wrong tries of the app lock survive a restart.
+    if !fake && let Some(dir) = &config_dir {
+        zalor_ui::app_lock_ui::keep_tries_in(dir);
+    }
     zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.

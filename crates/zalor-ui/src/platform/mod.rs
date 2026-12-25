@@ -31,7 +31,13 @@ pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod web_a11y;
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
+#[cfg(any(target_arch = "wasm32", test))]
+// Its callers are the web app; natively only the tests are.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub mod web_bridge;
 
 pub mod budget;
 pub mod outward;
@@ -96,6 +102,8 @@ pub trait Platform: Send + Sync {
     }
     /// Hands `text` to the app for `action`.
     fn text_action(&self, _action: outward::TextAction, _text: &str) {}
+    /// Deletes the copies that were handed to other apps: the account they are from left.
+    fn forget_handed_out(&self) {}
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
 }
@@ -119,6 +127,8 @@ pub struct Share {
     pub text: Option<String>,
     /// The chat the user picked in the system's share sheet (a direct share target).
     pub target: Option<ConvId>,
+    /// The app the system says the share comes from, when it says.
+    pub from: Option<String>,
 }
 
 zalo_redact::redacted_debug!(

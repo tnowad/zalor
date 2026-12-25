@@ -28,6 +28,22 @@ Bấm **Chấp nhận** hoặc **Từ chối**. Với cuộc gọi video, **Ch�
 
 Trong cuộc gọi nhóm, **Gọi lại** đổ chuông lần nữa cho người chưa vào.
 
+## Âm thanh, kết nối và ghi chú
+
+Trong cuộc gọi, bấm **Âm thanh và ghi chú**.
+
+- **Tắt tiếng mọi người cho tôi**: bạn không nghe ai. Người khác không được báo và vẫn nghe bạn.
+- **Nhấn để nói**: mic tắt cho đến khi bạn giữ phím cách hoặc nút **Giữ để nói**.
+- **Âm lượng trên máy này**: to hoặc nhỏ cho từng người, tối đa 200 %.
+- **Ghi chú**: chỉ lưu trên máy này, hiện cùng cuộc gọi trong **Lịch sử cuộc gọi**.
+- Đầu bảng cho biết kết nối ra sao (cuộc gọi hai người) và bạn có thể làm gì.
+
+## Chia sẻ màn hình
+
+Hình được chia sẻ thành màu đen khi có ô mật khẩu, trò chuyện ẩn hoặc khoá ứng dụng trên màn
+hình. Người khác thấy màn hình của bạn trễ một chút để việc tạm dừng kịp đến trước. Cửa sổ và thông báo của ứng dụng khác không được che, và trên Linux và Windows người khác
+không thấy con trỏ chuột của bạn.
+
 ## Lịch sử cuộc gọi
 
 Chọn **Công cụ** > **Lịch sử cuộc gọi** để xem các cuộc gọi cũ và **Gọi lại**. Trên điện thoại, vào **Cài đặt** > **Cuộc gọi**.

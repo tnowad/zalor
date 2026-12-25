@@ -290,3 +290,46 @@ pub(crate) fn rows(ui: &mut Ui, conv: &ConvId, entries: &[Entry]) {
 #[cfg(test)]
 #[path = "place_ui_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_place_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let conv = zalor_model::ConvId::new("u:2");
+        let mut core = model.lock();
+        core.apply(zalor_model::ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: zalor_model::IncomingMessage {
+                server_id: zalor_model::MsgId::new("p1"),
+                local_id: None,
+                sender: zalor_model::UserId::new("2"),
+                ts: zalor_model::Timestamp(1_700_000_100_000),
+                body: zalor_model::MessageBody::Location(zalor_model::Location {
+                    label: crate::test_support::LONG.into(),
+                    lat: "21.0285".into(),
+                    lng: "105.8542".into(),
+                    ..zalor_model::Location::default()
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let uid = core
+            .state()
+            .messages(&conv)
+            .and_then(|w| w.last())
+            .expect("it")
+            .uid;
+        let mut dialog = PlaceDialog {
+            conv: conv.clone(),
+            uid,
+            copied: false,
+        };
+        fits_a_finger("zalor-place", |ui| {
+            dialog.show(ui.ctx(), core.state(), &conv);
+        });
+    }
+}

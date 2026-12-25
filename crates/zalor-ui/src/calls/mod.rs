@@ -3,6 +3,7 @@
 pub(crate) mod call_bar;
 pub mod call_devices_ui;
 pub(crate) mod call_text;
+pub(crate) mod call_tools;
 pub(crate) mod device_test;
 pub(crate) mod group_call_add;
 pub(crate) mod history;

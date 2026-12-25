@@ -420,9 +420,17 @@ pub(super) fn start<T: Transport + 'static, P: super::Platform>(
         session.task_setting = Some(setting);
         // Not after sign-out: the removed session would come back.
         let fence = live.fence.clone();
-        let saved =
-            tokio::task::spawn_blocking(move || fence.write(|| platform.save_session(&session)))
-                .await;
+        let saved = tokio::task::spawn_blocking(move || {
+            // Nor after `zalor logout`, which the runner may not have seen yet.
+            fence.write(|| {
+                if crate::real::files::sign_out::noted(&*platform, &session.uid) {
+                    Ok(())
+                } else {
+                    platform.save_session(&session)
+                }
+            })
+        })
+        .await;
         if !matches!(saved, Ok(None | Some(Ok(())))) {
             log::warn!("cannot store the to-do setting in the session");
         }

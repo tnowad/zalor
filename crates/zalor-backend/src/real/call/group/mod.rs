@@ -127,14 +127,15 @@ pub(super) struct GroupAudio {
 }
 
 impl GroupAudio {
-    /// Mixes one 20 ms frame of every member.
-    fn mix(&mut self) -> Frame {
+    /// Mixes one 20 ms frame of every member, each as loud as chosen.
+    fn mix(&mut self, desk: &super::desk::Desk) -> Frame {
         let mut acc = [0i32; FRAME_SAMPLES];
         for (uid, r) in &mut self.members {
-            let f = r.pull();
+            let mut f = r.pull();
             if self.silenced.contains(uid) {
                 continue;
             }
+            desk.apply(*uid, &mut f);
             for (a, s) in acc.iter_mut().zip(f.iter()) {
                 *a += i32::from(*s);
             }
@@ -176,6 +177,8 @@ pub(super) struct GroupState {
     pub(super) share: GroupShare,
     /// The socket of the share peer.
     pub(super) share_socket: Option<tokio::net::UdpSocket>,
+    /// When the loss was last looked at.
+    sampled_at: Option<Instant>,
 }
 
 impl GroupState {
@@ -192,6 +195,7 @@ impl GroupState {
             max_share_kbps: None,
             share: GroupShare::Off,
             share_socket: None,
+            sampled_at: None,
         }
     }
 
@@ -601,6 +605,7 @@ impl<A: AudioIo> CallDriver<A> {
 
     /// One 20 ms step of a group call: our frame out, every member's mixed to the speaker.
     pub(super) fn group_audio_tick(&mut self, now: Instant) {
+        self.expire_talk(now);
         self.follow_network(now);
         let Some(g) = &mut self.group_state else {
             return;
@@ -613,12 +618,15 @@ impl<A: AudioIo> CallDriver<A> {
             return;
         };
         let mut noisy = false;
+        let muted = self.muted && !self.desk.talking;
+        let mut talked_muted = false;
         for _ in 0..3 {
             let Some(mut frame) = a.audio.mic.pop_frame() else {
                 break;
             };
             noisy |= a.audio.noise.push(&frame);
             a.audio.apm.capture(&mut frame);
+            talked_muted |= muted && self.desk.heard_while_muted(&frame);
             let level = if a.audio.sender.is_muted() {
                 127
             } else {
@@ -635,15 +643,32 @@ impl<A: AudioIo> CallDriver<A> {
             }
         }
         if a.audio.speaker.len() < 5 * FRAME_SAMPLES {
-            let mut mixed = a.mix();
+            let mut mixed = a.mix(&self.desk);
             if a.audio.boosted {
                 boost(&mut mixed);
             }
             a.audio.apm.render(&mixed);
             a.audio.speaker.push(&mixed);
         }
+        // Once a second: the loss of every member's stream (usually our own link) sets how we
+        // encode.
+        if g.sampled_at
+            .is_none_or(|t| now >= t + Duration::from_secs(1))
+        {
+            g.sampled_at = Some(now);
+            let (played, lost) = a.members.values().fold((0, 0), |sum, r| {
+                let s = r.stats();
+                (sum.0 + s.played, sum.1 + s.fec + s.concealed)
+            });
+            if let Some(loss) = a.audio.follow.missing(played, lost) {
+                a.audio.follow.apply(loss, &mut a.audio.sender);
+            }
+        }
         if noisy && !a.audio.boosted {
             self.offer_volume();
+        }
+        if talked_muted {
+            self.say_muted();
         }
     }
 

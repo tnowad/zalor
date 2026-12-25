@@ -130,6 +130,12 @@ impl Deck {
         self.now_playing().and(self.player.remote())
     }
 
+    /// The address of the message in the player, and the chat it was started from.
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn playing_from(&self) -> Option<(&str, Option<&zalor_model::ConvId>)> {
+        Some((self.active.as_deref()?, self.origin.as_ref()))
+    }
+
     /// Pauses what plays (a call started).
     pub fn pause(&mut self) {
         // Nor does one still being fetched start by itself later.

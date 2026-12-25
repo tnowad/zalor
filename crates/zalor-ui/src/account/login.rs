@@ -1,4 +1,4 @@
-//! QR login screen (docs/ui-reference.md §2 S1, §5 step 13): the zalor icon and wordmark above
+//! QR login screen (docs/ui-reference.md §2 S1): the zalor icon and wordmark above
 //! a card with the QR code in a frame and the login state under it.
 
 use crate::components::scroll::finger_scroll;
@@ -230,11 +230,7 @@ impl LoginScreen {
             Session::QrLogin(login) => {
                 action = self.qr(ui, login, now);
                 ui.add_space(space::M);
-                if Button::text(t("password.title"))
-                    .full_width()
-                    .show(ui)
-                    .clicked()
-                {
+                if Button::text(t("password.title")).show(ui).clicked() {
                     // A forgotten password is not kept from last time.
                     self.password = crate::password_ui::PasswordInput::default();
                     action = Some(LoginAction::OpenPassword);

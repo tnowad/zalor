@@ -376,6 +376,7 @@ pub(crate) fn start(
         .account()
         .map(|a| a.user_id.as_str().to_owned());
     prefs.switch_account(cached.as_deref());
+    zalor_ui::app_lock_ui::keep_tries_in(dir);
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
     i18n::set_language(prefs.effective_language());

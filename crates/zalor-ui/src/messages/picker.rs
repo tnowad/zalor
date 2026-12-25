@@ -79,7 +79,16 @@ pub fn list(
     let p = theme::palette(ui);
     let mut clicked = None;
     // In a short window the list gives the dialog's buttons room.
-    let row_height = size::ROW;
+    // A name over a detail takes what they are tall with the text of now.
+    let (above, below) = ui.fonts_mut(|f| {
+        (
+            f.row_height(&theme::regular(text::BODY)),
+            f.row_height(&theme::regular(text::CAPTION)),
+        )
+    });
+    let row_height = size::ROW.max(above + below + 6.0);
+    // How far from the middle the two lines sit: 8 and 9 points at the usual size.
+    let (up, down) = ((below / 2.0).max(8.0), (above / 2.0).max(9.0));
     let room = ui.ctx().content_rect().height() - 260.0;
     let scrolled = ScrollArea::vertical()
         .id_salt(salt)
@@ -132,9 +141,9 @@ pub fn list(
                 if row.detail.is_empty() {
                     line(mid, &row.name, name, p.text);
                 } else {
-                    line(mid - 8.0, &row.name, name, p.text);
+                    line(mid - up, &row.name, name, p.text);
                     let small = theme::regular(text::CAPTION);
-                    line(mid + 9.0, &row.detail, small, p.text_secondary);
+                    line(mid + down, &row.detail, small, p.text_secondary);
                 }
                 if response.clicked() {
                     clicked = Some(row.key.clone());

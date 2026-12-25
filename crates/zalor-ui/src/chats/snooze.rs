@@ -134,63 +134,48 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
     } else {
         t("snooze.chat_title")
     };
-    let (chosen, closed) = modal::show(ctx, "zalor-snooze", title, 360.0, true, |ui| {
-        let mut chosen = None;
-        dialog::body(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = space::M;
-            let note = if open.msg.is_some() {
-                t("snooze.message_note")
-            } else {
-                t("snooze.chat_note")
-            };
-            let p = crate::theme::palette(ui);
-            let note = RichText::new(note)
-                .size(crate::theme::scaled(text::CAPTION))
-                .color(p.text_secondary);
-            ui.add(egui::Label::new(note).wrap());
-            for preset in Preset::ALL {
-                let Some(at) = local.and_then(|now| preset.at(now)).and_then(from_local) else {
-                    continue;
+    // The typed time and its button stay in view; the presets scroll on a low screen.
+    let message = open.msg.is_some();
+    let mut preset = None;
+    let (own, closed) = modal::show_form(
+        ctx,
+        "zalor-snooze",
+        title,
+        360.0,
+        true,
+        &mut open,
+        |ui, _| {
+            let mut chosen = None;
+            dialog::body(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = space::M;
+                let note = if message {
+                    t("snooze.message_note")
+                } else {
+                    t("snooze.chat_note")
                 };
-                let label = tf(
-                    "snooze.preset",
-                    &[("name", t(preset.key())), ("time", &when(at))],
-                );
-                if Button::secondary(&label).full_width().show(ui).clicked() {
-                    chosen = Some(at);
-                }
-            }
-            ui.label(t("snooze.own_time"));
-            // Enter in either field sets the typed time, as the button does.
-            let mut entered = false;
-            ui.horizontal_wrapped(|ui| {
-                let height = input_mode::target(ui.ctx(), size::CONTROL);
-                ui.allocate_ui(egui::vec2(130.0, height), |ui| {
-                    let field = TextField::new("zalor-snooze-date", &mut open.date)
-                        .hint("dd/mm/yyyy")
-                        .kind(Kind::Date)
-                        .show(ui);
-                    entered |= crate::components::text_field::entered(ui, &field);
-                });
-                ui.allocate_ui(egui::vec2(80.0, height), |ui| {
-                    let field = TextField::new("zalor-snooze-time", &mut open.time)
-                        .hint("HH:MM")
-                        .kind(Kind::Time)
-                        .show(ui);
-                    entered |= crate::components::text_field::entered(ui, &field);
-                });
-                if Button::primary(t("snooze.set"))
-                    .enabled(typed.is_some())
-                    .show(ui)
-                    .clicked()
-                    || entered
-                {
-                    chosen = typed;
+                let p = crate::theme::palette(ui);
+                let note = RichText::new(note)
+                    .size(crate::theme::scaled(text::CAPTION))
+                    .color(p.text_secondary);
+                ui.add(egui::Label::new(note).wrap());
+                for preset in Preset::ALL {
+                    let Some(at) = local.and_then(|now| preset.at(now)).and_then(from_local) else {
+                        continue;
+                    };
+                    let label = tf(
+                        "snooze.preset",
+                        &[("name", t(preset.key())), ("time", &when(at))],
+                    );
+                    if Button::secondary(&label).full_width().show(ui).clicked() {
+                        chosen = Some(at);
+                    }
                 }
             });
-        });
-        chosen
-    });
+            preset = chosen;
+        },
+        |ui, open| own_time(ui, open, typed),
+    );
+    let chosen = preset.or(own);
     if let Some(until) = chosen {
         apply(ctx, core, &open, until);
     }
@@ -201,6 +186,43 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
             d.insert_temp(open_id(), Some(open));
         }
     });
+}
+
+/// The typed date and time with their button; the time asked for, if any.
+fn own_time(ui: &mut egui::Ui, open: &mut Open, typed: Option<Timestamp>) -> Option<Timestamp> {
+    let mut chosen = None;
+    dialog::body(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = space::M;
+        ui.label(t("snooze.own_time"));
+        // Enter in either field sets the typed time, as the button does.
+        let mut entered = false;
+        ui.horizontal_wrapped(|ui| {
+            let height = input_mode::target(ui.ctx(), size::CONTROL);
+            ui.allocate_ui(egui::vec2(130.0, height), |ui| {
+                let field = TextField::new("zalor-snooze-date", &mut open.date)
+                    .hint("dd/mm/yyyy")
+                    .kind(Kind::Date)
+                    .show(ui);
+                entered |= crate::components::text_field::entered(ui, &field);
+            });
+            ui.allocate_ui(egui::vec2(80.0, height), |ui| {
+                let field = TextField::new("zalor-snooze-time", &mut open.time)
+                    .hint("HH:MM")
+                    .kind(Kind::Time)
+                    .show(ui);
+                entered |= crate::components::text_field::entered(ui, &field);
+            });
+            if Button::primary(t("snooze.set"))
+                .enabled(typed.is_some())
+                .show(ui)
+                .clicked()
+                || entered
+            {
+                chosen = typed;
+            }
+        });
+    });
+    chosen
 }
 
 fn apply(ctx: &Context, core: &mut ModelCore, open: &Open, until: Timestamp) {
@@ -335,5 +357,27 @@ pub(crate) mod tests {
         assert_eq!(Preset::NextWeek.at(now), Some(at(28, 8, 0)));
         // From a Monday it is the one after.
         assert_eq!(Preset::NextWeek.at(at(21, 7, 0)), Some(at(28, 8, 0)));
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn snoozing_fits() {
+        let (model, _commands) = crate::test_support::chats();
+        let mut core = model.lock();
+        fits_a_finger("zalor-snooze", |ui| {
+            if ui
+                .ctx()
+                .data(|d| d.get_temp::<Option<Open>>(open_id()))
+                .is_none()
+            {
+                request(ui.ctx(), zalor_model::ConvId::new("u:2"), None);
+            }
+            show(ui.ctx(), &mut core);
+        });
     }
 }

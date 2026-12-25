@@ -107,7 +107,7 @@ pub(super) fn item(
         ui.add_space(space::M);
         ui.label(
             RichText::new(why(item))
-                .size(text::CAPTION)
+                .size(crate::theme::scaled(text::CAPTION))
                 .color(p.text_secondary),
         );
     });

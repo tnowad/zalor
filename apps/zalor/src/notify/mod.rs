@@ -87,6 +87,8 @@ enum Msg {
     Unread(Arc<[ConvId]>),
     /// The app lock engaged.
     Locked,
+    /// The account signed out.
+    SignedOut,
     /// A new version, to say so once.
     Update(String),
     /// Messages recalled, deleted or disappeared.
@@ -124,6 +126,11 @@ impl Notifier {
     /// The app lock engaged: nothing shown before it stays readable.
     pub fn locked(&self) {
         let _ = self.tx.send(Msg::Locked);
+    }
+
+    /// The account signed out: nothing of it stays on screen or waits to be shown.
+    pub fn signed_out(&self) {
+        let _ = self.tx.send(Msg::SignedOut);
     }
 
     /// Says that `version` is out.
@@ -212,6 +219,17 @@ fn run(
                 for notice in &ringing {
                     toaster.hide_caller(notice);
                 }
+                Vec::new()
+            }
+            Some(Msg::SignedOut) => {
+                coalescer.clear();
+                toaster.ring(None);
+                toaster.close_all();
+                on_screen.clear();
+                for notice in ringing.drain(..) {
+                    toaster.hide_caller(&notice);
+                }
+                unread = Arc::default();
                 Vec::new()
             }
             Some(Msg::Update(version)) => {
@@ -403,6 +421,47 @@ mod tests {
             );
         }
         assert!(toast.is_private());
+    }
+
+    #[test]
+    fn with_previews_off_no_notice_with_a_messages_words_shows_them() {
+        let secret = notice("d1", "⏰ mật khẩu là 1234");
+        let snooze = MessageNotice {
+            kind: NoticeKind::Snooze,
+            reminder: true,
+            ..secret.clone()
+        };
+        let reminder = MessageNotice {
+            reminder: true,
+            ..secret.clone()
+        };
+        let request = MessageNotice {
+            request: true,
+            ..secret.clone()
+        };
+        for latest in [secret, snooze, reminder, request] {
+            for count in [1, 3] {
+                let toast = Toast::Conversation {
+                    latest: latest.clone(),
+                    count,
+                };
+                let (title, body) = toast.content(false);
+                assert!(!title.contains("1234") && !body.contains("1234"), "{body}");
+            }
+        }
+        // Made of names, an emoji or counts, never of a message's words.
+        for kind in [
+            NoticeKind::Reaction,
+            NoticeKind::Birthday,
+            NoticeKind::CatchUp,
+        ] {
+            let latest = MessageNotice {
+                kind,
+                ..notice("d1", "made here")
+            };
+            let toast = Toast::Conversation { latest, count: 1 };
+            assert_eq!(toast.content(false).1, "made here");
+        }
     }
 
     #[test]
@@ -905,5 +964,7 @@ mod tests {
         notifier.locked();
         wait_for(|| *all.0.lock().unwrap() == 1);
         assert_eq!(*all.0.lock().unwrap(), 1);
+        notifier.signed_out();
+        wait_for(|| *all.0.lock().unwrap() == 2);
     }
 }

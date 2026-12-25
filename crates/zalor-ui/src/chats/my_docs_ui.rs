@@ -761,3 +761,17 @@ mod tests {
         assert!(s.is_empty());
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn deleting_documents_fits() {
+        let mut docs = MyDocs::default();
+        fits_a_finger("my-docs-delete", |ui| {
+            docs.confirm(ui, &[], &mut Vec::new());
+        });
+    }
+}

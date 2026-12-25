@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use zalor_model::storage::{FilePrefs, OpenCheck};
+use zalor_model::storage::{FilePrefs, keeps_name_in_export};
 use zalor_model::{AttachmentKind, MessageBody, sharing};
 
 use crate::{Include, Source};
@@ -75,7 +75,7 @@ pub fn safe_name(name: &str) -> String {
         stem.to_owned()
     } else if WEB.contains(&lower.as_str()) {
         format!("{stem}.{ext}.txt")
-    } else if FilePrefs::default().open_check(clean) == OpenCheck::Open {
+    } else if keeps_name_in_export(&lower) {
         format!("{stem}.{ext}")
     } else {
         format!("{stem}.{ext}.bin")

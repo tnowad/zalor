@@ -97,6 +97,10 @@ impl State {
             ClientEvent::OutboxRemoved { local_id, removed } => {
                 self.outbox_removed(local_id, removed);
             }
+            ClientEvent::LocalIdChanged { conv, from, to } => {
+                self.local_id_changed(&conv, from, to);
+            }
+            ClientEvent::OutboxNotSaved => self.outbox_not_saved(),
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
                     self.put_profile(p, true);
@@ -329,6 +333,7 @@ impl State {
         self.redial = None;
         self.member_outcomes = None;
         self.volume_offer = None;
+        self.desk = super::call_desk::CallDesk::default();
         self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
@@ -354,6 +359,7 @@ impl State {
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();
+        self.notes.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
         self.outbox = crate::outbox::Outbox::default();
@@ -445,6 +451,8 @@ impl State {
                 | ClientEvent::Outbox(_)
                 | ClientEvent::OutboxTaken { .. }
                 | ClientEvent::OutboxRemoved { .. }
+                | ClientEvent::LocalIdChanged { .. }
+                | ClientEvent::OutboxNotSaved
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::SearchWordsLoaded(_)

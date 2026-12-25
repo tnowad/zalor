@@ -239,6 +239,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         preview_direct,
         preview_groups,
         desktop_search,
+        desktop_search_previews,
         lock_with_screen,
         pictures_from_anywhere,
         // This account's own only.
@@ -308,6 +309,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         preview_direct: kept.preview_direct && preview_direct,
         preview_groups: kept.preview_groups && preview_groups,
         desktop_search: kept.desktop_search && desktop_search,
+        desktop_search_previews: kept.desktop_search_previews && desktop_search_previews,
         lock_with_screen: kept.lock_with_screen || lock_with_screen,
         pictures_from_anywhere: kept.pictures_from_anywhere && pictures_from_anywhere,
         ..kept.clone()

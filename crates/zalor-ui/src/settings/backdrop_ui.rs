@@ -323,3 +323,20 @@ mod tests {
         assert_eq!(prefs.look.backdrop, Backdrop::Default);
     }
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    use crate::responsive_tests::fits_a_finger;
+
+    #[test]
+    fn the_backdrop_picker_fits() {
+        let mut prefs = AppPrefs::default();
+        fits_a_finger("zalor-backdrop", |ui| {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(want_id(), Some(zalor_model::ConvId::new("u:2")));
+            });
+            show(ui.ctx(), &mut prefs);
+        });
+    }
+}

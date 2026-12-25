@@ -89,6 +89,7 @@ pub(super) fn item(conv: &str, id: u64, text: &str, state: Saved) -> Item {
         chosen: None,
         state,
         or_else: None,
+        cancelled: Vec::new(),
         payload: Payload::Text(text.into()),
     }
 }

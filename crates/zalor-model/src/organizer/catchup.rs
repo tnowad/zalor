@@ -26,7 +26,7 @@ pub struct Use {
 }
 
 impl Use {
-    /// The score at `now`: halved for every [`HALF_LIFE_MS`] since the last use.
+    /// The score at `now`: halved for every `HALF_LIFE_MS` since the last use.
     pub fn at(self, now: i64) -> u64 {
         let age = now.saturating_sub(self.last).max(0);
         let halves = u32::try_from(age / HALF_LIFE_MS).unwrap_or(u32::MAX);
