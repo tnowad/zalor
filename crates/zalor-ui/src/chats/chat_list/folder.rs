@@ -111,9 +111,25 @@ fn menu_items(
     stays: bool,
     action: &mut Option<FolderAction>,
 ) {
-    let p = theme::palette(ui);
-    let mut item = |ui: &mut Ui, label: egui::WidgetText, chosen: FolderAction| {
-        if ui.button(label).clicked() {
+    let mut item = |ui: &mut Ui, label: &str, chosen: FolderAction| {
+        let clicked = match chosen {
+            FolderAction::DeleteAll => crate::components::menu::danger(ui, crate::icons::X, label),
+            FolderAction::Pin(_) => {
+                crate::components::menu::entry(ui, crate::icons::PUSH_PIN, label)
+            }
+            FolderAction::MarkAllRead => {
+                crate::components::menu::entry(ui, crate::icons::CHECKS, label)
+            }
+            FolderAction::TurnOff => {
+                crate::components::menu::entry(ui, crate::icons::BELL_SLASH, label)
+            }
+            FolderAction::ArchiveStays(_) => {
+                crate::components::menu::entry(ui, crate::icons::DOWNLOAD_SIMPLE, label)
+            }
+            _ => crate::components::menu::entry(ui, crate::icons::ALARM, label),
+        }
+        .clicked();
+        if clicked {
             *action = Some(chosen);
             ui.close();
         }
@@ -124,20 +140,15 @@ fn menu_items(
         } else {
             "mediabox.pin"
         };
-        item(ui, t(pin).into(), FolderAction::Pin(!pinned));
+        item(ui, t(pin), FolderAction::Pin(!pinned));
     }
-    item(
-        ui,
-        t("list.mark_all_read").into(),
-        FolderAction::MarkAllRead,
-    );
+    item(ui, t("list.mark_all_read"), FolderAction::MarkAllRead);
     if folder == Folder::MediaBox {
-        item(ui, t("mediabox.turn_off").into(), FolderAction::TurnOff);
+        item(ui, t("mediabox.turn_off"), FolderAction::TurnOff);
     }
     match folder {
         Folder::Strangers | Folder::MediaBox => {
-            let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
-            item(ui, delete.into(), FolderAction::DeleteAll);
+            item(ui, t("list.delete_all"), FolderAction::DeleteAll);
         }
         Folder::Archive => {
             let key = if stays {
@@ -145,9 +156,9 @@ fn menu_items(
             } else {
                 "archive.make_stay"
             };
-            item(ui, t(key).into(), FolderAction::ArchiveStays(!stays));
+            item(ui, t(key), FolderAction::ArchiveStays(!stays));
         }
-        Folder::Snoozed => item(ui, t("snooze.cancel_all").into(), FolderAction::Unsnooze),
+        Folder::Snoozed => item(ui, t("snooze.cancel_all"), FolderAction::Unsnooze),
     }
 }
 

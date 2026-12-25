@@ -529,9 +529,13 @@ fn header_buttons(
             crate::components::menu_body(ui, |ui| {
                 for &tool in &tools.more {
                     let look = tool_look(tool, state, direct, restricted, chrome);
-                    let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
-                        .selected(look.active);
-                    if ui.add_enabled(look.enabled, entry).clicked() {
+                    let clicked = ui
+                        .add_enabled_ui(look.enabled, |ui| {
+                            crate::components::menu::toggle(ui, look.active, look.icon, &look.label)
+                                .clicked()
+                        })
+                        .inner;
+                    if clicked {
                         actions.push(tool.action());
                         ui.close();
                     }

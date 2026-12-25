@@ -335,7 +335,7 @@ fn open_details(bench: &mut Bench) -> egui::FullOutput {
         .expect("the header's More button")
         .2;
     click_at(bench, more.center());
-    let entry = format!("{}  {}", icons::SIDEBAR_SIMPLE, t("conv.show_info"));
+    let entry = t("conv.show_info").to_owned();
     click(bench, &entry)
 }
 

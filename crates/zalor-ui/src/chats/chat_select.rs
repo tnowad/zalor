@@ -153,7 +153,9 @@ impl Selection {
                             .map(|l| (Some(l.id), l.text.as_str()))
                             .chain([(None, t("select.no_label"))]);
                         for (id, text) in labels {
-                            if ui.button(text).clicked() {
+                            if crate::components::menu::entry(ui, crate::icons::TAG_SIMPLE, text)
+                                .clicked()
+                            {
                                 out.push(ListIntent::Bulk(Bulk::Label(id), chosen.clone()));
                                 done = true;
                                 ui.close();
@@ -352,7 +354,7 @@ fn mute_and_folder_menus(
     if !state.arrangement().folders.is_empty() {
         bar_menu(ui, "folders.add_to", any, |ui| {
             for f in &state.arrangement().folders {
-                if ui.button(&f.name).clicked() {
+                if crate::components::menu::entry(ui, crate::icons::FOLDER, &f.name).clicked() {
                     let bulk = Bulk::Folder(f.id, true);
                     out.push(ListIntent::Bulk(bulk, chosen.to_vec()));
                     done = true;

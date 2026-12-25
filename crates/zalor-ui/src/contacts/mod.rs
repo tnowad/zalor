@@ -39,7 +39,7 @@ use zalor_model::{ConvId, Profile, State, UserId, direct_conv_id};
 
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
-use crate::{avatar, icons, input_mode, theme};
+use crate::{avatar, icons, theme};
 
 /// A nav entry of the contacts screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -510,11 +510,14 @@ impl ContactsView {
                                 t("profile.hide_diary")
                             };
                             let mut menu = vec![
-                                (t("contacts.profile"), false),
-                                (block, !blocked),
-                                (diary, false),
+                                (icons::USER, t("contacts.profile"), false),
+                                (icons::LOCK, block, !blocked),
+                                (icons::IMAGE, diary, false),
                             ];
-                            menu.extend(labels.iter().map(|l| (l.as_str(), false)));
+                            let tags = labels
+                                .iter()
+                                .map(|l| (icons::TAG_SIMPLE, l.as_str(), false));
+                            menu.extend(tags);
                             let paint = |ui: &Ui, center: Pos2| {
                                 avatar::show(
                                     ui,
@@ -768,27 +771,28 @@ pub(crate) fn page(
         .show(ui, |ui| body(ui, p));
 }
 
-/// The "…" button of a row and its menu of `(label, destructive)` entries. Returns the index of
+/// The "…" button of a row and its menu of `(icon, label, destructive)` entries. Returns the index of
 /// the entry chosen.
-fn more_menu(ui: &mut Ui, menu: &[(&str, bool)]) -> Option<usize> {
-    let p = theme::palette(ui);
+fn more_menu(ui: &mut Ui, menu: &[(&str, &str, bool)]) -> Option<usize> {
     let response = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
     let mut chosen = None;
     egui::Popup::menu(&response)
         .align(egui::RectAlign::BOTTOM_END)
         .show(|ui| {
             ui.set_min_width(160.0);
-            let height = input_mode::target(ui.ctx(), 28.0);
-            for (i, &(label, danger)) in menu.iter().enumerate() {
-                let color = if danger { p.error } else { p.text };
-                let button = egui::Button::new(egui::RichText::new(label).color(color))
-                    .frame(false)
-                    .min_size(vec2(ui.available_width(), height));
-                if ui.add(button).clicked() {
-                    chosen = Some(i);
-                    ui.close();
+            crate::components::menu_body(ui, |ui| {
+                for (i, &(icon, label, danger)) in menu.iter().enumerate() {
+                    let entry = if danger {
+                        crate::components::menu::danger(ui, icon, label)
+                    } else {
+                        crate::components::menu::entry(ui, icon, label)
+                    };
+                    if entry.clicked() {
+                        chosen = Some(i);
+                        ui.close();
+                    }
                 }
-            }
+            });
         });
     chosen
 }

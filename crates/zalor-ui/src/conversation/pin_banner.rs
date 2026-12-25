@@ -201,12 +201,10 @@ fn pin_row(
                 crate::components::menu_body(ui, |ui| {
                     to_top_item(ui, state, conv, pin, &mut actions);
                     // A group may reserve pinning to its owner and admins (`setTopicOnly`).
-                    if ui
-                        .add_enabled(
-                            state.may(conv, zalor_model::group_admin::Action::PinMessage),
-                            egui::Button::new(format!("{} {}", icons::PUSH_PIN, t("info.unpin"))),
-                        )
-                        .on_disabled_hover_text(t("gadmin.err_permission"))
+                    let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
+                    let why = t("gadmin.err_permission");
+                    let unpin = t("info.unpin");
+                    if crate::components::menu::entry_if(ui, may, icons::PUSH_PIN, unpin, why)
                         .clicked()
                     {
                         actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
@@ -247,10 +245,14 @@ fn to_top_item(
             .is_some_and(|first| first.msg != pin.msg);
     let may = state.may(conv, zalor_model::group_admin::Action::PinMessage);
     if movable
-        && ui
-            .add_enabled(may, egui::Button::new(t("pin.to_top")))
-            .on_disabled_hover_text(t("gadmin.err_permission"))
-            .clicked()
+        && crate::components::menu::entry_if(
+            ui,
+            may,
+            icons::CARET_DOUBLE_UP,
+            t("pin.to_top"),
+            t("gadmin.err_permission"),
+        )
+        .clicked()
     {
         actions.push(RowAction::Pin(PinAction::ToTop(pin.msg.clone())));
         ui.close();

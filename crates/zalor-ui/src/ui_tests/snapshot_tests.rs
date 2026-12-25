@@ -521,12 +521,8 @@ fn snapshot_new_screens() {
 /// unencrypted, it is said: in a line of the dialog, or asked first.
 #[test]
 fn copying_out_of_an_encrypted_chat_is_said() {
-    let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
-    let forward = format!(
-        "{} {}",
-        crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
-        crate::i18n::t("chat.forward")
-    );
+    let pin = crate::i18n::t("msg.pin").to_owned();
+    let forward = crate::i18n::t("chat.forward").to_owned();
     for (name, item, line) in [
         ("task", crate::i18n::t("todo.assign"), "e2ee.copy_task"),
         (
@@ -562,12 +558,8 @@ fn copying_out_of_an_encrypted_chat_is_said() {
 /// Nothing leaves an encrypted chat before the person agrees, and Cancel sends nothing.
 #[test]
 fn leaving_encryption_waits_for_a_yes() {
-    let forward = format!(
-        "{} {}",
-        crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
-        crate::i18n::t("chat.forward")
-    );
-    let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
+    let forward = crate::i18n::t("chat.forward").to_owned();
+    let pin = crate::i18n::t("msg.pin").to_owned();
     let cloud = crate::i18n::t("msg.save_to_my_docs").to_owned();
     for (item, confirm) in [
         (forward.as_str(), "chat.forward"),
@@ -799,12 +791,8 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
         "cloud" => t("msg.save_to_my_docs").to_owned(),
         "task" => t("todo.assign").to_owned(),
         "reminder" => t("tools.create_reminder").to_owned(),
-        "pin" => format!("{} {}", crate::icons::PUSH_PIN, t("msg.pin")),
-        "forward" => format!(
-            "{} {}",
-            crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
-            t("chat.forward")
-        ),
+        "pin" => t("msg.pin").to_owned(),
+        "forward" => t("chat.forward").to_owned(),
         _ => return shell,
     };
     // The bubble, not the chat list's preview, which shows the same words or not by the time
