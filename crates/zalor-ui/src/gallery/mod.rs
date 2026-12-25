@@ -5,6 +5,8 @@ mod dialogs;
 mod grid;
 mod prefs;
 mod similar_ui;
+#[cfg(test)]
+pub(crate) use similar_ui::LOOKED;
 mod view;
 mod worker;
 
@@ -171,6 +173,15 @@ impl Gallery {
 
     /// Do not wait out the held deletion: what was shown as deleted must not come back
     /// because the window was closed. Acted on by the next [`Self::drive`].
+    pub(crate) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn counted(&self) -> (usize, Option<usize>) {
+        (self.counts.sent, self.count)
+    }
+
     pub(crate) fn flush(&mut self) {
         self.flush = self.pending.is_some();
     }

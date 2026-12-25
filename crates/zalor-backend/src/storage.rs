@@ -1498,6 +1498,37 @@ mod tests {
         assert_eq!(status.report.unwrap().other_account_count, 0);
     }
 
+    #[test]
+    fn duplicates_leave_one_copy_however_often_the_review_asks() {
+        let root = TempDir::new("zalor-storage-copies");
+        let d = dirs(&root);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        let mut index = DownloadIndex::default();
+        for name in ["a", "b", "c"] {
+            put(&kept.join(name), 10);
+            index.record(name, &kept.join(name), 10, false, now_ms());
+        }
+        download_index::save(&d.data, "me", &index);
+        let group = |remove: &[&str], keep: &[&str], exact| CopyGroup {
+            exact,
+            remove: remove.iter().map(|s| (*s).to_owned()).collect(),
+            keep: keep.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let there = || {
+            ["a", "b", "c"]
+                .into_iter()
+                .filter(|n| kept.join(n).exists())
+                .collect::<Vec<_>>()
+        };
+        delete_copies(&d, "me", &[group(&["b"], &["a"], true)]).unwrap();
+        assert_eq!(there(), ["a", "c"]);
+        // An old review: what it kept is gone, so one of what it removes stays.
+        delete_copies(&d, "me", &[group(&["a", "c"], &["b"], true)]).unwrap();
+        assert_eq!(there(), ["a"]);
+        delete_copies(&d, "me", &[group(&["a"], &["c"], false)]).unwrap();
+        assert_eq!(there(), ["a"]);
+    }
+
     /// An index from before names were unique per entry: two URLs on one file. Deleting the
     /// stale one leaves the file of the other.
     #[test]

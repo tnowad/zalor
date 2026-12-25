@@ -99,6 +99,9 @@ mod imp {
         /// Keeps the result back, as a slow thread would.
         #[cfg(test)]
         pub(crate) held: bool,
+        /// How many jobs it was given.
+        #[cfg(test)]
+        pub(crate) sent: usize,
     }
 
     impl<T> Default for Worker<T> {
@@ -107,12 +110,18 @@ mod imp {
                 done: None,
                 #[cfg(test)]
                 held: false,
+                #[cfg(test)]
+                sent: 0,
             }
         }
     }
 
     impl<T> Worker<T> {
         pub(crate) fn send(&mut self, job: Job<T>) {
+            #[cfg(test)]
+            {
+                self.sent += 1;
+            }
             self.done = Some(job());
         }
 

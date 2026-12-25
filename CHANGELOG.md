@@ -45,8 +45,12 @@
   and people can be left out, and a daily notification is off unless switched on (desktop only).
 - "Find similar pictures" compares downloaded pictures and removes only what you confirm.
 - On the narrowest screens Cloud storage moves from the bottom bar into the gallery.
-- Forwarding or deleting an old message kept only in the history on this device may be refused
-  as "not loaded" until its chat is opened.
+- Deleting and forwarding say beforehand which messages are only in this device's history and
+  cannot be done from the gallery until their chat has been opened.
+- Forwarding and saving wait until it is known which chats block sharing.
+- Removing look-alike pictures can be undone, and always leaves a readable copy.
+- The daily notification keeps to do-not-disturb, busy mode, muted chats and daytime hours.
+- The list is made in the background, so a very long gallery does not stall the window.
 
 ### Places
 - A received place is a card with its name, address and coordinates, and a dialog that copies

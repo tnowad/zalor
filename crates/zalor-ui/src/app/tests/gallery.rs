@@ -1,5 +1,8 @@
 //! The gallery in the whole app: what it must never show or send.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use zalor_model::app_lock::{LockEntry, LockStore};
 use zalor_model::gallery::{
     Checked, GalleryCommand, GalleryEvent, GalleryIndex, GalleryItem, GalleryKind, SimilarGroup,
@@ -329,6 +332,226 @@ fn on_this_day_can_leave_a_chat_out() {
     assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 1);
     prefs.left_out_people.insert(UserId::new("lan"));
     assert_eq!(crate::gallery::memories(core.state(), &prefs, today), 0);
+}
+
+/// The notification switched on, for a picture of a year ago today.
+fn notifying(setup: impl FnOnce(&mut crate::app::UiApp)) -> Screen {
+    let mut s = gallery(1000.0);
+    let year_ago = chrono::Local::now()
+        .checked_sub_months(chrono::Months::new(12))
+        .unwrap()
+        .timestamp_millis();
+    received(&s, CONV, "year", year_ago, photo(9));
+    setup(&mut s.rig.app);
+    let prefs = std::sync::Arc::make_mut(&mut s.rig.app.app_prefs.gallery);
+    prefs.notify = true;
+    s.rig.app.app_prefs.notify.enabled = true;
+    // The history has answered.
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Loaded {
+            index: Box::default(),
+            truncated: false,
+        }));
+    s.settle();
+    s
+}
+
+#[test]
+fn with_nothing_to_tell_the_gallery_is_not_listed_every_frame() {
+    let mut s = notifying(|app| {
+        std::sync::Arc::make_mut(&mut app.app_prefs.gallery)
+            .left_out_people
+            .insert(UserId::new("lan"));
+    });
+    wait(&mut s);
+    assert_eq!(s.rig.app.gallery.counted(), (1, Some(0)));
+}
+
+#[test]
+fn a_muted_chat_brings_nothing_up_in_the_notification() {
+    let mut s = notifying(|app| {
+        let mutes = std::sync::Arc::make_mut(&mut app.app_prefs.mutes);
+        mutes.mute(CONV, crate::mute::FOREVER);
+        mutes.mute("secret", crate::mute::FOREVER);
+    });
+    wait(&mut s);
+    assert_eq!(s.rig.app.gallery.counted().1, Some(0));
+}
+
+/// The review with two copies of one picture, its removal confirmed.
+fn remove_a_copy() -> Screen {
+    let mut s = gallery(1000.0);
+    s.rig.app.show_gallery_review();
+    let copy = |n: u32| SimilarPicture {
+        url: format!("https://photo.zdn.vn/{n}.jpg"),
+        size: 10,
+        width: 8,
+        height: 8,
+        preview_width: 1,
+        preview_height: 1,
+        preview: vec![0, 0, 0, 255].into(),
+    };
+    s.rig.app.model().lock().state_mut().find_similar_pictures();
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Similar {
+            groups: vec![SimilarGroup {
+                exact: true,
+                pictures: vec![copy(1), copy(2)],
+            }],
+            looked: 2,
+        }));
+    s.settle();
+    crate::gallery::LOOKED.with(|n| n.set(0));
+    s.frame(Vec::new());
+    assert!(
+        crate::gallery::LOOKED.with(std::cell::Cell::get) <= 4,
+        "the page looks up its own pictures, not the gallery"
+    );
+    s.click(&crate::i18n::tf(
+        "gal.remove_n",
+        &[
+            ("n", "1"),
+            ("size", &zalor_model::storage::format_bytes(10)),
+        ],
+    ));
+    s.click("Remove");
+    s
+}
+
+#[test]
+fn removing_from_the_review_waits_names_what_stays_and_can_be_undone() {
+    let mut s = remove_a_copy();
+    assert!(s.rig.app.gallery_removals.is_empty(), "not at once");
+    assert!(!said(&s).contains("Remove 1"), "it is out of sight");
+    s.click("Undo");
+    wait(&mut s);
+    assert!(s.rig.app.gallery_removals.is_empty());
+    assert!(said(&s).contains("Remove 1"), "and back");
+
+    let mut s = remove_a_copy();
+    wait(&mut s);
+    let [request] = s.rig.app.gallery_removals.as_slice() else {
+        panic!("one job: {}", s.rig.app.gallery_removals.len());
+    };
+    let crate::StorageJob::DeleteCopies(groups) = &request.job else {
+        panic!("checked where the files are");
+    };
+    assert_eq!(groups[0].remove, ["https://photo.zdn.vn/2.jpg"]);
+    assert_eq!(groups[0].keep, ["https://photo.zdn.vn/1.jpg"]);
+    assert!(!said(&s).contains("Remove 1"), "nothing left to remove");
+}
+
+#[test]
+fn selecting_everything_stops_at_a_bounded_number() {
+    let mut s = gallery(1000.0);
+    for n in 0..600 {
+        received(&s, CONV, &format!("m{n}"), EARLIER + 10 + n, photo(1));
+    }
+    s.settle();
+    s.click("Select");
+    let key = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    s.frame(vec![key]);
+    s.settle();
+    let said = said(&s);
+    let line = said.lines().find(|l| l.ends_with("selected"));
+    assert_eq!(line, Some("500 selected"));
+}
+
+#[test]
+fn closing_the_app_sends_the_deletion_that_waits() {
+    let mut s = gallery(1000.0);
+    sent(&s);
+    delete_first(&mut s);
+    s.rig.app.exit();
+    assert!(matches!(
+        sent(&s).as_slice(),
+        [GalleryCommand::DeleteForMe { .. }]
+    ));
+}
+
+#[test]
+fn hiding_to_the_tray_does_not_leave_the_deletion_for_a_frame() {
+    let mut s = gallery(1000.0);
+    let (shell, requests) = crate::shell_channel(&crate::Waker::new());
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(Busy::default()),
+        requests,
+    });
+    sent(&s);
+    delete_first(&mut s);
+    assert!(shell.send(crate::ShellRequest::Hide));
+    let ctx = s.ctx.clone();
+    s.rig.app.shell_logic(&ctx);
+    assert!(
+        sent(&s)
+            .iter()
+            .any(|c| matches!(c, GalleryCommand::DeleteForMe { .. }))
+    );
+}
+
+/// A desktop whose storage job can be kept running, with what it was asked.
+#[derive(Default)]
+struct Busy {
+    busy: Rc<Cell<bool>>,
+    asked: Rc<Cell<usize>>,
+}
+
+impl crate::DesktopHooks for Busy {
+    fn close_to_tray(&mut self) -> bool {
+        true
+    }
+    fn storage_status(&mut self) -> crate::StorageStatus {
+        crate::StorageStatus {
+            busy: self.busy.get(),
+            ..crate::StorageStatus::default()
+        }
+    }
+    fn storage_request(&mut self, _request: crate::StorageRequest) {
+        self.asked.set(self.asked.get() + 1);
+    }
+}
+
+#[test]
+fn a_removal_waits_for_the_storage_job_instead_of_being_dropped() {
+    let mut s = gallery(1000.0);
+    let hooks = Busy::default();
+    let (busy, asked) = (hooks.busy.clone(), hooks.asked.clone());
+    let (_shell, requests) = crate::shell_channel(&crate::Waker::new());
+    s.rig.app.desktop = Some(crate::Desktop {
+        hooks: Box::new(hooks),
+        requests,
+    });
+    busy.set(true);
+    s.rig.app.gallery_removals.push(crate::StorageRequest {
+        account: "me".into(),
+        job: crate::StorageJob::DeleteItems(vec!["a".into()]),
+    });
+    wait(&mut s);
+    assert_eq!(asked.get(), 0);
+    busy.set(false);
+    wait(&mut s);
+    assert_eq!(asked.get(), 1);
+}
+
+#[test]
+fn nothing_is_forwarded_or_saved_before_the_blocking_list_is_read() {
+    let s = gallery(1000.0);
+    let mut core = s.rig.app.model().lock();
+    // Asked, not answered.
+    core.state_mut().request_sharing();
+    let picks = [(ConvId::new(CONV), MsgId::new("p1"))];
+    let to = [ConvId::new("secret")];
+    assert!(core.state_mut().gallery_forward(&picks, &to, "").is_none());
+    let item = core.state().gallery_shown(0).last().unwrap().clone();
+    assert!(!crate::gallery::may_save(core.state(), &item));
 }
 
 /// 100 000 made-up items: `cargo test --release -p zalor-ui --lib gallery_perf -- --ignored
