@@ -7,6 +7,7 @@
 
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
+use crate::composer::Composer;
 use egui::text_edit::TextEditState;
 use egui::{Context, Key, Modifiers, Ui, ViewportBuilder, ViewportCommand, ViewportId};
 
@@ -53,6 +54,12 @@ impl Popouts {
             edit: None,
             raise: false,
         });
+    }
+
+    /// The message box of `conv`'s own window, if it has one.
+    pub fn composer_of(&mut self, conv: &ConvId) -> Option<&mut Composer> {
+        let window = self.windows.iter_mut().find(|w| w.conv == *conv)?;
+        Some(window.view.composer_mut())
     }
 
     pub fn has(&self, conv: &ConvId) -> bool {

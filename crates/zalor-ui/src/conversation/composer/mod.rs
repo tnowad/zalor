@@ -479,9 +479,15 @@ impl Composer {
     }
 
     /// The pictures waiting in `conv`'s box.
-    #[cfg(test)]
-    pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
-        self.drafts.get(conv).map_or(0, |d| d.attachments.len())
+    /// Whether a pasted picture can go into `conv`'s box now: not where only admins write, nor
+    /// under a recording.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn takes_pictures(&self, state: &State, conv: &ConvId) -> bool {
+        let locked = state
+            .conversation(conv)
+            .is_some_and(zalor_model::Conversation::is_group)
+            && !state.may(conv, zalor_model::group_admin::Action::SendMessage);
+        !locked && !self.voice.is_active(conv)
     }
 
     /// Puts a picture into `conv`'s box, to wait there for Send.
@@ -498,6 +504,11 @@ impl Composer {
             });
     }
 
+    #[cfg(test)]
+    pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
+        self.drafts.get(conv).map_or(0, |d| d.attachments.len())
+    }
+
     pub(crate) fn typed(&self, conv: &ConvId) -> &str {
         self.drafts.get(conv).map_or("", |d| d.text.as_str())
     }
@@ -507,7 +518,11 @@ impl Composer {
     pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
         // Pictures keep their ids, so the other composer numbers its own after them.
         to.next_image = to.next_image.max(self.next_image);
-        if let Some(draft) = self.drafts.remove(conv) {
+        if let Some(mut draft) = self.drafts.remove(conv) {
+            // What was put into the other box meanwhile (a snapshot of a call) stays with it.
+            if let Some(there) = to.drafts.remove(conv) {
+                draft.attachments.extend(there.attachments);
+            }
             to.drafts.insert(conv.clone(), draft);
         }
         self.persist.move_to(&mut to.persist, conv);

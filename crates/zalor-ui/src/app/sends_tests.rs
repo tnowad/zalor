@@ -182,3 +182,17 @@ fn a_tap_that_stops_a_gliding_list_is_no_press() {
     frame(up(pos2(100.0, 200.0)), &mut sent, &mut clicked);
     assert_eq!(sent, 1, "a tap on a still list");
 }
+
+/// A snapshot put into the main window's box is not lost when the chat's own window hands its
+/// draft back.
+#[test]
+fn a_draft_handed_back_keeps_what_the_other_box_got_meanwhile() {
+    let conv = zalor_model::ConvId::new("g");
+    let picture = || egui::ColorImage::filled([2, 2], egui::Color32::RED);
+    let mut window = crate::composer::Composer::default();
+    let mut main = crate::composer::Composer::default();
+    window.add_picture(&conv, picture());
+    main.add_picture(&conv, picture());
+    window.move_draft(&mut main, &conv);
+    assert_eq!(main.pictures(&conv), 2);
+}
