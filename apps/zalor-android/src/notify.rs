@@ -85,6 +85,8 @@ impl Hub {
 }
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
+/// Notifications are switched off: kept outside the hub as the model asks with itself locked.
+static NOTIFY_OFF: AtomicBool = AtomicBool::new(false);
 /// Whether the activity is resumed; kept outside the hub as Java can report it first.
 static FOREGROUND: AtomicBool = AtomicBool::new(false);
 
@@ -356,9 +358,10 @@ pub(crate) fn start(
     let app_lock = stored::load_lock(dir, &file);
     let mut stored: StoredPrefs = stored::load(&file);
     model.lock().set_quiet_hours(stored.notify.dnd);
+    NOTIFY_OFF.store(!stored.notify.enabled, Ordering::SeqCst);
     model
         .lock()
-        .set_reminder_hold(|_| !hub(|h| h.prefs.notify.enabled));
+        .set_reminder_hold(|_| NOTIFY_OFF.load(Ordering::SeqCst));
     if stored.app_lock != app_lock {
         // The settings' copy was lost or is behind: it is written again at once.
         stored.app_lock = app_lock;
@@ -454,6 +457,7 @@ impl DesktopHooks for Hooks {
         zalor_backend::real::file_prefs::set(&prefs.files);
         let language_changed = hub(|h| {
             let changed = h.prefs.language != prefs.language;
+            NOTIFY_OFF.store(!prefs.notify.enabled, Ordering::SeqCst);
             h.prefs = prefs.clone();
             changed
         });
