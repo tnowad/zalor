@@ -43,12 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           . .github/install-check/env
+          # The tag's run takes Arch and the Flatpak from main's run of the same commit.
+          run=$RUN
           case $KIND in
-            arch) pattern='arch-*' ;;
-            flatpak) pattern='zalor-*.flatpak' ;;
+            arch) pattern='arch-*' run=$COMPILED_RUN ;;
+            flatpak) pattern='zalor-*.flatpak' run=$COMPILED_RUN ;;
             *) pattern="linux-$ARCH" ;;
           esac
-          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -p "$pattern" -D dl
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -p "$pattern" -D dl
           mkdir pkg && find dl -type f -exec cp {} pkg/ \;
           echo "VERSION=$VERSION" >>"$GITHUB_ENV"
       - name: They are the draft's files
@@ -79,3 +81,45 @@ jobs:
           flatpak run --command=sh io.github.tnowad.Zalor -c "ldd /app/bin/zalor-desktop" > libs.txt
           if grep "not found" libs.txt; then exit 1; fi
           echo "all libraries found"
+
+  windows:
+    name: windows installer and zip (x86_64)
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 20
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: The draft's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . .github/install-check/env
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n windows-x86_64 -D pkg
+          echo "VERSION=$VERSION" >>"$GITHUB_ENV"
+          for f in pkg/*; do
+            sum=$(sha256sum "$f" | cut -c1-64)
+            grep -q "^$sum " .github/install-check/SHA256SUMS || { echo "NOT in the draft's SHA256SUMS: $f"; exit 1; }
+            echo "in the draft: $f"
+          done
+      - name: The zip's command-line program starts
+        run: |
+          unzip -q pkg/*.zip -d zip
+          out=$(zip/*/zalor.exe --version | tr -d '\r')
+          echo "$out"
+          [ "$out" = "zalor $VERSION" ]
+      - name: The installer installs
+        shell: pwsh
+        run: |
+          $setup = (Get-Item pkg/*-setup.exe).FullName
+          $p = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
+          $found = Get-ChildItem -Path $env:LOCALAPPDATA, $env:ProgramFiles -Recurse -Filter zalor-desktop.exe -ErrorAction SilentlyContinue
+          if (-not $found) { throw "zalor-desktop.exe was not installed" }
+          $found.FullName
