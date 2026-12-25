@@ -21,6 +21,9 @@ use zalor_backend::backup::archive::{
 
 /// How often the signed-in account is looked at.
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(250);
+/// The largest file read as an archive: what may be unpacked from one is 512 MiB, and the
+/// packed and sealed file is no larger than that.
+const MAX_ARCHIVE_FILE: u64 = 600 << 20;
 
 /// Runs backup jobs for the Settings dialog and reports their status.
 #[derive(Clone)]
@@ -396,6 +399,14 @@ impl BackupRunner {
         who: Option<&SignedIn>,
     ) -> io::Result<BackupOutcome> {
         self.step("backup.step_restore", 0.2);
+        // An archive is held in memory: a larger file than any can be is not read.
+        let size = fs::metadata(path)?.len();
+        if size > MAX_ARCHIVE_FILE {
+            return Ok(BackupOutcome::TooLarge {
+                size,
+                limit: MAX_ARCHIVE_FILE,
+            });
+        }
         let mut bytes = fs::read(path)?;
         if zalor_backend::backup::archive::is_sealed(&bytes) {
             let Some(open) = zalor_backend::backup::archive::open(&bytes, password) else {

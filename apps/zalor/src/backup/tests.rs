@@ -855,3 +855,24 @@ fn a_restore_or_import_a_sign_out_overtakes_brings_nothing_back() {
     assert!(!path.exists(), "imported after the sign-out");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_file_too_large_to_be_an_archive_is_not_read() {
+    let root = temp("huge-archive");
+    let (runner, model, _) = runner_in(&root);
+    sign_in(&model, "me");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("huge.zalorbackup");
+    // A sparse file: it takes no room on disk.
+    fs::File::create(&path).unwrap().set_len(1 << 30).unwrap();
+    runner.start(BackupRequest::Restore {
+        path,
+        password: zalor_ui::Password::default(),
+    });
+    let outcome = wait(&runner).outcome;
+    assert!(
+        matches!(outcome, Some(BackupOutcome::TooLarge { .. })),
+        "{outcome:?}"
+    );
+    let _ = fs::remove_dir_all(root);
+}
