@@ -330,6 +330,11 @@ Limits to know before you rely on it:
   out.
 - Locking the app takes the name of who you are calling off the desktop's media controls, and
   media keys or the picture-in-picture button can no longer unmute while it is locked.
+- "Remove data" of other accounts takes their unsent messages, those messages' files and the
+  pictures of their drafts too.
+- A call kept in the corner and a video in the corner no longer cover each other.
+- A voice message sent on to another site names that site on the card before the press that
+  loads it, as pictures and videos do.
 - A Zalo address that sends a download on to another site is not followed by itself: it now says
   where it leads and loads when you press. A very long site name is shortened at its front, so
   that the end that says whose it is stays.

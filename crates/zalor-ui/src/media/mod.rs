@@ -277,6 +277,13 @@ pub fn allow(ctx: &Context, url: &str) {
     ctx.request_repaint();
 }
 
+/// The host that the Zalo address `url` sent its download on to, while it waits for a press.
+pub fn moved_to(ctx: &Context, url: &str) -> Option<String> {
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.moved.get(url).cloned()
+}
+
 /// The host shown before a press loads from it: `moved`, else that of `url`. A very long name
 /// keeps its end, which is the part that says whose it is.
 pub fn shown_host(moved: Option<&str>, url: &str) -> String {

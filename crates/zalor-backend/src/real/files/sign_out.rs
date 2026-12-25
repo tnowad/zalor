@@ -5,6 +5,7 @@
 //! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
 //! | its search index, stickers, own stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
 //! | messages waiting to be sent, and their files | `outbox/<uid>.json`, `outbox/<uid>/` |
+//! | what else its folders hold by its name | [`PER_ACCOUNT`] |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
 //! | pictures, avatars and the "not found" list, **of every account** (they are kept by URL, so whose they are is not known; they are downloaded again) | `<cache>/media/`, `<cache>/resp_cache/` |
@@ -29,17 +30,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use zalo_client::accounts::{PER_ACCOUNT, account_entries};
 use zalo_client::session::{SIGNED_OUT_DIR, is_account_id as plain, note_signed_out};
-use zalo_client::sync2::{HistoryStore, IDENTITY_FILE, SyncIdentity};
+use zalo_client::sync2::{IDENTITY_FILE, SyncIdentity};
 
 use super::download_index;
-use crate::real::composer::{my_stickers, sticker_store};
 use crate::real::e2ee;
 use crate::real::platform::Platform;
-use crate::real::stores::{
-    draft_store, list_store, outbox_store, recent_store, search_index, versions_store,
-};
-use crate::real::todo::todo_store;
+use crate::real::stores::search_index;
 
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
@@ -141,45 +139,17 @@ fn empty<P: Platform>(platform: &P, dir: &Path, folders: bool) -> bool {
 }
 
 /// Every file of account `uid` under the data folder `root` (not the login, not the keys).
-pub(crate) fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
-    let index = download_index::index_path(root, uid);
-    let files = [
-        list_store::path(root, uid),
-        search_index::path(root, uid),
-        sticker_store::path(root, uid),
-        versions_store::path(root, uid),
-        draft_store::path(root, uid),
-        outbox_store::path(root, uid),
-        outbox_store::path(root, uid).map(|p| p.with_extension("json.tmp")),
-        outbox_store::path(root, uid).map(|p| p.with_extension("json.bad")),
-        outbox_store::lock_path(root, uid),
-        outbox_store::choices_path(root, uid),
-        recent_store::path(root, uid),
-        recent_store::words_path(root, uid),
-        todo_store::path(root, uid),
-        crate::backup::auto::setup_path(root, uid),
-        index.clone(),
-    ];
+fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
+    // The chat cache first: its folder goes before the stub.
     let mut paths = crate::cache::account_paths(root, uid);
-    for file in files
-        .into_iter()
-        .chain(my_stickers::paths(root, uid))
-        .flatten()
-    {
-        // What a killed process left while writing it.
-        let mut tmp = file.as_os_str().to_owned();
-        tmp.push(".tmp");
-        paths.push(PathBuf::from(tmp));
-        paths.push(file);
-    }
-    paths.extend(index.map(|i| download_index::bad_copy(&i)));
-    paths.extend(crate::storage::pending_history_deletion(root, uid));
-    if plain(uid) {
-        paths.push(HistoryStore::dir_in(root, uid));
+    for dir in PER_ACCOUNT.iter().filter(|d| d.sign_out) {
+        for path in account_entries(&root.join(dir.name), uid) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
     }
     paths.extend(download_index::downloads_dir(root, uid));
-    paths.extend(outbox_store::files_dir(root, uid));
-    paths.extend(draft_store::files_dir(root, uid));
     paths
 }
 

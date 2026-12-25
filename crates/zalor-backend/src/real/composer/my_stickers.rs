@@ -52,14 +52,6 @@ fn file(root: &Path, dir: &str, uid: &str) -> Option<PathBuf> {
         .then(|| root.join(dir).join(format!("{uid}.json")))
 }
 
-/// Both files of account `uid`, and those set aside as damaged, for sign-out.
-pub(in crate::real) fn paths(root: &Path, uid: &str) -> [Option<PathBuf>; 4] {
-    let both = [file(root, PREFS, uid), file(root, OWN, uid)];
-    let [a, b] = both.clone().map(|p| p.map(|p| aside(&p)));
-    let [c, d] = both;
-    [c, d, a, b]
-}
-
 /// Held over each read and rewrite: the client thread edits while a restore merges.
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -362,7 +354,11 @@ mod tests {
         assert_eq!(kept(root, "1").favorites.map(|f| f.len()), Some(1));
         assert_eq!(load(root, "2"), MyStickers::default());
         assert_eq!(load(root, "../1"), MyStickers::default());
-        assert!(paths(root, "1")[..2].iter().flatten().all(|p| p.exists()));
+        assert!(
+            [PREFS, OWN]
+                .iter()
+                .all(|d| file(root, d, "1").unwrap().exists())
+        );
     }
 
     #[test]
@@ -397,7 +393,8 @@ mod tests {
         assert!(saved);
         assert_eq!(my.own, [sticker(6)]);
         assert_eq!(std::fs::read(aside(&path)).unwrap(), b"[{\"id\":");
-        assert!(paths(root, "1").contains(&Some(aside(&path))), "sign-out");
+        let listed = zalo_client::accounts::account_entries(&root.join(OWN), "1");
+        assert!(listed.contains(&aside(&path)), "sign-out");
     }
 
     #[test]
