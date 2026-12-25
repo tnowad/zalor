@@ -8,16 +8,18 @@ name: Release
 #
 # What runs when, so that nobody waits for a build twice:
 #
-#   push to main, the version not tagged yet   builds the packages of that commit, beside its CI
-#                                              run, and keeps them on the run; no release
+#   push to main, the version not tagged yet   compiles the commit beside its CI run and keeps the
+#                                              result on the run (Arch and Flatpak, which compile
+#                                              inside their own tools, are built whole); no signing
+#                                              secret is given to any step, and no release is made
 #   push to main, the version already tagged   nothing but the "version" job
-#   push of the tag                            takes the packages main built for the commit, if
-#                                              there are any or they are on the way (else builds
-#                                              them), waits until CI has passed every job on the
-#                                              commit, and drafts the release
+#   push of the tag                            waits for main's run of the commit, if there is one,
+#                                              packages and signs what it compiled (and compiles
+#                                              what it did not), waits until CI has passed every job
+#                                              on the commit, and drafts the release
 #
-# So: merge the version bump into main, and tag it when convenient. The draft appears as soon as
-# the packages are built and CI is green. Package builds save no cache: the 10 GB are CI's.
+# So: merge the version bump into main, and tag it when convenient. Builds of main save no cache:
+# the repository's 10 GB are CI's.
 #
 # Optional secrets (packages are unsigned without them; see docs/packaging.md, "Signing"):
 #   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY,
@@ -51,6 +53,8 @@ env:
   RUST_BACKTRACE: "1"
   CARGO_NET_RETRY: "10"
   RUSTUP_MAX_RETRIES: "10"
+  # Packaging and signing happen on tags and manual runs; a push to main only compiles.
+  PACKAGE: ${{ github.event_name != 'push' || github.ref_type == 'tag' }}
 
 jobs:
   meta:
@@ -58,14 +62,17 @@ jobs:
     permissions:
       contents: read
       actions: read
-    timeout-minutes: 10
+    # A tag pushed right after main waits here for main's run.
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
-      # Whether this run builds the packages, and the run that has them.
+      # Whether this run builds anything, and main's run of this commit with what it compiled.
       build: ${{ steps.plan.outputs.build }}
-      run_id: ${{ steps.plan.outputs.run_id }}
+      compiled_run: ${{ steps.plan.outputs.compiled_run }}
+      arch_built: ${{ steps.plan.outputs.arch_built }}
+      flatpak_built: ${{ steps.plan.outputs.flatpak_built }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -91,14 +98,14 @@ jobs:
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
-      - name: Build here, or use what main built
+      - name: Is there anything to build, and did main compile it?
         id: plan
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          build=true run_id=$GITHUB_RUN_ID
+          build=true compiled_run='' arch_built=false flatpak_built=false
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             # A version tagged on another commit is released already. (Tagged on this commit:
             # pushed together with it, and the tag's run may be counting on this one.)
@@ -107,14 +114,23 @@ jobs:
               build=false
             fi
           elif [ "$GITHUB_REF_TYPE" = tag ]; then
-            found=$(.github/scripts/release-wait.sh find-build "$GITHUB_REPOSITORY" "$GITHUB_SHA")
-            if [ -n "$found" ]; then
-              build=false run_id=$found
+            compiled_run=$(.github/scripts/release-wait.sh main-run "$GITHUB_REPOSITORY" "$GITHUB_SHA")
+            if [ -n "$compiled_run" ]; then
+              if .github/scripts/release-wait.sh passed "$GITHUB_REPOSITORY" "$compiled_run" "arch (x86_64)"; then
+                arch_built=true
+              fi
+              if .github/scripts/release-wait.sh passed "$GITHUB_REPOSITORY" "$compiled_run" "flatpak (x86_64)"; then
+                flatpak_built=true
+              fi
             fi
           fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          echo "Packages built here: $build (artifacts of run $run_id)" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "build=$build"
+            echo "compiled_run=$compiled_run"
+            echo "arch_built=$arch_built"
+            echo "flatpak_built=$flatpak_built"
+          } >> "$GITHUB_OUTPUT"
+          echo "Build: $build. Compiled by main's run: ${compiled_run:-none}" >> "$GITHUB_STEP_SUMMARY"
 
   linux:
     name: linux (${{ matrix.arch }})
@@ -148,10 +164,10 @@ jobs:
           key: release-${{ matrix.arch }}
           # Not from main's package builds: five release target folders would push CI's caches out.
           save-if: ${{ inputs.save_cache == true }}
-      # A re-run of this job after a failed packaging step: what was compiled is still on the run.
-      - name: Compiled by an earlier attempt?
+      # From main's run of this commit, or an earlier attempt of this job after a failed step.
+      - name: Compiled already (by main, or an earlier attempt)?
         id: kept
-        if: github.run_attempt != '1'
+        if: needs.meta.outputs.compiled_run != '' || github.run_attempt != '1'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -167,48 +183,55 @@ jobs:
         if: steps.kept.outcome != 'success'
         shell: bash
         run: tar -cf compiled.tar target/release/zalor-desktop target/release/zalor target/release/share
-      - name: Keep it for another attempt
+      - name: Keep it for the tag, or another attempt
         if: steps.kept.outcome != 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compiled-linux-${{ matrix.arch }}
           path: compiled.tar
-          retention-days: 3
+          retention-days: 14
           overwrite: true
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        if: env.PACKAGE == 'true'
         with:
           # cargo-generate-rpm is not in install-action's tool list; built by cargo install below.
           tool: cargo-deb@3.8.0
       - name: Install cargo-generate-rpm
+        if: env.PACKAGE == 'true'
         run: .github/scripts/retry.sh cargo install --locked cargo-generate-rpm@0.21.1
       - name: Debian and RPM packages
+        if: env.PACKAGE == 'true'
         # Config: [package.metadata.deb] and [package.metadata.generate-rpm] in
         # apps/zalor/Cargo.toml. Both use the release build above (--no-build).
         run: packaging/linux/build-deb-rpm.sh target/release dist
       - name: Lint the packages (informational)
-        if: matrix.arch == 'x86_64'
+        if: env.PACKAGE == 'true' && (matrix.arch == 'x86_64')
         continue-on-error: true
         run: |
           .github/scripts/apt-install.sh lintian rpmlint
           lintian dist/*.deb || true
           rpmlint dist/*.rpm || true
       - name: AppImage
+        if: env.PACKAGE == 'true'
         env:
           ARCH: ${{ matrix.arch }}
         run: .github/scripts/retry.sh packaging/appimage/build-appimage.sh target/release dist
       - name: Tarball (both binaries, desktop file, metainfo, icons)
+        if: env.PACKAGE == 'true'
         run: |
           name="zalor-$VERSION-linux-${{ matrix.arch }}"
           packaging/linux/install-files.sh target/release "stage/$name"
           cp LICENSE README.md "stage/$name/"
           tar -C stage -czf "dist/$name.tar.gz" "$name"
       - name: Each package holds what it should
+        if: env.PACKAGE == 'true'
         shell: bash
         run: |
           shopt -s nullglob
           packaging/check-packages.sh \
             dist/*.deb dist/*.rpm dist/*.AppImage dist/*-linux-*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PACKAGE == 'true'
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
@@ -217,7 +240,7 @@ jobs:
   flatpak-sources:
     name: flatpak cargo sources
     needs: meta
-    if: needs.meta.outputs.build == 'true'
+    if: needs.meta.outputs.build == 'true' && needs.meta.outputs.flatpak_built != 'true'
     permissions:
       contents: read
     timeout-minutes: 15
@@ -276,7 +299,7 @@ jobs:
       contents: read
     timeout-minutes: 60
     needs: meta
-    if: needs.meta.outputs.build == 'true'
+    if: needs.meta.outputs.build == 'true' && needs.meta.outputs.arch_built != 'true'
     runs-on: ubuntu-latest
     # As with Flatpak, a failure here does not hold back the release.
     continue-on-error: true
@@ -328,8 +351,9 @@ jobs:
     if: needs.meta.outputs.build == 'true'
     runs-on: macos-15
     env:
-      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      # Empty on a push to main: no signing secret reaches such a run.
+      MACOS_CERTIFICATE: ${{ (github.event_name != 'push' || github.ref_type == 'tag') && secrets.MACOS_CERTIFICATE || '' }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ (github.event_name != 'push' || github.ref_type == 'tag') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -346,7 +370,7 @@ jobs:
         with:
           tool: cargo-packager@0.11.8
       - name: Import the signing certificate
-        if: env.MACOS_CERTIFICATE != ''
+        if: env.PACKAGE == 'true' && env.MACOS_CERTIFICATE != ''
         run: |
           keychain="$RUNNER_TEMP/signing.keychain-db"
           keychain_password=$(openssl rand -hex 16)
@@ -359,14 +383,16 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain
           rm "$RUNNER_TEMP/cert.p12"
-      # A re-run of this job after a failed packaging step: what was compiled is still on the run.
-      - name: Compiled by an earlier attempt?
+      # From main's run of this commit, or an earlier attempt of this job after a failed step.
+      - name: Compiled already (by main, or an earlier attempt)?
         id: kept
-        if: github.run_attempt != '1'
+        if: needs.meta.outputs.compiled_run != '' || github.run_attempt != '1'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compiled-macos
+          run-id: ${{ needs.meta.outputs.compiled_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Compile (both architectures, joined)
         if: steps.kept.outcome != 'success'
         run: |
@@ -386,15 +412,16 @@ jobs:
         if: steps.kept.outcome != 'success'
         shell: bash
         run: tar -cf compiled.tar target/universal-apple-darwin/release/zalor-desktop target/universal-apple-darwin/release/zalor
-      - name: Keep it for another attempt
+      - name: Keep it for the tag, or another attempt
         if: steps.kept.outcome != 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compiled-macos
           path: compiled.tar
-          retention-days: 3
+          retention-days: 14
           overwrite: true
       - name: Package the app, dmg and CLI archive
+        if: env.PACKAGE == 'true'
         env:
           SKIP_BUILD: "1"
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -403,10 +430,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: packaging/macos/build-macos.sh "$PWD/target/packages/macos"
       - name: Collect
+        if: env.PACKAGE == 'true'
         run: |
           mkdir -p dist
           cp target/packages/macos/*.dmg target/packages/macos/*.tar.gz dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PACKAGE == 'true'
         with:
           name: macos-universal
           path: dist/*
@@ -438,14 +467,16 @@ jobs:
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-packager@0.11.8
-      # A re-run of this job after a failed packaging step: what was compiled is still on the run.
-      - name: Compiled by an earlier attempt?
+      # From main's run of this commit, or an earlier attempt of this job after a failed step.
+      - name: Compiled already (by main, or an earlier attempt)?
         id: kept
-        if: github.run_attempt != '1'
+        if: needs.meta.outputs.compiled_run != '' || github.run_attempt != '1'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: compiled-windows
+          run-id: ${{ needs.meta.outputs.compiled_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Build
         if: steps.kept.outcome != 'success'
         run: cargo build --release --locked -p zalor -p zalor-cli
@@ -457,15 +488,16 @@ jobs:
         if: steps.kept.outcome != 'success'
         shell: bash
         run: tar -cf compiled.tar target/release/zalor-desktop.exe target/release/zalor.exe
-      - name: Keep it for another attempt
+      - name: Keep it for the tag, or another attempt
         if: steps.kept.outcome != 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compiled-windows
           path: compiled.tar
-          retention-days: 3
+          retention-days: 14
           overwrite: true
       - name: NSIS installer
+        if: env.PACKAGE == 'true'
         # cargo-packager downloads NSIS itself. Config: [package.metadata.packager] in
         # apps/zalor/Cargo.toml.
         run: |
@@ -473,12 +505,14 @@ jobs:
           mkdir -p dist
           cp target/packages/windows/*-setup.exe "dist/zalor-$VERSION-windows-x86_64-setup.exe"
       - name: Portable zip (both binaries)
+        if: env.PACKAGE == 'true'
         run: |
           name="zalor-$VERSION-windows-x86_64"
           mkdir -p "stage/$name"
           cp target/release/zalor-desktop.exe target/release/zalor.exe LICENSE README.md "stage/$name/"
           (cd stage && 7z a -tzip "../dist/$name.zip" "$name")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PACKAGE == 'true'
         with:
           name: windows-x86_64
           path: dist/*
@@ -496,11 +530,13 @@ jobs:
     timeout-minutes: 90
     env:
       VERSION: ${{ needs.meta.outputs.version }}
-      # Only whether the key exists; the key itself goes to the signing step alone.
-      SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      # Only whether the key exists; the key itself goes to the signing step alone. False on a
+      # push to main, which signs nothing.
+      SIGNED: ${{ (github.event_name != 'push' || github.ref_type == 'tag') && secrets.ANDROID_KEYSTORE_BASE64 != '' }}
     steps:
       # A partly configured key would fail only at signing, after the whole build.
       - name: Check the signing secrets
+        if: env.PACKAGE == 'true'
         env:
           HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           HAS_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
@@ -541,11 +577,24 @@ jobs:
           save-if: ${{ inputs.save_cache == true }}
       - name: Install cargo-ndk
         run: .github/scripts/retry.sh cargo install --locked cargo-ndk@4.1.2
+      # Unsigned release APKs from main's run of this commit.
+      - name: Built already by main?
+        id: kept
+        if: env.SIGNED == 'true' && needs.meta.outputs.compiled_run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compiled-android
+          path: apk
+          run-id: ${{ needs.meta.outputs.compiled_run }}
+          github-token: ${{ github.token }}
       - name: Build
+        if: steps.kept.outcome != 'success'
         run: |
           # The runner sets ANDROID_NDK_HOME to another NDK.
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          if [ "$SIGNED" = true ]; then
+          # main builds what a tag will sign.
+          if [ "$SIGNED" = true ] || [ "$PACKAGE" != true ]; then
             export RELEASE=1
             apk=release/app-release-unsigned.apk suffix=
           else
@@ -558,6 +607,13 @@ jobs:
             cp "apps/zalor-android/android/app/build/outputs/apk/$apk" \
               "apk/zalor-$VERSION-android-$abi$suffix.apk"
           done
+      - name: Keep the unsigned APKs for the tag
+        if: env.PACKAGE != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiled-android
+          path: apk/*.apk
+          retention-days: 14
       - name: Sign
         if: env.SIGNED == 'true'
         env:
@@ -577,6 +633,7 @@ jobs:
             "$apksigner" verify --print-certs "$apk"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PACKAGE == 'true'
         with:
           # The release job takes "android-release" only, never the debug-signed ones.
           name: ${{ env.SIGNED == 'true' && 'android-release' || 'debug-signed-android' }}
@@ -590,8 +647,8 @@ jobs:
     needs: [meta, linux, flatpak, arch, macos, windows, android]
     if: >-
       !cancelled() && github.ref_type == 'tag' && needs.meta.result == 'success' &&
-      (needs.meta.outputs.build == 'false' || (needs.linux.result == 'success' &&
-      needs.macos.result == 'success' && needs.windows.result == 'success'))
+      needs.linux.result == 'success' && needs.macos.result == 'success' &&
+      needs.windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -605,20 +662,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/release-wait.sh ci "$GITHUB_REPOSITORY" "$GITHUB_SHA"
-      - name: Wait for main's build of the packages
-        if: needs.meta.outputs.build == 'false'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ needs.meta.outputs.run_id }}
-        run: .github/scripts/release-wait.sh built "$GITHUB_REPOSITORY" "$RUN_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-          run-id: ${{ needs.meta.outputs.run_id }}
-          github-token: ${{ github.token }}
           # Package artifacts only; flatpak-cargo-sources is a build input.
           pattern: "{linux-*,arch-*,macos-*,windows-*,zalor-*,android-release}"
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.meta.outputs.arch_built == 'true' || needs.meta.outputs.flatpak_built == 'true'
+        with:
+          path: dist
+          pattern: "{arch-*,zalor-*}"
+          merge-multiple: true
+          run-id: ${{ needs.meta.outputs.compiled_run }}
+          github-token: ${{ github.token }}
       - name: Checksums
         working-directory: dist
         run: |

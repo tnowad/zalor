@@ -312,12 +312,13 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
    Change the version lines of the root `README.md` too: the paragraphs that start "New since
    the nightly" and "Also new since that nightly" (drop what the release now has), "this table
    follows ...", the Android and Flatpak rows, and what has not been tried with real Zalo.
-2. Push that commit to `main`. Besides CI, `release.yml` then builds the packages of the commit
-   (every push to `main` whose version has no tag yet does).
+2. Push that commit to `main`. Besides CI, `release.yml` then compiles the commit (every push to
+   `main` whose version has no tag yet does). No signing secret is given to such a run, and it
+   makes no package except Arch and Flatpak, which compile inside their own tools.
 3. Tag it and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. Do this whenever
    convenient; there is no need to wait for either run.
-4. `release.yml` checks the tag against the workspace version and takes the packages `main` built
-   for that commit (or, if it has none, builds them):
+4. `release.yml` checks the tag against the workspace version, waits for `main`'s run of the
+   commit, then packages and signs what that run compiled (and compiles what it did not):
    - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`
      and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
@@ -336,7 +337,7 @@ Rust, the Arch package takes Arch's, and a local build takes whatever `rustup` h
 
 If a package job fails after compiling (a disk image that would not mount, a download), use
 "Re-run failed jobs": the Linux, macOS and Windows jobs keep what they compiled on the run for
-three days, and the second attempt only packages it. Downloads and the macOS disk image are
+two weeks, and the second attempt only packages it. Downloads and the macOS disk image are
 already tried several times within one attempt.
 
 A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
