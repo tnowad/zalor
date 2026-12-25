@@ -33,7 +33,7 @@ impl State {
         };
         let peer = peer.clone();
         let peer_name = c.name.clone();
-        self.desk = Default::default();
+        self.desk = super::CallDesk::default();
         self.call = Some(Call {
             call_id: None,
             conv: conv.clone(),
@@ -194,7 +194,7 @@ impl State {
             Some(_) => {}
             None => {
                 let peer_name = self.display_name(&peer).to_owned();
-                self.desk = Default::default();
+                self.desk = super::CallDesk::default();
                 self.call = Some(Call {
                     call_id: Some(call_id),
                     conv,
@@ -239,7 +239,7 @@ impl State {
             None if !peer_name.is_empty() => peer_name,
             None => peer.as_str().to_owned(),
         };
-        self.desk = Default::default();
+        self.desk = super::CallDesk::default();
         self.call = Some(Call {
             call_id: Some(call_id),
             conv,
