@@ -156,23 +156,32 @@ impl Review {
             .id_salt("gallery-similar")
             .auto_shrink(false)
             .show(ui, |ui| {
-                for (at, (exact, pictures)) in groups.iter().take(self.shown).enumerate() {
-                    ui.add_space(space::M);
-                    ui.label(
-                        RichText::new(t(if *exact { "gal.same" } else { "gal.alike" }))
-                            .font(theme::semibold(text::BODY))
-                            .color(p.text),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        for picture in pictures {
-                            self.picture(ui, at, picture, pictures, from.get(picture.url.as_str()));
+                let frame = egui::Frame::new().inner_margin(pad::M);
+                frame.show(ui, |ui| {
+                    let gap = ui.spacing().item_spacing.x;
+                    let columns = ((ui.available_width() + gap) / (CELL + gap)).max(1.0) as usize;
+                    for (at, (exact, pictures)) in groups.iter().take(self.shown).enumerate() {
+                        ui.add_space(space::M);
+                        ui.label(
+                            RichText::new(t(if *exact { "gal.same" } else { "gal.alike" }))
+                                .font(theme::semibold(text::BODY))
+                                .color(p.text),
+                        );
+                        for row in pictures.chunks(columns) {
+                            ui.horizontal_top(|ui| {
+                                for picture in row {
+                                    let from = from.get(picture.url.as_str());
+                                    self.picture(ui, at, picture, pictures, from);
+                                }
+                            });
                         }
-                    });
-                }
-                if groups.len() > self.shown && Button::secondary(t("gal.more")).show(ui).clicked()
-                {
-                    self.shown += PAGE;
-                }
+                    }
+                    if groups.len() > self.shown
+                        && Button::secondary(t("gal.more")).show(ui).clicked()
+                    {
+                        self.shown += PAGE;
+                    }
+                });
             });
         finger_scroll(ui, &scrolled);
     }

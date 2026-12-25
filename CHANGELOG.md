@@ -22,6 +22,7 @@
 - "On this day" shows photos from the same date in earlier years. It can be switched off, chats
   and people can be left out, and a daily notification is off unless switched on (desktop only).
 - "Find similar pictures" compares downloaded pictures and removes only what you confirm.
+- On the narrowest screens Cloud storage moves from the bottom bar into the gallery.
 - Forwarding or deleting an old message kept only in the history on this device may be refused
   as "not loaded" until its chat is opened.
 

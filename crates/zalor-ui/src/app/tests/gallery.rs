@@ -376,3 +376,81 @@ fn gallery_perf() {
     received(&s, CONV, "new", 1_800_000_000_000, photo(1));
     time("one new message", &mut s);
 }
+
+/// Where the pictures are drawn, left to right.
+fn tiles(s: &Screen) -> Vec<egui::Pos2> {
+    let mut at: Vec<egui::Pos2> = s
+        .tree()
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.label().is_some_and(|l| l.starts_with("Photos, ")))
+        .filter_map(|(_, n)| n.bounds())
+        .map(|r| egui::pos2((r.x0 + r.x1) as f32 / 2.0, (r.y0 + r.y1) as f32 / 2.0))
+        .collect();
+    // The lowest row is the grid's: above it is "On this day".
+    let lowest = at.iter().map(|p| p.y).fold(0.0, f32::max);
+    at.retain(|p| p.y == lowest);
+    at.sort_by(|a, b| a.x.total_cmp(&b.x));
+    at
+}
+
+fn three(width: f32) -> Screen {
+    let mut s = gallery(width);
+    received(&s, CONV, "p3", EARLIER + 2, photo(3));
+    s.settle();
+    s
+}
+
+fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn a_mouse_drag_selects_what_it_passes() {
+    let mut s = three(1000.0);
+    let at = tiles(&s);
+    assert_eq!(at.len(), 3);
+    s.frame(vec![egui::Event::PointerMoved(at[0])]);
+    s.frame(vec![button(at[0], true)]);
+    s.frame(vec![egui::Event::PointerMoved(at[1])]);
+    s.frame(vec![egui::Event::PointerMoved(at[2])]);
+    s.frame(vec![button(at[2], false)]);
+    s.settle();
+    assert!(said(&s).contains("3 selected"), "{}", said(&s));
+}
+
+#[test]
+fn a_long_press_and_drag_selects_on_touch() {
+    let mut s = three(360.0);
+    let at = tiles(&s);
+    let touch = |phase, pos| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase,
+        pos,
+        force: None,
+    };
+    s.frame(vec![
+        touch(egui::TouchPhase::Start, at[0]),
+        egui::Event::PointerMoved(at[0]),
+        button(at[0], true),
+    ]);
+    // Held past the long press.
+    wait(&mut s);
+    s.frame(vec![
+        touch(egui::TouchPhase::Move, at[1]),
+        egui::Event::PointerMoved(at[1]),
+    ]);
+    s.frame(vec![
+        touch(egui::TouchPhase::End, at[1]),
+        button(at[1], false),
+        egui::Event::PointerGone,
+    ]);
+    s.settle();
+    assert!(said(&s).contains("2 selected"), "{}", said(&s));
+}
