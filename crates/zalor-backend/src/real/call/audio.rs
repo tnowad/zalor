@@ -61,6 +61,11 @@ pub trait AudioIo: Send + 'static {
         None
     }
 
+    /// The speakers and headsets there are now; empty when the system does not list them.
+    fn outputs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// A missing microphone or speaker, checked before we place a call.
     fn missing(&self) -> Option<CallProblem> {
         None
@@ -99,6 +104,10 @@ impl AudioIo for CpalIo {
 
 #[cfg(feature = "call-audio")]
 impl AudioIo for CpalIo {
+    fn outputs(&self) -> Vec<String> {
+        zalor_audio::devices::output_devices()
+    }
+
     fn missing(&self) -> Option<CallProblem> {
         missing_devices(
             !zalor_audio::input_devices().is_empty(),
@@ -196,6 +205,8 @@ pub(super) struct Devices {
     mic_refused: bool,
     /// Newly picked devices that are opening; the old ones play until they do.
     pub(super) pending: Option<Pending>,
+    /// The speakers there were when last looked.
+    outputs: Vec<String>,
 }
 
 /// Devices opening beside the running ones, on queues of their own.
@@ -269,6 +280,17 @@ impl Devices {
         true
     }
 
+    /// Whether a speaker or headset that was there is gone, given those there are now.
+    pub(super) fn lost_output(&mut self, now: Vec<String>) -> bool {
+        // An empty list says nothing: listing failed, or the system does not list.
+        if now.is_empty() {
+            return false;
+        }
+        let lost = self.outputs.iter().any(|o| !now.contains(o));
+        self.outputs = now;
+        lost
+    }
+
     /// Whether the devices have to be opened now: a broken stream is due, or the user picked
     /// other ones in Settings.
     pub(super) fn due(&mut self, now: Instant) -> Due {
@@ -302,7 +324,7 @@ impl Audio {
         now: Instant,
         io: &mut impl AudioIo,
         errors: &UnboundedSender<String>,
-    ) {
+    ) -> bool {
         let ready = self.devices.pending.as_ref().is_some_and(|p| {
             !p.mic.is_empty() || now.saturating_duration_since(p.since) >= SWAP_WITHIN
         });
@@ -314,8 +336,10 @@ impl Audio {
         }
         let due = self.devices.due(now);
         if due == Due::No {
-            return;
+            return false;
         }
+        // Before anything plays again: did a speaker or headset go away?
+        let lost = due == Due::Repair && self.devices.lost_output(io.outputs());
         log::info!("call audio: opening the devices again");
         let ask = !self.devices.mic_refused;
         if due == Due::Changed {
@@ -333,6 +357,7 @@ impl Audio {
             self._device = Box::new(());
             self._device = io.start(self.mic.clone(), self.speaker.clone(), errors.clone(), ask);
         }
+        lost
     }
 }
 
@@ -396,7 +421,11 @@ pub(super) fn start_audio(
         _desktop: desktop,
         encode_errors: 0,
         apm: AudioProcessor::new(apm),
-        devices: Devices::now_open(),
+        devices: {
+            let mut devices = Devices::now_open();
+            devices.outputs = io.outputs();
+            devices
+        },
         noise: NoiseWatch::default(),
         boosted: false,
         follow: Follow::default(),
@@ -466,6 +495,19 @@ mod tests {
         audio.follow_devices(t0, &mut io, &errors);
         assert_eq!(audio.mic.pop_frame().map(|f| f[0]), Some(2));
         assert!(audio.devices.pending.is_none());
+    }
+
+    #[test]
+    fn a_speaker_that_goes_away_is_noticed_and_a_new_one_is_not() {
+        let list = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let mut d = Devices {
+            outputs: list(&["speakers", "headset"]),
+            ..Devices::default()
+        };
+        assert!(!d.lost_output(list(&["speakers", "headset", "hdmi"])));
+        assert!(!d.lost_output(Vec::new()), "no list says nothing");
+        assert!(d.lost_output(list(&["speakers", "hdmi"])));
+        assert!(!d.lost_output(list(&["speakers", "hdmi"])), "told once");
     }
 
     #[test]

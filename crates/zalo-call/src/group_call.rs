@@ -47,6 +47,9 @@ pub struct GroupCallConfig {
     pub greet_repeat: Duration,
     /// An unanswered 12097 error ends the call only after this long without media.
     pub media_idle: Duration,
+    /// With others in the call, nothing from any of them for this long ends it: never a call
+    /// that looks alive and is not.
+    pub media_lost: Duration,
     /// How long a call we did not take stays joinable without news of it.
     pub ongoing_ttl: Duration,
 }
@@ -59,6 +62,7 @@ impl Default for GroupCallConfig {
             ping_interval: Duration::from_secs(10),
             greet_repeat: Duration::from_secs(2),
             media_idle: Duration::from_secs(10),
+            media_lost: Duration::from_secs(90),
             ongoing_ttl: Duration::from_mins(10),
         }
     }
@@ -481,6 +485,17 @@ impl GroupCallEngine {
     /// Media arrived (keeps a call whose 12097 fails alive while it flows).
     pub fn note_media(&mut self, now: Instant) {
         self.last_media_rx = Some(now);
+    }
+
+    /// How long nothing has come from anyone, while others are in the call and have been heard.
+    pub fn silent_for(&self, now: Instant) -> Option<Duration> {
+        let others = self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.members.iter().any(|m| m.state == MemberState::InCall));
+        self.last_media_rx
+            .filter(|_| others)
+            .map(|t| now.saturating_duration_since(t))
     }
 
     pub fn poll_timeout(&self) -> Option<Instant> {

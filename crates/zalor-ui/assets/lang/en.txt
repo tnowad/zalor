@@ -3348,3 +3348,14 @@ battery.metered = This network is metered: videos do not play by themselves.
 battery.unmetered = This network is not metered.
 battery.unrestricted = Android does not restrict zalor to save battery.
 battery.optimised = Android may restrict zalor to save battery. You can change this in Android's settings for zalor.
+
+# Calls on a weak network
+calltools.video_held = Your network is weak, so your video is paused. They still hear you; video comes back by itself.
+calltools.video_held_short = video paused
+calltools.output_lost = The speaker or headset you were using is gone. Nothing plays until you say so.
+calltools.output_play = Play sound
+calltools.details_show = Show details
+calltools.details_hide = Hide details
+calltools.figure_lost = Sound lost on the way: {percent} %
+calltools.figure_delay = Sound delay added: {ms} ms
+calltools.figure_video = Your video: {size}, {fps} pictures a second, {kbps} kb/s

@@ -717,6 +717,9 @@ impl RelaySession {
                 while let Some(r) = b.poll_change() {
                     self.events.push_back(RelayEvent::VideoRung(r));
                 }
+                if let Some(on) = b.poll_pause() {
+                    self.events.push_back(RelayEvent::VideoHeld(on));
+                }
             }
         }
         if self.init_finish_at.is_some_and(|t| now >= t) {

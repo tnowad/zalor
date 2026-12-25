@@ -382,6 +382,13 @@ impl GroupCallEngine {
                 return;
             }
         }
+        if self
+            .silent_for(now)
+            .is_some_and(|d| d >= self.config.media_lost)
+        {
+            self.finish(GroupEndReason::PingFailed, true, now);
+            return;
+        }
         let Some(c) = &mut self.current else { return };
         if c.next_ping.is_some_and(|t| now >= t) {
             c.next_ping = Some(now + c.ping_every);

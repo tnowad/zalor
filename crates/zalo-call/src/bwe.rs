@@ -206,7 +206,18 @@ pub struct RateController {
     last_up: Option<Instant>,
     changes: VecDeque<Rung>,
     stats: BweStats,
+    /// Video is off altogether: even the lowest rung did not get through.
+    paused: bool,
+    /// Bad windows in a row on the lowest rung.
+    hopeless: u32,
+    paused_at: Option<Instant>,
+    pause_change: Option<bool>,
 }
+
+/// Bad windows in a row on the lowest rung before video stops, so that the sound has the link.
+pub const PAUSE_AFTER: u32 = 4;
+/// Clean windows in a row before it comes back.
+pub const RESUME_AFTER: u32 = 8;
 
 impl RateController {
     /// Starts on `plan.start` of `plan.ladder` (lowest bitrate first, as
@@ -233,6 +244,10 @@ impl RateController {
             last_down: None,
             last_up: None,
             changes: VecDeque::new(),
+            paused: false,
+            hopeless: 0,
+            paused_at: None,
+            pause_change: None,
             stats: BweStats {
                 backoff: cfg.backoff_min,
                 ..BweStats::default()
@@ -273,6 +288,49 @@ impl RateController {
     /// The next rung change not yet taken (in order).
     pub fn poll_change(&mut self) -> Option<Rung> {
         self.changes.pop_front()
+    }
+
+    /// Whether video should not be sent at all now.
+    pub fn video_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The pause beginning (`true`) or ending, once.
+    pub fn poll_pause(&mut self) -> Option<bool> {
+        self.pause_change.take()
+    }
+
+    /// Stops the video (the lowest rung was too much for [`PAUSE_AFTER`] windows).
+    fn pause(&mut self, now: Instant) {
+        // Soon after it came back: it was too early, wait longer this time.
+        if let Some(up) = self.last_up {
+            self.stats.backoff = if now.saturating_duration_since(up) < self.cfg.backoff_window {
+                (self.stats.backoff * 2).min(self.cfg.backoff_max)
+            } else {
+                self.cfg.backoff_min
+            };
+        }
+        self.paused = true;
+        self.paused_at = Some(now);
+        self.pause_change = Some(true);
+        self.stats.clean = 0;
+        self.hopeless = 0;
+        log::info!("bwe: video paused so that the sound gets through");
+    }
+
+    /// While paused only the sound is sent, and its feedback says how the link is.
+    fn try_resume(&mut self, now: Instant, clean: bool) {
+        self.stats.clean = if clean { self.stats.clean + 1 } else { 0 };
+        let waited = self
+            .paused_at
+            .is_none_or(|t| now.saturating_duration_since(t) >= self.stats.backoff);
+        if self.stats.clean >= RESUME_AFTER && waited {
+            self.paused = false;
+            self.pause_change = Some(false);
+            self.stats.clean = 0;
+            self.last_up = Some(now);
+            log::info!("bwe: video resumes");
+        }
     }
 
     fn ms(&mut self, now: Instant) -> f64 {
@@ -443,7 +501,8 @@ impl RateController {
         let twcc = self.measure(now);
         let (loss, source, queue) = (self.stats.loss, self.stats.loss_source, self.stats.queue);
 
-        if !sending_video {
+        if !sending_video && !self.paused {
+            self.hopeless = 0;
             self.sending_since = None;
             self.stats.clean = 0;
             return;
@@ -461,6 +520,21 @@ impl RateController {
         } else {
             None
         };
+        let hold =
+            !twcc || loss_v >= self.cfg.low_loss || queue.is_some_and(|q| q > self.cfg.queue_hold);
+        if self.paused {
+            self.try_resume(now, down.is_none() && !hold);
+            return;
+        }
+        self.hopeless = if down.is_some() && self.level == 0 {
+            self.hopeless + 1
+        } else {
+            0
+        };
+        if self.hopeless >= PAUSE_AFTER {
+            self.pause(now);
+            return;
+        }
         if let Some(reason) = down {
             self.stats.clean = 0;
             let gap_ok = self
@@ -491,8 +565,6 @@ impl RateController {
             }
             return;
         }
-        let hold =
-            !twcc || loss_v >= self.cfg.low_loss || queue.is_some_and(|q| q > self.cfg.queue_hold);
         if hold {
             self.stats.clean = 0;
             return;

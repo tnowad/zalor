@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
+import android.widget.Toast;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +49,8 @@ final class CallAudio {
     private Boolean speakerChoice;
     private boolean video;
     private boolean speaker;
+    /** Whether a headset was there when the call was last routed. */
+    private boolean hadHeadset;
     private AudioFocusRequest focus;
     private Thread capture;
     private Thread playback;
@@ -167,6 +170,20 @@ final class CallAudio {
             earpiece |= d.getType() == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE;
             bluetooth |= d.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
         }
+        // A headset that goes away mid-call must not hand the call to the loudspeaker: it goes
+        // to the earpiece, and the loudspeaker stays a button the user presses.
+        if (hadHeadset && !external && speakerChoice == null && earpiece) {
+            speakerChoice = false;
+        }
+        if (hadHeadset && !external) {
+            // Said on screen: the sound is somewhere else now.
+            int words = earpiece && !Boolean.TRUE.equals(speakerChoice)
+                    ? R.string.call_headset_gone_earpiece
+                    : R.string.call_headset_gone_speaker;
+            activity.runOnUiThread(
+                    () -> Toast.makeText(activity, words, Toast.LENGTH_LONG).show());
+        }
+        hadHeadset = external;
         // A tablet has no earpiece.
         speaker = speakerChoice != null ? speakerChoice : !external && (video || !earpiece);
         if (Build.VERSION.SDK_INT >= 31) {

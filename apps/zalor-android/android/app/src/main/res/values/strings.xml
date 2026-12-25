@@ -16,4 +16,6 @@
     <string name="call_camera_off">Turn camera off</string>
     <string name="call_hang_up">Hang up</string>
     <string name="process_text">Send with zalor</string>
+    <string name="call_headset_gone_earpiece">Headset disconnected. The call is on the phone\'s earpiece.</string>
+    <string name="call_headset_gone_speaker">Headset disconnected. The call is on the loudspeaker.</string>
 </resources>

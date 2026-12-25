@@ -286,6 +286,49 @@ fn the_call_tools_work_under_a_finger_at_every_size() {
 }
 
 #[test]
+fn a_paused_video_and_a_lost_speaker_are_said_and_details_are_on_request() {
+    let (mut bench, commands) = call_of(vec2(360.0, 800.0), true);
+    {
+        let mut core = bench.app.model().lock();
+        core.apply(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+            call_id: 5,
+            on: true,
+        }));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::OutputLost {
+            call_id: 5,
+        }));
+        core.apply(ClientEvent::CallUpdate(CallUpdate::Figures {
+            call_id: 5,
+            figures: zalor_model::CallFigures {
+                lost_percent: 3,
+                delay_ms: 80,
+                video: None,
+            },
+        }));
+    }
+    let t = texts(&frames(&mut bench, 3));
+    assert!(
+        t.iter().any(|x| x.contains("your video is paused")),
+        "{t:?}"
+    );
+    assert!(t.iter().any(|x| x.contains("is gone")), "{t:?}");
+    let t = open_panel(&mut bench);
+    assert!(t.iter().any(|x| x == "Show details"), "{t:?}");
+    assert!(!t.iter().any(|x| x.contains("80 ms")), "{t:?}");
+    commands.try_iter().for_each(drop);
+    bench
+        .app
+        .model()
+        .lock()
+        .call_intent(zalor_model::State::resume_sound);
+    assert!(
+        commands
+            .try_iter()
+            .any(|c| c == Command::Call(CallCommand::ResumeSound))
+    );
+}
+
+#[test]
 fn a_note_shows_in_the_call_history() {
     let (mut bench, commands) = call(vec2(360.0, 800.0));
     add_note(bench.app.model());

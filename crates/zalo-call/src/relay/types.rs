@@ -124,6 +124,8 @@ pub enum RelayEvent {
     /// The rate controller moved our video to this rung of the ladder: encode at its size,
     /// frame rate and bitrate from now on.
     VideoRung(Rung),
+    /// Stop (or resume) sending video: the link carries only the sound.
+    VideoHeld(bool),
 }
 
 /// Packet counters.

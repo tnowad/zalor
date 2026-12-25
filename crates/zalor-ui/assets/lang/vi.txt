@@ -3348,3 +3348,14 @@ battery.metered = Mạng này tính phí theo dung lượng: video không tự p
 battery.unmetered = Mạng này không tính phí theo dung lượng.
 battery.unrestricted = Android không hạn chế zalor để tiết kiệm pin.
 battery.optimised = Android có thể hạn chế zalor để tiết kiệm pin. Bạn có thể đổi trong phần cài đặt Android của zalor.
+
+# Cuộc gọi khi mạng yếu
+calltools.video_held = Mạng của bạn yếu nên video đã tạm dừng. Người kia vẫn nghe bạn; video sẽ tự trở lại.
+calltools.video_held_short = video tạm dừng
+calltools.output_lost = Loa hoặc tai nghe bạn đang dùng không còn nữa. Sẽ không phát gì cho đến khi bạn cho phép.
+calltools.output_play = Phát âm thanh
+calltools.details_show = Xem chi tiết
+calltools.details_hide = Ẩn chi tiết
+calltools.figure_lost = Âm thanh mất trên đường truyền: {percent} %
+calltools.figure_delay = Độ trễ âm thanh thêm vào: {ms} ms
+calltools.figure_video = Video của bạn: {size}, {fps} hình mỗi giây, {kbps} kb/s

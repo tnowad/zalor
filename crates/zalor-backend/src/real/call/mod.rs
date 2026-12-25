@@ -115,6 +115,7 @@ pub enum CallInput {
     /// Push to talk: our voice goes out although muted.
     Talk(bool),
     /// Black instead of the shared screen.
+    ResumeSound,
     PauseShare(bool),
     /// How wide the group members' tiles are drawn, by media UID.
     TileWidths(Vec<(u32, u32)>),
@@ -160,6 +161,8 @@ struct Media {
     /// The connection notices, sampled once a second.
     quality: zalo_call::quality::Monitor,
     sampled_at: Instant,
+    /// Frames played and lost at the last look, for the figures.
+    counted: (u64, u64),
 }
 
 /// The video of a running video call.
@@ -180,6 +183,8 @@ struct Video {
     sender: SenderConfig,
     /// Frames handed to the relay, packets out, for the stats line.
     sent_frames: u64,
+    /// The bandwidth estimate stopped our video.
+    held: bool,
     stats_at: Instant,
 }
 

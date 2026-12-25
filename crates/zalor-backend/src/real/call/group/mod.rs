@@ -179,6 +179,8 @@ pub(super) struct GroupState {
     pub(super) share_socket: Option<tokio::net::UdpSocket>,
     /// When the loss was last looked at.
     sampled_at: Option<Instant>,
+    /// Nothing is coming in: said to the user until something does.
+    silent: bool,
 }
 
 impl GroupState {
@@ -196,6 +198,7 @@ impl GroupState {
             share: GroupShare::Off,
             share_socket: None,
             sampled_at: None,
+            silent: false,
         }
     }
 
@@ -574,6 +577,7 @@ impl<A: AudioIo> CallDriver<A> {
                 let connected = state.as_ref().is_some_and(|g| g.connected) || duration_s > 0;
                 let conv = state.map_or_else(|| ConvId::new(""), |g| g.conv);
                 self.sharing = None;
+                let lost_conv = conv.clone();
                 self.emit(ClientEvent::CallEnded {
                     call_id: Some(call_id),
                     conv,
@@ -584,6 +588,13 @@ impl<A: AudioIo> CallDriver<A> {
                     duration_s,
                     ts: super::super::map::now(),
                 });
+                // Lost, not left: offer to call again.
+                if reason == GroupEndReason::PingFailed {
+                    self.emit(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+                        conv: lost_conv,
+                        video: kind == CallKind::Video,
+                    }));
+                }
             }
             GroupEvent::ShareFailed { call_id } => {
                 log::warn!(
@@ -611,9 +622,15 @@ impl<A: AudioIo> CallDriver<A> {
             return;
         };
         if let Some(a) = g.audio.as_mut() {
-            a.audio
-                .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+            if a.audio
+                .follow_devices(now, &mut self.audio_io, &self.audio_errors_tx)
+            {
+                self.lose_output();
+            }
         }
+        let Some(g) = self.group_state.as_mut() else {
+            return;
+        };
         let (Some(a), Some(s)) = (g.audio.as_mut(), g.session.as_mut()) else {
             return;
         };
@@ -656,6 +673,22 @@ impl<A: AudioIo> CallDriver<A> {
             .is_none_or(|t| now >= t + Duration::from_secs(1))
         {
             g.sampled_at = Some(now);
+            let silent = self
+                .group
+                .silent_for(now)
+                .is_some_and(|d| d >= Duration::from_secs(4));
+            if silent != g.silent {
+                g.silent = silent;
+                let link = if silent {
+                    zalor_model::CallLink::Reconnecting
+                } else {
+                    zalor_model::CallLink::Good
+                };
+                let _ = self.events.send(ClientEvent::CallUpdate(CallUpdate::Link {
+                    call_id: g.call_id,
+                    link,
+                }));
+            }
             let (played, lost) = a.members.values().fold((0, 0), |sum, r| {
                 let s = r.stats();
                 (sum.0 + s.played, sum.1 + s.fec + s.concealed)

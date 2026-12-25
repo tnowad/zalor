@@ -1293,6 +1293,21 @@ fn a_call_whose_media_does_not_follow_a_new_network_ends() {
 }
 
 #[test]
+fn a_group_call_that_goes_silent_ends_instead_of_looking_alive() {
+    let t0 = Instant::now();
+    let at = |s| t0 + Duration::from_secs(s);
+    let mut e = ringing_two(t0);
+    e.on_control(answer_control(222, 0), false, t0);
+    e.note_media(at(1));
+    drain(&mut e);
+    assert_eq!(e.silent_for(at(31)), Some(Duration::from_secs(30)));
+    e.handle_timeout(at(90));
+    assert_eq!(ended(&drain(&mut e)), None, "may still come back");
+    e.handle_timeout(at(91));
+    assert_eq!(ended(&drain(&mut e)), Some(GroupEndReason::PingFailed));
+}
+
+#[test]
 fn a_refusal_code_that_was_not_read_gives_no_reason() {
     use zalo_call::group_call::MemberOutcome as O;
     assert_eq!(O::from_failed_code(-1000), O::Unreachable);

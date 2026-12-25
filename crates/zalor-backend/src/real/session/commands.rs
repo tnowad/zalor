@@ -537,6 +537,9 @@ impl<P: Platform> Runner<P> {
             CallCommand::Talk { on } => {
                 self.call_input(call::CallInput::Talk(on));
             }
+            CallCommand::ResumeSound => {
+                self.call_input(call::CallInput::ResumeSound);
+            }
             CallCommand::PauseShare { on } => {
                 self.call_input(call::CallInput::PauseShare(on));
             }

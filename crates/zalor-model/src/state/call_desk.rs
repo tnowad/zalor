@@ -25,6 +25,11 @@ pub struct CallDesk {
     pub talking_muted: bool,
     /// The screen share sends nothing: something private is on screen.
     pub share_paused: bool,
+    /// Our video is not sent: the network only carries the sound.
+    pub video_held: bool,
+    /// The speaker or headset went away: nothing is played.
+    pub output_lost: bool,
+    pub figures: Option<crate::call::CallFigures>,
 }
 
 impl CallDesk {
@@ -56,6 +61,12 @@ impl State {
             };
         }
         Some(&mut self.desk)
+    }
+
+    /// The desk, when `call_id` is the running call.
+    pub(crate) fn desk_of(&mut self, call_id: u32) -> Option<&mut CallDesk> {
+        self.call().filter(|c| c.call_id == Some(call_id))?;
+        self.desk_mut()
     }
 
     /// Plays nobody here (or everyone again). The others are not told.
@@ -111,6 +122,12 @@ impl State {
         self.call_desk()
             .talking
             .then_some(Command::Call(CallCommand::Talk { on: true }))
+    }
+
+    /// Plays again on whatever speaker there is now.
+    pub fn resume_sound(&mut self) -> Option<Command> {
+        let desk = self.desk_mut()?;
+        std::mem::take(&mut desk.output_lost).then_some(Command::Call(CallCommand::ResumeSound))
     }
 
     /// Closes the "you are muted" warning.

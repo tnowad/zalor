@@ -123,6 +123,7 @@ impl<A: AudioIo> CallDriver<A> {
             want_key_rx,
             sender,
             sent_frames: 0,
+            held: false,
             stats_at: Instant::now(),
         });
     }
@@ -252,6 +253,10 @@ impl<A: AudioIo> CallDriver<A> {
             if s.is_started() {
                 s.send_video_frame(&frame.data, frame.key, now);
             }
+            return;
+        }
+        // The network only carries the sound now.
+        if self.video.as_ref().is_some_and(|v| v.held) {
             return;
         }
         let Some(m) = &mut self.media else { return };
