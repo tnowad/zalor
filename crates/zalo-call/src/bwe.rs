@@ -531,7 +531,12 @@ impl RateController {
         } else {
             0
         };
-        if self.hopeless >= PAUSE_AFTER {
+        // Video that has just come back is on trial: one bad window is enough.
+        let trial = self.paused_at.is_some()
+            && self
+                .last_up
+                .is_some_and(|t| now.saturating_duration_since(t) < self.cfg.backoff_window);
+        if self.hopeless >= if trial { 1 } else { PAUSE_AFTER } {
             self.pause(now);
             return;
         }

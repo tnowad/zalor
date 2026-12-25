@@ -2,6 +2,8 @@
 //! and stretches where nothing gets through (a dead minute, a change of network). Deterministic,
 //! on a clock of its own, so an hour runs in seconds.
 
+#![allow(dead_code)] // each test binary uses a part of it
+
 /// A small deterministic generator (xorshift).
 pub struct Rng(u64);
 
@@ -38,12 +40,20 @@ pub struct Profile {
     pub spike_for: u64,
     /// `(from, to)` ms: everything sent in here is lost.
     pub outages: Vec<(u64, u64)>,
+    /// Bandwidth, kb/s (0: no limit). Packets queue behind each other, and are lost when the
+    /// queue is over [`QUEUE_MS`] long.
+    pub kbps: u64,
 }
+
+/// The most a narrow link holds back before it drops.
+const QUEUE_MS: u64 = 600;
 
 pub struct Net {
     profile: Profile,
     rng: Rng,
     in_burst: bool,
+    /// When the narrow link is free again, in bit-times (ms * kb/s).
+    free_at: u64,
 }
 
 impl Net {
@@ -52,7 +62,23 @@ impl Net {
             profile,
             rng: Rng::new(seed),
             in_burst: false,
+            free_at: 0,
         }
+    }
+
+    /// [`Self::carry`] through the narrow link: `bytes` long.
+    pub fn carry_bytes(&mut self, at: u64, bytes: u64) -> Option<u64> {
+        let kbps = self.profile.kbps;
+        if kbps == 0 {
+            return self.carry(at);
+        }
+        // In bits, a link of `kbps` moves `kbps` of them a millisecond.
+        let start = self.free_at.max(at * kbps);
+        if start / kbps - at > QUEUE_MS {
+            return None;
+        }
+        self.free_at = start + bytes * 8;
+        self.carry(self.free_at / kbps)
     }
 
     /// When a packet sent at `at` ms arrives; `None`: lost.
