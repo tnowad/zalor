@@ -87,7 +87,7 @@
     const note = document.getElementById("note");
     const words = {
         en: {
-            held: (n) => `Open a chat and tap the message box to add ${n} picture(s).`,
+            held: (n) => `Open a chat to add ${n} picture(s).`,
             refused: "A picture could not be taken.",
             others: "The web demo can only take pictures.",
             update: "A new version is ready.",
@@ -95,7 +95,7 @@
             close: "Close",
         },
         vi: {
-            held: (n) => `Mở một cuộc trò chuyện và chạm vào ô tin nhắn để thêm ${n} ảnh.`,
+            held: (n) => `Mở một cuộc trò chuyện để thêm ${n} ảnh.`,
             refused: "Không lấy được một ảnh.",
             others: "Bản demo web chỉ nhận ảnh.",
             update: "Đã có phiên bản mới.",

@@ -685,6 +685,20 @@ impl UiApp {
         }
     }
 
+    /// Whether a shortcut pressed now acts: behind a dialog or a viewer only those that leave
+    /// the chat alone do, and the palette's own key, which closes it.
+    pub(super) fn shortcut_is_ours(&self, ctx: &egui::Context, action: Action) -> bool {
+        !crate::front::window_covered(ctx)
+            || matches!(
+                action,
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
+            )
+            || action == Action::CommandPalette && self.palette.is_open()
+    }
+
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     pub(super) fn run_shortcut(
         &mut self,

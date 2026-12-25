@@ -13,6 +13,9 @@ impl UiApp {
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
         for action in crate::shortcuts::poll(ui.ctx()) {
+            if !self.shortcut_is_ours(ui.ctx(), action) {
+                continue;
+            }
             self.run_shortcut(&ui.ctx().clone(), core, action);
         }
         self.command_palette(ui.ctx(), core);
@@ -103,9 +106,6 @@ impl UiApp {
         }
         if matches!(self.dialog, Some(Dialog::Settings(_))) {
             self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);
-        }
-        if !matches!(self.dialog, Some(Dialog::Settings(_))) {
-            self.settings_page.moving = crate::move_ui::Page::default();
         }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,

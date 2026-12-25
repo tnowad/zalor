@@ -16,7 +16,6 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
     platform_media::set_audio(audio::open);
     platform_media::set_camera(camera::open);
     zalor_audio::devices::set_camera_lister(camera::names);
-    zalor_backend::scan_camera::register(camera_permission);
     set_call_controls(CallControls {
         speaker_on: audio::speaker_on,
         set_speaker: audio::set_speaker,
@@ -25,14 +24,6 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
         app_settings,
     });
     Ok(())
-}
-
-/// Asks for the camera when a scan needs it; the user presses again once it is allowed.
-fn camera_permission() -> Result<(), String> {
-    match access(Capture::Camera, true) {
-        MicAccess::Granted => Ok(()),
-        _ => Err(zalor_ui::i18n::t("move.allow_camera").to_owned()),
-    }
 }
 
 fn mic_gate() -> MicAccess {

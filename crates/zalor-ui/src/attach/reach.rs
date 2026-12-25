@@ -1,23 +1,15 @@
-//! Whether what is pasted or dropped on the window may reach the chat on screen.
+//! Whether what is pasted on the window may reach the chat on screen.
 
 use egui::Context;
 
-/// The one answer for paste, drop and whatever else puts content into a chat without a choice of
-/// chat: no while anything lies over the chat (a dialog, sheet, menu, panel, viewer or the sticker
-/// maker) or another text field has the keyboard. The app lock and "no chat open" need no asking:
-/// no conversation is drawn then.
+/// The one answer for whatever is pasted into a chat without a choice of chat: not while
+/// something lies over the chat, and not while another text field has the keyboard, which the
+/// paste is then meant for. A dropped file asks first, so only the former stops it
+/// ([`crate::front::pane_has_input`]). Whether a chat is open at all is the caller's to see.
 pub(crate) fn input_reaches_chat(ctx: &Context) -> bool {
-    if egui::Popup::is_any_open(ctx)
-        || ctx.memory(|m| m.top_modal_layer().is_some())
-        || crate::image_viewer::is_open(ctx)
-    {
-        return false;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    if crate::video_viewer::is_open() || crate::sticker_maker::is_open(ctx) {
-        return false;
-    }
     let composer = crate::composer::input_id();
-    !ctx.memory(egui::Memory::focused)
-        .is_some_and(|id| id != composer && egui::TextEdit::load_state(ctx, id).is_some())
+    crate::front::pane_has_input(ctx)
+        && !ctx
+            .memory(egui::Memory::focused)
+            .is_some_and(|id| id != composer && egui::TextEdit::load_state(ctx, id).is_some())
 }

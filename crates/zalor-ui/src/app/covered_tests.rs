@@ -216,3 +216,126 @@ fn a_menu_of_the_dialog_and_what_comes_after_it_still_answer() {
     let toast = node(&tree, "toast").expect("the toast");
     assert_eq!(click(true, toast), ["toast"]);
 }
+
+/// One pass of a window and of a second window of its own, each with a button behind a dialog
+/// when asked; returns the labels each tree holds.
+fn two_windows(ctx: &egui::Context, in_main: bool, in_other: bool) -> [Vec<String>; 2] {
+    fn window(ui: &mut egui::Ui, dialog: bool) {
+        let _ = ui.button("behind");
+        if dialog {
+            egui::Modal::new(egui::Id::unique("dialog")).show(ui.ctx(), |ui| {
+                let _ = ui.button("front");
+            });
+        }
+    }
+    let labels = |out: &egui::FullOutput| {
+        let update = out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("a tree");
+        update
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let other = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = other.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let input = egui::RawInput {
+            viewport_id: viewport.ids.this,
+            viewports: std::iter::once((viewport.ids.this, egui::ViewportInfo::default()))
+                .collect(),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+        out.textures_delta.clear();
+        let update = out
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .expect("a tree");
+        *seen.borrow_mut() = update
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+    });
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        window(ui, in_main);
+        ui.ctx().show_viewport_immediate(
+            egui::ViewportId::from_hash_of("other"),
+            egui::ViewportBuilder::default(),
+            |ui, _| window(ui, in_other),
+        );
+    });
+    out.textures_delta.clear();
+    let main = labels(&out);
+    let other = other.borrow().clone();
+    [main, other]
+}
+
+#[test]
+fn each_window_is_judged_by_its_own_dialogs() {
+    for (in_main, in_other) in [(true, false), (false, true)] {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.set_embed_viewports(false);
+        crate::focus_keys::install(&ctx);
+        for _ in 0..3 {
+            two_windows(&ctx, in_main, in_other);
+        }
+        let [main, other] = two_windows(&ctx, in_main, in_other);
+        assert_eq!(main.contains(&"behind".into()), !in_main, "{main:?}");
+        assert_eq!(other.contains(&"behind".into()), !in_other, "{other:?}");
+        // The dialog goes: what was behind it is back, without any input.
+        for _ in 0..2 {
+            two_windows(&ctx, false, false);
+        }
+        let [main, other] = two_windows(&ctx, false, false);
+        assert!(main.contains(&"behind".into()), "{main:?}");
+        assert!(other.contains(&"behind".into()), "{other:?}");
+    }
+}
+
+/// A viewer opened over a dialog is in front of it: the dialog's controls lose the keyboard,
+/// and the window does not ask to be drawn without end.
+#[test]
+fn a_viewer_over_a_dialog_has_the_keyboard() {
+    let mut s = mixed((1280.0, 800.0));
+    s.open_chat();
+    s.rig.app.dialog = Some(crate::dialogs::Dialog::Account);
+    s.settle();
+    s.frame(vec![tab()]);
+    s.settle();
+    let item = crate::image_viewer::ViewerItem {
+        url: "https://p.test/a.png".into(),
+        name: "a.png".into(),
+        thumb_url: String::new(),
+        origin: None,
+    };
+    crate::image_viewer::open(&s.ctx, vec![item], 0);
+    for _ in 0..4 {
+        s.settle();
+    }
+    let viewer = crate::image_viewer::id().with("area");
+    let focused = s.ctx.memory(egui::Memory::focused);
+    let layer = focused
+        .and_then(|f| s.ctx.read_response(f))
+        .map(|r| r.layer_id.id);
+    assert_eq!(layer, Some(viewer), "{focused:?}");
+    // Taking the keyboard away again each pass would ask for the next one without end.
+    let causes = format!("{:?}", s.ctx.repaint_causes());
+    assert!(!causes.contains("focus_keys"), "{causes}");
+}
+
+fn tab() -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::Tab,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
+}

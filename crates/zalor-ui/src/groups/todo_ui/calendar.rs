@@ -204,7 +204,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 let color = if holiday { p.primary } else { p.text_secondary };
                 ui.painter().text(
                     if stacked {
-                        number + vec2(0.0, (day_size.y + lunar_height) / 2.0)
+                        number + vec2(0.0, f32::midpoint(day_size.y, lunar_height))
                     } else {
                         rect.center() + vec2(0.0, space::XS)
                     },

@@ -11,7 +11,6 @@ pub mod pdf;
 mod tests;
 pub mod warp;
 
-pub(crate) use camera::still_camera;
 pub use camera::{CameraFeed, StillCamera, set_still_camera};
 
 use std::collections::VecDeque;

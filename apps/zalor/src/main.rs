@@ -27,6 +27,7 @@ mod notify;
 #[cfg(target_os = "linux")]
 mod saver;
 #[cfg(feature = "call-camera")]
+mod scan_camera;
 mod settings;
 mod speech;
 mod startup;
@@ -299,7 +300,7 @@ fn main() -> ExitCode {
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
     #[cfg(feature = "call-camera")]
-    zalor_backend::scan_camera::register(|| Ok(()));
+    scan_camera::register();
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
     saver::watch();
