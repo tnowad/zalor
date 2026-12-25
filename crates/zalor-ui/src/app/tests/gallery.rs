@@ -449,6 +449,10 @@ fn selecting_everything_stops_at_a_bounded_number() {
     for n in 0..600 {
         received(&s, CONV, &format!("m{n}"), EARLIER + 10 + n, photo(1));
     }
+    // The app takes events in by the frame, as many as it has time for.
+    while shown(&s).len() < 602 {
+        s.frame(Vec::new());
+    }
     s.settle();
     s.click("Select");
     let key = egui::Event::Key {
