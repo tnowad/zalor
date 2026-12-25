@@ -641,7 +641,7 @@ impl UiApp {
                             None
                         }
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {
-                            core.state_mut().request_voice_text(&url)
+                            core.state_mut().request_voice_text(conv, &url)
                         }
                         ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
                             zalor_model::my_docs::cloud_conv(core.state())

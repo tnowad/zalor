@@ -853,6 +853,28 @@ fn a_tap_on_to_text_converts_and_does_not_save() {
     }
 }
 
+/// A voice message of an encrypted chat, or of one not known to be plain, has no "to text"
+/// (the recording would go to Zalo AI), by button or by the setting; saving stays.
+#[test]
+fn an_encrypted_or_unknown_chat_offers_no_to_text() {
+    for platform in PLATFORMS {
+        let mut state = voice_state();
+        state.apply(ClientEvent::E2eeListed {
+            peers: false,
+            groups: false,
+        });
+        let mut rig = Rig::new(platform, state);
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        assert!(rig.find(crate::icons::TEXT_AA).is_none(), "{platform:?}");
+        assert!(
+            !rig.actions
+                .iter()
+                .any(|a| matches!(a, LogAction::VoiceToText(_)))
+        );
+    }
+}
+
 /// Rows with buttons inside the bubble are measured apart for a finger, and no taller than
 /// they estimate by much.
 #[test]

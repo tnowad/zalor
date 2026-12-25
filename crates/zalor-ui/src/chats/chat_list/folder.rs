@@ -152,14 +152,17 @@ impl ChatList {
     pub(super) fn folder_action(&mut self, state: &State, folder: Folder, action: FolderAction) {
         match action {
             FolderAction::Back => self.folder = None,
-            FolderAction::MarkAllRead => self.out.intents.extend(
-                folder
-                    .members(state, self.tab)
-                    .filter(|c| c.has_unread())
-                    .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
-            ),
+            // What a filter hides is left alone, here and below.
+            FolderAction::MarkAllRead => {
+                let shown = self.folder_shown(state, folder);
+                self.out.intents.extend(
+                    shown
+                        .into_iter()
+                        .filter(|id| state.conversation(id).is_some_and(Conversation::has_unread))
+                        .map(|id| ListIntent::MarkUnread(id, false)),
+                );
+            }
             // Asks first, as "Delete" of a selection does.
-            // What a filter hides stays.
             FolderAction::DeleteAll => {
                 let shown = self.folder_shown(state, folder);
                 self.select.ask_delete(shown);

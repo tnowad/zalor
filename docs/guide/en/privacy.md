@@ -1,0 +1,42 @@
+# Privacy and app lock
+
+## Lock zalor with a code
+
+1. Open **Settings** > **General**, then **App lock**.
+2. Type a code of 4 characters, type it again, and press **Set passcode**.
+3. Lock at any time with Ctrl+L (Cmd+L on a Mac).
+
+To open, type the code and press **Unlock**. On Linux, **Lock zalor with the screen** also locks
+zalor when your computer locks.
+
+If you forget the code, press **Log out** on the lock screen. That removes the account's chats and
+downloads from this device. Then sign in again.
+
+The lock hides zalor on screen. It does not encrypt the files on your disk.
+
+## Hide a chat
+
+1. Right-click the chat and choose **Hide conversation**.
+2. The first time, choose a 4-digit PIN.
+3. To see hidden chats, type the PIN in the search box. Press **Unhide** to bring one back.
+
+## Keep message text off your notifications
+
+In **Settings** > **Notifications**, turn off **Show message previews**. Use **Do not disturb**
+for quiet hours.
+
+<!-- fix/hostile-input adds two sentences here: pictures from other sites wait for a press, and the switch for it. -->
+
+## Who can reach you
+
+Open **Settings** > **Privacy** to set **Show online status**, **Show "Seen" status**,
+**Allow messaging**, **Allow calling**, and whether strangers can find you by phone number.
+These change your Zalo account, not only zalor.
+
+To block someone, open their profile and choose **Block messages and calls**. Undo it in
+**Contacts** > **Blocked**.
+
+## Your login
+
+With **Keep my sign-in in the system password store** on (**Settings** > **General**), your login is kept in the
+system's password store. Without one, it is kept in a private file.

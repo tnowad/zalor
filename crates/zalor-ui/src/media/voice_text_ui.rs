@@ -5,7 +5,7 @@ use crate::tokens::{radius, text};
 use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Sense, Ui, vec2};
-use zalor_model::{AttachmentKind, Message, MessageBody, State, VoiceText};
+use zalor_model::{AttachmentKind, ConvId, Message, MessageBody, State, VoiceText};
 
 use crate::i18n::t;
 use crate::input_mode;
@@ -44,10 +44,12 @@ pub(crate) fn layout(
     Some(painter.layout(text, theme::regular(text::BODY), color, width))
 }
 
-/// Whether the voice card of `body` shows the "to text" button.
-pub(crate) fn offers_button(state: &State, body: &MessageBody) -> bool {
+/// Whether the voice card of `body` in `conv` shows the "to text" button. Not where the chat
+/// is, or may be, end-to-end encrypted.
+pub(crate) fn offers_button(state: &State, conv: &ConvId, body: &MessageBody) -> bool {
     voice_url(body).is_some_and(|url| {
-        !state.is_expired(url)
+        state.may_look_up(conv)
+            && !state.is_expired(url)
             && !matches!(
                 state.voice_text(url),
                 Some(
@@ -64,6 +66,7 @@ pub(crate) fn offers_button(state: &State, body: &MessageBody) -> bool {
 pub(crate) fn paint(
     ui: &Ui,
     state: &State,
+    conv: &ConvId,
     m: &Message,
     card: Rect,
     height: f32,
@@ -87,11 +90,12 @@ pub(crate) fn paint(
     // "Convert voice messages to text automatically": received ones, once, as they are shown.
     if crate::chat_prefs::get(ui.ctx()).auto_voice_text
         && state.voice_text(url).is_none()
+        && state.may_look_up(conv)
         && state.account().is_some_and(|a| a.user_id != m.sender)
     {
         return vec![LogAction::VoiceToText(url.to_owned())];
     }
-    if !offers_button(state, &m.body) {
+    if !offers_button(state, conv, &m.body) {
         return Vec::new();
     }
     // For a finger the button is 44 pt at the card's right, in place of the save button (which

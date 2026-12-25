@@ -851,16 +851,11 @@ chat.voice_unsupported = {format} không phát được trong ứng dụng: nh�
 chat.voice_download_failed = tải xuống không thành công
 chat.view_profile = Xem thông tin
 chat.sync_phone_tip = Sao chép lịch sử tin nhắn từ ứng dụng Zalo trên điện thoại của bạn. Điện thoại sẽ yêu cầu bạn xác nhận.
-e2ee.ready_hint = Đã mã hóa đầu cuối. Tin nhắn được mã hóa trên máy tính này và trên thiết bị của người nhận; máy chủ Zalo không thể đọc được.
-e2ee.not_set_up = Cuộc trò chuyện được mã hóa đầu cuối. Máy tính này chưa được thiết lập cho trò chuyện mã hóa nên zalor không thể đọc hay gửi tin nhắn ở đây: hãy đọc và trả lời trên điện thoại. Để thiết lập máy tính này, khởi động lại zalor với ZALOR_E2EE=register, rồi mở Zalo trên điện thoại và giữ trực tuyến cho đến khi điện thoại chấp nhận máy tính này.
-e2ee.waiting_for_phone = Cuộc trò chuyện được mã hóa đầu cuối. Điện thoại của bạn chưa chấp nhận máy tính này: hãy mở Zalo trên điện thoại, giữ trực tuyến khoảng một phút rồi thử lại. Tin nhắn từ trước khi thiết lập máy tính này vẫn ở trên điện thoại (Đồng bộ tin nhắn từ điện thoại sẽ sao chép chúng).
-e2ee.replaced = Cuộc trò chuyện được mã hóa đầu cuối. Một Zalo PC khác đã đăng ký khóa mã hóa sau zalor nên máy tính này không đọc được tin nhắn mã hóa mới. Khởi động lại zalor với ZALOR_E2EE=register để đăng ký lại.
-e2ee.trusted_device = Hãy xác nhận máy tính này trong Zalo trên điện thoại để dùng cuộc trò chuyện này, hoặc trả lời trên điện thoại.
 e2ee.ready_hint = Được mã hóa đầu cuối. Tin nhắn được mã hóa trên thiết bị này và trên thiết bị của người liên hệ; máy chủ Zalo không đọc được.
 e2ee.not_set_up = Cuộc trò chuyện được mã hóa đầu cuối. Thiết bị này chưa được thiết lập cho trò chuyện mã hóa nên zalor không thể đọc hay gửi tin nhắn ở đây. Hãy đọc và trả lời trên điện thoại, hoặc thiết lập thiết bị này.
 e2ee.waiting_for_phone = Cuộc trò chuyện được mã hóa đầu cuối. Điện thoại chưa chấp nhận thiết bị này: hãy mở Zalo trên điện thoại, giữ trực tuyến khoảng một phút rồi thử lại. Tin nhắn trước khi thiết lập thiết bị này vẫn ở trên điện thoại (Đồng bộ tin nhắn từ điện thoại sẽ sao chép chúng).
 e2ee.replaced = Cuộc trò chuyện được mã hóa đầu cuối. Zalo không còn giữ khóa của thiết bị này, nhiều khả năng do một Zalo PC khác đã đăng ký khóa của nó, nên thiết bị này không đọc được tin nhắn mã hóa mới. Hãy thiết lập lại để dùng cuộc trò chuyện này ở đây.
-e2ee.trusted_device = Cuộc trò chuyện này cần thiết bị tin cậy (lỗi Zalo 10002). Hãy mở Zalo trên điện thoại và xác nhận máy tính này, hoặc đọc và trả lời trên điện thoại.
+e2ee.trusted_device = Hãy xác nhận thiết bị này trong Zalo trên điện thoại để dùng cuộc trò chuyện này, hoặc trả lời trên điện thoại.
 msg.cannot_show = Không hiển thị được tin nhắn này.
 e2ee.store_locked = Cuộc trò chuyện được mã hóa đầu cuối. zalor không mở được khóa mã hóa trên máy tính này: kho khóa của hệ thống đang khóa hoặc không còn khóa. Hãy mở khóa kho khóa rồi khởi động lại zalor; file khóa vẫn được giữ nguyên.
 e2ee.plain_mark = Không mã hóa

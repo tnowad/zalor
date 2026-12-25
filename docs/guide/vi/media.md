@@ -1,0 +1,45 @@
+# Ảnh, file và giọng nói
+
+## Gửi
+
+- Ảnh: **Gửi hình ảnh**. Bật **Gửi ảnh HD** nếu muốn ảnh đẹp hơn.
+- File bất kỳ: **Đính kèm file**. Cả thư mục: **Gửi thư mục**.
+- Trên máy tính, bạn cũng có thể kéo file vào cuộc trò chuyện, hoặc dán ảnh.
+- Danh thiếp của một người: **Gửi danh thiếp**.
+- Ảnh chụp màn hình (chỉ trên máy tính): **Chụp màn hình**.
+
+Khi cửa sổ nhỏ, một số nút nằm trong **Thêm**.
+
+## Gửi tin nhắn thoại
+
+1. Bấm micro (**Tin nhắn thoại**) và nói.
+2. Muốn nghe lại trước, bấm **Dừng và nghe lại trước khi gửi**.
+3. Bấm **Gửi tin nhắn thoại**, hoặc **Hủy bản ghi**.
+
+## Video tự phát
+
+Chỉ khi bạn bật **Tự động phát video** (**Cài đặt** > **Cài đặt chung**). Video phát không có
+tiếng, và chỉ video đã có trên thiết bị; khi bật **Cả video** trong mục **Tự động tải trước** thì
+video nhỏ cũng được tải về.
+
+## Mở và lưu
+
+Bấm vào ảnh hoặc video để xem lớn. Trong trình xem, bạn có thể **Lưu về máy**, **Chia sẻ**,
+xoay hoặc phóng to. Với file, bấm chuột phải rồi chọn **Lưu vào Tải xuống** hoặc **Lưu thành…**.
+**Hiện trong thư mục** giúp tìm lại file đã lưu. Trên Android, dùng **Chia sẻ** hoặc
+**Lưu vào thư viện ảnh**.
+
+zalor sẽ hỏi trước khi mở loại file có thể không an toàn. Nếu bạn không chờ file đó, đừng mở.
+
+Máy chủ Zalo xóa file sau một thời gian. Khi hiện **File không còn tồn tại** là không tải được
+nữa: nhờ người gửi gửi lại. Hãy lưu những gì bạn muốn giữ.
+
+## Giải phóng dung lượng
+
+Mở **Cài đặt** > **Dữ liệu và lưu trữ**.
+
+- **Xem và dọn dẹp** xóa ảnh, video, file đã tải của những cuộc trò chuyện bạn chọn.
+  Tin nhắn không bị xóa.
+- **Dọn dẹp Bộ nhớ đệm** xóa file tạm.
+- Có thể tắt **Tự động tải trước file và tin nhắn thoại khi nhận**.
+- **File được lưu tại thư mục** để chọn nơi lưu file.
