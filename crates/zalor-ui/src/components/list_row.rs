@@ -25,7 +25,7 @@ pub fn chat_row_height(ui: &Ui) -> f32 {
     let title = row(theme::semibold(text::TITLE));
     let body = row(theme::regular(text::BODY));
     // The lines clear each other, the first the top and the second the bottom.
-    let fill = ((title + body) / 2.0 / (LINE2 - LINE1))
+    let fill = (f32::midpoint(title, body) / (LINE2 - LINE1))
         .max(title / 2.0 / LINE1)
         .max(body / 2.0 / (1.0 - LINE2));
     size::ROW_CHAT.max((fill + 2.0 * INSET_Y).ceil())

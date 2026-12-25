@@ -13,6 +13,8 @@ pub(super) const PHONES: [(&str, [usize; 2], f32); 3] = [
     ("360-200", [320, 711], 2.0 / 1.125),
 ];
 
+type Scene = (&'static str, fn() -> Shell);
+
 fn as_phone(shell: &mut Shell, size: [usize; 2], scale: f32) {
     shell.size = size;
     crate::input_mode::set(&shell.ctx, crate::input_mode::InputMode::Touch);
@@ -31,7 +33,7 @@ fn the_main_ways_draw_on_small_phones_with_large_text() {
     if std::env::var_os("ZALOR_SNAPSHOT_DIR").is_none() {
         return;
     }
-    let scenes: [(&str, fn() -> Shell); 7] = [
+    let scenes: [Scene; 7] = [
         ("signin", login),
         ("chats", empty),
         ("chat", group),

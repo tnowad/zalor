@@ -676,6 +676,7 @@ fn row_sentence(state: &State, conv: &Conversation, now: Timestamp, muted: bool)
     clippy::too_many_arguments,
     reason = "the row's time, pin and mute state"
 )]
+#[expect(clippy::fn_params_excessive_bools, reason = "what the row's chat is")]
 pub(super) fn paint_time_and_pin(
     painter: &egui::Painter,
     p: &Palette,

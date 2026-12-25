@@ -37,6 +37,9 @@ thread_local! {
 
 pub(super) const SIZE: [usize; 2] = [1916, 931];
 
+/// A screen drawn on its own.
+type Screen = Box<dyn FnMut(&mut egui::Ui)>;
+
 /// A `UiApp` with a texture store, run frame by frame like a window would.
 pub(super) struct Shell {
     ctx: egui::Context,
@@ -49,7 +52,7 @@ pub(super) struct Shell {
     commands: mpsc::Receiver<Command>,
     pub(super) model: SharedModel,
     /// Drawn instead of the app: a screen it shows only in a state a test cannot bring it to.
-    instead: Option<Box<dyn FnMut(&mut egui::Ui)>>,
+    instead: Option<Screen>,
 }
 
 impl Shell {
