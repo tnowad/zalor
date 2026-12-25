@@ -24,6 +24,8 @@ struct Disk {
     queues: Arc<MemoryQueueStore>,
     cache: Option<Snapshot>,
     e2ee: Option<E2eeStore>,
+    /// A folder where the store's lock goes: it cannot be opened.
+    unlockable: bool,
 }
 
 /// A run over `disk`, online, keeping the save marks as the cache saver does.
@@ -45,6 +47,9 @@ fn run(disk: &Disk) -> (Harness, ServerConn) {
         |dir| {
             if let Some(store) = &disk.e2ee {
                 store.save(&store_path(dir, UID)).unwrap();
+            }
+            if disk.unlockable {
+                std::fs::create_dir_all(store_path(dir, UID).with_extension("lock")).unwrap();
             }
         },
     );
@@ -398,6 +403,26 @@ fn a_message_whose_key_state_was_dropped_is_never_acknowledged() {
     drop(held);
     for mark in &marks {
         assert!(mark.0.saved(), "given up, not tried for ever");
+    }
+    assert_eq!(disk.queues.last_id(MSG), None);
+}
+
+/// The store was never opened, so there are no keys to read a message with: it stays on the
+/// server.
+#[test]
+fn an_encrypted_message_to_a_store_that_is_not_open_is_never_acknowledged() {
+    let (mine, message, _) = encrypted_message();
+    let disk = Disk {
+        e2ee: Some(mine),
+        unlockable: true,
+        ..Disk::default()
+    };
+    let (mut h, conn) = run(&disk);
+    push_messages(&conn, std::slice::from_ref(&message), "900");
+    let marks = received(&mut h, "61");
+    for mark in &marks {
+        mark.0.on_disk();
+        mark.0.saved();
     }
     assert_eq!(disk.queues.last_id(MSG), None);
 }

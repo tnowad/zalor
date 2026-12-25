@@ -910,6 +910,10 @@ fn decrypt_direct<T: Transport + 'static>(
         .and_then(|d| {
             let mut store = live.e2ee.store();
             if store.local.is_none() {
+                // Another process has the keys: the message is to come again.
+                if !store.is_current() {
+                    live.e2ee.lost.store(true, Ordering::SeqCst);
+                }
                 return Err(zalo_e2ee::Error::NoIdentity);
             }
             let addr = Address::new(sender.as_str(), d);
