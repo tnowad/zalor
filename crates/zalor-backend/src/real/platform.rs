@@ -82,9 +82,10 @@ pub trait Platform: Send + Sync + 'static {
             return Some(PathBuf::from(dir));
         }
         let dirs = directories::UserDirs::new()?;
-        Some(
-            dirs.download_dir()
-                .map_or_else(|| dirs.home_dir().to_path_buf(), Path::to_path_buf),
+        default_downloads(
+            dirs.download_dir(),
+            dirs.home_dir(),
+            Path::new("/.flatpak-info").exists(),
         )
     }
 
@@ -125,6 +126,15 @@ pub trait Platform: Send + Sync + 'static {
     /// Opens `path` with the system's default app (a video in the video player, ...).
     fn open_path(&self, path: &Path) -> Result<(), String> {
         open_with_system(path)
+    }
+}
+
+/// The downloads folder, else the home folder. In a sandbox the home folder is thrown away when
+/// the app quits, so nothing is saved there: better to say that it cannot be.
+fn default_downloads(download: Option<&Path>, home: &Path, sandboxed: bool) -> Option<PathBuf> {
+    match download {
+        Some(dir) if !(sandboxed && dir == home) => Some(dir.to_path_buf()),
+        _ => (!sandboxed).then(|| home.to_path_buf()),
     }
 }
 
@@ -336,5 +346,19 @@ mod transport_tests {
             assert!(error.to_string().contains("refused"), "{error}");
         }
         assert!(!dest.exists());
+    }
+}
+
+#[cfg(test)]
+mod downloads_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_saved_into_a_sandboxs_throwaway_home() {
+        let (home, down) = (Path::new("/home/a"), Path::new("/home/a/Down"));
+        assert_eq!(default_downloads(Some(down), home, true), Some(down.into()));
+        assert_eq!(default_downloads(None, home, false), Some(home.into()));
+        assert_eq!(default_downloads(None, home, true), None);
+        assert_eq!(default_downloads(Some(home), home, true), None);
     }
 }
