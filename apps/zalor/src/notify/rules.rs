@@ -1,15 +1,19 @@
 //! Whether a message or call may notify, or ring, at a given time.
 
+#[cfg(test)]
 use zalor_model::ConvId;
-use zalor_ui::notify_rules::{self, Rules};
-use zalor_ui::{CallNotice, CallTone, MessageNotice, ShellStatus};
+#[cfg(test)]
+use zalor_ui::ShellStatus;
+use zalor_ui::notify_rules::Rules;
+use zalor_ui::{CallNotice, CallTone, MessageNotice};
 
 use super::sound::Tone;
 use crate::settings::Settings;
 
-/// Whether a notice should become a notification at all ([`notify_rules::should_notify`]).
+/// Whether a notice should become a notification at all (as the shared rules).
+#[cfg(test)]
 pub fn should_notify(settings: &Settings, status: &ShellStatus, conv: &ConvId) -> bool {
-    notify_rules::should_notify(settings.notifications, status, conv)
+    zalor_ui::notify_rules::should_notify(settings.notifications, status, conv)
 }
 
 /// The time of day the per-message decisions need.

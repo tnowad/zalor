@@ -32,6 +32,8 @@ mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
 mod organizer;
+mod planner;
+pub use planner::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub(crate) mod presence;
 mod snapshot;
 mod todo;

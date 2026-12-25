@@ -401,6 +401,11 @@ impl State {
         self.listener = Some(listener);
     }
 
+    /// Counts the changes worth keeping: what is worked out from them is stale when it moves.
+    pub fn change_count(&self) -> u64 {
+        self.changes
+    }
+
     pub(super) fn mark_changed(&mut self) {
         self.changes += 1;
         self.wake_writer();

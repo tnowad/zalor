@@ -89,6 +89,7 @@ impl State {
             self.withdrawn.remove(0);
         }
         self.withdrawn.push((conv.clone(), msg.clone()));
+        self.planner_scrub(conv, Some(msg));
     }
 
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {

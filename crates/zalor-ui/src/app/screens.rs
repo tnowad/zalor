@@ -238,6 +238,7 @@ impl UiApp {
         let time = ctx.input(|i| i.time);
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
+        core.set_quiet_hours(self.app_prefs.notify.dnd);
         self.todo.dialogs(&ctx, core);
         self.pin_gate(&ctx, core);
         self.auto_reply.show(&ctx, core);
@@ -253,9 +254,7 @@ impl UiApp {
         crate::snooze::show(&ctx, core);
         self.chat_list.settle_held(&ctx, core);
         self.catch_up.drive(&ctx, core, self.catch_up_open);
-        if core.mutes != *self.app_prefs.mutes {
-            core.mutes = (*self.app_prefs.mutes).clone();
-        }
+        core.follow_mutes(&self.app_prefs.mutes, &self.app_prefs.mute_exceptions);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
             self.leave(core, Leave::chat(conv, Some(msg), None));
         }
@@ -440,6 +439,9 @@ impl UiApp {
         if let Some(open) = self.todo.pane(ui, core) {
             let to = Leave::chat(open.conv, open.msg, Some(Section::Messages));
             self.leave(core, to);
+        }
+        if self.todo.take_catch_up() {
+            self.open_catch_up(core);
         }
     }
 
@@ -759,6 +761,14 @@ impl UiApp {
                             {
                                 self.tools.handle(core, intent);
                             }
+                            None
+                        }
+                        ConversationAction::RemindAt { uid, at } => {
+                            let now = crate::time_fmt::now();
+                            let offset = crate::time_fmt::offset_at(at);
+                            core.state_mut()
+                                .add_message_reminder(conv, uid, at, offset, now);
+                            core.reschedule();
                             None
                         }
                         ConversationAction::Log(LogAction::AssignTask { uid, selected }) => {

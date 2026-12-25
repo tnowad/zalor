@@ -32,6 +32,8 @@ pub struct Organizer {
     pub task_reminders_off: bool,
     /// Tasks already reminded of, as `id:due`.
     pub tasks_reminded: BTreeSet<String>,
+    /// The account's own dated reminders and what is known of the chats'.
+    pub planner: crate::planner::Planner,
     /// What "Catch up" keeps ([`catchup`]).
     pub catchup: catchup::CatchUpData,
 }
@@ -64,6 +66,7 @@ impl Organizer {
             self.notes.entry(user).or_insert(note);
         }
         self.tasks_reminded.extend(cached.tasks_reminded);
+        self.planner.merge(cached.planner);
         self.catchup.merge_cached(cached.catchup);
     }
 

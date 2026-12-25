@@ -368,7 +368,7 @@ impl Toaster for SystemToaster {
             if let Some(conv) = toast.conv() {
                 // Servers that coalesce by this key (mako, notify-osd) replace in place too.
                 custom.push(("x-canonical-private-synchronous", conv.as_str().to_owned()));
-                if !toast.is_request() && !toast.is_private() && !toast.is_catch_up() && !locked {
+                if !toast.is_request() && !toast.is_private() && toast.has_chat() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }

@@ -244,6 +244,7 @@ impl State {
             }
             AdminEvent::Left { conv } => self.forget_group(&conv),
             AdminEvent::Disbanded { conv } => {
+                self.planner_left(&conv);
                 self.group_admin.entry(&conv).disbanded = true;
             }
             AdminEvent::LinkPreviewed(preview) => {
@@ -355,6 +356,7 @@ impl State {
         }
         if removed_me {
             info.removed = true;
+            self.planner_left(conv);
         }
         self.count_members(conv, -i64::try_from(gone).unwrap_or(0));
     }
@@ -377,5 +379,7 @@ impl State {
             self.active = None;
         }
         self.group_admin.forget(conv);
+        self.planner_left(conv);
+        self.planner_scrub(conv, None);
     }
 }

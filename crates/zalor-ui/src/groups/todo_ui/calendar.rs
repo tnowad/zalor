@@ -79,6 +79,7 @@ fn weeks(month: NaiveDate) -> Vec<[Option<NaiveDate>; 7]> {
 
 /// The month of `selected` with the number of tasks on each day. Changes `selected` when a day
 /// is picked or the month is turned.
+#[expect(clippy::too_many_lines, reason = "the grid and its cells")]
 pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDate) -> usize) {
     let p = theme::palette(ui);
     ui.horizontal(|ui| {
@@ -112,7 +113,7 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
     let finger = input_mode::target(ui.ctx(), 0.0).min(ui.ctx().content_rect().width() / 7.0);
     let width = (available / 7.0).max(finger).floor();
     let left = ((available - 7.0 * width) / 2.0).min(0.0);
-    let height = input_mode::target(ui.ctx(), size::TABS).max(36.0);
+    let height = input_mode::target(ui.ctx(), size::TABS).max(44.0);
     // One row of the parent's width; the cells are placed over it, so that reaching into
     // the margins widens nothing below.
     let row = |ui: &mut Ui, height: f32| {
@@ -145,13 +146,20 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             let n = count(day);
             let on = day == *selected;
-            let name = tf(
+            let mut name = tf(
                 "todo.day",
                 &[
                     ("date", &day.format("%d/%m/%Y").to_string()),
                     ("n", &n.to_string()),
                 ],
             );
+            let lunar = super::agenda::lunar_words(day);
+            if let Some((words, holiday)) = &lunar {
+                name = format!("{name}, {words}");
+                if let Some(holiday) = holiday {
+                    name = format!("{name}, {holiday}");
+                }
+            }
             response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
             if on {
                 ui.painter()
@@ -159,18 +167,29 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
             }
             let color = if day == now { p.primary } else { p.text };
             ui.painter().text(
-                rect.center() - vec2(0.0, space::S),
+                rect.center() - vec2(0.0, space::M),
                 Align2::CENTER_CENTER,
                 day.day(),
                 crate::theme::regular(text::SMALL),
                 color,
             );
+            // Under it the lunar day; the month too where a new one starts.
+            if let Some((short, holiday)) = super::agenda::lunar_short(day) {
+                let color = if holiday { p.primary } else { p.text_secondary };
+                ui.painter().text(
+                    rect.center() + vec2(0.0, space::XS),
+                    Align2::CENTER_CENTER,
+                    short,
+                    egui::FontId::proportional(text::BADGE),
+                    color,
+                );
+            }
             if n > 0 {
                 ui.painter().text(
-                    rect.center() + vec2(0.0, space::M),
-                    Align2::CENTER_CENTER,
+                    rect.right_top() + vec2(-space::XS, space::XS),
+                    Align2::RIGHT_TOP,
                     n,
-                    theme::semibold(text::CAPTION),
+                    theme::semibold(text::BADGE),
                     p.primary,
                 );
             }

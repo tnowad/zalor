@@ -702,6 +702,7 @@ impl State {
                 if error.is_none()
                     && let Some(Undo::Delete { conv, .. }) = &undo
                 {
+                    self.planner_scrub(&conv.id, None);
                     self.log_history(crate::state::HistoryOp::DropChat {
                         conv: conv.id.clone(),
                         up_to: conv.last_activity,
