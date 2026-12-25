@@ -780,6 +780,43 @@ impl Outbox {
         true
     }
 
+    /// Deletes the queued message of `local_id`, or hands its text back to be written again
+    /// (`edit`), and says which of it happened. Returns the ids that left the queue.
+    fn take_back<T: Transport + 'static>(
+        &self,
+        live: &Live<T>,
+        inner: &mut Inner,
+        local_id: LocalId,
+        edit: bool,
+    ) -> Vec<u64> {
+        let found = inner
+            .find(local_id.0)
+            .filter(|at| inner.items[*at].state != Saved::Sending);
+        let mut removed = Vec::new();
+        if let Some(at) = found {
+            Self::announce_deleting(inner, at, &live.events, &live.fence);
+            let Some(item) = self.take_out(inner, at) else {
+                not_saved(&live.events, &live.fence);
+                return removed;
+            };
+            removed = item.ids;
+        }
+        let done = found.is_some();
+        let event = if edit {
+            ClientEvent::OutboxTaken {
+                local_id,
+                taken: done,
+            }
+        } else {
+            ClientEvent::OutboxRemoved {
+                local_id,
+                removed: done,
+            }
+        };
+        live.fence.send(|| super::emit_to(&live.events, event));
+        removed
+    }
+
     /// What the user does with a queued message.
     pub(super) fn command<T: Transport + 'static>(&self, live: &Live<T>, command: OutboxCommand) {
         let now = map::now().millis();
@@ -835,44 +872,10 @@ impl Outbox {
                 _ => return announce(&inner, &live.events, &live.fence),
             },
             OutboxCommand::Delete { local_id } => {
-                let found = inner
-                    .find(local_id.0)
-                    .filter(|at| inner.items[*at].state != Saved::Sending);
-                let gone = found.is_none_or(|at| {
-                    Self::announce_deleting(&inner, at, &live.events, &live.fence);
-                    let item = self.take_out(&mut inner, at);
-                    removed = item.map(|i| i.ids).unwrap_or_default();
-                    !removed.is_empty()
-                });
-                if gone {
-                    let removed = found.is_some();
-                    live.fence.send(|| {
-                        let event = ClientEvent::OutboxRemoved { local_id, removed };
-                        super::emit_to(&live.events, event);
-                    });
-                } else {
-                    not_saved(&live.events, &live.fence);
-                }
+                removed = self.take_back(live, &mut inner, local_id, false);
             }
             OutboxCommand::Edit { local_id } => {
-                let found = inner
-                    .find(local_id.0)
-                    .filter(|at| inner.items[*at].state != Saved::Sending);
-                let mut taken = false;
-                if let Some(at) = found {
-                    Self::announce_deleting(&inner, at, &live.events, &live.fence);
-                    let item = self.take_out(&mut inner, at);
-                    removed = item.map(|i| i.ids).unwrap_or_default();
-                    taken = !removed.is_empty();
-                }
-                if found.is_none() || taken {
-                    live.fence.send(|| {
-                        let event = ClientEvent::OutboxTaken { local_id, taken };
-                        super::emit_to(&live.events, event);
-                    });
-                } else {
-                    not_saved(&live.events, &live.fence);
-                }
+                removed = self.take_back(live, &mut inner, local_id, true);
             }
             OutboxCommand::Hold => hold_waiting(&mut inner),
             OutboxCommand::SendHeld => {

@@ -45,7 +45,9 @@ const AUTH: &str = "https://wpa.zaloapp.com";
 const SCAN: &str = "https://qr.test/scan?code=C1";
 const CFIRM: &str = "https://qr.test/confirm?code=C1";
 const WS: &str = "wss://ws1-msg.chat.zalo.me";
-const WAIT: Duration = Duration::from_secs(10);
+/// Only the end of waiting for an event that does not come: a loaded machine writes to disk
+/// for seconds at a time.
+const WAIT: Duration = Duration::from_secs(60);
 
 fn host(d: DomainType) -> String {
     format!("https://{}.test", d.service_key().replace('_', "-"))

@@ -693,6 +693,19 @@ fn quitting_knows_of_a_take_back_being_written() {
     let mut h = queued();
     std::fs::write(marker(&h, "slow"), b"").unwrap();
     h.send(DELETE);
-    wait_until("the write", || crate::real::taking_back());
+    wait_until("the write", crate::real::taking_back);
     h.run_until("gone", |s, _| s.outbox().len() == 1);
+}
+
+#[test]
+fn a_chat_deleted_on_a_full_disk_is_said_and_the_next_start_asks() {
+    let mut h = queued();
+    std::fs::write(marker(&h, "full"), b"").unwrap();
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+    h.run_until("said", |_, seen| {
+        seen.contains(&ClientEvent::OutboxNotSaved)
+    });
+    assert!(marker(&h, "dirty").exists());
+    assert!(sent(&h).is_empty());
 }
