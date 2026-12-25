@@ -5,7 +5,7 @@ mod actions;
 pub(crate) mod dialog;
 pub(crate) mod index;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) mod viewer;
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
