@@ -106,6 +106,12 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
+Beyond the PC client, and kept on this device only (nothing is sent to Zalo): filters (unread,
+mentions, groups, people, "their message is last", waiting to be sent) combined with labels, own
+folders, an archive apart from the "Other" tab, snooze for chats and messages, and "Undo" for
+actions on several chats (`chats/chat_list/`, `zalor-model/src/organizer/arrange.rs`). A snooze
+is given while zalor runs, else at its next start; on Android not while it is in the background.
+
 ## 3. Message types (how they are shown)
 
 - [x] Text with links, emoji, line breaks — ✅ — text selection, link opening, copy — — msgType `webchat`

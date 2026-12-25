@@ -1,6 +1,8 @@
 //! The app state and its reducer.
 
 mod apply;
+mod arrange;
+pub use arrange::DueSnooze;
 mod calls;
 mod chat;
 mod composer;
@@ -207,6 +209,8 @@ pub struct State {
     /// The Media Box settings, collections and notes ([`crate::organizer`]); local only, kept in
     /// the chat cache.
     organizer: crate::organizer::Organizer,
+    /// Folders, the archive and snoozes ([`crate::organizer::arrange`]); local only.
+    arrangement: crate::organizer::arrange::Arrangement,
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,

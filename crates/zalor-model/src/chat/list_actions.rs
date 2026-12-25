@@ -372,6 +372,7 @@ pub(crate) enum Undo {
         conv: ConvId,
         unread: u32,
         marked: bool,
+        mentioned: bool,
     },
     Tab {
         conv: ConvId,
@@ -385,6 +386,7 @@ pub(crate) enum Undo {
         conv: Box<Conversation>,
         window: Option<Box<MessageWindow>>,
         was_active: bool,
+        arranged: Box<crate::organizer::arrange::Arrangement>,
     },
     Labels {
         labels: Vec<Label>,

@@ -2,6 +2,7 @@
 //! user's collections of messages, notes about people and reminder switches. Stored in the
 //! per-account chat cache (so it goes at sign-out) and never sent to Zalo.
 
+pub mod arrange;
 pub mod collections;
 
 use std::collections::{BTreeMap, BTreeSet};

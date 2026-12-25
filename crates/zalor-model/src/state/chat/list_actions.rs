@@ -308,6 +308,7 @@ impl State {
             conv: conv.clone(),
             unread: c.unread,
             marked: c.marked_unread,
+            mentioned: self.list.mentions.contains(conv),
         };
         if unread {
             if c.marked_unread || c.unread > 0 {
@@ -395,6 +396,7 @@ impl State {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
         self.drop_stars_of(conv);
+        let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);
         self.order.retain(|id| id != conv);
         self.list.mentions.remove(conv);
@@ -407,6 +409,7 @@ impl State {
             conv: Box::new(c),
             window: window.map(Box::new),
             was_active,
+            arranged,
         });
         Some(Command::List(ListCommand::Delete {
             ticket,
@@ -415,13 +418,24 @@ impl State {
         }))
     }
 
-    /// Takes back a [`Self::delete_conversation`] whose command was not sent; `ticket` is the
-    /// command's.
+    /// Takes back a [`Self::delete_conversation`] or a [`Self::mark_unread`] whose command was
+    /// not sent; `ticket` is the command's.
     pub fn undo_delete(&mut self, ticket: u64) {
-        if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
-            self.roll_back(undo);
-            self.mark_changed();
+        let Some(mut undo @ (Undo::Delete { .. } | Undo::Unread { .. })) =
+            self.list.undo.remove(&ticket)
+        else {
+            return;
+        };
+        if let Undo::Unread { conv, unread, .. } = &mut undo {
+            // Opened meanwhile, it is read; and what arrived since is unread on top.
+            if self.active.as_ref() == Some(conv) {
+                return;
+            }
+            let since = self.conversations.get(conv).map_or(0, |c| c.unread);
+            *unread = unread.saturating_add(since);
         }
+        self.roll_back(undo);
+        self.mark_changed();
     }
 
     fn bump(&mut self, conv: &ConvId) {
@@ -726,11 +740,15 @@ impl State {
                 conv,
                 unread,
                 marked,
+                mentioned,
             } => {
                 if let Some(c) = self.conversations.get_mut(&conv) {
                     c.unread = unread;
                     c.marked_unread = marked;
                     c.rev += 1;
+                    if mentioned {
+                        self.list.mentions.insert(conv);
+                    }
                 }
             }
             Undo::Tab { conv, prev } => {
@@ -751,7 +769,9 @@ impl State {
                 conv,
                 window,
                 was_active,
+                arranged,
             } => {
+                self.arrangement.put_back(*arranged);
                 let id = conv.id.clone();
                 self.conversations.insert(id.clone(), *conv);
                 if let Some(w) = window {
