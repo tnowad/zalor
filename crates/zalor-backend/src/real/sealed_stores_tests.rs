@@ -93,7 +93,7 @@ fn the_queue_changes_over_and_is_left_alone_without_the_key() {
     lock_with(d.path(), Some(1));
     let both = outbox_store::read(d.path(), "7").unwrap();
     assert_eq!(both.len(), 2);
-    assert!(both[1].state == outbox_store::Saved::Held);
+    assert_eq!(both[1].state, outbox_store::Saved::Held);
 
     // Emptied with the key: nothing of it is left to be sent again.
     lock_with(d.path(), Some(1));
@@ -132,7 +132,7 @@ async fn a_key_that_comes_late_costs_no_draft() {
 
     for wrong in [None, Some(2)] {
         lock_with(&root, wrong);
-        draft_store::save(&root, "7", &Default::default(), false);
+        draft_store::save(&root, "7", &std::collections::BTreeMap::default(), false);
         lock_with(&root, Some(1));
         draft_store::save(&root, "7", &old, false);
         lock_with(&root, wrong);
@@ -238,7 +238,7 @@ fn a_kill_at_any_step_of_the_change_keeps_drafts_and_queue() {
         assert_eq!(draft_store::load(d.path(), "7").map.len(), 1);
         let items = outbox_store::read(d.path(), "7").unwrap();
         assert_eq!(items.len(), 1);
-        assert!(items[0].state == outbox_store::Saved::Waiting);
+        assert_eq!(items[0].state, outbox_store::Saved::Waiting);
     };
     lock_with(d.path(), Some(1));
     // Before the sealed file, and in the middle of writing it.

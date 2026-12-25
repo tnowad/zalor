@@ -46,6 +46,10 @@ struct Pending {
     made: Made,
 }
 
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "separate facts about the folder"
+)]
 /// What the writer knows of one account's folder.
 struct Disk {
     /// Whose folder, and since which [`State::data_epoch`]: with another, everything kept here

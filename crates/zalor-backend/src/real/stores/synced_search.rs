@@ -274,9 +274,7 @@ pub(in crate::real) fn build(root: &Path, uid: &str, pause: Pause) -> io::Result
         .into_iter()
         .filter_map(|path| {
             let (file, codec) = signed(&path, &codec)?;
-            let fresh = stamp(&file)
-                .ok()
-                .is_some_and(|at| kept(&file, at, &codec).is_none());
+            let fresh = stamp(&file).is_ok_and(|at| kept(&file, at, &codec).is_none());
             fresh.then_some((path, file, codec))
         })
         .collect();

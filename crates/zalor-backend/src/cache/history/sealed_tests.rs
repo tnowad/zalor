@@ -211,8 +211,8 @@ fn what_was_written_without_the_key_is_taken_in_later() {
     let ids: Vec<_> = got.iter().map(|m| m.server_id.clone()).collect();
     // The recall and the reaction waited for the key; the removal left nothing.
     assert_eq!(ids, [id(1), id(3), id(5)]);
-    assert!(got[0].body == MessageBody::Recalled);
-    assert!(got[1].reactions != Reactions::default());
+    assert_eq!(got[0].body, MessageBody::Recalled);
+    assert_ne!(got[1].reactions, Reactions::default());
     assert!(
         history
             .page(&other, None, 100, NOW)

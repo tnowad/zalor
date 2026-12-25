@@ -72,7 +72,7 @@ fn the_cache_changes_over_and_a_locked_one_waits_for_its_key() {
     let mut meanwhile = whole.clone();
     meanwhile.conversations.truncate(1);
     meanwhile.messages.clear();
-    meanwhile.arrangement = Default::default();
+    drop(std::mem::take(&mut meanwhile.arrangement));
     save(&folder, &meanwhile).unwrap();
     // A second start without the key writes nothing away.
     let (model, _) = quiet_model();
