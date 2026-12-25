@@ -633,4 +633,16 @@ mod tests {
         });
         out.textures_delta.clear();
     }
+
+    #[test]
+    fn the_row_menu_fits() {
+        let menus = crate::menu_check::menus_fit("notification centre", 1, || {
+            let state = state();
+            let mut page = NotiCenter::default();
+            move |ui: &mut Ui| {
+                page.show(ui, &state, time_fmt::now());
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Mark as read");
+    }
 }

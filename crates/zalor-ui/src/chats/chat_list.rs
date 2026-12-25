@@ -356,6 +356,11 @@ impl ChatList {
     }
 
     #[cfg(test)]
+    pub(crate) fn open_media_box(&mut self) {
+        self.folder = Some(folder::Folder::MediaBox);
+    }
+
+    #[cfg(test)]
     pub(crate) fn open_snoozed(&mut self) {
         self.folder = Some(folder::Folder::Snoozed);
     }

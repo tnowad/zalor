@@ -60,12 +60,20 @@ In a menu the entries that take something away come last, after a separator.
 
 ## Pictures
 
-`ui_tests/component_gallery.rs` draws every component, checks each at every size, and on request
+`ui_tests/component_gallery.rs` draws every component of `components/gallery.rs`, checks each at every size, and on request
 saves a picture of each (they are not kept in git):
 
 ```sh
 ZALOR_GALLERY_DIR=$PWD/target/gallery cargo test -p zalor-ui component_gallery
 ```
+
+In a debug build the same list is a page of the app (Settings > About > Components), in either
+theme and at a phone's width (`components/gallery.rs`). A new component goes into `ENTRIES` there.
+
+## Menus in the checks
+
+`ui_tests/menu_check.rs` clicks and right-clicks every control of a screen and checks what opens.
+`MENUS` lists the files that open a menu and the test for each; a new menu fails until it is there.
 
 ## Guards
 

@@ -1135,3 +1135,50 @@ fn a_large_tile_shows_the_avatar_and_ring_again() {
         "{initial:?} under {again:?}"
     );
 }
+
+#[test]
+fn the_menus_of_the_video_view_fit() {
+    for group in [false, true] {
+        let menus = crate::menu_check::menus_fit("video view", 1, || {
+            let (bench, commands, _feed) = if group {
+                setup_group(vec2(1280.0, 800.0))
+            } else {
+                setup(vec2(1280.0, 800.0))
+            };
+            if group {
+                apply(
+                    &bench,
+                    ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+                        call_id: 70,
+                        conv: ConvId::new("g:team"),
+                        title: "Team".into(),
+                        video: true,
+                    }),
+                );
+                apply(
+                    &bench,
+                    ClientEvent::CallUpdate(CallUpdate::Members {
+                        call_id: 70,
+                        members: vec![member(101, "An", CallMemberState::InCall)],
+                    }),
+                );
+                apply(
+                    &bench,
+                    ClientEvent::CallPhase {
+                        call_id: 70,
+                        phase: CallPhase::Connected,
+                        at: Timestamp(time_fmt::now().millis() - 5_000),
+                    },
+                );
+            } else {
+                connected_video_call(&bench);
+            }
+            let mut bench = bench;
+            move |ui: &mut egui::Ui| {
+                let _kept = &commands;
+                bench.app.draw(ui);
+            }
+        });
+        crate::menu_check::assert_opens(&menus, if group { "Mute for me" } else { "Hold" });
+    }
+}

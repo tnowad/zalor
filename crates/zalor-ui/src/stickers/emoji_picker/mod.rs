@@ -692,6 +692,17 @@ mod tests {
         });
         out.textures_delta.clear();
     }
+
+    #[test]
+    fn the_menus_of_the_emoji_picker_fit() {
+        let menus = crate::menu_check::menus_fit("emoji picker", 1, || {
+            let mut state = Picker::default();
+            move |ui: &mut Ui| {
+                picker(ui, &mut state);
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Add to favourites");
+    }
 }
 
 #[cfg(test)]

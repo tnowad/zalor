@@ -170,7 +170,7 @@ fn tiles(
     // Own avatar.
     let center = Pos2::new(x, rect.min.y + TOP + AVATAR / 2.0);
     let avatar_rect = Rect::from_center_size(center, Vec2::splat(AVATAR));
-    if account_button(ui, state, "rail-account", center, AVATAR) {
+    if account_button(ui, state, "rail-account", center, AVATAR, f32::INFINITY) {
         action = Some(RailAction::Account);
     }
     if state.account().is_some() {
@@ -306,11 +306,19 @@ fn tiles(
 }
 
 /// The account's avatar, `side` across: opens the account dialog.
-fn account_button(ui: &Ui, state: &State, salt: &str, center: Pos2, side: f32) -> bool {
+fn account_button(
+    ui: &Ui,
+    state: &State,
+    salt: &str,
+    center: Pos2,
+    side: f32,
+    widest: f32,
+) -> bool {
     let Some(account) = state.account() else {
         return false;
     };
-    let area = Rect::from_center_size(center, Vec2::splat(input_mode::target(ui.ctx(), side)));
+    let target = input_mode::target(ui.ctx(), side);
+    let area = Rect::from_center_size(center, vec2(target.min(widest), target));
     let hint = tf("rail.account", &[("name", &account.display_name)]);
     let response = ui
         .interact(area, ui.scope_id().with(salt), Sense::click())
@@ -350,7 +358,7 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
 
     if state.account().is_some() {
         let c = center(0.0);
-        if account_button(ui, state, "bar-account", c, 32.0) {
+        if account_button(ui, state, "bar-account", c, 32.0, cell) {
             action = Some(RailAction::Account);
         }
         ui.painter()
