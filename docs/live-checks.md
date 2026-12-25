@@ -223,6 +223,9 @@ On a real phone, with a build that already holds a signed-in account from before
   9. While our video is paused (step 3), the other side shows us as camera off, not a still
      picture, and shows the picture again after. Video returns only if their app sends
      transport-cc feedback for audio packets: note whether it returns.
+  10. Group call with more people than fit (a small window): only those shown have moving
+     pictures; "more" > a name brings that one in with a picture within a few seconds. Note from
+     the SFU's traffic whether the pictures of those left out stop arriving.
 - [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
       Settings, General, and on again: the chats go back into the list and are folded again.
 

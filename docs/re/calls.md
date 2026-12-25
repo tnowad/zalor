@@ -722,7 +722,9 @@ incoming: group_request -> 12439 -> ring
 - **Keep-alive.** `ZaviPing` (cmd 0x33 sub 1, extra `[0, 5, video on]`; the bit tells the SFU we
   send video) every 5 s (the helper's period is not known). With it: the `VidQual` request
   (cmd 32 sub 13, `count, (uid, quality id)*`: which layer of each member's camera we want; id
-  0xff without a layer table) and our layer table (sub 12). **[V-engine]**
+  0xff without a layer table) and our layer table (sub 12). **[V-engine]** zalor names only the
+  members whose tiles are on screen; whether the SFU stops forwarding the pictures of those left
+  out is **unverified** (their packets are dropped undecoded either way).
 - **Per member.** Each member's audio comes down as type 4 and video as 14, SSRC = their UID,
   each with its own sequence and ROC. The SFU sends cmd 50 with the UIDs in the room, and cmd 3
   when someone leaves (header UID = who; our UID with reason 1 = the host ended the call, 2 = we

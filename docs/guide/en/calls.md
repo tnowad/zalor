@@ -28,6 +28,10 @@ Press **Accept**, or **Decline**. For a video call, **Voice only** answers with 
 
 In a group call, **Ring again** calls someone who did not join.
 
+A big group call shows as many people as fit. Somebody who speaks comes into view; the others stay
+where they are. Press the **more** tile to see who else is there and choose a name to keep that
+person on screen, or use **Keep on screen** on a tile. zalor has no "raise hand".
+
 ## Sound, connection and notes
 
 Press **Sound and notes** during a call.
@@ -50,7 +54,8 @@ Press **Sound and notes** during a call.
   the loudspeaker before zalor stops it.
 - In a group call where nothing arrives for a long time, zalor asks whether to leave; it does not
   end the call by itself. After a lost call, **Rejoin call** takes you back while it still runs.
-- **Sound and notes** > **Show details** shows the numbers behind the connection (1-1 calls).
+- In a group call, a poor network pauses your video and takes only the speaker's picture.
+- **Sound and notes** > **Show details** shows the numbers behind the connection.
 
 ## Sharing your screen
 
