@@ -177,6 +177,18 @@ impl Gallery {
         self.pending.is_some()
     }
 
+    /// Keeps the next lists from arriving, or lets them.
+    #[cfg(test)]
+    pub(crate) fn hold_lists(&mut self, held: bool) {
+        self.lists.held = held;
+    }
+
+    /// The messages of the list on screen, newest first.
+    #[cfg(test)]
+    pub(crate) fn listed(&self) -> Vec<&str> {
+        self.view.items.iter().map(|i| i.msg.as_str()).collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn counted(&self) -> (usize, Option<usize>) {
         (self.counts.sent, self.count)
