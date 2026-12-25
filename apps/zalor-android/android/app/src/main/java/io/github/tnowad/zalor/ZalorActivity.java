@@ -75,10 +75,10 @@ public class ZalorActivity extends NativeActivity {
     }
 
     /** Called from the Rust thread (crates/zalor-ui/src/platform/android_window.rs). */
-    public void windowState(boolean back, boolean dark) {
+    public void windowState(boolean dark) {
         runOnUiThread(() -> {
             if (systemUi != null) {
-                systemUi.update(back, dark);
+                systemUi.update(dark);
             }
         });
     }
