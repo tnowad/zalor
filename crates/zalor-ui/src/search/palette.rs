@@ -75,10 +75,11 @@ const SECTIONS: &[(Section, &str)] = &[
     (Section::Contacts, "rail.contacts"),
     (Section::Todo, "rail.todo"),
     (Section::Cloud, "rail.storage"),
+    (Section::Gallery, "gal.title"),
     (Section::Starred, "rail.starred"),
 ];
 
-const PAGES: &[(Page, &str)] = &[
+pub(crate) const PAGES: &[(Page, &str)] = &[
     (Page::General, "settings.page_general"),
     (Page::Notifications, "settings.page_notifications"),
     (Page::Privacy, "settings.page_privacy"),
@@ -86,6 +87,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Calls, "settings.page_calls"),
     (Page::Storage, "settings.page_storage"),
     (Page::Sync, "settings.page_sync"),
+    (Page::Help, "settings.page_help"),
     (Page::About, "settings.page_about"),
 ];
 
@@ -235,6 +237,10 @@ impl Palette {
             self.open = true;
             self.fresh = true;
         }
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
     }
 
     pub fn close(&mut self) {

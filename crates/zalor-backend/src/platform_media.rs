@@ -12,6 +12,13 @@ pub type ErrorSink = Box<dyn Fn(String) + Send + Sync>;
 
 /// The errors a platform's device reports when the system refuses it the permission; the app
 /// says so in its own language. `CallAudio.java` and `CameraFeed.java` send these very words.
+/// The headset went away and there is no earpiece: the app holds the sound back (sent by
+/// `CallAudio.java`).
+pub const OUTPUT_LOST: &str = "the headset went away";
+
+/// The system moved the call's sound to another output by itself (sent by the desktop streams).
+pub const OUTPUT_MOVED: &str = "the output moved";
+
 pub const MICROPHONE_DENIED: &str = "microphone permission denied";
 pub const CAMERA_DENIED: &str = "camera permission denied";
 /// Sent by a running call's device once the microphone it was refused is allowed after all.

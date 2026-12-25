@@ -1022,6 +1022,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if 1.0.5",
+ "cipher 0.5.2",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
 ]
@@ -1035,8 +1036,20 @@ dependencies = [
  "aead 0.5.2",
  "chacha20 0.9.1",
  "cipher 0.4.4",
- "poly1305",
+ "poly1305 0.8.0",
  "zeroize",
+]
+
+[[package]]
+name = "chacha20poly1305"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
+dependencies = [
+ "aead 0.6.1",
+ "chacha20 0.10.2",
+ "cipher 0.5.2",
+ "poly1305 0.9.1",
 ]
 
 [[package]]
@@ -1603,10 +1616,24 @@ dependencies = [
  "cpufeatures 0.2.17",
  "curve25519-dalek-derive",
  "digest 0.10.7",
- "fiat-crypto",
+ "fiat-crypto 0.2.9",
  "rustc_version",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "curve25519-dalek"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
+dependencies = [
+ "cfg-if 1.0.5",
+ "cpufeatures 0.3.1",
+ "curve25519-dalek-derive",
+ "fiat-crypto 0.3.0",
+ "rustc_version",
+ "subtle",
 ]
 
 [[package]]
@@ -1664,7 +1691,7 @@ dependencies = [
  "libc",
  "num",
  "once_cell",
- "sha2",
+ "sha2 0.10.9",
  "zeroize",
 ]
 
@@ -2176,6 +2203,12 @@ name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
+
+[[package]]
+name = "fiat-crypto"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "find-msvc-tools"
@@ -4502,6 +4535,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-vision"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfc194758a2d5d7540b1ad283bfb9ca318ec608991892326e95b428230b2689b"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc_exception"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4882,6 +4926,16 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash 0.5.1",
+]
+
+[[package]]
+name = "poly1305"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e2d0073b297041425c7c3df6eb4792d598a15323fe63346852b092eca02904c"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "universal-hash 0.6.1",
 ]
 
 [[package]]
@@ -5630,7 +5684,7 @@ dependencies = [
  "once_cell",
  "rand 0.8.8",
  "serde",
- "sha2",
+ "sha2 0.10.9",
  "zbus 4.4.0",
 ]
 
@@ -5797,6 +5851,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if 1.0.5",
+ "cpufeatures 0.3.1",
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "shlex"
 version = "1.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5956,6 +6021,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "snow"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cdc2f454d9ede9afabf52b058a4b871c856df58efb1ffa8ea1e67e32c40c42f"
+dependencies = [
+ "chacha20poly1305 0.11.0",
+ "curve25519-dalek 5.1.0",
+ "getrandom 0.4.3",
+ "rustc_version",
+ "sha2 0.11.3",
+ "subtle",
 ]
 
 [[package]]
@@ -7725,7 +7804,7 @@ version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
 dependencies = [
- "curve25519-dalek",
+ "curve25519-dalek 4.1.3",
  "rand_core 0.6.4",
  "zeroize",
 ]
@@ -7856,7 +7935,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-backup"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7867,7 +7946,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7882,7 +7961,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call-media"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "cpal",
  "image",
@@ -7897,8 +7976,9 @@ dependencies = [
 
 [[package]]
 name = "zalo-client"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "directories",
  "getrandom 0.2.17",
@@ -7910,6 +7990,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -7922,7 +8003,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-e2ee"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7936,7 +8017,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
  "zalo-redact",
@@ -7946,7 +8027,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-proto"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7956,14 +8037,14 @@ dependencies = [
  "md-5",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "zalo-redact",
 ]
 
 [[package]]
 name = "zalo-realtime"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7982,23 +8063,23 @@ dependencies = [
 
 [[package]]
 name = "zalo-redact"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 
 [[package]]
 name = "zalo-sync"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20 0.9.1",
- "chacha20poly1305",
- "curve25519-dalek",
+ "chacha20poly1305 0.10.1",
+ "curve25519-dalek 4.1.3",
  "hkdf",
  "hmac 0.12.1",
  "prost",
  "rand_core 0.6.4",
  "ruzstd",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
  "x25519-dalek",
@@ -8008,7 +8089,7 @@ dependencies = [
 
 [[package]]
 name = "zalor"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
@@ -8050,7 +8131,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-android"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "android_logger",
  "jni",
@@ -8069,7 +8150,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-audio"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "audio2mp3-core",
  "cpal",
@@ -8088,7 +8169,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-backend"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -8106,6 +8187,8 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "snow",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -8127,7 +8210,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-cli"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8158,7 +8241,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-export"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "chrono",
  "serde",
@@ -8170,7 +8253,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-fake"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "futures-util",
  "gloo-timers",
@@ -8185,22 +8268,37 @@ dependencies = [
 
 [[package]]
 name = "zalor-model"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "hmac 0.12.1",
  "log",
  "md-5",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.10.9",
  "unicode-segmentation",
  "xattr",
  "zalo-redact",
 ]
 
 [[package]]
+name = "zalor-ocr"
+version = "0.1.1-nightly.20261225.2"
+dependencies = [
+ "image",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-vision",
+ "skrifa",
+ "tiny-skia",
+ "windows",
+ "zalo-redact",
+]
+
+[[package]]
 name = "zalor-ui"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "arboard",
  "ashpd",
@@ -8234,12 +8332,13 @@ dependencies = [
  "zalor-audio",
  "zalor-export",
  "zalor-model",
+ "zalor-ocr",
  "zalor-video",
 ]
 
 [[package]]
 name = "zalor-video"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "bytes",
  "log",
@@ -8253,7 +8352,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-web"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "console_error_panic_hook",
  "console_log",

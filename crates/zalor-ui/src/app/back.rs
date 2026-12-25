@@ -49,6 +49,8 @@ pub(crate) enum Layer {
     Recording,
     Conversation,
     Notifications,
+    /// Something open inside the gallery.
+    Gallery,
     /// A tab other than Messages.
     Section,
 }
@@ -161,6 +163,8 @@ impl UiApp {
                 && matches!(self.section, Section::Messages | Section::Todo),
             Layer::Notifications,
         );
+        let gallery = self.section == Section::Gallery && self.gallery.has_layer();
+        add(gallery, Layer::Gallery);
         add(self.section != Section::Messages, Layer::Section);
         layers
     }
@@ -201,7 +205,8 @@ impl UiApp {
             | Layer::ListSearch
             | Layer::ListSelect
             | Layer::CallStage
-            | Layer::Notifications => {
+            | Layer::Notifications
+            | Layer::Gallery => {
                 ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
                 self.back(ctx);
             }
@@ -233,6 +238,9 @@ impl UiApp {
                 self.catch_up_open = false;
             }
             Layer::Section => self.section = Section::Messages,
+            Layer::Gallery => {
+                self.gallery.back();
+            }
         }
         ctx.request_repaint();
         Back::Done
@@ -298,6 +306,8 @@ pub(super) mod tests {
             rig.pump();
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
+            // As in the app: the keyboard's plugin also cuts the tree a screen reader gets.
+            crate::focus_keys::install(&ctx);
             let mut screen = Self {
                 rig,
                 ctx,

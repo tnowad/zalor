@@ -28,6 +28,8 @@ pub(crate) mod perf_tests;
 pub(crate) mod privacy_ui_tests;
 #[cfg(test)]
 pub(crate) mod responsive_tests;
+#[cfg(test)]
+mod scale_tests;
 pub(crate) mod screen_list;
 #[cfg(test)]
 pub(crate) mod screen_size_tests;
@@ -43,3 +45,5 @@ pub(crate) mod transfer_tests;
 pub(crate) mod video_player_tests;
 #[cfg(test)]
 pub(crate) mod video_tests;
+#[cfg(test)]
+mod words_tests;

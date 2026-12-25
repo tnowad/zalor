@@ -132,6 +132,7 @@ impl<P: Platform> Runner<P> {
                 live.versions_writer.clone(),
                 live.drafts.writer(),
                 live.outbox.writer(),
+                live.writing_writer.clone(),
             ];
             self.ended
                 .push((live.fence.clone(), writers, live.uid.clone()));
@@ -268,6 +269,7 @@ impl<P: Platform> Runner<P> {
         // removed: without the plaintexts.
         if let Some(live) = &self.live {
             live.e2ee.drop_plaintexts();
+            live.attachments.stop_all();
         }
         self.end_session();
         if let Some(task) = self.login_task.take() {

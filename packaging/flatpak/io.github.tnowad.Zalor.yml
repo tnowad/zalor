@@ -18,30 +18,39 @@ sdk-extensions:
   # libclang for bindgen (libspa-sys and pipewire-sys, through the portal's screen sharing).
   - org.freedesktop.Sdk.Extension.llvm22
 command: zalor-desktop
+# Every permission has its reason here and a row in docs/packaging.md ("Flatpak"); a test keeps
+# the two the same. zalor's own data is in ~/.var/app/io.github.tnowad.Zalor, which needs none.
 finish-args:
+  # Zalo's servers, calls, and fetching what a message carries.
   - --share=network
+  # Shared memory for drawing through X11.
   - --share=ipc
+  # The window.
   - --socket=wayland
+  # The window where there is no Wayland.
   - --socket=fallback-x11
-  # wgpu (Vulkan or GL).
+  # wgpu (Vulkan or GL). Not cameras: see docs/packaging.md.
   - --device=dri
-  # Call audio (playback and microphone). cpal uses ALSA; the runtime's alsa-lib sends the
-  # default device to PulseAudio (PipeWire's pulse server on most hosts), so this socket is all
-  # ALSA needs: no --device=all or --filesystem for /dev/snd. It also grants the microphone.
+  # Call audio and voice messages, playback and microphone. cpal uses ALSA, and the runtime's
+  # alsa-lib sends the default device to PulseAudio, so no --device=all for /dev/snd.
   - --socket=pulseaudio
-  # notify-rust talks to the notification server directly.
+  # "Save to Downloads". Without it the folder is the sandbox's own, thrown away at exit. Other
+  # files are picked in the file chooser portal, which needs no permission.
+  - --filesystem=xdg-download
+  # Notifications with buttons and inline reply, sent to the notification server.
   - --talk-name=org.freedesktop.Notifications
-  # Desktop search (KRunner, GNOME Shell): the app owns this name. The search-provider files sit
-  # in /app/share, which the host shells do not read, so this only matters for a manual copy.
-  - --own-name=io.github.tnowad.Zalor.SearchProvider
-  # Tray (ksni, StatusNotifierItem). ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is
-  # pid 2 inside the sandbox and creates one tray.
+  # Tray (ksni, StatusNotifierItem): register with the watcher.
   - --talk-name=org.kde.StatusNotifierWatcher
+  # ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is pid 2 inside the sandbox and
+  # creates one tray.
   - --own-name=org.kde.StatusNotifierItem-2-1
-  # Media keys (src/media/mpris.rs): zalor owns its player name (a sandbox may only own names under
-  # its app id) and pauses the other players while a call runs. Screen and sleep inhibit go
-  # through the Inhibit portal, which needs no permission.
-  - --own-name=org.mpris.MediaPlayer2.io.github.tnowad.Zalor
+  # "Lock zalor with the screen" hears the screen saver say that the screen locked. Only the
+  # session bus: logind, on the system bus, is not reached.
+  - --talk-name=org.freedesktop.ScreenSaver
+  # The same under GNOME.
+  - --talk-name=org.gnome.ScreenSaver
+  # Pauses other players while a call or a voice message runs. zalor's own player name is its
+  # own without a permission.
   - --talk-name=org.mpris.MediaPlayer2.*
   # Session secrets go to the Secret Service (keyring crate, zalo-client). This reaches every
   # item of the user's keyring, not zalor's only. The Secret portal (org.freedesktop.portal.Secret)
@@ -49,6 +58,8 @@ finish-args:
   # keyring crate cannot use, and sign-ins already kept in the keyring can only be moved out while
   # this permission is still here: dropping it now would sign everybody out.
   - --talk-name=org.freedesktop.secrets
+  # Where the bundled Tesseract (below) looks for its languages.
+  - --env=TESSDATA_PREFIX=/app/share/tessdata
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
   prepend-ld-library-path: /usr/lib/sdk/llvm22/lib
@@ -57,6 +68,67 @@ build-options:
     CARGO_HOME: /run/build/zalor/cargo
     CARGO_NET_OFFLINE: 'true'
 modules:
+  # "Copy text" from photos (docs/ocr.md): Tesseract with Vietnamese and English, which zalor
+  # runs as a program. About 11 MB installed. Leptonica is BSD-2-Clause, Tesseract and its
+  # tessdata_fast models Apache-2.0. Only the reader of raw grey pixels is needed, so no
+  # picture libraries are linked.
+  - name: leptonica
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_SHARED_LIBS=ON
+      - -DSW_BUILD=OFF
+      - -DENABLE_ZLIB=OFF
+      - -DENABLE_PNG=OFF
+      - -DENABLE_GIF=OFF
+      - -DENABLE_JPEG=OFF
+      - -DENABLE_TIFF=OFF
+      - -DENABLE_WEBP=OFF
+      - -DENABLE_OPENJPEG=OFF
+    license-files:
+      - leptonica-license.txt
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/DanBloomberg/leptonica/releases/download/1.85.0/leptonica-1.85.0.tar.gz
+        sha256: 3745ae3bf271a6801a2292eead83ac926e3a9bc1bf622e9cd4dd0f3786e17205
+  - name: tesseract
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DBUILD_SHARED_LIBS=ON
+      - -DSW_BUILD=OFF
+      - -DBUILD_TRAINING_TOOLS=OFF
+      - -DDISABLE_TIFF=ON
+      - -DDISABLE_ARCHIVE=ON
+      - -DDISABLE_CURL=ON
+      - -DGRAPHICS_DISABLED=ON
+      - -DENABLE_NATIVE=OFF
+      - -DDISABLED_LEGACY_ENGINE=ON
+    cleanup:
+      - /include
+      - /lib/cmake
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.1.tar.gz
+        sha256: a7a3f2a7420cb6a6a94d80c24163e183cf1d2f1bed2df3bbc397c81808a57237
+  - name: tessdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 -t /app/share/tessdata vie.traineddata eng.traineddata
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/vie.traineddata
+        sha256: 79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
   - name: zalor
     buildsystem: simple
     build-commands:

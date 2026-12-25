@@ -299,9 +299,10 @@ pub(super) fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
             ticket,
             error: None,
         },
-        ListCommand::SearchStored { query } => ListEvent::StoredHits {
+        ListCommand::SearchStored { query, .. } => ListEvent::StoredHits {
             query,
             hits: Vec::new(),
+            scope: zalor_model::list_actions::SearchScope::default(),
         },
         // Mutes live in the settings; the demo has no server list to mirror them on.
         ListCommand::SetMute { .. } => return,

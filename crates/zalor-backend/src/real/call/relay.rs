@@ -78,6 +78,15 @@ impl<A: AudioIo> CallDriver<A> {
                 log::info!("call: media event {e:?}");
                 self.engine.on_media_event(e, now);
             }
+            RelayEvent::VideoHeld(on) => {
+                self.hold_video(on);
+                if let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id) {
+                    self.emit(ClientEvent::CallUpdate(CallUpdate::VideoHeld {
+                        call_id,
+                        on,
+                    }));
+                }
+            }
             RelayEvent::VideoRung(r) => {
                 log::info!(
                     "call video: bandwidth estimate moves to {}x{} {} fps {} kb/s",
@@ -160,6 +169,7 @@ impl<A: AudioIo> CallDriver<A> {
             audio: None,
             quality: zalo_call::quality::Monitor::default(),
             sampled_at: now,
+            counted: (0, 0),
         });
     }
 
@@ -288,6 +298,35 @@ impl<A: AudioIo> CallDriver<A> {
                 a.follow.apply(loss, &mut a.sender);
             }
         }
+        // The numbers, for whoever asks to see them.
+        let figures = m.audio.as_mut().map(|a| {
+            let s = a.receiver.stats();
+            let (lost, delay) = (s.fec + s.concealed, a.receiver.target_ms());
+            let (played_before, lost_before) = std::mem::replace(&mut m.counted, (s.played, lost));
+            let gone = lost.saturating_sub(lost_before);
+            let all = gone + s.played.saturating_sub(played_before);
+            zalor_model::CallFigures {
+                lost_percent: u8::try_from(gone * 100 / all.max(1)).unwrap_or(100),
+                delay_ms: u16::try_from(delay).unwrap_or(u16::MAX),
+                video: self
+                    .video
+                    .as_ref()
+                    .filter(|v| v.uplink.is_some() && !v.held)
+                    .map(|v| {
+                        let s = v.sender;
+                        (s.width, s.height, s.fps, s.bitrate_bps / 1000)
+                    }),
+            }
+        });
+        if let Some(figures) = figures
+            && let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id)
+        {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Figures {
+                call_id,
+                figures,
+            }));
+        }
+        let Some(m) = &mut self.media else { return };
         // On hold nothing is expected.
         if held {
             sample.silence = None;
@@ -388,7 +427,11 @@ impl<A: AudioIo> CallDriver<A> {
         self.follow_network(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
-        a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        let news = a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
+        let moving = a.devices.moving;
+        self.device_news(&news, moving);
+        let Some(m) = &mut self.media else { return };
+        let Some(a) = &mut m.audio else { return };
         let muted = self.muted && !self.desk.talking && !self.held;
         let mut talked_muted = false;
         // At most a few frames per tick, so a stalled loop does not burst.

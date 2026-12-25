@@ -107,7 +107,8 @@ impl<'a> Rules<'a> {
             || notice.kind == NoticeKind::Snooze;
         // The 1-1 and group switches; a friend request is neither.
         let reaction_ok = notice.kind != NoticeKind::Reaction || self.reactions;
-        let kind_on = if notice.kind == NoticeKind::CatchUp {
+        // What the account asked to be reminded of does not go by the message switches.
+        let kind_on = if matches!(notice.kind, NoticeKind::CatchUp | NoticeKind::Snooze) {
             true
         } else if notice.kind == NoticeKind::Birthday {
             self.birthdays
@@ -139,6 +140,19 @@ impl<'a> Rules<'a> {
     }
 }
 
+/// The conversation of a notification that belongs to no chat: a reminder made by itself.
+pub const NO_CHAT: &str = "zalor:planner";
+
+/// Whether `notice` should become a notification at all. A reminder is told although its chat
+/// is the one being looked at: nothing there says it.
+pub fn notice_wanted(enabled: bool, status: &ShellStatus, notice: &MessageNotice) -> bool {
+    if notice.reminder {
+        enabled && !status.busy
+    } else {
+        should_notify(enabled, status, &notice.conv)
+    }
+}
+
 /// One notification to show.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Toast {
@@ -159,7 +173,9 @@ impl Toast {
     /// The conversation a click should open.
     pub fn conv(&self) -> Option<&ConvId> {
         match self {
-            Self::Conversation { latest, .. } => Some(&latest.conv),
+            Self::Conversation { latest, .. } => {
+                Some(&latest.conv).filter(|c| c.as_str() != NO_CHAT)
+            }
             Self::Summary { .. } => None,
         }
     }
@@ -185,6 +201,11 @@ impl Toast {
     /// The daily summary: it is of no chat, so nothing to mark read or reply to.
     pub fn is_catch_up(&self) -> bool {
         matches!(self, Self::Conversation { latest, .. } if latest.kind == NoticeKind::CatchUp)
+    }
+
+    /// Whether there is a chat to answer or to mark read.
+    pub fn has_chat(&self) -> bool {
+        !self.is_catch_up() && self.conv().is_some()
     }
 
     /// Who a reply goes to: the group, or the person.

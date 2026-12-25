@@ -27,7 +27,7 @@ pub fn set_autoplay_restriction(restricted: fn() -> bool) {
     let _ = RESTRICTED.set(restricted);
 }
 
-/// Whether the app said to hold back ([`set_autoplay_restriction`]).
+/// Whether background work should hold back: a battery saver or a metered connection.
 pub(crate) fn restricted() -> bool {
     RESTRICTED.get().is_some_and(|f| f())
 }

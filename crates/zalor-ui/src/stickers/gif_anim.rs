@@ -10,7 +10,7 @@
 //! after it decoded the first frame) and keeps them on the CPU, one egui texture per GIF that is
 //! updated when the frame changes. The frames are scaled to at most [`MAX_SIDE`] pixels and a GIF
 //! keeps at most [`MAX_BYTES`] of them (a longer one plays its first part again), so a chat full
-//! of GIFs stays bounded; [`MAX_ANIMATIONS`] of them are kept.
+//! of GIFs stays bounded; how many are kept is in [`crate::platform::budget`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

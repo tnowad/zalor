@@ -20,12 +20,14 @@ mod chat;
 pub mod contacts;
 mod domain;
 mod event;
+pub mod gallery;
 mod group;
 mod ids;
 mod media;
 mod message;
 pub mod organizer;
 pub mod origin;
+pub mod planner;
 mod state;
 pub mod storage;
 pub mod text;
@@ -77,9 +79,12 @@ pub use chat::outbox;
 pub use chat::recent_search;
 pub use chat::search;
 pub use chat::search_filter;
+pub use chat::search_syntax;
+pub use chat::search_text;
 pub use chat::segments;
 pub use chat::starred;
 pub use chat::vanish;
+pub use chat::writing;
 pub use group::admin as group_admin;
 pub use group::invite as group_invite;
 pub use group::stats as group_stats;
@@ -110,6 +115,7 @@ pub use message::system_line;
 pub use message::template;
 pub use message::translate;
 pub use message::urgency;
+pub use state::GALLERY_MAX_ACT;
 pub use state::limit_held_media;
 
 pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
@@ -121,7 +127,7 @@ pub use call::{
     CallCommand, CallLink, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
     GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
-pub use call::{CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
+pub use call::{CallFigures, CallNote, MAX_CALL_NOTE, MAX_CALL_NOTES, MAX_PEER_VOLUME};
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{
     Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product, ProductDraft,
@@ -187,12 +193,14 @@ pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, MAX_GROUP_SEEN_MEMBERS, OnlineStatus,
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
+pub use state::{AgendaItem, AgendaRef, AgendaUndo, PlannerDue};
 pub use state::{
     CACHED_MESSAGES, CALL_LOG_LIMIT, CachedMessages, CallLogEntry, HISTORY_PAGE, HistoryOp,
-    HistoryTarget, JumpTargets, LiveEnd, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,
-    PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION,
+    HistoryTarget, JumpTargets, LiveEnd, LocalPhoto, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES,
+    Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION,
     SearchHit, SendState, Session, Snapshot, State, VideoLoad, fold_live_updates, forwardable,
 };
+pub use state::{MAX_PHOTOS, PhotoText};
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use todo::{

@@ -6,6 +6,7 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 mod desktop;
+mod gallery;
 #[cfg(any(target_os = "android", test))]
 mod resume;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -145,7 +146,7 @@ use leave::Leave;
 pub struct UiApp {
     model: SharedModel,
     login: LoginScreen,
-    chat_list: ChatList,
+    pub(crate) chat_list: ChatList,
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
@@ -155,6 +156,13 @@ pub struct UiApp {
     starred: StarredList,
     /// The Cloud storage page (My Documents).
     my_docs: MyDocs,
+    /// The Gallery section ([`Section::Gallery`]).
+    gallery: crate::gallery::Gallery,
+    /// Downloads the gallery is to remove, waiting for the storage job to be free.
+    /// The removal the storage job was given last, until it says how it went.
+    gallery_removing: Option<crate::StorageRequest>,
+    gallery_removals: Vec<crate::StorageRequest>,
+    gallery_tried: i64,
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
@@ -246,7 +254,7 @@ pub struct UiApp {
     stats: FrameStats,
     /// The welcome, the crash offer and "What's new".
     notices: crate::diagnostics::welcome::Notices,
-    section: Section,
+    pub(crate) section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,
@@ -354,6 +362,10 @@ impl UiApp {
             jump_asked: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
+            gallery: crate::gallery::Gallery::default(),
+            gallery_removing: None,
+            gallery_removals: Vec::new(),
+            gallery_tried: 0,
             noti: NotiCenter::default(),
             noti_open: false,
             catch_up: CatchUpPage::default(),
@@ -499,6 +511,7 @@ impl UiApp {
         self.mutes_known = (*prefs.mutes).clone();
         // A stored passcode locks the window from the first frame.
         self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
+        crate::restored_lock::note_all(&prefs.app_lock);
         self.app_prefs = prefs;
         self
     }
@@ -635,13 +648,15 @@ impl UiApp {
 
     /// Whether an account is signed in, and the unread count its badge shows.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn web_status(&self) -> (bool, u32) {
+    pub(crate) fn web_status(&self, ctx: &egui::Context) -> (bool, u32, Option<ConvId>, bool) {
         let core = self.model.lock();
         let state = core.state();
         let now = time_fmt::now().millis();
         (
             state.account().is_some(),
             counted_unread(state, &self.app_prefs.mutes, now).0,
+            state.active().cloned(),
+            self.chat_on_screen(ctx, &core).is_some(),
         )
     }
 
@@ -759,9 +774,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
-                self.model
-                    .lock()
-                    .call_intent(|state| state.set_talking(false));
+                let mut core = self.model.lock();
+                core.call_intent(|state| state.set_talking(false));
+                core.video().set_unseen(!self.video.popped());
                 return;
             }
         }
@@ -882,6 +897,8 @@ impl UiApp {
         }
         if self.lock_gate(ui, &mut core) {
             self.call_tools_locked(ui.ctx(), &mut core);
+            // Text read from a picture is not kept behind the lock.
+            crate::ocr::clear(ui.ctx());
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
@@ -895,6 +912,12 @@ impl UiApp {
             self.export.lock();
             // The desktop keeps showing what was last published: say it again, without names.
             self.media_frame(ui.ctx(), &mut core, true);
+            self.drive_gallery(ui.ctx(), &mut core);
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
+        if self.restored_lock_gate(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -919,6 +942,7 @@ impl UiApp {
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
+            crate::ocr::clear(ui.ctx());
             core.set_watched(None);
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(command) = crate::video_viewer::close(ui.ctx(), core.state_mut()) {
@@ -931,6 +955,7 @@ impl UiApp {
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
+        crate::ocr::dialog::show(ui.ctx());
         #[cfg(not(target_arch = "wasm32"))]
         {
             let commands = self.file_jobs.poll(ui.ctx(), core.state_mut());
@@ -944,10 +969,10 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.drive_gallery(ui.ctx(), &mut core);
         self.tidy_sent(ui.ctx(), &mut core);
         self.after_screen(ui.ctx(), &mut core);
         self.popouts.show_main_for_dialogs(ui.ctx());
-        announce::hide_covered(ui.ctx(), ui.unique_id());
         drop(core);
         self.end_frame(ui, started, lock_wait);
     }
@@ -969,6 +994,10 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
         self.push_chat_prefs(ctx);
+        core.state_mut()
+            .set_photo_search(self.app_prefs.chat.photo_search);
+        let read = crate::ocr::index::tick(ctx, core.state_mut());
+        core.dispatch_all(read);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         if let Some(mode) = crate::composer::take_sheet_paste(ctx) {
@@ -1193,6 +1222,7 @@ impl UiApp {
         self.catch_up = CatchUpPage::default();
         self.catch_up_open = false;
         self.my_docs = MyDocs::default();
+        self.gallery = crate::gallery::Gallery::default();
         self.noti = NotiCenter::default();
         self.todo = crate::todo_ui::TodoUi::default();
         self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
@@ -1330,7 +1360,10 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }
-        let mut core = self.model.lock();
+        let model = self.model.clone();
+        let mut core = model.lock();
+        // What was shown as deleted goes before the client is told to stop.
+        self.gallery_exit(&egui::Context::default(), &mut core);
         // What a conversation window had typed since its last pause.
         self.popouts.close_all(&mut self.conversation, &mut core);
         self.chat_list.settle_undo(&mut core);
@@ -1358,6 +1391,14 @@ mod a11y_walk_round4_tests;
 #[cfg(test)]
 mod a11y_walk_tests;
 #[cfg(test)]
+mod covered_tests;
+#[cfg(test)]
+mod idle_lock_tests;
+#[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
 mod paste_tests;
+#[cfg(test)]
+mod search_app_tests;
 #[cfg(test)]
 mod tests;

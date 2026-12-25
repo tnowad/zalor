@@ -7,8 +7,9 @@ use crate::domain::{ChatTab, DeliveryStatus, MessageBody};
 use crate::event::Command;
 use crate::ids::{ConvId, Timestamp};
 use crate::list_actions::{
-    LABEL_COLORS, Label, LastRef, ListCommand, ListEvent, ListMeta, StoredHit, Undo,
+    LABEL_COLORS, Label, LastRef, ListCommand, ListEvent, ListMeta, SearchScope, StoredHit, Undo,
 };
+use crate::search_filter::Filter;
 
 /// How the account's last message in a conversation is doing, for the row's icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -183,6 +184,22 @@ impl State {
             .find(|l| l.conversations.contains(conv))
     }
 
+    /// Every chat whose label ([`Self::label_of`]) is `id`.
+    pub fn chats_labelled(&self, id: i64) -> std::collections::HashSet<&ConvId> {
+        let mut earlier = std::collections::HashSet::new();
+        for label in &self.list.labels {
+            if label.id == id {
+                return label
+                    .conversations
+                    .iter()
+                    .filter(|c| !earlier.contains(c))
+                    .collect();
+            }
+            earlier.extend(&label.conversations);
+        }
+        std::collections::HashSet::new()
+    }
+
     /// `Sending` or `Failed` when the newest message of `conv` is the account's own and has not
     /// been accepted (or was refused).
     pub fn send_state(&self, conv: &ConvId) -> Option<SendState> {
@@ -199,15 +216,33 @@ impl State {
 
     /// The messages the last synced-history search found, with the query that found them.
     pub fn stored_hits(&self) -> Option<(&str, &[StoredHit])> {
-        self.list.stored.as_ref().map(|(q, h)| (q.as_str(), &h[..]))
+        self.list
+            .stored
+            .as_ref()
+            .map(|(q, h, _)| (q.as_str(), &h[..]))
+    }
+
+    /// Changes when a search of the history answers.
+    pub fn stored_rev(&self) -> u64 {
+        self.list.stored_rev
+    }
+
+    /// What the last search of the history looked through.
+    pub fn search_scope(&self) -> Option<(&str, SearchScope)> {
+        self.list.stored.as_ref().map(|(q, _, s)| (q.as_str(), *s))
     }
 
     /// Asks the client to search the synced history on disk for `query`.
-    pub fn search_stored(&self, query: &str) -> Option<Command> {
+    pub fn search_stored(&self, query: &str, filter: &Filter) -> Option<Command> {
         let query = query.trim();
-        (!query.is_empty()).then(|| {
+        ((!query.is_empty() || filter.is_active()) && !self.hidden_withheld()).then(|| {
+            let mut filter = filter.clone();
+            // Hidden chats are not even read.
+            filter.exclude = self.list.hidden.iter().cloned().collect();
+            filter.exclude.sort_by(|a, b| a.as_str().cmp(b.as_str()));
             Command::List(ListCommand::SearchStored {
                 query: query.to_owned(),
+                filter,
             })
         })
     }
@@ -395,7 +430,9 @@ impl State {
     pub fn delete_conversation(&mut self, conv: &ConvId) -> Option<Command> {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
+        self.planned_stop(conv);
         self.drop_stars_of(conv);
+        self.list.unlisted.removals += 1;
         let arranged = Box::new(self.arrangement.take(conv));
         let window = self.windows.remove(conv);
         self.order.retain(|id| id != conv);
@@ -665,6 +702,7 @@ impl State {
                 if error.is_none()
                     && let Some(Undo::Delete { conv, .. }) = &undo
                 {
+                    self.planner_scrub(&conv.id, None);
                     self.log_history(crate::state::HistoryOp::DropChat {
                         conv: conv.id.clone(),
                         up_to: conv.last_activity,
@@ -729,8 +767,11 @@ impl State {
                 self.withhold_unless_hidden_is_known();
                 self.list.hidden_failed = true;
             }
-            ListEvent::StoredHits { query, hits } => {
-                self.list.stored = Some((query, hits));
+            ListEvent::StoredHits { query, hits, scope } => {
+                let mut hits = hits;
+                hits.retain(|h| !self.is_unlisted(&h.conv, &h.message.server_id, h.message.ts));
+                self.list.stored = Some((query, hits, scope));
+                self.list.stored_rev += 1;
             }
             other => self.apply_row_event(other),
         }

@@ -174,6 +174,7 @@ pub fn open(ctx: &Context, items: Vec<ViewerItem>, index: usize) {
 }
 
 pub fn close(ctx: &Context) {
+    crate::ocr::viewer::stop(ctx);
     ctx.data_mut(|d| d.insert_temp::<Option<Viewer>>(id(), None));
 }
 
@@ -407,7 +408,10 @@ fn menu_entries(has_msg: bool, has_conv: bool) -> Vec<(&'static str, &'static st
 
 /// The viewer's actions that take the picture out of its chat (block sharing hides them).
 fn shares(salt: &str) -> bool {
-    matches!(salt, "forward" | "download" | "copy" | "folder" | "browser")
+    matches!(
+        salt,
+        "forward" | "download" | "copy" | "folder" | "browser" | "ocr"
+    )
 }
 
 /// Draws the viewer if it is open. Returns what the user asked for.
@@ -439,52 +443,67 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 .as_ref()
                 .is_some_and(|o| state.sharing_blocked(&o.conv));
             let multi = v.items.len() > 1;
-            let strip_h = if multi && strip_on { THUMB + 20.0 } else { 0.0 };
+            crate::ocr::viewer::sync(ctx, state, &item.url, v.turns[v.index], blocked);
+            let reading = crate::ocr::viewer::is_on(ctx);
+            // The photo list makes room for the text bar.
+            let strip_h = if multi && strip_on && !reading {
+                THUMB + 20.0
+            } else {
+                0.0
+            };
             let area = picture_area(screen, strip_h, touch);
             let size = input_mode::target(ctx, BUTTON);
             let mut want = None::<&'static str>;
 
             // Input: keys, wheel zoom, drag to pan.
+            // Under a dialog the keys are not the picture's; over one they are.
+            let keys_ours = ctx.memory(|m| m.allows_interaction(ui.layer_id()));
+            let escape_taken = keys_ours && crate::ocr::viewer::keys(ctx);
             ui.input(|i| {
-                if i.key_pressed(Key::Escape) {
+                if keys_ours && i.key_pressed(Key::Escape) && !escape_taken {
                     if v.menu {
                         v.menu = false;
                     } else {
                         closed = true;
                     }
                 }
-                if i.key_pressed(Key::ArrowRight) {
-                    v.step(1);
-                }
-                if i.key_pressed(Key::ArrowLeft) {
-                    v.step(-1);
-                }
-                if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
-                    v.zoom_by(1.25);
-                }
-                if i.key_pressed(Key::Minus) {
-                    v.zoom_by(0.8);
-                }
-                if i.key_pressed(Key::Num0) {
-                    v.zoom = 1.0;
-                    v.pan = Vec2::ZERO;
-                }
-                if i.key_pressed(Key::Num1) {
-                    want = Some("original");
-                }
-                if !i.modifiers.command {
-                    if i.key_pressed(Key::L) {
-                        v.rotate(false);
+                if keys_ours {
+                    if i.key_pressed(Key::ArrowRight) {
+                        v.step(1);
                     }
-                    if i.key_pressed(Key::R) {
-                        v.rotate(true);
+                    if i.key_pressed(Key::ArrowLeft) {
+                        v.step(-1);
                     }
-                } else if i.key_pressed(Key::C) {
-                    want = Some("copy");
-                } else if i.key_pressed(Key::S) {
-                    want = Some("download");
+                    if i.key_pressed(Key::Plus) || i.key_pressed(Key::Equals) {
+                        v.zoom_by(1.25);
+                    }
+                    if i.key_pressed(Key::Minus) {
+                        v.zoom_by(0.8);
+                    }
+                    if i.key_pressed(Key::Num0) {
+                        v.zoom = 1.0;
+                        v.pan = Vec2::ZERO;
+                    }
+                    if i.key_pressed(Key::Num1) {
+                        want = Some("original");
+                    }
+                    if !i.modifiers.command {
+                        if i.key_pressed(Key::L) {
+                            v.rotate(false);
+                        }
+                        if i.key_pressed(Key::R) {
+                            v.rotate(true);
+                        }
+                    } else if i.key_pressed(Key::C) && !reading {
+                        want = Some("copy");
+                    } else if i.key_pressed(Key::S) {
+                        want = Some("download");
+                    }
                 }
-                if backdrop.hovered() && i.smooth_scroll_delta.y != 0.0 {
+                // Over the words the backdrop is covered, and the wheel still zooms.
+                if (backdrop.hovered() || reading && backdrop.contains_pointer())
+                    && i.smooth_scroll_delta.y != 0.0
+                {
                     v.zoom_by((i.smooth_scroll_delta.y * 0.003).exp());
                 }
             });
@@ -572,6 +591,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         );
                     }
                     image.paint_at(ui, rect);
+                    let shown = Rect::from_center_size(rect.center(), bbox);
+                    v.pan += crate::ocr::viewer::overlay(ui, shown, area);
                 }
                 // Too large to decode: the small version, its size, and saving it is left.
                 None if let Some((w, h)) = media::oversized(ctx, &item.url) => {
@@ -670,7 +691,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             }
 
             // The photo list: the thumbnails around the shown one; a click selects.
-            if chrome && multi && strip_on {
+            if chrome && multi && strip_on && !reading {
                 let capacity = if compact(screen.size()) {
                     // No arrows beside the list to make room for.
                     strip_capacity(screen.width() + 144.0)
@@ -723,6 +744,9 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
 
             // The footer, and the "more" menu over it.
             let mut groups = footer_groups(multi, strip_on, item.origin.is_some());
+            if crate::ocr::engine(ctx).is_some() {
+                groups[0].push(toolbar::tool(icons::TEXT_AA, t("ocr.copy_text"), "ocr"));
+            }
             if blocked {
                 for group in &mut groups {
                     group.retain(|tool| !shares(tool.salt));
@@ -746,6 +770,11 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 entries.retain(|(_, _, salt)| !(blocked && shares(salt)));
                 let row_h = input_mode::target(ctx, MENU_ROW);
                 want = menu_panel(ui, screen, more, &entries, row_h).or(want);
+            }
+
+            if crate::ocr::viewer::panel(ui, screen, screen.max.y - FOOTER) {
+                // What it opens is drawn under the viewer.
+                closed = true;
             }
 
             // Previous and next: older and newer photos.
@@ -814,6 +843,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 Some("rotate-right") => v.rotate(true),
                 Some("zoom-in") => v.zoom_by(1.25),
                 Some("zoom-out") => v.zoom_by(0.8),
+                Some("ocr") => {
+                    crate::ocr::viewer::toggle(ctx, &item.url, v.turns[v.index]);
+                    v.menu = false;
+                }
                 Some("strip") => strip_next = !strip_on,
                 Some("more") => v.menu = !v.menu,
                 Some("copy") => {
@@ -866,6 +899,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
         set_strip(ctx, strip_next);
     }
     if closed {
+        crate::ocr::viewer::stop(ctx);
         close(ctx);
     } else {
         ctx.data_mut(|d| d.insert_temp(id(), Some(v)));

@@ -228,6 +228,11 @@ impl Backend for FakeBackend {
         while let Some(command) = commands.recv().await {
             log::debug!("fake backend: {command:?}");
             match command {
+                Command::SaveWriting { seq, .. } => shared.emit(ClientEvent::WritingSaved {
+                    seq,
+                    ok: true,
+                    at: Timestamp(0),
+                }),
                 Command::StartQrLogin | Command::LogInAgain => {
                     abort(&mut login);
                     login = Some(rt::spawn(login_flow(shared.clone())));
@@ -240,6 +245,8 @@ impl Backend for FakeBackend {
                     abort(&mut pinger);
                     shared.emit(ClientEvent::LoggedOut { reason: None });
                 }
+                // The demo's groups are always as listed.
+                Command::CheckGroups => {}
                 Command::LoadConversations => {
                     shared.emit(ClientEvent::ConversationsLoaded(
                         catalog().iter().map(|c| c.summary(shared.epoch)).collect(),
@@ -321,6 +328,11 @@ impl Backend for FakeBackend {
                         url,
                         reason: "no media in the demo backend".into(),
                     });
+                }
+                Command::ReadLocalPhoto { urls } => {
+                    if let Some(asked) = urls.into_iter().next() {
+                        shared.emit(ClientEvent::LocalPhoto { asked, found: None });
+                    }
                 }
                 Command::FetchVideo { url } => {
                     shared.emit(ClientEvent::VideoFailed {
@@ -547,6 +559,49 @@ impl Backend for FakeBackend {
                         });
                     }
                 }
+                Command::Gallery(command) => {
+                    use zalor_model::gallery::{GalleryCommand, GalleryEvent};
+                    match command {
+                        GalleryCommand::Load => {
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Loaded {
+                                index: Box::default(),
+                                truncated: false,
+                            }));
+                        }
+                        GalleryCommand::Check { picks } => {
+                            let asked = picks
+                                .into_iter()
+                                .flat_map(|(c, msgs)| msgs.into_iter().map(move |m| (c.clone(), m)))
+                                .collect();
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Checked(Box::new(
+                                zalor_model::gallery::Checked {
+                                    asked,
+                                    ..Default::default()
+                                },
+                            ))));
+                        }
+                        GalleryCommand::FindSimilar => {
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Similar {
+                                groups: Vec::new(),
+                                looked: 0,
+                            }));
+                        }
+                        GalleryCommand::Forward { targets, .. } => {
+                            shared.emit(ClientEvent::Forwarded {
+                                sent: targets,
+                                failed: Vec::new(),
+                            });
+                        }
+                        GalleryCommand::DeleteForMe { picks } => {
+                            for (conv, msgs) in picks {
+                                for msg in msgs {
+                                    let conv = conv.clone();
+                                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                                }
+                            }
+                        }
+                    }
+                }
                 Command::DeleteMessage { conv, msg, only_me } => {
                     shared.emit(if only_me {
                         ClientEvent::MessageDeleted { conv, msg }
@@ -661,6 +716,7 @@ pub(crate) async fn signed_in(shared: Arc<Shared>) {
         ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
+    shared.emit(ClientEvent::WritingLoaded(Box::default()));
     shared.emit(ClientEvent::E2eeSetup(E2eeSetup {
         keys: SetupKeys::None,
         step: SetupStep::Idle,

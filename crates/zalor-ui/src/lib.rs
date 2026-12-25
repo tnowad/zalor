@@ -20,13 +20,16 @@ mod contacts;
 mod conversation;
 pub mod diagnostics;
 pub mod export_ui;
+mod gallery;
 mod groups;
 pub mod i18n;
 mod leaving;
 mod media;
 mod messages;
+mod ocr;
 pub mod picture;
 pub mod platform;
+pub use platform::desktop_facts;
 mod search;
 mod settings;
 mod shell;
@@ -37,10 +40,13 @@ mod time_fmt;
 mod ui_guard_tests;
 #[cfg(test)]
 mod ui_tests;
+mod writing;
 
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub(crate) use account::idle_lock;
+pub use account::restored_lock;
 pub use app::keymap;
 pub use app::shortcuts;
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,10 +54,12 @@ pub use attach::set_temp_dir;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use emoji_picker::KeptEmoji;
+pub use gallery::GalleryPrefs;
 pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
+pub use ocr::set_engine as set_ocr_engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
@@ -120,11 +128,11 @@ use platform::web_bridge;
 use platform::{android, android_a11y, android_ime, android_window};
 #[cfg(target_os = "android")]
 use platform::{ime_bridge, pointer};
-use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel, typed};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
-    e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,
-    settings_ui, storage_job, storage_ui,
+    e2ee_setup_ui, maintenance_ui, move_ui, muted_callers_ui, privacy_hub, privacy_ui,
+    settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, catch_up_notice, extra_notices, media_session};
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,7 +143,9 @@ use stickers::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;
-use style::{brand, focus_keys, input_mode, layout, modal, swipe, texture, tokens, widgets};
+use style::{
+    brand, covered, focus_keys, front, input_mode, layout, modal, swipe, texture, tokens, widgets,
+};
 #[cfg(test)]
 use ui_tests::{
     menu_check, painted_checks, perf_tests, responsive_tests, screen_list, snapshot_tests,
@@ -165,13 +175,16 @@ pub use platform::resume;
 pub(crate) use platform::resume;
 pub use settings::auto_backup;
 pub use settings::battery_ui::{PowerState, set_power_reader};
+pub use settings::{move_api, move_prefs};
 pub use shell::link_intent;
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use speech_ui::Speech;
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use storage_job::{
+    CopyGroup, LeftFiles, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+};
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
@@ -397,8 +410,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
-        let (signed_in, unread) = self.inner.web_status();
-        web_bridge::follow(signed_in, unread);
+        let (signed_in, unread, chat, shown) = self.inner.web_status(ctx);
+        web_bridge::follow(signed_in, unread, chat, shown);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

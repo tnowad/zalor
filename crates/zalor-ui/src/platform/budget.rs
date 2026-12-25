@@ -21,10 +21,13 @@ pub(crate) fn low_memory() -> bool {
     LOW.load(Ordering::Relaxed)
 }
 
-/// The cached textures of pictures: their bytes and number.
+/// The cached textures of pictures: their bytes and number. A phone gets less than a desktop
+/// whatever its memory: it shows fewer pictures at once.
 pub(crate) fn textures() -> (usize, usize) {
     if low_memory() {
         (24 * 1024 * 1024, 120)
+    } else if cfg!(target_os = "android") {
+        (32 * 1024 * 1024, 300)
     } else {
         (64 * 1024 * 1024, 300)
     }
@@ -50,6 +53,8 @@ pub(crate) fn decoders() -> usize {
 pub(crate) fn animations() -> (usize, usize) {
     if low_memory() {
         (32 * 1024 * 1024, 8)
+    } else if cfg!(target_os = "android") {
+        (48 * 1024 * 1024, 24)
     } else {
         (128 * 1024 * 1024, 24)
     }

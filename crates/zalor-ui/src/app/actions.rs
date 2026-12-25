@@ -27,6 +27,7 @@ impl UiApp {
             Session::SignedOut => crate::app_lock_ui::Who::Unknown,
         };
         self.lock.sync(who, &self.app_prefs.app_lock, time);
+        self.follow_idle(ui.ctx(), core.state());
         if !self.lock.is_locked() {
             self.answer_pending(core);
             return false;
@@ -37,6 +38,64 @@ impl UiApp {
         self.announcer.clear();
         core.set_watched(None);
         self.lock_screen(ui, core);
+        true
+    }
+
+    /// The lock after a time without use; also run with the window closed to the tray.
+    pub(super) fn follow_idle(&mut self, ctx: &egui::Context, state: &State) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let video = crate::video_viewer::now_playing().is_some_and(|video| video.playing);
+        #[cfg(target_arch = "wasm32")]
+        let video = false;
+        // A call somebody else is only ringing is not use: whoever keeps calling an unattended
+        // zalor must not keep it open.
+        let call = state
+            .call()
+            .is_some_and(|c| c.outgoing || c.connected_at.is_some());
+        // Speaking a voice message hands-free.
+        let recording = self.conversation.composer().mic_live();
+        self.lock.follow_idle(
+            ctx,
+            state.account().map(|a| a.user_id.as_str()),
+            &self.app_prefs.app_lock,
+            self.app_prefs.lock_after_idle,
+            call || recording || video,
+        );
+    }
+
+    /// The question after a restore of a backup that was made with a lock, before the chats.
+    pub(super) fn restored_lock_gate(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let Some(user) = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned())
+        else {
+            return false;
+        };
+        let set = self.app_prefs.app_lock.get(&user).is_some();
+        crate::restored_lock::note(&user, set);
+        if !crate::restored_lock::pending(&user) {
+            return false;
+        }
+        if set {
+            crate::restored_lock::answered();
+            return false;
+        }
+        self.dialog = None;
+        self.palette.close();
+        self.popouts.close_all(&mut self.conversation, core);
+        self.announcer.clear();
+        core.set_watched(None);
+        match crate::restored_lock::screen(ui) {
+            Some(crate::restored_lock::Answer::Set) => {
+                self.lock.open_dialog(&user, &self.app_prefs.app_lock);
+            }
+            Some(crate::restored_lock::Answer::NotNow) => crate::restored_lock::answered(),
+            None => {}
+        }
+        let time = ui.input(|i| i.time);
+        self.lock
+            .show_dialogs(ui.ctx(), Some(&user), &mut self.app_prefs.app_lock, time);
         true
     }
 
@@ -404,6 +463,8 @@ impl UiApp {
         if core.state().call().is_none() {
             self.video.forget_tile_widths();
         }
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        core.video().set_unseen(minimized && !self.video.popped());
         self.call_tools.show(ctx, core, time_fmt::now(), private);
         let widths = self.video.take_tile_widths();
         if let Some(widths) = widths {
@@ -433,6 +494,7 @@ impl UiApp {
         let private = self.video.shares_us();
         self.protect_window(ctx, core, private);
         core.call_intent(|state| state.set_talking(false));
+        core.video().set_unseen(!self.video.popped());
         if core.state().call().is_some_and(|c| c.sharing) {
             core.call_intent(|state| state.set_share_paused(private));
         }
@@ -460,6 +522,8 @@ impl UiApp {
 
     /// In picture in picture a running call is all there is to draw.
     pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        // The small window shows the pictures: they are decoded, whatever came before.
+        core.video().set_unseen(false);
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()
@@ -652,7 +716,12 @@ impl UiApp {
     /// Draws the command palette and goes where it was told to.
     pub(super) fn command_palette(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         use crate::palette::Pick;
-        let Some(pick) = self.palette.show(ctx, core.state()) else {
+        let feature = crate::diagnostics::features::take(ctx);
+        if feature.is_some() {
+            // It was pressed in the settings, which would cover what it opens.
+            self.dialog = None;
+        }
+        let Some(pick) = feature.or_else(|| self.palette.show(ctx, core.state())) else {
             return;
         };
         ctx.request_repaint();
@@ -673,6 +742,20 @@ impl UiApp {
             Pick::Section(section) => self.leave(core, Leave::Section(section)),
             Pick::Settings(page) => self.dialog = Some(Dialog::Settings(page)),
         }
+    }
+
+    /// Whether a shortcut pressed now acts: behind a dialog or a viewer only those that leave
+    /// the chat alone do, and the palette's own key, which closes it.
+    pub(super) fn shortcut_is_ours(&self, ctx: &egui::Context, action: Action) -> bool {
+        !crate::front::window_covered(ctx)
+            || matches!(
+                action,
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
+            )
+            || action == Action::CommandPalette && self.palette.is_open()
     }
 
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
@@ -751,6 +834,17 @@ impl UiApp {
                     self.chat_list.open_filters();
                 }
                 ctx.request_repaint();
+            }
+            Action::NextResult | Action::PreviousResult => {
+                let by = if action == Action::NextResult { 1 } else { -1 };
+                if self.chat_list.step_result(by, core.state()) {
+                    self.section = Section::Messages;
+                    // The list opens it: on one pane it has to be shown first.
+                    if self.mode.single_pane() {
+                        core.state_mut().close_conversation();
+                    }
+                    ctx.request_repaint();
+                }
             }
             Action::NewGroup => {
                 self.section = Section::Messages;

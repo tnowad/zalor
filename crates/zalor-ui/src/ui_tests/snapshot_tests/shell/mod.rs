@@ -1,5 +1,7 @@
+mod agenda;
 mod catch_up;
 mod diagnostics_flow;
+mod gallery_scenes;
 mod organise;
 mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};

@@ -15,6 +15,7 @@ use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
 use crate::mute::MuteList;
+use crate::notify_rules::NO_CHAT;
 use crate::notify_rules::{Toast, newly_read};
 use crate::shell::{MessageNotice, NoticeKind, ShellStatus};
 
@@ -67,6 +68,7 @@ pub struct StoredPrefs {
     #[serde(skip)]
     pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    pub lock_after_idle: u16,
     /// Auto-download and how much message history is kept.
     pub files: zalor_model::storage::FilePrefs,
     pub look: crate::look::LookPrefs,
@@ -90,6 +92,7 @@ impl StoredPrefs {
             accounts: prefs.all_accounts(),
             unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            lock_after_idle: prefs.lock_after_idle,
             files: prefs.files.clone(),
             look: prefs.look.clone(),
             access: prefs.access.clone(),
@@ -105,6 +108,7 @@ impl StoredPrefs {
             accounts: Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
+            lock_after_idle: self.lock_after_idle,
             files: self.files.clone(),
             look: self.look.clone(),
             access: self.access.clone(),
@@ -269,7 +273,7 @@ impl Board {
         let hidden = locked || notice.private;
         let request = notice.request;
         // The daily summary is of no chat: nothing to answer, mark or keep a shortcut to.
-        let no_chat = notice.kind == NoticeKind::CatchUp;
+        let no_chat = notice.kind == NoticeKind::CatchUp || conv.as_str() == NO_CHAT;
         let channel = if request || notice.reminder || notice.kind != NoticeKind::Message {
             Channel::Other
         } else if notice.mention {

@@ -8,7 +8,6 @@ use crate::event::Command;
 use crate::group_create::NewGroup;
 use crate::ids::{ConvId, UserId};
 use crate::window::MessageWindow;
-use std::collections::HashSet;
 
 fn is_official(c: &Conversation) -> bool {
     matches!(c.special, SpecialChat::Official { .. })
@@ -308,47 +307,6 @@ impl State {
         }
     }
 
-    /// Orders the chat list. It runs on every message that moves a chat, so it sorts the order it
-    /// already has in place: nearly sorted input takes one pass, and no id is cloned.
-    pub(crate) fn resort(&mut self) {
-        let convs = &self.conversations;
-        let drafts_at = &self.drafts;
-        let drafts = &self.contacts.drafts;
-        let lines = &self.list.reaction_lines;
-        let woken = &self.arrangement.woken;
-        let listed =
-            |id: &ConvId, c: &Conversation| !(c.last_message.is_none() && drafts.contains(id));
-        self.order
-            .retain(|id| convs.get(id).is_some_and(|c| listed(id, c)));
-        // The ids are unique, so a matching count means nothing is missing.
-        if self.order.len() != convs.iter().filter(|(id, c)| listed(id, c)).count() {
-            let have: HashSet<&ConvId> = self.order.iter().collect();
-            let missing: Vec<ConvId> = convs
-                .iter()
-                .filter(|(id, c)| listed(id, c) && !have.contains(id))
-                .map(|(id, _)| id.clone())
-                .collect();
-            self.order.extend(missing);
-        }
-        self.order.sort_by(|a, b| {
-            let (a, b) = (&convs[a], &convs[b]);
-            // A draft counts like a message from when it was started (the original sorts by
-            // `max(messageTime, draftTime)`).
-            let key = |c: &Conversation| {
-                let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
-                let woke = woken.get(&c.id).map(|w| w.at).unwrap_or_default();
-                c.last_activity
-                    .max(drafts_at.sort_time(&c.id))
-                    .max(reacted)
-                    .max(woke)
-            };
-            b.pin_ts
-                .cmp(&a.pin_ts)
-                .then_with(|| key(b).cmp(&key(a)))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-    }
-
     pub(super) fn merge_conversations(&mut self, list: Vec<Conversation>) {
         for incoming in list {
             let reading = self.reading(&incoming.id);
@@ -418,7 +376,7 @@ impl State {
         };
         c.rev = 1;
         self.conversations.insert(conv.clone(), c);
-        self.resort();
+        self.reposition(conv);
     }
 
     /// Moves the conversation's preview forward if `message` is its newest.
@@ -440,7 +398,7 @@ impl State {
         });
         c.rev += 1;
         if moved {
-            self.resort();
+            self.reposition(conv);
         }
     }
 }

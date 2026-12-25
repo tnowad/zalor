@@ -610,10 +610,32 @@ fn reaction_key<'a>(sheet: Option<&Installed>, emoji: &'a str) -> &'a str {
         .unwrap_or(emoji)
 }
 
-/// [`sprite`] for a reaction: Zalo's emoticon art, as the official client draws reactions.
+/// The Unicode emoji closest to a classic emoticon's code, for where there is no sheet to draw
+/// it from; anything else as it is.
+fn unicode_of(emoji: &str) -> &str {
+    crate::composer::shortcuts::EMOTICONS
+        .iter()
+        .find(|(code, _)| *code == emoji)
+        .map_or(emoji, |(_, unicode)| unicode)
+}
+
+/// What stands for a reaction's picture when the sheet has none: a code zalor does not know (a
+/// new one from the server) gets a neutral face, never its letters. The code stays its name.
+fn picture_of(emoji: &str) -> &str {
+    let unicode = unicode_of(emoji);
+    if unicode.len() > 1 && unicode.is_ascii() {
+        crate::icons::SMILEY
+    } else {
+        unicode
+    }
+}
+
+/// [`sprite`] for a reaction: Zalo's emoticon art, as the official client draws reactions. Some
+/// reactions are kept as their text code (`:-dig`), which no cell this small has room for.
 pub fn reaction(ui: &Ui, emoji: &str, rect: Rect, side: f32) {
     let sheet = installed(ui.ctx());
-    sprite(ui, reaction_key(sheet.as_deref(), emoji), emoji, rect, side);
+    let key = reaction_key(sheet.as_deref(), emoji);
+    sprite(ui, key, picture_of(emoji), rect, side);
 }
 
 /// [`button`] for a reaction.
@@ -635,7 +657,11 @@ fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Resp
         let color = ui.visuals().text_color();
         let font = FontId::proportional(size);
         // Without art, draw what the font can: the first code point.
-        let fallback = emoji.chars().next().map(String::from).unwrap_or_default();
+        let fallback = picture_of(emoji)
+            .chars()
+            .next()
+            .map(String::from)
+            .unwrap_or_default();
         let what = What {
             key,
             fallback: &fallback,

@@ -189,6 +189,8 @@ pub struct AppPrefs {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (only with a passcode set).
     pub lock_with_screen: bool,
+    /// Lock after this many minutes without use; 0 is off.
+    pub lock_after_idle: u16,
     /// "Display Excel file contents": what pasting copied spreadsheet cells does.
     pub sheet_paste: SheetPaste,
     /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
@@ -224,6 +226,8 @@ pub struct AppPrefs {
     pub mute_exceptions: Arc<crate::mute::ExceptionList>,
     /// Conversation ids of people whose calls make no ringtone and no notification.
     pub muted_callers: Arc<std::collections::BTreeSet<String>>,
+    /// The gallery's choices ([`crate::gallery`]).
+    pub gallery: Arc<crate::gallery::GalleryPrefs>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
@@ -295,6 +299,7 @@ impl Default for AppPrefs {
             start_minimized: false,
             pause_media_in_calls: true,
             lock_with_screen: true,
+            lock_after_idle: 0,
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
@@ -315,6 +320,7 @@ impl Default for AppPrefs {
             mutes: Arc::default(),
             mute_exceptions: Arc::default(),
             muted_callers: Arc::default(),
+            gallery: Arc::default(),
             mutes_synced: false,
             sync_suggest: true,
             sync_handled: Arc::default(),
@@ -341,6 +347,7 @@ impl AppPrefs {
             mutes: (*self.mutes).clone(),
             mute_exceptions: (*self.mute_exceptions).clone(),
             muted_callers: (*self.muted_callers).clone(),
+            gallery: (*self.gallery).clone(),
             favorites: (*self.favorites).clone(),
             translate_allowed: (*self.translate_allowed).clone(),
             backdrops: (*self.chat_backdrops).clone(),
@@ -353,6 +360,7 @@ impl AppPrefs {
         self.mutes = Arc::new(prefs.mutes);
         self.mute_exceptions = Arc::new(prefs.mute_exceptions);
         self.muted_callers = Arc::new(prefs.muted_callers);
+        self.gallery = Arc::new(prefs.gallery);
         self.favorites = Arc::new(prefs.favorites);
         self.translate_allowed = Arc::new(prefs.translate_allowed);
         self.chat_backdrops = Arc::new(prefs.backdrops);

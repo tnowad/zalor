@@ -251,6 +251,11 @@ impl UiApp {
                 waiting: None,
             });
         }
+        // In the tray or minimised no frame may come: what was shown as deleted goes now.
+        if !self.lifecycle.visible() && self.gallery.has_pending() {
+            let model = self.model.clone();
+            self.gallery_closing(ctx, &mut model.lock());
+        }
         if !self.lock.is_locked() {
             let model = self.model.clone();
             let mut core = model.lock();
@@ -260,6 +265,11 @@ impl UiApp {
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
             self.apply_effects(ctx, effects);
+        }
+        {
+            let model = self.model.clone();
+            let core = model.lock();
+            self.follow_idle(ctx, core.state());
         }
         self.release_unseen_mic();
         self.sync();

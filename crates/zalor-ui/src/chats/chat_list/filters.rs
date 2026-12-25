@@ -104,6 +104,18 @@ impl Filters {
             })
     }
 
+    /// [`Self::passes`] for many chats of one `state`.
+    pub(super) fn over(self, state: &State) -> impl Fn(&&Conversation) -> bool + '_ {
+        // A label's chats are looked up once: asking each chat for its label would search
+        // every label's list for every chat.
+        let labelled = self.label.map(|id| state.chats_labelled(id));
+        let rest = Self {
+            label: None,
+            ..self
+        };
+        move |c| labelled.as_ref().is_none_or(|set| set.contains(&c.id)) && rest.passes(state, c)
+    }
+
     /// The text of the empty list.
     pub fn nothing_found(&self) -> &'static str {
         t(match self.chips().collect::<Vec<_>>()[..] {

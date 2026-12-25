@@ -77,7 +77,7 @@ impl State {
         if let Some(c) = self.conversations.get_mut(conv) {
             c.rev += 1;
         }
-        self.resort();
+        self.reposition(conv);
     }
 }
 

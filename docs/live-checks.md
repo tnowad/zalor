@@ -168,6 +168,30 @@ refused it).
       zalor then shows the site and waits for a press; note the host if it happens.
 - [ ] A `.pdf` link without a title of its own: compare the name shown with Zalo PC's.
 
+## Move to another device (a computer and a phone, ten minutes)
+
+Needs: one account signed in on both, both on the same home Wi-Fi, and the build under test.
+Nothing here writes to Zalo. Report pass or fail per step and the text on screen.
+
+1. Computer: set an app lock. In one chat leave an unsent draft "move test"; save one received
+   file. Open Settings, Sync & backup, "Move to another device".
+2. Computer: "Send from this device", "Chats, settings and downloaded files", "Show code". A QR
+   code, a typed code, a size and a time show. A firewall question: allow on the private network.
+3. Phone: same page, "Receive on this device", "Scan"; allow the camera; point at the code.
+4. Both show six digits. They match: press "Yes, send" on the computer.
+5. While it runs, swipe zalor away on the phone. Within 3 minutes open it again; on the computer
+   press "Show a new code"; scan, compare, "Yes, send". The progress starts where it was, not
+   at zero.
+6. Phone: nothing has changed yet. Press "Add to this device" (leave the settings switch off).
+   The draft is there, the file is in Downloads, old messages open without a network.
+7. Computer: "Save a backup file", password, save. Send that file to the phone by cable.
+8. Phone: "Open a backup file", choose it, type a wrong password (it says so), then the right
+   one. It asks "This backup came from a zalor with an app lock. Set a new one?" if the phone has
+   no lock. "Add to this device" adds nothing twice.
+9. Phone to computer: "Save a backup file" on the phone; the system asks where to keep it.
+10. Turn Wi-Fi off on the phone and use mobile data with the computer on its hotspot: the phone
+    warns before connecting.
+
 ## Android
 
 On a real phone, with a build that already holds a signed-in account from before this round
@@ -193,6 +217,33 @@ On a real phone, with a build that already holds a signed-in account from before
       Locking zalor closes the window.
 - [ ] During a call, press "Small window" (on Android, leave the app) and go to another
       program. The call stays in a small window, and mute, camera and hang up work there.
+- [ ] Weak network and devices, in a video call with the other account (watch both ends):
+  1. Turn Wi-Fi off for 1 s, then 5 s, then 20 s. From about 4 s the screen says it is
+     reconnecting; sound returns within a few seconds of the network. Note whether it does:
+     whether the real relay takes the call back after a break is unverified.
+  2. Start on Wi-Fi and move to mobile data (or a phone hotspot) without hanging up. The
+     relay has to accept our new address; unverified. If sound does not return, after 90 s the
+     app must say the call ended and offer "Call again". Log lines: "network changed".
+  3. Limit the upload to about 100 kb/s (`tc` or a throttling router). Our video pauses with a
+     note, the other side still hears us clearly; remove the limit and video returns once, without
+     flapping.
+  4. Pull out a wired headset, and switch a Bluetooth one off (desktop and Android). Desktop:
+     nothing plays until "Play sound", within about a second (note any sound heard on the
+     loudspeaker before). Phone: the call moves to the earpiece and says so. Tablet: nothing
+     plays until "Play sound". Then, without a headset, choose another loudspeaker in the system:
+     the sound follows. On Linux this needs `pactl` or `pw-dump`; with neither, "Sound and
+     notes" must say that zalor cannot tell. Note what `pactl list sinks` shows as the active
+     port for your jack if it is not noticed.
+  5. Unplug the camera: the camera button shows off and the screen says it stopped.
+  6. Group call with a third account: block the media (not the whole network) on one machine;
+     it says reconnecting, and after 90 s asks whether to leave. It never ends by itself.
+  7. Group call with everybody muted for 3 minutes: note whether "Nothing has arrived" appears
+     (whether muted members' phones send packets is unknown).
+  8. Group call: switch one machine to another network. If it loses the call, the bar offers
+     "Rejoin call"; whether the server takes us back is unverified.
+  9. While our video is paused (step 3), the other side shows us as camera off, not a still
+     picture, and shows the picture again after. Video returns only if their app sends
+     transport-cc feedback for audio packets: note whether it returns.
 - [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
       Settings, General, and on again: the chats go back into the list and are folded again.
 
@@ -232,3 +283,32 @@ Only the accessibility tree and the key events are tested without a desktop; the
 - Typing Vietnamese with Telex and VNI through IBus and through Fcitx: the message box, the
   search and the @ and / lists take the composed text; Tab, Enter and Escape do not cut a word
   that is still being composed, and Escape closes nothing while composing.
+
+## Flatpak permissions
+
+Build and install it (docs/packaging.md, "Flatpak"). Before updating an installed one, note that
+you are signed in, and one chat and one setting. No step needs a second person except the call.
+
+1. **Nothing lost.** Install the new build over the old one and start it. You are still signed in,
+   with no new QR code, and the chat and the setting are as before.
+2. **Permissions.** `flatpak info --show-permissions io.github.tnowad.Zalor` lists only what the
+   table in docs/packaging.md has.
+3. **Downloads.** Save a received file with "Save to Downloads". Quit zalor fully (tray too), then
+   find the file in your Downloads folder with the file manager. Repeat on a system whose folder
+   has another name (a Vietnamese or French desktop): the file is in that folder. If zalor says it
+   cannot save, note the output of
+   `flatpak run --command=cat io.github.tnowad.Zalor ~/.var/app/io.github.tnowad.Zalor/config/user-dirs.dirs`.
+4. **Pick and export.** Attach a file from a folder other than Downloads, export a chat into a
+   folder you pick, and make a backup. Each works through the file chooser.
+5. **Keyring.** Quit, start again: still signed in.
+6. **Tray, notifications, players.** The tray icon shows and its menu works. A message gives a
+   notification whose click opens the chat. Play music, start a voice message: the music pauses
+   and resumes. zalor shows in the desktop's media controls.
+7. **Screen sharing.** In a call, share the screen: the system's chooser appears and the other
+   side sees the picture.
+8. **Lock with the screen.** With a passcode set and the setting on, lock the screen (GNOME, then
+   KDE): zalor is locked when you return. On a desktop without a screen saver service the setting
+   is off and says why.
+9. **What says it cannot.** Start a video call: a message says the Flatpak has no camera. On GNOME
+   without the tray extension, Settings says closing quits. Turn "Start at login" on and refuse the
+   system's question: Settings says it was not allowed.

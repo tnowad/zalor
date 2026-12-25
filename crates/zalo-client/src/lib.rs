@@ -26,6 +26,7 @@
 
 pub mod accounts;
 pub mod api;
+pub mod at_rest;
 pub mod call;
 pub mod codec;
 pub mod compose;
@@ -43,6 +44,8 @@ pub mod login;
 pub mod realtime;
 pub mod seal;
 pub mod session;
+#[cfg(all(feature = "keyring", not(target_os = "android")))]
+mod session_bus;
 pub mod sync2;
 pub mod versions;
 

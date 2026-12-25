@@ -546,6 +546,10 @@ fn page_body(
     extra: &mut DialogContext<'_>,
     actions: &mut Vec<DialogAction>,
 ) {
+    // A move is open only while its page is.
+    if page != Page::Sync {
+        extra.page.moving = crate::move_ui::Page::default();
+    }
     match page {
         Page::General => {
             crate::settings_ui::general(body, extra.prefs, state, actions);
@@ -579,6 +583,7 @@ fn page_body(
         Page::Sync => {
             sync(body, state, extra.prefs, actions);
             crate::settings::auto_backup::show(body);
+            crate::move_ui::show(body, &mut extra.page.moving, state, extra.prefs);
             // The Zalo PC import and the manual export need a file dialog.
             if cfg!(not(target_os = "android")) {
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);
@@ -620,6 +625,8 @@ fn about_page(ui: &mut Ui, extra: &mut DialogContext<'_>, actions: &mut Vec<Dial
     if crate::desktop_ui::updates(ui, extra.prefs, extra.desktop) {
         actions.push(DialogAction::CheckUpdates);
     }
+    #[cfg(debug_assertions)]
+    crate::components::gallery::launcher(ui);
 }
 
 /// The choice of page: a column of rows beside the page, or a dropdown above it.

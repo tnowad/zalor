@@ -168,7 +168,7 @@ impl ChatList {
     /// The lines of the list, top to bottom.
     pub(super) fn lines<'a>(&self, state: &'a State) -> Vec<Line<'a>> {
         let filters = self.filters;
-        let wanted = |c: &&Conversation| filters.passes(state, c);
+        let wanted = filters.over(state);
         let conv = |c| Line::Conv(c);
         if let Some(folder) = self.folder {
             return folder

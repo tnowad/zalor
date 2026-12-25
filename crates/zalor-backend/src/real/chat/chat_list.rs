@@ -33,18 +33,19 @@ use zalo_client::compose::{fetch_group_history, fetch_hidden, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, MsgId, StoredHit, Timestamp,
-    search::{Query, searchable_text},
+    search::Query,
 };
 use zalor_ui::i18n::t;
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
-use zalo_client::sync2::StoredConversation;
+use zalor_model::list_actions::SearchScope;
+use zalor_model::search_filter::Filter;
 
-use super::local_history;
-use super::search_index::{self, Doc, SearchIndex};
+use super::synced_search;
 use super::{Live, map, row_sync};
-use crate::cache::history::History;
+use crate::cache::history::{History, Searched, Wanted};
 
 /// The control `act_type`s of changes made on another device.
 const CONTROLS: [&str; 5] = [
@@ -67,7 +68,11 @@ pub(in crate::real) fn command<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     c: ListCommand,
 ) -> JoinHandle<()> {
-    tokio::spawn(run(live.clone(), c))
+    // Numbered here, in the order asked: the tasks may start in another.
+    let search = matches!(c, ListCommand::SearchStored { .. })
+        .then(|| live.global_searches.fetch_add(1, Ordering::Relaxed) + 1)
+        .unwrap_or_default();
+    tokio::spawn(run(live.clone(), c, search))
 }
 
 /// Tells the model how a ticket ended.
@@ -81,7 +86,7 @@ fn settle<T: Transport + 'static>(live: &Live<T>, ticket: u64, result: Result<()
     }));
 }
 
-async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
+async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand, search: u64) {
     match c {
         ListCommand::LoadLabels => load_labels(&live).await,
         ListCommand::Pin {
@@ -135,7 +140,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
                 load_labels(&live).await;
             }
         },
-        ListCommand::SearchStored { query } => search_stored(&live, query).await,
+        ListCommand::SearchStored { query, filter } => {
+            search_stored(&live, query, filter, search).await;
+        }
         ListCommand::SetMute {
             conv,
             until_ms,
@@ -574,214 +581,198 @@ async fn save_labels<T: Transport + 'static>(
 
 // ---- search -------------------------------------------------------------------------------------
 
-/// Messages of the synced history that match `query`, newest first. They come from the
-/// persistent search index ([`super::search_index`]), brought up to date with the synced
-/// conversations that changed since it was written.
-async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: String) {
-    let Some(q) = Query::new(&query) else {
+/// How long a search of everything waits for the user to type on before it reads the disk.
+const SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(80);
+/// How long after sign-in the missing search signatures are made.
+const INDEX_DELAY: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Makes, in the background and a little at a time, the search signatures that are missing, so
+/// that the first search does not have to.
+pub(in crate::real) fn index_later<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    let Some(root) = live.sync_root.clone() else {
         return;
     };
-    let (uid, root) = (live.uid.clone(), live.sync_root.clone());
-    // Before the copies are listed: a deletion from here on makes the list stale.
-    let since = root
-        .as_deref()
-        .map_or(0, |r| crate::real::scrub::history_generation(r, &uid));
-    let stored = live.stored_conversations().await;
-    // The search saves its index (and keeps it in memory): neither after sign-out.
-    let fence = live.fence.clone();
-    let search = move || {
-        if let Some(root) = root.as_deref() {
-            crate::real::scrub::at_start(root, &uid);
-        }
-        // Only the index is written; reading the history holds up no sign-out.
-        let hits = fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q, since))?;
-        let mut marked = Vec::new();
-        let hits = with_local_hits(root.as_deref(), &uid, hits, &q, &mut marked);
-        Some((hits, marked))
-    };
-    let (hits, marked) = super::blocking(move || Ok(search().unwrap_or_default()))
-        .await
-        .unwrap_or_default();
-    if !marked.is_empty() {
-        live.emit(ClientEvent::Unencrypted { msgs: marked });
-    }
-    live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));
+    let weak = Arc::downgrade(live);
+    tokio::spawn(async move {
+        tokio::time::sleep(INDEX_DELAY).await;
+        // Signed out meanwhile: nothing to do.
+        let Some(uid) = weak.upgrade().map(|live| live.uid.clone()) else {
+            return;
+        };
+        drop(tokio::task::spawn_blocking(move || build_index(&root, &uid)).await);
+    });
 }
 
-/// Adds what the history on this device matches to the synced copy's `hits`, and drops those
-/// of them that were removed here since.
-fn with_local_hits(
-    root: Option<&Path>,
-    uid: &str,
-    hits: Vec<StoredHit>,
-    q: &Query,
-    unencrypted: &mut Vec<MsgId>,
-) -> Vec<StoredHit> {
-    let Some((root, history)) = root.and_then(|root| Some((root, History::open(root, uid)?)))
-    else {
-        return hits;
+fn build_index(root: &Path, uid: &str) {
+    crate::real::scrub::at_start(root, uid);
+    let (Some(history), Some(folder)) = (
+        History::open(root, uid),
+        crate::cache::history::path_for(root, uid),
+    ) else {
+        return;
     };
     let files = crate::cache::files(root);
-    let (hits, removed) =
-        files.with_pauses(|pause| local_hits(&history, hits, q, unencrypted, pause));
-    // The account's data is going: nothing of it is shown.
-    if removed { Vec::new() } else { hits }
-}
-
-fn local_hits(
-    history: &History,
-    mut hits: Vec<StoredHit>,
-    q: &Query,
-    unencrypted: &mut Vec<MsgId>,
-    pause: crate::cache::Pause,
-) -> Vec<StoredHit> {
-    let now = map::now().millis();
-    let (found, marked) = local_history::matching(history, now, STORED_LIMIT, pause, |m| {
-        searchable_text(&m.body).is_some_and(|text| q.score(&text).is_some())
-    })
-    .unwrap_or_else(|e| {
-        log::warn!("cannot search the message history: {}", e.kind());
-        (Vec::new(), Vec::new())
-    });
-    unencrypted.extend(marked);
-    let mut removed: HashMap<ConvId, (HashSet<MsgId>, i64)> = HashMap::new();
-    hits.retain(|hit| {
-        let (gone, before) = removed
-            .entry(hit.conv.clone())
-            .or_insert_with(|| history.removed(&hit.conv).unwrap_or_default());
-        hit.message.ts.millis() > *before && !gone.contains(&hit.message.server_id)
-    });
-    // The copy here is the newer one: it has the edits.
-    let here: HashSet<(&ConvId, &MsgId)> = found.iter().map(|(c, m)| (c, &m.server_id)).collect();
-    hits.retain(|hit| !here.contains(&(&hit.conv, &hit.message.server_id)));
-    hits.extend(
-        found
-            .into_iter()
-            .map(|(conv, message)| StoredHit { conv, message }),
-    );
-    hits.sort_by_key(|hit| std::cmp::Reverse(hit.message.ts));
-    hits.truncate(STORED_LIMIT);
-    hits
-}
-
-fn stored_hits(
-    root: Option<&Path>,
-    uid: &str,
-    stored: &[StoredConversation],
-    q: &Query,
-    since: u64,
-) -> Vec<StoredHit> {
-    let now_ms = u64::try_from(map::now().millis()).unwrap_or(0);
-    let run = |index: &mut SearchIndex| {
-        for s in stored {
-            let sig = (s.synced_at, s.last_ts, s.messages.len());
-            if !index.is_stale(s.group, &s.thread_id, sig) {
-                continue;
-            }
-            let conv = s.to_synced();
-            let docs = s
-                .messages
-                .iter()
-                .filter(|m| !m.vanished(&[], now_ms))
-                .filter_map(|m| {
-                    let message =
-                        map::incoming(&zalo_client::sync2::to_group_msg(&conv, m, uid), uid);
-                    if message.body.is_notice() {
-                        return None;
-                    }
-                    Some(Doc {
-                        key: m.key(),
-                        ts: m.ts,
-                        text: searchable_text(&message.body)?,
-                    })
-                })
-                .collect();
-            index.set_conv(s.group, &s.thread_id, sig, docs);
-        }
-        let keep = stored
-            .iter()
-            .map(|s| search_index::conv_key(s.group, &s.thread_id))
-            .collect();
-        index.retain(&keep);
-        let changed = index.take_dirty();
-        if changed {
-            index.reindex();
-        }
-        let found: Vec<_> = index
-            .search(q, STORED_LIMIT)
-            .into_iter()
-            .map(|(f, _)| f)
-            .collect();
-        (found, changed)
-    };
-    let found = match root {
-        Some(root) => search_index::with(root, uid, |index| {
-            // Deleted since the copies were listed: indexing them would write them back.
-            if crate::real::scrub::history_generation(root, uid) != since {
-                return Vec::new();
-            }
-            let (found, changed) = run(index);
-            if changed {
-                search_index::save(root, uid, index);
-            }
-            found
-        }),
-        None => run(&mut SearchIndex::new()).0,
-    };
-    hits_of(stored, &found, uid, now_ms)
-}
-
-/// The messages of `found` in the stored conversations, in the order found. Each conversation
-/// with a hit is converted and walked once, however many hits it has.
-fn hits_of(
-    stored: &[StoredConversation],
-    found: &[search_index::Found],
-    uid: &str,
-    now_ms: u64,
-) -> Vec<StoredHit> {
-    let mut wanted: HashMap<(bool, &str), HashSet<&str>> = HashMap::new();
-    for f in found {
-        wanted
-            .entry((f.group, f.thread.as_str()))
-            .or_default()
-            .insert(f.key.as_str());
+    if files.signed_out(&folder) {
+        return;
     }
-    let mut at = HashMap::new();
-    for s in stored {
-        let conv = (s.group, s.thread_id.as_str());
-        let Some(keys) = wanted.remove(&conv) else {
-            continue;
-        };
-        #[cfg(test)]
-        stored_search_tests::CONVERSIONS.set(stored_search_tests::CONVERSIONS.get() + 1);
-        let synced = s.to_synced();
-        for m in &s.messages {
-            let Some(&key) = keys.get(m.key().as_str()) else {
-                continue;
-            };
-            // The index is only rebuilt when a stored conversation changes, so a message whose
-            // time ran out since is left out here (disappearing messages leave search too).
-            if !m.vanished(&[], now_ms) {
-                at.entry((conv, key))
-                    .or_insert_with(|| zalo_client::sync2::to_group_msg(&synced, m, uid));
+    let (made, _) = files.with_pauses(|pause| {
+        let made = history.build_index(pause)?;
+        Ok::<_, std::io::Error>(made + synced_search::build(root, uid, pause)?)
+    });
+    match made {
+        Ok(made) => log::debug!("search: {made} files indexed"),
+        Err(e) => log::warn!("cannot index the message history: {}", e.kind()),
+    }
+}
+
+/// What a search of this device found, with the ids of the hits marked "Not encrypted".
+struct OnDisk {
+    hits: Vec<StoredHit>,
+    unencrypted: Vec<MsgId>,
+    scope: SearchScope,
+}
+
+/// Messages on this device that match `query` and `filter`, newest first: the history and the
+/// copy a phone sync stored, read only where their signatures allow a match
+/// ([`crate::cache::history`], [`super::synced_search`]).
+async fn search_stored<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    query: String,
+    filter: Filter,
+    asked: u64,
+) {
+    let Some(q) = Query::new(&query).or_else(|| filter.is_active().then(Query::everything)) else {
+        return;
+    };
+    tokio::time::sleep(SEARCH_PAUSE).await;
+    if live.global_searches.load(Ordering::Relaxed) != asked {
+        return;
+    }
+    let (at, uid, root) = (live.clone(), live.uid.clone(), live.sync_root.clone());
+    let found = super::blocking(move || {
+        let superseded = || at.global_searches.load(Ordering::Relaxed) != asked;
+        Ok(root.and_then(|root| search_disk(&root, &uid, &q, &filter, &superseded)))
+    })
+    .await;
+    // A newer search, or a sign-out: that one answers, or nobody does.
+    let Ok(Some(found)) = found else {
+        return;
+    };
+    if !found.unencrypted.is_empty() {
+        live.emit(ClientEvent::Unencrypted {
+            msgs: found.unencrypted,
+        });
+    }
+    live.emit(ClientEvent::List(ListEvent::StoredHits {
+        query,
+        hits: found.hits,
+        scope: found.scope,
+    }));
+}
+
+/// `None` when the search was given up or the account's files are going.
+fn search_disk(
+    root: &Path,
+    uid: &str,
+    query: &Query,
+    filter: &Filter,
+    superseded: &dyn Fn() -> bool,
+) -> Option<OnDisk> {
+    crate::real::scrub::at_start(root, uid);
+    let history = History::open(root, uid)?;
+    let folder = crate::cache::history::path_for(root, uid)?;
+    let wanted = Wanted {
+        query,
+        filter,
+        limit: STORED_LIMIT,
+        now: map::now().millis(),
+        phrase: None,
+        all: false,
+    };
+    let files = crate::cache::files(root);
+    if files.signed_out(&folder) {
+        return None;
+    }
+    let (found, removed) = files.with_pauses(|pause| {
+        let mut pause = || {
+            if superseded() {
+                return Err(std::io::ErrorKind::Interrupted.into());
             }
-        }
+            pause()
+        };
+        let synced = synced_search::search(root, uid, &wanted, &mut pause)?;
+        let local = history.search(&wanted, &mut pause)?;
+        merge(&history, &wanted, synced, local)
+    });
+    if removed {
+        return None;
     }
     found
-        .iter()
-        .filter_map(|f| {
-            let g = at.get(&((f.group, f.thread.as_str()), f.key.as_str()))?;
-            let kind = if f.group {
-                ThreadKind::Group
-            } else {
-                ThreadKind::User
-            };
-            Some(StoredHit {
-                conv: map::conv_id(kind, &f.thread),
-                message: map::incoming(g, uid),
-            })
+        .inspect_err(|e| {
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                log::warn!("cannot search the message history: {}", e.kind());
+            }
         })
-        .collect()
+        .ok()
+}
+
+/// Joins what the synced copy and the history found: a synced hit that was removed here since
+/// is dropped, and of one that both hold the history's copy is shown (it has the changes).
+fn merge(
+    history: &History,
+    wanted: &Wanted,
+    mut synced: Searched,
+    local: Searched,
+) -> std::io::Result<OnDisk> {
+    let mut removed: HashMap<ConvId, (HashSet<MsgId>, i64)> = HashMap::new();
+    let here: HashSet<(&ConvId, &MsgId)> = local
+        .hits
+        .iter()
+        .map(|m| (&m.conv, &m.message.server_id))
+        .collect();
+    let mut kept = Vec::new();
+    for hit in synced.hits.drain(..) {
+        if !removed.contains_key(&hit.conv) {
+            // In doubt the hit is not shown.
+            let gone = history.removed(&hit.conv)?;
+            removed.insert(hit.conv.clone(), gone);
+        }
+        let (gone, before) = &removed[&hit.conv];
+        if hit.message.ts.millis() > *before
+            && !gone.contains(&hit.message.server_id)
+            && !here.contains(&(&hit.conv, &hit.message.server_id))
+        {
+            kept.push(hit);
+        }
+    }
+    let mut hits = local.hits;
+    hits.extend(kept);
+    let cut = crate::cache::history::index::keep_best(&mut hits, wanted.limit);
+    let unencrypted = hits
+        .iter()
+        .filter(|m| m.plain)
+        .map(|m| m.message.server_id.clone())
+        .collect();
+    Ok(OnDisk {
+        hits: hits
+            .into_iter()
+            .map(|m| StoredHit {
+                conv: m.conv,
+                expires: m.expires,
+                message: m.message,
+            })
+            .collect(),
+        unencrypted,
+        scope: SearchScope {
+            oldest: [local.oldest, synced.oldest]
+                .into_iter()
+                .flatten()
+                .min()
+                .map(Timestamp),
+            chats: local.chats.max(synced.chats),
+            more: cut || local.more || synced.more,
+        },
+    })
 }
 
 // ---- other devices ------------------------------------------------------------------------------
@@ -979,187 +970,6 @@ pub(in crate::real) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>) {
 }
 
 #[cfg(test)]
-mod stored_search_tests {
-    use super::*;
-    use std::cell::Cell;
-    use zalo_client::sync2::SyncedMessage;
-
-    thread_local! {
-        /// Stored conversations copied for their hits.
-        pub(super) static CONVERSIONS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    fn stored(thread: &str, texts: &[(u64, &str)]) -> StoredConversation {
-        StoredConversation {
-            version: 1,
-            group: false,
-            thread_id: thread.into(),
-            partition: String::new(),
-            global_id: String::new(),
-            last_ts: 100,
-            synced_at: 1,
-            responded_by_me: true,
-            messages: texts
-                .iter()
-                .map(|&(ts, text)| SyncedMessage {
-                    msg_id: ts.to_string(),
-                    cli_msg_id: ts.to_string(),
-                    uid_from: Some(thread.into()),
-                    sender_gid: String::new(),
-                    ts,
-                    msg_type: 1,
-                    status: 3,
-                    content: text.into(),
-                    meta: None,
-                })
-                .collect(),
-        }
-    }
-
-    /// Several hits in one conversation, between hits of another: newest first, each in its
-    /// own conversation.
-    #[test]
-    fn a_search_that_listed_the_copies_before_a_deletion_indexes_nothing() {
-        let dir = zalo_client::testing::TempDir::new("zalor-search-deleted");
-        let root = dir.path();
-        let stored = [stored("1", &[(10, "báo cáo a")])];
-        let q = Query::new("bao cao").unwrap();
-        let index = root.join("search-index").join("me.json");
-        let since = crate::real::scrub::history_generation(root, "me");
-        crate::real::scrub::history_deleting(root, "me");
-        assert!(stored_hits(Some(root), "me", &stored, &q, since).is_empty());
-        assert!(!index.exists());
-        let since = crate::real::scrub::history_generation(root, "me");
-        assert_eq!(stored_hits(Some(root), "me", &stored, &q, since).len(), 1);
-        assert!(index.exists());
-        crate::real::scrub::forget_search_index(root, "me").unwrap();
-    }
-
-    #[test]
-    fn hits_of_several_conversations_keep_their_order() {
-        let stored = [
-            stored("1", &[(10, "báo cáo a"), (30, "báo cáo c"), (40, "khác")]),
-            stored("2", &[(20, "báo cáo b")]),
-        ];
-        let q = Query::new("bao cao").unwrap();
-        let hits: Vec<(String, u64)> = stored_hits(None, "me", &stored, &q, 0)
-            .into_iter()
-            .map(|h| (h.conv.to_string(), h.message.ts.0.unsigned_abs()))
-            .collect();
-        let expected = [("u:1", 30), ("u:2", 20), ("u:1", 10)].map(|(c, t)| (c.to_owned(), t));
-        assert_eq!(hits, expected);
-    }
-
-    /// A hundred hits in one long conversation copy it once, not once per hit, and a
-    /// conversation without a hit not at all.
-    #[test]
-    fn each_conversation_with_hits_is_converted_once() {
-        let texts: Vec<(u64, &str)> = (1..=2_000)
-            .map(|n| (n, if n % 20 == 0 { "báo cáo" } else { "khác" }))
-            .collect();
-        let stored = [stored("1", &texts), stored("2", &[(1, "khác")])];
-        let q = Query::new("bao cao").unwrap();
-        CONVERSIONS.set(0);
-        assert_eq!(stored_hits(None, "me", &stored, &q, 0).len(), 100);
-        assert_eq!(CONVERSIONS.get(), 1);
-    }
-
-    /// The loop `hits_of` replaced (47c569d), which searched the conversations once per hit.
-    fn old_hits_of(
-        stored: &[StoredConversation],
-        found: &[search_index::Found],
-        uid: &str,
-        now_ms: u64,
-    ) -> Vec<StoredHit> {
-        let mut hits = Vec::new();
-        for f in found {
-            let Some(s) = stored
-                .iter()
-                .find(|s| s.group == f.group && s.thread_id == f.thread)
-            else {
-                continue;
-            };
-            let Some(m) = s
-                .messages
-                .iter()
-                .find(|m| m.key() == f.key && !m.vanished(&[], now_ms))
-            else {
-                continue;
-            };
-            let kind = if s.group {
-                ThreadKind::Group
-            } else {
-                ThreadKind::User
-            };
-            let g = zalo_client::sync2::to_group_msg(&s.to_synced(), m, uid);
-            hits.push(StoredHit {
-                conv: map::conv_id(kind, &s.thread_id),
-                message: map::incoming(&g, uid),
-            });
-        }
-        hits
-    }
-
-    /// Random conversations and hits (fixed seed): repeated keys and conversations, messages
-    /// without an id, expired ones, hits for what is not there, NFD text.
-    #[test]
-    fn hits_are_the_ones_the_old_loop_gave() {
-        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut below = move |n: u64| {
-            state ^= state >> 12;
-            state ^= state << 25;
-            state ^= state >> 27;
-            (state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) % n
-        };
-        let mut total = 0;
-        for _ in 0..3_000 {
-            let stored: Vec<StoredConversation> = (0..below(6))
-                .map(|_| {
-                    let mut c = stored(&below(5).to_string(), &[]);
-                    c.group = below(2) == 0;
-                    c.messages = (0..below(12))
-                        .map(|_| {
-                            let ts = 1 + below(20);
-                            SyncedMessage {
-                                msg_id: below(10).to_string(),
-                                cli_msg_id: below(10).to_string(),
-                                uid_from: (below(3) != 0).then(|| below(4).to_string()),
-                                sender_gid: String::new(),
-                                ts,
-                                msg_type: 1,
-                                status: 3,
-                                content: ["báo cáo", "ba\u{301}o ca\u{301}o", "Đà"]
-                                    [usize::try_from(below(3)).unwrap()]
-                                .into(),
-                                meta: (below(4) == 0).then(|| serde_json::json!({"ttl": 5})),
-                            }
-                        })
-                        .collect();
-                    c
-                })
-                .collect();
-            let found: Vec<search_index::Found> = (0..below(15))
-                .map(|_| search_index::Found {
-                    group: below(2) == 0,
-                    thread: below(6).to_string(),
-                    key: if below(3) == 0 {
-                        format!("c{}", below(10))
-                    } else {
-                        below(10).to_string()
-                    },
-                    ts: below(20),
-                })
-                .collect();
-            let now = below(30);
-            let new = hits_of(&stored, &found, "me", now);
-            assert_eq!(new, old_hits_of(&stored, &found, "me", now));
-            total += new.len();
-        }
-        assert!(total > 500, "{total} hits");
-    }
-}
-
-#[cfg(test)]
 mod removed_hit_tests {
     use super::*;
     use zalor_model::{HistoryOp, IncomingMessage, MessageBody, Reactions, Timestamp, UserId};
@@ -1196,21 +1006,34 @@ mod removed_hit_tests {
                 },
             ])
             .unwrap();
-        let synced =
-            [(&recalled, "1", 10), (&chat, "2", 40), (&chat, "3", 60)].map(|(conv, id, ts)| {
-                StoredHit {
-                    conv: conv.clone(),
-                    message: message(id, ts),
-                }
-            });
-        let hits = with_local_hits(
-            Some(dir.path()),
-            "me",
-            synced.to_vec(),
-            &Query::new("planted").unwrap(),
-            &mut Vec::new(),
-        );
-        let ids: Vec<&str> = hits.iter().map(|h| h.message.server_id.as_str()).collect();
+        let found = |conv: &ConvId, id: &str, ts: i64| crate::cache::history::Match {
+            conv: conv.clone(),
+            message: message(id, ts),
+            plain: false,
+            expires: 0,
+            score: 40,
+        };
+        let synced = Searched {
+            hits: [(&recalled, "1", 10), (&chat, "2", 40), (&chat, "3", 60)]
+                .map(|(conv, id, ts)| found(conv, id, ts))
+                .into(),
+            ..Searched::default()
+        };
+        let query = Query::new("planted").unwrap();
+        let wanted = Wanted {
+            query: &query,
+            filter: &Filter::default(),
+            limit: 10,
+            now: 0,
+            phrase: None,
+            all: false,
+        };
+        let merged = merge(&history, &wanted, synced, Searched::default()).unwrap();
+        let ids: Vec<&str> = merged
+            .hits
+            .iter()
+            .map(|h| h.message.server_id.as_str())
+            .collect();
         assert_eq!(ids, ["3"]);
     }
 }

@@ -66,9 +66,31 @@ from elsewhere does not bring a message back, also not into global search.
 - A pinned message that is not loaded is loaded from the history and jumped to; when it is not
   here, the pin's copy is shown.
 - "Go to date" (beside the search filters) loads back to the first message of that day or later.
-- Global search reads every segment, as well as the synced copy's index.
+- Global search and the search inside a chat read only the segments that can match (below).
 - The shared photos, files and links lists are of the loaded messages; "Load older messages"
   pages the history.
+
+**Search index.** Beside each segment a small file (`<number>.idx`, 0600 like the segment and,
+like it, not encrypted beyond the disk's own encryption) holds a Bloom filter over the letter
+groups of its folded words, of the words with their marks and of its senders, the kinds of
+message in it, and its time span. It holds no text and gives no results: it only says which
+segments are worth reading, and every hit is read from the segment. So what is recalled,
+deleted or expired cannot be found through it; a segment's signature is removed before the
+segment is rewritten, and it goes with the folder on "Delete history" and sign-out. It is made
+by the first search that needs it, or in the background 45 seconds after sign-in; a missing,
+damaged (checksum) or outdated (size or time) one is made again, so a crash costs only time.
+The copy a phone sync stored has the same beside each of its files. The index zalor kept before,
+`search-index/<uid>.json` with every synced text in it, is removed at the next start.
+
+A search reads newest first, eight segments at a time, and stops once it has 100 good matches
+that nothing unread is newer than; the screen then says that only the newest are shown. With
+marks typed, segments that can hold them exactly are read first.
+
+Measured with a million made-up messages in 200 chats (170 MB, 2,200 segments; release build,
+warm disk cache; `measure_a_million` in `cache/history/index/tests.rs`): the index is 10 MB
+(5.8% of the history) and builds in 6 s. A search for a common word takes 40 ms, two words
+140 ms, a rare word or one that is not there 250-300 ms, a rare syllable with its marks or keys
+left behind up to 1 s; inside one chat 5 ms. Reading everything, as before, takes 3.2 s.
 
 **Holes in a group.** The server's pages are recorded as verified stretches
 (`docs/re/cache-system.md` §3.2). Where a stretch starts after an older loaded message, the two

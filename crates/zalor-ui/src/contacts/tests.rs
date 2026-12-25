@@ -769,3 +769,15 @@ fn official_accounts_page_lists_their_chats() {
     let output = click(&mut bench, "Official Accounts");
     assert!(painted(&output, "Weather Office"), "{:?}", texts(&output));
 }
+
+#[test]
+fn the_menu_of_a_friend_fits() {
+    let menus = crate::menu_check::menus_fit("contacts", 1, || {
+        let (mut bench, commands) = bench();
+        move |ui: &mut egui::Ui| {
+            let _kept = &commands;
+            bench.app.draw(ui);
+        }
+    });
+    crate::menu_check::assert_opens(&menus, "Profile");
+}

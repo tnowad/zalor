@@ -22,6 +22,14 @@ always start a new line, turn off **Press Enter to send** in **Settings**.
 - **Format text** makes text bold, italic or coloured.
 - In a group, type @ to mention someone.
 
+## Help with writing
+
+The **Large editor**, **Send later**, **Planned messages** and **My quick messages** are under the
+three dots of the input. A message planned with **Send later** waits on this device and goes only
+while zalor is running. A right click or long press on a marked word offers corrections,
+**Add to dictionary** and **Don't check this chat**. **Check spelling** in Settings turns the marks
+off.
+
 ## Without a connection
 
 What you write or attach while offline is kept on this device and sent in order when the
@@ -79,7 +87,7 @@ With **Undo delete conversation** on (**Settings** > **General**), you have 5 se
 All of this stays on this device: Zalo and your phone do not see it.
 
 - **Labels** above the list also filters it: **Unread**, **Mentions me**, **Groups**, **People**,
-  **Their message is last**, **Waiting to be sent**.
+  **They wrote last**, **Waiting to be sent**.
 - Folders: open **Folders…** under **More** (the three dots above the list). A folder is a tab of
   its own, filled by its rules or with **Add to folder** in a chat's menu.
 - **Archive** takes a chat out of the list and its counts. It is under **Archived**, and comes back
@@ -103,3 +111,17 @@ unread, mentions, replies, polls and files, and a summary of who wrote and which
 
 In **Settings** > **General** you can change the **Theme**, the **Language**,
 **Text size in conversations** and the **Background for all chats**.
+
+## Agenda and reminders
+
+**To-Do** > **Agenda** lists everything with a date: tasks, reminders, snoozed chats and messages,
+poll ends and birthdays, with the lunar date beside each day. Type something like
+"tomorrow 5pm call mum" or "mai 3h chiều gọi mẹ" into the field at the top, or press
+**New reminder**. Such a reminder stays on this device, can repeat by the lunar calendar, and is
+removed at sign-out. A message that names a time shows **Remind me** above the message box.
+
+On a computer zalor has to be running to remind you; in the web browser it does not remind at
+all. On Android the phone still reminds you when zalor is closed, only without saying of what. What fell due while it was closed or the computer slept
+is said once, and reminders wait until the quiet hours end. **Export .ics** and **Import .ics**
+move reminders to and from a calendar app through files; nothing is sent anywhere. Chat
+reminders and polls appear once zalor has seen them on this device.

@@ -578,6 +578,20 @@ pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
         Some(StorageOutcome::HistoryInUse) => {
             crate::components::note::error(ui, t("storage.history_in_use"));
         }
+        Some(StorageOutcome::Partly {
+            removed,
+            left,
+            detail,
+        }) => {
+            let words = tf(
+                "gal.removed_partly",
+                &[
+                    ("n", &removed.to_string()),
+                    ("m", &left.0.len().to_string()),
+                ],
+            );
+            crate::components::note::error(ui, words).on_hover_text(detail);
+        }
         Some(StorageOutcome::Failed { job, detail }) => {
             let key = match job {
                 StorageJobKind::OtherAccounts => "storage.others_failed",

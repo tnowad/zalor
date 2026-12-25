@@ -28,6 +28,9 @@ pub enum StorageJob {
     },
     /// Delete these downloaded files, named by their URL (the item review list).
     DeleteItems(Vec<String>),
+    /// Delete duplicates found by the gallery: of each group at least one readable copy stays,
+    /// checked at the moment of deleting.
+    DeleteCopies(Vec<CopyGroup>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
     /// Delete the message history kept on this device, with the copies synced from the phone.
@@ -49,11 +52,32 @@ zalo_redact::redacted_debug!(
         ClearCache,
         ClearConversations,
         DeleteItems,
+        DeleteCopies,
         ClearOtherAccounts,
         ClearHistory,
         ClearDownloads,
         HistoryLimits,
     }
+);
+
+/// Look-alike downloads to remove, and the ones of the same group that are meant to stay.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CopyGroup {
+    /// Said to be the same file contents.
+    pub exact: bool,
+    pub remove: Vec<String>,
+    pub keep: Vec<String>,
+}
+
+zalo_redact::redacted_debug!(struct CopyGroup { exact });
+
+/// Downloads that were to be removed and are still there, by their URL.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LeftFiles(pub Vec<String>);
+
+// Without the addresses.
+zalo_redact::redacted_debug!(
+    struct LeftFiles {}
 );
 
 /// How a finished clean-up ended.
@@ -63,6 +87,12 @@ pub enum StorageOutcome {
     Cleared { job: StorageJobKind, bytes: u64 },
     /// The history stays: an export or a backup is reading it.
     HistoryInUse,
+    /// Some of the named downloads were removed, the others are still on this device.
+    Partly {
+        removed: usize,
+        left: LeftFiles,
+        detail: String,
+    },
     /// Something could not be deleted (`STR_RESMGMT_CLEAN_CACHE_FAIL`).
     Failed { job: StorageJobKind, detail: String },
 }

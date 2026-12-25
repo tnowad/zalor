@@ -92,6 +92,9 @@ pub enum Action {
     /// The in-chat search's older / newer match.
     SearchOlder,
     SearchNewer,
+    /// The next or previous message result of the search of everything.
+    NextResult,
+    PreviousResult,
 }
 
 impl Action {
@@ -130,6 +133,8 @@ impl Action {
             Self::ViewerPrevious => "shortcuts.viewer_previous",
             Self::SearchOlder => "shortcuts.search_older",
             Self::SearchNewer => "shortcuts.search_newer",
+            Self::NextResult => "find.next_result",
+            Self::PreviousResult => "find.previous_result",
         }
     }
 
@@ -184,6 +189,13 @@ const NONE: Modifiers = Modifiers::NONE;
 pub const BINDINGS: &[Binding] = &[
     bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
+    bind(Action::NextResult, NONE, Key::F3, Scope::Global),
+    bind(
+        Action::PreviousResult,
+        Modifiers::SHIFT,
+        Key::F3,
+        Scope::Global,
+    ),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
     bind(Action::CatchUp, CMD_SHIFT, Key::A, Scope::Global),
     // Not Ctrl+Shift+U: IBus takes that for typing a character by its number.

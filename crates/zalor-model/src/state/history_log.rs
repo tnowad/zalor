@@ -117,6 +117,11 @@ impl State {
     }
 
     pub(crate) fn log_history(&mut self, op: HistoryOp) {
+        // Kept or not: results on screen lose what goes.
+        self.unlist(&op);
+        // Whether or not a history is kept, and while stored messages go in.
+        self.photo_texts.follow(&op);
+        self.gallery_follow(&op);
         if self.history_log.keep && !self.history_log.paused {
             self.history_log.ops.push(op);
         }
@@ -124,7 +129,8 @@ impl State {
 
     /// Logs the loaded message of row `uid` as it is now.
     pub(crate) fn log_message(&mut self, conv: &ConvId, uid: u64) {
-        if !self.history_log.keep || self.history_log.paused {
+        let keep = self.history_log.keep && !self.history_log.paused;
+        if !keep && !self.gallery().wanted {
             return;
         }
         let op = self
@@ -132,7 +138,12 @@ impl State {
             .get(conv)
             .and_then(|w| w.by_uid(uid))
             .and_then(|m| put(self, conv, m));
-        self.history_log.ops.extend(op);
+        if let Some(op) = &op {
+            self.gallery_follow(op);
+        }
+        if keep {
+            self.history_log.ops.extend(op);
+        }
     }
 
     /// Runs `apply` without logging: what it puts into the model is stored already.

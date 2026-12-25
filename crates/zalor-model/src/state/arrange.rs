@@ -219,6 +219,16 @@ impl State {
             .min()
     }
 
+    /// Every snooze that will be told of or is overdue, with its chat.
+    pub(super) fn snooze_alarms(&self) -> impl Iterator<Item = (&ConvId, i64)> {
+        let a = &self.arrangement;
+        let chats = a.snoozed.iter().map(|(c, t)| (c, t.millis()));
+        let messages = a.messages.iter().map(|m| (&m.conv, m.until.millis()));
+        chats
+            .chain(messages)
+            .filter(|(c, _)| self.conversations.contains_key(*c))
+    }
+
     /// Brings back what is due by `now` and says what to notify of. A chat hidden since is
     /// brought back silently.
     pub fn take_due_snoozes(&mut self, now: Timestamp) -> Vec<DueSnooze> {

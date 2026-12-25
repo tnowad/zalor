@@ -7,6 +7,8 @@
 
 pub mod checks;
 pub mod crash;
+pub(crate) mod features;
+pub(crate) mod hints;
 pub(crate) mod live;
 pub(crate) mod page;
 pub(crate) mod report;

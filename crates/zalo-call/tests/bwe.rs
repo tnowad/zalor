@@ -481,3 +481,50 @@ fn relay_steps_video_down_on_transport_cc_loss() {
     assert!(lossy_second(&mut voice, t0).is_empty());
     assert!(voice.bwe_stats().is_none());
 }
+
+/// Feeds `seconds` of one kind of second.
+fn run(sim: &mut Sim, from: u64, seconds: u64, how: Second) -> u64 {
+    sim.run_many(from..from + seconds, how);
+    from + seconds
+}
+
+#[test]
+fn a_hopeless_link_pauses_video_and_brings_it_back_without_swinging() {
+    let mut sim = Sim::new(&serde_json::Value::Null);
+    let bad = Second {
+        lose: |i| i % 3 == 0,
+        ..CLEAN
+    };
+    let t = run(&mut sim, 0, 40, bad);
+    assert_eq!(sim.c.index(), 0);
+    assert!(sim.c.video_paused());
+    assert_eq!(sim.c.poll_pause(), Some(true));
+    // Only sound goes out now; clean windows bring the video back, not at once.
+    let sound = Second {
+        sending: false,
+        ..CLEAN
+    };
+    let t = run(&mut sim, t, 7, sound);
+    assert!(sim.c.video_paused(), "not at once");
+    let mut t = t;
+    while sim.c.video_paused() {
+        t = run(&mut sim, t, 1, sound);
+        assert!(t < 120, "comes back");
+    }
+    assert_eq!(sim.c.poll_pause(), Some(false));
+    // A link that fails again at once waits longer the next time.
+    let first_backoff = sim.c.stats().backoff;
+    let t = run(&mut sim, t, 12, bad);
+    assert!(sim.c.video_paused());
+    assert!(sim.c.stats().backoff > first_backoff);
+    // One flapping every few seconds does not switch video on and off with it.
+    let mut t = t;
+    let mut changes = 0;
+    sim.c.poll_pause();
+    for _ in 0..30 {
+        t = run(&mut sim, t, 5, sound);
+        t = run(&mut sim, t, 2, bad);
+        changes += u32::from(sim.c.poll_pause().is_some());
+    }
+    assert_eq!(changes, 0, "stays paused");
+}

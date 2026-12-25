@@ -1,4 +1,6 @@
 mod desktop;
+mod first_steps;
+mod gallery;
 mod mutes;
 mod places;
 use desktop::{conv, with_desktop};
@@ -359,7 +361,7 @@ fn expired_session_prompt_confirmed_sends_logout() {
     frame_shapes(&ctx, &mut rig, time, Vec::new());
     click(&ctx, &mut rig, &mut time, t("account.log_out"));
     frame_shapes(&ctx, &mut rig, time, Vec::new());
-    click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+    confirm(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
     assert!(rig.commands.try_iter().any(|c| c == Command::Logout));
     assert!(!rig.app.expired_logout);
 }
@@ -388,7 +390,7 @@ fn signing_out_keeps_the_imported_messages_unless_ticked() {
         if tick {
             click(&ctx, &mut rig, &mut time, t("applock.logout_imported"));
         }
-        click(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
+        confirm(&ctx, &mut rig, &mut time, t("applock.logout_yes"));
         let sent: Vec<Command> = rig
             .commands
             .try_iter()
@@ -765,6 +767,17 @@ fn click(
     click_at(ctx, rig, time, pos)
 }
 
+/// [`click`] on the last `label` painted: a question's button, which its title may repeat.
+fn confirm(ctx: &egui::Context, rig: &mut Rig, time: &mut f64, label: &str) {
+    let shapes = frame_shapes(ctx, rig, *time, Vec::new());
+    let pos = shapes
+        .iter()
+        .rev()
+        .find_map(|s| text_center(std::slice::from_ref(s), label))
+        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", painted_texts(&shapes)));
+    click_at(ctx, rig, time, pos);
+}
+
 fn click_at(
     ctx: &egui::Context,
     rig: &mut Rig,
@@ -1137,4 +1150,32 @@ fn coming_back_opens_the_same_chat_unless_it_is_hidden_now() {
         assert_eq!(open, (!hidden).then_some(conv));
         assert_eq!(saved().is_empty(), hidden, "{:?}", saved());
     }
+}
+
+#[test]
+fn what_was_stopped_is_asked_to_be_saved_before_anything_else() {
+    let rig = Rig::new();
+    rig.signed_in();
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("2", 0)]));
+    rig.events.send(ClientEvent::WritingLoaded(Box::default()));
+    rig.pump();
+    let conv = ConvId::new("2");
+    let plan = zalor_model::writing::WritingOp::Plan {
+        conv,
+        text: zalor_model::RichText::plain("chào"),
+        quote: None,
+        at: i64::MAX,
+    };
+    let mut core = rig.app.model().lock();
+    let commands = core.state_mut().writing_op(plan, Timestamp(0));
+    core.dispatch_all(commands);
+    while rig.commands.try_recv().is_ok() {}
+    let block = core.state_mut().block_user(&UserId::new("2")).unwrap();
+    core.dispatch(block);
+    assert!(matches!(
+        rig.commands.try_recv(),
+        Ok(Command::SaveWriting { .. })
+    ));
+    assert!(matches!(rig.commands.try_recv(), Ok(Command::Contacts(_))));
 }

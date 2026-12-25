@@ -67,15 +67,22 @@ use chat::history::{
 };
 use chat::local_history;
 use chat::{
-    actions, chat_list, cloud_segments, remote_delete, social, translate, vanish, voice_text,
+    actions, chat_list, cloud_segments, gallery, remote_delete, social, translate, vanish,
+    voice_text,
 };
 pub(crate) use composer::my_stickers::restore as restore_stickers;
 use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
 pub use files::media::cached_picture_path;
-use files::media::{fetch_body, fetch_media};
+use files::media::{fetch_body, fetch_media, read_local_photo};
 use files::{autodl, media_cache, resp_cache};
+pub(crate) use files::{candidates, safe_name};
+
+/// The stored drafts of `uid` as JSON; an error when they are there and cannot be read.
+pub(crate) fn stored_drafts(root: &std::path::Path, uid: &str) -> std::io::Result<Option<Vec<u8>>> {
+    draft_store::as_json(root, uid)
+}
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
 pub use scrub::restored as scrub_restored;
@@ -87,7 +94,10 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{call_note_store, draft_store, list_store, recent_store, search_index, versions_live};
+use stores::{
+    call_note_store, draft_store, list_store, recent_store, synced_search, versions_live,
+    writing_store,
+};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
@@ -219,6 +229,8 @@ struct Live<T> {
     outbox: Arc<outbox::Outbox>,
     /// The composer drafts ([`draft_store`]).
     drafts: draft_store::Store,
+    /// Orders the writes of [`writing_store`].
+    writing_writer: list_store::Writer,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
     server_versions: zalo_client::versions::ServerVersions,
     /// Orders the cache's background writes and stops them at sign-out.
@@ -256,6 +268,8 @@ struct Live<T> {
     vanish: vanish::Ttls,
     /// Numbers the searches of the stored history: only the latest one is run.
     history_searches: std::sync::atomic::AtomicU64,
+    /// Numbers the searches of everything on this device, likewise.
+    global_searches: std::sync::atomic::AtomicU64,
     /// Reads the hidden chats again while that fails ([`chat_list::retry_hidden`]).
     hidden_retry: Mutex<Option<tokio::task::AbortHandle>>,
 }
@@ -283,7 +297,7 @@ struct Runner<P: Platform> {
     /// still knows whose files to remove.
     account: Option<String>,
     /// The fences and background writers of the sign-ins that ended, for the next sign-out.
-    ended: Vec<(files::Fence, [list_store::Writer; 4], String)>,
+    ended: Vec<(files::Fence, [list_store::Writer; 5], String)>,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     outbox_task: Option<JoinHandle<()>>,

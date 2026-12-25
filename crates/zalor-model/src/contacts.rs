@@ -25,6 +25,8 @@ pub struct Contacts {
     blocked: Vec<BlockedUser>,
     blocked_loaded: bool,
     blocked_asked: bool,
+    /// How often the block list has been read.
+    blocked_reads: u64,
     blocked_failed: bool,
     feed_blocked: HashSet<UserId>,
     /// People who are not to see the account's activities once the request to or from them
@@ -157,6 +159,17 @@ impl Contacts {
         Some(ContactsCommand::LoadBlocked)
     }
 
+    pub(crate) fn blocked_reads(&self) -> u64 {
+        self.blocked_reads
+    }
+
+    /// Asks for the block list again, loaded or not.
+    pub(crate) fn reload_blocked(&mut self) -> ContactsCommand {
+        self.blocked_asked = true;
+        self.blocked_failed = false;
+        ContactsCommand::LoadBlocked
+    }
+
     pub(crate) fn retry_blocked(&mut self) {
         self.blocked_failed = false;
     }
@@ -213,6 +226,11 @@ impl Contacts {
 
     pub fn birthday(&self, user: &UserId) -> Option<Birthday> {
         self.birthdays.get(user).copied()
+    }
+
+    /// Every friend's birthday, in no particular order.
+    pub fn birthdays(&self) -> impl Iterator<Item = (&UserId, Birthday)> {
+        self.birthdays.iter().map(|(user, b)| (user, *b))
     }
 
     /// Friends whose birthday is within `within_days` of `today`, soonest first (then by id).
@@ -480,6 +498,7 @@ impl Contacts {
             ContactsEvent::BlockedLoaded(list) => {
                 self.blocked = list;
                 self.blocked_loaded = true;
+                self.blocked_reads += 1;
                 self.blocked_asked = false;
                 self.blocked_failed = false;
                 Notice::None

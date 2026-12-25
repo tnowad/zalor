@@ -43,12 +43,15 @@ use crate::platform::budget;
 /// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
 /// the image viewer uses [`budget::full_side`] instead.
 const MAX_SIDE: u32 = 512;
+const MAX_THUMB_SIDE: u32 = 256;
 
 /// How large a texture of a URL is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Size {
     Inline,
     Full,
+    /// A gallery tile: a screenful of them fits the cache.
+    Thumb,
 }
 
 impl Size {
@@ -56,6 +59,7 @@ impl Size {
         match self {
             Self::Inline => MAX_SIDE,
             Self::Full => budget::full_side(),
+            Self::Thumb => MAX_THUMB_SIDE,
         }
     }
 }
@@ -118,13 +122,31 @@ struct Cache {
     moved: std::collections::HashMap<String, String>,
     /// URLs whose bytes went to a decoder and can leave the model.
     taken: Vec<String>,
+    /// The encoded bytes of the last full-size pictures, newest last: reading their text
+    /// ([`full_bytes`]) needs no second fetch.
+    full: Vec<(String, Arc<[u8]>)>,
     #[cfg(not(target_arch = "wasm32"))]
     jobs: Option<Sender<Job>>,
     #[cfg(not(target_arch = "wasm32"))]
     done: Done,
 }
 
+/// How many full-size pictures' bytes are kept, and how much they may take together.
+const KEPT_FULL: usize = 3;
+const KEPT_FULL_BYTES: usize = 24 * 1024 * 1024;
+
 impl Cache {
+    fn keep_full(&mut self, url: &str, bytes: &Arc<[u8]>) {
+        self.full.retain(|(u, _)| u != url);
+        self.full.push((url.to_owned(), bytes.clone()));
+        while self.full.len() > 1
+            && (self.full.len() > KEPT_FULL
+                || self.full.iter().map(|(_, b)| b.len()).sum::<usize>() > KEPT_FULL_BYTES)
+        {
+            self.full.remove(0);
+        }
+    }
+
     fn holds(&self, url: &str) -> bool {
         let web = url.split_once("://").is_some_and(|(scheme, _)| {
             scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
@@ -395,9 +417,48 @@ pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ui.ctx(), state, url, Size::Inline)
 }
 
+/// The gallery tile's texture for `url`.
+pub(crate) fn thumb_texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
+    lookup(ui.ctx(), state, url, Size::Thumb)
+}
+
 /// The full-size texture for `url` (the image viewer).
 pub fn full_texture(ctx: &Context, state: &State, url: &str) -> Option<TextureHandle> {
     lookup(ctx, state, url, Size::Full)
+}
+
+/// The encoded bytes of the picture at `url` that the viewer shows. `None` while they are
+/// fetched again (they are not kept for good), or for a picture that waits for a press.
+pub(crate) fn full_bytes(ctx: &Context, state: &State, url: &str) -> Option<Arc<[u8]>> {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.holds(url) {
+        return None;
+    }
+    if let Some((_, bytes)) = cache.full.iter().find(|(u, _)| u == url) {
+        return Some(bytes.clone());
+    }
+    match state.media(url) {
+        Some(Media::Loaded(bytes)) => {
+            cache.keep_full(url, bytes);
+            cache.taken.push(url.to_owned());
+            Some(bytes.clone())
+        }
+        None => {
+            if !cache.wanted.iter().any(|u| u == url) {
+                cache.wanted.push(url.to_owned());
+            }
+            None
+        }
+        Some(Media::Pending | Media::Failed) => None,
+    }
+}
+
+/// Drops the kept bytes: behind the lock, or signed out.
+pub(crate) fn forget_full(ctx: &Context) {
+    let shared = shared(ctx);
+    let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.full.clear();
 }
 
 /// Whether the picture at `url` failed to load or decode.
@@ -407,7 +468,7 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     }
     let shared = shared(ctx);
     let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    [Size::Inline, Size::Full].iter().any(|s| {
+    [Size::Inline, Size::Full, Size::Thumb].iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
             Some(Entry::Broken | Entry::TooLarge(..))
@@ -458,6 +519,10 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
         Some(Media::Pending | Media::Failed) => None,
         Some(Media::Loaded(bytes)) => {
             let bytes = bytes.clone();
+            if size == Size::Full {
+                cache.keep_full(url, &bytes);
+            }
+            crate::ocr::index::seen(ctx, url, &bytes);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 let done = cache.done.clone();
@@ -481,7 +546,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
             #[cfg(target_arch = "wasm32")]
             {
                 // There are no worker threads on the web, so the picture is decoded inline. Chat
-                // pictures are small and capped at MAX_SIDE/MAX_FULL_SIDE, so this stays a short,
+                // pictures are small and capped at MAX_SIDE/the viewer's side, so this stays a short,
                 // one-frame hitch rather than a frozen tab.
                 cache.insert(key.clone(), Entry::Decoding);
                 cache.taken.push(url.to_owned());

@@ -3,7 +3,7 @@ members = ["crates/*", "apps/*"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 edition = "2024"
 rust-version = "1.95"
 license = "BSD-3-Clause"
@@ -38,6 +38,7 @@ rustls = { version = "0.23", default-features = false }
 # [patch.crates-io] below.
 zalor-model = { path = "crates/zalor-model" }
 zalor-export = { path = "crates/zalor-export" }
+zalor-ocr = { path = "crates/zalor-ocr" }
 zalor-ui = { path = "crates/zalor-ui" }
 zalor-fake = { path = "crates/zalor-fake" }
 egui = { version = "0.37", default-features = false }
@@ -47,6 +48,8 @@ log = "0.4"
 chrono = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false }
 qrcode = { version = "0.14", default-features = false }
+# Noise, for "Move to another device" over the local network (Apache-2.0 OR MIT).
+snow = { version = "0.10", default-features = false, features = ["default-resolver", "use-curve25519", "use-chacha20poly1305", "use-sha2", "use-getrandom"] }
 env_logger = { version = "0.11", default-features = false }
 
 # Dev loop (see CONTRIBUTING.md, "Fast builds"): line tables are enough for backtraces and

@@ -15,10 +15,10 @@ use zbus::zvariant::OwnedValue;
 use super::SystemToaster;
 use crate::notify::testing::notice;
 use crate::notify::{ShowOptions, Toast, Toaster};
+use crate::test_bus::on_a_private_bus;
 
 const NAME: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
-const INSIDE: &str = "ZALOR_TEST_PRIVATE_BUS";
 
 /// One `Notify` as the service got it.
 struct Sent {
@@ -43,6 +43,8 @@ type NotifyBody = (
 struct Server {
     conn: Connection,
     sent: Receiver<Sent>,
+    /// The ids it was told to close.
+    closed: Receiver<u32>,
     /// Signals go to the sender of the notification alone.
     only_sender: bool,
 }
@@ -53,6 +55,7 @@ impl Server {
         let messages = MessageIterator::from(&conn);
         conn.request_name(NAME).unwrap();
         let (tx, sent) = mpsc::channel();
+        let (closing, closed) = mpsc::channel();
         let answering = conn.clone();
         thread::spawn(move || {
             let mut next = 0;
@@ -63,6 +66,11 @@ impl Server {
                     Some("GetCapabilities") => {
                         let caps = ["actions", "body", "inline-reply"];
                         answering.reply(&header, &(&caps[..],)).unwrap();
+                    }
+                    Some("CloseNotification") => {
+                        let (id,): (u32,) = message.body().deserialize().unwrap();
+                        let _ = closing.send(id);
+                        answering.reply(&header, &()).unwrap();
                     }
                     Some("Notify") => {
                         let body: NotifyBody = message.body().deserialize().unwrap();
@@ -88,6 +96,7 @@ impl Server {
         Self {
             conn,
             sent,
+            closed,
             only_sender,
         }
     }
@@ -142,6 +151,8 @@ fn everything(only_sender: bool) {
     }
     // A click, with the token that lets the window take focus.
     server.emit(&first, "ActivationToken", &(first.id, "token-1"));
+    // Another thread takes it in: on a busy machine it needs a head start.
+    thread::sleep(Duration::from_secs(1));
     server.invoke(&first, "default");
     assert_eq!(
         next(&requests),
@@ -201,43 +212,110 @@ fn everything(only_sender: bool) {
     );
 }
 
-/// Runs `name` again inside `dbus-run-session`, never on the user's own bus.
-fn on_a_private_bus(name: &str, run: impl FnOnce()) {
-    if std::env::var_os(INSIDE).is_some() {
-        run();
-        return;
-    }
-    let out = std::process::Command::new("dbus-run-session")
-        .arg("--")
-        .arg(std::env::current_exe().unwrap())
-        .args([
-            &format!("notify::toaster::bus_tests::{name}"),
-            "--exact",
-            "--nocapture",
-        ])
-        .env(INSIDE, "1")
-        .env_remove("DBUS_SESSION_BUS_ADDRESS")
-        .output();
-    let Ok(out) = out else {
-        eprintln!("skipped: no dbus-run-session here");
-        return;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && text.contains("1 passed"),
-        "{text}{}",
-        String::from_utf8_lossy(&out.stderr)
+/// A restarted service gives the ringing call the number a chat's notification had before.
+#[test]
+fn after_a_restart_a_message_does_not_take_a_ringing_calls_place() {
+    on_a_private_bus(
+        "notify::toaster::bus_tests::after_a_restart_a_message_does_not_take_a_ringing_calls_place",
+        || {
+            let (shell, requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+            let mut toaster = SystemToaster::new(shell);
+            let options = ShowOptions {
+                preview: true,
+                sound: SoundChoice::Off,
+            };
+            let toast = Toast::Conversation {
+                latest: notice("g1", "hi"),
+                count: 1,
+            };
+            let server = Server::start(true);
+            toaster.show(&toast, options);
+            let before = server.notified();
+            let ring = |toaster: &mut SystemToaster, server: &Server, call_id| {
+                toaster.call(&CallNotice::Incoming {
+                    call_id,
+                    conv: ConvId::new("a"),
+                    peer_name: "Lan".into(),
+                    video: false,
+                    group: false,
+                });
+                let ringing = server.notified();
+                assert_eq!(ringing.id, before.id, "the number is taken again");
+                ringing
+            };
+            // A new message must not replace the call that has the old number now.
+            server.stop();
+            let server = Server::start(true);
+            let ringing = ring(&mut toaster, &server, 1);
+            toaster.show(&toast, options);
+            assert_eq!(server.notified().replaces, 0);
+            server.invoke(&ringing, "accept");
+            assert_eq!(next(&requests), ShellRequest::AnswerCall { call_id: 1 });
+            // Nor may reading the chat close it.
+            server.stop();
+            let server = Server::start(true);
+            toaster.show(&toast, options);
+            assert_eq!(server.notified().id, before.id);
+            server.stop();
+            let server = Server::start(true);
+            ring(&mut toaster, &server, 2);
+            toaster.close_read(&[ConvId::new("g1")]);
+            assert_eq!(server.closed.try_recv().ok(), None);
+        },
+    );
+}
+
+#[test]
+fn a_service_that_never_answers_does_not_hang_the_notifier() {
+    on_a_private_bus(
+        "notify::toaster::bus_tests::a_service_that_never_answers_does_not_hang_the_notifier",
+        || {
+            let silent = Connection::session().unwrap();
+            silent.request_name(NAME).unwrap();
+            let (done, returned) = mpsc::channel();
+            thread::spawn(move || {
+                let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+                let toast = Toast::Conversation {
+                    latest: notice("g1", "hi"),
+                    count: 1,
+                };
+                let options = ShowOptions {
+                    preview: true,
+                    sound: SoundChoice::Off,
+                };
+                let mut toaster = SystemToaster::new(shell);
+                toaster.show(&toast, options);
+                // A ringing call stops ringing too: the thread comes back from each call.
+                toaster.call(&CallNotice::Incoming {
+                    call_id: 1,
+                    conv: ConvId::new("g1"),
+                    peer_name: "Lan".into(),
+                    video: false,
+                    group: false,
+                });
+                toaster.ring(None);
+                toaster.update_available("9.9.9");
+                let _ = done.send(());
+            });
+            returned.recv_timeout(Duration::from_secs(120)).unwrap();
+        },
     );
 }
 
 #[test]
 fn a_service_that_signals_only_the_sender() {
-    on_a_private_bus("a_service_that_signals_only_the_sender", || {
-        everything(true);
-    });
+    on_a_private_bus(
+        "notify::toaster::bus_tests::a_service_that_signals_only_the_sender",
+        || {
+            everything(true);
+        },
+    );
 }
 
 #[test]
 fn a_service_that_signals_everybody() {
-    on_a_private_bus("a_service_that_signals_everybody", || everything(false));
+    on_a_private_bus(
+        "notify::toaster::bus_tests::a_service_that_signals_everybody",
+        || everything(false),
+    );
 }

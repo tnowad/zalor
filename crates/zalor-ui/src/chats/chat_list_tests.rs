@@ -3,9 +3,9 @@
 use std::sync::mpsc;
 
 use zalor_model::{
-    Account, ClientEvent, Command, ConvId, Conversation, ConversationKind, IncomingMessage, Label,
-    ListCommand, ListEvent, Mention, MentionKind, MessageBody, MsgId, Preview, Reactions, RichText,
-    Timestamp, UserId,
+    Account, ClientEvent, Command, ConnectionState, ConvId, Conversation, ConversationKind,
+    IncomingMessage, Label, ListCommand, ListEvent, Mention, MentionKind, MessageBody, MsgId,
+    Preview, Reactions, RichText, Timestamp, UserId,
 };
 
 use super::*;
@@ -303,7 +303,7 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
     assert!(asked.is_empty(), "commands go out with `drive`: {asked:?}");
     assert!(matches!(
         rig.list.out.commands.as_slice(),
-        [Command::List(ListCommand::SearchStored { query })] if query == "NOI"
+        [Command::List(ListCommand::SearchStored { query, .. })] if query == "NOI"
     ));
 
     // Click the first result row: scan down the panel for the message row.
@@ -332,7 +332,7 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
         Some((conv("g"), MsgId::new("m7"))),
         "the click remembers the message"
     );
-    assert!(rig.list.search.is_empty(), "the search closes");
+    assert_eq!(rig.list.search, "NOI", "the results stay, to go back to");
 }
 
 #[test]
@@ -717,4 +717,41 @@ fn quick_contacts_show_above_the_rows_without_hidden_chats() {
         .map(|c| c.name.as_str())
         .collect();
     assert_eq!(names, ["Bình", "Trần Văn An"]);
+}
+
+fn says(rig: &mut Rig, key: &'static str) -> bool {
+    rig.frame(Vec::new());
+    let (out, _) = rig.frame(Vec::new());
+    texts(&out).iter().any(|text| text == crate::i18n::t(key))
+}
+
+#[test]
+fn an_empty_list_says_whether_the_chats_are_still_to_come() {
+    let mut rig = Rig::new();
+    assert!(says(&mut rig, "chats.no_conversations"));
+    rig.apply(ClientEvent::Connection(ConnectionState::Connecting));
+    assert!(says(&mut rig, "words.chats_loading"));
+    rig.apply(ClientEvent::Connection(ConnectionState::Offline));
+    assert!(says(&mut rig, "words.chats_offline"));
+}
+
+#[test]
+fn an_empty_tab_or_an_archived_list_is_not_called_unloaded() {
+    let mut rig = Rig::new();
+    rig.apply(ClientEvent::ConversationsLoaded(vec![direct(
+        "lan", "Lan", 10,
+    )]));
+    rig.apply(ClientEvent::Connection(ConnectionState::Offline));
+    rig.list.choose(Slot::Other);
+    assert!(says(&mut rig, "words.chats_other_empty"));
+    rig.list.choose(Slot::Focused);
+    assert!(
+        rig.model
+            .lock()
+            .state_mut()
+            .set_archived(&conv("lan"), true)
+    );
+    // The archive has its own line, so the list is not empty and claims nothing.
+    assert!(!says(&mut rig, "words.chats_offline"));
+    assert!(!says(&mut rig, "chats.no_conversations"));
 }

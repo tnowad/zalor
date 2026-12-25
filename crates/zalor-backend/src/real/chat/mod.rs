@@ -5,6 +5,7 @@ pub(super) mod chat_list;
 pub(super) mod cloud_segments;
 pub(super) mod conv_notices;
 mod forward_e2ee;
+pub(in crate::real) mod gallery;
 pub(super) mod history;
 pub(super) mod local_history;
 pub(super) mod remote_delete;
@@ -14,4 +15,4 @@ pub(super) mod translate;
 pub(super) mod vanish;
 pub(super) mod voice_text;
 
-use super::{Live, blocking, e2ee, group_invite, map, search_index};
+use super::{Live, blocking, e2ee, group_invite, map, synced_search};

@@ -8,6 +8,7 @@ use std::path::Path;
 
 /// (what [`crate::responsive_tests::fits_a_finger`] is called with, the modal's id).
 pub(crate) const DRAWN: &[(&str, &str)] = &[
+    ("call sound and notes", "zalor-call-tools"),
     ("card-action", "card-action"),
     ("catalogs", "catalogs"),
     ("chat-delete", "chat-delete"),
@@ -32,6 +33,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("account", "zalor-account"),
     ("add members", "zalor-add-members"),
     ("add to groups", "zalor-add-to-groups"),
+    ("new reminder", "zalor-agenda"),
     ("set a passcode", "zalor-app-lock"),
     ("auto reply editor", "zalor-auto-reply"),
     ("avatar", "zalor-avatar"),
@@ -65,6 +67,11 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("zalor-folder-edit", "zalor-folder-edit"),
     ("zalor-folders", "zalor-folders"),
     ("forward", "zalor-forward"),
+    ("gallery copies", "zalor-gallery-copies"),
+    ("gallery delete", "zalor-gallery-delete"),
+    ("gallery forward", "zalor-gallery-forward"),
+    ("gallery lookalikes", "zalor-gallery-lookalikes"),
+    ("gallery memories", "zalor-gallery-memories"),
     ("zalor-incoming-call", "zalor-incoming-call"),
     ("zalor-invite-report", "zalor-invite-report"),
     ("zalor-link-ask", "zalor-link-ask"),
@@ -73,6 +80,7 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("delete selected", "zalor-multi-confirm"),
     ("new group", "zalor-new-group"),
     ("zalor-note", "zalor-note"),
+    ("copy text dialog", "zalor-ocr-text"),
     ("zalor-open-file", "zalor-open-file"),
     ("outbox sheet", "zalor-outbox"),
     ("send again", "zalor-outbox-again"),
@@ -125,6 +133,12 @@ pub(crate) const DRAWN: &[(&str, &str)] = &[
     ("zalor-video-editor", "zalor-video-editor"),
     ("discard recording", "zalor-voice-discard"),
     ("zalor-who-reacted", "zalor-who-reacted"),
+    ("ask before @All", "zalor-ask-all"),
+    ("writing editor", "zalor-editor"),
+    ("own quick messages", "zalor-library"),
+    ("planned messages", "zalor-planned"),
+    ("send later", "zalor-send-later"),
+    ("spelling", "zalor-spelling"),
 ];
 
 /// Places that open a modal whose id is not written there, by file: each is checked through the
@@ -152,7 +166,7 @@ pub(crate) fn assert_drawn(what: &str, ctx: &egui::Context) {
 }
 
 /// The sources under `folder`, tests among them or not, by their path below `root`.
-fn sources(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
+pub(crate) fn sources(root: &Path, folder: &Path, out: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(folder).expect("the source folder") {
         let path = entry.expect("a source file").path();
         if path.is_dir() {

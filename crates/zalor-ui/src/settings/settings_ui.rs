@@ -38,6 +38,8 @@ use crate::tokens::{space, text};
 /// What the pages remember between frames.
 #[derive(Default)]
 pub(crate) struct SettingsState {
+    /// "Move to another device".
+    pub(crate) moving: crate::move_ui::Page,
     /// A Zalo PC backup the user picked.
     import_path: Option<PathBuf>,
     /// The key typed for it. Cleared as soon as the import starts.
@@ -86,7 +88,6 @@ enum Pick {
 }
 
 /// The extension of zalor's own archives.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub const ARCHIVE_EXTENSION: &str = "zalorbak";
 
 impl SettingsState {

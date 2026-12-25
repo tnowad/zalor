@@ -106,6 +106,7 @@ mod tests {
         let words = SearchWords {
             words: vec!["huế".into()],
             paused: true,
+            saved: vec!["from:an type:file".into()],
         };
         save_words(dir.path(), "100", &words);
         assert_eq!(load_words(dir.path(), "100"), words);

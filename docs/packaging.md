@@ -167,10 +167,52 @@ The build is offline: `generate-sources.sh` runs `flatpak-cargo-generator.py` fr
 flatpak-builder-tools (in a venv under `~/.cache/zalor-packaging/`) to vendor every crate and the
 storytold egui/winit git checkouts. Re-run it whenever `Cargo.lock` changes.
 
-Sandbox permissions (`finish-args`): network, Wayland with X11 fallback, DRI, the PulseAudio
-socket for call audio, the notification server, the StatusNotifierItem tray (`org.kde.StatusNotifierWatcher`, and the
-`org.kde.StatusNotifierItem-2-1` name ksni owns: pid 2 inside the sandbox, first tray), and the
-Secret Service for the keyring.
+Sandbox permissions (`finish-args`), each with what needs it:
+
+| Permission | Needed for |
+| --- | --- |
+| `--share=network` | Zalo's servers, calls, what messages carry |
+| `--share=ipc` | drawing through X11 |
+| `--socket=wayland` | the window |
+| `--socket=fallback-x11` | the window without Wayland |
+| `--device=dri` | the GPU |
+| `--socket=pulseaudio` | call audio, voice messages, microphone |
+| `--filesystem=xdg-download` | "Save to Downloads" |
+| `--talk-name=org.freedesktop.Notifications` | notifications with buttons and reply |
+| `--talk-name=org.kde.StatusNotifierWatcher` | tray |
+| `--own-name=org.kde.StatusNotifierItem-2-1` | tray |
+| `--talk-name=org.freedesktop.ScreenSaver` | "Lock zalor with the screen" |
+| `--talk-name=org.gnome.ScreenSaver` | the same under GNOME |
+| `--talk-name=org.mpris.MediaPlayer2.*` | pausing other players during calls |
+| `--talk-name=org.freedesktop.secrets` | the keyring with the sign-in and keys |
+
+zalor's settings, session, history and cache are in `~/.var/app/io.github.tnowad.Zalor`, which
+needs no permission, so changing permissions does not move or lose them. The home folder is not
+shared: files to send, export folders and backups are picked in the file chooser portal. Screen
+sharing, screenshots, opening files, global shortcuts and start at login go through portals.
+
+`--filesystem=xdg-download` is the one folder shared. Later, "Save to Downloads" could open the
+file chooser portal's save dialog instead, and the permission could go. Not built.
+
+What the features that need something from outside do in the Flatpak. None of the rows marked
+"untried" has been run in a built Flatpak; docs/live-checks.md has the steps.
+
+| Feature | In the Flatpak |
+| --- | --- |
+| Tray and close to tray | works where the desktop has a tray (untried); where not, Settings says that closing quits |
+| Start at login | the Background portal (untried); a refusal is said in Settings |
+| Global shortcuts | the GlobalShortcuts portal; Settings says where the desktop has none |
+| Screen sharing | the ScreenCast portal (untried); a failure is shown in the call |
+| Screenshots | the Screenshot portal (untried) |
+| Opening files and links | the OpenURI portal (untried); "Show in folder" opens the folder |
+| Printing | zalor has no printing |
+| Updates | Flatpak updates the app; the update notice only names the new version and opens its page |
+| Desktop search | GNOME (untried); KRunner does not see the app's file, and Settings says GNOME only |
+| Lock with the screen | the screen saver on the session bus (untried); Settings says where there is none |
+| Camera | not available, and calls, the camera picker and the scanner say so: capture reads `/dev/video*`, which only `--device=all` opens |
+| Reconnect after sleep, save before shutdown | not available (logind); zalor notices the wake by its clock |
+| Network changes | the NetworkMonitor portal |
+| Files dropped on the window | only from folders the app can see |
 
 Call audio: cpal uses ALSA, and the Freedesktop runtime's alsa-lib routes the `default` device to
 PulseAudio (on PipeWire hosts, `pipewire-pulse`), so `--socket=pulseaudio` is all ALSA needs;

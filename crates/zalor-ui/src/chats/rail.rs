@@ -42,6 +42,8 @@ pub enum Section {
     Starred,
     /// The zCloud tab's My Documents page (`SidebarTab.ZCLOUD_TAB`, `SHOW_ZCLOUD_PAGE`).
     Cloud,
+    /// Everything shared in every chat ([`crate::gallery`]).
+    Gallery,
     /// The To-do board (`TODO_TAB`): tasks assigned to and by the account, in the chat list's
     /// place (docs/re/todo.md).
     Todo,
@@ -75,7 +77,7 @@ pub fn show(
     let room = ui.available_height();
     // Messages, Contacts, Starred and To-do; the sidebar toggle, My Cloud, storage, tools and
     // settings.
-    let top_tiles = if state.todo().is_enabled() { 4.0 } else { 3.0 };
+    let top_tiles = if state.todo().is_enabled() { 5.0 } else { 4.0 };
     let needed = TOP + AVATAR + AVATAR_GAP + (top_tiles + 5.0) * STEP + BOTTOM;
     let short = room < needed;
     let pinned = if short {
@@ -168,7 +170,7 @@ fn tiles(
     // Own avatar.
     let center = Pos2::new(x, rect.min.y + TOP + AVATAR / 2.0);
     let avatar_rect = Rect::from_center_size(center, Vec2::splat(AVATAR));
-    if account_button(ui, state, "rail-account", center, AVATAR) {
+    if account_button(ui, state, "rail-account", center, AVATAR, f32::INFINITY) {
         action = Some(RailAction::Account);
     }
     if state.account().is_some() {
@@ -202,6 +204,12 @@ fn tiles(
             Icon::Glyph(icons::STAR),
             t("rail.starred"),
             Section::Starred,
+            0,
+        ),
+        (
+            Icon::Glyph(icons::SQUARES_FOUR),
+            t("gal.title"),
+            Section::Gallery,
             0,
         ),
         (
@@ -298,11 +306,19 @@ fn tiles(
 }
 
 /// The account's avatar, `side` across: opens the account dialog.
-fn account_button(ui: &Ui, state: &State, salt: &str, center: Pos2, side: f32) -> bool {
+fn account_button(
+    ui: &Ui,
+    state: &State,
+    salt: &str,
+    center: Pos2,
+    side: f32,
+    widest: f32,
+) -> bool {
     let Some(account) = state.account() else {
         return false;
     };
-    let area = Rect::from_center_size(center, Vec2::splat(input_mode::target(ui.ctx(), side)));
+    let target = input_mode::target(ui.ctx(), side);
+    let area = Rect::from_center_size(center, vec2(target.min(widest), target));
     let hint = tf("rail.account", &[("name", &account.display_name)]);
     let response = ui
         .interact(area, ui.scope_id().with(salt), Sense::click())
@@ -322,18 +338,27 @@ fn account_button(ui: &Ui, state: &State, salt: &str, center: Pos2, side: f32) -
     response.clicked()
 }
 
+/// Whether the bar of a window this wide leaves Cloud storage out.
+pub(crate) fn bar_folds_storage(width: f32, state: &State) -> bool {
+    let cells = if state.todo().is_enabled() { 8.0 } else { 7.0 };
+    width / cells < crate::tokens::size::TOUCH_TARGET
+}
+
 /// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
 /// Contacts, Starred, To-do, Cloud storage and Settings spread evenly.
 pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / if state.todo().is_enabled() { 7.0 } else { 6.0 };
+    let cells = if state.todo().is_enabled() { 8.0 } else { 7.0 };
+    // Where eight do not fit a finger each, Cloud storage is behind the gallery.
+    let fold = bar_folds_storage(rect.width(), state);
+    let cell = rect.width() / if fold { cells - 1.0 } else { cells };
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if state.account().is_some() {
         let c = center(0.0);
-        if account_button(ui, state, "bar-account", c, 32.0) {
+        if account_button(ui, state, "bar-account", c, 32.0, cell) {
             action = Some(RailAction::Account);
         }
         ui.painter()
@@ -359,6 +384,12 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
             0,
         ),
         (
+            Icon::Glyph(icons::SQUARES_FOUR),
+            t("gal.title"),
+            Some(Section::Gallery),
+            0,
+        ),
+        (
             Icon::Glyph(icons::LIST_CHECKS),
             t("rail.todo"),
             Some(Section::Todo),
@@ -375,7 +406,8 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let todo_on = state.todo().is_enabled();
     let shown = tiles
         .into_iter()
-        .filter(|t| t.2 != Some(Section::Todo) || todo_on);
+        .filter(|t| t.2 != Some(Section::Todo) || todo_on)
+        .filter(|t| t.2 != Some(Section::Cloud) || !fold);
     // Seven cells on the narrowest phone are thinner than a tile.
     let width = TILE.x.min(cell);
     for (i, (icon, hint, target, unread)) in shown.enumerate() {

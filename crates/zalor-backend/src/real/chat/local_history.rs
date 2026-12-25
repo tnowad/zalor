@@ -9,12 +9,13 @@ use std::sync::atomic::Ordering;
 use zalo_client::Transport;
 use zalo_client::sync2::StoredConversation;
 use zalo_realtime::ThreadKind;
+use zalor_model::search::Query;
 use zalor_model::search_filter::Filter;
 use zalor_model::vanish::VanishEvent;
-use zalor_model::{ClientEvent, ConvId, HistoryOp, HistoryTarget, IncomingMessage, MsgId, search};
+use zalor_model::{ClientEvent, ConvId, HistoryOp, HistoryTarget, MsgId};
 
 use super::{Live, map};
-use crate::cache::history::{History, Page};
+use crate::cache::history::{History, Page, Wanted};
 
 /// Messages loaded before the one jumped to.
 const JUMP_CONTEXT: usize = 25;
@@ -30,7 +31,7 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
 
 /// [`with`] for a long read: `f` lets others have the files wherever it pauses, and ends with
 /// an error when account files were removed meanwhile.
-async fn with_pauses<T: Transport + 'static, R: Send + 'static>(
+pub(super) async fn with_pauses<T: Transport + 'static, R: Send + 'static>(
     live: &Live<T>,
     f: impl FnOnce(&History, crate::cache::Pause) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
@@ -244,20 +245,27 @@ pub(in crate::real) async fn search<T: Transport + 'static>(
     let (at, wanted, narrow) = (conv.clone(), query.clone(), filter.clone());
     let now = map::now().millis();
     let hits = with_pauses(&live, move |h, pause| {
-        let mut hits = Vec::new();
-        h.scan_conv_pausing(&at, now, pause, |_, m, _| {
-            if narrow.allows(&m.sender, m.ts)
-                && narrow.allows_mentions(&m.body)
-                && search::searchable_text(&m.body)
-                    .is_some_and(|text| !search::find_matches(&text, &wanted).is_empty())
-            {
-                hits.push((m.server_id.clone(), m.ts));
-            }
-        })?;
+        let mut chat = narrow;
+        chat.conv = Some(at);
+        let found = h.search(
+            &Wanted {
+                query: &Query::everything(),
+                filter: &chat,
+                limit: MAX_HITS,
+                now,
+                phrase: Some(&wanted),
+                all: false,
+            },
+            pause,
+        )?;
+        let mut hits: Vec<_> = found
+            .hits
+            .into_iter()
+            .map(|m| (m.message.server_id, m.message.ts))
+            .collect();
         hits.sort_by(|a, b| {
             (a.1, a.0.as_str().len(), a.0.as_str()).cmp(&(b.1, b.0.as_str().len(), b.0.as_str()))
         });
-        hits.drain(..hits.len().saturating_sub(MAX_HITS));
         Ok(hits)
     })
     .await
@@ -268,38 +276,4 @@ pub(in crate::real) async fn search<T: Transport + 'static>(
         filter,
         hits,
     });
-}
-
-/// Messages found in the history, and the ids of those marked "Not encrypted".
-pub(in crate::real) type Matches = (Vec<(ConvId, IncomingMessage)>, Vec<MsgId>);
-
-/// The stored messages that match `matches`, newest first, at most `limit`; with the ids of the
-/// matches that are marked "Not encrypted".
-pub(in crate::real) fn matching(
-    history: &History,
-    now: i64,
-    limit: usize,
-    pause: crate::cache::Pause,
-    mut matches: impl FnMut(&IncomingMessage) -> bool,
-) -> std::io::Result<Matches> {
-    let mut found: Vec<(ConvId, IncomingMessage)> = Vec::new();
-    let mut unencrypted = Vec::new();
-    let mut floor = i64::MIN;
-    history.scan_pausing(now, pause, |conv, m, plain| {
-        if m.ts.millis() < floor || !matches(m) {
-            return;
-        }
-        if plain {
-            unencrypted.push(m.server_id.clone());
-        }
-        found.push((conv.clone(), m.clone()));
-        if found.len() >= limit * 2 {
-            found.sort_by_key(|(_, m)| std::cmp::Reverse(m.ts));
-            found.truncate(limit);
-            floor = found.last().map_or(floor, |(_, m)| m.ts.millis());
-        }
-    })?;
-    found.sort_by_key(|(_, m)| std::cmp::Reverse(m.ts));
-    found.truncate(limit);
-    Ok((found, unencrypted))
 }

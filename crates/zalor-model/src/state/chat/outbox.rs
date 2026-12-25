@@ -259,6 +259,10 @@ impl State {
         if let Some(c) = self.conversations.get_mut(conv) {
             c.last_message = newest;
             c.rev += 1;
+            // A contact's chat with no line left is not listed.
+            if c.last_message.is_none() {
+                self.reposition(conv);
+            }
         }
     }
 

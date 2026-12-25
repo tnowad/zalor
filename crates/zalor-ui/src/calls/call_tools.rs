@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use egui::{Context, Id, RichText, Ui, vec2};
 use zalor_model::{
-    Call, CallLink, CallNote, CallPhase, MAX_CALL_NOTE, MAX_PEER_VOLUME, State, Timestamp,
+    Call, CallFigures, CallLink, CallNote, CallPhase, MAX_CALL_NOTE, MAX_PEER_VOLUME, State,
+    Timestamp,
 };
 
 use crate::components::button::Button;
@@ -69,6 +70,8 @@ struct Draft {
 pub(crate) struct CallTools {
     open: bool,
     draft: Option<Draft>,
+    /// The numbers behind the connection are shown.
+    details: bool,
     /// When the held talk key was last said.
     talk_said: Option<Instant>,
 }
@@ -138,8 +141,10 @@ impl CallTools {
             }
             return;
         }
-        let held_key =
-            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_down(egui::Key::Space));
+        // Behind a dialog or a viewer Space is not ours: it would open the microphone unseen.
+        let held_key = crate::front::pane_has_input(ctx)
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| i.key_down(egui::Key::Space));
         let mut held_button = false;
         egui::Area::new(Id::unique("zalor-call-talk"))
             .order(egui::Order::Foreground)
@@ -212,6 +217,41 @@ impl CallTools {
         }
     }
 
+    /// The numbers, only when asked for.
+    fn figures(&mut self, ui: &mut Ui, figures: CallFigures) {
+        let p = theme::palette(ui);
+        let words = if self.details {
+            t("calltools.details_hide")
+        } else {
+            t("calltools.details_show")
+        };
+        if Button::text(words).show(ui).clicked() {
+            self.details = !self.details;
+        }
+        if !self.details {
+            return;
+        }
+        let lost = figures.lost_percent.to_string();
+        let delay = figures.delay_ms.to_string();
+        let mut lines = vec![
+            tf("calltools.figure_lost", &[("percent", &lost)]),
+            tf("calltools.figure_delay", &[("ms", &delay)]),
+        ];
+        if let Some((width, height, fps, kbps)) = figures.video {
+            lines.push(tf(
+                "calltools.figure_video",
+                &[
+                    ("size", &format!("{width}x{height}")),
+                    ("fps", &fps.to_string()),
+                    ("kbps", &kbps.to_string()),
+                ],
+            ));
+        }
+        for line in lines {
+            ui.label(RichText::new(line).color(p.text_secondary));
+        }
+    }
+
     fn body(&mut self, ui: &mut Ui, core: &mut ModelCore, call: &Call) {
         let p = theme::palette(ui);
         // Of a hidden chat neither names nor notes are shown.
@@ -225,10 +265,16 @@ impl CallTools {
                     .color(p.text),
             );
         };
+        if desk.output_unwatched {
+            ui.label(RichText::new(t("calltools.output_unwatched")).color(p.text_secondary));
+        }
         if call.group.is_none() && call.phase == CallPhase::Connected {
             let (what, todo) = connection_words(call.link);
             heading(ui, what);
             ui.label(RichText::new(todo).color(p.text_secondary));
+            if let Some(figures) = desk.figures {
+                self.figures(ui, figures);
+            }
             if call.video && call.camera_on && call.link == CallLink::OwnUnstable {
                 ui.add_space(space::S);
                 if Button::secondary(t("call.camera_off")).show(ui).clicked() {
@@ -316,7 +362,10 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
     let desk = core.state().call_desk();
     let paused = call.sharing && desk.share_paused;
     let muted = call.muted && desk.talking_muted;
-    if !paused && !muted {
+    let held = desk.video_held && call.video && call.camera_on;
+    // Said until the camera is on again.
+    let camera_lost = desk.camera_lost && !call.camera_on;
+    if !paused && !muted && !held && !camera_lost && !desk.output_lost && !desk.silent {
         return;
     }
     let width = (ctx.content_rect().width() - 2.0 * f32::from(pad::L)).min(420.0);
@@ -325,6 +374,24 @@ fn warnings(ctx: &Context, core: &mut ModelCore, call: &Call) {
         .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -148.0))
         .show(ctx, |ui| {
             ui.set_width(width);
+            if desk.output_lost
+                && line(
+                    ui,
+                    t("calltools.output_lost"),
+                    Some(t("calltools.output_play")),
+                )
+            {
+                core.call_intent(State::resume_sound);
+            }
+            if desk.silent && line(ui, t("calltools.silent"), Some(t("group_call.leave"))) {
+                core.call_intent(State::hang_up);
+            }
+            if camera_lost {
+                line(ui, t("calltools.camera_lost"), None);
+            }
+            if held {
+                line(ui, t("calltools.video_held"), None);
+            }
             if paused {
                 line(ui, t("calltools.share_paused"), None);
             }
@@ -358,6 +425,10 @@ pub(crate) fn state_words(state: &State) -> Option<&'static str> {
     let desk = state.call_desk();
     if call.sharing && desk.share_paused {
         Some(t("calltools.share_paused_short"))
+    } else if desk.output_lost {
+        Some(t("calltools.deafened"))
+    } else if desk.video_held && call.camera_on && call.video {
+        Some(t("calltools.video_held_short"))
     } else if desk.deafened {
         Some(t("calltools.deafened"))
     } else if desk.peer_speaking {

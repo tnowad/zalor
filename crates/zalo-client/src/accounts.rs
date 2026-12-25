@@ -75,8 +75,14 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     // A deletion of the history that was asked for and not finished.
     dir("history-deletion", Holds::Data, true, false),
     dir("messages", Holds::Data, true, false),
+    // What a "Move to another device" has brought and not merged yet.
+    dir("move-in", Holds::Data, true, false),
+    // A backup a phone wrote, until the user has said where it goes.
+    dir("move-out", Holds::Data, true, false),
     // The sticker sets kept, and the stickers made here.
     dir("my-stickers", Holds::Data, true, true),
+    // The words read in photos, for search.
+    dir("ocr-index", Holds::Cache, true, false),
     dir("outbox", Holds::Data, true, false),
     dir("own-stickers", Holds::Data, true, true),
     dir("queues", Holds::Data, true, false),
@@ -86,6 +92,8 @@ pub const PER_ACCOUNT: &[AccountDir] = &[
     dir(SIGNED_OUT_DIR, Holds::Keys, false, false),
     dir("sticker-store", Holds::Cache, true, false),
     dir("todo", Holds::Data, true, false),
+    // Own quick messages, planned messages, own words.
+    dir("writing", Holds::Data, true, false),
 ];
 
 /// What `folder` holds of `uid`: `<uid>` and everything named `<uid>.…` (the file, its lock, a

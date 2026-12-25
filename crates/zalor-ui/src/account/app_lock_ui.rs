@@ -31,7 +31,7 @@ use crate::components::toast::Toast;
 use crate::i18n::{t, tf};
 use crate::platform::device::{Biometric, Device};
 use crate::tokens::{space, text};
-use crate::{avatar, brand, input_mode, modal, theme};
+use crate::{avatar, brand, idle_lock, input_mode, modal, theme};
 
 /// Whether the window is locked now. Read by the notifier, the tray and the desktop search to
 /// hide their content; written only by [`AppLock`].
@@ -44,7 +44,32 @@ pub fn is_locked() -> bool {
     if TEST_LOCKED.get() {
         return true;
     }
-    LOCKED.load(Ordering::Relaxed)
+    LOCKED.load(Ordering::Relaxed) || idle_due()
+}
+
+/// When the lock after a time without use is due, 0 for never. Due counts as locked even before
+/// a window has run again: nothing may show what the lock hides.
+#[cfg(not(test))]
+static IDLE_DUE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+#[cfg(test)]
+thread_local! {
+    static IDLE_DUE: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+fn idle_due() -> bool {
+    #[cfg(not(test))]
+    let at = IDLE_DUE.load(Ordering::Relaxed);
+    #[cfg(test)]
+    let at = IDLE_DUE.get();
+    at != 0 && idle_lock::now_ms() >= at
+}
+
+fn publish_idle_due(at: i64) {
+    #[cfg(not(test))]
+    IDLE_DUE.store(at, Ordering::Relaxed);
+    #[cfg(test)]
+    IDLE_DUE.set(at);
 }
 
 // Tests share one process: each sees only its own window's lock.
@@ -74,9 +99,15 @@ fn kept_tries() -> tries::Shared {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
+pub(crate) fn set_test_locked(locked: bool) {
+    TEST_LOCKED.set(locked);
+}
+
 /// Counts a stored passcode as locked before there is a window to say so: for a platform whose
 /// notifications start before its first frame. [`AppLock`] takes over from there.
 pub fn cover_from_start(store: &LockStore) {
+    crate::restored_lock::note_all(store);
     publish(!store.is_empty());
 }
 
@@ -238,6 +269,9 @@ pub struct AppLock {
     prompted: u64,
     /// Whether the signed-in account had a passcode when the device was last told.
     told_passcode: Option<(String, bool)>,
+    /// The lock after a time without use.
+    idle: idle_lock::Shared,
+    idle_listening: bool,
 }
 
 /// The "Do you want to log out?" question, of every way of signing out.
@@ -296,6 +330,8 @@ impl AppLock {
             ticket: 1,
             prompted: 0,
             told_passcode: None,
+            idle: idle_lock::Shared::default(),
+            idle_listening: false,
         };
         publish(lock.locked);
         lock
@@ -334,6 +370,46 @@ impl AppLock {
         }
         self.set_locked(true);
         true
+    }
+
+    /// Locks when zalor was not used for `minutes` (0: never), and asks for one repaint at the
+    /// moment that is due. `busy`: a call runs or a video plays.
+    pub(crate) fn follow_idle(
+        &mut self,
+        ctx: &Context,
+        user: Option<&str>,
+        store: &LockStore,
+        minutes: u16,
+        busy: bool,
+    ) {
+        if !self.idle_listening {
+            self.idle_listening = true;
+            idle_lock::listen(ctx, Arc::clone(&self.idle));
+        }
+        let guarded = !self.locked && user.is_some_and(|u| store.get(u).is_some());
+        let limit = if guarded {
+            i64::from(minutes) * 60_000
+        } else {
+            0
+        };
+        let now = idle_lock::now_ms();
+        let mut watch = idle_lock::locked(&self.idle);
+        let due = watch.follow(now, limit, busy);
+        let (at, hide) = (watch.deadline(), watch.hide_from());
+        drop(watch);
+        if due {
+            log::info!("app lock engaged after a time without use");
+            // Published first: nothing sees it unlocked in between.
+            self.set_locked(true);
+            publish_idle_due(0);
+            idle_lock::locked(&self.idle).follow(now, 0, false);
+            return;
+        }
+        publish_idle_due(hide.unwrap_or(0));
+        if let Some(at) = at {
+            let wait = u64::try_from(at - now).unwrap_or(0);
+            ctx.request_repaint_after_for(Duration::from_millis(wait), egui::ViewportId::ROOT);
+        }
     }
 
     /// Opens the dialog for the account: remove while a passcode is set, else set.

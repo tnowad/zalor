@@ -867,6 +867,8 @@ async fn deliver<T: Transport + 'static>(
         // so that what certainly never left goes by itself after the next login.
         if !live.fence.is_expired() {
             // Signed out: nothing more of it leaves (the files of a batch still to go).
+            #[cfg(test)]
+            crate::real::attach::slow_cancel::before_drop(&ids).await;
             task.abort();
             return;
         }

@@ -17,6 +17,7 @@ const TALK_LEASE: Duration = Duration::from_millis(500);
 
 /// What the user chose for the running call.
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub(super) struct Desk {
     pub(super) deafened: bool,
     /// Percent by media UID (0: the 1-1 peer), where not 100.
@@ -25,6 +26,10 @@ pub(super) struct Desk {
     pub(super) talking: bool,
     talking_until: Option<Instant>,
     pub(super) share_paused: bool,
+    /// The speaker went away: nothing plays until the user says so.
+    pub(super) output_lost: bool,
+    /// The system moved the sound and it is not yet known where to.
+    pub(super) output_moving: bool,
     /// Listens to the muted microphone.
     muted_speech: SpeechWatch,
     /// Listens to the 1-1 peer.
@@ -34,7 +39,7 @@ pub(super) struct Desk {
 impl Desk {
     /// Plays `uid`'s frame as loud as chosen.
     pub(super) fn apply(&self, uid: u32, frame: &mut Frame) {
-        if self.deafened {
+        if self.deafened || self.output_lost || self.output_moving {
             *frame = [0; FRAME_SAMPLES];
         } else if let Some(&percent) = self.volumes.get(&uid) {
             gain(frame, f32::from(percent) / 100.0);
@@ -85,6 +90,37 @@ impl<A: AudioIo> CallDriver<A> {
     pub(super) fn expire_talk(&mut self, now: Instant) {
         if self.desk.talking && self.desk.talking_until.is_none_or(|t| now >= t) {
             self.talk(false);
+        }
+    }
+
+    /// Holds the sound back after a speaker or headset went away, and says so: it must not
+    /// come out of a loudspeaker unasked.
+    pub(super) fn lose_output(&mut self) {
+        self.desk.output_lost = true;
+        let group = self.group_state.as_ref().map(|g| g.call_id);
+        let one = self.current.as_ref().and_then(|c| c.call_id);
+        if let Some(call_id) = one.or(group) {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::OutputLost { call_id }));
+        }
+    }
+
+    /// What the look at the devices found.
+    pub(super) fn device_news(&mut self, news: &super::audio::DeviceNews, moving: bool) {
+        self.desk.output_moving = moving;
+        if news.lost {
+            self.lose_output();
+        }
+        let call_id = self
+            .current
+            .as_ref()
+            .and_then(|c| c.call_id)
+            .or_else(|| self.group_state.as_ref().map(|g| g.call_id));
+        if news.blind
+            && let Some(call_id) = call_id
+        {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::OutputUnwatched {
+                call_id,
+            }));
         }
     }
 

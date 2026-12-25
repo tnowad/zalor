@@ -112,6 +112,7 @@ impl CallTone {
 pub struct ModelCore {
     /// The muted chats, for the daily summary. Set by the UI.
     pub(crate) mutes: crate::mute::MuteList,
+    pub(super) mute_exceptions: crate::mute::ExceptionList,
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
@@ -119,6 +120,10 @@ pub struct ModelCore {
     reminders: Option<Sender<Option<zalor_model::Timestamp>>>,
     /// What it was told last.
     scheduled: Option<zalor_model::Timestamp>,
+    /// Reminders wait while these last.
+    quiet: crate::app_prefs::DoNotDisturb,
+    hold: Option<Box<dyn Fn(i64) -> bool + Send>>,
+    alarms: reminding::Alarms,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -168,6 +173,14 @@ impl ModelCore {
     }
 
     pub fn dispatch(&mut self, command: Command) {
+        // What was stopped is on disk before anything else is asked.
+        if let Some(save) = self.state.writing_flush() {
+            self.send_command(save);
+        }
+        self.send_command(command);
+    }
+
+    fn send_command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         if !self.commands.send(command) {
             self.client_gone = true;
@@ -270,6 +283,12 @@ impl ModelCore {
     /// [`Self::apply`] without the status: a batch builds one for all its notices.
     fn apply_event(&mut self, event: ClientEvent) -> Option<MessageNotice> {
         self.applied += 1;
+        if matches!(
+            event,
+            ClientEvent::LoggedOut { .. } | ClientEvent::QrReady { .. }
+        ) {
+            self.alarms.signed_out();
+        }
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
@@ -289,12 +308,20 @@ impl ModelCore {
         };
         if let ClientEvent::GroupTools(zalor_model::ToolEvent::ReminderDue {
             conv,
+            id,
             title,
             emoji,
             at,
-            ..
         }) = &event
         {
+            let now = crate::time_fmt::now();
+            let held = reminding::after_quiet(self.quiet, now) != now;
+            // Held or said already: the dated things say each once ([`reminding`]).
+            let tell = !held && self.state.server_reminder_due(conv, id, *at);
+            if !tell {
+                self.state.apply(event);
+                return None;
+            }
             let notice = self
                 .reminder_notice(conv, title, emoji, *at)
                 .redacted_if_hidden(&self.state);
@@ -558,9 +585,27 @@ impl ModelCore {
             .next_task_reminder(now)
             .into_iter()
             .chain(self.state.next_snooze())
+            .chain(self.state.next_planned().map(zalor_model::Timestamp))
+            .chain(
+                self.state
+                    .next_planner_reminder(&crate::time_fmt::offset_at)
+                    // Held and overdue: looked at again in a minute.
+                    .map(|at| {
+                        if at <= now && self.planner_held(now) {
+                            zalor_model::Timestamp(now.millis() + 60_000)
+                        } else {
+                            at
+                        }
+                    }),
+            )
             .chain(crate::catch_up_notice::next(&self.state))
             .chain(birthday)
             .min()
+            .map(|at| {
+                let at_or_now = at.max(now);
+                let later = reminding::after_quiet(self.quiet, at_or_now);
+                if later == at_or_now { at } else { later }
+            })
     }
 
     /// Whether a reminder thread is there to give what falls due.
@@ -570,6 +615,8 @@ impl ModelCore {
 
     /// Call after a change that may move the next reminder: tells the reminder thread.
     pub(crate) fn reschedule(&mut self) {
+        self.state.planner_stamp(crate::time_fmt::now());
+        self.sync_alarms(false);
         if self.reminders.is_none() {
             return;
         }
@@ -586,9 +633,10 @@ impl ModelCore {
     /// The local reminders that have come due: to-do tasks and birthdays ahead. Nothing is
     /// asked of Zalo.
     pub fn due_notices(&mut self, now: zalor_model::Timestamp) -> Vec<MessageNotice> {
-        if self.state.account().is_none() {
+        if self.state.account().is_none() || reminding::after_quiet(self.quiet, now) != now {
             return Vec::new();
         }
+        self.state.planner_stamp(now);
         let days = self.state.organizer().birthday_days_before;
         let mut notices: Vec<MessageNotice> = self
             .state
@@ -596,9 +644,19 @@ impl ModelCore {
             .into_iter()
             .map(|task| self.task_notice(&task))
             .collect();
+        let planned = self.state.run_planned(now);
+        self.dispatch_all(planned);
         for due in self.state.take_due_snoozes(now) {
             notices.push(self.snooze_notice(&due));
         }
+        if !self.planner_held(now) {
+            let zone = &crate::time_fmt::offset_at;
+            for due in self.state.take_planner_reminders(now, zone) {
+                notices.push(self.planner_notice(&due));
+            }
+        }
+        let muted = |conv: &zalor_model::ConvId| self.mutes.is_muted(conv.as_str(), now.millis());
+        let mut notices = reminding::gather(notices, muted, now);
         notices.extend(crate::catch_up_notice::due(
             &mut self.state,
             &self.mutes,
@@ -740,8 +798,12 @@ impl SharedModel {
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
             mutes: crate::mute::MuteList::default(),
+            mute_exceptions: crate::mute::ExceptionList::new(),
             reminders: None,
             scheduled: None,
+            quiet: crate::app_prefs::DoNotDisturb::default(),
+            hold: None,
+            alarms: reminding::Alarms::default(),
             client_gone: false,
             visible: false,
             focused: false,
@@ -779,6 +841,9 @@ impl SharedModel {
     }
 }
 
+#[path = "reminding.rs"]
+mod reminding;
+
 /// The longest the reminder thread sleeps while a reminder is set: its timer does not run while
 /// the computer sleeps, and the clock can be changed.
 const MAX_REMINDER_SLEEP: Duration = Duration::from_mins(5);
@@ -808,7 +873,12 @@ fn remind(
         fired = false;
         match got {
             Ok(at) => next = at,
-            Err(RecvTimeoutError::Timeout) => {}
+            // The clock or the time zone may have changed, or the computer slept.
+            Err(RecvTimeoutError::Timeout) => {
+                let mut core = model.lock();
+                next = core.next_reminder(crate::time_fmt::now(), crate::extra_notices::today());
+                core.scheduled = next;
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = crate::time_fmt::now();
@@ -819,6 +889,7 @@ fn remind(
         let (due, status) = {
             let mut core = model.lock();
             let due = core.due_notices(now);
+            core.sync_alarms(!due.is_empty());
             next = core.next_reminder(now, crate::extra_notices::today());
             core.scheduled = next;
             (due, core.status())

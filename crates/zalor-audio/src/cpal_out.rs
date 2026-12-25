@@ -121,6 +121,19 @@ where
         .map_err(dev_err)
 }
 
+pub(crate) fn default_output() -> Option<(String, bool)> {
+    use cpal::{DeviceType as D, InterfaceType as I};
+    let about = cpal::default_host()
+        .default_output_device()?
+        .description()
+        .ok()?;
+    let private = matches!(
+        about.device_type(),
+        D::Headphones | D::Headset | D::Earpiece
+    ) || about.interface_type() == I::Bluetooth;
+    Some((about.name().to_owned(), private))
+}
+
 /// Names of the output devices of the default host (for a speaker picker).
 pub(crate) fn output_devices() -> Vec<String> {
     cpal::default_host()

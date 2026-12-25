@@ -144,6 +144,12 @@ impl MediaCache {
         Some(bytes)
     }
 
+    /// The cached body for `key`, without counting it as used: reading it in the background
+    /// is not a reason to keep it longer than what the user looks at.
+    pub fn peek(&self, key: &str) -> Option<Vec<u8>> {
+        fs::read(self.path(key)).ok().filter(|b| !b.is_empty())
+    }
+
     /// Stores `body` for `key` (best effort: a full disk only means a later download).
     pub fn put(&self, key: &str, body: &[u8]) {
         if body.is_empty() {

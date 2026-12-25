@@ -15,7 +15,7 @@ use crate::group_tools::time::{from_local, parse, when};
 use crate::i18n::{t, tf};
 use crate::keyboard::Kind;
 use crate::model::ModelCore;
-use crate::tokens::{size, space, text};
+use crate::tokens::{pad, size, space, text};
 use crate::{input_mode, modal};
 
 /// One of the ready-made times.
@@ -191,7 +191,11 @@ pub(crate) fn show(ctx: &Context, core: &mut ModelCore) {
 /// The typed date and time with their button; the time asked for, if any.
 fn own_time(ui: &mut egui::Ui, open: &mut Open, typed: Option<Timestamp>) -> Option<Timestamp> {
     let mut chosen = None;
-    dialog::body(ui, |ui| {
+    // No space above or below: the modal keeps its own around a footer.
+    let sides = egui::Margin::symmetric(pad::XL, 0);
+    egui::Frame::new().inner_margin(sides).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        crate::components::touch_rows(ui);
         ui.spacing_mut().item_spacing.y = space::M;
         ui.label(t("snooze.own_time"));
         // Enter in either field sets the typed time, as the button does.

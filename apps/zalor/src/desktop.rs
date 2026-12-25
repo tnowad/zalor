@@ -170,6 +170,9 @@ impl DesktopHooks for DesktopIntegration {
             settings: self.settings.clone(),
         };
         self.tray = tray::start(actions, &self.presence);
+        if self.tray.is_none() {
+            self.presence.set(false);
+        }
         // Also the main thread: hot keys are registered on it.
         self.apply_desktop_prefs();
         // Without a tray there would be no way back to a hidden window.
@@ -299,6 +302,21 @@ impl DesktopHooks for DesktopIntegration {
             Some(backups) => backups.start_for(request, account),
             None => log::warn!("no backup runner: {request:?}"),
         }
+    }
+
+    fn notifies_on_this_day(&self) -> bool {
+        true
+    }
+
+    fn on_this_day(&mut self, _count: usize, busy: bool) -> bool {
+        let settings = self.settings.get();
+        let allowed =
+            crate::notify::rules::on_this_day_allowed(&settings, busy, crate::notify::Clock::now())
+                && !crate::notify::rules::silenced_by_system(&settings);
+        if allowed {
+            crate::notify::on_this_day();
+        }
+        allowed
     }
 
     fn storage_request(&mut self, request: zalor_ui::StorageRequest) {

@@ -47,6 +47,11 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     changed
 }
 
+/// [`bar`] with every button in view, on as many lines as it takes: for a window of its own.
+pub fn bar_wrapped(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
+    ui.horizontal_wrapped(|ui| buttons(ui, draft, sel)).inner
+}
+
 #[allow(clippy::too_many_lines)] // the bar, button by button, in the official order
 fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     let mut changed = false;
@@ -226,4 +231,21 @@ fn swatch(ui: &mut Ui, rgb: Option<u32>, name: &str, selected: bool) -> egui::Re
     }
     r.on_hover_text(name)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menus_of_the_format_bar_fit() {
+        let menus = crate::menu_check::menus_fit("format bar", 2, || {
+            let mut draft = Draft::default();
+            move |ui: &mut Ui| {
+                bar(ui, &mut draft, &(0..0));
+            }
+        });
+        crate::menu_check::assert_opens(&menus, "Extra large");
+        crate::menu_check::assert_opens(&menus, "Yellow");
+    }
 }

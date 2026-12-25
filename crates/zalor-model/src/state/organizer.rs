@@ -69,6 +69,17 @@ impl State {
         })
     }
 
+    /// Every to-do reminder not given yet, overdue ones too: when, and the chat it is told in.
+    pub(super) fn task_alarms(&self, now: i64) -> impl Iterator<Item = (ConvId, i64)> {
+        self.task_reminders(now).map(|(_, at, t)| {
+            let conv = t.conv.clone();
+            (
+                conv.unwrap_or_else(|| crate::direct_conv_id(&t.creator)),
+                at,
+            )
+        })
+    }
+
     /// When the next to-do reminder is to be given (in the past when one is overdue).
     pub fn next_task_reminder(&self, now: Timestamp) -> Option<Timestamp> {
         self.task_reminders(now.millis())
@@ -104,6 +115,7 @@ impl State {
     /// Takes the organizer of a cache, keeping what changed since start-up.
     pub(super) fn restore_organizer(&mut self, organizer: Organizer) {
         self.organizer.merge_cached(organizer);
+        self.planner_prune_groups();
     }
 }
 
