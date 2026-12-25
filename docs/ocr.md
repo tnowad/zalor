@@ -67,8 +67,8 @@ not measured.
 
 ## Search by the words in photos
 
-"Find photos by their text" (Settings > General) is **off by default**. While on, a photo the
-app loads to show is read (one at a time, never fetched for this) and its words are kept with
+"Find photos by their text" (Settings > General) is **off by default**. While on, a photo whose
+full picture the app loads (opening it; a chat bubble usually shows only a thumbnail) is read (one at a time, never fetched for this) and its words are kept with
 the message's ids, sender and time in `<data>/ocr-index/<uid>.json` (0600, at most 5000 photos of
 2000 characters each). Search marks such results with a picture sign.
 
@@ -77,4 +77,4 @@ the message's ids, sender and time in `<data>/ocr-index/<uid>.json` (0600, at mo
 - Photos of disappearing messages and of chats with block sharing are never taken; a chat that
   turns block sharing on loses its entries. Hidden chats do not show in results.
 - The history's size limit does not shorten this list (its own limit does).
-- Photos shown before the setting was turned on are read the next time they are loaded.
+- Photos opened before the setting was turned on are read the next time they are opened.
