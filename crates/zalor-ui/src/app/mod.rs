@@ -6,7 +6,7 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 mod desktop;
-#[cfg(test)]
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
@@ -612,13 +612,28 @@ impl UiApp {
         }
     }
 
+    /// Whether an account is signed in, and the unread count its badge shows.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn web_status(&self) -> (bool, u32) {
+        let core = self.model.lock();
+        let state = core.state();
+        let now = time_fmt::now().millis();
+        (
+            state.account().is_some(),
+            counted_unread(state, &self.app_prefs.mutes, now).0,
+        )
+    }
+
     /// Puts the app preferences into effect: the theme and the language of the whole process.
     fn apply_app_prefs(&mut self, ctx: &egui::Context) {
         let system = self
             .desktop
             .as_mut()
-            .and_then(|d| d.hooks.system_appearance())
-            .unwrap_or_default();
+            .and_then(|d| d.hooks.system_appearance());
+        // The web has no desktop side: the page tells the browser's preferences.
+        #[cfg(target_arch = "wasm32")]
+        let system = system.or_else(crate::platform::web_bridge::system_appearance);
+        let system = system.unwrap_or_default();
         let theme = (self.app_prefs.theme, system.dark);
         if self.applied_theme != Some(theme) {
             self.applied_theme = Some(theme);

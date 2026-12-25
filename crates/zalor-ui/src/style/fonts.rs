@@ -50,6 +50,7 @@ pub fn phosphor() -> &'static [u8] {
 
 /// Noto Color Emoji 2.057 (Unicode 18.0), `COLRv1`, SIL OFL 1.1,
 /// `assets/fonts/NotoColorEmoji-OFL.txt`, Brotli-compressed on disk.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn noto_color_emoji() -> &'static [u8] {
     static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
     BYTES.get_or_init(|| {
@@ -60,18 +61,49 @@ pub fn noto_color_emoji() -> &'static [u8] {
     })
 }
 
-/// Decodes a Brotli-compressed bundled font, checking the expected raw length.
-fn decompress(packed: &'static [u8], expected: usize) -> Vec<u8> {
+/// The web build does not embed the colour emoji (2.4 MB): the page downloads the file after the
+/// first picture and hands it to [`set_noto_color_emoji`]. Until then egui's one-colour emoji
+/// stand in.
+#[cfg(any(target_arch = "wasm32", test))]
+static FETCHED_EMOJI: OnceLock<Vec<u8>> = OnceLock::new();
+
+/// The colour emoji font, once it is here.
+#[cfg_attr(not(target_arch = "wasm32"), expect(clippy::unnecessary_wraps))]
+fn color_emoji() -> Option<&'static [u8]> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Some(noto_color_emoji())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        FETCHED_EMOJI.get().map(Vec::as_slice)
+    }
+}
+
+/// Takes the downloaded `Noto-COLRv1.ttf.br`. Returns false when it is not the file this build was
+/// made with; the next [`install`] then goes on without it.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn set_noto_color_emoji(packed: &[u8]) -> bool {
+    let Some(font) = decompress_exact(packed, NOTO_COLOR_EMOJI_LEN) else {
+        return false;
+    };
+    let _ = FETCHED_EMOJI.set(font);
+    true
+}
+
+/// Brotli data of exactly `expected` bytes, reading no more than that.
+fn decompress_exact(packed: &[u8], expected: usize) -> Option<Vec<u8>> {
     let mut decoded = Vec::with_capacity(expected);
     brotli_decompressor::Decompressor::new(packed, 4096)
+        .take(expected as u64 + 1)
         .read_to_end(&mut decoded)
-        .expect("bundled font is valid Brotli data");
-    assert_eq!(
-        decoded.len(),
-        expected,
-        "bundled font has its original size"
-    );
-    decoded
+        .ok()?;
+    (decoded.len() == expected).then_some(decoded)
+}
+
+/// Decodes a Brotli-compressed bundled font, checking the expected raw length.
+fn decompress(packed: &'static [u8], expected: usize) -> Vec<u8> {
+    decompress_exact(packed, expected).expect("bundled font is valid Brotli data")
 }
 
 /// The font name of Inter in [`definitions`].
@@ -113,10 +145,13 @@ pub fn definitions() -> FontDefinitions {
             })
             .into(),
     );
-    fonts.font_data.insert(
-        NOTO_COLOR_EMOJI_NAME.to_owned(),
-        FontData::from_static(noto_color_emoji()).into(),
-    );
+    let emoji = color_emoji();
+    if let Some(bytes) = emoji {
+        fonts.font_data.insert(
+            NOTO_COLOR_EMOJI_NAME.to_owned(),
+            FontData::from_static(bytes).into(),
+        );
+    }
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     proportional.insert(0, INTER.to_owned());
     // Keep egui's own icon face (`egui-icons`, for `egui::special_emojis`) ahead of colour emoji,
@@ -125,7 +160,9 @@ pub fn definitions() -> FontDefinitions {
         .iter()
         .position(|name| name == "NotoEmoji-Regular")
         .unwrap_or(proportional.len());
-    proportional.insert(at, NOTO_COLOR_EMOJI_NAME.to_owned());
+    if emoji.is_some() {
+        proportional.insert(at, NOTO_COLOR_EMOJI_NAME.to_owned());
+    }
     proportional.push(PHOSPHOR_NAME.to_owned());
     let mut semibold = proportional.clone();
     semibold.insert(0, INTER_SEMIBOLD_NAME.to_owned());
@@ -166,6 +203,17 @@ mod tests {
         for font in [phosphor(), noto_color_emoji()] {
             assert_eq!(&font[..4], &[0x00, 0x01, 0x00, 0x00], "not a TrueType font");
         }
+    }
+
+    #[test]
+    fn a_fetched_emoji_font_must_be_the_one_built_with() {
+        let packed = include_bytes!("../../assets/fonts/Noto-COLRv1.ttf.br");
+        assert!(!set_noto_color_emoji(b"<html>not found</html>"));
+        assert!(!set_noto_color_emoji(&packed[..packed.len() / 2]));
+        assert!(!set_noto_color_emoji(include_bytes!(
+            "../../assets/fonts/Phosphor.ttf.br"
+        )));
+        assert!(set_noto_color_emoji(packed));
     }
 
     #[test]

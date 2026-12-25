@@ -104,6 +104,8 @@ use platform::private_file;
 pub use platform::stored;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
+#[cfg(any(target_arch = "wasm32", test))]
+use platform::web_bridge;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
 use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
@@ -151,6 +153,8 @@ pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
+#[cfg(target_arch = "wasm32")]
+pub use web_bridge::{FromPage, ToPage, on_page, send};
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
@@ -356,6 +360,7 @@ struct WebApp {
 #[cfg(target_arch = "wasm32")]
 impl eframe::App for WebApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        web_bridge::before_pass(ctx, raw_input);
         self.back.before_pass(&mut self.inner, ctx, raw_input);
     }
 
@@ -370,6 +375,8 @@ impl eframe::App for WebApp {
             ctx.request_repaint();
         }
         eframe::App::logic(&mut self.inner, ctx, frame);
+        let (signed_in, unread) = self.inner.web_status();
+        web_bridge::follow(signed_in, unread);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -437,6 +444,7 @@ pub async fn launch_web(
                     prefs,
                     None,
                 );
+                web_bridge::setup(&cc.egui_ctx);
                 Ok(Box::new(WebApp {
                     inner,
                     model,

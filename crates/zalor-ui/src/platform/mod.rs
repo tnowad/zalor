@@ -21,7 +21,11 @@ pub(crate) mod private_file;
 pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod web_a11y;
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod web_bridge;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;

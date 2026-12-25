@@ -17,10 +17,10 @@
     <link data-trunk rel="copy-file" href="../../packaging/icons/png/512x512.png" />
     <meta name="description" content="zalor — the Zalo client's web demo (scripted fake backend, no account)." />
     <title>zalor — web demo</title>
-    <!-- `data-wasm-opt="0"` skips the optional binaryen pass: its bundled wasm-opt (v131) rejects
-         the newer wasm features (bulk memory, non-trapping float-to-int) that rustc emits. The
-         release LLVM build is already optimized, so this only forgoes a small extra size win. -->
-    <link data-trunk rel="rust" data-wasm-opt="0" />
+    <!-- Release builds use the size-first `web` profile (root Cargo.toml) and binaryen, which is
+         told about the features rustc emits and drops the name section. -->
+    <link data-trunk rel="rust" data-cargo-profile-release="web" data-wasm-opt="s"
+        data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue --strip-debug --strip-producers" />
     <style>
         /* Allow the canvas to fill the entire page. The browser must not scroll, zoom, bounce or
            pull to refresh: every touch, the pinch included, goes to the app. */
