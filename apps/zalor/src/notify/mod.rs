@@ -214,14 +214,6 @@ fn run(
                 coalescer.clear();
                 Vec::new()
             }
-            Some(Msg::AccountChanged) => {
-                coalescer.clear();
-                unread = Arc::from([]);
-                toaster.ring(None);
-                toaster.close_all();
-                on_screen.clear();
-                Vec::new()
-            }
             Some(Msg::Unread(convs)) => {
                 let read = newly_read(&unread, &convs);
                 unread = convs;
@@ -240,7 +232,8 @@ fn run(
                 }
                 Vec::new()
             }
-            Some(Msg::SignedOut) => {
+            // Nothing of an account that is gone or left stays on screen.
+            Some(Msg::SignedOut | Msg::AccountChanged) => {
                 coalescer.clear();
                 toaster.ring(None);
                 toaster.close_all();

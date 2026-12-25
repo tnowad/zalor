@@ -940,15 +940,7 @@ impl UiApp {
             self.end_frame(ui, started, lock_wait);
             return;
         }
-        if self.restored_lock_gate(ui, &mut core) {
-            core.set_in_view(false);
-            drop(core);
-            self.end_frame(ui, started, lock_wait);
-            return;
-        }
-        if core.state().switching_accounts() {
-            // Nothing of the account that is being left is shown or typed into.
-            accounts::switching_screen(ui);
+        if self.gate_after_lock(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -1008,6 +1000,20 @@ impl UiApp {
         self.popouts.show_main_for_dialogs(ui.ctx());
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// Whether something else than the window's screens is up, past the app lock.
+    fn gate_after_lock(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        if self.restored_lock_gate(ui, core) {
+            core.set_in_view(false);
+            return true;
+        }
+        // Nothing of the account that is being left is shown or typed into.
+        let switching = core.state().switching_accounts();
+        if switching {
+            accounts::switching_screen(ui);
+        }
+        switching
     }
 
     /// The desktop's media controls: applies their keys and says what is on.
