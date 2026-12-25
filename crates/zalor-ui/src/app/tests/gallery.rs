@@ -2,7 +2,8 @@
 
 use zalor_model::app_lock::{LockEntry, LockStore};
 use zalor_model::gallery::{
-    GalleryCommand, GalleryEvent, GalleryItem, GalleryKind, SimilarGroup, SimilarPicture,
+    Checked, GalleryCommand, GalleryEvent, GalleryIndex, GalleryItem, GalleryKind, SimilarGroup,
+    SimilarPicture,
 };
 use zalor_model::list_actions::ListEvent;
 use zalor_model::sharing::SharingEvent;
@@ -115,8 +116,32 @@ fn delete_first(s: &mut Screen) {
     s.frame(vec![key(true), key(false)]);
     s.settle();
     s.click("Delete");
+    answer_check(s);
     // The dialog's button, painted above the bar's.
     s.click("Delete");
+}
+
+/// The client's answer to what the dialog asked: everything can be done.
+fn answer_check(s: &mut Screen) {
+    s.settle();
+    let asked = sent(s).into_iter().find_map(|c| match c {
+        GalleryCommand::Check { picks } => Some(picks),
+        _ => None,
+    });
+    let asked = asked
+        .expect("the dialog asks what can be done")
+        .into_iter()
+        .flat_map(|(c, msgs)| msgs.into_iter().map(move |m| (c.clone(), m)))
+        .collect();
+    s.rig
+        .events
+        .send(ClientEvent::Gallery(GalleryEvent::Checked(Box::new(
+            Checked {
+                asked,
+                ..Checked::default()
+            },
+        ))));
+    s.settle();
 }
 
 #[test]
@@ -128,7 +153,7 @@ fn opening_reads_the_history_once_and_lists_every_chat() {
     s.rig
         .events
         .send(ClientEvent::Gallery(GalleryEvent::Loaded {
-            items: vec![GalleryItem {
+            index: Box::new(GalleryIndex::from_items(vec![GalleryItem {
                 conv: ConvId::new(CONV),
                 msg: MsgId::new("old"),
                 part: 0,
@@ -141,7 +166,7 @@ fn opening_reads_the_history_once_and_lists_every_chat() {
                 full: None,
                 size: 3,
                 ttl: 0,
-            }],
+            }])),
             truncated: false,
         }));
     s.settle();
@@ -248,7 +273,7 @@ fn signing_out_forgets_the_gallery_and_sends_nothing_later() {
     s.rig
         .events
         .send(ClientEvent::Gallery(GalleryEvent::Loaded {
-            items: Vec::new(),
+            index: Box::default(),
             truncated: true,
         }));
     s.settle();
@@ -346,7 +371,7 @@ fn gallery_perf() {
     s.rig
         .events
         .send(ClientEvent::Gallery(GalleryEvent::Loaded {
-            items,
+            index: Box::new(GalleryIndex::from_items(items)),
             truncated: false,
         }));
     time("answer taken in and listed", &mut s);

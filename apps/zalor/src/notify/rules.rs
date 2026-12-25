@@ -69,6 +69,17 @@ pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> b
     rules(settings, clock).call_allowed(notice, clock.now_ms)
 }
 
+/// Whether the gallery's daily note may show now: notifications on, not busy, no do not
+/// disturb of any kind, and in the day, not as soon as the date turns.
+pub fn on_this_day_allowed(settings: &Settings, busy: bool, clock: Clock) -> bool {
+    let rules = rules(settings, clock);
+    rules.enabled
+        && !busy
+        && !rules.paused
+        && !rules.dnd.active_at(clock.minute_of_day)
+        && (9 * 60..21 * 60).contains(&clock.minute_of_day)
+}
+
 /// The sound to loop for a call. The ringtone follows the call notifications and the sound
 /// switch (and a muted group stays silent); the ringback of our own call always plays.
 pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Option<Tone> {
@@ -88,6 +99,26 @@ pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Optio
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_daily_note_waits_for_the_day_and_for_quiet_to_end() {
+        let mut settings = Settings::default();
+        settings.notifications = true;
+        settings.dnd.enabled = false;
+        let noon = Clock {
+            now_ms: 1_000,
+            minute_of_day: 12 * 60,
+        };
+        assert!(on_this_day_allowed(&settings, false, noon));
+        assert!(!on_this_day_allowed(&settings, true, noon), "busy");
+        let night = Clock {
+            minute_of_day: 1,
+            ..noon
+        };
+        assert!(!on_this_day_allowed(&settings, false, night));
+        settings.dnd_until_ms = 2_000;
+        assert!(!on_this_day_allowed(&settings, false, noon));
+    }
+
     use zalor_ui::{CallNotice, CallTone, NoticeKind, ShellStatus};
 
     use super::*;

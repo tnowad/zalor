@@ -93,7 +93,7 @@ pub(super) fn show(
 ) {
     let memories = !page.view.memories.is_empty() && !page.selecting;
     if page.view.items.is_empty() && !memories {
-        if state.gallery().loading() {
+        if state.gallery().loading() || page.asked.is_some() {
             crate::components::loading::show(ui, Some(t("gal.loading")));
         } else {
             EmptyState::new(t("gal.empty"))
@@ -119,9 +119,8 @@ pub(super) fn show(
         let held = page
             .grid
             .layout
-            .rows
-            .get(page.grid.layout.row_at(page.grid.offset));
-        let held = held.and_then(|r| match &r.kind {
+            .row(page.grid.layout.row_at(page.grid.offset));
+        let held = held.and_then(|r| match r.kind {
             RowKind::Items(i) if page.grid.offset > 0.5 => Some(i.start),
             _ => None,
         });
@@ -135,13 +134,7 @@ pub(super) fn show(
         if let Some(item) = held
             && page.grid.jump.is_none()
         {
-            page.grid.jump = page
-                .grid
-                .layout
-                .rows
-                .iter()
-                .find(|r| matches!(&r.kind, RowKind::Items(i) if i.contains(&item)))
-                .map(|r| r.top);
+            page.grid.jump = page.grid.layout.top_of_item(item);
         }
         page.grid.made = Some(made);
     }
@@ -189,16 +182,16 @@ fn rows(
     let list = page.filter.is_list();
     let (origin, width) = (ui.min_rect().min, ui.max_rect().width());
     let mut wanted = 0;
-    for row in layout.rows.iter().skip(layout.row_at(seen.min.y)) {
+    for row in (layout.row_at(seen.min.y)..).map_while(|at| layout.row(at)) {
         if row.top >= seen.max.y {
             break;
         }
         let rect = Rect::from_min_size(origin + vec2(0.0, row.top), vec2(width, row.height));
-        match &row.kind {
+        match row.kind {
             RowKind::Memories => memory_strip(page, ui, state, rect, out),
-            RowKind::Heading(m) => heading(ui, &page.view.months[*m], rect),
+            RowKind::Heading(m) => heading(ui, &page.view.months[m], rect),
             RowKind::Items(items) => {
-                for (col, at) in items.clone().enumerate() {
+                for (col, at) in items.enumerate() {
                     #[expect(clippy::cast_precision_loss, reason = "a few columns")]
                     let cell = if list {
                         rect
@@ -308,16 +301,8 @@ fn gestures(page: &mut Gallery, ui: &mut Ui, layout: &Layout, origin: Pos2) {
     let at = pos - origin;
     if let (Some(drag), Some(to)) = (&page.grid.drag, layout.item_near(at.x, at.y)) {
         let (from, to) = (drag.anchor.min(to), drag.anchor.max(to));
-        let mut selection = drag.base.clone();
-        selection.extend(
-            page.view
-                .items
-                .iter()
-                .skip(from)
-                .take(to + 1 - from)
-                .map(|i| view::key(i)),
-        );
-        page.selection = selection;
+        page.selection.clone_from(&drag.base);
+        page.select(ui.ctx(), from..to + 1);
     }
     // At an edge the list moves under the pointer.
     let edge = 40.0;
@@ -572,6 +557,10 @@ fn tile(
     let Some(item) = page.view.items.get(at).cloned() else {
         return;
     };
+    // It left after this list was made: its place stays until the next one.
+    if !page.alive(state, &item) {
+        return;
+    }
     let p = theme::palette(ui);
     let key = view::key(&item);
     let on = page.selection.contains(&key);
@@ -616,12 +605,11 @@ fn clicked(
     if shift && let Some(anchor) = page.grid.anchor {
         page.selecting = true;
         let (from, to) = (anchor.min(at), anchor.max(at));
-        let range = page.view.items.iter().skip(from).take(to + 1 - from);
-        page.selection.extend(range.map(|i| view::key(i)));
+        page.select(ui.ctx(), from..to + 1);
     } else if page.selecting || command || shift {
         page.selecting = true;
         if !page.selection.remove(&key) {
-            page.selection.insert(key);
+            page.select(ui.ctx(), at..at + 1);
         }
         page.grid.anchor = Some(at);
     } else {
@@ -660,7 +648,9 @@ fn open(page: &Gallery, state: &State, at: usize, item: &GalleryItem, out: &mut 
                 .skip(from)
                 .take(2 * AROUND + 1)
                 .filter(|(_, i)| {
-                    i.kind == GalleryKind::Photo && zalor_model::links::is_zalo_media(&i.url)
+                    i.kind == GalleryKind::Photo
+                        && zalor_model::links::is_zalo_media(&i.url)
+                        && page.alive(state, i)
                 })
                 .filter_map(|(n, i)| {
                     let origin = origin(state, i);
@@ -754,7 +744,13 @@ fn memory_strip(page: &mut Gallery, ui: &mut Ui, state: &State, rect: Rect, out:
         rect.min + vec2(space::L, 32.0),
         vec2(rect.width() - 2.0 * space::L, MEMORY + 8.0),
     );
-    let memories = page.view.memories.clone();
+    let memories: Vec<_> = page
+        .view
+        .memories
+        .iter()
+        .filter(|i| page.alive(state, i))
+        .cloned()
+        .collect();
     let mut child = ui.new_child(UiBuilder::new().max_rect(room));
     let scrolled = ScrollArea::horizontal()
         .id_salt("gallery-memories")
@@ -821,7 +817,7 @@ fn scrubber(page: &mut Gallery, ui: &mut Ui, layout: &Layout, strip: Rect, view_
     let hit = Rect::from_min_max(pos2(strip.max.x - reach, strip.min.y), strip.max);
     let response = ui.interact(hit, id, Sense::click_and_drag());
     let offset = page.grid.offset.min(most);
-    let month = layout.month_at(&page.view.months, offset);
+    let month = layout.month_at(offset);
     let words = month.map_or_else(String::new, |m| month_name(&page.view.months[m]));
     response.widget_info(|| {
         WidgetInfo::slider(

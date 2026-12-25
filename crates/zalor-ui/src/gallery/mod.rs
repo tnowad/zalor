@@ -6,6 +6,7 @@ mod grid;
 mod prefs;
 mod similar_ui;
 mod view;
+mod worker;
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
@@ -17,6 +18,7 @@ use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 pub use prefs::GalleryPrefs;
 use view::{Filter, ItemKey, When};
 
+use crate::CopyGroup;
 use crate::components::button::Button;
 use crate::components::dropdown::Dropdown;
 use crate::components::icon_button::IconButton;
@@ -30,6 +32,10 @@ use crate::{icons, theme, time_fmt};
 pub(crate) const UNDO_SECONDS: f64 = 5.0;
 /// From this many items, arrivals are listed at most once a second.
 const LONG: usize = 20_000;
+/// The most items selected at once: what is done with them is shown and checked every frame.
+const MAX_SELECT: usize = 500;
+/// No message has more items than this (its links).
+const MAX_PARTS: u8 = 8;
 /// The most messages saved in one go.
 const MAX_SAVE: usize = 200;
 /// Below this width the filters are behind a button.
@@ -49,6 +55,10 @@ pub(crate) enum Action {
     DeleteForMe(Vec<(ConvId, MsgId)>),
     /// Remove the downloaded files of these addresses; the messages stay.
     RemoveCopies(Vec<String>),
+    /// Ask what of these messages can be deleted and forwarded.
+    Check(Vec<(ConvId, MsgId)>),
+    /// Duplicates from the review, to be looked at again where they are deleted.
+    RemoveLookalikes(Vec<CopyGroup>),
     FindSimilar,
     CloseSimilar,
     View(Vec<ViewerItem>, usize),
@@ -80,6 +90,7 @@ struct Pending {
 /// What a list was built from.
 #[derive(Clone, PartialEq)]
 struct Built {
+    account: Option<UserId>,
     revision: u64,
     removals: u64,
     filter: Filter,
@@ -98,6 +109,19 @@ pub(crate) struct Gallery {
     built_at: i64,
     /// Arrivals wait to be listed.
     late: bool,
+    /// What the worker was last asked for and has not answered.
+    asked: Option<Built>,
+    lists: worker::Worker<(Built, view::View)>,
+    /// Something left or was hidden since the list on screen was made.
+    stale: bool,
+    /// "On this day" is counted for the notification: for whom and when.
+    counts: worker::Worker<(UserId, i64, usize)>,
+    counted: Option<(UserId, i64)>,
+    count: Option<usize>,
+    /// The messages the open dialog has asked about.
+    checking: Option<Vec<(ConvId, MsgId)>>,
+    /// The list of chats that block sharing has been asked for.
+    pub(crate) sharing_asked: bool,
     grid: grid::Grid,
     selection: BTreeSet<ItemKey>,
     selecting: bool,
@@ -106,6 +130,8 @@ pub(crate) struct Gallery {
     similar: similar_ui::Review,
     pending: Option<Pending>,
     undo: bool,
+    /// The window is going away: the held deletion is done now.
+    flush: bool,
     toast: Toast,
     /// [`Cx::notifications`], for the choices dialog.
     notifications: bool,
@@ -143,22 +169,34 @@ impl Gallery {
         self.similar.open();
     }
 
+    /// Do not wait out the held deletion: what was shown as deleted must not come back
+    /// because the window was closed. Acted on by the next [`Self::drive`].
+    pub(crate) fn flush(&mut self) {
+        self.flush = self.pending.is_some();
+    }
+
     pub(crate) fn drive(&mut self, ctx: &Context, state: &State, locked: bool) -> Option<Action> {
+        // What is being made when the app locks is thrown away, and made again after.
+        if locked && (self.asked.is_some() || self.built.is_some()) {
+            self.lists = worker::Worker::default();
+            self.counts = worker::Worker::default();
+            (self.asked, self.built, self.counted) = (None, None, None);
+        }
         let account = state.account().map(|a| &a.user_id);
         let pending = self.pending.as_ref()?;
         if std::mem::take(&mut self.undo) || locked || account != Some(&pending.account) {
             if let Some(Pending {
-                what: Action::RemoveCopies(urls),
+                what: Action::RemoveLookalikes(groups),
                 ..
             }) = self.pending.take()
             {
-                self.similar.restored(&urls);
+                self.similar.restored(&removed_by(&groups));
             }
             ctx.request_repaint();
             return None;
         }
         let left = pending.due - ctx.input(|i| i.time);
-        if left > 0.0 {
+        if left > 0.0 && !std::mem::take(&mut self.flush) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             return None;
         }
@@ -187,13 +225,13 @@ impl Gallery {
         self.built = None;
     }
 
-    /// Builds the list again when something it shows changed.
-    fn refresh(&mut self, state: &State, prefs: &GalleryPrefs, now: i64) {
+    fn wanted(&self, state: &State, prefs: &GalleryPrefs, now: i64) -> Built {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for c in state.conversations() {
             (c.id.as_str(), state.is_hidden(&c.id)).hash(&mut hasher);
         }
-        let built = Built {
+        Built {
+            account: state.account().map(|a| a.user_id.clone()),
             revision: state.gallery().revision(),
             removals: state.gallery().removals(),
             filter: self.filter.clone(),
@@ -201,30 +239,87 @@ impl Gallery {
             pending: self.pending.as_ref().map_or(0, |p| p.hidden.len()),
             prefs: prefs.clone(),
             day: day_number(now),
-        };
+        }
+    }
+
+    /// Takes in a list the worker has made, and asks for another when something it shows
+    /// changed. The one on screen stays until then.
+    fn refresh(&mut self, ctx: &Context, state: &State, prefs: &GalleryPrefs, now: i64) {
+        let want = self.wanted(state, prefs, now);
+        self.ask(ctx, state, &want, now);
+        // Without a thread the answer is there already.
+        if let Some((built, view)) = self.lists.poll() {
+            self.take(&want, built, view);
+            self.ask(ctx, state, &want, now);
+        }
+        // What is on screen may hold what has left: it is passed over when drawn.
+        self.stale = self.built.as_ref().is_none_or(|b| {
+            b.account != want.account
+                || b.removals != want.removals
+                || b.chats != want.chats
+                || b.pending != want.pending
+        });
+    }
+
+    fn ask(&mut self, ctx: &Context, state: &State, want: &Built, now: i64) {
         let over = self.view.expires.is_some_and(|at| at <= now);
-        if !over && self.built.as_ref() == Some(&built) {
+        if !over && self.built.as_ref() == Some(want) {
             return;
         }
-        // Listing a very long gallery takes a few frames' time: a burst of new messages is
-        // listed once a second. Anything that takes something away is not put off.
-        let only_more = self.built.as_ref().is_some_and(|old| {
+        // While one is on its way, only what makes it useless is worth a newer one.
+        let only_more = |old: &Built| {
             Built {
-                revision: built.revision,
+                revision: want.revision,
                 ..old.clone()
-            } == built
-        });
-        if !over && only_more && self.view.items.len() > LONG && now < self.built_at + 1_000 {
+            } == *want
+        };
+        if self.asked.as_ref().is_some_and(&only_more) {
+            return;
+        }
+        // A burst of new messages in a very long gallery is listed once a second.
+        if !over
+            && self.built.as_ref().is_some_and(only_more)
+            && self.view.items.len() > LONG
+            && now < self.built_at + 1_000
+        {
             self.late = true;
             return;
         }
         self.built_at = now;
         self.late = false;
-        let none = BTreeSet::new();
-        let hidden = self.pending.as_ref().map_or(&none, |p| &p.hidden);
-        let keep = |i: &GalleryItem| prefs.brings_up(i);
-        let memories: Option<&dyn Fn(&GalleryItem) -> bool> = prefs.on_this_day.then_some(&keep);
-        self.view = view::build(state, &built.filter, now, hidden, memories);
+        self.asked = Some(want.clone());
+        let snapshot = state.gallery_snapshot();
+        let hidden = self
+            .pending
+            .as_ref()
+            .map_or_else(BTreeSet::new, |p| p.hidden.clone());
+        let built = want.clone();
+        let ctx = ctx.clone();
+        self.lists.send(Box::new(move || {
+            let prefs = &built.prefs;
+            let memories = prefs.on_this_day.then_some(prefs);
+            let view = view::build(&snapshot, &built.filter, now, &hidden, memories);
+            ctx.request_repaint();
+            (built, view)
+        }));
+    }
+
+    /// Shows the list made from `built`, unless what is wanted now differs by more than new
+    /// arrivals: then it is thrown away.
+    fn take(&mut self, want: &Built, built: Built, view: view::View) {
+        if self.asked.as_ref() == Some(&built) {
+            self.asked = None;
+        }
+        let useful = Built {
+            revision: want.revision,
+            ..built.clone()
+        } == *want;
+        if !useful {
+            self.lists.free((built, view));
+            return;
+        }
+        let old = std::mem::replace(&mut self.view, view);
+        self.lists.free((built.clone(), old));
         // What a filter no longer offers is not filtered by.
         if self
             .filter
@@ -233,16 +328,56 @@ impl Gallery {
             .is_some_and(|c| !self.view.chats.contains(c))
         {
             self.filter.chat = None;
-            self.built = None;
-            return self.refresh(state, prefs, now);
         }
         // What is out of sight is not acted on.
-        if !self.selection.is_empty() {
-            let shown: BTreeSet<ItemKey> = self.view.items.iter().map(|i| view::key(i)).collect();
-            self.selection.retain(|k| shown.contains(k));
-        }
+        let positions = &self.view.positions;
+        self.selection.retain(|k| positions.contains_key(k));
         self.grid.changed();
         self.built = Some(built);
+    }
+
+    /// Whether an item of the list on screen may still be drawn and acted on.
+    fn alive(&self, state: &State, item: &GalleryItem) -> bool {
+        !self.stale
+            || (state.gallery_chat_shown(&item.conv)
+                && state.gallery().holds(item)
+                && !item.expired(crate::time_fmt::now().millis())
+                && self
+                    .pending
+                    .as_ref()
+                    .is_none_or(|p| !p.hidden.contains(&view::key(item))))
+    }
+
+    /// The count for the day's notification, once the worker has it; `today` is asked for once.
+    pub(crate) fn count_memories(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        prefs: &GalleryPrefs,
+        now: i64,
+    ) -> Option<usize> {
+        let account = state.account()?.user_id.clone();
+        let today = day_number(now);
+        if self.counted.as_ref() != Some(&(account.clone(), today)) {
+            self.counted = Some((account.clone(), today));
+            self.count = None;
+            let (snapshot, prefs, ctx) = (state.gallery_snapshot(), prefs.clone(), ctx.clone());
+            let whose = account.clone();
+            self.counts.send(Box::new(move || {
+                let filter = Filter::default();
+                let none = BTreeSet::new();
+                let view = view::build(&snapshot, &filter, now, &none, Some(&prefs));
+                ctx.request_repaint();
+                (whose, today, view.memories.len())
+            }));
+        }
+        if let Some((whose, day, count)) = self.counts.poll()
+            && whose == account
+            && day == today
+        {
+            self.count = Some(count);
+        }
+        self.count
     }
 
     pub(crate) fn show(
@@ -254,7 +389,7 @@ impl Gallery {
     ) -> Vec<Action> {
         let mut out = Vec::new();
         self.notifications = cx.notifications;
-        self.refresh(state, prefs, cx.now);
+        self.refresh(ui.ctx(), state, prefs, cx.now);
         if let Some(e) = self.view.expires {
             let left = u64::try_from(e - cx.now).unwrap_or(0).min(60_000);
             ui.ctx()
@@ -268,7 +403,10 @@ impl Gallery {
         egui::Frame::new().fill(p.page_bg).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             if self.similar.open {
-                self.similar.show(ui, state, &self.view, &mut out);
+                self.undo_bar(ui);
+                if let Some(groups) = self.similar.show(ui, state, &self.view, &mut out) {
+                    self.dialog = Some(dialogs::Dialog::RemoveLookalikes(groups));
+                }
                 return;
             }
             egui::Frame::new()
@@ -290,7 +428,8 @@ impl Gallery {
             return;
         }
         if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
-            self.selection = self.view.items.iter().map(|i| view::key(i)).collect();
+            self.selection.clear();
+            self.select(ui.ctx(), 0..self.view.items.len());
         }
     }
 
@@ -302,6 +441,10 @@ impl Gallery {
         let words = match &pending.what {
             Action::DeleteForMe(picks) => tf("gal.deleting", &[("n", &picks.len().to_string())]),
             Action::RemoveCopies(urls) => tf("gal.removing", &[("n", &urls.len().to_string())]),
+            Action::RemoveLookalikes(groups) => tf(
+                "gal.removing",
+                &[("n", &removed_by(groups).len().to_string())],
+            ),
             _ => return,
         };
         ui.horizontal_wrapped(|ui| {
@@ -334,7 +477,7 @@ impl Gallery {
                     .font(theme::semibold(text::LARGE))
                     .color(p.text),
             );
-            let count = if state.gallery().loading() {
+            let count = if state.gallery().loading() || self.stale {
                 t("gal.loading").to_owned()
             } else {
                 tf("gal.count", &[("n", &self.view.items.len().to_string())])
@@ -413,6 +556,7 @@ impl Gallery {
             chats.extend(
                 view::by_name(&self.view.chats, |c| chat_name(state, c))
                     .into_iter()
+                    .filter(|(c, _)| state.gallery_chat_shown(c))
                     .map(|(c, n)| (Some(c), n)),
             );
             if Dropdown::new("gal-chat", t("gal.chat")).width(width).show(
@@ -426,6 +570,7 @@ impl Gallery {
             senders.extend(
                 view::by_name(&self.view.senders, |u| sender_name(state, u))
                     .into_iter()
+                    .filter(|_| !self.stale)
                     .map(|(u, n)| (Some(u), n)),
             );
             if Dropdown::new("gal-sender", t("gal.sender"))
@@ -457,21 +602,40 @@ impl Gallery {
         });
     }
 
-    fn selected(&self) -> Vec<&std::sync::Arc<GalleryItem>> {
-        self.view
-            .items
+    /// What is selected, in the order of the list.
+    fn selected(&self, state: &State) -> Vec<&std::sync::Arc<GalleryItem>> {
+        let mut at: Vec<usize> = self
+            .selection
             .iter()
-            .filter(|i| self.selection.contains(&view::key(i)))
+            .filter_map(|k| self.view.positions.get(k).copied())
+            .collect();
+        at.sort_unstable();
+        at.into_iter()
+            .filter_map(|at| self.view.items.get(at))
+            .filter(|i| self.alive(state, i))
             .collect()
+    }
+
+    /// Adds these items of the list to the selection, up to [`MAX_SELECT`].
+    fn select(&mut self, ctx: &Context, items: std::ops::Range<usize>) {
+        let count = items.len();
+        for item in self.view.items.iter().skip(items.start).take(count) {
+            if self.selection.len() >= MAX_SELECT {
+                self.too_many(ctx, MAX_SELECT);
+                break;
+            }
+            self.selection.insert(view::key(item));
+        }
     }
 
     fn selection_bar(&mut self, ui: &mut Ui, state: &State, cx: Cx, out: &mut Vec<Action>) {
         let p = theme::palette(ui);
-        let picked = self.selected();
+        let picked = self.selected(state);
         let n = picked.len();
         let picks = messages(&picked);
         let saves = saves(state, &picked);
         let blocked = picked.iter().any(|i| state.sharing_blocked(&i.conv));
+        let known = state.sharing_read() == Some(true);
         let urls: Vec<String> = copies_of(&picked);
         let single = (picks.len() == 1).then(|| picks[0].clone());
         let ctx = ui.ctx().clone();
@@ -499,7 +663,7 @@ impl Gallery {
                 }
             }
             if Button::secondary(t("chat.forward"))
-                .enabled(!picks.is_empty() && !blocked)
+                .enabled(!picks.is_empty() && !blocked && known)
                 .show(ui)
                 .clicked()
             {
@@ -535,9 +699,14 @@ impl Gallery {
                 }
             }
         });
-        if blocked {
+        if blocked || !known {
+            let why = if known {
+                "gal.blocked"
+            } else {
+                "gal.sharing_unknown"
+            };
             ui.label(
-                RichText::new(t("gal.blocked"))
+                RichText::new(t(why))
                     .size(text::CAPTION)
                     .color(p.text_secondary),
             );
@@ -553,13 +722,10 @@ impl Gallery {
 
     /// Every item of the messages `picks`, to take out of sight while their deletion waits.
     fn parts_of(&self, picks: &[(ConvId, MsgId)]) -> BTreeSet<ItemKey> {
-        let wanted: std::collections::HashSet<(&ConvId, &MsgId)> =
-            picks.iter().map(|(c, m)| (c, m)).collect();
-        self.view
-            .items
+        picks
             .iter()
-            .filter(|i| wanted.contains(&(&i.conv, &i.msg)))
-            .map(|i| view::key(i))
+            .flat_map(|(c, m)| (0..=MAX_PARTS).map(move |part| (c.clone(), m.clone(), part)))
+            .filter(|k| self.view.positions.contains_key(k))
             .collect()
     }
 }
@@ -591,7 +757,9 @@ fn saves(state: &State, picked: &[&std::sync::Arc<GalleryItem>]) -> Vec<(String,
 pub(crate) fn may_save(state: &State, item: &GalleryItem) -> bool {
     match item.kind {
         GalleryKind::Link => false,
-        GalleryKind::Photo | GalleryKind::Video => !state.sharing_blocked(&item.conv),
+        GalleryKind::Photo | GalleryKind::Video => {
+            state.sharing_read() == Some(true) && !state.sharing_blocked(&item.conv)
+        }
         GalleryKind::File | GalleryKind::Voice => true,
     }
 }
@@ -619,6 +787,14 @@ fn file_name(item: &GalleryItem) -> String {
         GalleryKind::File if !item.name.trim().is_empty() => item.name.clone(),
         _ => fallback.to_owned(),
     }
+}
+
+/// Every address the groups would remove.
+fn removed_by(groups: &[CopyGroup]) -> Vec<String> {
+    groups
+        .iter()
+        .flat_map(|g| g.remove.iter().cloned())
+        .collect()
 }
 
 pub(crate) fn kind_key(kind: GalleryKind) -> &'static str {
@@ -650,10 +826,11 @@ pub(crate) fn date_text(ts: Timestamp) -> String {
 }
 
 /// How many pictures "On this day" has at `now`.
+#[cfg(test)]
 pub(crate) fn memories(state: &State, prefs: &GalleryPrefs, now: i64) -> usize {
-    let keep = |i: &GalleryItem| prefs.brings_up(i);
     let filter = Filter::default();
-    view::build(state, &filter, now, &BTreeSet::new(), Some(&keep))
+    let snapshot = state.gallery_snapshot();
+    view::build(&snapshot, &filter, now, &BTreeSet::new(), Some(prefs))
         .memories
         .len()
 }
@@ -709,7 +886,7 @@ mod finger_tests {
             })
             .collect();
         core.apply(ClientEvent::Gallery(GalleryEvent::Loaded {
-            items,
+            index: Box::new(zalor_model::gallery::GalleryIndex::from_items(items)),
             truncated: false,
         }));
         let cx = Cx {

@@ -72,7 +72,7 @@ fn newest_first_and_a_removed_message_never_comes_back() {
         &photo("https://a/2"),
         0,
     );
-    g.take_loaded(late, false);
+    g.take_loaded(GalleryIndex::from_items(late), false);
     assert_eq!(ids(&g), ["3", "1"]);
     g.drop_chat(&conv("u:1"), Timestamp(10));
     assert_eq!(ids(&g), ["3"]);

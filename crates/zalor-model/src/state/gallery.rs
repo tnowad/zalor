@@ -2,7 +2,9 @@
 
 use super::State;
 use super::history_log::HistoryOp;
-use crate::gallery::{Gallery, GalleryCommand, GalleryEvent, GalleryItem, items_of};
+use crate::gallery::{
+    Gallery, GalleryCommand, GalleryEvent, GalleryItem, GallerySnapshot, items_of,
+};
 use crate::{Command, ConvId, DeliveryStatus, MsgId};
 
 /// The most messages forwarded or deleted in one go.
@@ -73,6 +75,10 @@ impl State {
         note: &str,
     ) -> Option<Command> {
         self.account()?;
+        // Until the list of chats that block sharing is read, any of them may be one.
+        if self.sharing_read() != Some(true) {
+            return None;
+        }
         let picks = self.gallery_picks(picks, |s, conv| !s.sharing_blocked(conv));
         let targets: Vec<ConvId> = targets
             .iter()
@@ -87,6 +93,14 @@ impl State {
                 note: (!note.is_empty()).then(|| note.to_owned()),
             })
         })
+    }
+
+    /// Asks which of `picks` can be deleted and forwarded.
+    pub fn gallery_check(&mut self, picks: &[(ConvId, MsgId)]) -> Option<Command> {
+        self.account()?;
+        self.gallery.forget_checked();
+        let picks = self.gallery_picks(picks, |_, _| true);
+        (!picks.is_empty()).then_some(Command::Gallery(GalleryCommand::Check { picks }))
     }
 
     /// The command to delete `picks` for this account only.
@@ -135,6 +149,17 @@ impl State {
         })
     }
 
+    /// A copy to make a list from elsewhere; its cost is in the chats, not the items.
+    pub fn gallery_snapshot(&self) -> GallerySnapshot {
+        let shown = self
+            .conversations
+            .keys()
+            .filter(|c| !self.is_hidden(c))
+            .cloned()
+            .collect();
+        self.gallery.snapshot(shown)
+    }
+
     /// Whether the gallery may show anything of `conv`.
     pub fn gallery_chat_shown(&self, conv: &ConvId) -> bool {
         self.conversations.contains_key(conv) && !self.is_hidden(conv)
@@ -146,9 +171,10 @@ impl State {
             return;
         }
         match event {
-            GalleryEvent::Loaded { items, truncated } => {
-                self.gallery.take_loaded(items, truncated);
+            GalleryEvent::Loaded { index, truncated } => {
+                self.gallery.take_loaded(*index, truncated);
             }
+            GalleryEvent::Checked(checked) => self.gallery.set_checked(*checked),
             GalleryEvent::Similar { groups, looked } => self.gallery.set_similar(groups, looked),
         }
     }

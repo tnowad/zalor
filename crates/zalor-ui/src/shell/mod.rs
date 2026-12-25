@@ -538,8 +538,11 @@ pub trait DesktopHooks {
     }
 
     /// Say that the gallery has photos from this day in earlier years. Only when the user
-    /// switched it on; a count alone. Must not block.
-    fn on_this_day(&mut self, _count: usize) {}
+    /// switched it on; a count alone. Must not block. `false` when this is not the moment
+    /// (do not disturb, busy mode, the night): it is asked again later.
+    fn on_this_day(&mut self, _count: usize, _busy: bool) -> bool {
+        false
+    }
 
     /// The app is about to exit.
     fn exiting(&mut self) {}

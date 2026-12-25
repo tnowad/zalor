@@ -4,13 +4,16 @@
 //! recalled, deleted or expired message leaves it at once. What may be shown is decided when it
 //! is read ([`crate::State::gallery_shown`]): hidden and unknown chats never are.
 
+mod index;
 mod similar;
+mod snapshot;
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub use index::GalleryIndex;
 pub use similar::{Fingerprint, NEAR_BITS, group_similar};
+pub use snapshot::GallerySnapshot;
 
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::{AttachmentKind, MessageBody};
@@ -70,15 +73,6 @@ impl GalleryItem {
     /// Whether its disappearing time is over at `now_ms`.
     pub fn expired(&self, now_ms: i64) -> bool {
         self.ttl > 0 && self.ts.millis().saturating_add(self.ttl) <= now_ms
-    }
-
-    fn key(&self) -> Key {
-        (
-            Reverse(self.ts.millis()),
-            self.conv.clone(),
-            self.msg.clone(),
-            self.part,
-        )
     }
 }
 
@@ -161,14 +155,28 @@ pub fn items_of(
     }
 }
 
+/// The answer to [`GalleryCommand::Check`].
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub asked: HashSet<(ConvId, MsgId)>,
+    pub no_delete: HashSet<(ConvId, MsgId)>,
+    pub no_forward: HashSet<(ConvId, MsgId)>,
+}
+
+zalo_redact::redacted_debug!(
+    struct Checked {}
+);
+
 /// What the client answers about the gallery.
 #[derive(Clone, PartialEq, Eq)]
 pub enum GalleryEvent {
     /// What the history on this device holds. `truncated`: older items were left out.
     Loaded {
-        items: Vec<GalleryItem>,
+        index: Box<GalleryIndex>,
         truncated: bool,
     },
+    /// Which of the messages asked about cannot be deleted or forwarded from here.
+    Checked(Box<Checked>),
     /// Groups of downloaded pictures that are the same or nearly the same.
     Similar {
         groups: Vec<SimilarGroup>,
@@ -180,6 +188,7 @@ pub enum GalleryEvent {
 zalo_redact::redacted_debug!(
     enum GalleryEvent {
         Loaded,
+        Checked,
         Similar,
     }
 );
@@ -189,6 +198,9 @@ zalo_redact::redacted_debug!(
 pub enum GalleryCommand {
     /// Read the history on this device.
     Load,
+    /// Whether these messages can be deleted and forwarded without asking Zalo for them first:
+    /// some are only text in the history on this device.
+    Check { picks: Vec<(ConvId, Vec<MsgId>)> },
     /// Look for duplicate and similar pictures among the downloaded files.
     FindSimilar,
     /// Forward these messages (per chat, oldest first) to `targets`.
@@ -204,6 +216,7 @@ pub enum GalleryCommand {
 zalo_redact::redacted_debug!(
     enum GalleryCommand {
         Load,
+        Check,
         FindSimilar,
         Forward,
         DeleteForMe,
@@ -236,9 +249,6 @@ pub struct SimilarGroup {
 
 zalo_redact::redacted_debug!(struct SimilarGroup { exact });
 
-/// Newest first.
-type Key = (Reverse<i64>, ConvId, MsgId, u8);
-
 /// The search for similar pictures.
 #[derive(Clone, Default)]
 enum Search {
@@ -251,13 +261,11 @@ enum Search {
 /// The index; lives in [`crate::State`].
 #[derive(Clone, Default)]
 pub struct Gallery {
-    items: BTreeMap<Key, Arc<GalleryItem>>,
-    /// A message's time and how many items it has.
-    by_msg: HashMap<(ConvId, MsgId), (i64, u8)>,
+    index: GalleryIndex,
     /// Recalled or deleted while the app runs: a read of the history must not bring it back.
     gone: HashSet<(ConvId, MsgId)>,
-    /// Deleted chats: nothing up to this time comes back.
-    dropped: HashMap<ConvId, i64>,
+    /// Deleted chats: nothing up to this time is shown or comes back.
+    dropped: Arc<HashMap<ConvId, i64>>,
     revision: u64,
     /// The changes that took something away.
     removals: u64,
@@ -266,6 +274,7 @@ pub struct Gallery {
     pub(crate) loading: bool,
     pub(crate) truncated: bool,
     similar: Search,
+    checked: Option<Arc<Checked>>,
 }
 
 impl Gallery {
@@ -290,17 +299,48 @@ impl Gallery {
     }
 
     pub fn len(&self) -> usize {
-        self.items.len()
+        self.index.sorted.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.index.sorted.len() == 0
     }
 
     /// Everything, newest first, hidden chats included: read through
     /// [`crate::State::gallery_shown`].
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Arc<GalleryItem>> {
-        self.items.values()
+        let dropped = &self.dropped;
+        self.index
+            .sorted
+            .iter()
+            .filter(move |i| !snapshot::dropped(dropped, i))
+    }
+
+    /// Whether this item is still here: a list made a while ago may hold one that left.
+    pub fn holds(&self, item: &GalleryItem) -> bool {
+        !snapshot::dropped(&self.dropped, item)
+            && self.index.get(&item.conv, &item.msg, item.part).is_some()
+    }
+
+    pub(crate) fn snapshot(&self, shown: HashSet<ConvId>) -> GallerySnapshot {
+        GallerySnapshot {
+            items: self.index.sorted.clone(),
+            dropped: self.dropped.clone(),
+            shown,
+        }
+    }
+
+    /// The last answer about what can be deleted and forwarded.
+    pub fn checked(&self) -> Option<&Checked> {
+        self.checked.as_deref()
+    }
+
+    pub(crate) fn set_checked(&mut self, checked: Checked) {
+        self.checked = Some(Arc::new(checked));
+    }
+
+    pub(crate) fn forget_checked(&mut self) {
+        self.checked = None;
     }
 
     /// The last search for similar pictures.
@@ -334,15 +374,9 @@ impl Gallery {
     }
 
     fn take_out(&mut self, conv: &ConvId, msg: &MsgId) -> bool {
-        let Some((ts, parts)) = self.by_msg.remove(&(conv.clone(), msg.clone())) else {
-            return false;
-        };
-        self.removals += 1;
-        for part in 0..parts {
-            self.items
-                .remove(&(Reverse(ts), conv.clone(), msg.clone(), part));
-        }
-        true
+        let taken = self.index.take(conv, msg);
+        self.removals += u64::from(taken);
+        taken
     }
 
     /// Takes a message's items in, in place of what it had.
@@ -353,52 +387,44 @@ impl Gallery {
         }
         let items: Vec<_> = items
             .into_iter()
-            .filter(|i| {
-                self.dropped
-                    .get(conv)
-                    .is_none_or(|up_to| i.ts.millis() > *up_to)
-            })
+            .filter(|i| !snapshot::dropped(&self.dropped, i))
             .collect();
         // Unchanged (a reaction, a receipt): nothing to redraw.
-        let same = self
-            .by_msg
-            .get(&key)
-            .is_some_and(|(_, n)| usize::from(*n) == items.len())
+        let had = self.index.by_msg.get(&key);
+        let same = had.is_some_and(|(_, n)| usize::from(*n) == items.len())
             && items
                 .iter()
-                .all(|i| self.items.get(&i.key()).is_some_and(|a| **a == *i));
-        if same || (items.is_empty() && !self.by_msg.contains_key(&key)) {
+                .all(|i| self.index.get(conv, msg, i.part).is_some_and(|a| **a == *i));
+        if same || (items.is_empty() && had.is_none()) {
             return;
         }
         self.take_out(conv, msg);
-        if let Some(first) = items.first() {
-            let parts = u8::try_from(items.len()).unwrap_or(u8::MAX);
-            self.by_msg.insert(key, (first.ts.millis(), parts));
-        }
-        for item in items {
-            self.items.insert(item.key(), Arc::new(item));
-        }
-        while self.items.len() > MAX_ITEMS {
-            if let Some((_, old)) = self.items.pop_last() {
-                self.by_msg.remove(&(old.conv.clone(), old.msg.clone()));
-                self.truncated = true;
-            }
+        self.index
+            .add(key, items.into_iter().map(Arc::new).collect());
+        while self.index.sorted.len() > MAX_ITEMS && self.index.drop_oldest() {
+            self.truncated = true;
         }
         self.revision += 1;
     }
 
-    /// What the history holds. A message already here (it is loaded, so newer) stays.
-    pub(crate) fn take_loaded(&mut self, mut items: Vec<GalleryItem>, truncated: bool) {
+    /// What the history holds. A message already here (it is loaded, so newer) stays. The
+    /// work is in what was here before, not in what comes.
+    pub(crate) fn take_loaded(&mut self, index: GalleryIndex, truncated: bool) {
         self.loading = false;
         self.truncated |= truncated;
-        items.sort_by(|a, b| (&a.conv, &a.msg, a.part).cmp(&(&b.conv, &b.msg, b.part)));
-        for group in items.chunk_by(|a, b| a.conv == b.conv && a.msg == b.msg) {
-            if !self
-                .by_msg
-                .contains_key(&(group[0].conv.clone(), group[0].msg.clone()))
-            {
-                self.put(&group[0].conv, &group[0].msg, group.to_vec());
-            }
+        let live = std::mem::replace(&mut self.index, index);
+        for (conv, msg) in &self.gone {
+            self.index.take(conv, msg);
+        }
+        for ((conv, msg), (_, parts)) in &live.by_msg {
+            let items = (0..*parts)
+                .filter_map(|part| live.get(conv, msg, part).cloned())
+                .collect();
+            self.index.take(conv, msg);
+            self.index.add((conv.clone(), msg.clone()), items);
+        }
+        while self.index.sorted.len() > MAX_ITEMS && self.index.drop_oldest() {
+            self.truncated = true;
         }
         self.revision += 1;
     }
@@ -411,20 +437,11 @@ impl Gallery {
         }
     }
 
-    /// The chat was deleted up to `up_to`.
+    /// The chat was deleted up to `up_to`. Nothing is walked: what is older is passed over.
     pub(crate) fn drop_chat(&mut self, conv: &ConvId, up_to: Timestamp) {
-        let up_to = up_to.millis();
-        self.dropped.insert(conv.clone(), up_to);
-        let old: Vec<MsgId> = self
-            .by_msg
-            .iter()
-            .filter(|((c, _), (ts, _))| c == conv && *ts <= up_to)
-            .map(|((_, m), _)| m.clone())
-            .collect();
-        for msg in &old {
-            self.take_out(conv, msg);
-        }
-        self.revision += u64::from(!old.is_empty());
+        Arc::make_mut(&mut self.dropped).insert(conv.clone(), up_to.millis());
+        self.removals += 1;
+        self.revision += 1;
     }
 }
 

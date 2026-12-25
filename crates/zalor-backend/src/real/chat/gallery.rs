@@ -10,10 +10,10 @@ use std::time::UNIX_EPOCH;
 use md5::{Digest, Md5};
 use zalo_client::Transport;
 use zalor_model::gallery::{
-    Fingerprint, GalleryCommand, GalleryEvent, GalleryItem, MAX_ITEMS, SimilarGroup,
-    SimilarPicture, group_similar, items_of,
+    Checked, Fingerprint, GalleryCommand, GalleryEvent, GalleryIndex, GalleryItem, MAX_ITEMS,
+    SimilarGroup, SimilarPicture, group_similar, items_of,
 };
-use zalor_model::{ClientEvent, ConvId};
+use zalor_model::{ClientEvent, ConvId, MsgId};
 
 use super::{Live, actions, local_history, map};
 use crate::real::download_index;
@@ -38,20 +38,12 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: GalleryCommand
     match command {
         GalleryCommand::Load => load(&live).await,
         GalleryCommand::FindSimilar => find_similar(&live).await,
+        GalleryCommand::Check { picks } => check(&live, picks).await,
         GalleryCommand::Forward {
             picks,
             targets,
             note,
-        } => {
-            let last = picks.len().saturating_sub(1);
-            let mut note = note;
-            for (at, (conv, msgs)) in picks.into_iter().enumerate() {
-                know(&live, &conv).await;
-                // The note follows once, after everything.
-                let note = (at == last).then(|| note.take()).flatten();
-                actions::forward_many(live.clone(), conv, msgs, targets.clone(), note, false).await;
-            }
-        }
+        } => forward(&live, picks, &targets, note).await,
         GalleryCommand::DeleteForMe { picks } => {
             for (conv, msgs) in picks {
                 know(&live, &conv).await;
@@ -61,6 +53,63 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: GalleryCommand
             }
         }
     }
+}
+
+/// The chats of `picks` one after another, then the note once to everyone who got anything:
+/// the last chat failing must not lose it.
+async fn forward<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    picks: Vec<(ConvId, Vec<MsgId>)>,
+    targets: &[ConvId],
+    note: Option<String>,
+) {
+    let mut sent: Vec<ConvId> = Vec::new();
+    let mut failed: Vec<(ConvId, String)> = Vec::new();
+    for (conv, msgs) in picks {
+        know(live, &conv).await;
+        let (ok, bad) =
+            actions::forward_each(live, &conv, &msgs, targets, false, note.is_some()).await;
+        for c in ok {
+            if !sent.contains(&c) {
+                sent.push(c);
+            }
+        }
+        for (c, reason) in bad {
+            if !failed.iter().any(|(f, _)| *f == c) {
+                failed.push((c, reason));
+            }
+        }
+    }
+    failed.retain(|(c, _)| !sent.contains(c));
+    if let Some(note) = note {
+        for c in &sent {
+            actions::send_note(live, c, &note).await;
+        }
+    }
+    live.emit(ClientEvent::Forwarded { sent, failed });
+}
+
+/// Which of `picks` this device knows enough of. Nothing is asked of Zalo: a message that is
+/// only in the local history lacks what deleting or forwarding it takes.
+async fn check<T: Transport + 'static>(live: &Arc<Live<T>>, picks: Vec<(ConvId, Vec<MsgId>)>) {
+    let mut checked = Checked::default();
+    for (conv, msgs) in picks {
+        know(live, &conv).await;
+        for msg in msgs {
+            let known = live.known().get(&conv, msg.as_str()).cloned();
+            let key = (conv.clone(), msg);
+            if known.is_none() && live.e2ee.sent_client_id(key.1.as_str()).is_none() {
+                checked.no_delete.insert(key.clone());
+            }
+            if known.as_ref().and_then(actions::forwardable).is_none() {
+                checked.no_forward.insert(key.clone());
+            }
+            checked.asked.insert(key);
+        }
+    }
+    live.emit(ClientEvent::Gallery(GalleryEvent::Checked(Box::new(
+        checked,
+    ))));
 }
 
 /// The wire details of a synced chat, which forwarding and deleting need.
@@ -89,8 +138,12 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
     })
     .await;
     let (items, truncated) = read.unwrap_or_default();
+    // Sorted and indexed here, not where the screen is drawn.
+    let index = tokio::task::spawn_blocking(move || GalleryIndex::from_items(items))
+        .await
+        .unwrap_or_default();
     live.emit(ClientEvent::Gallery(GalleryEvent::Loaded {
-        items,
+        index: Box::new(index),
         truncated,
     }));
 }

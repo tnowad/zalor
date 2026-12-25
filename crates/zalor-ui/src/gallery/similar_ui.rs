@@ -12,6 +12,7 @@ use zalor_model::storage::format_bytes;
 
 use super::view::View;
 use super::{Action, chat_name, date_text};
+use crate::CopyGroup;
 use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::focus_ring;
@@ -20,6 +21,12 @@ use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::tokens::{pad, radius, space, text};
 use crate::{icons, theme};
+
+#[cfg(test)]
+thread_local! {
+    /// How many items the page has looked at, to see that it does not walk the gallery.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 const CELL: f32 = 128.0;
 /// The groups drawn at a time.
@@ -62,17 +69,38 @@ impl Review {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &State, view: &View, out: &mut Vec<Action>) {
+    /// Draws the page; the groups to remove from when the button was pressed.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        view: &View,
+        out: &mut Vec<Action>,
+    ) -> Option<Vec<CopyGroup>> {
         let p = theme::palette(ui);
         // Only pictures of chats that may be shown, each with where it is from.
         let mut from: HashMap<&str, (String, String)> = HashMap::new();
-        for i in &view.items {
-            for url in [Some(&i.url), i.full.as_ref()].into_iter().flatten() {
-                from.entry(url.as_str())
-                    .or_insert_with(|| (chat_name(state, &i.conv), date_text(i.ts)));
+        let answer = state.gallery().similar();
+        for picture in answer
+            .iter()
+            .flat_map(|(groups, _)| groups.iter().flat_map(|g| &g.pictures))
+        {
+            let item = view
+                .by_url
+                .get(&picture.url)
+                .and_then(|at| view.items.get(*at));
+            #[cfg(test)]
+            LOOKED.with(|n| n.set(n.get() + 1));
+            if let Some(i) = item
+                && state.gallery_chat_shown(&i.conv)
+                && state.gallery().holds(i)
+            {
+                from.insert(
+                    picture.url.as_str(),
+                    (chat_name(state, &i.conv), date_text(i.ts)),
+                );
             }
         }
-        let answer = state.gallery().similar();
         let groups: Vec<(bool, Vec<&SimilarPicture>)> = answer
             .map(|(groups, _)| {
                 groups
@@ -100,16 +128,16 @@ impl Review {
                 }
             }
         }
-        self.head(ui, &groups, out);
+        let remove = self.head(ui, &groups, out);
         if state.gallery().searching_similar() {
             crate::components::loading::show(ui, Some(t("gal.similar_searching")));
-            return;
+            return None;
         }
         if groups.is_empty() {
             EmptyState::new(t("gal.similar_none"))
                 .detail(t("gal.similar_none_detail"))
                 .show(ui);
-            return;
+            return None;
         }
         let scrolled = ScrollArea::vertical()
             .id_salt("gallery-similar")
@@ -148,6 +176,7 @@ impl Review {
                 });
             });
         finger_scroll(ui, &scrolled);
+        remove
     }
 
     /// The title, what this is, and the button that removes the ticked ones.
@@ -156,7 +185,7 @@ impl Review {
         ui: &mut Ui,
         groups: &[(bool, Vec<&SimilarPicture>)],
         out: &mut Vec<Action>,
-    ) {
+    ) -> Option<Vec<CopyGroup>> {
         let p = theme::palette(ui);
         let chosen: Vec<&SimilarPicture> = groups
             .iter()
@@ -197,9 +226,21 @@ impl Review {
                 remove = Button::danger(&words).show(ui).clicked();
             }
         });
-        if remove {
-            out.push(Action::RemoveCopies(urls));
-        }
+        remove.then(|| {
+            groups
+                .iter()
+                .filter_map(|(exact, pictures)| {
+                    let (remove, keep): (Vec<&SimilarPicture>, Vec<&SimilarPicture>) =
+                        pictures.iter().partition(|p| self.ticked.contains(&p.url));
+                    let urls = |v: Vec<&SimilarPicture>| v.iter().map(|p| p.url.clone()).collect();
+                    (!remove.is_empty()).then(|| CopyGroup {
+                        exact: *exact,
+                        remove: urls(remove),
+                        keep: urls(keep),
+                    })
+                })
+                .collect()
+        })
     }
 
     fn picture(

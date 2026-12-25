@@ -5,6 +5,7 @@ use egui::{Context, Id, RichText, Ui};
 use zalor_model::{ConvId, MsgId, State};
 
 use super::{Action, Gallery, GalleryPrefs, chat_name, sender_name};
+use crate::CopyGroup;
 use crate::components::button::Button;
 use crate::components::dialog::{Choice, ConfirmDialog, Footer};
 use crate::components::dropdown::Dropdown;
@@ -24,6 +25,7 @@ pub(super) enum Dialog {
     },
     Delete(Vec<(ConvId, MsgId)>),
     RemoveCopies(Vec<String>),
+    RemoveLookalikes(Vec<CopyGroup>),
     Memories,
 }
 
@@ -48,6 +50,7 @@ impl Gallery {
         ctx: &Context,
         state: &State,
         picks: &[(ConvId, MsgId)],
+        able: Option<Vec<(ConvId, MsgId)>>,
         mut form: Form<'_>,
         out: &mut Vec<Action>,
     ) -> bool {
@@ -60,6 +63,7 @@ impl Gallery {
             &mut form,
             |ui, (search, targets, note)| {
                 ui.add_space(space::L);
+                limits(ui, picks.len(), able.as_deref(), "gal.cannot_forward");
                 picker::search_field(ui, search, t("chat.forward_search"));
                 ui.add_space(space::S);
                 let rows = crate::forward_dialog::candidates(state, search);
@@ -76,7 +80,7 @@ impl Gallery {
                 let sent = Footer::new(t("chat.forward"))
                     .without_cancel()
                     .note(&n)
-                    .enabled(!targets.is_empty())
+                    .enabled(!targets.is_empty() && able.as_ref().is_some_and(|a| !a.is_empty()))
                     .show(ui)
                     == Some(Choice::Confirm);
                 sent.then(|| (targets.clone(), note.clone()))
@@ -84,7 +88,7 @@ impl Gallery {
         );
         if let Some((targets, note)) = send {
             out.push(Action::Forward {
-                picks: picks.to_vec(),
+                picks: able.clone().unwrap_or_default(),
                 targets: targets.iter().map(ConvId::new).collect(),
                 note,
             });
@@ -93,6 +97,38 @@ impl Gallery {
         } else {
             !closed
         }
+    }
+
+    /// "Delete for me", once it is known what of it can be.
+    fn delete(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        picks: &[(ConvId, MsgId)],
+        out: &mut Vec<Action>,
+    ) -> bool {
+        let able = able(state, picks, true);
+        let words = tf("gal.delete_ask", &[("n", &picks.len().to_string())]);
+        let ready = able.as_ref().is_some_and(|a| !a.is_empty());
+        let (choice, ()) = ConfirmDialog::new(
+            "zalor-gallery-delete",
+            t("recall.delete_me_only"),
+            t("common.delete"),
+        )
+        .danger()
+        .enabled(ready)
+        .show(ctx, |ui| {
+            ui.add(egui::Label::new(words).wrap());
+            limits(ui, picks.len(), able.as_deref(), "gal.cannot_delete");
+        });
+        if choice == Some(Choice::Confirm)
+            && let Some(able) = able
+        {
+            let hidden = self.parts_of(&able);
+            self.stop_selecting();
+            self.hold(ctx, state, Action::DeleteForMe(able), hidden, out);
+        }
+        choice.is_none()
     }
 
     pub(super) fn dialogs(
@@ -106,32 +142,27 @@ impl Gallery {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
+        let asked = match &dialog {
+            Dialog::Delete(picks) | Dialog::Forward { picks, .. } => Some(picks),
+            _ => None,
+        };
+        if let Some(picks) = asked
+            && self.checking.as_ref() != Some(picks)
+        {
+            self.checking = Some(picks.clone());
+            out.push(Action::Check(picks.clone()));
+        }
         let open = match &mut dialog {
             Dialog::Forward {
                 picks,
                 search,
                 targets,
                 note,
-            } => self.forward(ctx, state, picks, (search, targets, note), out),
-            Dialog::Delete(picks) => {
-                let words = tf("gal.delete_ask", &[("n", &picks.len().to_string())]);
-                let (choice, ()) = ConfirmDialog::new(
-                    "zalor-gallery-delete",
-                    t("recall.delete_me_only"),
-                    t("common.delete"),
-                )
-                .danger()
-                .show(ctx, |ui| {
-                    ui.add(egui::Label::new(words).wrap());
-                });
-                if choice == Some(Choice::Confirm) {
-                    let hidden = self.parts_of(picks);
-                    let what = Action::DeleteForMe(picks.clone());
-                    self.stop_selecting();
-                    self.hold(ctx, state, what, hidden, out);
-                }
-                choice.is_none()
+            } => {
+                let able = able(state, picks, false);
+                self.forward(ctx, state, picks, able, (search, targets, note), out)
             }
+            Dialog::Delete(picks) => self.delete(ctx, state, picks, out),
             Dialog::RemoveCopies(urls) => {
                 let (choice, ()) = ConfirmDialog::new(
                     "zalor-gallery-copies",
@@ -145,7 +176,24 @@ impl Gallery {
                 if choice == Some(Choice::Confirm) {
                     let what = Action::RemoveCopies(urls.clone());
                     self.stop_selecting();
-                    self.similar.removed(urls);
+                    self.hold(ctx, state, what, std::collections::BTreeSet::new(), out);
+                }
+                choice.is_none()
+            }
+            Dialog::RemoveLookalikes(groups) => {
+                let (choice, ()) = ConfirmDialog::new(
+                    "zalor-gallery-lookalikes",
+                    t("gal.remove_copies"),
+                    t("gal.remove"),
+                )
+                .danger()
+                .show(ctx, |ui| {
+                    ui.add(egui::Label::new(t("gal.remove_copies_ask")).wrap());
+                });
+                if choice == Some(Choice::Confirm) {
+                    let urls: Vec<String> = groups.iter().flat_map(|g| g.remove.clone()).collect();
+                    self.similar.removed(&urls);
+                    let what = Action::RemoveLookalikes(groups.clone());
                     self.hold(ctx, state, what, std::collections::BTreeSet::new(), out);
                 }
                 choice.is_none()
@@ -173,6 +221,8 @@ impl Gallery {
         };
         if open && self.dialog.is_none() {
             self.dialog = Some(dialog);
+        } else {
+            self.checking = None;
         }
     }
 }
@@ -205,6 +255,8 @@ fn memories_body(
     let mut chats = vec![(None, t("gal.leave_chat").to_owned())];
     chats.extend(
         super::view::by_name(&view.chats, |c| chat_name(state, c))
+            .into_iter()
+            .filter(|(c, _)| state.gallery_chat_shown(c))
             .into_iter()
             .filter(|(c, _)| !prefs.left_out_chats.contains(c))
             .map(|(c, n)| (Some(c), n)),
@@ -264,4 +316,29 @@ fn memories_body(
     if let Some(u) = back_person {
         prefs.left_out_people.remove(&u);
     }
+}
+
+/// Those of `picks` the client can act on; `None` until it has answered.
+fn able(state: &State, picks: &[(ConvId, MsgId)], delete: bool) -> Option<Vec<(ConvId, MsgId)>> {
+    let checked = state.gallery().checked()?;
+    let not = if delete {
+        &checked.no_delete
+    } else {
+        &checked.no_forward
+    };
+    picks
+        .iter()
+        .all(|p| checked.asked.contains(p))
+        .then(|| picks.iter().filter(|p| !not.contains(p)).cloned().collect())
+}
+
+/// Says before anything is pressed what will be left out, and why.
+fn limits(ui: &mut Ui, asked: usize, able: Option<&[(ConvId, MsgId)]>, key: &'static str) {
+    let words = match able {
+        None => t("gal.checking").to_owned(),
+        Some(able) if able.len() < asked => tf(key, &[("n", &(asked - able.len()).to_string())]),
+        Some(_) => return,
+    };
+    let p = theme::palette(ui);
+    ui.add(egui::Label::new(RichText::new(words).color(p.text_secondary)).wrap());
 }

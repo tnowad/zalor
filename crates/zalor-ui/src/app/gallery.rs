@@ -11,12 +11,16 @@ use crate::model::ModelCore;
 use crate::rail::Section;
 use crate::{image_viewer, time_fmt};
 
+/// How long before a held-back notification is tried again.
+const RETRY: i64 = 10 * 60_000;
+
 impl UiApp {
     /// The gallery, in the whole content area.
     pub(super) fn gallery_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let mut commands: Vec<_> = core.state_mut().open_gallery().into_iter().collect();
         // Which chats block sharing decides what may be saved and forwarded.
-        if core.state().sharing_read().is_none() {
+        if core.state().sharing_read() != Some(true) && !self.gallery.sharing_asked {
+            self.gallery.sharing_asked = true;
             commands.extend(core.state_mut().request_sharing());
         }
         core.dispatch_all(commands);
@@ -50,10 +54,11 @@ impl UiApp {
         if let Some(action) = self.gallery.drive(ctx, core.state(), locked) {
             self.gallery_action(ctx, core, action);
         }
-        self.gallery_notice(core, locked);
+        self.drive_removals(ctx, core);
+        self.gallery_notice(ctx, core, locked);
     }
 
-    fn gallery_notice(&mut self, core: &mut ModelCore, locked: bool) {
+    fn gallery_notice(&mut self, ctx: &Context, core: &mut ModelCore, locked: bool) {
         let prefs = &self.app_prefs.gallery;
         if !prefs.notify || !prefs.on_this_day || !self.app_prefs.notify.enabled || locked {
             return;
@@ -69,15 +74,67 @@ impl UiApp {
         if core.state().gallery().loading() || core.state().conversations().next().is_none() {
             return;
         }
-        let count = crate::gallery::memories(core.state(), prefs, now);
-        if count == 0 {
+        // A muted chat brings nothing up.
+        let mut shown = GalleryPrefs::clone(prefs);
+        let mutes = &self.app_prefs.mutes;
+        shown.left_out_chats.extend(
+            core.state()
+                .conversations()
+                .filter(|c| mutes.is_muted(c.id.as_str(), now))
+                .map(|c| c.id.clone()),
+        );
+        // Counted away from the screen, once a day.
+        let count = self.gallery.count_memories(ctx, core.state(), &shown, now);
+        let Some(count) = count.filter(|n| *n > 0) else {
+            return;
+        };
+        if now < self.gallery_tried.saturating_add(RETRY) {
             return;
         }
+        self.gallery_tried = now;
+        let busy = core.state().user_mode().is_busy();
         let Some(desktop) = &mut self.desktop else {
             return;
         };
-        desktop.hooks.on_this_day(count);
-        Arc::make_mut(&mut self.app_prefs.gallery).notified_day = today;
+        // Held back (do not disturb, the night): tried again later the same day.
+        if desktop.hooks.on_this_day(count, busy) {
+            Arc::make_mut(&mut self.app_prefs.gallery).notified_day = today;
+        }
+    }
+
+    /// Deletions that wait because the storage job was running; also flushes the held one when
+    /// the window is going away.
+    pub(super) fn gallery_closing(&mut self, ctx: &Context, core: &mut ModelCore) {
+        self.gallery.flush();
+        self.drive_gallery(ctx, core);
+    }
+
+    fn drive_removals(&mut self, ctx: &Context, core: &ModelCore) {
+        let account = core.state().account().map(|a| a.user_id.as_str());
+        self.gallery_removals
+            .retain(|r| account == Some(r.account.as_str()));
+        let Some(desktop) = &mut self.desktop else {
+            return;
+        };
+        if self.gallery_removals.is_empty() {
+            return;
+        }
+        // A request made while a job runs is ignored: it waits its turn.
+        if !desktop.hooks.storage_status().busy {
+            let next = self.gallery_removals.remove(0);
+            desktop.hooks.storage_request(next);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+    }
+
+    fn remove_files(&mut self, ctx: &Context, core: &ModelCore, job: crate::StorageJob) {
+        let Some(account) = core.state().account() else {
+            return;
+        };
+        let account = account.user_id.as_str().to_owned();
+        self.gallery_removals
+            .push(crate::StorageRequest { account, job });
+        self.drive_removals(ctx, core);
     }
 
     fn gallery_action(&mut self, ctx: &Context, core: &mut ModelCore, action: Action) {
@@ -110,16 +167,14 @@ impl UiApp {
                 core.dispatch_all(command);
             }
             Action::RemoveCopies(urls) => {
-                let account = core
-                    .state()
-                    .account()
-                    .map(|a| a.user_id.as_str().to_owned());
-                if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
-                    let job = crate::StorageJob::DeleteItems(urls);
-                    desktop
-                        .hooks
-                        .storage_request(crate::StorageRequest { account, job });
-                }
+                self.remove_files(ctx, core, crate::StorageJob::DeleteItems(urls));
+            }
+            Action::RemoveLookalikes(groups) => {
+                self.remove_files(ctx, core, crate::StorageJob::DeleteCopies(groups));
+            }
+            Action::Check(picks) => {
+                let command = core.state_mut().gallery_check(&picks);
+                core.dispatch_all(command);
             }
             Action::FindSimilar => {
                 let command = core.state_mut().find_similar_pictures();

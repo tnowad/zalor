@@ -13,7 +13,7 @@
 mod coalesce;
 pub mod dbus;
 pub mod dock;
-mod rules;
+pub(crate) mod rules;
 pub mod sound;
 mod toaster;
 

@@ -296,8 +296,15 @@ impl DesktopHooks for DesktopIntegration {
         true
     }
 
-    fn on_this_day(&mut self, _count: usize) {
-        crate::notify::on_this_day();
+    fn on_this_day(&mut self, _count: usize, busy: bool) -> bool {
+        let settings = self.settings.get();
+        let allowed =
+            crate::notify::rules::on_this_day_allowed(&settings, busy, crate::notify::Clock::now())
+                && !crate::notify::rules::silenced_by_system(&settings);
+        if allowed {
+            crate::notify::on_this_day();
+        }
+        allowed
     }
 
     fn storage_request(&mut self, request: zalor_ui::StorageRequest) {

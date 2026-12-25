@@ -552,9 +552,21 @@ impl Backend for FakeBackend {
                     match command {
                         GalleryCommand::Load => {
                             shared.emit(ClientEvent::Gallery(GalleryEvent::Loaded {
-                                items: Vec::new(),
+                                index: Box::default(),
                                 truncated: false,
                             }));
+                        }
+                        GalleryCommand::Check { picks } => {
+                            let asked = picks
+                                .into_iter()
+                                .flat_map(|(c, msgs)| msgs.into_iter().map(move |m| (c.clone(), m)))
+                                .collect();
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Checked(Box::new(
+                                zalor_model::gallery::Checked {
+                                    asked,
+                                    ..Default::default()
+                                },
+                            ))));
                         }
                         GalleryCommand::FindSimilar => {
                             shared.emit(ClientEvent::Gallery(GalleryEvent::Similar {

@@ -149,7 +149,9 @@ pub use shell::{
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use speech_ui::Speech;
-pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use storage_job::{
+    CopyGroup, StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus,
+};
 pub use template_card::GREET_URL;
 #[cfg(target_arch = "wasm32")]
 pub use web_back::WebBack;
