@@ -49,6 +49,25 @@ fn walls() -> impl Iterator<Item = (String, Open)> {
         .filter(move |(name, _)| !not.contains(&name.as_str()))
 }
 
+/// Whether `s` comes to show what the same screen shows when nobody asked anything of it. Some
+/// covers read a file or the sound devices on a thread, so what they show changes by itself;
+/// a press behind them would keep the two apart.
+fn same_as_untouched(s: &mut Screen, open: &Open) -> bool {
+    let mut untouched = mixed((1280.0, 800.0));
+    untouched.open_chat();
+    untouched.settle();
+    open(&mut untouched);
+    for _ in 0..1000 {
+        untouched.settle();
+        s.settle();
+        if ids(&s.tree()) == ids(&untouched.tree()) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
 #[test]
 fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
     let mut found = Vec::new();
@@ -105,7 +124,7 @@ fn nothing_behind_a_dialog_or_viewer_is_read_or_pressed() {
         if !sent.is_empty() {
             found.push(format!("{name}: {sent:?}"));
         }
-        if ids(&s.tree()) != after {
+        if ids(&s.tree()) != after && !same_as_untouched(&mut s, &open) {
             found.push(format!("{name}: the screen changed"));
         }
     }
