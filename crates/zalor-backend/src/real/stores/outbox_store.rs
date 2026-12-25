@@ -324,19 +324,41 @@ pub(in crate::real) fn remove_copies(root: &Path, uid: &str, local_id: u64) {
     }
 }
 
-/// Removes the copies of messages that are no longer queued (a kill can leave some).
+/// Removes the copies of messages that are no longer queued, and of queued ones what the queue
+/// does not name: a kill in the middle of copying leaves both.
 pub(in crate::real) fn sweep(root: &Path, uid: &str, items: &[Item]) {
     let Some(entries) = files_dir(root, uid).and_then(|d| fs::read_dir(d).ok()) else {
         return;
     };
     for entry in entries.flatten() {
-        let kept = entry
-            .file_name()
+        let folder = entry.file_name();
+        let kept = folder
             .to_str()
             .and_then(|n| n.parse::<u64>().ok())
             .is_some_and(|id| items.iter().any(|i| i.ids.contains(&id)));
-        if !kept && let Err(e) = fs::remove_dir_all(entry.path()) {
-            log::warn!("cannot remove a queued file: {}", e.kind());
+        if !kept {
+            if let Err(e) = fs::remove_dir_all(entry.path()) {
+                log::warn!("cannot remove a queued file: {}", e.kind());
+            }
+            continue;
+        }
+        // A link is not followed: what it points at is not zalor's.
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let named: Vec<&Path> = items
+            .iter()
+            .flat_map(|i| i.payload.files())
+            .map(|f| f.path.as_path())
+            .filter(|path| path.starts_with(&folder))
+            .collect();
+        for file in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+            let path = Path::new(&folder).join(file.file_name());
+            if !named.contains(&path.as_path())
+                && let Err(e) = fs::remove_file(file.path())
+            {
+                log::warn!("cannot remove a queued file: {}", e.kind());
+            }
         }
     }
 }
@@ -373,6 +395,20 @@ mod tests {
         assert!(read(root, "1").unwrap().is_empty());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_does_not_follow_a_link() {
+        let dir = zalo_client::testing::TempDir::new("outbox-link");
+        let root = dir.path();
+        let outside = root.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("mine.txt"), b"x").unwrap();
+        fs::create_dir_all(files_dir(root, "1").unwrap()).unwrap();
+        std::os::unix::fs::symlink(&outside, files_dir(root, "1").unwrap().join("1")).unwrap();
+        sweep(root, "1", &[item(1)]);
+        assert!(outside.join("mine.txt").exists());
+    }
+
     #[test]
     fn per_account_private_and_removed_when_empty() {
         let dir = zalo_client::testing::TempDir::new("outbox-store");
@@ -393,7 +429,11 @@ mod tests {
         for id in [1, 9] {
             fs::create_dir_all(files_dir(root, "1").unwrap().join(id.to_string())).unwrap();
         }
+        // Of a queued message, what the queue does not name goes: a copy cut short.
+        let half = files_dir(root, "1").unwrap().join("1/half.bin");
+        fs::write(&half, b"x").unwrap();
         sweep(root, "1", &load(root, "1"));
+        assert!(!half.exists());
         assert!(files_dir(root, "1").unwrap().join("1").exists());
         assert!(!files_dir(root, "1").unwrap().join("9").exists());
         save(root, "1", &[]);

@@ -26,6 +26,8 @@ write fence in the cycle it takes only sign-out to close it, over three or four 
 | 18 | `Downloads` | the index of downloaded files | `real/files/download_index.rs` |
 | 19 | `SignedOut` | `Fence::send`, held while an event is sent | `real/files/tasks.rs` |
 
+The sign-in counts (`cache/sign_ins.rs`) are a leaf, so they may be read under the model's lock.
+
 A lock that is not listed is a leaf: nothing is locked while it is held. A new lock under which
 another is taken gets a `Rank` in `crates/zalor-backend/src/lock_order.rs` and a row here.
 

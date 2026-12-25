@@ -287,6 +287,7 @@ fn save_report(ctx: &egui::Context, whole: &str, page: &mut HelpState) {
     page.saved = None;
     let (tx, rx) = std::sync::mpsc::channel();
     let (ctx, whole) = (ctx.clone(), whole.to_owned());
+    let asked = crate::leaving::mark();
     let spawned = std::thread::Builder::new()
         .name("zalor-report-dialog".into())
         .spawn(move || {
@@ -294,6 +295,8 @@ fn save_report(ctx: &egui::Context, whole: &str, page: &mut HelpState) {
                 .set_title(t("diag.save"))
                 .set_file_name(report::SAVED)
                 .save_file()
+                // The report holds the signed-out account's log.
+                .filter(|_| crate::leaving::stands(asked))
                 .map(|path| std::fs::write(path, whole).is_ok());
             let _ = tx.send(done);
             ctx.request_repaint();

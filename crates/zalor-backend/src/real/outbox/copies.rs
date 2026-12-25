@@ -1,8 +1,12 @@
 //! The queue's own copies of the pictures and files of a queued message.
 
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 use crate::real::stores::outbox_store::{self as store, QueuedFile};
+
+/// Copied between two looks at whether to stop.
+const PIECE: usize = 1 << 20;
 
 /// `data` without its location and device details, or `None` where they cannot be removed.
 fn cleaned(mut data: Vec<u8>) -> Option<Vec<u8>> {
@@ -30,14 +34,25 @@ fn dir_size(dir: &Path) -> u64 {
 /// a queue that names a copy which is not all there. Unlike `std::fs::copy` the source's
 /// permissions do not come along (a read-only one could not be synced on Windows, nor removed),
 /// and the sync has the handle that wrote: Windows refuses to flush one opened for reading.
-fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
+fn copy_private(from: &Path, to: &Path, stop: &dyn Fn() -> bool) -> std::io::Result<()> {
     let mut source = std::fs::File::open(from)?;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let done = options.open(to).and_then(|mut copy| {
-        std::io::copy(&mut source, &mut copy)?;
+        // In pieces, so that a sign-out does not wait for a large file.
+        let mut piece = vec![0; PIECE];
+        loop {
+            if stop() {
+                return Err(std::io::Error::other("signed out"));
+            }
+            let read = source.read(&mut piece)?;
+            if read == 0 {
+                break;
+            }
+            copy.write_all(&piece[..read])?;
+        }
         copy.sync_all()
     });
     if done.is_err() {
@@ -47,8 +62,14 @@ fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Copies `file` (or writes its `data`) into the queue's folder. A folder, a file too large to
-/// copy, or one that cannot be, keeps its path.
-pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean: bool) {
+/// copy, or one that cannot be, keeps its path. `stop` ends a copy, leaving nothing of it.
+pub(super) fn keep(
+    dir: &Path,
+    file: &mut QueuedFile,
+    data: Option<&[u8]>,
+    clean: bool,
+    stop: &dyn Fn() -> bool,
+) {
     // The name is the sender's own, and becomes one path component. Kept relative to the
     // queue's folder, which moves with the data directory.
     let relative =
@@ -93,7 +114,7 @@ pub(super) fn keep(dir: &Path, file: &mut QueuedFile, data: Option<&[u8]>, clean
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(&folder)?;
-        copy_private(&file.path, &to)?;
+        copy_private(&file.path, &to, stop)?;
         Ok(true)
     })();
     match kept {
@@ -137,7 +158,7 @@ mod tests {
         std::fs::set_permissions(&original, only_read).unwrap();
         let queue = dir.path().join("queue");
         let mut file = queued(original);
-        keep(&queue, &mut file, None, false);
+        keep(&queue, &mut file, None, false, &|| false);
         assert!(file.path.is_relative(), "copied: {:?}", file.path);
         let copy = queue.join(&file.path);
         assert_eq!(std::fs::read(&copy).unwrap(), b"abc");
@@ -154,7 +175,25 @@ mod tests {
         let queue = dir.path().join("queue");
         std::fs::write(&queue, b"").unwrap();
         let mut file = queued(original.clone());
-        keep(&queue, &mut file, None, false);
+        keep(&queue, &mut file, None, false, &|| false);
         assert_eq!(file.path, original);
+    }
+
+    /// A sign-out during the copy ends it at the next piece and leaves no part of it.
+    #[test]
+    fn a_stopped_copy_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("a.txt");
+        std::fs::write(&original, vec![7; 3 * PIECE]).unwrap();
+        let queue = dir.path().join("queue");
+        let mut file = queued(original.clone());
+        let looks = std::cell::Cell::new(0);
+        keep(&queue, &mut file, None, false, &|| {
+            looks.set(looks.get() + 1);
+            looks.get() > 1
+        });
+        assert_eq!(looks.get(), 2);
+        assert_eq!(file.path, original);
+        assert!(!queue.join("1/a.txt").exists());
     }
 }

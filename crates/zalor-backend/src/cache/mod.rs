@@ -23,13 +23,16 @@
 
 pub mod history;
 mod marks;
+mod sign_ins;
 mod store;
 #[cfg(test)]
 mod tests;
 mod writer;
 
 use crate::lock_order;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -109,8 +112,6 @@ struct Held {
     /// heard of the sign-out must not bring their files back, since the app may end before the
     /// writer looks again.
     signed_out: BTreeSet<PathBuf>,
-    /// How often each was signed out, also when it has signed in again since.
-    sign_outs: BTreeMap<PathBuf, u64>,
     /// How many removals there have been.
     removals: u64,
 }
@@ -126,7 +127,6 @@ impl Lock {
         Self {
             held: Mutex::new(Held {
                 signed_out: BTreeSet::new(),
-                sign_outs: BTreeMap::new(),
                 removals: 0,
             }),
             waiting: AtomicUsize::new(0),
@@ -178,15 +178,20 @@ impl Files {
 
     fn sign_out(&mut self, data_dir: &Path, uid: &str) {
         if let Some(folder) = path_for(data_dir, uid) {
-            *self.held.sign_outs.entry(folder.clone()).or_default() += 1;
-            self.held.signed_out.insert(folder);
+            self.held.signed_out.insert(folder.clone());
+            sign_ins::signed_out(&folder);
         }
     }
 
-    /// How often this run has signed the account of `folder` out. Work that began under one
-    /// count writes nothing under another.
-    pub(crate) fn sign_outs(&self, folder: &Path) -> u64 {
-        self.held.sign_outs.get(folder).copied().unwrap_or_default()
+    /// Whether the sign-in `session` ([`sign_outs`]) of `uid` still stands: not signed out
+    /// since, not being signed out now, and not signed out by another process (`zalor logout`),
+    /// which leaves the note in `signed-out/`.
+    pub(crate) fn stands(&self, data_dir: &Path, uid: &str, session: u64) -> bool {
+        path_for(data_dir, uid).is_some_and(|folder| {
+            !self.signed_out(&folder)
+                && sign_ins::count(&folder) == session
+                && !signed_out_note(data_dir, uid).exists()
+        })
     }
 
     /// Says that files are about to be removed: a write that lets go of the lock on its way
@@ -250,23 +255,38 @@ pub(crate) fn signing_out(data_dir: &Path, uid: &str) -> Files {
 }
 
 /// How often this run has signed `uid` out. Long work of an account takes this as it starts
-/// and writes what is the account's only through [`unless_signed_out`] with it.
+/// and writes what is the account's only through [`unless_signed_out`] with it. Takes no lock
+/// that the model's lock must not be held for.
 pub fn sign_outs(data_dir: &Path, uid: &str) -> u64 {
-    path_for(data_dir, uid).map_or(0, |folder| files(data_dir).sign_outs(&folder))
+    path_for(data_dir, uid).map_or(0, |folder| sign_ins::count(&folder))
 }
 
-/// Runs `write` (which blocks, and takes no lock of the account files) if `uid` was not signed
-/// out since [`sign_outs`] gave `session`. A sign-out removes the files before it or after it.
-/// Never called with the model locked.
+/// Sets `stop` at the sign-out that ends the sign-in `session` of `uid`, at once: for a job
+/// that would else notice only at its next step.
+pub fn stop_at_sign_out(data_dir: &Path, uid: &str, session: u64, stop: &Arc<AtomicBool>) {
+    if let Some(folder) = path_for(data_dir, uid) {
+        sign_ins::watch(&folder, session, stop);
+    }
+}
+
+/// `<data dir>/signed-out/<uid>`: there while an account's files are still to be removed.
+pub(crate) fn signed_out_note(data_dir: &Path, uid: &str) -> PathBuf {
+    data_dir
+        .join(zalo_client::session::SIGNED_OUT_DIR)
+        .join(uid)
+}
+
+/// Runs `write` (which blocks, and takes no lock of the account files) if the sign-in
+/// `session` ([`sign_outs`]) of `uid` still stands. A sign-out removes the files before it or
+/// after it. Never called with the model locked.
 pub fn unless_signed_out<R>(
     data_dir: &Path,
     uid: &str,
     session: u64,
     write: impl FnOnce() -> R,
 ) -> Option<R> {
-    let folder = path_for(data_dir, uid)?;
     let files = files(data_dir);
-    (files.sign_outs(&folder) == session).then(write)
+    files.stands(data_dir, uid, session).then(write)
 }
 
 /// Marks `uid` as signing out, as the removal of its files does, and removes nothing. For
@@ -554,12 +574,7 @@ fn startup_account(data_dir: &Path) -> Option<String> {
     let session = zalo_client::session::FileSessionStore::new(
         data_dir.join(zalo_client::session::SESSION_FILE),
     );
-    let signed_out = |uid: &str| {
-        data_dir
-            .join(zalo_client::session::SIGNED_OUT_DIR)
-            .join(uid)
-            .exists()
-    };
+    let signed_out = |uid: &str| signed_out_note(data_dir, uid).exists();
     session
         .stored_uid()
         .filter(|uid| !signed_out(uid))

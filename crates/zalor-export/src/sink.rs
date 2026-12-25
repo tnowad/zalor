@@ -168,27 +168,35 @@ impl Sink {
         }
     }
 
+    /// Completes what was written; [`Sink::publish`] then names it.
     pub(crate) fn finish(&mut self) -> io::Result<()> {
         match self {
-            Self::Folder { file, files, .. } => {
+            Self::Folder { file, .. } => {
                 if let Some(mut file) = file.take() {
                     file.flush()?;
                 }
+                Ok(())
+            }
+            Self::Zip { writer, .. } => {
+                let done = writer.take().ok_or_else(closed)?;
+                let mut file = done.finish().map_err(io::Error::other)?.into_inner();
+                file.flush()?;
+                file.get_ref().sync_all()
+            }
+        }
+    }
+
+    /// Gives what [`Sink::finish`] completed its names.
+    pub(crate) fn publish(&self) -> io::Result<()> {
+        match self {
+            Self::Folder { files, .. } => {
                 // The first page, written first, gets its name last.
                 for path in files.iter().rev() {
                     fs::rename(partial(path, ".part"), path)?;
                 }
                 Ok(())
             }
-            Self::Zip {
-                path, part, writer, ..
-            } => {
-                let done = writer.take().ok_or_else(closed)?;
-                let mut file = done.finish().map_err(io::Error::other)?.into_inner();
-                file.flush()?;
-                file.get_ref().sync_all()?;
-                fs::rename(part, path)
-            }
+            Self::Zip { path, part, .. } => fs::rename(part, path),
         }
     }
 

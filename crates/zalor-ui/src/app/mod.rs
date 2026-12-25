@@ -991,7 +991,7 @@ impl UiApp {
         {
             desktop
                 .hooks
-                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory, None);
         }
     }
 
@@ -1090,6 +1090,7 @@ impl UiApp {
             _ => None,
         };
         if self.account.is_some() && self.account != account {
+            crate::leaving::left();
             #[cfg(not(target_arch = "wasm32"))]
             self.export.reset();
             discard_copies(&crate::platform::drop_shares());
@@ -1102,6 +1103,17 @@ impl UiApp {
             self.gated = None;
             // Its report and check notes are removed from the disk with the sign-out.
             self.settings_page.help = crate::diagnostics::page::HelpState::default();
+        }
+        // Signed out, not just expired: the same account signing in again starts fresh too.
+        if self.account.is_some()
+            && self.account != account
+            && core
+                .state()
+                .signed_out_by_user()
+                .map(zalor_model::UserId::as_str)
+                == self.account.as_deref()
+        {
+            self.forget_previous_account();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)

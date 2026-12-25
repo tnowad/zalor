@@ -535,3 +535,23 @@ fn a_stored_backup_key_that_cannot_be_removed_is_tried_again() {
     let left = [setup, format!("signed-out/{UID}")];
     assert_eq!(present(h.dir.path(), &left), left);
 }
+
+/// `zalor logout` while the app runs: the app signs out as if it had been asked to, and leaves
+/// the stored session, which is now a later login's, alone.
+#[test]
+fn a_sign_out_by_another_process_signs_the_app_out_the_same() {
+    let (mut h, _conn) = restored();
+    put(h.dir.path(), &account_files_of(UID));
+    put(h.dir.path(), &kept_files());
+    put(h.dir.path(), &shared_files());
+    // What the other process does, then a login of its own.
+    zalo_client::session::note_signed_out(h.dir.path(), UID).unwrap();
+    let cleared = h.cleared.load(std::sync::atomic::Ordering::SeqCst);
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    wait_for_removal(&mut h);
+    assert_eq!(h.cleared.load(std::sync::atomic::Ordering::SeqCst), cleared);
+    assert!(h.store.lock().unwrap().is_some());
+    assert_signed_out_cleanly(&h);
+}

@@ -278,15 +278,23 @@ async fn prepare<T: Transport + 'static>(
         .root
         .as_deref()
         .and_then(|r| store::files_dir(r, &outbox.uid));
+    let fence = live.fence.clone();
     let copied = tokio::task::spawn_blocking(move || {
         if let Some(dir) = dir {
             // A picture or video that was not attached as a file goes without its location and
             // device details, and no other form of it lies in the queue.
             let clean = matches!(payload, Payload::Photos { .. } | Payload::Videos { .. });
-            for (i, file) in payload.files_mut().iter_mut().enumerate() {
-                let data = bytes.get(i).and_then(Option::as_deref);
-                copies::keep(&dir, file, data, clean);
-            }
+            // Sign-out waits for the copy under way, which stops for it; a closing app does
+            // not stop it: a pasted picture is nowhere else.
+            fence.write_unless_signed_out(|| {
+                for (i, file) in payload.files_mut().iter_mut().enumerate() {
+                    if fence.is_signed_out() {
+                        break;
+                    }
+                    let data = bytes.get(i).and_then(Option::as_deref);
+                    copies::keep(&dir, file, data, clean, &|| fence.is_signed_out());
+                }
+            });
         }
         payload
     })

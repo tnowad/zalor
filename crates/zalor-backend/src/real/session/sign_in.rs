@@ -113,10 +113,22 @@ impl<P: Platform> Runner<P> {
         restored: bool,
     ) {
         self.end_session();
+        // Another account than before: what still runs of the earlier sign-ins says and
+        // sends nothing into this one.
+        if self.account.as_ref().is_some_and(|a| *a != session.uid) {
+            for (fence, _) in &self.ended {
+                fence.mute();
+            }
+        }
         // Said first: what follows waits on the disk and the network, and the cached chats
         // are on screen meanwhile.
         self.set_connection(zalor_model::ConnectionState::Connecting);
         self.account = Some(session.uid.clone());
+        // Signed in again: a removal still owed to an earlier sign-out is off. First: a note
+        // that appears from here on is a sign-out of this sign-in.
+        let p = self.platform.clone();
+        let uid = session.uid.clone();
+        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         // Kept past sign-out: what an earlier version stored for every account together is
         // given to one only if it was the only one ever here.
         if let Ok(root) = self.platform.sync_root()
@@ -145,9 +157,12 @@ impl<P: Platform> Runner<P> {
                 );
             }
         };
+        let fence = files::Fence::default();
+        let gate = fence.clone();
         self.session_gen += 1;
         let (expired_tx, generation) = (self.expired_tx.clone(), self.session_gen);
         let api = ApiClient::new(transport, device.client_info(), session.hosts.clone())
+            .with_end_check(move || gate.is_signed_out())
             .with_session_expired_hook(move || {
                 let _ = expired_tx.send(generation);
             });
@@ -173,10 +188,6 @@ impl<P: Platform> Runner<P> {
             }
         };
         let account = map::account(&session.uid, me.as_ref());
-        let p = self.platform.clone();
-        let uid = session.uid.clone();
-        // Signed in again: a removal still owed to an earlier sign-out is off.
-        let _ = tokio::task::spawn_blocking(move || sign_out::keep(&*p, &uid)).await;
         let (receipts, receipts_rx) = mpsc::unbounded_channel();
         let p = self.platform.clone();
         let sync_root = match blocking(move || p.sync_root()).await {
@@ -234,7 +245,6 @@ impl<P: Platform> Runner<P> {
             let limits = self.platform.outbox_limits();
             outbox::Outbox::open(None, &session.uid, limits, tokio::time::Instant::now())
         });
-        let fence = files::Fence::default();
         let (chosen, keep) = queue.choices();
         let ttls = vanish::Ttls::new(limits_ttl, chosen, keep, &session.uid, fence.clone());
         let live = Arc::new(Live {
