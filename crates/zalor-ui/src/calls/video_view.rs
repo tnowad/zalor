@@ -87,6 +87,9 @@ pub struct VideoView {
     picker: Option<Vec<ScreenSource>>,
     /// What we share (for the "you are sharing" line).
     shared: Option<ScreenSource>,
+    /// The group tiles' widths as last drawn, and whether they are still to be told.
+    tile_widths: Vec<(u32, u32)>,
+    widths_changed: bool,
     /// Lists what can be shared ([`screen_sources`]; tests put their own).
     pub sources: fn() -> Vec<ScreenSource>,
 }
@@ -108,6 +111,8 @@ impl Default for VideoView {
             can_pop_out: false,
             picker: None,
             shared: None,
+            tile_widths: Vec::new(),
+            widths_changed: false,
             sources: screen_sources,
         }
     }
@@ -209,6 +214,32 @@ impl VideoView {
             self.minimized = false;
         }
         out
+    }
+
+    /// Whether what is shared can show our own window: a whole screen, or zalor itself.
+    pub(crate) fn shares_us(&self) -> bool {
+        match &self.shared {
+            Some(ScreenSource::Window { title, .. }) => title.to_lowercase().contains("zalor"),
+            _ => true,
+        }
+    }
+
+    /// A new call is told its tiles' widths again.
+    pub(crate) fn forget_tile_widths(&mut self) {
+        self.tile_widths.clear();
+        self.widths_changed = false;
+    }
+
+    /// The group tiles' new widths, to ask for pictures that fit them.
+    pub(crate) fn take_tile_widths(&mut self) -> Option<Vec<(u32, u32)>> {
+        std::mem::take(&mut self.widths_changed).then(|| self.tile_widths.clone())
+    }
+
+    /// Our camera is shown as in a mirror; a shared screen is not.
+    fn local_uv(call: &Call) -> Rect {
+        let flip = !call.sharing;
+        let (left, right) = if flip { (1.0, 0.0) } else { (0.0, 1.0) };
+        Rect::from_min_max(pos2(left, 0.0), pos2(right, 1.0))
     }
 
     /// Our camera's picture (the incoming prompt's preview).
@@ -356,8 +387,13 @@ impl VideoView {
                 let into = Rect::from_min_size(pos2(left, area.min.y), vec2(half, area.height()));
                 let size = tex.size_vec2();
                 let k = (into.width() / size.x.max(1.0)).min(into.height() / size.y.max(1.0));
-                egui::Image::from_texture(tex)
-                    .paint_at(ui, Rect::from_center_size(into.center(), size * k));
+                let image = egui::Image::from_texture(tex);
+                let image = if i == 1 {
+                    image.uv(Self::local_uv(call))
+                } else {
+                    image
+                };
+                image.paint_at(ui, Rect::from_center_size(into.center(), size * k));
             }
         } else {
             let l = layout(stage, self.remote.size(), self.local.size());
@@ -369,6 +405,7 @@ impl VideoView {
             }
             if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
                 egui::Image::from_texture(tex)
+                    .uv(Self::local_uv(call))
                     .corner_radius(CornerRadius::same(radius::CARD))
                     .paint_at(ui, rect);
                 ui.painter().rect_stroke(
@@ -405,7 +442,7 @@ impl VideoView {
         reason = "the call and where its two parts go"
     )]
     fn grid(
-        &self,
+        &mut self,
         ui: &mut Ui,
         model: &State,
         call: &Call,
@@ -425,6 +462,27 @@ impl VideoView {
         } else {
             grid_layout(area, members.len() + 1)
         };
+        // The pictures asked for follow the tiles' sizes, in steps so that resizing a window
+        // does not ask at every pixel.
+        let ppp = ui.ctx().pixels_per_point();
+        let widths: Vec<(u32, u32)> = members
+            .iter()
+            .zip(rects.iter().skip(1))
+            .filter(|(m, _)| m.uid != 0)
+            .map(|(m, r)| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a tile's width in pixels"
+                )]
+                let px = (r.width() * ppp).max(0.0) as u32;
+                (m.uid, px.div_ceil(160) * 160)
+            })
+            .collect();
+        if widths != self.tile_widths {
+            self.tile_widths = widths;
+            self.widths_changed = true;
+        }
         // Right-click a member to mute them here only.
         for (m, rect) in members.iter().zip(rects.iter().skip(1)) {
             if m.uid == 0 {
@@ -526,9 +584,14 @@ impl VideoView {
                     let size = tex.size_vec2();
                     let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                     let r = Rect::from_center_size(rect.center(), size * k);
-                    egui::Image::from_texture(tex)
-                        .corner_radius(CornerRadius::same(radius::CARD))
-                        .paint_at(ui, r);
+                    let image = egui::Image::from_texture(tex)
+                        .corner_radius(CornerRadius::same(radius::CARD));
+                    let image = if i == 0 {
+                        image.uv(Self::local_uv(call))
+                    } else {
+                        image
+                    };
+                    image.paint_at(ui, r);
                 }
                 None => {
                     let d = (rect.height() * 0.4).clamp(32.0, 96.0);
@@ -729,6 +792,9 @@ impl VideoView {
                 out.push((Control::Share, t("call.share_screen"), tip, grey));
             }
         }
+        if call.phase != CallPhase::Ending {
+            out.push((Control::Tools, t("calltools.title"), None, grey));
+        }
         if self.can_pop_out && call.phase != CallPhase::Ending {
             out.push((
                 Control::PopOut,
@@ -846,6 +912,7 @@ impl VideoView {
             Control::Share if call.sharing => return Some(CallAction::ShareScreen(None)),
             Control::Share => self.picker = Some((self.sources)()),
             Control::Add => return Some(CallAction::OpenAddMembers),
+            Control::Tools => return Some(CallAction::OpenTools),
             Control::Leave => return Some(CallAction::HangUp),
             Control::Chats => self.minimized = true,
             Control::PopOut => self.pop_out(call),
@@ -903,6 +970,21 @@ impl VideoView {
                         }
                         ui.add_space(space::M);
                     }
+                    // Only the macOS capture draws the pointer (xcap's limit).
+                    if !cfg!(target_os = "macos") && !sources.is_empty() {
+                        ui.label(
+                            RichText::new(t("calltools.no_pointer"))
+                                .font(egui::FontId::proportional(text::SMALL))
+                                .color(p.text_secondary),
+                        );
+                        ui.add_space(space::M);
+                    }
+                    ui.label(
+                        RichText::new(t("calltools.share_privacy"))
+                            .font(egui::FontId::proportional(text::SMALL))
+                            .color(p.text_secondary),
+                    );
+                    ui.add_space(space::M);
                     if Button::secondary(t("common.cancel")).show(ui).clicked() {
                         close = true;
                     }
@@ -951,6 +1033,21 @@ impl VideoView {
                             overlay::FG,
                         );
                     }
+                }
+                if call.sharing {
+                    ui.painter().rect_stroke(
+                        rect,
+                        radius::CARD,
+                        egui::Stroke::new(3.0, status::DECLINE),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.painter().text(
+                        rect.center_top() + vec2(0.0, 12.0),
+                        egui::Align2::CENTER_CENTER,
+                        t("call.lock_sharing_on"),
+                        theme::semibold(text::SMALL),
+                        overlay::FG,
+                    );
                 }
                 if response.on_hover_text(t("call.open_call")).clicked() {
                     self.minimized = false;

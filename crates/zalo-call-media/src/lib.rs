@@ -27,6 +27,7 @@
 //! relay -> FrameAssembler -> VideoReceiver (H.264 decode, key frame requests) -> I420Frame -> RGBA
 //! ```
 
+pub mod adapt;
 pub mod apm;
 pub mod codec;
 pub mod device;

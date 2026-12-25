@@ -260,7 +260,8 @@ covers the session logic.
   **[V-engine]** (the meaning of the other words is unknown)
 - Audio up: `MsgType 3 | u32 token LE | SRTP(RTP)`. Audio down: `MsgType 4 | SRTP(RTP)`, no token.
   **[V-engine]**
-- No peer audio for 20 s: hang up. **[V-engine]**
+- zcall hangs up after 20 s without peer audio. **[V-engine]** zalor waits 90 s (its own choice), so
+  that a lost minute or a change of network does not end the call.
 - RTCP feedback (TWCC 50 ms, SR/RR 1 s) and video (types 13/14) are in `RelaySession`; see §9.
   P2P (type 0x7f; bind to the peer's candidates; the phone moves to P2P on its own) is
   implemented in zcall but **not** in `RelaySession` yet.
@@ -337,7 +338,8 @@ zalor, `crates/zalo-call-media`:
 | piece | what |
 |---|---|
 | `codec::{Encoder, Decoder}` | `opus-pure` 0.2.6 (pure Rust, BSD-3-Clause): `encode_s16`, `decode_s16`, `decode_fec_s16`, PLC |
-| `jitter::JitterBuffer` | keyed by the extended sequence; target = 20 ms + 4 × RFC 3550 jitter, clamped to [min, max]; FEC, PLC, quiet after 5 PLC frames; late, duplicate, reset and shrink handling |
+| `jitter::JitterBuffer` | keyed by the extended sequence; target from the 98th percentile of the last 500 relative delays, up to 440 ms (zalor's own, above zcall's ceiling); waits for a late packet instead of skipping it, drops a backlog at once; FEC, PLC, quiet after 5 PLC frames; late, duplicate, reset and shrink handling |
+| `adapt::AudioAdapter` | encoder follows the measured loss: 32 kb/s (5 % expected), from 3 % loss 24 kb/s (20 %), from 15 % 20 kb/s (25 %); worse at once, better after 8 calm samples |
 | `pipeline::{AudioSender, AudioReceiver}` | mute, speaker-off, decode carry for packets longer than 20 ms |
 | `device::{CaptureConverter, PlaybackConverter}` | any device rate and channel count to and from 16 kHz mono (downmix, linear resampler with a 31-tap low-pass when going down) |
 | `queue::PcmQueue` | bounded 16 kHz FIFO between the device thread and the call loop |
@@ -844,7 +846,7 @@ Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `c
   window has no hold button; the wrappers run when the native helper asks.
 - **zalor** (1-1 only, connected): sends 411 / 413 with `{toId}`, plus 12006 (muted, camera off),
   which the phone is known to understand; sends silence and no video, plays nothing, and waits
-  10 minutes instead of 20 s before hanging up for lack of media. An incoming hold is taken from
+  10 minutes instead of 90 s before hanging up for lack of media. An incoming hold is taken from
   a `voip` control `act` `holdreq` / `unholdreq`: **the names are assumed [I]**, not seen.
 - **Open:** whether the server relays `holdreq` to a phone, under which `act`, and whether it
   also wants `callId`.
@@ -858,6 +860,16 @@ indices missing over 6 s is "their connection is unstable"; a peer report block 
 above 10 % is "your connection is unstable"; each clears below half its limit. A media timeout
 ends in "Call ended: weak network" with "Call again"; an unanswered or busy outgoing call
 offers "Call again" and "Voice message" (the chat's voice recorder).
+
+zalor's own in-call tools use no new messages: per-person volume and "mute everyone for me" act on
+the decoded audio here; push to talk mutes and unmutes our encoder without sending 12006 (others
+keep seeing us as muted); a shared screen is replaced by black frames while something private is
+on screen; call notes are a local file (`call-notes/<uid>.json`).
+A shared screen is held back 200 ms in the client, and a pause drops what is held, so the pictures
+captured between the first draw of a private thing and the pause are not sent (a capture or compositor
+slower than that is not covered). A call that rings while another runs is recorded as missed. The held talk key is a 500 ms lease that the window renews; without
+it the microphone is muted again. A connected 1-1 call with nothing from the peer for 20 s gives way
+to a new incoming call.
 
 ### 10.11 Voice to video, and other Android in-call signals
 

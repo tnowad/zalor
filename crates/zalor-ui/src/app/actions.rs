@@ -334,6 +334,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::OpenTools {
+            self.open_call_tools = true;
+            return;
+        }
         if action == CallAction::PopOut {
             if let Some(call) = core.state().call() {
                 self.video.pop_out(call);
@@ -364,6 +368,7 @@ impl UiApp {
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers
             | CallAction::Snapshot
+            | CallAction::OpenTools
             | CallAction::PopOut
             | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
@@ -379,6 +384,58 @@ impl UiApp {
                 None
             }
         });
+    }
+
+    /// The call's panel, push to talk, warnings, and the pause of a shared screen while
+    /// something private is on screen.
+    pub(super) fn call_tools(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if std::mem::take(&mut self.open_call_tools) {
+            crate::calls::call_tools::request(ctx);
+        }
+        let private = self.lock.is_locked()
+            || crate::app_lock_ui::is_locked()
+            || core
+                .state()
+                .active()
+                .is_some_and(|c| core.state().is_hidden(c))
+            || crate::calls::call_tools::private_drawn(ctx);
+        let private = private && self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        if core.state().call().is_none() {
+            self.video.forget_tile_widths();
+        }
+        self.call_tools.show(ctx, core, time_fmt::now(), private);
+        let widths = self.video.take_tile_widths();
+        if let Some(widths) = widths {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TileWidths(widths)));
+        }
+    }
+
+    /// Where the system can leave our window out of pictures of the screen, ask it to while
+    /// something private is in a shared picture.
+    fn protect_window(&mut self, ctx: &egui::Context, core: &ModelCore, private: bool) {
+        let protect = private && core.state().call().is_some_and(|c| c.sharing);
+        if protect != self.content_protected {
+            self.content_protected = protect;
+            ctx.send_viewport_cmd(egui::ViewportCommand::ContentProtected(protect));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_call_tools_locked(&mut self, ctx: &egui::Context) {
+        let model = self.model().clone();
+        self.call_tools_locked(ctx, &mut model.lock());
+    }
+
+    /// While the app is locked no call tool is drawn: nobody talks by a held key, and a shared
+    /// screen that shows us is paused.
+    pub(super) fn call_tools_locked(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let private = self.video.shares_us();
+        self.protect_window(ctx, core, private);
+        core.call_intent(|state| state.set_talking(false));
+        if core.state().call().is_some_and(|c| c.sharing) {
+            core.call_intent(|state| state.set_share_paused(private));
+        }
     }
 
     /// The video call's stage over the whole content area. Returns whether it was drawn.

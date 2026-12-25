@@ -516,6 +516,19 @@ async fn outgoing_call_rings_connects_carries_audio_and_hangs_up() {
     assert!(rms < 0.01, "muted rms {rms}");
     assert!(rig.signals.ids().contains(&12006));
 
+    // The talk key sends our voice while the window keeps saying that it is held...
+    for _ in 0..60 {
+        rig.inputs.send(CallInput::Talk(true)).unwrap();
+        rig.play_sound_card();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let tail = &rig.played[rig.played.len() - 9_600..];
+    assert!(tail.iter().any(|x| x.abs() > 0.05), "talking is heard");
+    // ...and stops by itself when the window goes quiet without ever letting go.
+    rig.speaker_rms(1500).await;
+    let rms = rig.speaker_rms(600).await;
+    assert!(rms < 0.01, "after the lease, rms {rms}");
+
     rig.inputs.send(CallInput::HangUp).unwrap();
     let seen = rig.until(is_ended).await;
     let Some(ClientEvent::CallEnded {

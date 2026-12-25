@@ -22,6 +22,8 @@ pub(super) enum Control {
     Fullscreen,
     View,
     Snapshot,
+    /// The "Sound and notes" panel.
+    Tools,
 }
 
 impl Control {
@@ -35,7 +37,7 @@ impl Control {
             Self::Chats | Self::PopOut => 4,
             Self::Hold => 5,
             Self::Share => 6,
-            Self::Add => 7,
+            Self::Add | Self::Tools => 7,
             Self::Fullscreen => 8,
             Self::View => 9,
             Self::Snapshot => 10,

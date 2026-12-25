@@ -658,6 +658,13 @@ impl RelaySession {
         }
     }
 
+    /// Our address changed: ping at once, so that the relay learns where to send.
+    pub fn network_changed(&mut self, now: Instant) {
+        if self.ping_at.is_some() {
+            self.ping_at = Some(now);
+        }
+    }
+
     /// When [`Self::handle_timeout`] wants to run.
     pub fn poll_timeout(&self) -> Option<Instant> {
         let media = match (self.state, self.last_rx, self.timeout_sent) {

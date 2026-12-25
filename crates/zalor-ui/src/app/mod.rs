@@ -166,6 +166,10 @@ pub struct UiApp {
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
     call_history: crate::calls::history::CallHistory,
+    call_tools: crate::calls::call_tools::CallTools,
+    open_call_tools: bool,
+    /// We asked the system to keep our window out of screen pictures.
+    content_protected: bool,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
@@ -353,6 +357,9 @@ impl UiApp {
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
             call_history: crate::calls::history::CallHistory::default(),
+            call_tools: crate::calls::call_tools::CallTools::default(),
+            open_call_tools: false,
+            content_protected: false,
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
@@ -745,6 +752,9 @@ impl UiApp {
             self.apply_effects(ui.ctx(), effects);
             self.sync();
             if !self.lifecycle.is_open() {
+                self.model
+                    .lock()
+                    .call_intent(|state| state.set_talking(false));
                 return;
             }
         }
@@ -849,12 +859,14 @@ impl UiApp {
             self.app_prefs.notify.muted_mentions,
         );
         if crate::calls::picture_in_picture() {
+            core.call_intent(|state| state.set_talking(false));
             self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
         }
         if self.lock_gate(ui, &mut core) {
+            self.call_tools_locked(ui.ctx(), &mut core);
             // Nothing said before the lock is left to be read behind it.
             self.announcer.clear();
             #[cfg(not(target_arch = "wasm32"))]
@@ -887,6 +899,8 @@ impl UiApp {
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
             self.main_notices(ui.ctx(), &core);
+            // After every dialog and viewer, so that a password field in one is seen at once.
+            self.call_tools(ui.ctx(), &mut core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
@@ -1068,6 +1082,7 @@ impl UiApp {
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
         self.call_history.close();
+        self.call_tools.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -1182,6 +1197,7 @@ impl UiApp {
         self.dialog = None;
         self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
+        self.call_tools.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
