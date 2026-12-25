@@ -31,6 +31,8 @@ pub(crate) mod role {
     pub const IMAGE: i32 = 8;
     pub const PROGRESS: i32 = 9;
     pub const DIALOG: i32 = 10;
+    /// Holds the views that scroll together.
+    pub const LIST: i32 = 11;
 }
 
 pub(crate) mod flag {
@@ -166,7 +168,7 @@ impl Bridge {
             .filter(|id| walk.seen.contains_key(id))
             .unwrap_or(-1);
         let snapshot = Snapshot {
-            nodes: in_reading_order(walk.out),
+            nodes: in_reading_order(into_lists(walk.out)),
             focus,
         };
         self.nodes = walk.seen;
@@ -267,6 +269,59 @@ impl Bridge {
     }
 }
 
+/// Moves each view into the smallest list it lies in, behind that list; an empty list goes.
+fn into_lists(mut nodes: Vec<VNode>) -> Vec<VNode> {
+    let lists: Vec<(i32, [i32; 4])> = nodes
+        .iter()
+        .filter(|n| n.role == role::LIST)
+        .map(|n| (n.id, n.bounds))
+        .collect();
+    if lists.is_empty() {
+        return nodes;
+    }
+    let area = |b: [i32; 4]| i64::from(b[2] - b[0]) * i64::from(b[3] - b[1]);
+    let mut members: HashMap<i32, Vec<VNode>> = HashMap::new();
+    let mut rest = Vec::with_capacity(nodes.len());
+    // The list a top-level view went to takes what is inside that view too.
+    let mut taken = None;
+    for mut node in nodes.drain(..) {
+        if node.role == role::LIST {
+            node.parent = -1;
+            taken = None;
+            rest.push(node);
+            continue;
+        }
+        if node.parent == -1 {
+            let [left, top, right, bottom] = node.bounds;
+            let (x, y) = (i32::midpoint(left, right), i32::midpoint(top, bottom));
+            taken = lists
+                .iter()
+                .filter(|(_, [l, t, r, b])| (*l..*r).contains(&x) && (*t..*b).contains(&y))
+                .min_by_key(|(_, b)| area(*b))
+                .map(|(id, _)| *id);
+            if let Some(list) = taken {
+                node.parent = list;
+            }
+        }
+        match taken {
+            Some(list) => members.entry(list).or_default().push(node),
+            None => rest.push(node),
+        }
+    }
+    let mut out = Vec::with_capacity(rest.len());
+    for node in rest {
+        if node.role == role::LIST {
+            if let Some(inside) = members.remove(&node.id) {
+                out.push(node);
+                out.extend(inside);
+            }
+        } else {
+            out.push(node);
+        }
+    }
+    out
+}
+
 /// The views at the top level, with what is in them, in the order they are read: column by
 /// column, then from the top, then from the left. egui draws the bars before what is between
 /// them. Views that overlap keep the order they were drawn in, which is what a finger finds.
@@ -357,6 +412,7 @@ fn role_of(role: Role) -> i32 {
         Role::Image => role::IMAGE,
         Role::ProgressIndicator => role::PROGRESS,
         Role::Dialog | Role::AlertDialog => role::DIALOG,
+        Role::ScrollView => role::LIST,
         _ => role::OTHER,
     }
 }
@@ -441,7 +497,8 @@ impl Walk<'_> {
         let clickable = node.supports_action(Action::Click) && role != role::TEXT;
         // Nameless and out of the keyboard's way: a backdrop or a scroll bar.
         let reached = clickable && node.supports_action(Action::Focus);
-        if name.is_empty() && role != role::EDIT && role != role::CHECKBOX && !reached {
+        let holds = matches!(role, role::EDIT | role::CHECKBOX | role::LIST);
+        if name.is_empty() && !holds && !reached {
             return None;
         }
         let bounds = transform.transform_rect_bbox(node.bounds()?);

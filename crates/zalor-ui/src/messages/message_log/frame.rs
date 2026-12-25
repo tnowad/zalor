@@ -378,6 +378,7 @@ impl MessageLog {
         }
         self.finger_ready =
             msg_select::touch_input(ui.ctx()) && ui.input(egui::InputState::has_touch_screen);
+        crate::components::scroll::mark_list(ui, &output);
         msg_select::text_bar(ui.ctx(), state, &messages, output.inner_rect);
         msg_select::apply_click(ui.ctx(), &rows.uids);
         if !state.sharing_blocked(conv) {

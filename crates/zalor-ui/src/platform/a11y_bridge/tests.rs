@@ -223,3 +223,36 @@ fn panes_are_read_one_after_the_other_and_each_from_the_top() {
     let ids: Vec<i32> = in_reading_order(over).iter().map(|n| n.id).collect();
     assert_eq!(ids, [1, 2]);
 }
+
+#[test]
+fn what_scrolls_is_held_by_a_list_a_reader_can_ask_for_more() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut bridge = Bridge::default();
+    let mut tree = None;
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(input(Vec::new()), |ui| {
+            let _ = ui.button("above");
+            let shown = egui::ScrollArea::vertical()
+                .max_height(100.0)
+                .show(ui, |ui| {
+                    for row in 0..20 {
+                        let _ = ui.button(format!("row {row}"));
+                    }
+                });
+            crate::components::scroll::finger_scroll(ui, &shown);
+        });
+        out.textures_delta.clear();
+        let update = out.platform_output.accesskit_update.expect("a tree");
+        tree = bridge.update(&update).snapshot.or(tree);
+    }
+    let tree = tree.expect("a tree");
+    let list = tree
+        .nodes
+        .iter()
+        .find(|n| n.role == role::LIST)
+        .expect("list");
+    assert_eq!(find(&tree, "above").parent, -1);
+    assert_eq!(find(&tree, "row 0").parent, list.id);
+    assert!(!bridge.ask(list.id, Ask::ScrollForward, "", 1.0).is_empty());
+}

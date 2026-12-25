@@ -26,6 +26,7 @@ final class A11yTree {
     static final int ROLE_IMAGE = 8;
     static final int ROLE_PROGRESS = 9;
     static final int ROLE_DIALOG = 10;
+    static final int ROLE_LIST = 11;
 
     static final int CLICKABLE = 1;
     static final int FOCUSABLE = 2;
@@ -278,6 +279,8 @@ final class A11yTree {
                 return "android.widget.ImageView";
             case ROLE_PROGRESS:
                 return "android.widget.ProgressBar";
+            case ROLE_LIST:
+                return "android.widget.ListView";
             case ROLE_DIALOG:
                 return "android.app.Dialog";
             default:

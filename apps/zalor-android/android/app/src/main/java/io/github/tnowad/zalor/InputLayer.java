@@ -74,6 +74,8 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     private int offsetX;
     private int offsetY;
     private int accessibilityFocus = HOST;
+    /** The view last asked to scroll, until the tree it moved arrives; -1 for none. */
+    private int scrolled = -1;
     private int hovered = HOST;
     private int mouseButton;
 
@@ -233,6 +235,13 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
     public void update(int[] ints, String[] strings, int focus) {
         main.post(() -> {
             A11yTree.Diff diff = tree.load(ints, strings, focus);
+            // The reader waits for this before it looks for the next row.
+            if (scrolled != -1) {
+                if (tree.get(scrolled) != null) {
+                    send(scrolled, AccessibilityEvent.TYPE_VIEW_SCROLLED);
+                }
+                scrolled = -1;
+            }
             if (layer == null) {
                 return;
             }
@@ -533,9 +542,16 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
             info.setChecked(node.is(A11yTree.CHECKED));
             info.setSelected(node.is(A11yTree.SELECTED));
             info.setFocusable(node.is(A11yTree.FOCUSABLE));
+            // A list only holds its rows; a reader past the last of them asks it to scroll.
+            boolean list = node.role == A11yTree.ROLE_LIST;
+            if (list) {
+                info.setScrollable(true);
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            }
             if (Build.VERSION.SDK_INT >= 28) {
                 info.setHeading(node.is(A11yTree.HEADING));
-                info.setScreenReaderFocusable(true);
+                info.setScreenReaderFocusable(!list);
             }
             if (node.is(A11yTree.CLICKABLE)) {
                 info.setClickable(true);
@@ -592,9 +608,11 @@ final class InputLayer implements AccessibilityManager.AccessibilityStateChangeL
                     nativeAsk(id, ASK_FOCUS, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:
+                    scrolled = id;
                     nativeAsk(id, ASK_SCROLL_FORWARD, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD:
+                    scrolled = id;
                     nativeAsk(id, ASK_SCROLL_BACK, "");
                     return true;
                 case AccessibilityNodeInfo.ACTION_SET_TEXT:
