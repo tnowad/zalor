@@ -151,7 +151,12 @@ impl Bridge {
             window,
         };
         let children = root_node.children();
-        for child in children {
+        // Behind a modal nothing can be reached: it and what was drawn after it stay.
+        let from = children
+            .iter()
+            .rposition(|c| walk.has_modal(*c, 0))
+            .unwrap_or(0);
+        for child in &children[from..] {
             walk.node(*child, -1, transform, 0);
         }
         let focus = walk
@@ -357,6 +362,19 @@ fn role_of(role: Role) -> i32 {
 }
 
 impl Walk<'_> {
+    fn has_modal(&self, id: NodeId, depth: usize) -> bool {
+        let Some(node) = self.all.get(&id) else {
+            return false;
+        };
+        !node.is_hidden()
+            && (node.is_modal()
+                || depth < MOST_DEPTH
+                    && node
+                        .children()
+                        .iter()
+                        .any(|c| self.has_modal(*c, depth + 1)))
+    }
+
     fn id(&mut self, node: NodeId) -> i32 {
         *self.ids.entry(node).or_insert_with(|| {
             *self.next = self.next.wrapping_add(1) & i32::MAX;
