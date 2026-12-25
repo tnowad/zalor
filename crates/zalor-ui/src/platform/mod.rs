@@ -12,6 +12,8 @@ pub(crate) mod a11y_bridge;
 #[cfg(target_os = "android")]
 pub(crate) mod android;
 #[cfg(target_os = "android")]
+pub(crate) mod android_a11y;
+#[cfg(target_os = "android")]
 pub(crate) mod android_ime;
 pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,6 +22,8 @@ pub(crate) mod files;
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
 pub(crate) mod private_file;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod pointer;
 pub mod stored;
 pub mod system_config;
 #[cfg(any(target_arch = "wasm32", test))]

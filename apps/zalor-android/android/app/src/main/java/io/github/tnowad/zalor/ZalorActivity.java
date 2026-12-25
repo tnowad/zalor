@@ -21,6 +21,7 @@ public class ZalorActivity extends NativeActivity {
     private FileActions files;
     private BackupFolder backups;
     private Guard guard;
+    private InputLayer layer;
     /** Made with the activity: the Rust thread asks for it while onCreate still runs. */
     private final Vault vault = new Vault();
 
@@ -42,7 +43,43 @@ public class ZalorActivity extends NativeActivity {
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
         // Focused, it hears a hardware keyboard's modifiers (ImeView.onKeyPreIme).
         ime.requestFocus();
+        layer = new InputLayer(this, ime, files);
+        layer.start();
         Notify.attach(this, savedInstanceState == null);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        layer.show();
+    }
+
+    @Override
+    protected void onStop() {
+        layer.hide();
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        layer.stop();
+        super.onDestroy();
+    }
+
+    /** Called from the Rust thread (crates/zalor-ui/src/platform/android_a11y.rs). */
+    public void a11yUpdate(int[] ints, String[] strings, int focus) {
+        InputLayer at = layer;
+        if (at != null) {
+            at.update(ints, strings, focus);
+        }
+    }
+
+    /** Called from the Rust thread. */
+    public void a11yAnnounce(String[] said) {
+        InputLayer at = layer;
+        if (at != null) {
+            at.announce(said);
+        }
     }
 
     /** The manifest keeps the activity for these changes; the Rust side follows them. */

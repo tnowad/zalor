@@ -4,6 +4,7 @@
 //! bar, navigation bar, soft keyboard), gives the app no way to act on the Back key, and has no
 //! input method support (`ime_bridge`, which needs the activity in `apps/zalor-android`).
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use eframe::egui;
@@ -14,7 +15,7 @@ use crate::ime_bridge::{Bridge, ToJava};
 use crate::platform::system_config;
 use crate::{
     Desktop, LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec,
-    android_ime, keyboard, mobile_notify,
+    android_a11y, android_ime, keyboard, mobile_notify,
 };
 
 /// How often the content rect is read again while nothing else repaints the window.
@@ -70,14 +71,39 @@ pub fn launch_android(
                 crate::platform::set_waker(cc.egui_ctx.clone());
             }
             android_ime::set_context(cc.egui_ctx.clone());
+            let layer: Arc<Mutex<android_a11y::State>> = Arc::default();
+            cc.egui_ctx.add_plugin(ScreenReader {
+                layer: layer.clone(),
+                app: android_app.clone(),
+            });
             Ok(Box::new(AndroidShell {
                 inner,
                 android_app,
                 ime: Bridge::default(),
+                layer,
                 modifiers: egui::Modifiers::NONE,
             }))
         }),
     )
+}
+
+/// Sends the tree of each pass to the screen reader, once the plugins before have cleaned it.
+struct ScreenReader {
+    layer: Arc<Mutex<android_a11y::State>>,
+    app: AndroidApp,
+}
+
+impl egui::Plugin for ScreenReader {
+    fn debug_name(&self) -> &'static str {
+        "zalor-screen-reader"
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        self.layer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .after_frame(&self.app, &output.platform_output);
+    }
 }
 
 /// [`UiApp`] plus the insets, the Back key and the soft keyboard.
@@ -85,6 +111,8 @@ struct AndroidShell {
     inner: UiApp,
     android_app: AndroidApp,
     ime: Bridge,
+    /// The screen reader's tree and the pointer of `InputLayer.java`.
+    layer: Arc<Mutex<android_a11y::State>>,
     /// The modifiers last told to egui.
     modifiers: egui::Modifiers,
 }
@@ -199,6 +227,10 @@ impl eframe::App for AndroidShell {
         for message in android_ime::take_messages() {
             self.ime.receive(message);
         }
+        self.layer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .before_frame(ctx, &mut events);
         self.ime.before_frame(&mut events);
         let held = android_ime::modifiers();
         keyboard::with_modifiers(&mut events, held, || {
