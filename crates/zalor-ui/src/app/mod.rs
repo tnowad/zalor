@@ -10,7 +10,7 @@ mod desktop;
 pub(crate) use desktop::counted_unread;
 #[cfg(test)]
 use desktop::{counted_unread_with, left_out};
-use desktop::{discard_copies, send_snapshot};
+use desktop::{discard_copies, keep_snapshot};
 mod actions;
 mod announce;
 pub(crate) mod frame_stats;
@@ -1354,5 +1354,7 @@ mod covered_tests;
 mod keys_tests;
 #[cfg(test)]
 mod paste_tests;
+#[cfg(test)]
+mod sends_tests;
 #[cfg(test)]
 mod tests;

@@ -1033,6 +1033,41 @@ fn a_member_of_a_send_locked_group_sees_the_notice_instead_of_the_input() {
 }
 
 #[test]
+fn a_picture_pasted_where_only_admins_write_says_so_and_only_in_that_chat() {
+    let ctx = context();
+    let (model, _rx) = rig("me");
+    lock(&model);
+    let core = model.lock();
+    let mut composer = crate::composer::Composer::default();
+    let note = crate::i18n::t("composer.paste_locked");
+    let paste = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled(
+        [4, 4],
+        egui::Color32::RED,
+    )));
+    let mut shown = |events: Vec<egui::Event>, chat: &ConvId| {
+        let input = egui::RawInput {
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            composer.show(ui, core.state(), chat);
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            if let Shape::Text(t) = &clipped.shape {
+                texts.push(t.galley.job.text.clone());
+            }
+        }
+        texts.iter().any(|t| t.contains(&*note))
+    };
+    assert!(!shown(Vec::new(), &conv()));
+    assert!(shown(vec![paste], &conv()));
+    assert!(shown(Vec::new(), &conv()), "it stays in its chat");
+    assert!(!shown(Vec::new(), &ConvId::new("u:7")));
+}
+
+#[test]
 fn highlighted_admin_messages_are_outlined_and_badged() {
     let ctx = context();
     crate::theme::apply(&ctx);

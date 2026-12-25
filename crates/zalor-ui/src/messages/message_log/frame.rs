@@ -372,6 +372,7 @@ impl MessageLog {
             #[cfg(not(test))]
             let _ = shown;
         });
+        crate::components::scroll::note_glide(ui.ctx(), &output);
 
         if !self.finger_ready {
             hand_drag_to_log(ui, &output);

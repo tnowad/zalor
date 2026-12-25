@@ -351,7 +351,7 @@ impl UiApp {
             return;
         }
         if action == CallAction::Snapshot {
-            send_snapshot(core);
+            keep_snapshot(self, core);
             return;
         }
         if action == CallAction::AnswerVoiceOnly {

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Sending
+- Files, photos and folders chosen in the system's file dialog are asked about before they are
+  sent, and a picture taken of the other side of a call waits in the message box.
+- A sticker, GIF, like or reaction no longer goes twice for a double click, or from a tap that
+  only stopped a gliding list.
+- Escape over a dialog closes the picture or video viewer, not the dialog under it; a file dropped
+  on a window of its own is taken while the main window shows a viewer.
+
 ### Pasting
 - Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
   pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.

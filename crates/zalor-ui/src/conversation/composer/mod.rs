@@ -367,6 +367,8 @@ enum OpenPicker {
 
 #[derive(Default)]
 pub struct Composer {
+    /// The chat the notice is about.
+    notice_for: Option<ConvId>,
     /// The list drawn last frame, and its conversation.
     picker: Option<(ConvId, OpenPicker)>,
     drafts: HashMap<ConvId, Draft>,
@@ -480,6 +482,20 @@ impl Composer {
     #[cfg(test)]
     pub(crate) fn pictures(&self, conv: &ConvId) -> usize {
         self.drafts.get(conv).map_or(0, |d| d.attachments.len())
+    }
+
+    /// Puts a picture into `conv`'s box, to wait there for Send.
+    pub(crate) fn add_picture(&mut self, conv: &ConvId, image: egui::ColorImage) {
+        self.next_image += 1;
+        let id = self.next_image;
+        self.drafts
+            .entry(conv.clone())
+            .or_default()
+            .attachments
+            .push(PastedImage {
+                id,
+                image: std::sync::Arc::new(image),
+            });
     }
 
     pub(crate) fn typed(&self, conv: &ConvId) -> &str {

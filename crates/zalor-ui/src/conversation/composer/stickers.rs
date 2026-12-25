@@ -371,7 +371,7 @@ impl StickerPanel {
                     if r.hovered() {
                         hovered = Some(i);
                     }
-                    if r.clicked() {
+                    if crate::front::one_press(&r) {
                         picked = Some((*s).clone());
                     }
                     favorite_on_right_click(&r, state, s, requests);
@@ -695,7 +695,7 @@ fn section_body(
                     continue;
                 }
                 let r = draw_cell(ui, state, cell, s, false, &salt);
-                if r.clicked() {
+                if crate::front::one_press(&r) {
                     *picked = Some(((*s).clone(), section.tab == Tab::Recent));
                 }
                 favorite_on_right_click(&r, state, s, requests);
@@ -705,7 +705,9 @@ fn section_body(
             for (i, s) in list.iter().enumerate() {
                 let cell = cells(i);
                 if ui.is_rect_visible(cell)
-                    && crate::own_stickers::cell(ui, cell, PANEL_SIDE, s, "panel").clicked()
+                    && crate::front::one_press(&crate::own_stickers::cell(
+                        ui, cell, PANEL_SIDE, s, "panel",
+                    ))
                 {
                     requests.push(Request::SendOwn(Box::new(s.clone())));
                     ui.close();

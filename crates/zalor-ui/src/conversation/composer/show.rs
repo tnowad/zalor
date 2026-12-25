@@ -11,6 +11,23 @@ impl Composer {
         crate::e2ee::set_search_line(ui.ctx(), !state.may_look_up(conv));
         let mut out = Vec::new();
         self.picker = None;
+        if self.notice_for.as_ref() != Some(conv) {
+            self.notice = None;
+            self.notice_for = Some(conv.clone());
+        }
+        // A picture that waited on the web went into another chat than the one it came in.
+        if let Some(from) = ui.data_mut(|d| d.remove_temp::<ConvId>(crate::front::pasted_from()))
+            && &from != conv
+        {
+            let name = state
+                .conversation(&from)
+                .filter(|_| !state.is_hidden(&from))
+                .map(|c| crate::describe::name(&c.name));
+            self.notice = Some(match name {
+                Some(name) => tf("composer.paste_from", &[("name", &name)]),
+                None => t("composer.paste_from_other").to_owned(),
+            });
+        }
         let group = state
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
@@ -510,7 +527,7 @@ impl Composer {
                     .color(Some(p.primary))
                     .show(ui)
             };
-            if liked.clicked() {
+            if crate::front::one_press(&liked) || (!empty && liked.clicked()) {
                 if empty {
                     like = true;
                 } else if cmd.is_some() {
