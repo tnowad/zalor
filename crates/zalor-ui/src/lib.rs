@@ -346,7 +346,7 @@ pub fn prewarm() {
         .name("zalor-prewarm".into())
         .spawn(|| {
             fonts::definitions();
-            i18n::t("app.title");
+            i18n::t("common.cancel");
         });
 }
 
