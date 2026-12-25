@@ -399,13 +399,13 @@ pub(super) async fn send_entry<T: Transport + 'static>(
         send_key(live, group, uid, *d, init, false).await;
     }
     // `unsent` tells the queue, whose lock is never taken with the store held.
-    let built = {
+    let written = {
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
         build(&mut enc).map(|e| (e, live.e2ee.save(&store)))
     };
-    let (mut entry, saved) = built.map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
+    let (mut entry, saved) = written.map_err(|e| unsent(format!("cannot encrypt: {e}")))?;
     if !saved {
         return Err(unsent(zalor_ui::i18n::t("e2ee.setup_storage").to_owned()));
     }
