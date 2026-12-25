@@ -64,6 +64,8 @@ struct Bridge {
     /// The open chat, and whether its message box is on screen.
     chat: Option<ConvId>,
     shown: bool,
+    /// The open chat's box takes a picture now.
+    takes: bool,
     ctx: Option<Context>,
 }
 
@@ -203,11 +205,17 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
     let held = if crate::attach::input_reaches_chat(ctx) {
         BRIDGE.with(|b| {
             let b = &mut *b.borrow_mut();
-            if b.shown {
-                std::mem::take(&mut b.held)
-            } else {
-                Vec::new()
+            if !b.shown {
+                return Vec::new();
             }
+            // One of another chat waits on for a box that takes it; this chat's own goes in
+            // and is answered there.
+            let (takes, chat) = (b.takes, b.chat.clone());
+            let (held, waits) = std::mem::take(&mut b.held)
+                .into_iter()
+                .partition(|(of, _)| takes || *of == chat);
+            b.held = waits;
+            held
         })
     } else {
         Vec::new()
@@ -232,10 +240,10 @@ pub(crate) fn before_pass(ctx: &Context, raw: &mut RawInput) {
 }
 
 /// After the model took its events: the open chat, the badge, and the sign-out.
-pub(crate) fn follow(signed_in: bool, unread: u32, chat: Option<ConvId>, shown: bool) {
+pub(crate) fn follow(signed_in: bool, unread: u32, chat: Option<ConvId>, shown: bool, takes: bool) {
     BRIDGE.with(|b| {
         let b = &mut *b.borrow_mut();
-        (b.chat, b.shown) = (chat, shown);
+        (b.chat, b.shown, b.takes) = (chat, shown, takes);
     });
     if SIGNED_IN.replace(signed_in) && !signed_in {
         BRIDGE.with(|b| {
@@ -288,7 +296,7 @@ mod tests {
     }
 
     fn open(chat: &str, shown: bool) {
-        follow(false, 0, Some(ConvId::new(chat)), shown);
+        follow(false, 0, Some(ConvId::new(chat)), shown, true);
     }
 
     #[test]
@@ -325,15 +333,33 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_of_another_chat_waits_for_a_box_that_takes_it() {
+        let _said = record();
+        let ctx = Context::default();
+        open("a", false);
+        send(FromPage::Picture(png()));
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
+        follow(false, 0, Some(ConvId::new("locked")), true, false);
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
+        assert_eq!(pasted(&raw), 0);
+        open("b", true);
+        let mut raw = RawInput::default();
+        before_pass(&ctx, &mut raw);
+        assert_eq!(pasted(&raw), 1);
+    }
+
+    #[test]
     fn signing_out_drops_what_waited_and_clears_the_badge() {
         let said = record();
         let ctx = Context::default();
-        follow(true, 3, None, false);
-        follow(true, 3, None, false);
+        follow(true, 3, None, false, true);
+        follow(true, 3, None, false, true);
         send(FromPage::Picture(png()));
         before_pass(&ctx, &mut RawInput::default());
         send(FromPage::Share("for the old account".into()));
-        follow(false, 3, None, false);
+        follow(false, 3, None, false, true);
         assert_eq!(
             *said.borrow(),
             ["badge 3", "pictures 1 false", "signed out", "badge 0"]

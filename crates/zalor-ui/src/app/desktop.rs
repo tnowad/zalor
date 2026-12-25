@@ -585,7 +585,10 @@ pub(super) fn keep_snapshot(app: &mut UiApp, core: &mut ModelCore) {
     };
     let size = [picture.width as usize, picture.height as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-    app.conversation.composer_mut().add_picture(&conv, image);
+    match app.popouts.composer_of(&conv) {
+        Some(composer) => composer.add_picture(&conv, image),
+        None => app.conversation.composer_mut().add_picture(&conv, image),
+    }
     app.attach
         .say(crate::i18n::t("callline.snapshot_kept").to_owned());
 }
