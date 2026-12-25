@@ -100,3 +100,12 @@ thumbnails are was not checked against live Zalo.
 - Photos of disappearing messages and of chats with block sharing are never taken; a chat that
   turns block sharing on loses its entries. Hidden chats do not show in results.
 - The history's size limit does not shorten this list (its own limit does): words of a message the size limit dropped from the history can still be found.
+
+## The Flatpak
+
+The package builds its own Tesseract 5.5.1 with `vie` and `eng` (`packaging/flatpak`), so "Copy
+text" works there with nothing installed on the host: the sandbox cannot run the host's. About
+11 MB installed (libraries 5.9 MB, models 4.6 MB). Licences: Leptonica BSD-2-Clause, Tesseract
+and tessdata_fast Apache-2.0. No new permission; one variable names the models' folder. The same
+build options were tried outside the Flatpak and read the test pictures (15 px Vietnamese: 4%
+wrong, more than the 1% of Ubuntu's 5.3.4). The Flatpak itself has not been built.
