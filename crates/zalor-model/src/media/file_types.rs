@@ -1,6 +1,8 @@
 //! The extensions of files that open without asking (the default of the "open file" check, see
-//! `docs/re/storage-management.md`). PC's list without `py` and `xll`, which run code when
-//! opened. Sorted, lower case, so [`is_safe`] binary-searches it.
+//! `docs/re/storage-management.md`). PC's list without what runs code or takes over a setting
+//! of this computer when opened: programs (`py`, `tcl`, `lua`), installers and add-ins (`pkg`,
+//! `xll`, `xla`), connection files (`rdp`, `ovpn`) and disk images (`iso`, `img`), which mount
+//! and show programs of their own. Sorted, lower case, so [`is_safe`] binary-searches it.
 
 /// Documents, pictures, audio, video, archives of data and source files: nothing that runs.
 pub const SAFE_EXTENSIONS: &[&str] = &[
@@ -179,7 +181,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "ifc",
     "ifo",
     "igs",
-    "img",
     "imx",
     "indd",
     "inf",
@@ -189,7 +190,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "inv",
     "ipr",
     "ipt",
-    "iso",
     "java",
     "jdp",
     "jfif",
@@ -212,7 +212,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "lsc",
     "lsp",
     "lst",
-    "lua",
     "lyr",
     "m",
     "m2s",
@@ -285,7 +284,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "opj",
     "orf",
     "otf",
-    "ovpn",
     "p12",
     "p7b",
     "package",
@@ -307,7 +305,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "pgn",
     "pgp",
     "pka",
-    "pkg",
     "pkt",
     "pm",
     "pnc",
@@ -339,7 +336,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "rcg",
     "rdl",
     "rdlc",
-    "rdp",
     "res",
     "resx",
     "rez",
@@ -396,7 +392,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "tar",
     "tbl",
     "tbp",
-    "tcl",
     "temp",
     "tex",
     "tg",
@@ -437,7 +432,6 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
     "workspace",
     "wve",
     "x_t",
-    "xla",
     "xlk",
     "xls",
     "xlsx",
@@ -457,4 +451,23 @@ pub const SAFE_EXTENSIONS: &[&str] = &[
 /// Whether `ext` (lower case, no dot) is in the default list.
 pub fn is_safe(ext: &str) -> bool {
     SAFE_EXTENSIONS.binary_search(&ext).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_safe;
+
+    /// What runs code, changes a setting of this computer or mounts a disk is never opened
+    /// without asking.
+    #[test]
+    fn files_that_do_more_than_show_their_contents_ask_first() {
+        for ext in [
+            "img", "iso", "lua", "ovpn", "pkg", "rdp", "tcl", "xla", "xll", "py",
+        ] {
+            assert!(!is_safe(ext), "{ext}");
+        }
+        for ext in ["docx", "jpg", "pdf", "zip"] {
+            assert!(is_safe(ext), "{ext}");
+        }
+    }
 }
