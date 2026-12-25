@@ -11,7 +11,7 @@ use crate::components::button::Button;
 use crate::components::note;
 use crate::i18n::t;
 use crate::modal;
-use crate::tokens::{pad, space, text};
+use crate::tokens::{pad, space};
 
 enum Status {
     Reading(Job),

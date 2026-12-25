@@ -278,7 +278,7 @@ fn the_dialog_shows_the_text_of_several_pictures() {
     let start = Instant::now();
     loop {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            super::dialog::show(ui.ctx())
+            super::dialog::show(ui.ctx());
         });
         out.textures_delta.clear();
         let shown = format!("{:?}", out.shapes);
@@ -294,6 +294,11 @@ fn the_dialog_shows_the_text_of_several_pictures() {
 /// Pictures of text mode for a look by eye, with the real engine `ZALOR_TESSERACT` names:
 /// `ZALOR_SNAPSHOT_DIR=... cargo test -p zalor-ui snapshot_copy_text`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "one picture of a small window, start to end"
+)]
 fn snapshot_copy_text() {
     use crate::ui_tests::snapshot_tests::{Canvas, Textures};
     let (Some(dir), Some(program)) = (
@@ -494,6 +499,11 @@ fn seen_photos_are_read_for_search_only_when_turned_on() {
 /// `ZALOR_SNAPSHOT_DIR=... cargo test -p zalor-ui snapshot_search_setting`: the switch on the
 /// General page.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "one picture of a small window, start to end"
+)]
 fn snapshot_search_setting() {
     use crate::ui_tests::snapshot_tests::{Canvas, Textures};
     let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
@@ -611,7 +621,7 @@ fn the_text_dialog_fits_a_finger() {
         crate::i18n::with_lang(lang, || {
             crate::responsive_tests::fits_a_finger("copy text dialog", |ui| {
                 let ctx = ui.ctx().clone();
-                let opened = egui::Id::new("opened");
+                let opened = egui::Id::unique("opened");
                 if ctx.data(|d| d.get_temp::<bool>(opened)).is_none() {
                     ctx.data_mut(|d| d.insert_temp(opened, true));
                     super::set_engine(&ctx, Some(Arc::new(Fake::default())));
