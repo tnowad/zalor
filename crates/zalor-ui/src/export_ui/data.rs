@@ -186,4 +186,9 @@ impl Source for AppSource<'_> {
             .cloned()
             .or_else(|| self.local.and_then(|l| (l.file)(&self.loaded.uid, url)))
     }
+
+    fn only_encrypted(&self, url: &str) -> bool {
+        self.local
+            .is_some_and(|l| (l.locked)(&self.loaded.uid, url))
+    }
 }

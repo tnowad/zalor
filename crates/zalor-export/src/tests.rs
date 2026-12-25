@@ -22,6 +22,7 @@ struct Fake {
     names: HashMap<UserId, String>,
     files: HashMap<String, PathBuf>,
     passes: RefCell<u32>,
+    locked: std::collections::HashSet<String>,
 }
 
 impl Source for Fake {
@@ -40,6 +41,10 @@ impl Source for Fake {
 
     fn people(&self) -> Vec<String> {
         self.names.values().cloned().collect()
+    }
+
+    fn only_encrypted(&self, url: &str) -> bool {
+        self.locked.contains(url)
     }
 
     fn local_file(&self, url: &str) -> Option<PathBuf> {
@@ -242,7 +247,8 @@ fn replies_reactions_media_and_what_is_missing() {
         Summary {
             messages: 4,
             media: 1,
-            missing: 1
+            missing: 1,
+            encrypted: 0,
         }
     );
     let page = read(&out, "index.html");
@@ -596,4 +602,28 @@ fn initials_reach_system_lines_and_quotes() {
         }
         assert!(file.contains("L.T.Q."), "{name}");
     }
+}
+
+/// A picture that is here only as served, still encrypted, is not copied, and says so apart
+/// from what is not here at all.
+#[test]
+fn what_is_here_only_encrypted_is_counted_apart() {
+    let mut source = Fake::default();
+    names(&mut source);
+    source.locked.insert("https://f/locked".into());
+    let image = AttachmentKind::Image {
+        width: 1,
+        height: 1,
+    };
+    source.messages = vec![
+        attachment(1, image, "", "https://f/locked"),
+        attachment(2, AttachmentKind::File, "a.pdf", "https://f/gone"),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let target = Target::Folder(dir.path().join("out"));
+    let summary = export(&source, &[chat("Team")], &options(), &target);
+    assert_eq!(
+        (summary.media, summary.missing, summary.encrypted),
+        (0, 2, 1)
+    );
 }

@@ -2997,6 +2997,7 @@ export.downloading = Đang tải {done}/{total}…
 export.writing = Đang ghi file xuất…
 export.done = Đã xuất {n} tin nhắn.
 export.missing = {n} file không có trên thiết bị này.
+export.missing_encrypted = Trong đó có {n} ảnh của trò chuyện mã hóa, trên máy chỉ có bản còn mã hóa. Chọn “Tải phần còn thiếu trước, chậm rãi” rồi xuất lại để kèm chúng.
 export.failed = Không xuất được.
 export.error = Không xuất được: {e}
 export.you = Bạn

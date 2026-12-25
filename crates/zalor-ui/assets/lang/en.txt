@@ -2997,6 +2997,7 @@ export.downloading = Downloading {done} of {total}…
 export.writing = Writing the export…
 export.done = Exported {n} messages.
 export.missing = {n} files were not on this device.
+export.missing_encrypted = {n} of those are pictures of encrypted chats, kept here only encrypted. Tick “Download the rest first” and export again to include them.
 export.failed = The export did not finish.
 export.error = The export did not finish: {e}
 export.you = You

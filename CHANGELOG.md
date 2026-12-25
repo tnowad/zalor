@@ -217,6 +217,8 @@
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
 - A folder's "Mark all as read" leaves the chats a filter hides alone, as its "Delete all" does.
+- After an export the dialog says how many of the missing files are pictures of encrypted chats
+  that are here only encrypted.
 - The export dialog says why its button is off, leaves pictures and videos out while it cannot
   tell where sharing is blocked, and never copies a still encrypted picture. `zalor chats`
   no longer shows a disappearing message as a chat's preview.

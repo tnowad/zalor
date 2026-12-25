@@ -17,7 +17,8 @@ group's board is not part of its messages), and, in a chat with sharing blocked,
 videos. The app asks Zalo where sharing is blocked before it exports; while that cannot be read
 it says so and leaves pictures and videos out of every chat. The files of an encrypted chat are
 copied only from their download, which is decrypted: a picture that is only in the picture
-cache counts as not on this device ("Download the rest first" fetches it). Only Zalo knows in which chats sharing is blocked, so without
+cache counts as not on this device ("Download the rest first" fetches it), and the dialog says
+how many of the missing ones are such pictures. Only Zalo knows in which chats sharing is blocked, so without
 `--online` the CLI leaves photos, stickers and videos out of every chat and says so.
 
 A recalled message keeps its line without its content, and one deleted for this account is

@@ -189,6 +189,7 @@ fn what_is_only_in_the_history_is_exported() {
             }]
         },
         file: |_, _| None,
+        locked: |_, _| false,
         temp: || None,
     };
     let loaded = data::Loaded::default();
