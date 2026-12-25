@@ -40,6 +40,8 @@ pub(in crate::real) mod shared;
 pub(super) mod trust;
 mod vault;
 
+#[cfg(test)]
+pub(in crate::real) use reopen::NO_TIMER;
 pub(in crate::real) use reopen::watch;
 pub(in crate::real) use send::*;
 pub(in crate::real) use sessions::*;

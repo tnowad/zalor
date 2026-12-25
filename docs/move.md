@@ -40,9 +40,23 @@ pictures, save folders, trusted file types, start-up and window settings, recent
 audio and video devices. Labels, quick messages, the to-do board and pins are kept by Zalo and
 come with signing in.
 
-Without a common network: the encrypted backup file on the same page. It restores on a computer;
-a phone restores chats and drafts from the automatic backup. Unlike a move, that file (as before) also holds this account's app lock hash, and
-a restore sets it where no lock is set.
+A part that is there and cannot be read (drafts, message history, imported history, stickers) is
+left out, and both devices say which.
+
+## Without a common network
+
+The card's "Save a backup file" writes the same parts into an encrypted backup (password
+recommended), and "Open a backup file" reads it on the other device and merges it the same way,
+on a phone too. Downloaded files are not in a file. The computer's "Restore" opens such a file
+as well. Backups made elsewhere (the Sync page's own, the automatic ones) open here too; their
+settings are only offered when the file was saved from this card.
+
+## The app lock
+
+The lock and its hash never go into a backup or a move. A backup only notes that there was one.
+Restoring or opening such a backup, also an old one that still holds the hash, asks "This backup
+came from a zalor with an app lock. Set a new one?" before the chats are shown, unless a lock is
+set on this device already.
 
 ## Connection
 
@@ -61,15 +75,18 @@ a restore sets it where no lock is set.
 - The receiving side connects to local addresses only and treats the other side as hostile:
   limits on the list (16 MiB, 20 000 files), on each part and on the total, no more bytes than
   asked for, file names cleaned, no paths taken, free space checked first.
+- A move that stops while adding (disk full, sign-out, lock) says what it had added; chats and
+  drafts are added last.
 - Android needs no new permission (`INTERNET`; `CAMERA` for scanning, asked when pressed). It asks
   before using a network that is not unmetered Wi-Fi.
 
 ## Not done
 
 - IPv6-only networks.
-- Going on after zalor was closed: start again.
+- Going on after zalor was closed on the sending device: the move starts again. Closed on the
+  receiving device, "Show a new code" on the sending one (within 3 minutes) takes it up with what
+  had arrived; nothing of the key is kept on disk. What a closed move left is removed at sign-out,
+  and at a start a day later.
 - A firewall that blocks incoming connections stops the sending side; send from the other device
   instead.
 - Not tried between two real devices: tests run two instances over the loopback address.
-- A move that stops while adding (disk full, sign-out, lock) says what it had added; chats and
-  drafts are added last.

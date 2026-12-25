@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use zalor_model::{ClientEvent, Command, ConvId, Snapshot, StoredDraft};
-use zalor_ui::move_api::{Added, Failure};
+use zalor_ui::move_api::{Failure, Parts};
 
 use super::Watch;
 use super::payload::{Item, Kind, Manifest};
@@ -46,7 +46,7 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
             _ => {}
         }
     }
-    let mut added = Added::default();
+    let mut added = Parts::default();
     let mut adding = || -> Result<(), Failure> {
         for (i, part) in manifest.items.iter().enumerate() {
             watch.check()?;
@@ -95,7 +95,7 @@ pub(super) fn apply(watch: &Watch, staging: &Path, manifest: &Manifest) -> Resul
         watch.check()
     };
     if let Err(failure) = adding() {
-        return Err(if added == Added::default() {
+        return Err(if added == Parts::default() {
             failure
         } else {
             Failure::Partly(added)

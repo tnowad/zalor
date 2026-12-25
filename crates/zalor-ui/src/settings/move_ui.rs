@@ -1,23 +1,27 @@
 //! Settings, Sync & backup, "Move to another device": choose what goes, show or read the code,
 //! compare the number, watch it go. The work is the app's ([`crate::move_api`]).
 
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use egui::{RichText, TextureHandle, TextureOptions, Ui, Vec2};
 use zalor_model::State;
 
 use crate::app_prefs::AppPrefs;
+use crate::attach::pick::PickKind;
 use crate::attach::scan::{CameraFeed, still_camera};
+use crate::backup_ui::Password;
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::section::card;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{note, radio};
 use crate::i18n::{t, tf};
-use crate::move_api::{Added, Failure, Mover, SendOptions, Session, Stage, What, mover};
+use crate::move_api::{Failure, Mover, Parts, SendOptions, Session, Stage, What, mover};
 use crate::move_prefs::Portable;
+use crate::platform::ExportTo;
 use crate::theme;
 use crate::tokens::{space, text};
 
@@ -25,6 +29,8 @@ use crate::tokens::{space, text};
 const PICTURE: f32 = 260.0;
 /// A cautious figure for a home network, for the time said before the start.
 const BYTES_PER_SECOND: u64 = 4 * 1024 * 1024;
+/// How soon a dialog's answer is looked for again.
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
 /// How often a camera picture is searched.
 const LOOK_EVERY: f64 = 0.25;
 
@@ -33,13 +39,39 @@ const LOOK_EVERY: f64 = 0.25;
 pub(crate) enum Page {
     #[default]
     Closed,
-    Choose {
-        what: What,
-        hidden: bool,
-        pin: String,
-    },
+    Choose(Box<Choose>),
     Enter(Box<Enter>),
+    Open(Box<Open>),
     Moving(Box<Moving>),
+}
+
+/// What to send, and how.
+#[derive(Default)]
+pub(crate) struct Choose {
+    what: What,
+    hidden: bool,
+    pin: String,
+    /// Into a file, for devices without a common network.
+    to_file: bool,
+    password: String,
+    again: String,
+    /// The save dialog under way.
+    picking: Option<Receiver<Option<PathBuf>>>,
+}
+
+/// A backup file to read.
+#[derive(Default)]
+pub(crate) struct Open {
+    picking: Option<Receiver<Vec<PathBuf>>>,
+    path: Option<PathBuf>,
+    password: String,
+}
+
+/// By way of a file.
+enum File {
+    /// With the file a phone wrote, until the user has been asked where it goes.
+    Save(Option<PathBuf>),
+    Open,
 }
 
 #[derive(Default)]
@@ -66,6 +98,7 @@ pub(crate) struct Moving {
     applied: bool,
     /// The other device's settings and lists, until the merge is done.
     theirs: Option<Box<Portable>>,
+    file: Option<File>,
 }
 
 impl Moving {
@@ -77,6 +110,7 @@ impl Moving {
             settings: false,
             applied: false,
             theirs: None,
+            file: None,
         }
     }
 }
@@ -128,6 +162,8 @@ fn failure_text(failure: Failure) -> &'static str {
         Failure::Damaged => t("move.err_damaged"),
         Failure::Disk => t("move.err_disk"),
         Failure::HiddenUnknown => t("move.err_hidden"),
+        Failure::WrongPassword => t("move.err_password"),
+        Failure::NotBackup => t("move.err_backup"),
         Failure::Partly(_) => t("move.err_partly"),
     }
 }
@@ -143,8 +179,9 @@ fn draw(ui: &mut Ui, app: &dyn Mover, page: &mut Page, state: &State, prefs: &mu
     card(ui, t("move.title"), |ui| {
         let next = match page {
             Page::Closed => closed(ui),
-            Page::Choose { what, hidden, pin } => choose(ui, app, state, prefs, what, hidden, pin),
+            Page::Choose(form) => choose(ui, app, state, prefs, form),
             Page::Enter(enter) => enter_code(ui, app, enter),
+            Page::Open(open) => open_file(ui, app, open),
             Page::Moving(moving) => moving_body(ui, moving, prefs),
         };
         if let Some(next) = next {
@@ -157,26 +194,31 @@ fn draw(ui: &mut Ui, app: &dyn Mover, page: &mut Page, state: &State, prefs: &mu
 fn closed(ui: &mut Ui) -> Option<Page> {
     note::muted(ui, t("move.hint"));
     let mut next = None;
+    let choose = |to_file| {
+        Page::Choose(Box::new(Choose {
+            what: if to_file { What::NoFiles } else { What::All },
+            to_file,
+            ..Choose::default()
+        }))
+    };
     ui.horizontal_wrapped(|ui| {
         if Button::primary(t("move.send")).show(ui).clicked() {
-            next = Some(Page::Choose {
-                what: What::All,
-                hidden: false,
-                pin: String::new(),
-            });
+            next = Some(choose(false));
         }
         if Button::secondary(t("move.receive")).show(ui).clicked() {
             next = Some(Page::Enter(Box::default()));
         }
     });
-    note::muted(
-        ui,
-        if cfg!(target_os = "android") {
-            t("move.file_android")
-        } else {
-            t("move.file")
-        },
-    );
+    ui.add_space(space::XS);
+    note::muted(ui, t("move.file"));
+    ui.horizontal_wrapped(|ui| {
+        if Button::secondary(t("move.save_file")).show(ui).clicked() {
+            next = Some(choose(true));
+        }
+        if Button::secondary(t("move.open_file")).show(ui).clicked() {
+            next = Some(Page::Open(Box::default()));
+        }
+    });
     next
 }
 
@@ -189,45 +231,194 @@ fn choose(
     app: &dyn Mover,
     state: &State,
     prefs: &AppPrefs,
-    what: &mut What,
-    hidden: &mut bool,
-    pin: &mut String,
+    form: &mut Choose,
 ) -> Option<Page> {
-    let options = [
+    let mut options = vec![
         (What::All, t("move.what_all")),
         (What::NoFiles, t("move.what_no_files")),
         (What::Settings, t("move.what_settings")),
     ];
-    radio::show(ui, "move-what", &options, what);
+    if form.to_file {
+        // Downloaded files are not in a backup.
+        options.remove(0);
+    }
+    radio::show(ui, "move-what", &options, &mut form.what);
     // Only with a hidden chats' PIN set can it be told that the user opens them.
     let has_pin = matches!(state.hidden_pin(), zalor_model::HiddenPin::Set(_));
-    if has_pin && *what != What::Settings {
-        option(ui, hidden, t("move.hidden"), t("move.hidden_hint"), true);
-        if *hidden {
-            TextField::new("zalor-move-pin", pin)
-                .password()
-                .hint(t("move.pin"))
-                .style(FieldStyle::Filled)
-                .width(PICTURE)
-                .show(ui);
+    if has_pin && form.what != What::Settings {
+        option(
+            ui,
+            &mut form.hidden,
+            t("move.hidden"),
+            t("move.hidden_hint"),
+            true,
+        );
+        if form.hidden {
+            field(ui, "zalor-move-pin", &mut form.pin, t("move.pin"));
         }
     }
-    let opened = *hidden && state.is_hidden_pin(pin);
+    if form.to_file {
+        field(
+            ui,
+            "zalor-move-password",
+            &mut form.password,
+            t("backup.password"),
+        );
+        if !form.password.is_empty() {
+            field(
+                ui,
+                "zalor-move-again",
+                &mut form.again,
+                t("backup.password_again"),
+            );
+        }
+        note::muted(ui, t("backup.password_warning"));
+    }
+    let opened = form.hidden && state.is_hidden_pin(&form.pin);
     note::muted(ui, t("move.stays"));
+    if !form.to_file {
+        note::muted(ui, t("move.restart"));
+    }
+    let mut next = None;
+    if let Some(picking) = &form.picking {
+        match picking.try_recv() {
+            Ok(Some(path)) => next = Some(save(app, form, opened, prefs, path, false)),
+            Ok(None) | Err(TryRecvError::Disconnected) => form.picking = None,
+            Err(TryRecvError::Empty) => ui.ctx().request_repaint_after(LOOK_AGAIN),
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        let ready = (!form.hidden || opened || form.what == What::Settings)
+            && (!form.to_file || form.password.is_empty() || form.password == form.again)
+            && form.picking.is_none();
+        let label = if form.to_file {
+            t("move.save")
+        } else {
+            t("move.show_code")
+        };
+        if Button::primary(label).enabled(ready).show(ui).clicked() {
+            if !form.to_file {
+                let options = send_options(form.what, opened, prefs);
+                next = Some(Page::Moving(Box::new(Moving::new(app.send(options), true))));
+            } else if let Some(path) = app.scratch_file(&file_name())
+                && crate::platform::get().is_some()
+            {
+                // A phone writes it first and then asks where it goes.
+                next = Some(save(app, form, opened, prefs, path, true));
+            } else {
+                form.picking = Some(save_dialog(ui.ctx()));
+            }
+        }
+        if cancel(ui) {
+            next = Some(Page::Closed);
+        }
+    });
+    next
+}
+
+fn field(ui: &mut Ui, id: &str, value: &mut String, hint: &str) {
+    TextField::new(id, value)
+        .password()
+        .hint(hint)
+        .style(FieldStyle::Filled)
+        .width(PICTURE)
+        .show(ui);
+}
+
+fn send_options(what: What, hidden_chats: bool, prefs: &AppPrefs) -> SendOptions {
+    SendOptions {
+        what,
+        hidden_chats,
+        prefs: Portable::of(prefs).to_bytes(),
+    }
+}
+
+fn save(
+    app: &dyn Mover,
+    form: &mut Choose,
+    hidden: bool,
+    prefs: &AppPrefs,
+    path: PathBuf,
+    phone: bool,
+) -> Page {
+    let password = Password(std::mem::take(&mut form.password));
+    let options = send_options(form.what, hidden, prefs);
+    let session = app.save_file(path.clone(), password, options);
+    let mut moving = Moving::new(session, true);
+    moving.file = Some(File::Save(phone.then_some(path)));
+    Page::Moving(Box::new(moving))
+}
+
+fn file_name() -> String {
+    format!(
+        "zalor-{}.{}",
+        chrono::Local::now().format("%Y%m%d"),
+        crate::settings_ui::ARCHIVE_EXTENSION
+    )
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn save_dialog(ctx: &egui::Context) -> Receiver<Option<PathBuf>> {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("zalor-move-save".into())
+        .spawn(move || {
+            let dialog = rfd::FileDialog::new()
+                .set_title(t("move.save_file"))
+                .set_file_name(file_name());
+            let _ = tx.send(dialog.save_file());
+            ctx.request_repaint();
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot open the file dialog: {e}");
+    }
+    rx
+}
+
+/// No dialog here: a phone writes first and shares after, the web has no move.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn save_dialog(_ctx: &egui::Context) -> Receiver<Option<PathBuf>> {
+    channel().1
+}
+
+fn open_file(ui: &mut Ui, app: &dyn Mover, open: &mut Open) -> Option<Page> {
+    note::muted(ui, t("move.open_hint"));
+    if let Some(picking) = &open.picking {
+        match picking.try_recv() {
+            Ok(paths) => {
+                open.path = paths.into_iter().next().or(open.path.take());
+                open.picking = None;
+            }
+            Err(TryRecvError::Disconnected) => open.picking = None,
+            Err(TryRecvError::Empty) => ui.ctx().request_repaint_after(LOOK_AGAIN),
+        }
+    }
+    if let Some(name) = open.path.as_ref().and_then(|p| p.file_name()) {
+        ui.label(name.to_string_lossy());
+        field(
+            ui,
+            "zalor-move-open-password",
+            &mut open.password,
+            t("backup.password_if_any"),
+        );
+    }
     let mut next = None;
     ui.horizontal_wrapped(|ui| {
-        let ready = !*hidden || opened || *what == What::Settings;
-        if Button::primary(t("move.show_code"))
-            .enabled(ready)
+        if let Some(path) = &open.path
+            && Button::primary(t("move.open")).show(ui).clicked()
+        {
+            let password = Password(std::mem::take(&mut open.password));
+            let mut moving = Moving::new(app.open_file(path.clone(), password), false);
+            moving.file = Some(File::Open);
+            next = Some(Page::Moving(Box::new(moving)));
+        }
+        if Button::secondary(t("backup.choose_file"))
+            .enabled(open.picking.is_none())
             .show(ui)
             .clicked()
         {
-            let options = SendOptions {
-                what: *what,
-                hidden_chats: opened,
-                prefs: Portable::of(prefs).to_bytes(),
-            };
-            next = Some(Page::Moving(Box::new(Moving::new(app.send(options), true))));
+            open.picking = Some(crate::attach::pick::spawn_dialog(PickKind::Files));
         }
         if cancel(ui) {
             next = Some(Page::Closed);
@@ -375,25 +566,30 @@ fn progress(ui: &mut Ui, done: u64, total: u64) {
 fn failed(ui: &mut Ui, failure: Failure) {
     note::error(ui, failure_text(failure));
     if let Failure::Partly(added) = failure {
-        partly(ui, added);
+        listed(ui, added);
     }
 }
 
 /// What a move that stopped while adding left on this device.
-fn partly(ui: &mut Ui, added: Added) {
-    let parts = [
-        (added.history, "move.added_history"),
-        (added.imported, "move.added_imported"),
-        (added.stickers, "move.added_stickers"),
+fn listed(ui: &mut Ui, added: Parts) {
+    names(ui, added);
+    note::muted(ui, t("move.added_again"));
+}
+
+fn names(ui: &mut Ui, parts: Parts) {
+    let all = [
+        (parts.history, "move.added_history"),
+        (parts.imported, "move.added_imported"),
+        (parts.drafts, "move.added_drafts"),
+        (parts.stickers, "move.added_stickers"),
     ];
-    for (_, key) in parts.into_iter().filter(|(there, _)| *there) {
+    for (_, key) in all.into_iter().filter(|(there, _)| *there) {
         ui.label(t(key));
     }
-    if added.files > 0 {
-        let n = added.files.to_string();
+    if parts.files > 0 {
+        let n = parts.files.to_string();
         ui.label(tf("move.added_files", &[("n", &n)]));
     }
-    note::muted(ui, t("move.added_again"));
 }
 
 /// The code to read or type on the other device.
@@ -416,15 +612,64 @@ fn waiting(ui: &mut Ui, moving: &mut Moving, code: &str, qr: &zalor_model::QrIma
     }
 }
 
+fn done(ui: &mut Ui, moving: &mut Moving, cut: bool, prefs: &mut AppPrefs) {
+    if let Some(theirs) = moving.theirs.take() {
+        theirs.merge_lists(prefs);
+        if moving.settings {
+            theirs.use_settings(prefs);
+        }
+    }
+    let said = match &mut moving.file {
+        Some(File::Save(written)) => {
+            // Once: the system's own dialog asks where the copy goes.
+            if let Some(path) = written.take()
+                && let Some(platform) = crate::platform::get()
+            {
+                platform.export(&path, ExportTo::Chosen);
+            }
+            t("move.saved")
+        }
+        None if moving.sending => t("move.done_sending"),
+        _ => t("move.done"),
+    };
+    ui.label(said);
+    if cut {
+        note::muted(ui, t("move.cut"));
+    }
+    note::muted(ui, t("move.stays"));
+}
+
+fn lost(ui: &mut Ui, moving: &Moving, done: u64, total: u64) {
+    ui.label(if moving.sending {
+        t("move.lost_sending")
+    } else {
+        t("move.lost")
+    });
+    progress(ui, done, total);
+    if moving.sending {
+        note::muted(ui, t("move.lost_hint"));
+        if Button::secondary(t("move.new_code")).show(ui).clicked() {
+            moving.session.renew();
+        }
+    }
+}
+
 fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option<Page> {
     let stage = moving.session.stage();
+    let unread = moving.session.unread();
     // The work runs on its own thread and the countdowns run by themselves.
     ui.ctx().request_repaint_after(Duration::from_millis(250));
     let mut close = false;
     // What the button that ends it says.
     let mut end = t("common.cancel");
     match stage {
-        Stage::Preparing => crate::components::loading::show(ui, Some(t("move.preparing"))),
+        Stage::Preparing => {
+            let label = match moving.file {
+                Some(File::Open) => t("move.reading"),
+                _ => t("move.preparing"),
+            };
+            crate::components::loading::show(ui, Some(label));
+        }
         Stage::Waiting {
             code,
             qr,
@@ -480,38 +725,21 @@ fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option
                 moving.session.pause(false);
             }
         }
-        Stage::Lost { done, total } => {
-            ui.label(if moving.sending {
-                t("move.lost_sending")
-            } else {
-                t("move.lost")
-            });
-            progress(ui, done, total);
-        }
+        Stage::Lost { done, total } => lost(ui, moving, done, total),
         Stage::Received { prefs: theirs } => received(ui, moving, &theirs, prefs),
         Stage::Applying => crate::components::loading::show(ui, Some(t("move.applying"))),
         Stage::Done { cut } => {
-            if let Some(theirs) = moving.theirs.take() {
-                theirs.merge_lists(prefs);
-                if moving.settings {
-                    theirs.use_settings(prefs);
-                }
-            }
-            ui.label(if moving.sending {
-                t("move.done_sending")
-            } else {
-                t("move.done")
-            });
-            if cut {
-                note::muted(ui, t("move.cut"));
-            }
-            note::muted(ui, t("move.stays"));
+            done(ui, moving, cut, prefs);
             end = t("common.close");
         }
         Stage::Failed(failure) => {
             failed(ui, failure);
             end = t("common.close");
         }
+    }
+    if unread != Parts::default() {
+        note::error(ui, t("move.unread"));
+        names(ui, unread);
     }
     ui.horizontal_wrapped(|ui| {
         close = Button::secondary(end).show(ui).clicked();
@@ -521,7 +749,10 @@ fn moving_body(ui: &mut Ui, moving: &mut Moving, prefs: &mut AppPrefs) -> Option
 
 /// Everything has arrived: ask before this device's settings give way, then merge.
 fn received(ui: &mut Ui, moving: &mut Moving, theirs: &Arc<Vec<u8>>, prefs: &mut AppPrefs) {
-    ui.label(t("move.received"));
+    ui.label(match moving.file {
+        Some(File::Open) => t("move.file_read"),
+        _ => t("move.received"),
+    });
     let theirs = Portable::from_bytes(theirs);
     if theirs.as_ref().is_some_and(|p| p.differs(prefs)) {
         option(

@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::desktop_facts;
+use crate::idle_lock::CHOICES;
 use crate::platform::device::Biometric;
 
 /// What pasting copied spreadsheet cells does.
@@ -92,6 +94,9 @@ fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("settings.autostart_hint")),
             true,
         );
+        if desktop_facts::autostart_refused() {
+            note(ui, t("sec_fp.autostart_refused"));
+        }
         let autostart = prefs.autostart;
         switch::setting(
             ui,
@@ -107,6 +112,9 @@ fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("settings.close_to_tray_hint")),
             true,
         );
+        if !desktop_facts::tray_shown() {
+            note(ui, t("sec_fp.no_tray"));
+        }
         switch::setting(
             ui,
             &mut prefs.status_on_taskbar,
@@ -173,7 +181,10 @@ pub(crate) fn general(
         }
         note(ui, login_status(prefs.login_storage, phone));
         zalo_lock_row(ui, prefs, state);
-        lock_with_screen_row(ui, prefs);
+        lock_with_screen_row(ui, prefs, desktop_facts::screen_lock_watched());
+        // Only Linux follows the screen's lock, and there not on every desktop.
+        let watched = cfg!(target_os = "linux") && desktop_facts::screen_lock_watched();
+        idle_row(ui, prefs, watched);
     });
     messages_card(ui, prefs, state, actions);
     look_card(ui, prefs);
@@ -187,6 +198,9 @@ pub(crate) fn general(
                 Some(t("settings.desktop_search_hint")),
                 true,
             );
+            if desktop_facts::in_flatpak() {
+                note(ui, t("sec_fp.search"));
+            }
             let on = prefs.desktop_search;
             switch::setting(
                 ui,
@@ -398,9 +412,14 @@ fn messages_card(
 }
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
-/// service).
-fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
+/// service). Where neither is there, the row says so and stays off.
+fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs, watched: bool) {
     if cfg!(target_os = "linux") {
+        if !watched {
+            let hint = Some(t("sec_fp.no_screen_lock"));
+            switch::setting(ui, &mut false, t("applock.with_screen"), hint, false);
+            return;
+        }
         switch::setting(
             ui,
             &mut prefs.lock_with_screen,
@@ -408,6 +427,32 @@ fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
             Some(t("applock.with_screen_hint")),
             true,
         );
+    }
+}
+
+/// "Lock after a time without use"; suggested where nothing tells zalor that the screen locked.
+fn idle_row(ui: &mut Ui, prefs: &mut AppPrefs, screen_watched: bool) {
+    let label = t("sec_idle.title");
+    section::setting(ui, label, None, LANGUAGE_WIDTH, |ui| {
+        let options = CHOICES.map(|minutes| (minutes, t(idle_key(minutes))));
+        Dropdown::new("zalor-idle-lock", label)
+            .width(LANGUAGE_WIDTH)
+            .show(ui, &options, &mut prefs.lock_after_idle);
+    });
+    note(ui, t("sec_idle.hint"));
+    if !screen_watched && prefs.lock_after_idle == 0 {
+        note(ui, t("sec_idle.suggest"));
+    }
+}
+
+fn idle_key(minutes: u16) -> &'static str {
+    match minutes {
+        0 => "sec_idle.off",
+        1 => "sec_idle.m1",
+        5 => "sec_idle.m5",
+        15 => "sec_idle.m15",
+        30 => "sec_idle.m30",
+        _ => "sec_idle.h1",
     }
 }
 
@@ -497,5 +542,41 @@ fn photo_search_progress(ui: &mut Ui) {
         .clicked()
     {
         crate::ocr::index::set_paused(&ctx, !paused);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod screen_lock_tests {
+    use super::*;
+
+    fn painted(watched: bool) -> String {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut prefs = AppPrefs::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            lock_with_screen_row(ui, &mut prefs, watched);
+        });
+        output.textures_delta.clear();
+        assert!(prefs.lock_with_screen, "the stored choice is left alone");
+        let texts = output.shapes.iter().filter_map(|c| match &c.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+            _ => None,
+        });
+        texts.collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_row_says_when_the_screens_lock_cannot_be_seen() {
+        assert!(painted(true).contains(t("applock.with_screen_hint")));
+        assert!(painted(false).contains("can't tell when this desktop locks"));
     }
 }

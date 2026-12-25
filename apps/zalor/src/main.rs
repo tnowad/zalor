@@ -31,6 +31,8 @@ mod settings;
 mod speech;
 mod startup;
 mod system;
+#[cfg(all(test, target_os = "linux"))]
+mod test_bus;
 mod tray;
 mod update;
 
@@ -299,7 +301,13 @@ fn main() -> ExitCode {
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
     #[cfg(feature = "call-camera")]
-    zalor_backend::scan_camera::register(|| Ok(()));
+    zalor_backend::scan_camera::register(|| {
+        // The Flatpak has no camera permission.
+        if zalor_ui::desktop_facts::in_flatpak() {
+            return Err(zalor_ui::i18n::t("sec_fp.camera").to_owned());
+        }
+        Ok(())
+    });
     zalor_ui::call_devices_ui::load();
     #[cfg(target_os = "linux")]
     saver::watch();

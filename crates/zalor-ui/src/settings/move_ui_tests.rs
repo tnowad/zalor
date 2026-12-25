@@ -1,5 +1,8 @@
 //! Every step of the card at every size, against a made-up other side.
 
+use std::path::PathBuf;
+
+use crate::backup_ui::Password;
 use std::sync::{Arc, Mutex};
 
 use zalor_model::{ClientEvent, QrImage, State};
@@ -29,6 +32,12 @@ impl Mover for Nowhere {
     }
     fn receive(&self, _: &str) -> Box<dyn Session> {
         Box::new(Fixed(Stage::Connecting, Arc::default()))
+    }
+    fn save_file(&self, _: PathBuf, _: Password, _: SendOptions) -> Box<dyn Session> {
+        Box::new(Fixed(Stage::Preparing, Arc::default()))
+    }
+    fn open_file(&self, _: PathBuf, _: Password) -> Box<dyn Session> {
+        Box::new(Fixed(Stage::Preparing, Arc::default()))
     }
     fn metered(&self) -> bool {
         true
@@ -109,9 +118,10 @@ fn stages() -> Vec<(&'static str, bool, Stage)> {
         ("applying", false, Stage::Applying),
         ("done", false, Stage::Done { cut: true }),
     ];
-    let added = crate::move_api::Added {
+    let added = crate::move_api::Parts {
         history: true,
         imported: true,
+        drafts: true,
         stickers: true,
         files: 12,
     };
@@ -130,11 +140,27 @@ fn pages() -> Vec<(String, Page)> {
         ("closed".to_owned(), Page::Closed),
         (
             "choose".to_owned(),
-            Page::Choose {
-                what: What::All,
+            Page::Choose(Box::new(Choose {
                 hidden: true,
                 pin: "12".into(),
-            },
+                ..Choose::default()
+            })),
+        ),
+        (
+            "choose-file".to_owned(),
+            Page::Choose(Box::new(Choose {
+                what: What::NoFiles,
+                to_file: true,
+                password: "secret".into(),
+                ..Choose::default()
+            })),
+        ),
+        (
+            "open".to_owned(),
+            Page::Open(Box::new(Open {
+                path: Some("/tmp/zalor-20261225.zalorbak".into()),
+                ..Open::default()
+            })),
         ),
         ("enter".to_owned(), Page::Enter(Box::default())),
     ];

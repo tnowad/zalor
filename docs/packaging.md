@@ -181,6 +181,8 @@ Sandbox permissions (`finish-args`), each with what needs it:
 | `--talk-name=org.freedesktop.Notifications` | notifications with buttons and reply |
 | `--talk-name=org.kde.StatusNotifierWatcher` | tray |
 | `--own-name=org.kde.StatusNotifierItem-2-1` | tray |
+| `--talk-name=org.freedesktop.ScreenSaver` | "Lock zalor with the screen" |
+| `--talk-name=org.gnome.ScreenSaver` | the same under GNOME |
 | `--talk-name=org.mpris.MediaPlayer2.*` | pausing other players during calls |
 | `--talk-name=org.freedesktop.secrets` | the keyring with the sign-in and keys |
 | `--env=TESSDATA_PREFIX=/app/share/tessdata` | where the bundled Tesseract finds its languages |
@@ -190,15 +192,28 @@ needs no permission, so changing permissions does not move or lose them. The hom
 shared: files to send, export folders and backups are picked in the file chooser portal. Screen
 sharing, screenshots, opening files, global shortcuts and start at login go through portals.
 
-Not granted, so these do not work in the Flatpak:
+`--filesystem=xdg-download` is the one folder shared. Later, "Save to Downloads" could open the
+file chooser portal's save dialog instead, and the permission could go. Not built.
 
-- **Camera.** Capture reads `/dev/video*`, which only `--device=all` opens; that would open every
-  device. Video calls send no picture.
-- **Lock zalor with the screen**, reconnecting at once after sleep and saving before shutdown:
-  logind on the system bus and the screen saver services.
-- Network state from NetworkManager (the portal is used) and the power profile (UPower).
-- "Show in folder" through the file manager (the folder is opened instead).
-- Files dropped on the window from folders the app cannot see.
+What the features that need something from outside do in the Flatpak. None of the rows marked
+"untried" has been run in a built Flatpak; docs/live-checks.md has the steps.
+
+| Feature | In the Flatpak |
+| --- | --- |
+| Tray and close to tray | works where the desktop has a tray (untried); where not, Settings says that closing quits |
+| Start at login | the Background portal (untried); a refusal is said in Settings |
+| Global shortcuts | the GlobalShortcuts portal; Settings says where the desktop has none |
+| Screen sharing | the ScreenCast portal (untried); a failure is shown in the call |
+| Screenshots | the Screenshot portal (untried) |
+| Opening files and links | the OpenURI portal (untried); "Show in folder" opens the folder |
+| Printing | zalor has no printing |
+| Updates | Flatpak updates the app; the update notice only names the new version and opens its page |
+| Desktop search | GNOME (untried); KRunner does not see the app's file, and Settings says GNOME only |
+| Lock with the screen | the screen saver on the session bus (untried); Settings says where there is none |
+| Camera | not available, and calls, the camera picker and the scanner say so: capture reads `/dev/video*`, which only `--device=all` opens |
+| Reconnect after sleep, save before shutdown | not available (logind); zalor notices the wake by its clock |
+| Network changes | the NetworkMonitor portal |
+| Files dropped on the window | only from folders the app can see |
 
 Call audio: cpal uses ALSA, and the Freedesktop runtime's alsa-lib routes the `default` device to
 PulseAudio (on PipeWire hosts, `pipewire-pulse`), so `--socket=pulseaudio` is all ALSA needs;

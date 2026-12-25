@@ -44,6 +44,11 @@ finish-args:
   # ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is pid 2 inside the sandbox and
   # creates one tray.
   - --own-name=org.kde.StatusNotifierItem-2-1
+  # "Lock zalor with the screen" hears the screen saver say that the screen locked. Only the
+  # session bus: logind, on the system bus, is not reached.
+  - --talk-name=org.freedesktop.ScreenSaver
+  # The same under GNOME.
+  - --talk-name=org.gnome.ScreenSaver
   # Pauses other players while a call or a voice message runs. zalor's own player name is its
   # own without a permission.
   - --talk-name=org.mpris.MediaPlayer2.*

@@ -54,7 +54,11 @@ pub fn start_scheduled(dirs: Dirs, model: &zalor_ui::SharedModel, waker: &zalor_
     };
     // "Move to another device" (Settings, Sync & backup).
     if let Some(data) = dirs.data.clone() {
-        let transfer = zalor_backend::transfer::Transfer::new(model.clone(), waker.clone(), data);
+        let mut transfer =
+            zalor_backend::transfer::Transfer::new(model.clone(), waker.clone(), data);
+        if let Some(config) = dirs.config.clone() {
+            transfer = transfer.with_config(config);
+        }
         zalor_ui::move_api::set_mover(std::sync::Arc::new(transfer));
     }
     let app = App::of(model.clone(), waker.clone());

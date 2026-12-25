@@ -542,7 +542,11 @@ fn a_reaction_kept_as_its_code_is_drawn_as_a_picture() {
     let ctx = egui::Context::default();
     crate::fonts::install(&ctx);
     // No sheet: every extended reaction still fits its cell, never as the letters of its code.
-    for code in zalor_model::emoji_set::EXTRA_REACTIONS {
+    let unknown = ["/-newcode", ":brandnew"];
+    for code in zalor_model::emoji_set::EXTRA_REACTIONS
+        .iter()
+        .chain(&unknown)
+    {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let cell = Rect::from_min_size(egui::pos2(10.0, 10.0), Vec2::splat(18.0));
             reaction(ui, code, cell, 16.0);
@@ -550,7 +554,7 @@ fn a_reaction_kept_as_its_code_is_drawn_as_a_picture() {
         });
         out.textures_delta.clear();
         let painted = crate::test_support::texts(&out);
-        assert!(painted.iter().all(|t| t != code), "{code}: {painted:?}");
+        assert!(painted.iter().all(|t| t != *code), "{code}: {painted:?}");
         assert!(
             painted.iter().all(|t| t.chars().count() <= 2),
             "{code}: {painted:?}"

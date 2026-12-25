@@ -17,19 +17,49 @@ const LONGEST: Duration = Duration::from_secs(30);
 /// A try does not queue for the lock: the next one comes soon enough.
 const LOOK: Duration = Duration::from_millis(20);
 
+/// For a test: the stores whose timer is too long to be what lets their messages go.
+#[cfg(test)]
+pub(in crate::real) static NO_TIMER: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn test_timer(path: Option<&std::path::Path>) -> Option<Duration> {
+    let slow = NO_TIMER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slow = path.is_some_and(|p| slow.iter().any(|s| s == p));
+    slow.then_some(Duration::from_secs(3600))
+}
+
 pub(in crate::real) async fn watch<T: Transport + 'static>(
     live: Arc<Live<T>>,
     keyring: Option<Arc<dyn SecretBackend>>,
 ) {
     let mut pause = FIRST;
+    let release = shared::Release::default();
+    // Off after a release that did not help, until the timer: it is not asked about again and
+    // again.
+    let mut listen = true;
     loop {
         if !live.e2ee.busy() && !live.outbox.holds_for_store() {
             pause = FIRST;
+            listen = true;
             live.outbox.held_back.notified().await;
             continue;
         }
+        if listen && let Some(path) = live.e2ee.path.as_deref() {
+            release.wait_for(path);
+        }
+        #[cfg(test)]
+        let timer = test_timer(live.e2ee.path.as_deref()).unwrap_or(pause);
+        #[cfg(not(test))]
+        let timer = pause;
         tokio::select! {
-            () = tokio::time::sleep(pause) => pause = (pause * 2).min(LONGEST),
+            () = tokio::time::sleep(timer) => {
+                pause = (pause * 2).min(LONGEST);
+                listen = true;
+            }
+            () = release.freed.notified() => listen = false,
             () = live.outbox.try_now.notified() => {}
         }
         let (e2ee, uid, keyring) = (live.e2ee.clone(), live.uid.clone(), keyring.clone());

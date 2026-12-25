@@ -53,7 +53,7 @@ Trong cuộc gọi, bấm **Âm thanh và ghi chú**.
 
 ## Chia sẻ màn hình
 
-Hình được chia sẻ thành màu đen khi có ô mật khẩu, trò chuyện ẩn hoặc khoá ứng dụng trên màn
+Hình được chia sẻ thành màu đen khi có ô mật khẩu, trò chuyện ẩn hoặc khóa ứng dụng trên màn
 hình. Người khác thấy màn hình của bạn trễ một chút để việc tạm dừng kịp đến trước. Cửa sổ và thông báo của ứng dụng khác không được che, và trên Linux và Windows người khác
 không thấy con trỏ chuột của bạn.
 

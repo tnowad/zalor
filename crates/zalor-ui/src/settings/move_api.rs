@@ -2,9 +2,12 @@
 //! network, the files) is the app's (`zalor_backend::transfer`), which installs a [`Mover`];
 //! where none is installed (the web build, the fake backend) the card is not shown.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalor_model::QrImage;
+
+use crate::backup_ui::Password;
 
 /// What is moved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,15 +63,21 @@ pub enum Failure {
     Disk,
     /// Which chats are hidden is not known yet.
     HiddenUnknown,
+    /// The file's password is missing or wrong.
+    WrongPassword,
+    /// The file is not a zalor backup.
+    NotBackup,
     /// It stopped while adding: this much was added already, chats and drafts were not.
-    Partly(Added),
+    Partly(Parts),
 }
 
-/// What of a move is on the device although it stopped. Adding it again changes nothing.
+/// Parts of a move: those added before it stopped, or those that could not be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Added {
+#[expect(clippy::struct_excessive_bools, reason = "independent parts")]
+pub struct Parts {
     pub history: bool,
     pub imported: bool,
+    pub drafts: bool,
     pub stickers: bool,
     pub files: u32,
 }
@@ -132,6 +141,12 @@ pub trait Session: Send {
     fn confirm(&self, _yes: bool) {}
     /// Receiving side.
     fn pause(&self, _pause: bool) {}
+    /// Sending side, at [`Stage::Lost`]: a new code for the same move.
+    fn renew(&self) {}
+    /// The parts that are there and could not be read, so they do not move.
+    fn unread(&self) -> Parts {
+        Parts::default()
+    }
     /// Receiving side, at [`Stage::Received`]: merge what arrived into this device.
     fn apply(&self) {}
 }
@@ -140,6 +155,19 @@ pub trait Mover: Send + Sync {
     fn send(&self, options: SendOptions) -> Box<dyn Session>;
     /// `code` as scanned or typed.
     fn receive(&self, code: &str) -> Box<dyn Session>;
+    /// The same by way of a file: writes it.
+    fn save_file(
+        &self,
+        path: PathBuf,
+        password: Password,
+        options: SendOptions,
+    ) -> Box<dyn Session>;
+    /// Reads one; the session then goes on as a received move does.
+    fn open_file(&self, path: PathBuf, password: Password) -> Box<dyn Session>;
+    /// Where a phone writes the file before the user says where it goes.
+    fn scratch_file(&self, _name: &str) -> Option<PathBuf> {
+        None
+    }
     /// Whether the device is on a network that may cost money.
     fn metered(&self) -> bool {
         false

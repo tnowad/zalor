@@ -226,7 +226,11 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState, feed: &VideoFeed) {
             d.camera.as_deref(),
             &lists.cameras,
             !lists.cameras.is_empty(),
-            "calls.camera_empty",
+            if crate::desktop_facts::in_flatpak() {
+                "sec_fp.camera_empty"
+            } else {
+                "calls.camera_empty"
+            },
         ) {
             d.camera = c;
         }

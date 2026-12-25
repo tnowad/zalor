@@ -63,6 +63,11 @@ pub(crate) const FEATURES: &[(&str, &str, Pick)] = &[
         Pick::Section(Section::Cloud),
     ),
     (
+        "words.f_gallery",
+        "words.f_gallery_how",
+        Pick::Section(Section::Gallery),
+    ),
+    (
         "words.f_calls",
         "words.f_calls_how",
         Pick::Settings(Page::Calls),
@@ -90,6 +95,11 @@ pub(crate) const FEATURES: &[(&str, &str, Pick)] = &[
     (
         "words.f_backup",
         "words.f_backup_how",
+        Pick::Settings(Page::Sync),
+    ),
+    (
+        "words.f_move",
+        "words.f_move_how",
         Pick::Settings(Page::Sync),
     ),
     (

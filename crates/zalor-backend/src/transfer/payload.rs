@@ -6,14 +6,15 @@ use std::fs;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use rand_core::{OsRng, RngCore as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zalor_model::Snapshot;
 use zalor_ui::SharedModel;
-use zalor_ui::move_api::{Failure, SendOptions, What};
+use zalor_ui::move_api::{Failure, Parts, SendOptions, What};
 
 use super::wire::VERSION;
-use crate::backup::{DRAFTS_DIR, HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR};
+use crate::backup::{HISTORY_BUDGET, HISTORY_DIR, MY_STICKERS_DIR, OWN_STICKERS_DIR};
 use crate::real::download_index;
 
 /// The most files of one move.
@@ -63,9 +64,15 @@ pub(super) struct Item {
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Manifest {
     pub version: u32,
+    /// One per collection: parts of one are never completed with another's.
+    #[serde(default)]
+    pub id: String,
     pub uid: String,
     pub cut: bool,
     pub items: Vec<Item>,
+    /// The parts that could not be read and so are not among them.
+    #[serde(default)]
+    pub unread: Vec<Kind>,
 }
 
 impl Manifest {
@@ -126,6 +133,8 @@ pub(super) struct Payload {
     pub manifest: Vec<u8>,
     pub list: Manifest,
     pub sources: Vec<Source>,
+    /// The hidden chats that were left out.
+    pub hidden: Hidden,
 }
 
 /// What names a hidden chat: its conversation id, and the person's id in a 1-1 chat.
@@ -155,6 +164,20 @@ impl Hidden {
 
     fn is_person(&self, value: &Value) -> bool {
         value.as_str().is_some_and(|s| self.people.contains(s))
+    }
+
+    /// [`Self::scrub`] on a JSON file; one that is not JSON is left out whole.
+    pub(super) fn scrub_bytes(&self, bytes: Vec<u8>) -> Vec<u8> {
+        if self.is_empty() {
+            return bytes;
+        }
+        serde_json::from_slice::<Value>(&bytes).map_or_else(
+            |_| b"{}".to_vec(),
+            |mut value| {
+                self.scrub(&mut value);
+                value.to_string().into_bytes()
+            },
+        )
     }
 
     /// Takes out of `value` everything that is about a hidden chat: entries keyed by one, list
@@ -199,18 +222,70 @@ fn addresses(value: &Value, out: &mut HashSet<String>) {
     }
 }
 
-/// The JSON file at `path` without the hidden chats; `None` when there is none.
-fn json_file(path: &Path, hidden: &Hidden) -> Result<Option<Vec<u8>>, Failure> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(Failure::Disk),
+/// A part that is there and cannot be read.
+pub(crate) struct Unreadable;
+
+/// The one place a move reads a part from the disk, as JSON; `None` when there is none. A part
+/// the backend keeps in another form (sealed, say) is read through its own function here.
+///
+/// With feat/history-at-rest the drafts are sealed: the drafts arm then asks
+/// `crate::real::draft_export` first (an error: unreadable; `None`: the plain file as here).
+pub(crate) fn stored(data: &Path, uid: &str, kind: Kind) -> Result<Option<Vec<u8>>, Unreadable> {
+    let dir = match kind {
+        Kind::Drafts => return crate::real::stored_drafts(data, uid).map_err(|_| Unreadable),
+        Kind::Imported => HISTORY_DIR,
+        Kind::OwnStickers => OWN_STICKERS_DIR,
+        Kind::MyStickers => MY_STICKERS_DIR,
+        _ => return Ok(None),
     };
-    let mut value: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::Damaged)?;
+    match fs::read(data.join(dir).join(format!("{uid}.json"))) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .map(|_| Some(bytes))
+            .map_err(|_| Unreadable),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(Unreadable),
+    }
+}
+
+/// The parts `unread` names, as the card says them.
+pub(super) fn parts(unread: &[Kind]) -> Parts {
+    Parts {
+        history: unread.contains(&Kind::History),
+        imported: unread.contains(&Kind::Imported),
+        drafts: unread.contains(&Kind::Drafts),
+        stickers: unread
+            .iter()
+            .any(|k| matches!(k, Kind::OwnStickers | Kind::MyStickers)),
+        files: 0,
+    }
+}
+
+/// The parts kept in files of their own, each without the hidden chats or as unreadable.
+fn kept(data: &Path, uid: &str, hidden: &Hidden) -> Vec<(Kind, Result<Vec<u8>, Unreadable>)> {
+    // Stickers are not about a chat.
+    let none = Hidden::new([]);
+    [
+        (Kind::Imported, hidden),
+        (Kind::Drafts, hidden),
+        (Kind::OwnStickers, &none),
+        (Kind::MyStickers, &none),
+    ]
+    .into_iter()
+    .filter_map(|(kind, hidden)| {
+        let bytes = match stored(data, uid, kind) {
+            Ok(bytes) => without(&bytes?, hidden).ok_or(Unreadable),
+            Err(e) => Err(e),
+        };
+        Some((kind, bytes))
+    })
+    .collect()
+}
+
+/// `bytes` without the hidden chats.
+fn without(bytes: &[u8], hidden: &Hidden) -> Option<Vec<u8>> {
+    let mut value: Value = serde_json::from_slice(bytes).ok()?;
     hidden.scrub(&mut value);
-    serde_json::to_vec(&value)
-        .map(Some)
-        .map_err(|_| Failure::Damaged)
+    serde_json::to_vec(&value).ok()
 }
 
 /// The history's records, a JSON line each, without the hidden chats'.
@@ -281,6 +356,7 @@ fn downloads(
     items: &mut Vec<Item>,
     sources: &mut Vec<Source>,
 ) -> Result<(), Failure> {
+    let mut total: u64 = items.iter().map(|i| i.size).sum();
     for (url, entry) in download_index::load(data, uid).entries() {
         if items.len() >= MAX_FILES {
             break;
@@ -294,7 +370,7 @@ fn downloads(
             .is_ok_and(|m| m.is_file() && m.len() == entry.size && entry.size <= MAX_FILE);
         let name = path.file_name().and_then(|n| n.to_str());
         // What would be more than the other side takes stays behind.
-        let fits = items.iter().map(|i| i.size).sum::<u64>() + entry.size <= MAX_TOTAL;
+        let fits = total.saturating_add(entry.size) <= MAX_TOTAL;
         if let Some(name) = name.filter(|_| there && fits) {
             items.push(Item {
                 kind: Kind::File,
@@ -304,6 +380,7 @@ fn downloads(
                 saved: entry.saved,
             });
             sources.push(Source::File(path));
+            total += entry.size;
         }
     }
     Ok(())
@@ -363,37 +440,35 @@ pub(super) fn collect(
     }
 
     let mut cut = false;
+    let mut unread = Vec::new();
     if options.what != What::Settings {
         alive()?;
         // The history is not deleted by hand while a copy of it is made.
         let _history = zalor_model::storage::use_history(uid);
-        if let Some(history) =
-            crate::cache::history::export(data, uid, HISTORY_BUDGET).map_err(|_| Failure::Disk)?
-        {
-            cut = history.cut;
-            add(
-                Kind::History,
-                history_lines(&history.data, &hidden, &mut seen),
-            );
-        }
-        let of = |dir: &str| data.join(dir).join(format!("{uid}.json"));
-        for (kind, dir) in [(Kind::Imported, HISTORY_DIR), (Kind::Drafts, DRAFTS_DIR)] {
-            if let Some(bytes) = json_file(&of(dir), &hidden)? {
-                if kind == Kind::Imported {
-                    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-                    addresses(&value, &mut seen);
-                }
-                add(kind, bytes);
+        match crate::cache::history::export(data, uid, HISTORY_BUDGET) {
+            Ok(Some(history)) => {
+                cut = history.cut;
+                add(
+                    Kind::History,
+                    history_lines(&history.data, &hidden, &mut seen),
+                );
+            }
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("the history cannot be read: {}", e.kind());
+                unread.push(Kind::History);
             }
         }
-        // Stickers are not about a chat.
-        let none = Hidden::new([]);
-        for (kind, dir) in [
-            (Kind::OwnStickers, OWN_STICKERS_DIR),
-            (Kind::MyStickers, MY_STICKERS_DIR),
-        ] {
-            if let Some(bytes) = json_file(&of(dir), &none)? {
-                add(kind, bytes);
+        for (kind, bytes) in kept(data, uid, &hidden) {
+            match bytes {
+                Ok(bytes) => {
+                    if kind == Kind::Imported {
+                        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                        addresses(&value, &mut seen);
+                    }
+                    add(kind, bytes);
+                }
+                Err(Unreadable) => unread.push(kind),
             }
         }
     }
@@ -402,7 +477,11 @@ pub(super) fn collect(
         let only = (!hidden.is_empty()).then_some(&seen);
         downloads(data, uid, only, alive, &mut items, &mut sources)?;
     }
+    let mut id = [0; 16];
+    OsRng.try_fill_bytes(&mut id).map_err(|_| Failure::Disk)?;
     let list = Manifest {
+        id: super::wire::hex(&id),
+        unread,
         version: VERSION,
         uid: uid.to_owned(),
         cut,
@@ -413,6 +492,7 @@ pub(super) fn collect(
         manifest,
         list,
         sources,
+        hidden,
     })
 }
 
