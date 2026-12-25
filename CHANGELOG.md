@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Catch up
+- A "Catch up" page (the lightning button above the chat list) lists what is new in order of
+  importance, each line saying why: mentions and replies to you, questions, missed calls, tasks
+  and reminders due, polls not voted in, then pinned and frequent chats and busy groups with
+  counts. Mark one or all as read, with Undo. Senders are not told unless you turn that on.
+- "Waiting for my answer" and "Waiting for them", with dismiss and snooze.
+- A chat opened after many or old unread messages has a "Since you were away" bar with jumps to
+  the first unread, mentions, replies, polls and files, and a summary of who wrote what links.
+- An optional daily summary notification, off by default, with counts only.
+- Forward and new group offer the chats you write to most first; counted on this device only,
+  and can be cleared or switched off.
+- It is all worked out on the device by plain rules (a question is told by how it ends), from
+  the messages loaded here; nothing new is sent anywhere.
+
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
   new messages of the open chat are read out, without flooding and never for hidden, muted or
