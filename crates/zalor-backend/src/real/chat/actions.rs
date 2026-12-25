@@ -124,7 +124,7 @@ async fn forward<T: Transport + 'static>(
 /// `ForwardMany`: each message in turn (oldest first) to all targets, then the note once to
 /// every conversation that got something. A target counts as sent when at least one message
 /// reached it.
-async fn forward_many<T: Transport + 'static>(
+pub(super) async fn forward_many<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     msgs: Vec<MsgId>,
@@ -470,7 +470,7 @@ async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: 
     }
 }
 
-async fn delete<T: Transport + 'static>(
+pub(super) async fn delete<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
     msg: MsgId,

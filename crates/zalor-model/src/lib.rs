@@ -20,6 +20,7 @@ mod chat;
 pub mod contacts;
 mod domain;
 mod event;
+pub mod gallery;
 mod group;
 mod ids;
 mod media;

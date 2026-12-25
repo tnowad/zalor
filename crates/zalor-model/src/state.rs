@@ -9,6 +9,7 @@ mod composer;
 mod conversations;
 mod group;
 mod guard;
+mod gallery;
 mod history_log;
 mod history_query;
 mod media;
@@ -221,6 +222,7 @@ pub struct State {
     pub(crate) keeps_save_marks: bool,
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
+    gallery: crate::gallery::Gallery,
     history_queries: history_query::HistoryQueries,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,

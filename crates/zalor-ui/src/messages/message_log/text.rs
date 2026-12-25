@@ -61,55 +61,7 @@ pub(super) fn body_text(body: &MessageBody) -> (String, bool) {
     }
 }
 
-/// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
-/// trailing punctuation.
-pub(crate) fn find_links(text: &str) -> Vec<Range<usize>> {
-    // Most messages have no link: skip the per-word scan for them.
-    let marker = text.contains("://")
-        || text
-            .as_bytes()
-            .windows(4)
-            .any(|w| w.eq_ignore_ascii_case(b"www."));
-    if !marker {
-        return Vec::new();
-    }
-    let mut links = Vec::new();
-    let mut start = 0;
-    for word in text.split_inclusive(char::is_whitespace) {
-        let trimmed = word.trim_end();
-        let lower = trimmed.to_ascii_lowercase();
-        let offset = ["https://", "http://", "www."]
-            .iter()
-            .filter_map(|scheme| lower.find(scheme))
-            .min();
-        if let Some(offset) = offset
-            && (offset == 0 || !trimmed.as_bytes()[offset - 1].is_ascii_alphanumeric())
-        {
-            let link = trimmed[offset..]
-                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '>']);
-            let bare = ["https://", "http://", "www."]
-                .iter()
-                .any(|s| link.eq_ignore_ascii_case(s));
-            if !bare {
-                links.push(start + offset..start + offset + link.len());
-            }
-        }
-        start += word.len();
-    }
-    links
-}
-
-/// The URL to open for a link found by [`find_links`].
-pub(crate) fn link_url(link: &str) -> String {
-    if link
-        .get(..4)
-        .is_some_and(|w| w.eq_ignore_ascii_case("www."))
-    {
-        format!("https://{link}")
-    } else {
-        link.to_owned()
-    }
-}
+pub(crate) use zalor_model::links::{find_links, link_url};
 
 pub(super) fn text_format(font: FontId, color: Color32) -> TextFormat {
     TextFormat {

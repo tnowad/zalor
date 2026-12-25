@@ -271,6 +271,7 @@ impl State {
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::Gallery(event) => self.apply_gallery(event),
             ClientEvent::Sharing(event) => self.apply_sharing(event),
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
@@ -394,6 +395,7 @@ impl State {
         self.vanish.clear();
         self.sharing_blocked.clear();
         self.sharing_read = None;
+        self.gallery = crate::gallery::Gallery::default();
         self.e2ee_listed = (false, false);
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
@@ -431,6 +433,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Gallery(_)
                 | ClientEvent::Security(_)
                 | ClientEvent::Translate(_)
                 | ClientEvent::Maintenance(_)

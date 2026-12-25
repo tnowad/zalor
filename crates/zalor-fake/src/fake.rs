@@ -547,6 +547,37 @@ impl Backend for FakeBackend {
                         });
                     }
                 }
+                Command::Gallery(command) => {
+                    use zalor_model::gallery::{GalleryCommand, GalleryEvent};
+                    match command {
+                        GalleryCommand::Load => {
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Loaded {
+                                items: Vec::new(),
+                                truncated: false,
+                            }));
+                        }
+                        GalleryCommand::FindSimilar => {
+                            shared.emit(ClientEvent::Gallery(GalleryEvent::Similar {
+                                groups: Vec::new(),
+                                looked: 0,
+                            }));
+                        }
+                        GalleryCommand::Forward { targets, .. } => {
+                            shared.emit(ClientEvent::Forwarded {
+                                sent: targets,
+                                failed: Vec::new(),
+                            });
+                        }
+                        GalleryCommand::DeleteForMe { picks } => {
+                            for (conv, msgs) in picks {
+                                for msg in msgs {
+                                    let conv = conv.clone();
+                                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                                }
+                            }
+                        }
+                    }
+                }
                 Command::DeleteMessage { conv, msg, only_me } => {
                     shared.emit(if only_me {
                         ClientEvent::MessageDeleted { conv, msg }
