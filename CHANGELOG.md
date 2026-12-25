@@ -10,8 +10,10 @@
   Tesseract with Vietnamese, macOS uses Apple's, Windows Tesseract or its own (which loses most
   Vietnamese marks). Not on Android or the web (`docs/ocr.md`).
 - "Find photos by their text" (Settings > General, off by default): search finds photos by their
-  words. The words are kept on this device, go with the message and with sign-out, and are never
-  taken from disappearing messages or chats with block sharing.
+  words. Photos already on the device are read, mostly while you are away, with a progress line
+  and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the
+  account has a key), go with the message and with sign-out, and are never taken from
+  disappearing messages or chats with block sharing.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of

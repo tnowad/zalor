@@ -59,7 +59,7 @@ pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
-pub use photo_text::{MAX_PHOTOS, PhotoText};
+pub use photo_text::{LocalPhoto, MAX_PHOTOS, PhotoText};
 use presence::Presence;
 
 /// Messages requested per history page.

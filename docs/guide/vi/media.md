@@ -61,7 +61,9 @@ macOS và Windows đọc được, Linux cần Tesseract kèm dữ liệu tiến
 thì không bị. Android và bản web không có tính năng này.
 
 Muốn tìm ảnh theo chữ trong ảnh, bật **Tìm ảnh theo chữ trong ảnh** trong **Cài đặt** >
-**Cài đặt chung**. zalor đọc những ảnh bạn mở từ lúc đó.
+**Cài đặt chung**. Sau đó zalor đọc những ảnh đã có sẵn trên máy, chủ yếu khi bạn không dùng ứng dụng, và không tải
+gì thêm cho việc này. Ảnh thu nhỏ quá bé được bỏ qua cho đến khi bạn mở ảnh. Bạn có thể tạm dừng
+việc đọc ngay dưới công tắc.
 
 ## Giải phóng dung lượng
 

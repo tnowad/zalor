@@ -284,6 +284,12 @@ pub enum ClientEvent {
         url: String,
         bytes: Vec<u8>,
     },
+    /// The answer to [`Command::ReadLocalPhoto`]: `asked` is its first address, `found` the
+    /// address the device has and its bytes, or `None` when it has none.
+    LocalPhoto {
+        asked: String,
+        found: Option<(String, Vec<u8>)>,
+    },
     /// The Zalo address `url` sends a download on to `host`, which is not Zalo's: it was not
     /// followed ([`Command::FollowRedirect`]). Comes before the failure it explains.
     MediaMoved {
@@ -650,6 +656,7 @@ zalo_redact::redacted_debug!(
         MediaLoaded,
         MediaFailed,
         MediaMoved,
+        LocalPhoto,
         LocalHistoryLoaded,
         HistorySearched,
         HistoryEmptyBefore,

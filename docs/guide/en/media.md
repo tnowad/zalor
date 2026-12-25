@@ -60,7 +60,9 @@ system can read text: macOS and Windows can, Linux needs Tesseract with its Viet
 with Tesseract installed it does not. Android and the web do not have this.
 
 To find photos by what is written in them, turn on **Find photos by their text** in
-**Settings** > **General**. It reads the photos you open from then on.
+**Settings** > **General**. zalor then reads photos that are already on your computer, mostly while you are
+not using it; it downloads nothing for this. Small thumbnails are skipped until you open the photo.
+You can pause the reading under the switch.
 
 ## Free up space
 

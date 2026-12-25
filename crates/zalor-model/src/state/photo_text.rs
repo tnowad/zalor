@@ -27,6 +27,9 @@ pub struct PhotoText {
     pub sender: UserId,
     pub ts: Timestamp,
     pub text: String,
+    /// Read from a reduced picture: read again when the full one is on the device.
+    #[serde(default)]
+    pub reduced: bool,
 }
 
 zalo_redact::redacted_debug!(
@@ -51,7 +54,12 @@ pub(super) struct PhotoTexts {
     dirty: bool,
     /// The setting is off and the files of every account are still to be removed.
     pub(super) erase: bool,
+    /// The answer to [`crate::Command::ReadLocalPhoto`] not taken yet.
+    local: Option<LocalPhoto>,
 }
+
+/// The address asked for, and what the device has of it.
+pub type LocalPhoto = (String, Option<(String, Vec<u8>)>);
 
 impl PhotoTexts {
     fn remove(&mut self, gone: &Gone) {
@@ -175,13 +183,26 @@ impl State {
         self.mark_changed();
     }
 
-    /// Whether the photo of message `msg` may be read for search and was not yet.
-    pub fn wants_photo_text(&self, conv: &ConvId, msg: &MsgId) -> bool {
+    pub(super) fn local_photo_read(&mut self, asked: String, found: Option<(String, Vec<u8>)>) {
+        if self.photo_search_on() && self.account().is_some() {
+            self.photo_texts.local = Some((asked, found));
+        }
+    }
+
+    /// The answer to the last [`crate::Command::ReadLocalPhoto`], once.
+    pub fn take_local_photo(&mut self) -> Option<LocalPhoto> {
+        self.photo_texts.local.take()
+    }
+
+    /// Whether the photo of message `msg` may be read for search and is worth reading: not read
+    /// yet, or only from a reduced picture while this one is `full`.
+    pub fn wants_photo_text(&self, conv: &ConvId, msg: &MsgId, full: bool) -> bool {
         self.photo_search_on()
-            && !self
+            && self
                 .photo_texts
                 .entries
-                .contains_key(&(conv.clone(), msg.clone()))
+                .get(&(conv.clone(), msg.clone()))
+                .is_none_or(|e| full && e.reduced)
             && self.searchable_photo(conv, msg).is_some()
     }
 
@@ -200,8 +221,8 @@ impl State {
 
     /// What was read in the photo of `msg` (empty for none). Dropped when the message may not
     /// be in search by now.
-    pub fn add_photo_text(&mut self, conv: &ConvId, msg: &MsgId, text: &str) {
-        if !self.wants_photo_text(conv, msg) {
+    pub fn add_photo_text(&mut self, conv: &ConvId, msg: &MsgId, text: &str, full: bool) {
+        if !self.wants_photo_text(conv, msg, full) {
             return;
         }
         let Some((sender, ts)) = self.searchable_photo(conv, msg) else {
@@ -213,6 +234,7 @@ impl State {
             sender,
             ts,
             text: text.chars().take(MAX_CHARS).collect(),
+            reduced: !full,
         };
         let p = &mut self.photo_texts;
         p.entries.insert((conv.clone(), msg.clone()), entry);
@@ -339,10 +361,10 @@ mod tests {
     fn a_photo_is_read_once_and_only_while_on() {
         let (mut s, conv, msg) = state();
         s.set_photo_search(false);
-        assert!(!s.wants_photo_text(&conv, &msg));
+        assert!(!s.wants_photo_text(&conv, &msg, true));
         s.set_photo_search(true);
-        s.add_photo_text(&conv, &msg, "hoá đơn");
-        assert!(!s.wants_photo_text(&conv, &msg));
+        s.add_photo_text(&conv, &msg, "hoá đơn", true);
+        assert!(!s.wants_photo_text(&conv, &msg, true));
         assert_eq!(words(&s), ["hoá đơn"]);
         assert_eq!(s.take_photo_texts(None).map(|l| l.len()), Some(1));
         assert_eq!(s.take_photo_texts(None), None);
@@ -354,7 +376,7 @@ mod tests {
     fn it_goes_with_the_message_the_chat_and_the_account() {
         for op in 0..4 {
             let (mut s, conv, msg) = state();
-            s.add_photo_text(&conv, &msg, "x");
+            s.add_photo_text(&conv, &msg, "x", true);
             match op {
                 0 => s.log_history(HistoryOp::Delete {
                     conv: conv.clone(),
@@ -379,7 +401,7 @@ mod tests {
     #[test]
     fn search_finds_a_photo_by_its_words() {
         let (mut s, conv, msg) = state();
-        s.add_photo_text(&conv, &msg, "HOÁ ĐƠN tiền điện");
+        s.add_photo_text(&conv, &msg, "HOÁ ĐƠN tiền điện", true);
         let hits = crate::search::search(&s, "hoa don").messages;
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].msg, msg);
@@ -392,14 +414,14 @@ mod tests {
     #[test]
     fn block_sharing_hides_and_drops_it() {
         let (mut s, conv, msg) = state();
-        s.add_photo_text(&conv, &msg, "x");
+        s.add_photo_text(&conv, &msg, "x", true);
         s.apply(ClientEvent::Sharing(
             crate::sharing::SharingEvent::Changed {
                 conv: conv.clone(),
                 blocked: true,
             },
         ));
-        assert!(words(&s).is_empty() && !s.wants_photo_text(&conv, &msg));
+        assert!(words(&s).is_empty() && !s.wants_photo_text(&conv, &msg, true));
         assert_eq!(s.take_photo_texts(None), Some(Vec::new()));
     }
 
@@ -422,7 +444,7 @@ mod tests {
     #[test]
     fn turned_off_before_the_list_is_read_it_is_erased() {
         let (mut s, conv, msg) = state();
-        s.add_photo_text(&conv, &msg, "x");
+        s.add_photo_text(&conv, &msg, "x", true);
         let stored = s.take_photo_texts(None).unwrap();
         let mut s = State::new();
         s.load_photo_texts(stored.clone());
@@ -438,6 +460,17 @@ mod tests {
     }
 
     #[test]
+    fn words_from_a_reduced_picture_are_read_again_from_the_full_one() {
+        let (mut s, conv, msg) = state();
+        s.add_photo_text(&conv, &msg, "hoa don", false);
+        assert!(!s.wants_photo_text(&conv, &msg, false));
+        assert!(s.wants_photo_text(&conv, &msg, true));
+        s.add_photo_text(&conv, &msg, "hoá đơn", true);
+        assert!(!s.wants_photo_text(&conv, &msg, true));
+        assert_eq!(s.photo_texts().next().unwrap().text, "hoá đơn");
+    }
+
+    #[test]
     fn a_removal_before_the_stored_list_is_read_still_counts() {
         let (s, conv, msg) = state();
         let entry = PhotoText {
@@ -446,6 +479,7 @@ mod tests {
             sender: UserId::new("a"),
             ts: Timestamp(1_000),
             text: "x".into(),
+            reduced: false,
         };
         drop(s);
         let mut s = State::new();

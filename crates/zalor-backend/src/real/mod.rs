@@ -73,7 +73,7 @@ use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
 pub use files::media::cached_picture_path;
-use files::media::{fetch_body, fetch_media};
+use files::media::{fetch_body, fetch_media, read_local_photo};
 use files::{autodl, media_cache, resp_cache};
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};

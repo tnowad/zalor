@@ -2009,7 +2009,7 @@ fn photo_words_are_written_and_go_with_their_message() {
     model
         .lock()
         .state_mut()
-        .add_photo_text(&conv, &msg, "hoá đơn");
+        .add_photo_text(&conv, &msg, "hoá đơn", true);
     writer.tick(&model, d.path());
     assert!(fs::read_to_string(&file).unwrap().contains("hoá đơn"));
 
@@ -2050,6 +2050,7 @@ fn photo_words_are_sealed_and_a_locked_file_is_left_alone() {
         sender: UserId::new("an"),
         ts: Timestamp(20_000),
         text: "made-up words".into(),
+        reduced: false,
     };
     let with_list = || {
         let model = populated();

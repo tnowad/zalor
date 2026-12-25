@@ -67,14 +67,36 @@ not measured.
 
 ## Search by the words in photos
 
-"Find photos by their text" (Settings > General) is **off by default**. While on, a photo whose
-full picture the app loads (opening it; a chat bubble usually shows only a thumbnail) is read (one at a time, never fetched for this) and its words are kept with
-the message's ids, sender and time in `<data>/ocr-index/<uid>.json` (0600, at most 5000 photos of
-2000 characters each). Search marks such results with a picture sign.
+"Find photos by their text" (Settings > General) is **off by default**. While on, photos are
+read one at a time and their words are kept with the message's ids, sender and time in
+`<data>/ocr-index/<uid>.json` (at most 5000 photos of 2000 characters each). The file is
+sealed like the other files zalor keeps when the account has a key, else it is plain and 0600.
+Search marks such results with a picture sign.
+
+Which photos, always from what is on the device (nothing is downloaded for this):
+
+- a picture the app loads to show, soon after;
+- the other photos of the messages it has loaded (the recent ones of each chat), from the
+  media cache, while you have not used the app for 20 seconds, 2 seconds apart, not on a
+  battery saver or metered connection where zalor can tell, and not while paused (the line and
+  the button are under the switch). Older history that is not loaded is not read.
+
+A chat bubble shows a thumbnail. Measured with Tesseract 5 `vie` on computer-drawn text,
+JPEG quality 70, 41 words:
+
+| Letter height in the reduced picture | Characters wrong | Words found |
+|---|---|---|
+| 12 px and more | under 1% | 39 to 41 |
+| 10 px | 3% | 36 |
+| 7 px | 13 to 33% | 17 to 24 |
+| under 5 px | 81% | 0 |
+
+So a thumbnail is read when its long side is at least 480 px; a smaller one is left, and when the
+full picture is on the device it is read and replaces what the thumbnail gave. How large Zalo's
+thumbnails are was not checked against live Zalo.
 
 - Removed with the message (recall, delete for me, a deleted chat), with "delete history", by
   the history's age limit, and by sign-out. Turning the setting off erases the file.
 - Photos of disappearing messages and of chats with block sharing are never taken; a chat that
   turns block sharing on loses its entries. Hidden chats do not show in results.
 - The history's size limit does not shorten this list (its own limit does): words of a message the size limit dropped from the history can still be found.
-- Photos opened before the setting was turned on are read the next time they are opened.

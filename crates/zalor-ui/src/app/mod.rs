@@ -928,7 +928,8 @@ impl UiApp {
         self.push_chat_prefs(ctx);
         core.state_mut()
             .set_photo_search(self.app_prefs.chat.photo_search);
-        crate::ocr::index::tick(ctx, core.state_mut());
+        let read = crate::ocr::index::tick(ctx, core.state_mut());
+        core.dispatch_all(read);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         if let Some(mode) = crate::composer::take_sheet_paste(ctx) {

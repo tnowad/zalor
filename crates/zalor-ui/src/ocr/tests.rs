@@ -409,8 +409,8 @@ fn snapshot_copy_text() {
     crate::i18n::set_language(crate::i18n::Lang::En);
 }
 
-#[test]
-fn seen_photos_are_read_for_search_only_when_turned_on() {
+/// A chat whose one message is the photo at [`URL`].
+fn chat_with_a_photo() -> (Screen, ConvId) {
     use zalor_model::{
         Attachment, AttachmentKind, Conversation, ConversationKind, IncomingMessage, MessageBody,
         Reactions, Timestamp,
@@ -461,11 +461,17 @@ fn seen_photos_are_read_for_search_only_when_turned_on() {
             reactions: Reactions::default(),
         },
     });
+    (s, conv)
+}
+
+#[test]
+fn seen_photos_are_read_for_search_only_when_turned_on() {
+    let (mut s, _) = chat_with_a_photo();
     let bytes: Arc<[u8]> = png(8, 8).into();
     let run = |s: &mut Screen| {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(300) {
-            super::index::tick(&s.ctx, &mut s.state);
+            drop(super::index::tick(&s.ctx, &mut s.state));
             std::thread::sleep(Duration::from_millis(2));
         }
     };
@@ -485,7 +491,7 @@ fn seen_photos_are_read_for_search_only_when_turned_on() {
     let start = Instant::now();
     while s.state.photo_texts().count() == 0 {
         assert!(start.elapsed() < Duration::from_secs(20), "never read");
-        super::index::tick(&s.ctx, &mut s.state);
+        drop(super::index::tick(&s.ctx, &mut s.state));
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(
@@ -493,6 +499,67 @@ fn seen_photos_are_read_for_search_only_when_turned_on() {
             .messages
             .len(),
         1
+    );
+}
+
+/// The other photos are asked of the device only while nobody uses the app, and not when the
+/// user paused it; nothing is ever fetched.
+#[test]
+fn older_photos_are_read_only_while_away_and_not_paused() {
+    let (mut s, _) = chat_with_a_photo();
+    crate::chat_prefs::set(
+        &s.ctx,
+        crate::chat_prefs::ChatPrefs {
+            photo_search: true,
+            ..Default::default()
+        },
+    );
+    s.state.set_photo_search(true);
+    // Frames at `from` seconds and on, with what the last of them asked for.
+    let frames = |s: &mut Screen, from: f64, count: u32, events: Vec<Event>| {
+        let mut asked = Vec::new();
+        for n in 0..count {
+            let input = egui::RawInput {
+                time: Some(from + f64::from(n) * 0.1),
+                events: events.clone(),
+                ..Default::default()
+            };
+            let mut out = s.ctx.run_ui(input, |ui| {
+                asked.extend(super::index::tick(ui.ctx(), &mut s.state));
+            });
+            out.textures_delta.clear();
+        }
+        asked
+    };
+    let moved = vec![Event::PointerMoved(pos2(1.0, 1.0))];
+    assert!(frames(&mut s, 1.0, 5, moved.clone()).is_empty(), "in use");
+    super::index::set_paused(&s.ctx, true);
+    assert!(frames(&mut s, 100.0, 5, Vec::new()).is_empty(), "paused");
+    super::index::set_paused(&s.ctx, false);
+    let asked = frames(&mut s, 200.0, 5, Vec::new());
+    assert_eq!(
+        asked,
+        vec![zalor_model::Command::ReadLocalPhoto {
+            urls: vec![URL.to_owned()]
+        }]
+    );
+    assert_eq!(super::index::left(&s.ctx).0, 1);
+    s.state.apply(ClientEvent::LocalPhoto {
+        asked: URL.to_owned(),
+        found: Some((URL.to_owned(), png(8, 8))),
+    });
+    let start = Instant::now();
+    let mut at = 300.0;
+    while s.state.photo_texts().count() == 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "never read");
+        frames(&mut s, at, 1, Vec::new());
+        at += 0.1;
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(super::index::left(&s.ctx).0, 0);
+    assert!(
+        frames(&mut s, at + 700.0, 10, Vec::new()).is_empty(),
+        "read"
     );
 }
 

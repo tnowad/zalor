@@ -211,6 +211,7 @@ impl State {
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             ClientEvent::FileKept { url, path } => self.file_kept(url, path),
+            ClientEvent::LocalPhoto { asked, found } => self.local_photo_read(asked, found),
             ClientEvent::MediaMoved { url, host } => {
                 self.moved.insert(url, host);
             }
@@ -422,6 +423,7 @@ impl State {
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
                 | ClientEvent::MediaMoved { .. }
+                | ClientEvent::LocalPhoto { .. }
                 | ClientEvent::MediaProgress { .. }
                 | ClientEvent::FileProgress { .. }
                 | ClientEvent::FileCancelled { .. }
