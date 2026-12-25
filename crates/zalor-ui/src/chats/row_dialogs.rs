@@ -316,23 +316,27 @@ fn nickname_body(ui: &mut Ui, state: &State, user: &UserId, draft: &mut String) 
         ui.label(RichText::new(real).strong());
         ui.label(RichText::new(t("row.nickname_hint")).color(p.text_secondary));
         ui.add_space(space::S);
-        let edit = TextField::new("row-nickname-field", draft)
+        TextField::new("row-nickname-field", draft)
             .hint(t("row.nickname_field"))
+            .autofocus()
+            .submits()
             .show(ui);
-        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         ui.add_space(space::M);
-        ui.horizontal_wrapped(|ui| {
-            if state.nickname(user).is_some()
-                && Button::secondary(t("row.nickname_remove"))
-                    .show(ui)
-                    .clicked()
-            {
-                answer = Some(String::new());
-            }
-            if Button::primary(t("common.save")).show(ui).clicked() || enter {
-                answer = Some(draft.trim().to_owned());
-            }
-        });
+        let remove = [t("row.nickname_remove")];
+        let (choice, more) = Footer::new(t("common.save"))
+            .without_cancel()
+            .more(if state.nickname(user).is_some() {
+                &remove
+            } else {
+                &[]
+            })
+            .flush()
+            .show_more(ui);
+        if choice.is_some() {
+            answer = Some(draft.trim().to_owned());
+        } else if more.is_some() {
+            answer = Some(String::new());
+        }
     });
     answer
 }
@@ -424,23 +428,26 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
     dialog::body(ui, |ui| {
         ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
         ui.add_space(space::S);
-        let pin_field = |ui: &mut Ui, id: &str, text: &mut String, hint: &'static str| {
+        fn pin_field<'a>(id: &'a str, text: &'a mut String, hint: &'static str) -> TextField<'a> {
             TextField::new(id, text)
                 .password()
                 .char_limit(4)
                 .kind(Kind::Number)
                 .hint(t(hint))
-                .show(ui)
-        };
-        pin_field(ui, "row-pin-new", &mut d.first, "hidden.pin_new");
+        }
+        pin_field("row-pin-new", &mut d.first, "hidden.pin_new")
+            .autofocus()
+            .show(ui);
         ui.add_space(space::S);
-        let again = pin_field(ui, "row-pin-again", &mut d.second, "hidden.pin_again");
-        let enter = again.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        pin_field("row-pin-again", &mut d.second, "hidden.pin_again")
+            .submits()
+            .show(ui);
         if let Some(error) = d.error {
             ui.label(RichText::new(t(error)).color(p.error));
         }
         ui.add_space(space::S);
-        if Button::primary(t("common.save")).show(ui).clicked() || enter {
+        let footer = Footer::new(t("common.save")).without_cancel().flush();
+        if footer.show(ui).is_some() {
             if !is_valid_pin(&d.first) {
                 d.error = Some("hidden.pin_invalid");
             } else if d.first != d.second {

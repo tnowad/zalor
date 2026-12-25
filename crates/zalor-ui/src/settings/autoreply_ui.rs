@@ -259,6 +259,7 @@ impl AutoReplyUi {
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
             TextField::new("auto-reply-from", &mut ed.from)
+                .submits()
                 .name(t("a11y.reply_from"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
@@ -266,6 +267,7 @@ impl AutoReplyUi {
                 .show(ui);
             ui.label("-");
             TextField::new("auto-reply-to", &mut ed.to)
+                .submits()
                 .name(t("a11y.reply_until"))
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)

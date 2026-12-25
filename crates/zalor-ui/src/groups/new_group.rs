@@ -198,6 +198,7 @@ impl NewGroupDialog {
                     self.pick = Some(pick::spawn_dialog(PickKind::Photos));
                 }
                 TextField::new("zalor-new-group-name", &mut self.name)
+                    .submits()
                     .hint(t("newgroup.name_hint"))
                     .char_limit(MAX_NAME_CHARS)
                     .show(ui);

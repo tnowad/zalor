@@ -607,7 +607,7 @@ impl LabelManager {
                 let edit = TextField::new("chat-label-new", &mut self.new_text)
                     .hint(t("list.new_label"))
                     .show(ui);
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let enter = crate::components::text_field::entered(ui, &edit);
                 if (add || enter) && !self.new_text.trim().is_empty() {
                     intents.push(ListIntent::CreateLabel {
                         text: std::mem::take(&mut self.new_text),

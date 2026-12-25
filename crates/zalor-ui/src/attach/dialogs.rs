@@ -181,12 +181,14 @@ impl BankDialog {
                         this.bank_picker(ui, state);
                         ui.label(t("attach.account_number"));
                         TextField::new("bank-account-number", &mut this.form.account_number)
+                            .submits()
                             .name(t("attach.account_number"))
                             // Letters are allowed (`check_account`).
                             .kind(crate::keyboard::Kind::Code)
                             .show(ui);
                         ui.label(t("attach.account_holder"));
                         if TextField::new("bank-account-holder", &mut this.form.holder)
+                            .submits()
                             .name(t("attach.account_holder"))
                             .show(ui)
                             .changed()

@@ -8,7 +8,7 @@ use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::{ConvId, HiddenPin, State};
 
 use crate::components::button::Button;
-use crate::components::dialog;
+use crate::components::dialog::{self, Footer};
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::scroll::finger_scroll;
@@ -82,8 +82,6 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
 pub(crate) struct PinGate {
     pin: String,
     wrong: bool,
-    /// The field has taken the focus once.
-    focused: bool,
 }
 
 impl PinGate {
@@ -130,21 +128,20 @@ impl PinGate {
                 return;
             }
             ui.add_space(space::M);
-            let field = TextField::new("hidden-pin-open", &mut self.pin)
+            TextField::new("hidden-pin-open", &mut self.pin)
                 .name(t("hidden.pin_title"))
                 .password()
                 .char_limit(4)
                 .kind(Kind::Number)
+                .autofocus()
+                .submits()
                 .show(ui);
-            if !std::mem::replace(&mut self.focused, true) {
-                field.request_focus();
-            }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if self.wrong {
                 ui.label(RichText::new(t("hidden.open_wrong")).color(p.error));
             }
             ui.add_space(space::M);
-            submit = Button::primary(t("common.open")).show(ui).clicked() || enter;
+            let footer = Footer::new(t("common.open")).without_cancel().flush();
+            submit = footer.show(ui).is_some();
         });
         submit
     }

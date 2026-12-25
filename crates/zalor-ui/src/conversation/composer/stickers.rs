@@ -262,7 +262,7 @@ impl StickerPanel {
             return None;
         }
         let ask_first = asks || self.ask_first;
-        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let enter = crate::components::text_field::entered(ui, &edit);
         if !self.searched {
             let wait = SEARCH_DELAY - (now - self.edited_at);
             let go = if ask_first {

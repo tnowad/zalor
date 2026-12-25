@@ -516,7 +516,7 @@ fn find_body(
         })
         .inner
     };
-    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let enter = crate::components::text_field::entered(ui, &edit);
     if (pressed || enter) && !phone.trim().is_empty() {
         *greeting = None;
         actions.push(ContactsAction::Find(phone.trim().to_owned()));

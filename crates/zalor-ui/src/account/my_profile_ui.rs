@@ -387,6 +387,7 @@ impl EditDialog {
                 }
                 label(ui, t("myprofile.display_name"));
                 let response = TextField::new("my-profile-name", &mut self.name)
+                    .submits()
                     .hint(t("myprofile.name_hint"))
                     .style(FieldStyle::Filled)
                     .show(ui);

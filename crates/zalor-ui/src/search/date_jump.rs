@@ -1,6 +1,6 @@
 //! "Go to date": a day to scroll a chat to.
 
-use egui::{Context, Key};
+use egui::Context;
 use zalor_model::Timestamp;
 
 use crate::components::dialog::{Choice, ConfirmDialog};
@@ -21,7 +21,6 @@ pub enum DateChoice {
 pub struct DateJump {
     text: String,
     error: Option<&'static str>,
-    focused: bool,
 }
 
 impl DateJump {
@@ -31,18 +30,16 @@ impl DateJump {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Option<DateChoice> {
-        let entered = ctx.input(|i| i.key_pressed(Key::Enter));
         let (choice, ()) =
             ConfirmDialog::new("zalor-date-jump", t("chat.date_go"), t("chat.date_show"))
                 .enabled(!self.text.trim().is_empty())
                 .show(ctx, |ui| {
                     let field = TextField::new("date-jump", &mut self.text)
+                        .autofocus()
+                        .submits()
                         .hint(t("chat.date_go_hint"))
                         .kind(crate::keyboard::Kind::Date)
                         .show(ui);
-                    if !std::mem::replace(&mut self.focused, true) {
-                        field.request_focus();
-                    }
                     if field.changed() {
                         self.error = None;
                     }
@@ -53,7 +50,6 @@ impl DateJump {
         match choice {
             Some(Choice::Cancel) => return Some(DateChoice::Close),
             Some(Choice::Confirm) => {}
-            None if entered && !self.text.trim().is_empty() => {}
             None => return None,
         }
         let at = parse_date(&self.text).and_then(day_start);
