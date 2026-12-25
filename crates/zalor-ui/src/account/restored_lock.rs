@@ -2,6 +2,8 @@
 //! backup asks for a new lock before the chats are shown.
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use egui::Ui;
@@ -14,8 +16,27 @@ use crate::tokens::{space, text};
 
 /// The accounts that have a lock on this device, for who writes and restores backups.
 static SET: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-/// The account that is to be asked.
-static ASK: Mutex<Option<String>> = Mutex::new(None);
+/// The accounts that are to be asked, also noted on disk until they have answered.
+static ASK: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Where they are noted, in the data directory.
+static KEPT: Mutex<Option<PathBuf>> = Mutex::new(None);
+const DIR: &str = "ask-lock";
+
+fn marker(uid: &str) -> Option<PathBuf> {
+    let plain = !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    kept.as_ref().filter(|_| plain).map(|dir| dir.join(uid))
+}
+
+/// Keeps the open questions in `data` and takes up those an earlier run left.
+pub fn keep_in(data: &Path) {
+    let dir = data.join(DIR);
+    let left = fs::read_dir(&dir).into_iter().flatten().flatten();
+    ASK.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .extend(left.filter_map(|e| e.file_name().into_string().ok()));
+    *KEPT.lock().unwrap_or_else(PoisonError::into_inner) = Some(dir);
+}
 
 pub fn note(uid: &str, set: bool) {
     let mut all = SET.lock().unwrap_or_else(PoisonError::into_inner);
@@ -41,20 +62,36 @@ pub fn has(uid: &str) -> bool {
 /// A backup of `uid` that was made with a lock is being restored: asks, unless there is a lock
 /// here. Called before what it holds reaches the screen.
 pub fn ask(uid: &str) {
-    if !has(uid) {
-        *ASK.lock().unwrap_or_else(PoisonError::into_inner) = Some(uid.to_owned());
+    if has(uid) {
+        return;
+    }
+    ASK.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(uid.to_owned());
+    if let Some(file) = marker(uid) {
+        let written = file
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(&file, b""));
+        if let Err(e) = written {
+            log::warn!("cannot keep the app lock question: {e}");
+        }
     }
 }
 
 pub fn pending(uid: &str) -> bool {
     ASK.lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .as_deref()
-        == Some(uid)
+        .contains(uid)
 }
 
-pub(crate) fn answered() {
-    *ASK.lock().unwrap_or_else(PoisonError::into_inner) = None;
+pub(crate) fn answered(uid: &str) {
+    ASK.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(uid);
+    if let Some(file) = marker(uid) {
+        let _ = fs::remove_file(file);
+    }
 }
 
 /// What the user chose.
@@ -106,6 +143,22 @@ mod tests {
         note("restored-lock-has", true);
         ask("restored-lock-has");
         assert!(!pending("restored-lock-has"));
+    }
+
+    #[test]
+    fn an_unanswered_question_is_asked_again_after_a_restart() {
+        let data = std::env::temp_dir().join(format!("zalor-ask-lock-{}", std::process::id()));
+        keep_in(&data);
+        ask("restart-7");
+        // What a new run starts with: nothing in memory.
+        ASK.lock().unwrap().remove("restart-7");
+        assert!(!pending("restart-7"));
+        keep_in(&data);
+        assert!(pending("restart-7"));
+        answered("restart-7");
+        keep_in(&data);
+        assert!(!pending("restart-7"));
+        let _ = fs::remove_dir_all(data);
     }
 
     #[test]

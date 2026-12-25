@@ -3436,6 +3436,7 @@ move.file = Không chung mạng? Mang tệp sao lưu từ thiết bị này sang
 move.save_file = Lưu tệp sao lưu
 move.open_file = Mở tệp sao lưu
 move.save = Lưu tệp…
+move.password_none = Không có mật khẩu thì ai lấy được tệp cũng đọc được tin nhắn của bạn. Nên đặt mật khẩu.
 move.open = Mở
 move.open_hint = Chọn tệp đã lưu trên thiết bị kia. Chưa có gì thay đổi trước khi bạn xác nhận.
 move.saved = Đã lưu. Trên thiết bị kia, chọn "Mở tệp sao lưu". Tệp đã tải không nằm trong đó.

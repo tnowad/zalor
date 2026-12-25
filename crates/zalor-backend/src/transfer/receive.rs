@@ -62,6 +62,12 @@ impl Staging {
         Ok(())
     }
 
+    /// Notes what the parts here are of, so that no sweep takes them for leftovers.
+    pub(super) fn list(&self, manifest: &Manifest) -> Result<(), Failure> {
+        let list = serde_json::to_vec(manifest).map_err(|_| Failure::Disk)?;
+        fs::write(self.dir.join(LIST), list).map_err(|_| Failure::Disk)
+    }
+
     /// Keeps the parts here when they are of the very list `list` is; else starts anew.
     fn take_up(&self, list: &[u8]) -> Result<(), Failure> {
         let file = self.dir.join(LIST);
@@ -78,6 +84,15 @@ impl Drop for Staging {
         if !self.keep {
             let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+}
+
+/// Keeps looking until what a move left of `uid` is gone, so that it does not outlive its day in
+/// an app that stays open.
+pub(super) fn linger(data: &Path, uid: &str, age: Duration, every: Duration) {
+    while data.join(DIR).join(uid).exists() {
+        std::thread::sleep(every);
+        sweep(data, age);
     }
 }
 

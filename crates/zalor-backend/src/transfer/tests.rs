@@ -849,3 +849,82 @@ fn a_part_that_cannot_be_read_is_said_and_the_rest_moves() {
     done(receiver.as_ref());
     assert!(!b.texts("u:7").is_empty());
 }
+
+/// Saves `a` into a file and returns where.
+fn saved(a: &Device, password: &str) -> std::path::PathBuf {
+    let file = a.dir.path().join("out.zalorbak");
+    let options = SendOptions {
+        what: What::All,
+        ..SendOptions::default()
+    };
+    done(
+        a.transfer
+            .save_file(file.clone(), zalor_ui::Password(password.into()), options)
+            .as_ref(),
+    );
+    file
+}
+
+#[test]
+fn a_file_tells_the_other_device_what_could_not_be_read() {
+    let a = full_device();
+    std::fs::write(a.dir.path().join("drafts/42.json"), b"not json").unwrap();
+    let b = device("42");
+    let open = b
+        .transfer
+        .open_file(saved(&a, ""), zalor_ui::Password(String::new()));
+    received(open.as_ref());
+    assert!(open.unread().drafts);
+}
+
+#[test]
+fn a_file_is_read_in_pieces_with_a_limit_for_each_part() {
+    use crate::backup::archive;
+    let files = vec![("drafts/42.json".to_owned(), vec![b' '; 30_000])];
+    let bytes = archive::write_archive_in_pieces(files.into_iter().map(Ok), 0).unwrap();
+    let mut taken = 0;
+    let mut take = |_: &str, _: Vec<u8>| {
+        taken += 1;
+        Ok(())
+    };
+    assert!(archive::read_archive_in_pieces(&bytes[..], 29_999, &mut take).is_err());
+    assert!(archive::read_archive_in_pieces(&bytes[..], 1_000, &mut take).is_err());
+    archive::read_archive_in_pieces(&bytes[..], 30_000, &mut take).unwrap();
+    assert_eq!(taken, 1);
+    // What "Restore" reads.
+    assert_eq!(archive::read_archive(&bytes).unwrap().len(), 1);
+}
+
+#[test]
+fn deleting_the_history_removes_what_a_move_left() {
+    let a = full_device();
+    let b = device("42");
+    let open = b
+        .transfer
+        .open_file(saved(&a, "pw"), zalor_ui::Password("pw".into()));
+    received(open.as_ref());
+    let dirs = crate::storage::Dirs {
+        data: b.dir.path().to_owned(),
+        cache: b.dir.path().join("cache"),
+        temp: b.dir.path().join("temp"),
+        config: None,
+        old_history: None,
+    };
+    crate::storage::clear_history(&dirs, "42", 1).unwrap();
+    assert!(b.staging_is_empty());
+}
+
+#[test]
+fn what_a_move_left_goes_after_its_day_in_an_app_that_stays_open() {
+    let b = device("42");
+    let dir = b.dir.path().join(DIR).join("42");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("list"), b"{}").unwrap();
+    super::receive::linger(
+        b.dir.path(),
+        "42",
+        Duration::from_millis(200),
+        Duration::from_millis(20),
+    );
+    assert!(!dir.exists());
+}

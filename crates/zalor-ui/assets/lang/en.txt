@@ -3436,6 +3436,7 @@ move.file = No common network? Take a backup file from one device to the other.
 move.save_file = Save a backup file
 move.open_file = Open a backup file
 move.save = Save file…
+move.password_none = Without a password, anyone who gets the file can read your messages. A password is suggested.
 move.open = Open
 move.open_hint = Choose the file saved on the other device. Nothing changes before you confirm.
 move.saved = Saved. On the other device, choose "Open a backup file". Downloaded files are not in it.
