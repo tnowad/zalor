@@ -364,7 +364,7 @@ impl ProfileDialog {
                     }
                 });
                 if let Some(code) = contacts.request_error(&user) {
-                    ui.label(RichText::new(request_error_text(code)).color(p.error));
+                    crate::components::note::error(ui, request_error_text(code));
                 }
                 if relation == Relation::Stranger
                     && let Some(text) = &mut self.greeting
@@ -419,7 +419,7 @@ impl ProfileDialog {
                 }
                 if blocked {
                     ui.add_space(space::XS);
-                    ui.weak(t("profile.blocked_note"));
+                    crate::components::note::muted(ui, t("profile.blocked_note"));
                 }
                 ui.add_space(space::L);
                 close
@@ -511,7 +511,7 @@ fn official_body(
     });
     if blocked {
         ui.add_space(space::XS);
-        ui.weak(t("profile.oa_blocked_note"));
+        crate::components::note::muted(ui, t("profile.oa_blocked_note"));
     }
     ui.add_space(space::L);
 }

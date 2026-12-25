@@ -284,7 +284,7 @@ fn picture_controls(ui: &mut Ui, chosen: &mut Option<Backdrop>) {
             ui.put(rect, egui::Spinner::new());
         }
         chat_bg::Picture::Unreadable => {
-            ui.colored_label(p.error, t("look.picture_unreadable"));
+            crate::components::note::error(ui, t("look.picture_unreadable"));
         }
     }
     let label = ui.label(t("look.dim"));

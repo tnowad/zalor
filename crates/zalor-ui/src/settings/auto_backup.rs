@@ -475,7 +475,7 @@ fn status(ui: &mut Ui, view: &View) {
         hint(ui, &tf("autobackup.used", &[("when", &date_time(used.at))]));
         if used.skipped > 0 {
             let n = used.skipped.to_string();
-            ui.colored_label(p.error, tf("autobackup.used_older", &[("n", &n)]));
+            crate::components::note::error(ui, tf("autobackup.used_older", &[("n", &n)]));
         }
     }
     match view.waiting.filter(|_| view.schedule.enabled) {

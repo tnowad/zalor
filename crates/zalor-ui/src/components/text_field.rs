@@ -22,6 +22,10 @@ pub enum FieldStyle {
 }
 
 #[must_use = "a field does nothing until shown"]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of the builder"
+)]
 pub struct TextField<'a> {
     id: &'a str,
     value: &'a mut String,
@@ -36,6 +40,8 @@ pub struct TextField<'a> {
     width: f32,
     /// What the Android soft keyboard is told the field takes.
     kind: Kind,
+    submits: bool,
+    autofocus: bool,
 }
 
 impl<'a> TextField<'a> {
@@ -54,6 +60,8 @@ impl<'a> TextField<'a> {
             char_limit: usize::MAX,
             width: f32::INFINITY,
             kind: Kind::Text,
+            submits: false,
+            autofocus: false,
         }
     }
 
@@ -119,6 +127,21 @@ impl<'a> TextField<'a> {
         self
     }
 
+    /// Enter in this field presses the main button of the dialog's [`Footer`] after it, if that
+    /// one is on and removes nothing.
+    ///
+    /// [`Footer`]: crate::components::dialog::Footer
+    pub fn submits(mut self) -> Self {
+        self.submits = true;
+        self
+    }
+
+    /// Takes the keyboard when it comes on screen: the field a dialog is opened to fill in.
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+
     #[allow(clippy::too_many_lines, reason = "one field, painted back to front")]
     /// Takes the width that is left. Returns the text edit's response.
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -179,6 +202,13 @@ impl<'a> TextField<'a> {
                 .desired_width(edit_rect.width()),
         );
         keyboard::set(&field, self.kind);
+        if self.autofocus && came_on_screen(ui.ctx(), field.id) {
+            field.request_focus();
+        }
+        if self.submits && entered(ui, &field) {
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.ctx().data_mut(|d| d.insert_temp(submitted_id(), pass));
+        }
         // Also while it is scrolled out of view, when egui says nothing about it.
         let name = if self.name.is_empty() {
             self.hint
@@ -233,6 +263,33 @@ impl<'a> TextField<'a> {
         }
         field
     }
+}
+
+/// Whether Enter ended the typing in `field`.
+pub(crate) fn entered(ui: &Ui, field: &Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+fn submitted_id() -> egui::Id {
+    egui::Id::unique("zalor-field-submitted")
+}
+
+/// Whether a field that [`TextField::submits`] was entered in this pass; asked only once.
+pub(super) fn take_submit(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.remove_temp::<u64>(submitted_id())) == Some(pass)
+}
+
+/// True in the first pass of a run of passes that draw `id`.
+fn came_on_screen(ctx: &egui::Context, id: egui::Id) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    let key = id.with("zalor-drawn");
+    let last = ctx.data_mut(|d| {
+        let last = d.get_temp::<u64>(key);
+        d.insert_temp(key, pass);
+        last
+    });
+    last.is_none_or(|last| last + 1 < pass)
 }
 
 /// The ring around a field's box while `field`, the text edit in it, has the keyboard.

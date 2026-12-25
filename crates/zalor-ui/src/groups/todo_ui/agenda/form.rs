@@ -6,6 +6,7 @@ use zalor_model::{AgendaUndo, Timestamp};
 
 use crate::components::dialog::{Choice, Footer};
 use crate::components::dropdown::Dropdown;
+use crate::components::note;
 use crate::components::text_field::TextField;
 use crate::group_tools::time::{Quick, TimeInput};
 use crate::i18n::t;
@@ -75,8 +76,7 @@ impl Form {
         ui.add_space(space::M);
         Dropdown::new("agenda-repeat", t("agenda.repeat")).show(ui, &repeats(), &mut form.every);
         if let Some(error) = form.error {
-            let color = crate::theme::palette(ui).error;
-            ui.label(egui::RichText::new(error).small().color(color));
+            note::error(ui, error);
         }
     }
 

@@ -9,12 +9,12 @@ use crate::components::section::{self, card};
 use crate::i18n::{t, tf};
 use crate::keymap::{self, KeyChord};
 use crate::shortcuts::{self, Action};
-use crate::theme;
 
 /// The actions listed, in order.
 const CHANGEABLE: &[Action] = &[
     Action::CommandPalette,
     Action::FocusSearch,
+    Action::CatchUp,
     Action::NewGroup,
     Action::NextConversation,
     Action::PreviousConversation,
@@ -163,7 +163,7 @@ impl KeysState {
                             &[("action", shortcuts::label(other))],
                         ),
                     };
-                    let said = ui.colored_label(theme::palette(ui).error, why);
+                    let said = crate::components::note::error(ui, why);
                     said.scroll_to_me(None);
                 }
             }

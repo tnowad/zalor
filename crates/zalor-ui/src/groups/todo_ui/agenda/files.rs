@@ -34,7 +34,7 @@ mod native {
     use crate::attach::pick::{PickKind, spawn_dialog};
     use crate::components::button::Button;
     use crate::components::touch_rows;
-    use super::super::muted;
+    use crate::components::note;
     use crate::i18n::{t, tf};
     use crate::time_fmt;
 
@@ -118,7 +118,7 @@ mod native {
                 }
             });
             if let Some(said) = &self.said {
-                muted(ui, said);
+                note::muted(ui, said);
             }
         }
 

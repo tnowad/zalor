@@ -110,6 +110,8 @@ impl CallTone {
 /// The model plus what the model and UI threads share around it.
 #[expect(clippy::struct_excessive_bools, reason = "independent window flags")]
 pub struct ModelCore {
+    /// The muted chats, for the daily summary. Set by the UI.
+    pub(crate) mutes: crate::mute::MuteList,
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
@@ -567,6 +569,7 @@ impl ModelCore {
             .into_iter()
             .chain(self.state.next_snooze())
             .chain(self.state.next_planner_reminder(&crate::time_fmt::offset_at))
+            .chain(crate::catch_up_notice::next(&self.state))
             .chain(birthday)
             .min()
             .map(|at| {
@@ -621,6 +624,11 @@ impl ModelCore {
             notices.push(self.planner_notice(&due));
         }
         let mut notices = reminding::gather(notices, now);
+        notices.extend(crate::catch_up_notice::due(
+            &mut self.state,
+            &self.mutes,
+            now,
+        ));
         let today = crate::extra_notices::today();
         if days > 0
             && self.birthdays_ahead_noticed != Some(today)
@@ -756,6 +764,7 @@ impl SharedModel {
             max_events_per_batch: options.max_events_per_batch,
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
+            mutes: crate::mute::MuteList::default(),
             reminders: None,
             scheduled: None,
             quiet: crate::app_prefs::DoNotDisturb::default(),

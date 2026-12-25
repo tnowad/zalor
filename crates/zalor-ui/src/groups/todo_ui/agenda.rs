@@ -20,7 +20,7 @@ use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
 use crate::components::text_field::{FieldStyle, TextField};
-use crate::components::{menu_body, section, tabs, touch_rows};
+use crate::components::{menu_body, note, section, tabs, touch_rows};
 use crate::group_tools::time::{from_local, when};
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
@@ -90,12 +90,8 @@ pub(super) struct Asked {
     pub open: Option<OpenChat>,
     /// Edit this task.
     pub task: Option<String>,
-}
-
-/// A quiet remark.
-fn muted(ui: &mut Ui, words: &str) {
-    let color = crate::theme::palette(ui).text_secondary;
-    ui.add(egui::Label::new(egui::RichText::new(words).small().color(color)).wrap());
+    /// Show "Catch up": what arrived while away, which this page does not repeat.
+    pub catch_up: bool,
 }
 
 /// What a row's buttons ask for.
@@ -203,6 +199,7 @@ impl AgendaUi {
             self.act(ui, core, &item, act, &mut asked);
         }
         ui.add_space(space::M);
+        asked.catch_up = Button::text(t("catchup.title")).show(ui).clicked();
         self.files.buttons(ui, core);
         asked
     }
@@ -241,7 +238,7 @@ impl AgendaUi {
         let mut undo = false;
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
-            muted(ui, said);
+            note::muted(ui, said);
             undo = Button::text(t("agenda.undo")).show(ui).clicked();
         });
         ui.ctx()
@@ -268,13 +265,13 @@ impl AgendaUi {
         let zone = &time_fmt::offset_at;
         let local = civil::to_local(now.millis(), zone);
         let Some(found) = phrase::quick_entry(&self.quick, local) else {
-            muted(ui, t("agenda.quick.no_time"));
+            note::muted(ui, t("agenda.quick.no_time"));
             ui.add_space(space::S);
             return;
         };
         let at = civil::to_utc(found.when, zone);
         let mut add = entered;
-        muted(ui, &describe_time(at));
+        note::muted(ui, describe_time(at));
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
             Dropdown::new("agenda-quick-repeat", t("agenda.repeat")).show(
@@ -286,7 +283,7 @@ impl AgendaUi {
             if ready {
                 add |= Button::primary(t("agenda.add")).show(ui).clicked();
             } else {
-                muted(ui, t("agenda.quick.no_title"));
+                note::muted(ui, t("agenda.quick.no_title"));
             }
         });
         if add && !found.rest.is_empty() {

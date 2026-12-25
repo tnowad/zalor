@@ -195,7 +195,6 @@ impl CatalogUi {
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State) -> Option<Act> {
-        let p = theme::palette(ui);
         let list = match state.catalogs().list() {
             None | Some(Fetched::Loading) => {
                 loading::show(ui, None);
@@ -213,7 +212,7 @@ impl CatalogUi {
             loading::compact(ui, Some(t("catalog.saving")));
         }
         if state.catalogs().change_failed() {
-            ui.colored_label(p.error, t("catalog.change_failed"));
+            crate::components::note::error(ui, t("catalog.change_failed"));
         }
         let new_catalog = Button::secondary(t("catalog.new"))
             .enabled(!busy && list.len() < MAX_CATALOGS)

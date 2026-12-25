@@ -92,6 +92,7 @@ pub fn id(action: Action) -> Option<&'static str> {
     Some(match action {
         Action::CommandPalette => "palette",
         Action::FocusSearch => "search",
+        Action::CatchUp => "catch_up",
         Action::NewGroup => "new_group",
         Action::NextConversation => "next_chat",
         Action::PreviousConversation => "previous_chat",

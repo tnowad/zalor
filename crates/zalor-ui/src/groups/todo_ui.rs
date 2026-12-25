@@ -114,6 +114,8 @@ enum View {
 /// The board's own state.
 #[derive(Debug)]
 pub struct TodoUi {
+    /// "Catch up" was asked for.
+    catch_up: bool,
     view: View,
     agenda: agenda::AgendaUi,
     tab: Tab,
@@ -132,6 +134,7 @@ pub struct TodoUi {
 impl Default for TodoUi {
     fn default() -> Self {
         Self {
+            catch_up: false,
             view: View::default(),
             agenda: agenda::AgendaUi::default(),
             tab: Tab::Received,
@@ -354,6 +357,10 @@ impl TodoUi {
         });
     }
 
+    pub(crate) fn take_catch_up(&mut self) -> bool {
+        std::mem::take(&mut self.catch_up)
+    }
+
     #[cfg(test)]
     pub(crate) fn show_agenda(&mut self) {
         self.view = View::Agenda;
@@ -406,6 +413,7 @@ impl TodoUi {
                 .show(ui, |ui| self.agenda.show(ui, core));
             finger_scroll(ui, &scrolled);
             let asked = scrolled.inner;
+            self.catch_up |= asked.catch_up;
             if let Some(task) = asked.task.and_then(|id| core.state().todo().task(&id).cloned()) {
                 self.open_edit(task);
             }
@@ -566,11 +574,10 @@ impl TodoUi {
         now: i64,
         scrolls: bool,
     ) -> Option<OpenChat> {
-        let p = theme::palette(ui);
         let me = core.state().account().map(|a| a.user_id.clone())?;
         let todo = core.state().todo();
         if todo.failed() {
-            ui.label(RichText::new(t("todo.load_failed")).color(p.error));
+            crate::components::note::error(ui, t("todo.load_failed"));
             if Button::secondary(t("common.retry")).show(ui).clicked()
                 && let Some(c) = core.state_mut().request_todos(true)
             {
@@ -860,7 +867,6 @@ impl TodoUi {
             &mut ed,
             |ui, ed| {
                 dialog::body(ui, |ui| {
-                    let p = theme::palette(ui);
                     // An existing task stays in its chat.
                     ui.label(RichText::new(t("todo.editor.chat")).small());
                     let options: Vec<(Option<ConvId>, &str)> = convs
@@ -934,7 +940,7 @@ impl TodoUi {
                     }
                     if let Some(problem) = ed.problem {
                         ui.add_space(space::XS);
-                        ui.label(RichText::new(problem_text(problem)).small().color(p.error));
+                        crate::components::note::error(ui, problem_text(problem));
                     }
                 });
             },

@@ -123,7 +123,7 @@ pub(crate) fn privacy(
     let settings = state.privacy();
     let editable = settings.loaded() && !settings.busy();
     if let Some(error) = settings.error() {
-        ui.colored_label(theme::palette(ui).error, error);
+        crate::components::note::error(ui, error);
     }
     if settings.load_failed() && Button::secondary(t("common.retry")).show(ui).clicked() {
         actions.push(DialogAction::PrivacyRetry);
@@ -431,7 +431,7 @@ pub(crate) fn add_blocked(
                     ui.label(RichText::new(t("privacy.block_none")).color(p.text_secondary));
                 }
                 Lookup::Failed { reason, .. } => {
-                    ui.colored_label(p.error, reason);
+                    crate::components::note::error(ui, reason);
                 }
                 Lookup::Idle => {}
             }

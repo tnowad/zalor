@@ -3,6 +3,7 @@
 //! per-account chat cache (so it goes at sign-out) and never sent to Zalo.
 
 pub mod arrange;
+pub mod catchup;
 pub mod collections;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,8 @@ pub struct Organizer {
     pub tasks_reminded: BTreeSet<String>,
     /// The account's own dated reminders and what is known of the chats'.
     pub planner: crate::planner::Planner,
+    /// What "Catch up" keeps ([`catchup`]).
+    pub catchup: catchup::CatchUpData,
 }
 
 /// Most characters of a note about a person.
@@ -64,6 +67,7 @@ impl Organizer {
         }
         self.tasks_reminded.extend(cached.tasks_reminded);
         self.planner.merge(cached.planner);
+        self.catchup.merge_cached(cached.catchup);
     }
 
     /// The note about `user`, if any.

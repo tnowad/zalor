@@ -368,7 +368,6 @@ impl Maker {
     }
 
     fn body(&mut self, ui: &mut Ui, beside: bool) {
-        let p = theme::palette(ui);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(crate::tokens::pad::XL, 0))
             .show(ui, |ui| {
@@ -381,7 +380,7 @@ impl Maker {
                     stage => {
                         ui.vertical_centered(|ui| {
                             if matches!(stage, Stage::Failed) {
-                                ui.label(RichText::new(t("maker.failed")).color(p.error));
+                                crate::components::note::error(ui, t("maker.failed"));
                             }
                             ui.add(egui::Label::new(t("sticker.made_note")).wrap());
                             ui.add_space(space::M);

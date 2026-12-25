@@ -881,10 +881,10 @@ fn more(ui: &mut Ui, total: usize) {
     if total > SHOWN {
         ui.add_space(space::S);
         ui.vertical_centered(|ui| {
-            ui.weak(tf(
-                "common.and_more",
-                &[("n", &(total - SHOWN).to_string())],
-            ))
+            crate::components::note::muted(
+                ui,
+                tf("common.and_more", &[("n", &(total - SHOWN).to_string())]),
+            )
         });
     }
 }
