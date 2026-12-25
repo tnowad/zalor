@@ -8,6 +8,10 @@
 - Desktop search shows names only; last messages are a setting that is off.
 - App lock: wrong tries are remembered across restarts, and the wait is at most 30 minutes.
 - Release builds check integer overflow in the code that reads data from outside.
+- Files received from others are marked as from the internet on Windows and macOS.
+- Video larger than 4K, in size or in what it asks the decoder to keep, is refused.
+- `zalor` can ask for the export password and backup key, or read them from a file or standard
+  input, and warns when they are given on the command line.
 - The export dialog shows how strong a zip password is and what a zip does not hide.
 - The share dialog names the chat it ticked and, when the system says, the sharing app.
 - A notification's buttons and clicks count only when they come from the notification server.

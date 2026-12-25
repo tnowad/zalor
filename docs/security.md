@@ -15,7 +15,7 @@ audit by a third party. Report a weakness privately to the maintainer.
 
 | From | Defences |
 |---|---|
-| A stranger or group member who sends something | Sizes, counts and time are limited before decoding; decoder panics are caught; pictures are decoded in the formats Zalo sends only; pictures and videos from outside Zalo wait for a press; automatic downloads stay on Zalo's hosts through every redirect; only `http`, `https`, `mailto`, `tel` and `sms` links are handed to the system; file names are made safe; only a short list of pictures, sound, video, text, PDF and macro-free office documents opens without asking, and the question shows the name, its ending and the sender. |
+| A stranger or group member who sends something | Sizes, counts and time are limited before decoding; decoder panics are caught; video over zalor's size limits is refused before the decoder sees it; pictures are decoded in the formats Zalo sends only; pictures and videos from outside Zalo wait for a press; automatic downloads stay on Zalo's hosts through every redirect; only `http`, `https`, `mailto`, `tel` and `sms` links are handed to the system; file names are made safe; only a short list of pictures, sound, video, text, PDF and macro-free office documents opens without asking, and the question shows the name, its ending and the sender. |
 | A web page or server behind a link | Downloads refuse this machine and private networks, also after redirects and name lookups; cookies go to Zalo's hosts over `https` only; no redirect from `https` to `http`. |
 | Somebody on the network | TLS (rustls with the Mozilla roots) for the API and the realtime connection; no switch turns certificate checks off. |
 | Another user of the same computer | Session, key, cache and export files are written for this user only; temporary copies are in a folder closed to others. |
@@ -53,11 +53,26 @@ is caught where the input is read.
 - **Exports** without a password are plain. With a password, names of files in the zip can be
   read, and the zip format's key derivation is weak: the dialog shows the password's strength
   and points to zalor's own encrypted backup.
-- **Command line.** `--password` and `--key` can be seen by other processes; use the environment
-  variables.
-- **Received files** are not marked as downloaded from the internet (Mark-of-the-Web on Windows,
-  quarantine on macOS), and a file without an extension opens without asking.
-- **Video decoding** (OpenH264, C++) runs in the zalor process, without a sandbox.
+- **Command line.** `--password` and `--key` given as values can be seen by other processes and
+  stay in the shell history (zalor warns). Use `--ask-password` / `--ask-key`,
+  `--password-file` / `--key-file` (`-` is standard input) or the environment variables.
+  `--hidden-pin` has only the variable as an alternative.
+- **Received files** are marked as from the internet on Windows (`Zone.Identifier`) and macOS
+  (`com.apple.quarantine`); neither has been tried on a real system. Linux and Android have no
+  such mark, and file systems without streams or attributes cannot keep it.
+- **Video decoding** (OpenH264, C++) runs in the zalor process, without a sandbox. zalor reads
+  each stream's parameter sets first and refuses pictures over 4096 pixels on a side, about
+  9.4 megapixels, or too many reference pictures; this limits what the decoder allocates, not
+  bugs inside it. A separate decoder process would contain those, and is not built:
+  - Work: a protocol for data in and pictures out, a supervisor that restarts a crashed
+    decoder, and a sandbox per platform (roughly 600-900 lines, plus 200-500 per platform; an
+    estimate).
+  - Data: 4K at 30 frames a second is about 370 MB/s of raw pictures, so it likely needs
+    shared memory.
+  - Linux: seccomp or Landlock. Windows: AppContainer or a job object with a restricted token.
+    macOS: App Sandbox. Android: an isolated-process service, or the system's decoder.
+  - Size: little if zalor runs itself again as the decoder; 1-2 MB as a separate program
+    (an estimate).
 - **Flatpak** can reach the whole Secret Service, not zalor's items only. The Secret portal
   would be narrower but needs a different secret store, and moving existing sign-ins needs this
   permission for one more release.
