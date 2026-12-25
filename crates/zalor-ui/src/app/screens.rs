@@ -130,6 +130,15 @@ impl UiApp {
                     desktop.hooks.check_for_updates();
                 }
             } else if let DialogAction::Storage(job) = action {
+                // What goes with the history goes from the photo search too.
+                if matches!(
+                    job,
+                    crate::StorageJob::ClearHistory | crate::StorageJob::ClearConversations { .. }
+                ) {
+                    core.state_mut().forget_photo_texts();
+                    // Nothing waiting or being read may bring words back.
+                    crate::ocr::index::clear(ui.ctx());
+                }
                 let account = core
                     .state()
                     .account()
@@ -140,6 +149,11 @@ impl UiApp {
                         self.app_prefs.forget_other_accounts();
                         desktop.hooks.app_prefs_changed(&self.app_prefs);
                         self.reported_app_prefs = self.app_prefs.clone();
+                    }
+                    if matches!(job, crate::StorageJob::ClearHistory) {
+                        // What the search found in it leaves the screen with it.
+                        let now = chrono::Local::now().timestamp_millis();
+                        core.state_mut().forget_found(zalor_model::Timestamp(now));
                     }
                     // Recorded beside whatever else is running.
                     let limits = matches!(job, crate::StorageJob::HistoryLimits(_));

@@ -1,22 +1,32 @@
 # Changelog
 
+## 0.1.1-nightly.20261225.2
 ## Unreleased
 
-### Privacy
-- With notification previews off, a snoozed message's notification no longer shows its words.
-
-### Calls (tested on a made-up network, never on a live call)
-- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
-  encoder follows the loss, and a call now survives 90 seconds without audio.
-- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
-  the connection is doing and what to do, and notes kept on this device and shown in the call
-  history.
-- A warning when you talk while muted; who is speaking is shown.
-- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
-  faster.
-- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
-  sends smaller, fewer pictures.
-- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
+### Search
+- Search finds Vietnamese the way it is typed: without marks finds with marks, exact marks come
+  first, both Unicode forms, words left as Telex or VNI keys ("vieetj", "vie65t"), "hanoi" for
+  "Hà Nội", and English word endings.
+- Filters as chips or typed words, in English or Vietnamese: `from:`, `in:`, `type:`,
+  `has:link`, `before:`, `after:`, `on:`, `is:unread`, `mentions:me`, with suggestions; searches
+  can be saved.
+- Results are grouped by chat, the arrows and Enter choose one, F3 and Shift+F3 go to the next
+  and previous, and the results stay for the way back. With nothing found, the screen says what
+  was looked for and how far back.
+- Searching the history on this device is far faster: a small index beside it, built in the
+  background, replaces the old one that held a second copy of synced messages' text.
+### Text in photos
+- "Copy text" in the photo viewer: choose the recognised words over the picture with the mouse or
+  a finger, at any zoom and rotation, or copy all; links, phone numbers and account numbers in
+  the text get buttons. Also in the screenshot tool and the document scanner.
+- Read on the device by the system's own engine; nothing is sent or downloaded. Linux needs
+  Tesseract with Vietnamese, macOS uses Apple's, Windows Tesseract or its own (which loses most
+  Vietnamese marks). Not on Android or the web (`docs/ocr.md`).
+- "Find photos by their text" (Settings > General, off by default): search finds photos by their
+  words. Photos already on the device are read, mostly while you are away, with a progress line
+  and a pause; nothing is downloaded for it. The words are kept on this device (sealed when the
+  account has a key), go with the message and with sign-out, and are never taken from
+  disappearing messages or chats with block sharing.
 ### Catch up
 - A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
   palette) lists what is new in order of
@@ -38,58 +48,6 @@
 - The chat list's row menu has icons; unfriend and report are in the error colour like delete.
 - Error messages say what failed and what to do; errors and remarks look alike everywhere.
 - Button labels are centred. The to-do month view fits a phone with large text.
-### Android, more like an Android app (not tried on a real phone)
-- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
-  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
-- A mouse highlights, right-clicks and scrolls.
-- The window reaches the screen's edges (Android 11 and later); Back from the chat list
-  keeps messages arriving, however zalor was opened.
-- Message text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
-  on selected text in other apps, headset buttons for a playing voice message.
-- Settings, Notifications says what runs in the background and what the phone is sparing. The
-  app no longer redraws four times a second while idle (Android 11 and later).
-- Every menu is made of the same entries: an icon each, removals in the error colour.
-- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
-  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
-  call-problem button that were too small for a finger.
-### Requests to Zalo, compared with Zalo PC
-- Receipts after a long absence go 50 messages at a time with a short pause, and group and
-  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
-- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
-- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
-### Web demo
-- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
-- Installable, starts offline and updates itself; shared text, opened pictures and an unread
-  badge where the browser supports them.
-- Paste or drop a picture into the message box; screen readers can read and use the app; the
-  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
-- A strict content security policy; browser zoom is no longer blocked.
-
-### Security
-- Only a short list of harmless kinds of file opens without asking. Everything else, a file
-  without an extension included, asks first and shows its name, ending and sender.
-- Desktop search shows names only; last messages are a setting that is off.
-- App lock: wrong tries are remembered across restarts, and the wait is at most 30 minutes.
-- Release builds check integer overflow in the code that reads data from outside.
-- Files received from others are marked as from the internet on Windows and macOS.
-- Video of more than about 9.4 million pixels, or that asks the decoder to keep too much, is
-  refused. Wide shared screens (up to 8192 pixels wide) still show.
-- `zalor` can ask for the export password and backup key, or read them from a file or standard
-  input, and warns when they are given on the command line.
-- The export dialog shows how strong a zip password is and what a zip does not hide.
-- The share dialog names the chat it ticked and, when the system says, the sharing app.
-- A notification's buttons and clicks count only when they come from the notification server.
-- `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
-  readable by you only.
-- A hostile backup database or an oversized archive is refused instead of filling the memory.
-- A share from another Android app that arrives while you are choosing no longer ticks a chat.
-- docs/security.md says what zalor protects and what it does not.
-### Speed with large accounts
-- Messages arriving with thousands of chats are applied about 100 times faster: only the chat
-  that moved is moved in the list.
-- With disappearing messages on, only chats that changed are looked through for the next one due.
-- Filtering the chat list by label, the birthday reminder and the Android home widget do less
-  work with many chats and friends. Android keeps less picture memory.
 
 ### Accessibility
 - Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
@@ -140,6 +98,8 @@
   A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Privacy
+
+- With notification previews off, a snoozed message's notification no longer shows its words.
 - One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
   here at the top; where to sign out other devices; everything zalor sends and to whom; the
   data on this device by kind, with a delete for each; and what signing out removes and keeps.
@@ -150,12 +110,197 @@
   messages" (off by default).
 - On a phone the privacy page shows its overview and then sections that open when pressed. The
   cache is deleted there too; Data & storage links to it.
+- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
+  which told that site your IP address: a tile names the site and loads the picture when you press
+  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
+- A received picture too large to decode shows its small version and size in the viewer, where it
+  can still be saved.
+- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
+  closing zalor, hanging it or using up memory.
+- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
+  download from Zalo that fails says so and can be tried again. A web card shows at most 16
+  different pictures.
+- Direction characters are removed from window titles and notifications, so a name cannot
+  reorder the words around it, and a very long joined emoji no longer slows the chat down.
+- Damaged history files and ids at the edge of their range are read without crashing.
+- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
+
+### Pasting
+
+- Pasting a picture no longer sends it: it waits in the message box until Send or Enter. Nothing
+  pasted or dropped reaches a chat while a dialog, menu, viewer or another field is in front.
+
+### Calls (tested on a made-up network, never on a live call)
+
+- Sound holds up better on a poor network: the buffer adapts to jitter and late packets, the
+  encoder follows the loss, and a call now survives 90 seconds without audio.
+- **Sound and notes** during a call: volume per person, mute everyone for me, push to talk, what
+  the connection is doing and what to do, and notes kept on this device and shown in the call
+  history.
+- A warning when you talk while muted; who is speaking is shown.
+- Changing the microphone or speaker no longer leaves a gap; a pulled-out headset is picked up
+  faster.
+- Your own picture is mirrored; group video asks for sizes that fit the tiles; a slow computer
+  sends smaller, fewer pictures.
+- A shared screen turns black while a password field, hidden chats or the app lock are on screen.
+- Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
+  blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
+  conversation when nobody joined. The server codes are read from the Android app and are
+  unverified.
+- A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
+  system allows it), and Android goes to picture in picture when you leave the app, both with
+  mute, camera and hang up.
+- Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
+  before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
+  when the network changes, and shows a poor connection over the video too.
+- In a community that hides its member list, a member can now call the owner and deputies (and
+  only them).
+- In a noisy place a call offers "turn up the volume".
+- Call history: all, missed or one chat's calls, with call back, from the Tools menu or
+  Settings > Calls.
+
+### Catch up
+
+- A "Catch up" page (the lightning button above the chat list, Ctrl+Shift+A or the command
+  palette) lists what is new in order of
+  importance, each line saying why: mentions and replies to you, questions, missed calls, tasks
+  and reminders due, polls not voted in, then pinned and frequent chats and busy groups with
+  counts. Mark one or all as read, with Undo. Senders are not told unless you turn that on.
+- "Waiting for my answer" and "Waiting for them", with dismiss (which can be undone) and snooze.
+- A chat opened after many or old unread messages has a "Since you were away" bar with jumps to
+  the first unread, mentions, replies, polls and files, and a summary of who wrote what links.
+- An optional daily summary notification, off by default, with counts only.
+- Forward and new group offer the chats you write to most first; counted on this device only,
+  and can be cleared or switched off.
+- It is all worked out on the device by plain rules (a question is told by how it ends), from
+  the messages loaded here; nothing new is sent anywhere.
+
+### Consistency
+
+- Dialogs: Enter presses the main button from the fields that finish a form (never one that
+  deletes), and a dialog opened to fill a field starts in it. The nickname and hidden-chat PIN
+  dialogs have the usual button row.
+- The chat list's row menu has icons; unfriend and report are in the error colour like delete.
+- Error messages say what failed and what to do; errors and remarks look alike everywhere.
+- Button labels are centred. The to-do month view fits a phone with large text.
+
+### Android, more like an Android app (not tried on a real phone)
+
+- TalkBack reads and works the app: explore by touch, swiping through, double tap, long press
+  for menus, text fields, and new messages read out. Nothing of hidden chats or a locked app.
+- A mouse highlights, right-clicks and scrolls.
+- The window reaches the screen's edges (Android 11 and later); Back from the chat list
+  keeps messages arriving, however zalor was opened.
+- Message text follows font sizes up to 200 %. Per-app language, themed icon, "Send with zalor"
+  on selected text in other apps, headset buttons for a playing voice message.
+- Settings, Notifications says what runs in the background and what the phone is sparing. The
+  app no longer redraws four times a second while idle (Android 11 and later).
+- Every menu is made of the same entries: an icon each, removals in the error colour.
+- Every dialog and sheet is now drawn and measured by a test; fixed what it found: the Snooze
+  button under the fold on a phone held sideways, and narrow tabs, "All" filters and the
+  call-problem button that were too small for a finger.
+
+### Requests to Zalo, compared with Zalo PC
+
+- Receipts after a long absence go 50 messages at a time with a short pause, and group and
+  profile details are asked for 100 at a time, as Zalo PC does, instead of all at once.
+- Voice messages, group replies and group mentions are sent with the fields Zalo PC sends.
+- `docs/re/wire-audit.md` lists every request; `docs/live-checks.md` starts with ten checks.
+
+### Web demo
+
+- Starts faster: the module is 43% smaller and the colour emoji load after the first picture.
+- Installable, starts offline and updates itself; shared text, opened pictures and an unread
+  badge where the browser supports them.
+- Paste or drop a picture into the message box; screen readers can read and use the app; the
+  browser's contrast, reduced motion and language are followed, and Settings changes now apply.
+- A strict content security policy; browser zoom is no longer blocked.
+
+### Security
+
+- Only a short list of harmless kinds of file opens without asking. Everything else, a file
+  without an extension included, asks first and shows its name, ending and sender.
+- Desktop search shows names only; last messages are a setting that is off.
+- App lock: wrong tries are remembered across restarts, and the wait is at most 30 minutes.
+- Release builds check integer overflow in the code that reads data from outside.
+- Files received from others are marked as from the internet on Windows and macOS.
+- Video of more than about 9.4 million pixels, or that asks the decoder to keep too much, is
+  refused. Wide shared screens (up to 8192 pixels wide) still show.
+- `zalor` can ask for the export password and backup key, or read them from a file or standard
+  input, and warns when they are given on the command line.
+- The export dialog shows how strong a zip password is and what a zip does not hide.
+- The share dialog names the chat it ticked and, when the system says, the sharing app.
+- A notification's buttons and clicks count only when they come from the notification server.
+- `zalor export --download`, `zalor backup decrypt`, the saved login code and reminder files are
+  readable by you only.
+- A hostile backup database or an oversized archive is refused instead of filling the memory.
+- A share from another Android app that arrives while you are choosing no longer ticks a chat.
+- docs/security.md says what zalor protects and what it does not.
+### Speed with large accounts
+- Messages arriving with thousands of chats are applied about 100 times faster: only the chat
+  that moved is moved in the list.
+- With disappearing messages on, only chats that changed are looked through for the next one due.
+- Filtering the chat list by label, the birthday reminder and the Android home widget do less
+  work with many chats and friends. Android keeps less picture memory.
+
+### Accessibility
+
+- Screen readers (desktop): every control is named; chat rows and messages read as a sentence;
+  new messages of the open chat are read out, without flooding and never for hidden, muted or
+  covered chats. While a picture, a video or a full-window page is open, what is under it is
+  not handed to screen readers.
+- Keyboard: a focus ring, Shift+F10 or the menu key for context menus, arrows that scroll long
+  lists, dialogs and viewers that keep and give back the keyboard, Escape closing one thing at a
+  time, and Tab leaving the message box (it no longer types a tab character there; in a list or
+  with the format bar it still indents).
+- An off switch is easier to see; the member count stays readable in narrow windows.
+
+### Places
+
+- A received place is a card with its name, address and coordinates, and a dialog that copies
+  them or opens a map when pressed (the phone's map app on Android; OpenStreetMap or Google Maps
+  elsewhere). No map picture is fetched from anyone but Zalo.
+- A live location says who shares it and, once stopped, when; it changes in place.
+- A chat's places are listed in its info panel and found by search, name or address.
+- Notifications say that a location was sent, never where.
+
+### Stickers and GIFs
+
+- Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
+  outline. It is kept on this device per account, is in the backup, and is sent as a picture.
+  A picture can also be dropped or pasted on the maker, or taken from a chat's picture (not in
+  chats that are or may be encrypted, block sharing, or for disappearing messages).
+- Hide sticker sets on this device.
+- The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
+  an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
+- GIF favourites and recently sent GIFs, a note that a GIF search goes to Zalo, and a button to
+  pause animations (follows "reduce motion" until pressed).
+- Favourite stickers are no longer lost by "clear cache".
+- Sticker animations are not restarted after the window was idle, and are not redrawn while the
+  window is hidden.
+
+### Organising chats (on this device only; Zalo does not see any of it)
+
+- Filters over the list: unread, mentions, groups, people, "their message is last" and waiting
+  to be sent, combined with each other and a label (Ctrl+Shift+L; Ctrl+Shift+M for unread).
+- Folders with a name, an icon and rules (labels, people or groups, chosen chats), as tabs or,
+  in a wide column, a side list; in your order, with unread counts. Focused, Other and, if you
+  like, the Media Box are entries of the same list.
+- Archive a chat: it leaves the list and its counts, and by default comes back with a new
+  message. Archived chats are under "…" and at the end of the list, and search finds them.
+  Archived and snoozed chats are in no unread count: tabs, tray, window title, widget, badge.
+- Snooze a chat or a message until tonight, tomorrow morning, next week or a time of your own;
+  it comes back to the top with a notification, also when the chat is muted. A new message
+  does not end a snooze early. zalor has to be running (on Android, in front).
+- Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
+  A bulk "mark as read" is sent only once "Undo" is gone.
 
 ### Fixed
 - With two copies of zalor on one account, deleting a chat, blocking, leaving a group, "stop" or
   a recall in the one that does not send also stops the other's queue.
 - A slow disk no longer holds up the app while something is taken back; a write that fails is
   said and tried again, also for a recall and a cancelled upload.
+
 - A message taken back (deleted, cancelled, its chat deleted or blocked, "Stop") is shown as
   gone only once the disk says so, and reads "Deleting…" until then. If it cannot be written, you
   are told and the message stays, unsent. Quitting waits for it, and after an end that left it in
@@ -188,23 +333,8 @@
 - A sign-out stops the copy of a large photo or video part way, and "Log in again" does not wait
   for it. What one account was attaching is kept when another signs in.
 
-## 0.1.1-nightly.20261225.1
-
-- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
-  which told that site your IP address: a tile names the site and loads the picture when you press
-  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
-- A received picture too large to decode shows its small version and size in the viewer, where it
-  can still be saved.
-- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
-  closing zalor, hanging it or using up memory.
-- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
-  download from Zalo that fails says so and can be tried again. A web card shows at most 16
-  different pictures.
-- Direction characters are removed from window titles and notifications, so a name cannot
-  reorder the words around it, and a very long joined emoji no longer slows the chat down.
-- Damaged history files and ids at the edge of their range are read without crashing.
-- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
 ### End-to-end encrypted chats
+
 - Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
   that does; the same button is in the notice of an encrypted chat that cannot be read, and of
   one whose keys another Zalo PC replaced. It shows the wait for your phone and why it failed,
@@ -244,6 +374,7 @@
   Zalo, and failed there anyway.
 
 ### Writing and sending
+
 - Messages, replies, stickers, photos and files written while offline, or while the connection
   drops, are kept on disk per account and sent in order when it returns, also after a restart.
   Each can be sent again, edited or deleted. A message whose answer was lost is never repeated on
@@ -269,6 +400,7 @@
   so. Cancelling a file that had not started in a batch now stops it.
 
 ### Message history on this device
+
 - Messages stay on the computer after they leave the chat cache: scroll up in a 1-1 chat,
   search, and jump to old messages. Recalled, deleted and disappeared messages leave it too.
 - Settings, Data & storage: how much of it to keep (by size and by age), and its size
@@ -281,6 +413,7 @@
 - Backups can include the message history ("Include message history" when exporting).
 
 ### Export
+
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.
 - "Export chat" in a chat's details and in Settings, Data & storage, on desktop and Android:
@@ -296,6 +429,7 @@
   server's answer.
 
 ### Desktop and Android
+
 - A sound per kind of notification; the unread count on the tray icon, the macOS Dock and the
   window title; the app lock takes notifications off the screen (Linux).
 - Global shortcuts to show zalor and to mute in a call (Settings > General, off by default).
@@ -326,6 +460,7 @@
   when a dialog closes.
 
 ### Media
+
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.
 - Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
@@ -347,24 +482,8 @@
 - "Edit and send" also takes videos: trim them and choose the cover picture.
 - The video player has playback speeds and can shrink into a corner of the window.
 
-### Calls
-- Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
-  blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
-  conversation when nobody joined. The server codes are read from the Android app and are
-  unverified.
-- A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
-  system allows it), and Android goes to picture in picture when you leave the app, both with
-  mute, camera and hang up.
-- Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
-  before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
-  when the network changes, and shows a poor connection over the video too.
-- In a community that hides its member list, a member can now call the owner and deputies (and
-  only them).
-- In a noisy place a call offers "turn up the volume".
-- Call history: all, missed or one chat's calls, with call back, from the Tools menu or
-  Settings > Calls.
-
 ### Chat appearance
+
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.
 - Chat backgrounds: colours, gradients and quiet patterns, or your own picture with a dimming
@@ -377,6 +496,7 @@
 - A theme change by the other side reads as a line in the chat.
 
 ### Groups, contacts and tools
+
 - Media Box: chats with Official Accounts are folded into one line of the chat list, with mark all
   as read, delete all and pin to top. Settings > General turns it off.
 - Collections: put messages into named collections, and rename, delete and search them (Starred
@@ -391,6 +511,7 @@
   it was last opened on this computer.
 
 ### Help and first start
+
 - A user guide in English and Vietnamese ([docs/guide](docs/guide/README.md)), a README for users
   with screenshots drawn by the app from invented chats (`scripts/screenshots.sh`), and a test
   that keeps the words the guide quotes in step with the language files.
@@ -414,11 +535,13 @@
 - "What's new" after an update.
 
 ### Speed
+
 - Far less work per frame with many unread chats; an open search no longer runs again for every
   message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
   message redraws 20 times a second instead of every frame.
 
 ### Reliability
+
 - Importing a Zalo PC backup with a table longer than zalor reads now says that the rest were left
   out.
 - zalor could stop receiving when the chat list and the groups were loaded at the same moment,

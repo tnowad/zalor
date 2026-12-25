@@ -5,8 +5,8 @@ use crate::real::{
     actions, attach, auto_reply, call, call_note_store, catalog, chat_list, composer, contacts,
     e2ee, emit_to, fetch_media, files, gif, group_admin, group_cache, group_create, group_invite,
     group_tools, link, load_conversations, load_group_history, load_synced_history, local_history,
-    map, mark_group_read, my_profile, outbox, presence, privacy, recent_store, social, t, todo,
-    translate, vanish, voice_text,
+    map, mark_group_read, my_profile, outbox, presence, privacy, read_local_photo, recent_store,
+    social, t, todo, translate, vanish, voice_text,
 };
 
 impl<P: Platform> Runner<P> {
@@ -164,6 +164,16 @@ impl<P: Platform> Runner<P> {
                     url,
                     reason: zalor_ui::i18n::t("err.not_signed_in").to_owned(),
                 }),
+            },
+            Command::ReadLocalPhoto { urls } => match live {
+                Some(live) => {
+                    tokio::spawn(read_local_photo(live, urls));
+                }
+                None => {
+                    if let Some(asked) = urls.into_iter().next() {
+                        self.emit(ClientEvent::LocalPhoto { asked, found: None });
+                    }
+                }
             },
             Command::FetchVideo { url } => match live {
                 Some(live) => {

@@ -208,6 +208,12 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// A photo's bytes from what is on this device already, for reading its words: the first of
+    /// `urls` (the full picture first, a thumbnail last) the media cache holds. Nothing is
+    /// fetched. Answered with [`ClientEvent::LocalPhoto`](crate::ClientEvent::LocalPhoto).
+    ReadLocalPhoto {
+        urls: Vec<String>,
+    },
     /// The user asked for what `url` sends on to another site
     /// ([`ClientEvent::MediaMoved`](crate::ClientEvent::MediaMoved)): later fetches of it
     /// follow.
@@ -402,6 +408,7 @@ zalo_redact::redacted_debug!(
         SendTyping,
         LoadLastOnline,
         FetchMedia,
+        ReadLocalPhoto,
         FollowRedirect,
         OpenFile,
         FetchVideo,

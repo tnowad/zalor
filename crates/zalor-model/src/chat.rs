@@ -9,6 +9,8 @@ pub mod outbox;
 pub mod recent_search;
 pub mod search;
 pub mod search_filter;
+pub mod search_syntax;
+pub mod search_text;
 pub mod segments;
 pub mod starred;
 pub mod vanish;

@@ -177,6 +177,8 @@ section = "net"
 priority = "optional"
 # dpkg-shlibdeps fills in the shared-library dependencies ($auto).
 depends = "$auto, hicolor-icon-theme"
+# Copy text from photos (docs/ocr.md).
+suggests = "tesseract-ocr, tesseract-ocr-vie"
 recommends = "desktop-file-utils, xdg-desktop-portal, gnome-keyring | kwalletmanager, pipewire-alsa | pulseaudio-alsa, libvulkan1, mesa-vulkan-drivers"
 assets = [
     ["target/release/zalor-desktop", "usr/bin/", "755"],

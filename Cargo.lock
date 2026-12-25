@@ -4502,6 +4502,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-vision"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfc194758a2d5d7540b1ad283bfb9ca318ec608991892326e95b428230b2689b"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc_exception"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7856,7 +7867,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-backup"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7867,7 +7878,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "cbc 0.2.1",
@@ -7882,7 +7893,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-call-media"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "cpal",
  "image",
@@ -7897,8 +7908,9 @@ dependencies = [
 
 [[package]]
 name = "zalo-client"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
+ "aes-gcm",
  "base64 0.22.1",
  "directories",
  "getrandom 0.2.17",
@@ -7910,6 +7922,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -7922,7 +7935,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-e2ee"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7946,7 +7959,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-proto"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes 0.9.2",
  "aes-gcm",
@@ -7963,7 +7976,7 @@ dependencies = [
 
 [[package]]
 name = "zalo-realtime"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -7982,11 +7995,11 @@ dependencies = [
 
 [[package]]
 name = "zalo-redact"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 
 [[package]]
 name = "zalo-sync"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20 0.9.1",
@@ -8008,7 +8021,7 @@ dependencies = [
 
 [[package]]
 name = "zalor"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "ashpd",
  "base64 0.22.1",
@@ -8050,7 +8063,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-android"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "android_logger",
  "jni",
@@ -8068,7 +8081,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-audio"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "audio2mp3-core",
  "cpal",
@@ -8087,7 +8100,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-backend"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -8126,7 +8139,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-cli"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -8157,7 +8170,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-export"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "chrono",
  "serde",
@@ -8169,7 +8182,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-fake"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "futures-util",
  "gloo-timers",
@@ -8184,7 +8197,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-model"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "hmac 0.12.1",
  "log",
@@ -8198,8 +8211,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "zalor-ocr"
+version = "0.1.1-nightly.20261225.2"
+dependencies = [
+ "image",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-vision",
+ "skrifa",
+ "tiny-skia",
+ "windows",
+ "zalo-redact",
+]
+
+[[package]]
 name = "zalor-ui"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "arboard",
  "ashpd",
@@ -8233,12 +8261,13 @@ dependencies = [
  "zalor-audio",
  "zalor-export",
  "zalor-model",
+ "zalor-ocr",
  "zalor-video",
 ]
 
 [[package]]
 name = "zalor-video"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "bytes",
  "log",
@@ -8252,7 +8281,7 @@ dependencies = [
 
 [[package]]
 name = "zalor-web"
-version = "0.1.1-nightly.20261225.1"
+version = "0.1.1-nightly.20261225.2"
 dependencies = [
  "console_error_panic_hook",
  "console_log",

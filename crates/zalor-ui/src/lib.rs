@@ -25,6 +25,7 @@ pub mod i18n;
 mod leaving;
 mod media;
 mod messages;
+mod ocr;
 pub mod picture;
 pub mod platform;
 mod search;
@@ -52,6 +53,7 @@ pub use media::autoplay::set_autoplay_restriction;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
+pub use ocr::set_engine as set_ocr_engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
@@ -111,7 +113,7 @@ use platform::web_bridge;
 use platform::{android, android_a11y, android_ime, android_window};
 #[cfg(target_os = "android")]
 use platform::{ime_bridge, pointer};
-use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{date_jump, palette, recent_panel, search_bar, search_filter_ui, search_panel, typed};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, battery_ui, chat_prefs, desktop_ui, dialogs,
     e2ee_setup_ui, maintenance_ui, muted_callers_ui, privacy_hub, privacy_ui, settings_search,

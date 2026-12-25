@@ -140,6 +140,7 @@ mod imp {
     use std::collections::HashMap;
     use std::sync::mpsc::{self, Sender};
     use std::thread;
+    use std::time::Duration;
 
     use zbus::blocking::Connection;
     use zbus::zvariant::Value;
@@ -150,9 +151,30 @@ mod imp {
     const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
     const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 
+    /// How long a call waits for a service that is there but does not answer: the notifier
+    /// thread also rings, and must not hang with it.
+    const METHOD_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 10 });
+
+    fn session_with_timeout() -> zbus::Result<Connection> {
+        zbus::blocking::connection::Builder::session()?
+            .method_timeout(METHOD_TIMEOUT)
+            .build()
+    }
+
     /// Asks the notification server what it supports. `None` when there is no server or bus.
     pub fn capabilities() -> Option<Caps> {
-        match notify_rust::get_capabilities() {
+        let names = session_with_timeout().and_then(|conn| {
+            conn.call_method(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                Some(NOTIFICATIONS),
+                "GetCapabilities",
+                &(),
+            )?
+            .body()
+            .deserialize::<Vec<String>>()
+        });
+        match names {
             Ok(names) => Some(Caps::from_names(&names)),
             Err(e) => {
                 log::debug!("cannot read the notification server's capabilities: {e}");
@@ -167,7 +189,7 @@ mod imp {
 
     impl Bus {
         pub fn session() -> Option<Self> {
-            match Connection::session() {
+            match session_with_timeout() {
                 Ok(c) => Some(Self(c)),
                 Err(e) => {
                     log::debug!("no session bus for notification extras: {e}");
@@ -247,13 +269,20 @@ mod imp {
             }
         }
 
-        /// Collects every `ActivationToken` signal into `tokens`, on its own thread.
+        /// Collects every `ActivationToken` signal into `tokens`, on its own thread. Listening
+        /// has begun when this returns.
         pub fn listen_tokens(&self, tokens: std::sync::Arc<super::TokenBook>) {
-            let conn = self.0.clone();
+            let signals = match signals_named(&self.0, "ActivationToken") {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for activation tokens: {e}");
+                    return;
+                }
+            };
             let spawned = thread::Builder::new()
                 .name("zalor-notify-token".into())
                 .spawn(move || {
-                    if let Err(e) = token_loop(&conn, &tokens) {
+                    if let Err(e) = token_loop(signals, &tokens) {
                         log::debug!("not listening for activation tokens: {e}");
                     }
                 });
@@ -263,12 +292,19 @@ mod imp {
         }
 
         /// Calls `on_reply(id, text)` for every `NotificationReplied` signal, on its own thread.
+        /// Listening has begun when this returns.
         pub fn listen_replies(&self, on_reply: impl Fn(u32, String) + Send + 'static) {
-            let conn = self.0.clone();
+            let signals = match signals_named(&self.0, "NotificationReplied") {
+                Ok(signals) => signals,
+                Err(e) => {
+                    log::debug!("not listening for inline replies: {e}");
+                    return;
+                }
+            };
             let spawned = thread::Builder::new()
                 .name("zalor-notify-reply".into())
                 .spawn(move || {
-                    if let Err(e) = reply_loop(&conn, &on_reply) {
+                    if let Err(e) = reply_loop(signals, &on_reply) {
                         log::debug!("not listening for inline replies: {e}");
                     }
                 });
@@ -283,6 +319,18 @@ mod imp {
             .msg_type(zbus::message::Type::Signal)
             .interface(NOTIFICATIONS)?
             .path(NOTIFICATIONS_PATH)?
+            .build();
+        zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)
+    }
+
+    fn signals_named(
+        conn: &Connection,
+        member: &'static str,
+    ) -> zbus::Result<zbus::blocking::MessageIterator> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(NOTIFICATIONS)?
+            .member(member)?
             .build();
         zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)
     }
@@ -319,16 +367,11 @@ mod imp {
     }
 
     fn token_loop(
-        conn: &Connection,
+        signals: zbus::blocking::MessageIterator,
         tokens: &std::sync::Arc<super::TokenBook>,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface(NOTIFICATIONS)?
-            .member("ActivationToken")?
-            .build();
         let queries = Connection::session()?;
-        for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
+        for message in signals {
             let message = message?;
             if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");
@@ -343,16 +386,11 @@ mod imp {
     }
 
     fn reply_loop(
-        conn: &Connection,
+        signals: zbus::blocking::MessageIterator,
         on_reply: &impl Fn(u32, String),
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .interface(NOTIFICATIONS)?
-            .member("NotificationReplied")?
-            .build();
         let queries = Connection::session()?;
-        for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
+        for message in signals {
             let message = message?;
             if !sent_by_owner_of(&queries, &message.header(), NOTIFICATIONS) {
                 log::debug!("ignoring a signal that is not the notification server's");

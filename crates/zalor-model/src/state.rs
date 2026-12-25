@@ -5,6 +5,7 @@ mod arrange;
 pub use arrange::DueSnooze;
 mod call_desk;
 pub use call_desk::CallDesk;
+pub(crate) use unlisted::Unlisted;
 mod calls;
 pub mod catchup;
 mod chat;
@@ -20,6 +21,7 @@ mod message;
 mod messaging;
 #[cfg(test)]
 mod order_random_tests;
+mod photo_text;
 #[cfg(test)]
 mod scale_tests;
 mod settings;
@@ -35,6 +37,7 @@ mod snapshot;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+mod unlisted;
 pub use guard::Rejected;
 pub use message::live_location::{LiveEnd, fold_live_updates};
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
@@ -63,6 +66,7 @@ pub use history_query::HistoryTarget;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
+pub use photo_text::{LocalPhoto, MAX_PHOTOS, PhotoText};
 use presence::Presence;
 
 /// Messages requested per history page.
@@ -234,6 +238,7 @@ pub struct State {
     pub(crate) save_marks: Vec<crate::SaveMark>,
     history_log: history_log::HistoryLog,
     history_queries: history_query::HistoryQueries,
+    photo_texts: photo_text::PhotoTexts,
     /// Recalls of messages that were not here yet, oldest first: they arrive recalled.
     pub(crate) recalled_early: std::collections::VecDeque<(ConvId, crate::MsgId)>,
     /// Ends of live locations whose message is not here yet, oldest first.

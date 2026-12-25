@@ -61,6 +61,18 @@ impl StoredConversation {
     }
 }
 
+/// Removes what was made from a conversation's file (the app's search signature beside it):
+/// it must not outlive what is taken out of the file.
+fn drop_signature(path: &Path) {
+    drop(fs::remove_file(path.with_extension("idx")));
+}
+
+/// Writes a conversation's file anew.
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    drop_signature(path);
+    write_private(path, bytes)
+}
+
 /// The synced conversations of one account.
 #[derive(Debug, Clone)]
 pub struct HistoryStore {
@@ -211,7 +223,7 @@ impl HistoryStore {
                 continue;
             }
             let bytes = serde_json::to_vec(&stored)?;
-            write_private(&self.path(conv.group, thread_id), &bytes)?;
+            replace(&self.path(conv.group, thread_id), &bytes)?;
             written += 1;
         }
         Ok((written, added))
@@ -229,6 +241,12 @@ impl HistoryStore {
         let until = std::time::UNIX_EPOCH + std::time::Duration::from_millis(until_ms);
         for entry in entries {
             let path = entry?.path();
+            // A search signature is made again from what is kept. It may be gone already:
+            // rewriting its conversation removes it.
+            if path.extension().is_some_and(|e| e == "idx") {
+                drop(fs::remove_file(&path));
+                continue;
+            }
             let conversation = path
                 .extension()
                 .is_some_and(|e| e == "json")
@@ -244,9 +262,10 @@ impl HistoryStore {
             let before = stored.messages.len();
             stored.messages.retain(|m| m.ts > until_ms);
             if stored.messages.is_empty() && stored.last_ts <= until_ms {
+                drop_signature(&path);
                 fs::remove_file(&path)?;
             } else if stored.messages.len() < before {
-                write_private(&path, &serde_json::to_vec(&stored)?)?;
+                replace(&path, &serde_json::to_vec(&stored)?)?;
             }
         }
         // Stays while something is in it.
@@ -272,7 +291,7 @@ impl HistoryStore {
         stored.messages.retain(|m| !m.vanished(ids, now_ms));
         let removed = before - stored.messages.len();
         if removed > 0 {
-            write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+            replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         }
         Ok(removed)
     }
@@ -294,7 +313,7 @@ impl HistoryStore {
         } else {
             mark_recalled(&mut stored.messages[at]);
         }
-        write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+        replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         Ok(true)
     }
 
@@ -325,7 +344,7 @@ impl HistoryStore {
             .retain(|m| m.ts > up_to && !ids.contains(&m.key()));
         let removed = before - stored.messages.len();
         if removed > 0 {
-            write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+            replace(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
         }
         Ok(removed)
     }

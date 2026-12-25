@@ -322,6 +322,11 @@ impl Backend for FakeBackend {
                         reason: "no media in the demo backend".into(),
                     });
                 }
+                Command::ReadLocalPhoto { urls } => {
+                    if let Some(asked) = urls.into_iter().next() {
+                        shared.emit(ClientEvent::LocalPhoto { asked, found: None });
+                    }
+                }
                 Command::FetchVideo { url } => {
                     shared.emit(ClientEvent::VideoFailed {
                         url,

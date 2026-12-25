@@ -20,7 +20,14 @@ pub struct SearchWords {
     pub words: Vec<String>,
     /// Nothing new is saved while set.
     pub paused: bool,
+    /// Searches the user chose to keep, newest first: words and typed filters. "Delete all"
+    /// leaves them; signing out removes them with the rest.
+    pub saved: Vec<String>,
 }
+
+/// Searches kept at most, and the longest one.
+pub const MAX_SAVED_SEARCHES: usize = 20;
+const MAX_SAVED_CHARS: usize = 300;
 
 impl State {
     /// The recent searches, newest first.
@@ -52,6 +59,35 @@ impl State {
             }
         }
         self.search_words.words.truncate(MAX_RECENT_SEARCHES);
+        for saved in stored.saved {
+            if !self.search_words.saved.contains(&saved) {
+                self.search_words.saved.push(saved);
+            }
+        }
+        self.search_words.saved.truncate(MAX_SAVED_SEARCHES);
+    }
+
+    /// Keeps a search to run again.
+    pub fn save_search(&mut self, text: &str) -> Option<Command> {
+        self.account()?;
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > MAX_SAVED_CHARS {
+            return None;
+        }
+        let saved = &mut self.search_words.saved;
+        saved.retain(|s| s != text);
+        saved.insert(0, text.to_owned());
+        saved.truncate(MAX_SAVED_SEARCHES);
+        Some(Command::SaveSearchWords(self.search_words.clone()))
+    }
+
+    /// Takes a search off the saved ones.
+    pub fn remove_saved_search(&mut self, text: &str) -> Option<Command> {
+        self.account()?;
+        let before = self.search_words.saved.len();
+        self.search_words.saved.retain(|s| s != text);
+        (before != self.search_words.saved.len())
+            .then(|| Command::SaveSearchWords(self.search_words.clone()))
     }
 
     /// Keeps the keyword of a search that led somewhere.

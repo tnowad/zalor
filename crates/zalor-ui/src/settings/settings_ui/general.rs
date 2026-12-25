@@ -275,6 +275,25 @@ fn messages_card(
             None,
             true,
         );
+        // Only with a text recognition engine; and while on, so that it can be turned off.
+        if prefs.chat.photo_search || crate::ocr::engine(ui.ctx()).is_some() {
+            switch::setting(
+                ui,
+                &mut prefs.chat.photo_search,
+                t("ocr.search_setting"),
+                Some(t("ocr.search_setting_hint")),
+                true,
+            );
+            if prefs.chat.photo_search {
+                photo_search_progress(ui);
+            }
+            // An engine without Vietnamese says so where the setting is.
+            if let Some(words) =
+                crate::ocr::engine(ui.ctx()).and_then(|e| crate::ocr::marks_note(e.info()))
+            {
+                crate::components::note::muted(ui, words);
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         switch::setting(
             ui,
@@ -419,3 +438,29 @@ fn phone_lock_rows(ui: &mut Ui, user: &str) {
 }
 
 // ---- notifications ---------------------------------------------------------------------------
+
+/// How far the reading of photos for search is, and its pause.
+fn photo_search_progress(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let (left, looking) = crate::ocr::index::left(&ctx);
+    let paused = crate::ocr::index::paused(&ctx);
+    let words = if paused {
+        t("ocr.search_paused").to_owned()
+    } else if left > 0 || looking {
+        tf("ocr.search_left", &[("n", &left.to_string())])
+    } else {
+        t("ocr.search_idle").to_owned()
+    };
+    crate::components::note::muted(ui, words);
+    let label = if paused {
+        "ocr.search_resume"
+    } else {
+        "ocr.search_pause"
+    };
+    if crate::components::button::Button::text(t(label))
+        .show(ui)
+        .clicked()
+    {
+        crate::ocr::index::set_paused(&ctx, !paused);
+    }
+}

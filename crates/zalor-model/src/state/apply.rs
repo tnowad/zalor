@@ -216,6 +216,7 @@ impl State {
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             ClientEvent::FileKept { url, path } => self.file_kept(url, path),
+            ClientEvent::LocalPhoto { asked, found } => self.local_photo_read(asked, found),
             ClientEvent::MediaMoved { url, host } => {
                 self.moved.insert(url, host);
             }
@@ -355,6 +356,11 @@ impl State {
         self.save_marks.clear();
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
+        // The device's setting stays; what was read is the account's.
+        let (on, erase) = (self.photo_texts.on, self.photo_texts.erase);
+        self.photo_texts = super::photo_text::PhotoTexts::default();
+        self.photo_texts.on = on;
+        self.photo_texts.erase = erase;
         self.recalled_early.clear();
         self.live_ends.clear();
         self.rejected.clear();
@@ -425,6 +431,7 @@ impl State {
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
                 | ClientEvent::MediaMoved { .. }
+                | ClientEvent::LocalPhoto { .. }
                 | ClientEvent::MediaProgress { .. }
                 | ClientEvent::FileProgress { .. }
                 | ClientEvent::FileCancelled { .. }

@@ -74,7 +74,7 @@ use composer::{emoji, gif, link, quick_manage, sticker_store};
 use contacts::{avatar_renew, my_profile, presence};
 pub use export_data::{device_messages, from_group_msg, kept_chats, local_data, local_file};
 pub use files::media::cached_picture_path;
-use files::media::{fetch_body, fetch_media};
+use files::media::{fetch_body, fetch_media, read_local_photo};
 use files::{autodl, media_cache, resp_cache};
 pub use files::{download_index, file_prefs};
 use groups::{group_admin, group_avatars, group_cache, group_create, group_invite, group_tools};
@@ -87,7 +87,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use stores::{call_note_store, draft_store, list_store, recent_store, search_index, versions_live};
+use stores::{
+    call_note_store, draft_store, list_store, recent_store, synced_search, versions_live,
+};
 use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
@@ -256,6 +258,8 @@ struct Live<T> {
     vanish: vanish::Ttls,
     /// Numbers the searches of the stored history: only the latest one is run.
     history_searches: std::sync::atomic::AtomicU64,
+    /// Numbers the searches of everything on this device, likewise.
+    global_searches: std::sync::atomic::AtomicU64,
     /// Reads the hidden chats again while that fails ([`chat_list::retry_hidden`]).
     hidden_retry: Mutex<Option<tokio::task::AbortHandle>>,
 }
