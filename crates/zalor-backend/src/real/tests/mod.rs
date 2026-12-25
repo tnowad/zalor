@@ -702,6 +702,7 @@ mod row_sync;
 mod sign_out;
 mod startup;
 mod sync;
+mod takeback;
 mod todo_board;
 mod ttl_random;
 mod ttl_review;

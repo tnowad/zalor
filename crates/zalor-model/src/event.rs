@@ -86,6 +86,12 @@ pub enum ClientEvent {
     /// The whole queue of messages not yet at the server, in sending order
     /// ([`crate::outbox`]).
     Outbox(Vec<crate::outbox::OutboxEntry>),
+    /// The answer to [`OutboxCommand::Delete`](crate::outbox::OutboxCommand::Delete), and said
+    /// with `removed` false of any message the user took back that was on its way already.
+    OutboxRemoved {
+        local_id: LocalId,
+        removed: bool,
+    },
     /// The answer to [`OutboxCommand::Edit`](crate::outbox::OutboxCommand::Edit): whether the
     /// message left the queue. Told before the queue without it.
     OutboxTaken {
@@ -607,6 +613,7 @@ zalo_redact::redacted_debug!(
         Connection,
         Outbox,
         OutboxTaken,
+        OutboxRemoved,
         ProfilesLoaded,
         ConversationsLoaded,
         ConversationsDiscovered,

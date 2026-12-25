@@ -140,6 +140,9 @@ pub(super) async fn send_one<T: Transport + 'static>(
     }));
     super::super::e2ee::attach::still_plain(live, conv)?;
     let ttl = live.ttl_of_dest(&dest);
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
     let send = SendVideo {
         dest,
         video_url,

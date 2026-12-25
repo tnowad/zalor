@@ -2503,6 +2503,7 @@ outbox.send = Gửi
 outbox.retry = Gửi lại
 outbox.edit = Sửa
 outbox.edit_too_late = Tin đang được gửi nên không sửa được. Hãy thu hồi sau khi tin tới nơi.
+outbox.already_sending = Tin nhắn đã đang được gửi nên vẫn có thể đến nơi. Khi gửi xong, bạn có thể thu hồi.
 outbox.send_held = Gửi tất cả tin đã chờ
 outbox.failed = Chưa gửi: {reason}
 outbox.ask_title = Gửi lại?
