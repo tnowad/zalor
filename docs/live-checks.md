@@ -168,6 +168,30 @@ refused it).
       zalor then shows the site and waits for a press; note the host if it happens.
 - [ ] A `.pdf` link without a title of its own: compare the name shown with Zalo PC's.
 
+## Move to another device (a computer and a phone, ten minutes)
+
+Needs: one account signed in on both, both on the same home Wi-Fi, and the build under test.
+Nothing here writes to Zalo. Report pass or fail per step and the text on screen.
+
+1. Computer: set an app lock. In one chat leave an unsent draft "move test"; save one received
+   file. Open Settings, Sync & backup, "Move to another device".
+2. Computer: "Send from this device", "Chats, settings and downloaded files", "Show code". A QR
+   code, a typed code, a size and a time show. A firewall question: allow on the private network.
+3. Phone: same page, "Receive on this device", "Scan"; allow the camera; point at the code.
+4. Both show six digits. They match: press "Yes, send" on the computer.
+5. While it runs, swipe zalor away on the phone. Within 3 minutes open it again; on the computer
+   press "Show a new code"; scan, compare, "Yes, send". The progress starts where it was, not
+   at zero.
+6. Phone: nothing has changed yet. Press "Add to this device" (leave the settings switch off).
+   The draft is there, the file is in Downloads, old messages open without a network.
+7. Computer: "Save a backup file", password, save. Send that file to the phone by cable.
+8. Phone: "Open a backup file", choose it, type a wrong password (it says so), then the right
+   one. It asks "This backup came from a zalor with an app lock. Set a new one?" if the phone has
+   no lock. "Add to this device" adds nothing twice.
+9. Phone to computer: "Save a backup file" on the phone; the system asks where to keep it.
+10. Turn Wi-Fi off on the phone and use mobile data with the computer on its hotspot: the phone
+    warns before connecting.
+
 ## Android
 
 On a real phone, with a build that already holds a signed-in account from before this round

@@ -146,7 +146,7 @@ the row, or update it, after thinking through the three columns.
 |---|---|---|---|---|---|---|
 | `crates/zalor-ui/src/app/model.rs` | 2 | The model thread and reminders | Events to the model, reminder notifications | The model forgets the account; reminders are rescheduled from it | Ends with the process | Same |
 | `crates/zalor-ui/src/calls/call_devices_ui.rs` | 1 | Lists and tests call devices | Nothing of an account | Ends with the view | - | - |
-| `crates/zalor-ui/src/settings/move_ui.rs` | 1 | Looks for the code in a camera picture | Nothing | The result is dropped with the card | Ends with the process | Card closed |
+| `crates/zalor-ui/src/settings/move_ui.rs` | 2 | Looks for the code in a camera picture; the save dialog | Nothing | The result is dropped with the card | Ends with the process | Card closed |
 | `crates/zalor-ui/src/shell/mod.rs` | 1 | Quit watchdog | - | - | Is the quit | - |
 | `crates/zalor-ui/src/export_ui/dialog.rs` | 3 | Save dialog, preparing and writing an export | The user's export file | Stopped at the sign-out (`LocalData::watch`), refused at its end (`commit`) | `.zalor-part` or `.part` files may stay beside the chosen name | Dialog and job dropped |
 | `crates/zalor-ui/src/contacts/tidy.rs` | 1 | vCard save dialog | The user's file | Not written if the account left (`leaving`) | - | Same |

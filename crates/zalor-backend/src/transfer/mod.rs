@@ -9,6 +9,7 @@
 
 mod channel;
 mod code;
+mod file;
 mod merge;
 mod payload;
 mod receive;
@@ -22,11 +23,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use zalor_model::Command;
-use zalor_ui::move_api::{Failure, Mover, SendOptions, Session, Stage};
-use zalor_ui::{SharedModel, Waker};
+use zalor_ui::move_api::{Failure, Mover, Parts, SendOptions, Session, Stage};
+use zalor_ui::{Password, SharedModel, Waker};
 
 /// The directory of what has arrived and is not merged yet, in the data directory.
 pub const DIR: &str = "move-in";
+pub use file::OUT_DIR;
+/// What an interrupted move left is removed at a start once it is this old.
+const KEPT_FOR: Duration = Duration::from_hours(24);
 const LOOK_EVERY: Duration = Duration::from_millis(200);
 
 /// How long one side waits for the other. Tests make them short.
@@ -64,6 +68,8 @@ pub struct Transfer {
     model: SharedModel,
     waker: Waker,
     data: PathBuf,
+    /// Where `settings.json` is.
+    config: Option<PathBuf>,
     limits: Limits,
     /// Only for tests and tools: the loopback address instead of the local network's.
     loopback: bool,
@@ -72,16 +78,26 @@ pub struct Transfer {
 
 impl Transfer {
     pub fn new(model: SharedModel, waker: Waker, data: PathBuf) -> Self {
-        // What a killed run left of a move: nothing of it was merged.
-        let _ = std::fs::remove_dir_all(data.join(DIR));
+        // What a closed or killed run left of a move: nothing of it was merged. It waits for
+        // the move to be taken up again, a day at most.
+        receive::sweep(&data, KEPT_FOR);
+        let _ = std::fs::remove_dir_all(data.join(OUT_DIR));
         Self {
             model,
             waker,
             data,
             limits: Limits::default(),
+            config: None,
             loopback: false,
             metered: None,
         }
+    }
+
+    /// Where `settings.json` is, for a move by file.
+    #[must_use]
+    pub fn with_config(mut self, config: PathBuf) -> Self {
+        self.config = Some(config);
+        self
     }
 
     /// Says whether the network may cost money (Android).
@@ -106,6 +122,10 @@ struct Shared {
     stop: AtomicBool,
     pause: AtomicBool,
     apply: AtomicBool,
+    /// The user asked for a new code.
+    renew: AtomicBool,
+    /// The parts that could not be read, and so do not move.
+    unread: Mutex<Parts>,
     /// The user's answer at [`Stage::Confirm`].
     answer: Mutex<Option<bool>>,
     waker: Waker,
@@ -118,6 +138,8 @@ impl Shared {
             stop: AtomicBool::new(false),
             pause: AtomicBool::new(false),
             apply: AtomicBool::new(false),
+            renew: AtomicBool::new(false),
+            unread: Mutex::default(),
             answer: Mutex::new(None),
             waker,
         })
@@ -141,6 +163,10 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn set_unread(&self, parts: Parts) {
+        *self.unread.lock().unwrap_or_else(PoisonError::into_inner) = parts;
     }
 
     fn stopped(&self) -> bool {
@@ -199,6 +225,14 @@ impl Session for Handle {
 
     fn pause(&self, pause: bool) {
         self.0.pause.store(pause, Ordering::SeqCst);
+    }
+
+    fn renew(&self) {
+        self.0.renew.store(true, Ordering::SeqCst);
+    }
+
+    fn unread(&self) -> Parts {
+        *self.0.unread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn apply(&self) {
@@ -265,6 +299,29 @@ impl Mover for Transfer {
         self.start(Stage::Connecting, move |watch| {
             receive::run(&watch, &code.ok_or(Failure::BadCode)?)
         })
+    }
+
+    fn save_file(
+        &self,
+        path: PathBuf,
+        password: Password,
+        options: SendOptions,
+    ) -> Box<dyn Session> {
+        self.start(Stage::Preparing, move |watch| {
+            file::save(&watch, &path, &password, &options)
+        })
+    }
+
+    fn open_file(&self, path: PathBuf, password: Password) -> Box<dyn Session> {
+        self.start(Stage::Preparing, move |watch| {
+            file::open(&watch, &path, &password)
+        })
+    }
+
+    fn scratch_file(&self, name: &str) -> Option<PathBuf> {
+        let uid = self.account()?;
+        crate::cache::path_for(&self.data, &uid)?;
+        Some(self.data.join(OUT_DIR).join(uid).join(name))
     }
 
     fn metered(&self) -> bool {

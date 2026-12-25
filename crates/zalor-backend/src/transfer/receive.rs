@@ -27,25 +27,71 @@ const FIRST_TRIES: u32 = 3;
 /// Space left free on the disk.
 const SPARE: u64 = 200 * 1024 * 1024;
 
-/// The folder what arrives waits in; gone with it, whatever ended the move.
-struct Staging(PathBuf);
+/// The folder what arrives waits in. It goes with the move, except when zalor closes under it or
+/// the connection is given up: then what has arrived stays, for a new code of the same move.
+pub(super) struct Staging {
+    dir: PathBuf,
+    keep: bool,
+}
+
+/// The file the list of what comes is kept in, beside the parts.
+const LIST: &str = "list";
 
 impl Staging {
-    fn new(data: &Path, uid: &str) -> Result<Self, Failure> {
+    pub(super) fn new(data: &Path, uid: &str) -> Result<Self, Failure> {
         let dir = data.join(DIR).join(uid);
-        let _ = fs::remove_dir_all(&dir);
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&dir).map_err(|_| Failure::Disk)?;
-        Ok(Self(dir))
+        Ok(Self { dir, keep: false })
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(super) fn clear(&self) -> Result<(), Failure> {
+        for entry in fs::read_dir(&self.dir)
+            .map_err(|_| Failure::Disk)?
+            .flatten()
+        {
+            fs::remove_file(entry.path()).map_err(|_| Failure::Disk)?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the parts here when they are of the very list `list` is; else starts anew.
+    fn take_up(&self, list: &[u8]) -> Result<(), Failure> {
+        let file = self.dir.join(LIST);
+        if fs::read(&file).is_ok_and(|kept| kept == list) {
+            return Ok(());
+        }
+        self.clear()?;
+        fs::write(file, list).map_err(|_| Failure::Disk)
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// Removes what moves left more than `age` ago.
+pub(super) fn sweep(data: &Path, age: Duration) {
+    let Ok(entries) = fs::read_dir(data.join(DIR)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let started = fs::metadata(dir.join(LIST)).and_then(|m| m.modified());
+        if !started.is_ok_and(|at| at.elapsed().is_ok_and(|e| e < age)) {
+            let _ = fs::remove_dir_all(dir);
+        }
     }
 }
 
@@ -106,14 +152,18 @@ pub(super) fn run(watch: &Watch, code: &Code) -> Result<(), Failure> {
         end: Instant::now() + watch.transfer.limits.total,
         since: None,
     };
-    guest.fetch()?;
+    if let Err(failure) = guest.fetch() {
+        // The connection's troubles leave what has arrived; a no or a cancel does not.
+        guest.staging.keep = matches!(failure, Failure::Expired | Failure::Unreachable);
+        return Err(failure);
+    }
     let manifest = guest.manifest.take().ok_or(Failure::Damaged)?;
     let staging = guest.staging;
     let prefs = manifest
         .items
         .iter()
         .position(|i| i.kind == Kind::Prefs)
-        .and_then(|i| fs::read(staging.0.join(i.to_string())).ok())
+        .and_then(|i| fs::read(staging.path().join(i.to_string())).ok())
         .unwrap_or_default();
     watch.shared.set(Stage::Received {
         prefs: Arc::new(prefs),
@@ -127,7 +177,7 @@ pub(super) fn run(watch: &Watch, code: &Code) -> Result<(), Failure> {
         std::thread::sleep(Duration::from_millis(50));
     }
     watch.shared.set(Stage::Applying);
-    merge::apply(watch, &staging.0, &manifest)?;
+    merge::apply(watch, staging.path(), &manifest)?;
     watch.shared.set(Stage::Done { cut: manifest.cut });
     Ok(())
 }
@@ -310,7 +360,11 @@ impl Guest<'_> {
             if !manifest.sound(&self.watch.uid) {
                 return Err(Broken::Bad.into());
             }
-            let free = fs4::available_space(&self.staging.0).map_err(|_| Broken::Lost)?;
+            self.staging.take_up(&bytes).map_err(Broken::Stop)?;
+            self.watch
+                .shared
+                .set_unread(super::payload::parts(&manifest.unread));
+            let free = fs4::available_space(self.staging.path()).map_err(|_| Broken::Lost)?;
             if manifest.total().saturating_add(SPARE) > free {
                 return Err(Broken::Stop(Failure::Disk).into());
             }
@@ -325,7 +379,7 @@ impl Guest<'_> {
         let total = self.total();
         let mut before = 0;
         for (i, size) in sizes.into_iter().enumerate() {
-            let path = self.staging.0.join(i.to_string());
+            let path = self.staging.path().join(i.to_string());
             let mut file = fs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -336,6 +390,11 @@ impl Guest<'_> {
                 .map_err(|_| Broken::Stop(Failure::Disk))?
                 .len();
             let item = u32::try_from(i).map_err(|_| Broken::Bad)?;
+            // A part kept from before counts only if it is not longer than announced.
+            if have > size {
+                file.set_len(0).map_err(|_| Broken::Stop(Failure::Disk))?;
+                have = 0;
+            }
             while have < size {
                 if self.watch.shared.pause.load(Ordering::SeqCst) {
                     return Err(End::Paused);

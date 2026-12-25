@@ -428,6 +428,7 @@ impl BackupRunner {
         self.write_for(who, || drop(self.settings.update(restore)))
     }
 
+    #[expect(clippy::too_many_lines, reason = "the restore, step by step")]
     fn run_restore(
         &self,
         path: &Path,
@@ -464,6 +465,12 @@ impl BackupRunner {
         };
         let uid = who.uid.clone();
         let signed_out = || io::Error::other("signed out");
+        // Before anything of it is on the screen.
+        if zalor_backend::backup::archive::had_app_lock(&files, &uid)
+            && self.settings.get().app_lock.get(&uid).is_none()
+        {
+            zalor_ui::restored_lock::ask(&uid);
+        }
         let mut scoped = super::scope::scope(files, &uid);
         forget_old_snoozes(&mut scoped.files);
         {
