@@ -806,7 +806,10 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
         ),
         _ => return shell,
     };
-    let message = shell.text_at("The tickets are booked").expect("a message");
+    // The one in the chat: the list's row can show the same words.
+    let message = shell
+        .rightmost_text("The tickets are booked")
+        .expect("a message");
     shell.right_click_at(message);
     assert!(
         shell.text_at(&item).is_some(),
