@@ -99,6 +99,13 @@ fn message(server: &str, ts: i64, kind: AttachmentKind, url: &str, name: &str) -
 }
 
 fn setup(messages: Vec<IncomingMessage>) -> (Bench, mpsc::Receiver<Command>) {
+    let (bench, commands) = setup_keeping_commands(messages);
+    commands.try_iter().for_each(drop);
+    (bench, commands)
+}
+
+/// [`setup`] with what the first frames asked for still in the channel.
+fn setup_keeping_commands(messages: Vec<IncomingMessage>) -> (Bench, mpsc::Receiver<Command>) {
     let (tx, commands) = mpsc::channel();
     let model = SharedModel::new(
         Box::new(tx),
@@ -133,7 +140,6 @@ fn setup(messages: Vec<IncomingMessage>) -> (Bench, mpsc::Receiver<Command>) {
     }
     let mut bench = Bench::new(model, vec2(1000.0, 700.0));
     frames(&mut bench, 3);
-    commands.try_iter().for_each(drop);
     (bench, commands)
 }
 
@@ -233,7 +239,7 @@ fn photos() -> Vec<IncomingMessage> {
                     width: 64,
                     height: 48,
                 },
-                &format!("https://cdn.test/p{i}.jpg"),
+                &format!("https://f2-zpg-r.zdn.vn/p{i}.jpg"),
                 "",
             )
         })
@@ -302,4 +308,37 @@ fn the_viewer_rotates_hides_its_list_forwards_and_jumps() {
         sent(&commands).is_empty(),
         "forwarding sends nothing until a target is chosen"
     );
+}
+
+/// A photo a message links to on another site is not fetched until it is pressed.
+#[test]
+fn a_foreign_photo_waits_for_a_press() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let url = "https://pictures.example.com/a.jpg";
+    let (mut bench, commands) = setup_keeping_commands(vec![message(
+        "x1",
+        1_700_000_000_000,
+        AttachmentKind::Image {
+            width: 320,
+            height: 240,
+        },
+        url,
+        "",
+    )]);
+    let out = frames(&mut bench, 3);
+    let fetches = |commands: &mpsc::Receiver<Command>| {
+        commands
+            .try_iter()
+            .filter(|c| matches!(c, Command::FetchMedia { url: u } if u == url))
+            .count()
+    };
+    assert_eq!(fetches(&commands), 0);
+    let (_, at) = texts(&out)
+        .into_iter()
+        .find(|(t, _)| t.contains("pictures.example.com"))
+        .expect("the tile names the site");
+    click_at(&mut bench, at + egui::vec2(4.0, 4.0));
+    frames(&mut bench, 3);
+    assert_eq!(fetches(&commands), 1);
+    assert!(image_viewer::current(&bench.ctx).is_none());
 }

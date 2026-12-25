@@ -195,7 +195,7 @@ impl UiApp {
             let name = core
                 .state()
                 .conversation(&conv)
-                .map_or_else(String::new, |c| c.name.clone());
+                .map_or_else(String::new, |c| zalor_model::storage::system_text(&c.name));
             let id = viewport_id(&conv);
             let builder = ViewportBuilder::default()
                 .with_title(name)

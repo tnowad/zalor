@@ -1907,3 +1907,64 @@ fn a_sign_in_does_not_wait_for_the_first_history_write() {
     assert!(written < total, "let in only after {written} of {total}");
     assert!(waited < Duration::from_secs(1), "{waited:?}");
 }
+
+/// The cache's files after a bad disk or a hand in them: reading them gives what is left, never
+/// a panic. Seeded; `ZALOR_FUZZ_ROUNDS` runs it longer.
+#[test]
+fn damaged_cache_files_do_not_panic() {
+    let data = dir("fuzz");
+    let model = populated();
+    save_model(&model, data.path());
+    let originals = files(data.path());
+    assert!(originals.len() >= 2);
+    let rounds = std::env::var("ZALOR_FUZZ_ROUNDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(300);
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        usize::try_from(x % n.max(1) as u64).unwrap()
+    };
+    let numbers = [
+        "18446744073709551615",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "0",
+        "-1",
+    ];
+    let names: Vec<_> = originals.keys().cloned().collect();
+    for _ in 0..rounds {
+        let victim = &names[next(names.len())];
+        let mut bytes = originals[victim].clone();
+        for _ in 0..=next(3) {
+            if bytes.is_empty() {
+                break;
+            }
+            let at = next(bytes.len());
+            match next(4) {
+                0 | 1 => {
+                    if let Some(from) = (at..bytes.len()).find(|&i| bytes[i].is_ascii_digit()) {
+                        let to = (from..bytes.len())
+                            .find(|&i| !bytes[i].is_ascii_digit())
+                            .unwrap_or(bytes.len());
+                        bytes.splice(from..to, numbers[next(numbers.len())].bytes());
+                    }
+                }
+                2 => bytes[at] = u8::try_from(next(256)).unwrap(),
+                _ => bytes.truncate(at),
+            }
+        }
+        // Each round anew: start-up moves what it cannot read out of the way.
+        let copy = dir("fuzz-round");
+        for (path, original) in &originals {
+            let to = copy.path().join(path.strip_prefix(data.path()).unwrap());
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            let damaged = if path == victim { &bytes } else { original };
+            fs::write(to, damaged).unwrap();
+        }
+        restore(&quiet_model().0, copy.path());
+    }
+}

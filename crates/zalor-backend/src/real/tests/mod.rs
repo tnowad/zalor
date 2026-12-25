@@ -687,6 +687,7 @@ mod files;
 mod group_create;
 mod group_invite;
 mod history;
+mod hostile;
 mod list_cache;
 mod media_rules;
 mod message_actions;

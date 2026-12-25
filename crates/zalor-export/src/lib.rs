@@ -60,6 +60,12 @@ pub trait Source {
 
     /// The file on this device that holds what is at `url`, if there is one.
     fn local_file(&self, url: &str) -> Option<PathBuf>;
+
+    /// Whether this device holds what is at `url` only still encrypted, so that
+    /// [`Self::local_file`] gives nothing.
+    fn only_encrypted(&self, _url: &str) -> bool {
+        false
+    }
 }
 
 /// The words of the export, in the language of whoever makes it.
@@ -205,6 +211,8 @@ pub struct Summary {
     pub media: u64,
     /// Media the options ask for that is not on this device.
     pub missing: u64,
+    /// Of those, the ones that are here only still encrypted ([`Source::only_encrypted`]).
+    pub encrypted: u64,
 }
 
 /// Watches and stops a running export.

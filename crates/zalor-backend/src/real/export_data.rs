@@ -121,7 +121,12 @@ fn cached_plain(url: &str, cached: impl FnOnce(&str) -> Option<PathBuf>) -> Opti
     plain.then(|| cached(url)).flatten()
 }
 
-/// The two above, for the app's export dialog.
+/// Whether the picture cache holds `url` of an encrypted chat: there, but only encrypted.
+fn cached_locked(url: &str, cached: impl FnOnce(&str) -> Option<PathBuf>) -> bool {
+    !matches!(super::e2ee::media_target(url), Ok((_, None))) && cached(url).is_some()
+}
+
+/// The above, for the app's export dialog.
 pub fn local_data() -> LocalData {
     LocalData {
         history: |uid, conv| {
@@ -133,6 +138,7 @@ pub fn local_data() -> LocalData {
             let dir = zalo_client::session::data_dir().ok()?;
             local_file(&dir, uid, url)
         },
+        locked: |_, url| cached_locked(url, files::media::cached_picture_path),
         temp: || {
             zalo_client::session::data_dir()
                 .ok()
@@ -152,6 +158,9 @@ mod cached_tests {
         let key = "A".repeat(43);
         let url = format!("https://f.zadn.vn/a.jpg?e2esession={key}");
         assert!(cached_plain(&url, cached).is_none());
+        assert!(cached_locked(&url, cached));
+        assert!(!cached_locked(&url, |_| None));
+        assert!(!cached_locked("https://f.zadn.vn/a.jpg", cached));
     }
 }
 

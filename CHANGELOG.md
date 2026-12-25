@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Pictures that a message links to on other sites are no longer fetched just by showing the chat,
+  which told that site your IP address: a tile names the site and loads the picture when you press
+  it. A setting loads them without asking. Pictures from Zalo's own hosts load as before.
+- A received picture too large to decode shows its small version and size in the viewer, where it
+  can still be saved.
+- Damaged or hostile audio, video, backup files and messages are refused or cut short instead of
+  closing zalor, hanging it or using up memory.
+- What zalor downloads without being asked stays on Zalo's hosts through every redirect, and a
+  download from Zalo that fails says so and can be tried again. A web card shows at most 16
+  different pictures.
+- Direction characters are removed from window titles and notifications, so a name cannot
+  reorder the words around it, and a very long joined emoji no longer slows the chat down.
+- Damaged history files and ids at the edge of their range are read without crashing.
+- On Android, a picture you pick may have up to 110 megapixels (200 elsewhere).
+### Setting up encrypted chats
 ### End-to-end encrypted chats
 - Settings > Privacy > "Set up encrypted chats" registers this device's keys, after saying what
   that does; the same button is in the notice of an encrypted chat that cannot be read, and of
@@ -251,6 +266,33 @@
   message redraws 20 times a second instead of every frame.
 
 ### Reliability
+- A very small picture file that claims to be enormous can no longer crash zalor. Received
+  GIFs could: a 35-byte one closed the app, and again each time its chat was opened. A picture
+  too large to show is now a warning tile with its size.
+- A message with very many styles, mentions, links or emoticons no longer freezes the window.
+
+## 0.1.1-nightly.20261224.2
+
+This nightly is mostly about not losing messages, keeping each account's data its own and being
+honest about encrypted chats.
+
+Limits to know before you rely on it:
+
+- None of this has been tried against live Zalo, and Android and touch screens have not been
+  tried on a real phone.
+- The Android APK is test-signed (there is no release signing key yet). It does not install over
+  the previous nightly's APK: uninstall that first, which erases zalor's data on the phone.
+- Only the newest 68 messages of a chat are kept on this computer or phone. After a long time
+  offline with a long burst, older ones are only on the server (groups) or on your phone (1-1
+  chats). How long the server holds messages for an app that is closed is not known.
+
+### Reliability
+- A widget card can no longer close zalor: its document (from whoever sent the message) is read
+  within fixed bounds, and a very long one is shown shortened. A web card from outside Zalo is no
+  longer fetched just by showing it: it shows the host's name and loads when you press it. Only
+  web cards are gated this way; photos, thumbnails and other cards still load from any host, which
+  tells that host your IP address.
+- Downloads of pictures, files and cards carry cookies only over https to Zalo's own hosts.
 - Disappearing messages: a message no longer goes without its chat's time when it is typed right
   after start or a reconnect, right after changing the time, or sent as the note of a forward,
   as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
@@ -260,6 +302,8 @@
 - A group change, recall or reaction that cannot be handled no longer stops the app, and messages
   that cannot be shown are announced once, not again in every session, and not for hidden chats.
 - A folder's "Mark all as read" leaves the chats a filter hides alone, as its "Delete all" does.
+- After an export the dialog says how many of the missing files are pictures of encrypted chats
+  that are here only encrypted.
 - The export dialog says why its button is off, leaves pictures and videos out while it cannot
   tell where sharing is blocked, and never copies a still encrypted picture. `zalor chats`
   no longer shows a disappearing message as a chat's preview.

@@ -27,7 +27,22 @@ pub const AUTO_DOWNLOAD_SKIPPED: &[&str] = &["zip"];
 
 /// A character that reorders the text around it, so `fdp.exe` can read as `exe.pdf`.
 fn bidi(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The most characters [`system_text`] keeps: more than a notification shows.
+const SYSTEM_TEXT_CHARS: usize = 400;
+
+/// `text` from outside as a line the system draws (a window title, a notification): without
+/// the characters that reorder what is around them (the app's own name and buttons included),
+/// without control characters, and of a bounded length.
+#[must_use]
+pub fn system_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| !bidi(*c))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(SYSTEM_TEXT_CHARS)
+        .collect()
 }
 
 /// Whether Windows takes `name` for a device rather than a file, extension or not.
@@ -641,6 +656,7 @@ mod tests {
         }
         assert_eq!(disk_name("../../evil.exe."), "_.._evil.exe");
         assert_eq!(disk_name("fdp\u{202e}.exe"), "fdp_.exe");
+        assert_eq!(system_text("a\u{202e}b\n\u{2067}c"), "ab c");
         assert_eq!(disk_name(&long), format!("{}.exe", "a".repeat(146)));
         assert_eq!(disk_name(" .. "), "download");
         assert_eq!(disk_name(".exe"), "exe");

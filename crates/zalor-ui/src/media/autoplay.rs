@@ -49,6 +49,10 @@ pub(crate) fn tile(ui: &Ui, url: &str, size: u64, rect: Rect) -> Option<TextureI
     if !ui.is_visible() || shown.height() < rect.height() / 2.0 || shown.width() <= 0.0 {
         return None;
     }
+    // A video from another site is fetched when it is pressed, not by being on screen.
+    if super::held(ui.ctx(), url) {
+        return None;
+    }
     WANTED.with(|w| {
         w.borrow_mut().push(Wanted {
             url: url.to_owned(),

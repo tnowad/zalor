@@ -767,6 +767,8 @@ impl UiApp {
         // The sign-in screens and the lock have it too, not only what comes after them.
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
         crate::diagnostics::report::observe(core.state());
+        // Before anything is drawn: the first frame must not fetch what should wait.
+        crate::media::set_hold_foreign(ctx, !self.app_prefs.pictures_from_anywhere);
     }
 
     /// The videos playing by themselves in the chat, then the player over (or beside) the app.

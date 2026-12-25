@@ -27,6 +27,8 @@ pub struct LocalData {
     pub history: fn(&str, &ConvId) -> Vec<IncomingMessage>,
     /// `(uid, url)`: the file on this device that holds what is at `url`.
     pub file: fn(&str, &str) -> Option<PathBuf>,
+    /// `(uid, url)`: whether this device holds it only still encrypted.
+    pub locked: fn(&str, &str) -> bool,
     /// A private folder for a zip that the system's picker copies out (Android).
     pub temp: fn() -> Option<PathBuf>,
 }

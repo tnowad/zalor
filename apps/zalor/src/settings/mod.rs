@@ -108,6 +108,8 @@ pub struct Settings {
     pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
+    /// Fetch pictures messages link to on other sites without asking.
+    pub pictures_from_anywhere: bool,
     /// Accent, message density and the background of every chat.
     pub look: zalor_ui::look::LookPrefs,
     /// Chats with a background of their own.
@@ -204,6 +206,7 @@ impl Settings {
             suggest_mentions: self.suggest_mentions,
             chat: self.chat,
             avatar_background: self.avatar_background,
+            pictures_from_anywhere: self.pictures_from_anywhere,
             look: self.look.clone(),
             chat_backdrops: std::sync::Arc::new(self.chat_backdrops.clone()),
             access: self.access.clone(),
@@ -271,6 +274,7 @@ impl Settings {
         self.suggest_mentions = prefs.suggest_mentions;
         self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
+        self.pictures_from_anywhere = prefs.pictures_from_anywhere;
         self.look = prefs.look.clone();
         self.chat_backdrops.clone_from(&prefs.chat_backdrops);
         self.access.clone_from(&prefs.access);
@@ -369,6 +373,7 @@ impl Default for Settings {
             chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
+            pictures_from_anywhere: false,
             look: zalor_ui::look::LookPrefs::default(),
             chat_backdrops: std::collections::BTreeMap::new(),
             access: zalor_ui::AccessPrefs::default(),

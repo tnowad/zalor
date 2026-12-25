@@ -107,6 +107,7 @@ pub(crate) struct Plan {
     /// `(name below media/, file on this device)`, in the order first seen.
     pub(crate) copy: Vec<(String, PathBuf)>,
     pub(crate) missing: u64,
+    pub(crate) encrypted: u64,
 }
 
 impl Plan {
@@ -154,6 +155,7 @@ impl Plan {
         });
         if named.is_none() {
             self.missing += 1;
+            self.encrypted += u64::from(source.only_encrypted(url));
         }
         self.seen.insert(url.to_owned(), named.clone());
         named.map(|n| format!("media/{n}"))

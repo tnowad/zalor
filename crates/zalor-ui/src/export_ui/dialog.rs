@@ -612,6 +612,10 @@ fn done_text(summary: Summary, path: &std::path::Path) -> String {
     if summary.missing > 0 {
         lines.push(tf("export.missing", &[("n", &summary.missing.to_string())]));
     }
+    if summary.encrypted > 0 {
+        let n = summary.encrypted.to_string();
+        lines.push(tf("export.missing_encrypted", &[("n", &n)]));
+    }
     lines.join("\n")
 }
 

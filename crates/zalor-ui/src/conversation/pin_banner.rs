@@ -293,7 +293,8 @@ fn paint_pin_text(
     };
     let mut job = egui::text::LayoutJob::default();
     if !sender.is_empty() {
-        crate::emoji_art::append_text(&mut job, &format!("{sender}: "), 0.0, &text);
+        let sender = format!("{}: ", crate::emoji_art::line_of(sender));
+        crate::emoji_art::append_text(&mut job, &sender, 0.0, &text);
     }
     // A link shows its icon and "Link · address", other types the icon the chat list uses.
     let (icon, body) = crate::chat_list::preview_parts(&pin.preview);
@@ -313,7 +314,7 @@ fn paint_pin_text(
     } else {
         body
     };
-    crate::emoji_art::append_text(&mut job, &body, 0.0, &text);
+    crate::emoji_art::append_text(&mut job, crate::emoji_art::line_of(&body), 0.0, &text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let line = painter.layout_job(job);
     let top = rect.center().y - (heading.size().y + line.size().y + 2.0) / 2.0;

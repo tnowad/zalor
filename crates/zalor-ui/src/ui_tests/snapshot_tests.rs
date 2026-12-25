@@ -807,7 +807,8 @@ fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
         ),
         _ => return shell,
     };
-    // The chat list shows the same words as its preview, left of the message.
+    // The bubble, not the chat list's preview, which shows the same words or not by the time
+    // of day the test runs.
     let message = shell
         .rightmost_text("The tickets are booked")
         .expect("a message");

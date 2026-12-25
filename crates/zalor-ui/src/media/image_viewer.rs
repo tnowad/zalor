@@ -518,6 +518,13 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
 
             // The picture: full size when decoded, the percent of the download meanwhile.
             let turns = v.turns[v.index];
+            // Opening the viewer on a picture is asking to see it.
+            // The small one too, or its tile stays blank after the picture was seen.
+            for url in [&item.url, &item.thumb_url] {
+                if media::held(ctx, url) {
+                    media::allow(ctx, url);
+                }
+            }
             let texture = media::full_texture(ctx, state, &item.url);
             match texture {
                 Some(texture) => {
@@ -537,6 +544,26 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         );
                     }
                     image.paint_at(ui, rect);
+                }
+                // Too large to decode: the small version, its size, and saving it is left.
+                None if let Some((w, h)) = media::oversized(ctx, &item.url) => {
+                    if let Some(thumb) = media::texture(ui, state, &item.thumb_url) {
+                        let bbox = fitted(thumb.size_vec2(), area.size() / 2.0, 1.0);
+                        egui::Image::new(&thumb)
+                            .paint_at(ui, Rect::from_center_size(area.center(), bbox));
+                    }
+                    let note = tf("viewer.too_large", &[("size", &format!("{w} \u{d7} {h}"))]);
+                    let galley = ui.painter().layout(
+                        note,
+                        theme::regular(text::SMALL),
+                        overlay::FG,
+                        (area.width() - 32.0).max(40.0),
+                    );
+                    let at = Pos2::new(
+                        area.center().x - galley.size().x / 2.0,
+                        area.max.y - galley.size().y - 64.0,
+                    );
+                    ui.painter().galley(at, galley, overlay::FG);
                 }
                 None if media::failed(ctx, state, &item.url) => {
                     ui.painter().text(

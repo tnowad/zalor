@@ -806,7 +806,7 @@ fn remind(
         };
         let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
         for notice in due {
-            sink.message_arrived(notice, &status);
+            sink.message_arrived(notice.tidied(), &status);
         }
     }
 }
@@ -890,13 +890,13 @@ impl ModelThread {
                     if let Some(sink) = &notices {
                         let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
                         for (notice, status) in batch.drain(..) {
-                            sink.message_arrived(notice, &status);
+                            sink.message_arrived(notice.tidied(), &status);
                         }
                         if !gone.is_empty() {
                             sink.withdrawn(&gone);
                         }
                         for notice in calls {
-                            sink.call(notice, &status);
+                            sink.call(notice.tidied(), &status);
                         }
                         sink.batch_applied(&status);
                         sink.unsent(unsent, &status);

@@ -49,6 +49,31 @@ fn extracts_text_messages() {
 }
 
 #[test]
+fn a_damaged_database_is_refused_without_a_panic() {
+    let mut x = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        usize::try_from(x % n as u64).unwrap()
+    };
+    for round in 0..300 {
+        let mut data = DB.to_vec();
+        for _ in 0..=next(12) {
+            // Half of the damage in the first pages, where the schema and the headers are.
+            let at = next(if round % 2 == 0 { 3 * 1024 } else { data.len() });
+            data[at] = next(256) as u8;
+        }
+        if round % 5 == 0 {
+            data.truncate(next(data.len()));
+        }
+        if let Ok(db) = Database::open(&data) {
+            let _ = extract(&db, |_, _| {});
+        }
+    }
+}
+
+#[test]
 fn imports_from_an_encrypted_container() {
     let entries = [
         Entry {

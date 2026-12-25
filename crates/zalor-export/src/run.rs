@@ -290,6 +290,7 @@ impl Run<'_, '_> {
         }
         self.summary.messages += counted.unwrap_or(0);
         self.summary.missing += builder.media.missing;
+        self.summary.encrypted += builder.media.encrypted;
         self.media(dir, &builder.media)
     }
 
