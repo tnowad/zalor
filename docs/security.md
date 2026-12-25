@@ -22,7 +22,6 @@ audit by a third party. Report a weakness privately to the maintainer.
 | Another program on the session bus | Replies, clicks and buttons of notifications are taken from the notification server only; the single-instance socket is in a folder closed to others and bounds what it reads. |
 | Another Android app | Only the launcher activity is exported; notification and widget intents carry a private token; only `content:` URIs of other apps are read; a share that arrives while the send dialog is open ticks no chat; the dialog names the chat it ticked and, when the system says, the sharing app. |
 | A hostile backup or archive | Unpacked size and database contents are bounded; names are matched against a fixed list; restored settings cannot loosen privacy or start-up. |
-| The other side of "Move to another device" ([move.md](move.md)) | A port open only while the card is, on the local network address; Noise with a one-time key from the code and a number the user compares; only named kinds of data cross, never a path; limits on size, count and time; nothing is merged before all of it has arrived. |
 | Somebody with the unlocked device | App lock: covers the window, and stops notification replies, mark-as-read, launch links and desktop search; hidden chats stay out of lists, search and notifications. |
 
 ## Parsing

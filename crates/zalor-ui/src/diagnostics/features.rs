@@ -98,11 +98,6 @@ pub(crate) const FEATURES: &[(&str, &str, Pick)] = &[
         Pick::Settings(Page::Sync),
     ),
     (
-        "words.f_move",
-        "words.f_move_how",
-        Pick::Settings(Page::Sync),
-    ),
-    (
         "words.f_keys",
         "words.f_keys_how",
         Pick::Settings(Page::Shortcuts),

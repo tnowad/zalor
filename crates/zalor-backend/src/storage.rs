@@ -692,6 +692,10 @@ pub fn delete_copies(dirs: &Dirs, account: &str, groups: &[CopyGroup]) -> io::Re
     })
 }
 
+fn missing(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+}
+
 /// What of `groups` may go, and what has to stay after all.
 fn choose_copies(index: &DownloadIndex, groups: &[CopyGroup]) -> (Vec<String>, Vec<String>) {
     let going: HashSet<&str> = groups
@@ -734,6 +738,12 @@ fn choose_copies(index: &DownloadIndex, groups: &[CopyGroup]) -> (Vec<String>, V
         let mut one_left = !kept.is_empty();
         for url in &group.remove {
             let Some(content) = read(url) else {
+                // Gone already: it only leaves the index. There but not readable: it stays.
+                match path_of.get(url.as_str()) {
+                    Some((path, _)) if missing(path) => urls.push(url.clone()),
+                    Some(_) => kept_after_all.push(url.clone()),
+                    None => {}
+                }
                 continue;
             };
             let has_copy = if group.exact {
@@ -1667,6 +1677,34 @@ mod tests {
         let removal = delete_copies(&d, "me", &[group("c", "b")]).unwrap();
         assert!(kept.join("c").exists() && kept.join("b").exists());
         assert_eq!(removal.left, ["c"]);
+    }
+
+    #[test]
+    fn a_duplicate_that_cannot_be_read_stays_and_is_counted_as_not_removed() {
+        let root = TempDir::new("zalor-storage-unreadable");
+        let d = dirs(&root);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        let mut index = DownloadIndex::default();
+        for name in ["a", "short", "folder", "gone"] {
+            put(&kept.join(name), 10);
+            index.record(name, &kept.join(name), 10, false, now_ms());
+        }
+        download_index::save(&d.data, "me", &index);
+        put(&kept.join("short"), 5);
+        fs::remove_file(kept.join("folder")).unwrap();
+        fs::create_dir(kept.join("folder")).unwrap();
+        fs::remove_file(kept.join("gone")).unwrap();
+        let group = CopyGroup {
+            exact: true,
+            remove: ["short", "folder", "gone"].map(str::to_owned).to_vec(),
+            keep: vec!["a".to_owned()],
+        };
+        let removal = delete_copies(&d, "me", &[group]).unwrap();
+        assert_eq!(removal.left, ["short", "folder"]);
+        assert!(kept.join("short").exists() && kept.join("folder").exists());
+        // The one already gone only leaves the index.
+        let left = download_index::load(&d.data, "me");
+        assert!(left.entries().all(|(url, _)| url != "gone"));
     }
 
     /// An index from before names were unique per entry: two URLs on one file. Deleting the

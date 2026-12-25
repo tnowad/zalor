@@ -339,3 +339,17 @@ impl Review {
         Some(texture)
     }
 }
+
+#[cfg(test)]
+mod removal_tests {
+    use super::Review;
+
+    #[test]
+    fn what_could_not_be_removed_shows_again() {
+        let mut review = Review::default();
+        let urls = ["a".to_owned(), "b".to_owned()];
+        review.removed(&urls);
+        review.restored(&urls[1..]);
+        assert_eq!(review.gone.iter().collect::<Vec<_>>(), ["a"]);
+    }
+}

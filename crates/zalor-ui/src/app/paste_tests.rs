@@ -37,11 +37,11 @@ fn picture() -> egui::Event {
 }
 
 fn copied_files() -> egui::Event {
-    egui::Event::Paste(crate::files::uri::uri_from_path(&file()))
+    egui::Event::Paste(format!("file://{}", file().display()))
 }
 
 /// What left that carries content.
-pub(super) fn sends(s: &Screen) -> Vec<String> {
+fn sends(s: &Screen) -> Vec<String> {
     s.rig
         .commands
         .try_iter()
@@ -75,10 +75,10 @@ fn gestures(s: &mut Screen) -> (usize, bool) {
     )
 }
 
-pub(super) type Open = Box<dyn Fn(&mut Screen)>;
+type Open = Box<dyn Fn(&mut Screen)>;
 
 /// Everything that lies over an open chat or takes the keyboard from its box.
-pub(super) fn covers() -> Vec<(String, Open)> {
+fn covers() -> Vec<(String, Open)> {
     let mut covers: Vec<(String, Open)> = Vec::new();
     let mut add = |name: &str, open: Open| covers.push((name.to_owned(), open));
     for page in [

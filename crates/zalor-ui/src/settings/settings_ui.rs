@@ -38,8 +38,6 @@ use crate::tokens::{space, text};
 /// What the pages remember between frames.
 #[derive(Default)]
 pub(crate) struct SettingsState {
-    /// "Move to another device".
-    pub(crate) moving: crate::move_ui::Page,
     /// A Zalo PC backup the user picked.
     import_path: Option<PathBuf>,
     /// The key typed for it. Cleared as soon as the import starts.

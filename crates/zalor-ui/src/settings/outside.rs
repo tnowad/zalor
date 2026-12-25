@@ -74,8 +74,6 @@ pub(crate) const LIST: &[Outside] = &[
         Some(("settings.foreign_pictures", Page::General)),
     ),
     entry("leaves.calls", "leaves.calls_desc", &[], None),
-    // To a device of the user, over the local network.
-    entry("leaves.move", "leaves.move_desc", &[], None),
     entry(
         UPDATES,
         "leaves.update_desc",
