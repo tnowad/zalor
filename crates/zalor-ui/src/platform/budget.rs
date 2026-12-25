@@ -17,6 +17,36 @@ pub fn set_low_memory(low: bool, screen_long_side: u32) {
     }
 }
 
+/// Under this much memory a computer gets the small limits: a machine sold with 2 GB.
+#[cfg(target_os = "linux")]
+const SMALL_COMPUTER_KB: u64 = 3 * 1024 * 1024;
+
+/// Looks at how much memory this computer has (a phone is told by Android).
+#[cfg(target_os = "linux")]
+pub(crate) fn detect() {
+    let info = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    if total_kb(&info).is_some_and(|kb| kb < SMALL_COMPUTER_KB) {
+        set_low_memory(true, 0);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn total_kb(meminfo: &str) -> Option<u64> {
+    let line = meminfo.lines().find(|l| l.starts_with("MemTotal:"))?;
+    line.split_ascii_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn the_memory_of_a_computer_is_read() {
+        let info = "MemTotal:        1958232 kB\nMemFree:          100 kB\n";
+        assert_eq!(super::total_kb(info), Some(1_958_232));
+        assert!(1_958_232 < super::SMALL_COMPUTER_KB);
+        assert_eq!(super::total_kb(""), None);
+    }
+}
+
 pub(crate) fn low_memory() -> bool {
     LOW.load(Ordering::Relaxed)
 }

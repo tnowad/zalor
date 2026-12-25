@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Old phones and computers
+- zalor starts sooner: the fonts are unpacked while the saved chats are read, and reading them
+  is about a fifth less work.
+- On a computer with under 3 GB of memory, without a graphics card, or with `--safe-mode`,
+  zalor draws less: no shadows or animations, stickers and GIFs keep still, and text is not
+  hinted, which makes new text several times faster to draw. Android phones do not hint text
+  either.
+
 ### Android on a small phone (not tried on a real phone)
 - A library a fifth smaller, with nothing taken out.
 - With little memory (under about 3.5 GB) picture, animation and voice caches are smaller.

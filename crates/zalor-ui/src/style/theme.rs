@@ -465,6 +465,27 @@ pub fn apply(ctx: &egui::Context) {
     crate::focus_keys::install(ctx);
     ctx.set_visuals_of(Theme::Light, visuals(Theme::Light));
     ctx.set_visuals_of(Theme::Dark, visuals(Theme::Dark));
+    for theme in [Theme::Light, Theme::Dark] {
+        let mut style = (*ctx.style_of(theme)).clone();
+        spare(&mut style, look::choices(ctx).light);
+        ctx.set_style_of(theme, style);
+    }
+}
+
+/// What a weak device goes without.
+fn spare(style: &mut egui::Style, light: bool) {
+    // Hinting is most of the cost of a glyph seen for the first time, and every glyph is drawn
+    // up to four times over for the places between two pixels. Neither shows on a phone's
+    // screen.
+    if light || cfg!(target_os = "android") {
+        style.visuals.text_options.font_hinting = false;
+        style.visuals.text_options.subpixel_binning = false;
+    }
+    if light {
+        style.animation_time = 0.0;
+        style.visuals.window_shadow = Shadow::NONE;
+        style.visuals.popup_shadow = Shadow::NONE;
+    }
 }
 
 /// Re-applies the themes with the desktop's accent colour (xdg-desktop-portal `accent-color`)
@@ -499,6 +520,7 @@ pub(crate) fn restyle(ctx: &egui::Context) {
             crate::contrast::strengthen(theme, &mut style.visuals);
         }
         style.animation_time = animation_time;
+        spare(&mut style, c.light);
         ctx.set_style_of(theme, style);
     }
 }

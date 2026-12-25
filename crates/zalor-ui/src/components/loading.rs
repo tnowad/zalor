@@ -20,7 +20,12 @@ fn spaced(ui: &mut Ui, message: Option<&str>, around: f32) {
     let p = theme::palette(ui);
     ui.add_space(around);
     ui.vertical_centered(|ui| {
-        ui.spinner();
+        // A spinner redraws the whole window for as long as it turns.
+        if crate::look::reduced_motion(ui.ctx()) {
+            ui.label(RichText::new("\u{2026}").color(p.text_secondary));
+        } else {
+            ui.spinner();
+        }
         if let Some(message) = message {
             ui.add_space(space::M);
             ui.label(

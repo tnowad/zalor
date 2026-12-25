@@ -35,6 +35,7 @@ pub(crate) mod screen_list;
 pub(crate) mod screen_size_tests;
 #[cfg(test)]
 pub(crate) mod signin_message_tests;
+mod slow_tests;
 #[cfg(test)]
 pub(crate) mod snapshot_tests;
 #[cfg(test)]
