@@ -719,7 +719,10 @@ fn the_history_is_in_an_automatic_backup_only_when_asked_for() {
         assert_eq!((look.chats.len(), look.chats[0].messages), (1, 1));
         assert_eq!(rig.run(Request::RestoreChats(picked)), Outcome::Restored);
         let back = crate::cache::history::History::open(&data, "42");
-        let convs = back.and_then(|h| h.convs().ok()).map(|c| c.0).unwrap_or_default();
+        let convs = back
+            .and_then(|h| h.convs().ok())
+            .map(|c| c.0)
+            .unwrap_or_default();
         assert_eq!(convs.len(), expected);
     }
 }
